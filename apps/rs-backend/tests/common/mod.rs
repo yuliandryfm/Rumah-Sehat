@@ -180,6 +180,7 @@ pub async fn spawn(readiness: Vec<Arc<dyn ReadinessCheck>>) -> SocketAddr {
             files: Arc::new(unused_file_storage()),
             public_content_limit: roomy_limiter(),
             public_image_limit: roomy_limiter(),
+            consent_text_limit: roomy_limiter(),
         },
     );
     spawn_app(

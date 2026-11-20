@@ -4,7 +4,8 @@
 use crate::modules::content_support;
 use crate::modules::platform;
 use crate::modules::platform::api::{FileStorage, ReadinessCheck};
-use crate::openapi::{BackofficeApiDoc, OpsApiDoc, PublicApiDoc};
+use crate::modules::privacy;
+use crate::openapi::{BackofficeApiDoc, OpsApiDoc, PatientApiDoc, PublicApiDoc};
 use crate::rate_limit::RateLimiter;
 use authn::AuthState;
 use authz::{
@@ -33,6 +34,8 @@ pub struct AppServices {
     pub public_content_limit: Arc<RateLimiter>,
     /// Batas laju endpoint gambar konten publik (F1-T93).
     pub public_image_limit: Arc<RateLimiter>,
+    /// Batas laju endpoint teks persetujuan tanpa login (F1-T49), terpisah dari konten situs.
+    pub consent_text_limit: Arc<RateLimiter>,
 }
 
 /// Keadaan bersama handler. Murah di-clone.
@@ -84,6 +87,10 @@ impl AppState {
     pub(crate) fn public_image_limit(&self) -> &RateLimiter {
         &self.services.public_image_limit
     }
+
+    pub(crate) fn consent_text_limit(&self) -> &RateLimiter {
+        &self.services.consent_text_limit
+    }
 }
 
 /// Router endpoint operasional beserta spesifikasinya (`openapi/ops.json`); setiap rute berkebijakan.
@@ -103,12 +110,19 @@ pub(crate) fn public_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(PublicApiDoc::openapi()).merge(content_support::public_router())
 }
 
-/// Semua rute proses `api` (ops, backoffice, publik), masing-masing dengan kebijakannya.
+/// Router API pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120). Sejak F1-T49: teks
+/// persetujuan tanpa login untuk layar pendaftaran (US-104 AC1).
+pub(crate) fn patient_router() -> PolicyRouter<AppState> {
+    PolicyRouter::with_openapi(PatientApiDoc::openapi()).merge(privacy::patient_router())
+}
+
+/// Semua rute proses `api` (ops, backoffice, publik, pasien), masing-masing dengan kebijakannya.
 pub(crate) fn all_routes() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .merge(ops_router())
         .merge(backoffice_router())
         .merge(public_router())
+        .merge(patient_router())
 }
 
 /// Memasang [`ClientIp`] dari alamat peer TCP (`ConnectInfo`, tersedia lewat
@@ -193,6 +207,23 @@ mod tests {
         for ((method, path), policy) in entries {
             assert_eq!(method, "GET", "{path}");
             assert!(path.starts_with("/v1/public/content/"), "{path}");
+            assert_eq!(
+                policy,
+                &Policy::Public(PublicReason::PublicContent),
+                "{path}"
+            );
+        }
+    }
+
+    // trace: US-104 AC1
+    #[test]
+    fn every_patient_route_is_under_patient_v1_with_policy() {
+        let router = patient_router();
+        let entries: Vec<_> = router.registry().iter().collect();
+        assert_eq!(entries.len(), 1);
+        for ((method, path), policy) in entries {
+            assert!(path.starts_with("/patient/v1/"), "{path}");
+            assert_eq!(method, "GET", "{path}");
             assert_eq!(
                 policy,
                 &Policy::Public(PublicReason::PublicContent),

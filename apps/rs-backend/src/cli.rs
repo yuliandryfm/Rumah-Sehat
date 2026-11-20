@@ -448,6 +448,7 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
             files: Arc::new(files),
             public_content_limit: Arc::new(RateLimiter::new(config.public_rate)),
             public_image_limit: Arc::new(RateLimiter::new(config.public_rate)),
+            consent_text_limit: Arc::new(RateLimiter::new(config.public_rate)),
         },
     );
     let router = build_router(state, auth, directory.clone(), directory, denials).map_err(|e| {

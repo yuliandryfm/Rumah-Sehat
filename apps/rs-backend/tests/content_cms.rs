@@ -94,6 +94,7 @@ impl Fixture {
                 files: Arc::new(common::unused_file_storage()),
                 public_content_limit: common::roomy_limiter(),
                 public_image_limit: common::roomy_limiter(),
+                consent_text_limit: common::roomy_limiter(),
             },
         );
         // Masa berlaku token dinilai dengan jam sistem; aturan tayang dengan jam aplikasi yang diatur test.
