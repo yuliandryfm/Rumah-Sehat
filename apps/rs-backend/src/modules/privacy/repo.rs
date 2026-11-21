@@ -64,3 +64,38 @@ pub(super) async fn items(
     .fetch_all(conn)
     .await
 }
+
+/// Satu bukti persetujuan (A3.3). `created_at` diisi jam server oleh trigger
+/// (`tg_consent_record_server_time`).
+pub(super) struct NewConsentRecord {
+    pub(super) id: Uuid,
+    pub(super) patient_id: Uuid,
+    pub(super) consent_text_version_id: Uuid,
+    pub(super) consent_item_id: Uuid,
+    pub(super) action: &'static str,
+    pub(super) channel: &'static str,
+    pub(super) correlation_id: Uuid,
+}
+
+/// Menulis bukti persetujuan di transaksi milik pemanggil (KEPUTUSAN-114). Hanya INSERT (ADR-004).
+pub(super) async fn insert_record(
+    conn: &mut PgConnection,
+    r: &NewConsentRecord,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.consent_record \
+           (id, patient_id, care_recipient_id, consent_text_version_id, consent_item_id, action, channel, \
+            correlation_id) \
+         VALUES ($1, $2, NULL, $3, $4, $5, $6, $7)",
+        r.id,
+        r.patient_id,
+        r.consent_text_version_id,
+        r.consent_item_id,
+        r.action,
+        r.channel,
+        r.correlation_id,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}

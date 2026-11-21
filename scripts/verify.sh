@@ -144,17 +144,95 @@ openapi_sinkron() { # F1-T11: spesifikasi di-commit harus identik dengan hasil g
 SCHEMATHESIS_IMAGE="schemathesis/schemathesis:4.33.4@sha256:708d934c8208a8f785bdf1b1610476e691f1efda0b7a3cb9ce7536d0f3280eec"
 ST_PID=""
 ST_TMP=""
+ST_KC=""
 
-schemathesis_bersih() { # dipasang sebagai trap: backend efemeral selalu dimatikan apa pun hasilnya
+schemathesis_bersih() { # dipasang sebagai trap: backend dan Keycloak efemeral selalu dimatikan apa pun hasilnya
   if [ -n "$ST_PID" ]; then
     kill "$ST_PID" 2>/dev/null || true
     wait "$ST_PID" 2>/dev/null || true
     ST_PID=""
   fi
+  if [ -n "$ST_KC" ]; then
+    docker rm -f "$ST_KC" >/dev/null 2>&1 || true
+    ST_KC=""
+  fi
   if [ -n "$ST_TMP" ]; then
     rm -rf "$ST_TMP"
     ST_TMP=""
   fi
+}
+
+st_acak() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
+
+schemathesis_keycloak() { # KEPUTUSAN-288: Keycloak efemeral sungguhan (start-dev) + realm infra/keycloak/realms
+  # lewat keycloak-config-cli, rahasia acak per proses (pola scripts/keycloak-check.sh mode ephemeral). Port acak
+  # hanya di 127.0.0.1; kontainer dihapus schemathesis_bersih (trap). Mengisi ST_KC_URL. Rahasia admin dan klien
+  # diteruskan ke docker lewat `-e NAMA` (dari lingkungan), tidak muncul di argumen proses.
+  local img_kc img_cli port i v
+  img_kc="$(sed -n 's|^[[:space:]]*image:[[:space:]]*\(quay.io/keycloak/keycloak:[^[:space:]]*@sha256:[0-9a-f]*\)[[:space:]]*$|\1|p' infra/local/compose.yaml | sed -n '1p')"
+  img_cli="$(sed -n 's|^[[:space:]]*image:[[:space:]]*\(adorsys/keycloak-config-cli:[^[:space:]]*@sha256:[0-9a-f]*\)[[:space:]]*$|\1|p' infra/local/compose.yaml | sed -n '1p')"
+  if [ -z "$img_kc" ] || [ -z "$img_cli" ]; then
+    echo "image keycloak/keycloak-config-cli (tag@digest) tidak terbaca dari infra/local/compose.yaml" >&2
+    return 1
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "curl tidak ditemukan (dibutuhkan untuk menunggu Keycloak efemeral)" >&2
+    return 1
+  fi
+  ST_KC="rs-st-keycloak-$$-$RANDOM"
+  KC_BOOTSTRAP_ADMIN_USERNAME="admin-st" KC_BOOTSTRAP_ADMIN_PASSWORD="$ST_KC_ADMIN_PASSWORD" \
+    docker run -d --name "$ST_KC" -p 127.0.0.1::8080 \
+    -e KC_BOOTSTRAP_ADMIN_USERNAME -e KC_BOOTSTRAP_ADMIN_PASSWORD \
+    -v "$ROOT/infra/keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro" \
+    -v "$ROOT/infra/keycloak/themes/ruang-sehat:/opt/keycloak/themes/ruang-sehat:ro" \
+    "$img_kc" start-dev >/dev/null || return 1
+  port="$(docker port "$ST_KC" 8080/tcp | sed -n 's/^127\.0\.0\.1:\([0-9]*\)$/\1/p' | sed -n '1p')"
+  if [ -z "$port" ]; then
+    echo "port Keycloak efemeral tidak terbaca" >&2
+    return 1
+  fi
+  ST_KC_URL="http://127.0.0.1:$port"
+  i=0
+  until curl -sf -o /dev/null "$ST_KC_URL/realms/master"; do
+    i=$((i + 1))
+    if [ "$i" -gt 120 ]; then
+      echo "Keycloak efemeral tidak siap dalam 240 detik; log terakhir:" >&2
+      docker logs --tail 30 "$ST_KC" >&2 || true
+      return 1
+    fi
+    sleep 2
+  done
+  # Nilai realm sintetis (sama dengan keycloak-check.sh ephemeral); SMTP tidak dipakai langkah ini.
+  export RS_KC_SMTP_HOST="email-relay" RS_KC_SMTP_PORT="2525" RS_KC_SMTP_FROM="noreply@uji.invalid"
+  export RS_KC_PASIEN_MOBILE_REDIRECT_URI="com.example.ruangsehat.pasien:/oauth2redirect"
+  export RS_KC_BACKOFFICE_BFF_REDIRECT_URI="http://127.0.0.1:3000/auth/callback"
+  export RS_KC_PORTAL_BFF_REDIRECT_URI="http://127.0.0.1:3001/auth/callback"
+  RS_KC_BACKOFFICE_BFF_SECRET="$(st_acak)"
+  RS_KC_PORTAL_BFF_SECRET="$(st_acak)"
+  RS_KC_EVENT_READER_PASIEN_SECRET="$(st_acak)"
+  RS_KC_EVENT_READER_ADMIN_SECRET="$(st_acak)"
+  RS_KC_REGISTRAR_PASIEN_SECRET="$ST_KC_REGISTRAR_SECRET"
+  export RS_KC_BACKOFFICE_BFF_SECRET RS_KC_PORTAL_BFF_SECRET RS_KC_EVENT_READER_PASIEN_SECRET \
+    RS_KC_EVENT_READER_ADMIN_SECRET RS_KC_REGISTRAR_PASIEN_SECRET
+  v=""
+  for i in RS_KC_SMTP_HOST RS_KC_SMTP_PORT RS_KC_SMTP_FROM RS_KC_PASIEN_MOBILE_REDIRECT_URI \
+    RS_KC_BACKOFFICE_BFF_REDIRECT_URI RS_KC_BACKOFFICE_BFF_SECRET RS_KC_PORTAL_BFF_REDIRECT_URI \
+    RS_KC_PORTAL_BFF_SECRET RS_KC_EVENT_READER_PASIEN_SECRET RS_KC_EVENT_READER_ADMIN_SECRET \
+    RS_KC_REGISTRAR_PASIEN_SECRET; do
+    v="$v -e $i"
+  done
+  # shellcheck disable=SC2086 # daftar -e NAMA sengaja dipecah
+  if ! KEYCLOAK_USER="admin-st" KEYCLOAK_PASSWORD="$ST_KC_ADMIN_PASSWORD" \
+    docker run --rm --network "container:$ST_KC" -v "$ROOT/infra/keycloak/realms:/config:ro" \
+    -e KEYCLOAK_URL=http://127.0.0.1:8080 -e KEYCLOAK_USER -e KEYCLOAK_PASSWORD \
+    -e KEYCLOAK_AVAILABILITYCHECK_ENABLED=true -e KEYCLOAK_AVAILABILITYCHECK_TIMEOUT=120s \
+    -e 'IMPORT_FILES_LOCATIONS=/config/*.json' -e IMPORT_VARSUBSTITUTION_ENABLED=true -e IMPORT_CACHE_ENABLED=false \
+    $v "$img_cli" >"$ST_TMP/keycloak-config.log" 2>&1; then
+    echo "keycloak-config-cli gagal; log terakhir:" >&2
+    tail -n 30 "$ST_TMP/keycloak-config.log" >&2
+    return 1
+  fi
+  echo "Keycloak efemeral di $ST_KC_URL (realm diterapkan)"
 }
 
 schemathesis_run() { # contract test: backend efemeral di 127.0.0.1 (port acak) diuji terhadap tiap spesifikasi
@@ -193,8 +271,22 @@ schemathesis_run() { # contract test: backend efemeral di 127.0.0.1 (port acak) 
     trap - EXIT INT TERM
     return 1
   fi
+  # Sejak F1-T50 (KEPUTUSAN-288): endpoint pendaftaran memanggil Admin REST Keycloak, jadi backend efemeral
+  # memakai Keycloak efemeral sungguhan dengan realm sebagai kode dan rahasia klien pendaftar acak; tanpa itu
+  # endpoint selalu 503. Anggaran batas laju pendaftaran per IP dinaikkan untuk backend ini saja (respons 429
+  # tetap terdokumentasi dan diuji test integrasi); pemeriksaan Schemathesis tidak berubah.
+  ST_KC_ADMIN_PASSWORD="st-$(st_acak)"
+  ST_KC_REGISTRAR_SECRET="st-$(st_acak)"
+  export ST_KC_ADMIN_PASSWORD ST_KC_REGISTRAR_SECRET
+  if ! schemathesis_keycloak; then
+    schemathesis_bersih
+    trap - EXIT INT TERM
+    return 1
+  fi
   # API_VALKEY_URL menunjuk loopback yang tidak melayani: resolver akun memakai cadangan PostgreSQL (RT-18).
-  API_DATABASE_URL="$RS_TEST_DB_APP_URL" \
+  KEYCLOAK_ADMIN_URL="$ST_KC_URL" KEYCLOAK_REGISTRAR_SECRET="$ST_KC_REGISTRAR_SECRET" \
+    REGISTRATION_RATE_LIMIT_PER_IP_PER_HOUR=1000000 REGISTRATION_RATE_LIMIT_GLOBAL_PER_HOUR=1000000 \
+    API_DATABASE_URL="$RS_TEST_DB_APP_URL" \
     API_VALKEY_URL="redis://127.0.0.1:9" API_VALKEY_OP_TIMEOUT_MS=50 \
     AUTH_ADMIN_ISSUER="https://auth.ruang-sehat.invalid/realms/admin" \
     AUTH_ADMIN_JWKS_URL="http://127.0.0.1:9/realms/admin/protocol/openid-connect/certs" \
@@ -249,8 +341,8 @@ schemathesis_run() { # contract test: backend efemeral di 127.0.0.1 (port acak) 
 schemathesis_dengan_db() { # F1-T92: schemathesis_run di dalam PostgreSQL sekali pakai (scripts/db-ephemeral.sh)
   # Fungsi dan variabel yang dipakai schemathesis_run diekspor ke shell anak yang dijalankan db-ephemeral;
   # kontainer database selalu dihapus db-ephemeral (trap), backend efemeral oleh schemathesis_bersih.
-  export -f schemathesis_run schemathesis_bersih tanpa_env_git
-  export ROOT SCHEMATHESIS_IMAGE ST_PID ST_TMP
+  export -f schemathesis_run schemathesis_bersih schemathesis_keycloak st_acak tanpa_env_git
+  export ROOT SCHEMATHESIS_IMAGE ST_PID ST_TMP ST_KC
   tanpa_env_git bash scripts/db-ephemeral.sh bash -c schemathesis_run
 }
 

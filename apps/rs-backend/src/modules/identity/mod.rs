@@ -8,13 +8,30 @@
 //!   `authz::SessionGuard`, dengan cache Valkey dan cadangan PostgreSQL (ADR-011 butir 8, KU-10,
 //!   US-103 AC5, RT-18).
 //!
-//! Endpoint HTTP modul ini (registrasi, keluar, kelola akun) menyusul di task masing-masing.
+//! - F1-T50: pendaftaran pasien native `POST /patient/v1/registrations` (`registration`, klien Admin REST
+//!   `registrar`, kuota email per alamat `quota`, job pendaftaran `jobs_registration` untuk `rs-backend worker`).
+//!
+//! Endpoint lain (keluar, kelola akun) menyusul di task masing-masing.
 
 pub mod api;
 mod cache;
 mod domain;
 mod error;
+mod http;
 mod jobs;
+mod jobs_registration;
 mod keycloak;
+mod policy;
+mod quota;
+mod registrar;
+mod registration;
 mod repo;
 mod service;
+
+use crate::app::AppState;
+use authz::PolicyRouter;
+
+/// Rute API pasien tanpa login modul ini (`openapi/pasien.json`), masing-masing dengan kebijakannya.
+pub(crate) fn patient_router() -> PolicyRouter<AppState> {
+    http::router()
+}

@@ -2,7 +2,27 @@
 //! (A2.2, M). Query default memfilter baris terhapus (ADR-003).
 
 use foundation::Uuid;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
+
+/// Menyisipkan profil pasien baru di transaksi milik pemanggil.
+pub(super) async fn insert_patient(
+    conn: &mut PgConnection,
+    id: Uuid,
+    account_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.patient (id, created_at, created_by, updated_at, updated_by, account_id, processing_status) \
+         VALUES ($1, $2, $3, $2, $3, $3, 'normal')",
+        id,
+        now,
+        account_id,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
 
 /// Pemilik satu penerima layanan.
 pub(super) struct OwnerRow {

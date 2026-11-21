@@ -2,6 +2,8 @@
 //! dan resolver akun, middleware korelasi (KEPUTUSAN-123), dan penolakan berformat envelope.
 
 use crate::modules::content_support;
+use crate::modules::identity;
+use crate::modules::identity::api::Registration;
 use crate::modules::platform;
 use crate::modules::platform::api::{FileStorage, ReadinessCheck};
 use crate::modules::privacy;
@@ -36,6 +38,8 @@ pub struct AppServices {
     pub public_image_limit: Arc<RateLimiter>,
     /// Batas laju endpoint teks persetujuan tanpa login (F1-T49), terpisah dari konten situs.
     pub consent_text_limit: Arc<RateLimiter>,
+    /// Pendaftaran pasien (F1-T50): klien Admin REST Keycloak, kuota email, batas laju per IP.
+    pub registration: Arc<Registration>,
 }
 
 /// Keadaan bersama handler. Murah di-clone.
@@ -91,6 +95,10 @@ impl AppState {
     pub(crate) fn consent_text_limit(&self) -> &RateLimiter {
         &self.services.consent_text_limit
     }
+
+    pub(crate) fn registration(&self) -> &Registration {
+        &self.services.registration
+    }
 }
 
 /// Router endpoint operasional beserta spesifikasinya (`openapi/ops.json`); setiap rute berkebijakan.
@@ -111,9 +119,11 @@ pub(crate) fn public_router() -> PolicyRouter<AppState> {
 }
 
 /// Router API pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120). Sejak F1-T49: teks
-/// persetujuan tanpa login untuk layar pendaftaran (US-104 AC1).
+/// persetujuan tanpa login untuk layar pendaftaran (US-104 AC1); F1-T50: pendaftaran (US-101).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
-    PolicyRouter::with_openapi(PatientApiDoc::openapi()).merge(privacy::patient_router())
+    PolicyRouter::with_openapi(PatientApiDoc::openapi())
+        .merge(privacy::patient_router())
+        .merge(identity::patient_router())
 }
 
 /// Semua rute proses `api` (ops, backoffice, publik, pasien), masing-masing dengan kebijakannya.
@@ -215,20 +225,24 @@ mod tests {
         }
     }
 
-    // trace: US-104 AC1
+    // trace: US-104 AC1, US-101 AC1
     #[test]
     fn every_patient_route_is_under_patient_v1_with_policy() {
         let router = patient_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.len(), 2);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
-            assert_eq!(method, "GET", "{path}");
-            assert_eq!(
-                policy,
-                &Policy::Public(PublicReason::PublicContent),
-                "{path}"
-            );
+            let expected = match (method.as_str(), path.as_str()) {
+                ("GET", "/patient/v1/consent-texts/current") => {
+                    Policy::Public(PublicReason::PublicContent)
+                }
+                ("POST", "/patient/v1/registrations") => {
+                    Policy::Public(PublicReason::AccountRegistration)
+                }
+                other => panic!("rute pasien tak terduga {other:?}"),
+            };
+            assert_eq!(policy, &expected, "{path}");
         }
     }
 

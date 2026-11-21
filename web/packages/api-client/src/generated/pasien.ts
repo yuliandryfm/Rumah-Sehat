@@ -24,6 +24,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/registrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pendaftaran pasien dengan email dan password (US-101 AC1–AC4, US-104 AC2, AC5). Respons sukses sama untuk
+         *     email baru dan email yang sudah terdaftar, dan ditahan sampai 900 ms sejak permintaan diterima (UP-73).
+         */
+        post: operations["registration_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -139,6 +159,49 @@ export interface components {
              */
             message: string;
         };
+        /** @description Hasil pendaftaran: sama untuk email baru dan email terdaftar (US-101 AC3). */
+        RegistrationAcceptedDto: {
+            /**
+             * @description Langkah berikutnya: periksa email (tautan verifikasi atau petunjuk masuk).
+             * @example check_email
+             */
+            next_step: string;
+        };
+        /** @description Bentuk dokumentasi respons pendaftaran diterima (ADR-023 butir 1). */
+        RegistrationAcceptedEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["RegistrationAcceptedDto"];
+            /** @example 2020000 */
+            response_code: string;
+            /** @example Diterima untuk diproses */
+            response_description: string;
+        };
+        /** @description Isian pendaftaran (US-101 AC1, US-104 AC2). */
+        RegistrationRequest: {
+            /**
+             * @description Butir persetujuan yang dicentang; butir wajib harus ada (US-101 AC4).
+             * @example [
+             *       "01a2008d-7400-7000-8000-0000000000e2"
+             *     ]
+             */
+            accepted_consent_item_ids: string[];
+            /**
+             * @description Versi teks persetujuan yang ditampilkan (`GET /patient/v1/consent-texts/current`).
+             * @example 01a2008d-7400-7000-8000-000000000a49
+             */
+            consent_text_version_id: string;
+            /**
+             * @description Email (menjadi username). Huruf besar/kecil tidak dibedakan.
+             * @example pasien.contoh@example.com
+             */
+            email: string;
+            /**
+             * Format: password
+             * @description Password 8–128 karakter, semua karakter boleh, tidak sama dengan email (NFR-SEC-03).
+             * @example kata-sandi-contoh-panjang
+             */
+            password: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -185,6 +248,93 @@ export interface operations {
                 };
             };
             /** @description Belum ada versi teks yang berlaku atau layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    registration_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Diterima: periksa email (email baru maupun terdaftar, tidak dibedakan). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationAcceptedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Versi teks persetujuan sudah berganti; muat ulang teks (4090101). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid atau persetujuan wajib tidak dipilih. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas laju per alamat IP terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia; coba lagi. */
             503: {
                 headers: {
                     [name: string]: unknown;

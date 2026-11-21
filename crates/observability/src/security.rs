@@ -316,3 +316,30 @@ pub fn status_projection_mismatch(entity: &'static str, entity_id: Uuid) {
 pub fn access_rights_changed(actor_id: Uuid, subject_id: Uuid) {
     warn!(target: SECURITY_TARGET, event_type = "access_rights_changed", actor_id = %actor_id.hyphenated(), subject_id = %subject_id.hyphenated(), "security_event");
 }
+
+/// Tahap kompensasi user Keycloak pendaftaran yang batal (daftar tertutup; F1-T50, US-101 AC1b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdpCompensation {
+    /// Penghapusan langsung gagal atau status commit tidak pasti; diserahkan ke job.
+    Pending,
+    /// Penghapusan atau penjadwalan job dicoba ulang setelah gagal.
+    Retrying,
+    /// User Keycloak tanpa akun aplikasi sudah terhapus.
+    Completed,
+}
+
+impl IdpCompensation {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Retrying => "retrying",
+            Self::Completed => "completed",
+        }
+    }
+}
+
+/// Kompensasi pendaftaran: user Keycloak yang dibuat permintaan gagal dihapus kembali berdasarkan ID-nya. Tanpa
+/// ID user maupun email (hanya tahap), supaya log tidak memuat data pribadi.
+pub fn idp_user_compensation(stage: IdpCompensation) {
+    warn!(target: SECURITY_TARGET, event_type = "idp_user_compensation", stage = stage.as_str(), "security_event");
+}

@@ -95,6 +95,7 @@ impl Fixture {
                 public_content_limit: common::roomy_limiter(),
                 public_image_limit: common::roomy_limiter(),
                 consent_text_limit: common::roomy_limiter(),
+                registration: common::unused_registration(pool.clone()),
             },
         );
         // Masa berlaku token dinilai dengan jam sistem; aturan tayang dengan jam aplikasi yang diatur test.

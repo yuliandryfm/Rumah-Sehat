@@ -1,7 +1,7 @@
 //! Batas laju dalam proses untuk endpoint publik (F1-T94/F1-T93; ADR-012 butir 3 "batas laju per sumber dan
 //! batas laju global", ADR-027 butir 5, M-47 "anggaran batas laju publik terpisah dari API pasien").
 //!
-//! Jendela tetap 60 detik dengan dua anggaran: global (seluruh sumber) dan per sumber (alamat IP peer TCP,
+//! Jendela tetap (bawaan 60 detik; pendaftaran 60 menit, F1-T50) dengan dua anggaran: global (seluruh sumber) dan per sumber (alamat IP peer TCP,
 //! `http_support::ClientAddr`). Penghitung hanya di memori satu proses `api`; batas laju terdistribusi di
 //! Valkey (ADR-007, ADR-025) dan batas per IP di Caddy belum terpasang, sehingga batas efektif = batas ini
 //! dikali jumlah instans. Di balik reverse proxy, "sumber" adalah proxy (IP klien asli `[TIDAK DIKETAHUI]`,
@@ -55,14 +55,22 @@ pub enum Verdict {
 #[derive(Debug)]
 pub struct RateLimiter {
     budget: RateBudget,
+    length: Duration,
     window: Mutex<Window>,
 }
 
 impl RateLimiter {
-    /// Pembatas baru. Anggaran 0 menolak semua permintaan (gagal-tertutup).
+    /// Pembatas baru berjendela [`WINDOW`] (60 detik). Anggaran 0 menolak semua permintaan (gagal-tertutup).
     pub fn new(budget: RateBudget) -> Self {
+        Self::with_window(budget, WINDOW)
+    }
+
+    /// Pembatas dengan panjang jendela `length` (mis. 60 menit untuk pendaftaran dan kirim ulang verifikasi,
+    /// US-101 AC2b). Anggaran berlaku per jendela.
+    pub fn with_window(budget: RateBudget, length: Duration) -> Self {
         Self {
             budget,
+            length,
             window: Mutex::new(Window {
                 started: Instant::now(),
                 global: 0,
@@ -86,7 +94,7 @@ impl RateLimiter {
     pub fn check_at(&self, source: Option<IpAddr>, now: Instant) -> Verdict {
         // Mutex yang teracuni tetap dipakai: isinya hanya penghitung, tidak ada invarian yang rusak.
         let mut w = self.window.lock().unwrap_or_else(|e| e.into_inner());
-        if now.saturating_duration_since(w.started) >= WINDOW {
+        if now.saturating_duration_since(w.started) >= self.length {
             w.started = now;
             w.global = 0;
             w.sources.clear();
@@ -151,6 +159,27 @@ mod tests {
         }
         assert_eq!(l.check_at(ip(4), t), Verdict::Limited { first: true });
         assert_eq!(l.check_at(None, t), Verdict::Limited { first: false });
+    }
+
+    #[test]
+    fn custom_window_holds_budget_for_its_length() {
+        let l = RateLimiter::with_window(
+            RateBudget {
+                per_source: 1,
+                global: 100,
+            },
+            Duration::from_secs(3600),
+        );
+        let t = Instant::now();
+        assert_eq!(l.check_at(ip(1), t), Verdict::Allowed);
+        assert!(matches!(
+            l.check_at(ip(1), t + WINDOW),
+            Verdict::Limited { .. }
+        ));
+        assert_eq!(
+            l.check_at(ip(1), t + Duration::from_secs(3600)),
+            Verdict::Allowed
+        );
     }
 
     #[test]

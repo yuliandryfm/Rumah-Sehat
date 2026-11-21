@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.job SET run_at = now() WHERE job_type = 'identity_send_verification_email' AND payload ->> 'account_id' = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "15ae89d96254f3d2604d3c23d2383f017ea806e97ee0782b0149c42e54595c63"
+}

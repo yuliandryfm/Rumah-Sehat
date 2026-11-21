@@ -543,6 +543,33 @@
       "optionalClientScopes": []
     },
     {
+      "clientId": "rs-backend-registrar",
+      "name": "Pendaftaran pasien (rs-backend api dan worker)",
+      "description": "Klien layanan pendaftaran pasien lewat backend (ADR-011 butir 6, F1-T50): client credentials saja, hanya realm-management/manage-users di realm pasien dan cakupan kc-admin-api; Keycloak 26.8.2 tidak punya peran lebih sempit untuk membuat user (TD-26)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "$(env:RS_KC_REGISTRAR_PASIEN_SECRET)",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ],
+      "optionalClientScopes": []
+    },
+    {
       "clientId": "admin-cli",
       "directAccessGrantsEnabled": false
     },
@@ -558,6 +585,12 @@
         "roles": [
           "view-events"
         ]
+      },
+      {
+        "client": "rs-backend-registrar",
+        "roles": [
+          "manage-users"
+        ]
       }
     ]
   },
@@ -569,6 +602,16 @@
       "clientRoles": {
         "realm-management": [
           "view-events"
+        ]
+      }
+    },
+    {
+      "username": "service-account-rs-backend-registrar",
+      "enabled": true,
+      "serviceAccountClientId": "rs-backend-registrar",
+      "clientRoles": {
+        "realm-management": [
+          "manage-users"
         ]
       }
     }

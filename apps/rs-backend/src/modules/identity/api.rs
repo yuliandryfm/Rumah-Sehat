@@ -32,6 +32,80 @@ pub use super::keycloak::{
 pub use super::service::{
     AccountDirectory, DEFAULT_ACCOUNT_CACHE_TTL_SECONDS, RecordedRevocation, RevocationReason,
 };
+// F1-T50: pendaftaran pasien.
+pub use super::error::{CONSENT_OUTDATED, RegistrationError};
+pub use super::jobs_registration::{
+    EXISTS_BODY, EXISTS_SUBJECT, JOB_DELETE_ORPHAN, JOB_EXISTS_NOTICE, JOB_SEND_VERIFICATION,
+    NoticeError, NoticeFuture, NoticeSender, RegistrationJobSettings, RegistrationJobs,
+    SesNoticeSender, exists_message, run_registration_jobs,
+};
+pub use super::quota::{EmailQuota, NoticeKind};
+pub use super::registrar::{
+    CreateOutcome, DEFAULT_REGISTRAR_CLIENT_ID, KcUser, PasswordRule, RegistrarClient, SendOutcome,
+};
+pub use super::registration::{
+    EMAIL_PATTERN, PASSWORD_MAX_UNITS, PASSWORD_MIN_UNITS, RESPONSE_FLOOR, Registration,
+    RegistrationInput, RegistrationSettings, VERIFY_LINK_LIFESPAN, normalize_email,
+    password_errors,
+};
+
+use crate::rate_limit::RateBudget;
+
+/// `client_id` bawaan klien OIDC tautan verifikasi email (aplikasi pasien, `infra/keycloak/realms/pasien.json`).
+pub const DEFAULT_VERIFY_CLIENT_ID: &str = "rs-pasien-mobile";
+
+/// Konfigurasi pendaftaran pasien di proses `api` dan job pendaftaran di `worker` (F1-T50; KEPUTUSAN-132).
+#[derive(Debug, Clone)]
+pub struct RegistrationConfig {
+    /// `KEYCLOAK_ADMIN_URL`: `http://<ip-loopback>:<port>` (TLS lintas host belum diterapkan).
+    pub keycloak_url: KeycloakAddress,
+    /// `KEYCLOAK_REGISTRAR_CLIENT_ID` (bawaan [`DEFAULT_REGISTRAR_CLIENT_ID`]) dan `KEYCLOAK_REGISTRAR_SECRET`
+    /// (rahasia, dari OpenBao lewat skrip deploy).
+    pub credential: RealmCredential,
+    /// `KEYCLOAK_REGISTRAR_TIMEOUT_SECS` (bawaan 5).
+    pub timeout_secs: TimeoutSecs,
+    /// `REGISTRATION_VERIFY_CLIENT_ID` (bawaan [`DEFAULT_VERIFY_CLIENT_ID`]): klien OIDC tautan verifikasi email.
+    pub verify_client_id: String,
+    /// `REGISTRATION_RATE_LIMIT_PER_IP_PER_HOUR` (bawaan 30) dan `REGISTRATION_RATE_LIMIT_GLOBAL_PER_HOUR`
+    /// (bawaan 3000): batas laju pendaftaran dan kirim ulang verifikasi per jam per proses. 30 per IP sama dengan
+    /// angka kirim ulang US-101 AC2b; angka untuk pendaftaran tidak ditetapkan PRD (usulan teknis F1-T50). Di
+    /// balik proxy, "IP" adalah alamat proxy sampai IP klien asli tersedia (TD-22, PT-39).
+    pub ip_budget: RateBudget,
+}
+
+impl RegistrationConfig {
+    /// Memuat dari sumber; gagal cepat tanpa mencetak nilai.
+    pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
+        Ok(Self {
+            keycloak_url: env.required("KEYCLOAK_ADMIN_URL")?,
+            credential: RealmCredential {
+                client_id: env.optional_or(
+                    "KEYCLOAK_REGISTRAR_CLIENT_ID",
+                    DEFAULT_REGISTRAR_CLIENT_ID.to_string(),
+                )?,
+                secret: env.required_secret("KEYCLOAK_REGISTRAR_SECRET")?,
+            },
+            timeout_secs: env.optional_or("KEYCLOAK_REGISTRAR_TIMEOUT_SECS", TimeoutSecs(5))?,
+            verify_client_id: env.optional_or(
+                "REGISTRATION_VERIFY_CLIENT_ID",
+                DEFAULT_VERIFY_CLIENT_ID.to_string(),
+            )?,
+            ip_budget: RateBudget {
+                per_source: env.optional_or("REGISTRATION_RATE_LIMIT_PER_IP_PER_HOUR", 30)?,
+                global: env.optional_or("REGISTRATION_RATE_LIMIT_GLOBAL_PER_HOUR", 3_000)?,
+            },
+        })
+    }
+
+    /// Klien Admin REST pendaftaran.
+    pub fn client(&self) -> Result<RegistrarClient, InvalidKeycloakAddress> {
+        RegistrarClient::new(
+            self.keycloak_url,
+            Duration::from_secs(self.timeout_secs.0),
+            self.credential.clone(),
+        )
+    }
+}
 
 /// `client_id` bawaan klien layanan pembaca event di setiap realm (`infra/keycloak/realms/*.json`).
 pub const DEFAULT_EVENT_CLIENT_ID: &str = "rs-backend-event-reader";

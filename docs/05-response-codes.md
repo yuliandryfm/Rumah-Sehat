@@ -249,4 +249,5 @@ Format tabel per modul:
 
 | `response_code` | HTTP | `response_description` | Kapan dipakai | Story | Status |
 | --- | --- | --- | --- | --- | --- |
+| `4090101` | 409 | Versi teks persetujuan sudah berganti | Pendaftaran pasien (`POST /patient/v1/registrations`) mengirim versi teks persetujuan yang bukan versi berlaku, atau butir yang bukan milik versi berlaku; aplikasi memuat ulang teks (`GET /patient/v1/consent-texts/current`) dan meminta persetujuan lagi. Tidak bergantung pada terdaftar-tidaknya email (UP-73) | US-101, US-104 AC3 (F1-T50) | Aktif |
 | `4030101` | 403 | Permintaan tidak dapat diverifikasi | BFF web (server Next.js) menolak permintaan ke Route Handler `bff/`, "Tetap masuk", atau keluar: token CSRF tidak ada atau tidak cocok dengan sesi, atau header `Origin`/`Sec-Fetch-Site` bukan asal aplikasi (ADR-011 butir 7, threat model WEB-04). Dipancarkan BFF, bukan API Rust | EN-11 (F1-T42) | Aktif |

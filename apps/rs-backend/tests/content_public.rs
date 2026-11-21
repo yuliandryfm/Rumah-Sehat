@@ -91,6 +91,7 @@ impl Fixture {
                 public_content_limit: Arc::new(RateLimiter::new(budget)),
                 public_image_limit: Arc::new(RateLimiter::new(ROOMY)),
                 consent_text_limit: common::roomy_limiter(),
+                registration: common::unused_registration(pool.clone()),
             },
         );
         let auth = common::auth_state(&keys, Arc::new(SystemClock));

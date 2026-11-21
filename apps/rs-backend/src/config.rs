@@ -1,6 +1,6 @@
 //! Konfigurasi proses `api` (KEPUTUSAN-132): struct bertipe, gagal cepat, tanpa membaca env langsung.
 
-use crate::modules::identity::api::KeycloakEventConfig;
+use crate::modules::identity::api::{KeycloakEventConfig, RegistrationConfig};
 use crate::modules::platform::api::FileStorageConfig;
 use crate::rate_limit::RateBudget;
 use foundation::Sensitive;
@@ -37,6 +37,8 @@ pub struct ApiConfig {
     /// teknis; lalu lintas situs yang diharapkan `[TIDAK DIKETAHUI]`. Berlaku terpisah untuk konten, gambar, dan teks
     /// persetujuan pendaftaran (F1-T49).
     pub public_rate: RateBudget,
+    /// Pendaftaran pasien (F1-T50): `KEYCLOAK_ADMIN_URL`, `KEYCLOAK_REGISTRAR_*`, `REGISTRATION_*`.
+    pub registration: RegistrationConfig,
 }
 
 /// Konfigurasi validasi token satu realm. Alamat JWKS dikonfigurasi terpisah dari issuer dan tidak
@@ -97,6 +99,7 @@ impl ApiConfig {
                 per_source: env.optional_or("PUBLIC_RATE_LIMIT_PER_SOURCE_PER_MINUTE", 300)?,
                 global: env.optional_or("PUBLIC_RATE_LIMIT_GLOBAL_PER_MINUTE", 3_000)?,
             },
+            registration: RegistrationConfig::load(env)?,
         })
     }
 }
@@ -378,6 +381,106 @@ pub struct WorkerConfig {
     pub database_url: Sensitive<String>,
     /// Pengambil event Keycloak (`KEYCLOAK_ADMIN_URL`, `KEYCLOAK_EVENT_*`).
     pub keycloak_events: KeycloakEventConfig,
+    /// Job pendaftaran pasien (F1-T50): klien Admin REST `KEYCLOAK_REGISTRAR_*`, klien tautan verifikasi.
+    pub registration: RegistrationConfig,
+    /// Email aplikasi "Anda sudah punya akun" lewat SES (F1-T50, ADR-026 butir 7).
+    pub notice_email: NoticeEmailConfig,
+}
+
+/// Konfigurasi email aplikasi pendaftaran yang dikirim `worker` langsung lewat adaptor SES v2 (ADR-026 butir 7;
+/// F1-T50). Nama variabel SES sama dengan `email-relay` (proses berbeda); configuration set terpisah.
+#[derive(Debug, Clone)]
+pub struct NoticeEmailConfig {
+    /// `DEPLOY_ENV`: `SES_LOCAL_ENDPOINT` hanya diterima bila `local`.
+    pub deploy_env: DeployEnv,
+    /// `NOTICE_EMAIL_FROM`: alamat pengirim terverifikasi SES (alamat saja).
+    pub from_address: String,
+    /// `NOTICE_EMAIL_FROM_NAME` (bawaan `Ruang Sehat`): nama tampilan pengirim (ASCII).
+    pub from_name: String,
+    /// `NOTICE_SES_CONFIGURATION_SET`: configuration set SES email aplikasi.
+    pub ses_configuration_set: String,
+    /// `SES_TIMEOUT_MS` (bawaan 8000).
+    pub ses_timeout_ms: u64,
+    /// `SES_CA_FILE` (bawaan `/etc/ssl/certs/ca-certificates.crt`).
+    pub ses_ca_file: PathBuf,
+    /// `SES_LOCAL_ENDPOINT` (opsional, hanya `DEPLOY_ENV=local`): tiruan SES HTTPS untuk test.
+    pub ses_local_endpoint: Option<String>,
+    /// `OPENBAO_ADDR`.
+    pub openbao_addr: String,
+    /// `OPENBAO_TOKEN`: token OpenBao proses worker (rahasia).
+    pub openbao_token: Sensitive<String>,
+    /// `SES_CREDENTIALS_KV_MOUNT` (bawaan `secret`).
+    pub ses_kv_mount: String,
+    /// `SES_CREDENTIALS_KV_PATH`.
+    pub ses_kv_path: String,
+}
+
+/// Nama tampilan pengirim: ASCII tercetak tanpa karakter khusus header (`"`, `<`, `>`, `\`), 1-64 karakter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DisplayName(String);
+
+impl std::str::FromStr for DisplayName {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let ok = (1..=64).contains(&s.len())
+            && s.bytes()
+                .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b'<' | b'>' | b'\\'));
+        if ok { Ok(Self(s.to_string())) } else { Err(()) }
+    }
+}
+
+/// Alamat email pengirim tunggal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FromAddress(String);
+
+impl std::str::FromStr for FromAddress {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        email_relay::address::Mailbox::parse(s.trim())
+            .map(|m| Self(m.as_str().to_string()))
+            .ok_or(())
+    }
+}
+
+impl NoticeEmailConfig {
+    /// Memuat dari sumber; gagal cepat tanpa mencetak nilai.
+    pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
+        let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+        let ses_local_endpoint: Option<String> =
+            match env.optional_or("SES_LOCAL_ENDPOINT", String::new())? {
+                v if v.is_empty() => None,
+                _ if deploy_env != DeployEnv::Local => {
+                    return Err(ConfigError::invalid("SES_LOCAL_ENDPOINT"));
+                }
+                v => Some(v),
+            };
+        let from: FromAddress = env.required("NOTICE_EMAIL_FROM")?;
+        let name: DisplayName =
+            env.optional_or("NOTICE_EMAIL_FROM_NAME", DisplayName("Ruang Sehat".into()))?;
+        Ok(Self {
+            deploy_env,
+            from_address: from.0,
+            from_name: name.0,
+            ses_configuration_set: env.required("NOTICE_SES_CONFIGURATION_SET")?,
+            ses_timeout_ms: env.optional_or("SES_TIMEOUT_MS", 8_000)?,
+            ses_ca_file: env.optional_or(
+                "SES_CA_FILE",
+                PathBuf::from("/etc/ssl/certs/ca-certificates.crt"),
+            )?,
+            ses_local_endpoint,
+            openbao_addr: env.required("OPENBAO_ADDR")?,
+            openbao_token: env.required_secret("OPENBAO_TOKEN")?,
+            ses_kv_mount: env.optional_or("SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
+            ses_kv_path: env.required("SES_CREDENTIALS_KV_PATH")?,
+        })
+    }
+
+    /// Nilai header `From`.
+    pub fn from_header(&self) -> String {
+        format!("{} <{}>", self.from_name, self.from_address)
+    }
 }
 
 impl WorkerConfig {
@@ -387,6 +490,8 @@ impl WorkerConfig {
             base: BaseConfig::load(env)?,
             database_url: env.required_secret("WORKER_DATABASE_URL")?,
             keycloak_events: KeycloakEventConfig::load(env)?,
+            registration: RegistrationConfig::load(env)?,
+            notice_email: NoticeEmailConfig::load(env)?,
         })
     }
 }
@@ -517,6 +622,11 @@ mod tests {
                 "sintetis-uji-rahasia-0123456789abcdef",
             ),
             ("OBJECT_STORAGE_BUCKET_PREFIX", "rs-local-"),
+            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
+            (
+                "KEYCLOAK_REGISTRAR_SECRET",
+                "sintetis-registrar-0123456789abcdef",
+            ),
         ];
         for (k, v) in extra {
             all.retain(|(ek, _)| ek != k);
@@ -614,6 +724,14 @@ mod tests {
                 global: 3_000
             }
         );
+        assert_eq!(
+            c.registration.ip_budget,
+            RateBudget {
+                per_source: 30,
+                global: 3_000
+            }
+        );
+        assert_eq!(c.registration.credential.client_id, "rs-backend-registrar");
         // Rahasia tidak muncul di Debug (KEPUTUSAN-132).
         let dbg = format!("{c:?}");
         assert!(!dbg.contains("postgres://"), "{dbg}");
@@ -640,6 +758,8 @@ mod tests {
             "AUTH_ADMIN_JWKS_URL",
             "AUTH_ADMIN_AUDIENCE",
             "OBJECT_STORAGE_ENDPOINT",
+            "KEYCLOAK_ADMIN_URL",
+            "KEYCLOAK_REGISTRAR_SECRET",
         ] {
             let pairs: Vec<(&str, &str)> = [
                 ("API_DATABASE_URL", "postgres://x"),
@@ -657,6 +777,11 @@ mod tests {
                     "sintetis-uji-rahasia-0123456789abcdef",
                 ),
                 ("OBJECT_STORAGE_BUCKET_PREFIX", "rs-local-"),
+                ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
+                (
+                    "KEYCLOAK_REGISTRAR_SECRET",
+                    "sintetis-registrar-0123456789abcdef",
+                ),
             ]
             .into_iter()
             .filter(|(k, _)| *k != missing)
@@ -685,9 +810,21 @@ mod tests {
             ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
             ("KEYCLOAK_EVENT_SECRET_PASIEN", "rahasia-pasien"),
             ("KEYCLOAK_EVENT_SECRET_ADMIN", "rahasia-admin"),
+            ("KEYCLOAK_REGISTRAR_SECRET", "rahasia-registrar"),
+            ("DEPLOY_ENV", "local"),
+            ("NOTICE_EMAIL_FROM", "noreply@uji.invalid"),
+            ("NOTICE_SES_CONFIGURATION_SET", "rs-aplikasi"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:8200"),
+            ("OPENBAO_TOKEN", "token-rahasia-uji"),
+            ("SES_CREDENTIALS_KV_PATH", "ruang-sehat/ses/worker"),
         ]);
         let c = WorkerConfig::load(&ok).unwrap();
         assert_eq!(c.keycloak_events.options().realms.len(), 2);
+        assert_eq!(c.registration.verify_client_id, "rs-pasien-mobile");
+        assert_eq!(
+            c.notice_email.from_header(),
+            "Ruang Sehat <noreply@uji.invalid>"
+        );
         let dbg = format!("{c:?}");
         assert!(!dbg.contains("postgres://") && !dbg.contains("rahasia"));
         let no_db = EnvSource::from_pairs([("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081")]);

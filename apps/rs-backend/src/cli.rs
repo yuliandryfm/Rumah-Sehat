@@ -10,7 +10,9 @@ use crate::config::{
     ApiConfig, AuditRelayConfig, AuditVerifyConfig, EmailRelayConfig, WorkerConfig,
 };
 use crate::http_support::EnvelopeRenderer;
-use crate::modules::identity::api::AccountDirectory;
+use crate::modules::identity::api::{
+    AccountDirectory, EmailQuota, RESPONSE_FLOOR, Registration, RegistrationSettings,
+};
 use crate::modules::platform::api::{DatabaseReadiness, FileStorage, ReadinessCheck};
 use crate::rate_limit::RateLimiter;
 use audit_store::anchor::{AnchorStore, FileAnchorStore};
@@ -102,7 +104,7 @@ impl Command {
 /// Konfigurasi bertipe per subcommand (KEPUTUSAN-132): setiap proses hanya memuat yang dibutuhkannya.
 enum Loaded {
     Api(Box<ApiConfig>),
-    Worker(WorkerConfig),
+    Worker(Box<WorkerConfig>),
     AuditRelay(AuditRelayConfig),
     AuditVerify(AuditVerifyConfig),
     EmailRelay(Box<EmailRelayConfig>),
@@ -112,7 +114,7 @@ impl Loaded {
     fn load(command: Command, env: &EnvSource) -> Result<Self, ConfigError> {
         Ok(match command {
             Command::Api => Self::Api(Box::new(ApiConfig::load(env)?)),
-            Command::Worker => Self::Worker(WorkerConfig::load(env)?),
+            Command::Worker => Self::Worker(Box::new(WorkerConfig::load(env)?)),
             Command::AuditRelay => Self::AuditRelay(AuditRelayConfig::load(env)?),
             Command::AuditVerify => Self::AuditVerify(AuditVerifyConfig::load(env)?),
             Command::EmailRelay => Self::EmailRelay(Box::new(EmailRelayConfig::load(env)?)),
@@ -158,7 +160,7 @@ pub fn run(args: &[String], env: &EnvSource) -> ExitCode {
     }
     match loaded {
         Loaded::Api(config) => run_api(*config),
-        Loaded::Worker(config) => run_worker(config),
+        Loaded::Worker(config) => run_worker(*config),
         Loaded::AuditRelay(config) => run_audit_relay(config),
         Loaded::AuditVerify(config) => run_audit_verify(config),
         Loaded::EmailRelay(config) => run_email_relay(*config),
@@ -288,9 +290,19 @@ fn run_email_relay(config: EmailRelayConfig) -> ExitCode {
 /// `worker`: pengambil event Keycloak E-01–E-04 ke `audit_outbox`, satu aktif (kunci 7001002), instans lain
 /// siaga; berhenti pada SIGINT/SIGTERM (ADR-011 butir 10, F1-T34).
 fn run_worker(config: WorkerConfig) -> ExitCode {
-    use crate::modules::identity::api::{PullerSettings, run_puller};
+    use crate::modules::identity::api::{
+        NoticeSender, PullerSettings, RegistrationJobSettings, RegistrationJobs, SesNoticeSender,
+        run_puller, run_registration_jobs,
+    };
     let Some(runtime) = runtime() else {
         return ExitCode::FAILURE;
+    };
+    let registrar = match config.registration.client() {
+        Ok(c) => Arc::new(c),
+        Err(_) => {
+            tracing::error!("keycloak_registrar_client_invalid");
+            return ExitCode::FAILURE;
+        }
     };
     let events = config.keycloak_events;
     let client = match events.client() {
@@ -312,9 +324,71 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         realms = settings.options.realms.len(),
         "worker_starting"
     );
+    let notice = config.notice_email;
+    let verify_client_id = config.registration.verify_client_id;
+    let jobs_db_url = settings.database_url.clone();
     runtime.block_on(async move {
+        // Job pendaftaran (F1-T50): kunci SES dari OpenBao saat start (rotasi = restart), email aplikasi lewat
+        // adaptor SES v2 langsung (ADR-026 butir 7).
+        let openbao = crypto::OpenBaoConfig {
+            address: notice.openbao_addr.clone(),
+            token: notice.openbao_token.clone(),
+            timeout: OPENBAO_TIMEOUT,
+        };
+        let credentials =
+            match ses::load_from_openbao(&openbao, &notice.ses_kv_mount, &notice.ses_kv_path).await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::error!(error = %e, "worker_ses_credentials_failed");
+                    return;
+                }
+            };
+        let ses_client = match ses::SesClient::new(&ses::SesConfig {
+            local_endpoint: notice.ses_local_endpoint.clone(),
+            ca_file: notice.ses_ca_file.clone(),
+            timeout: Duration::from_millis(notice.ses_timeout_ms),
+            configuration_set: notice.ses_configuration_set.clone(),
+            credentials,
+        }) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::error!(error = %e, "worker_ses_setup_failed");
+                return;
+            }
+        };
+        let pool = match PgPoolOptions::new()
+            .max_connections(4)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_lazy(jobs_db_url.expose())
+        {
+            Ok(p) => p,
+            Err(_) => {
+                tracing::error!("worker_database_url_invalid");
+                return;
+            }
+        };
+        let notices: Arc<dyn NoticeSender> = Arc::new(SesNoticeSender::new(
+            ses_client,
+            notice.from_address.clone(),
+            notice.from_header(),
+            Arc::clone(&clock),
+        ));
+        let jobs = Arc::new(RegistrationJobs::new(
+            pool,
+            registrar,
+            notices,
+            Arc::clone(&clock),
+            verify_client_id,
+        ));
+        let job_settings = RegistrationJobSettings {
+            poll_interval: Duration::from_secs(2),
+            lease: time::Duration::seconds(60),
+            backoff: (time::Duration::seconds(30), time::Duration::minutes(30)),
+        };
         tokio::select! {
             () = run_puller(settings, client, clock) => {}
+            () = run_registration_jobs(jobs, job_settings) => {}
             () = shutdown_signal() => {}
         }
     });
@@ -420,6 +494,22 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         op_timeout: Duration::from_millis(config.valkey_op_timeout_ms),
     })
     .map_err(|_| setup_failed("api_valkey_url"))?;
+    // Pendaftaran pasien (F1-T50): klien Admin REST realm pasien, kuota email per alamat di Valkey.
+    let registrar = config
+        .registration
+        .client()
+        .map_err(|_| setup_failed("keycloak_registrar"))?;
+    let registration = Registration::new(
+        pool.clone(),
+        Arc::clone(&clock),
+        Arc::new(registrar),
+        EmailQuota::new(valkey.clone()),
+        RateLimiter::with_window(config.registration.ip_budget, Duration::from_secs(3600)),
+        RegistrationSettings {
+            verify_client_id: config.registration.verify_client_id.clone(),
+            response_floor: RESPONSE_FLOOR,
+        },
+    );
     // Resolver akun + penjaga sesi yang dicabut (F1-T33): Valkey dengan cadangan PostgreSQL (RT-18).
     let directory = Arc::new(AccountDirectory::new(
         pool.clone(),
@@ -449,6 +539,7 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
             public_content_limit: Arc::new(RateLimiter::new(config.public_rate)),
             public_image_limit: Arc::new(RateLimiter::new(config.public_rate)),
             consent_text_limit: Arc::new(RateLimiter::new(config.public_rate)),
+            registration: Arc::new(registration),
         },
     );
     let router = build_router(state, auth, directory.clone(), directory, denials).map_err(|e| {

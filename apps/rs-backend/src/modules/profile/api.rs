@@ -8,10 +8,26 @@
 
 use super::repo;
 use authz::CareRecipientOwner;
-use foundation::Uuid;
-use sqlx::PgPool;
+use foundation::{Uuid, new_id};
+use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
 
 pub use super::error::ProfileError;
+
+/// Membuat profil pasien (`patient`, status pemrosesan `normal`) untuk akun `account_id` di transaksi milik
+/// pemanggil (pendaftaran F1-T50, KEPUTUSAN-114). Nama dan data diri diisi kemudian (US-105). Mengembalikan
+/// `patient.id`.
+pub async fn create_patient(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<Uuid, ProfileError> {
+    let id = new_id();
+    repo::insert_patient(conn, id, account_id, now)
+        .await
+        .map_err(|_| ProfileError::Database)?;
+    Ok(id)
+}
 
 /// Pemilik penerima layanan `care_recipient_id` (`patient.account_id`, `is_account_owner`). `None` bila
 /// penerima layanan atau pasiennya tidak ada atau terhapus (ADR-003).

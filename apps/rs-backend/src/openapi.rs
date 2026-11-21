@@ -127,7 +127,10 @@ pub struct PublicApiDoc;
         description = "Endpoint aplikasi pasien. Endpoint tanpa login hanya untuk teks persetujuan dan pendaftaran (US-101, US-104). Format respons: ADR-023.",
         version = env!("CARGO_PKG_VERSION")
     ),
-    tags((name = "consent", description = "Persetujuan pemrosesan data (US-104)"))
+    tags(
+        (name = "consent", description = "Persetujuan pemrosesan data (US-104)"),
+        (name = "registration", description = "Pendaftaran pasien (US-101)")
+    )
 )]
 pub struct PatientApiDoc;
 

@@ -15,6 +15,10 @@ pub enum PublicReason {
     PublicContent,
     /// Halaman verifikasi resep dengan kode acak (US-309 AC6–AC8).
     PrescriptionVerification,
+    /// Pendaftaran akun lewat backend dan kirim ulang verifikasi email, sebelum pengguna dapat masuk (ADR-011
+    /// butir 6, US-101 AC2b; F1-T50). Wajib dengan batas laju per alamat IP dan respons yang tidak membedakan
+    /// akun terdaftar (UP-73).
+    AccountRegistration,
 }
 
 /// Syarat akses endpoint terautentikasi. Dibangun lewat [`Policy`]; tanpa konstruktor publik supaya

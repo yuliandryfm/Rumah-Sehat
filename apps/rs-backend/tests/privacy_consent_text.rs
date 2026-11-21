@@ -66,6 +66,7 @@ async fn spawn(pool: &PgPool, clock: Arc<FixedClock>, limit: Arc<RateLimiter>) -
             public_content_limit: common::roomy_limiter(),
             public_image_limit: common::roomy_limiter(),
             consent_text_limit: limit,
+            registration: common::unused_registration(pool.clone()),
         },
     );
     common::spawn_app(

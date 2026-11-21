@@ -12,7 +12,10 @@ use foundation::{Clock, SystemClock};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState, build_router};
 use rs_backend::http_support::EnvelopeRenderer;
-use rs_backend::modules::identity::api::AccountDirectory;
+use rs_backend::modules::identity::api::{
+    AccountDirectory, EmailQuota, RealmCredential, RegistrarClient, Registration,
+    RegistrationSettings,
+};
 use rs_backend::modules::platform::api::{FileStorage, FileStorageConfig, ReadinessCheck};
 use rs_backend::rate_limit::{RateBudget, RateLimiter};
 use serde_json::{Value, json};
@@ -61,6 +64,39 @@ pub fn roomy_limiter() -> Arc<RateLimiter> {
         per_source: 10_000,
         global: 10_000,
     }))
+}
+
+/// Layanan pendaftaran dengan Keycloak dan Valkey yang tidak terjangkau (untuk test yang tidak menguji
+/// pendaftaran, F1-T50).
+pub fn unused_registration(pool: PgPool) -> Arc<Registration> {
+    let client = RegistrarClient::new(
+        "http://127.0.0.1:9".parse().unwrap(),
+        std::time::Duration::from_millis(200),
+        RealmCredential {
+            client_id: "rs-backend-registrar".into(),
+            secret: foundation::Sensitive::new("sintetis-registrar-tidak-dipakai".into()),
+        },
+    )
+    .unwrap();
+    let valkey = Valkey::connect_lazy(&ValkeyConfig {
+        url: foundation::Sensitive::new("redis://127.0.0.1:9".to_string()),
+        op_timeout: std::time::Duration::from_millis(50),
+    })
+    .unwrap();
+    Arc::new(Registration::new(
+        pool,
+        Arc::new(SystemClock),
+        Arc::new(client),
+        EmailQuota::new(valkey),
+        RateLimiter::new(RateBudget {
+            per_source: 10_000,
+            global: 10_000,
+        }),
+        RegistrationSettings {
+            verify_client_id: "rs-pasien-mobile".into(),
+            response_floor: std::time::Duration::from_millis(900),
+        },
+    ))
 }
 
 /// Pool yang tidak pernah tersambung (untuk test tanpa database).
@@ -181,6 +217,7 @@ pub async fn spawn(readiness: Vec<Arc<dyn ReadinessCheck>>) -> SocketAddr {
             public_content_limit: roomy_limiter(),
             public_image_limit: roomy_limiter(),
             consent_text_limit: roomy_limiter(),
+            registration: unused_registration(unreachable_pool()),
         },
     );
     spawn_app(

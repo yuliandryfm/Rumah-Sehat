@@ -56,6 +56,107 @@
           }
         }
       }
+    },
+    "/patient/v1/registrations": {
+      "post": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "Pendaftaran pasien dengan email dan password (US-101 AC1–AC4, US-104 AC2, AC5). Respons sukses sama untuk\nemail baru dan email yang sudah terdaftar, dan ditahan sampai 900 ms sejak permintaan diterima (UP-73).",
+        "operationId": "registration_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Diterima: periksa email (email baru maupun terdaftar, tidak dibedakan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationAcceptedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Versi teks persetujuan sudah berganti; muat ulang teks (4090101).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid atau persetujuan wajib tidak dipilih.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas laju per alamat IP terlampaui.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia; coba lagi.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -287,6 +388,91 @@
             "example": "Format email tidak valid"
           }
         }
+      },
+      "RegistrationAcceptedDto": {
+        "type": "object",
+        "description": "Hasil pendaftaran: sama untuk email baru dan email terdaftar (US-101 AC3).",
+        "required": [
+          "next_step"
+        ],
+        "properties": {
+          "next_step": {
+            "type": "string",
+            "description": "Langkah berikutnya: periksa email (tautan verifikasi atau petunjuk masuk).",
+            "example": "check_email"
+          }
+        }
+      },
+      "RegistrationAcceptedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pendaftaran diterima (ADR-023 butir 1).",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RegistrationAcceptedDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2020000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Diterima untuk diproses"
+          }
+        }
+      },
+      "RegistrationRequest": {
+        "type": "object",
+        "description": "Isian pendaftaran (US-101 AC1, US-104 AC2).",
+        "required": [
+          "email",
+          "password",
+          "consent_text_version_id",
+          "accepted_consent_item_ids"
+        ],
+        "properties": {
+          "accepted_consent_item_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Butir persetujuan yang dicentang; butir wajib harus ada (US-101 AC4).",
+            "example": [
+              "01a2008d-7400-7000-8000-0000000000e2"
+            ],
+            "maxItems": 20,
+            "minItems": 1
+          },
+          "consent_text_version_id": {
+            "type": "string",
+            "description": "Versi teks persetujuan yang ditampilkan (`GET /patient/v1/consent-texts/current`).",
+            "example": "01a2008d-7400-7000-8000-000000000a49",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email (menjadi username). Huruf besar/kecil tidak dibedakan.",
+            "example": "pasien.contoh@example.com",
+            "maxLength": 254,
+            "pattern": "^[A-Za-z0-9_+-]+(\\.[A-Za-z0-9_+-]+)*@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "Password 8–128 karakter, semua karakter boleh, tidak sama dengan email (NFR-SEC-03).",
+            "example": "kata-sandi-contoh-panjang",
+            "maxLength": 128,
+            "minLength": 8
+          }
+        },
+        "additionalProperties": false
       }
     }
   },
@@ -294,6 +480,10 @@
     {
       "name": "consent",
       "description": "Persetujuan pemrosesan data (US-104)"
+    },
+    {
+      "name": "registration",
+      "description": "Pendaftaran pasien (US-101)"
     }
   ]
 }

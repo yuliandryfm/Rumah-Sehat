@@ -1,15 +1,27 @@
 //! Use case modul `privacy`.
 //!
+//! F1-T50: bukti persetujuan pendaftaran dan event E-13 di transaksi teraudit pemanggil (US-104 AC2).
+//!
 //! F1-T49: versi teks persetujuan yang berlaku beserta butirnya (US-104 AC1, AC3). Versi dipilih menurut jam
 //! server aplikasi (`Clock`, KEPUTUSAN-131), bukan jam database, sehingga versi baru tampil tepat mulai
 //! `effective_from` dan perilaku itu dapat diuji dengan jam tetap.
 
 use super::domain::{ConsentContent, ConsentItem, PATIENT_DATA_PROCESSING, parse_content};
 use super::error::PrivacyError;
-use super::repo;
-use foundation::{Clock, Uuid};
+use super::repo::{self, NewConsentRecord};
+use audit::{
+    Actor, AuditContext, AuditEvent, Code, EventCode, FieldChange, FieldRule, ObjectPolicy,
+    ObjectRef, Outcome, Value,
+};
+use foundation::{Clock, Uuid, new_id};
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
+
+/// Objek E-13: satu bukti persetujuan (DD A3.3); nilai yang boleh dicatat hanya kode butir dan aksinya.
+pub(super) static CONSENT_RECORD_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
+    "consent_record",
+    &[FieldRule::value("item_code"), FieldRule::value("action")],
+);
 
 /// Versi teks persetujuan yang berlaku beserta butirnya.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,5 +99,87 @@ pub(super) async fn current_text(
             tracing::error!("consent_text_missing");
             Err(PrivacyError::Unavailable)
         }
+    }
+}
+
+/// Versi teks persetujuan pemrosesan data pasien yang berlaku menurut `clock`. `None` bila belum ada.
+pub async fn active_consent_text(
+    pool: &PgPool,
+    clock: &dyn Clock,
+) -> Result<Option<ActiveConsentText>, PrivacyError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|_| PrivacyError::Unavailable)?;
+    active_text(&mut conn, clock.now()).await
+}
+
+/// Menulis bukti persetujuan `granted` kanal `patient_app` untuk setiap butir terpilih `items` versi
+/// `version_id` milik pasien `patient_id` (akun `account_id`) di transaksi pemanggil (KEPUTUSAN-114), lalu
+/// mengembalikan event E-13 per butir untuk ditulis pustaka audit di transaksi yang sama (ADR-009 butir 2).
+/// Waktu bukti = jam server database (trigger `tg_consent_record_server_time`).
+pub async fn record_registration_consent(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    account_id: Uuid,
+    version_id: Uuid,
+    items: &[ConsentItem],
+    ctx: &AuditContext,
+    correlation_id: Uuid,
+) -> Result<Vec<AuditEvent>, PrivacyError> {
+    let audit_err = |_| PrivacyError::Internal("audit_event");
+    let mut events = Vec::with_capacity(items.len());
+    for item in items {
+        let id = new_id();
+        repo::insert_record(
+            &mut *conn,
+            &NewConsentRecord {
+                id,
+                patient_id,
+                consent_text_version_id: version_id,
+                consent_item_id: item.id,
+                action: "granted",
+                channel: "patient_app",
+                correlation_id,
+            },
+        )
+        .await
+        .map_err(|_| PrivacyError::Unavailable)?;
+        let actor = Actor::account(
+            account_id,
+            Code::new("patient").map_err(audit_err)?,
+            Vec::new(),
+        );
+        events.push(
+            AuditEvent::new(
+                EventCode::E13,
+                Code::new("consent_granted").map_err(audit_err)?,
+                actor,
+                ObjectRef::with_uuid(&CONSENT_RECORD_OBJECT, id),
+            )
+            .change(FieldChange::new(
+                "item_code",
+                None,
+                Some(Value::code(&item.item_code).map_err(audit_err)?),
+            ))
+            .change(FieldChange::new(
+                "action",
+                None,
+                Some(Value::code("granted").map_err(audit_err)?),
+            ))
+            .outcome(Outcome::success())
+            .context(ctx),
+        );
+    }
+    Ok(events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consent_record_audit_policy_is_valid() {
+        assert!(CONSENT_RECORD_OBJECT.validate().is_ok());
     }
 }
