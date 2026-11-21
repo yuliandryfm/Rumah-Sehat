@@ -21,6 +21,10 @@
 //!    per alamat tujuan (diam; KEPUTUSAN-192).
 //! 5. Respons sukses identik untuk kedua kasus (202 `2020000`), ditahan sampai 900 ms sejak permintaan diterima
 //!    (§2.7 butir 4). Selisih bila suatu jalur melewati 900 ms tetap terlihat dan diukur test.
+//!
+//! F1-T51: kirim ulang tautan verifikasi (US-101 AC2b) lewat [`Registration::resend_verification`]; tautan
+//! berlaku 24 jam ([`VERIFY_LINK_LIFESPAN`], AC2), sekali verifikasi; tautan kedaluwarsa, sudah dipakai, atau
+//! untuk email yang sudah terverifikasi ditangani halaman Keycloak tanpa mengubah status (SRC-642).
 
 use super::error::RegistrationError;
 use super::jobs_registration::{enqueue_delete_orphan, verification_job};
@@ -86,14 +90,15 @@ pub struct Registration {
     client: Arc<RegistrarClient>,
     quota: EmailQuota,
     ip_limit: RateLimiter,
+    resend_ip_limit: RateLimiter,
     settings: RegistrationSettings,
 }
 
 // ------------------------------------------------------------------------------------------- aturan murni
 
-fn local_ok(local: &str) -> bool {
+fn local_ok(local: &str, limits: bool) -> bool {
     !local.is_empty()
-        && local.len() <= MAX_LOCAL_LEN
+        && (!limits || local.len() <= MAX_LOCAL_LEN)
         && local.split('.').all(|atom| {
             !atom.is_empty()
                 && atom
@@ -102,12 +107,12 @@ fn local_ok(local: &str) -> bool {
         })
 }
 
-fn domain_ok(domain: &str) -> bool {
+fn domain_ok(domain: &str, limits: bool) -> bool {
     let labels: Vec<&str> = domain.split('.').collect();
     labels.len() >= 2
         && labels.iter().all(|l| {
             !l.is_empty()
-                && l.len() <= 63
+                && (!limits || l.len() <= 63)
                 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 && !l.starts_with('-')
                 && !l.ends_with('-')
@@ -120,12 +125,23 @@ fn domain_ok(domain: &str) -> bool {
 /// dan email (EmailValidationUtil, UsernameProhibitedCharactersValidator; SRC-645), sehingga email yang lolos di
 /// sini tidak ditolak Keycloak karena bentuknya. Sama dengan `pattern` skema OpenAPI isian `email`.
 pub fn normalize_email(raw: &str) -> Option<String> {
+    grammar(raw, true)
+}
+
+/// Apakah `raw` cocok dengan pola skema [`EMAIL_PATTERN`] (tata bahasa tanpa batas panjang bagian lokal dan
+/// label). Kirim ulang verifikasi memakai ini: email yang cocok pola tetapi melewati batas panjang tidak mungkin
+/// milik akun, sehingga dijawab sama dengan email tak terdaftar (US-101 AC2b), bukan 422.
+pub fn matches_email_pattern(raw: &str) -> bool {
+    grammar(raw, false).is_some()
+}
+
+fn grammar(raw: &str, limits: bool) -> Option<String> {
     let e = raw.to_ascii_lowercase();
     if e.is_empty() || e.len() > MAX_EMAIL_LEN || !e.is_ascii() {
         return None;
     }
     let (local, domain) = e.split_once('@')?;
-    (local_ok(local) && domain_ok(domain)).then_some(e)
+    (local_ok(local, limits) && domain_ok(domain, limits)).then_some(e)
 }
 
 /// Pola isian email di skema OpenAPI (padanan [`normalize_email`]; batas panjang bagian lokal 64 dan label 63
@@ -252,13 +268,15 @@ fn consent_required() -> FieldError {
 struct TxStage(&'static str);
 
 impl Registration {
-    /// Layanan pendaftaran. `ip_limit` = anggaran per alamat IP (jendela pembatas).
+    /// Layanan pendaftaran. `ip_limit` dan `resend_ip_limit` = anggaran per alamat IP pendaftaran dan kirim
+    /// ulang verifikasi (pembatas terpisah).
     pub fn new(
         pool: PgPool,
         clock: Arc<dyn Clock>,
         client: Arc<RegistrarClient>,
         quota: EmailQuota,
         ip_limit: RateLimiter,
+        resend_ip_limit: RateLimiter,
         settings: RegistrationSettings,
     ) -> Self {
         Self {
@@ -267,6 +285,7 @@ impl Registration {
             client,
             quota,
             ip_limit,
+            resend_ip_limit,
             settings,
         }
     }
@@ -286,6 +305,82 @@ impl Registration {
                 Err(RegistrationError::RateLimited)
             }
         }
+    }
+
+    /// Batas laju kirim ulang verifikasi per alamat IP (US-101 AC2b: lebih dari 30 per 60 menit → 429).
+    pub fn check_resend_ip(
+        &self,
+        ip: Option<IpAddr>,
+        route: &'static str,
+    ) -> Result<(), RegistrationError> {
+        match self.resend_ip_limit.check(ip) {
+            Verdict::Allowed => Ok(()),
+            Verdict::Limited { first } => {
+                if first {
+                    security::rate_limited(None, route);
+                }
+                Err(RegistrationError::RateLimited)
+            }
+        }
+    }
+
+    /// Kirim ulang tautan verifikasi email (F1-T51; US-101 AC2b). Respons sama untuk email terdaftar atau
+    /// tidak, terverifikasi atau belum, dan ditahan sampai batas waktu tetap yang sama dengan pendaftaran. Email
+    /// hanya dijadwalkan bila akun pasien ada, email belum terverifikasi, dan kuota alamat tujuan (1/60 detik,
+    /// 5/60 menit) masih ada; tautan yang terkirim lebih dulu tetap berlaku sampai kedaluwarsa (AC2b butir 3).
+    pub async fn resend_verification(
+        &self,
+        raw_email: &str,
+        started: Instant,
+    ) -> Result<(), RegistrationError> {
+        if !matches_email_pattern(raw_email) {
+            return Err(RegistrationError::Validation(vec![email_error()]));
+        }
+        let result = match normalize_email(raw_email) {
+            Some(email) => self.resend_inner(&email).await,
+            None => Ok(()),
+        };
+        tokio::time::sleep_until(started + self.settings.response_floor).await;
+        result
+    }
+
+    async fn resend_inner(&self, email: &str) -> Result<(), RegistrationError> {
+        let user = self
+            .client
+            .find_user_by_email(email, self.clock.as_ref())
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "resend_keycloak_unavailable");
+                RegistrationError::Unavailable
+            })?;
+        let Some(user) = user.filter(|u| !u.email_verified) else {
+            return Ok(());
+        };
+        // Tanpa akun aplikasi (user Keycloak yatim menunggu kompensasi) tidak ada tautan: akun tanpa persetujuan
+        // tidak pernah dapat diaktifkan (US-101 AC4).
+        let account = match repo::patient_account_by_subject(&self.pool, &user.id.to_string()).await
+        {
+            Ok(Some(a)) => a,
+            Ok(None) => return Ok(()),
+            Err(_) => {
+                // Diam: 503 di sini hanya muncul untuk email yang ada dan belum terverifikasi (membuka akun).
+                tracing::warn!("resend_account_lookup_failed");
+                return Ok(());
+            }
+        };
+        if self.quota.take(NoticeKind::Verification, account).await
+            && super::jobs_registration::enqueue_verification(
+                &self.pool,
+                user.id,
+                account,
+                self.clock.now(),
+            )
+            .await
+            .is_err()
+        {
+            tracing::warn!("resend_enqueue_failed");
+        }
+        Ok(())
     }
 
     /// Menjalankan pendaftaran. `started` = saat permintaan diterima (dasar batas waktu tetap respons).
@@ -597,6 +692,9 @@ mod tests {
         assert_eq!(normalize_email(&long_local), None);
         let long_label = format!("a@{}.com", "b".repeat(64));
         assert_eq!(normalize_email(&long_label), None);
+        // Cocok pola skema walau melewati batas panjang (kirim ulang menjawab seperti email tak terdaftar).
+        assert!(matches_email_pattern(&long_label) && matches_email_pattern(&long_local));
+        assert!(!matches_email_pattern("a..b@example.com"));
     }
 
     // trace: US-101 AC1a

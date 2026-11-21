@@ -230,14 +230,14 @@ mod tests {
     fn every_patient_route_is_under_patient_v1_with_policy() {
         let router = patient_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.len(), 3);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             let expected = match (method.as_str(), path.as_str()) {
                 ("GET", "/patient/v1/consent-texts/current") => {
                     Policy::Public(PublicReason::PublicContent)
                 }
-                ("POST", "/patient/v1/registrations") => {
+                ("POST", "/patient/v1/registrations" | "/patient/v1/email-verifications") => {
                     Policy::Public(PublicReason::AccountRegistration)
                 }
                 other => panic!("rute pasien tak terduga {other:?}"),

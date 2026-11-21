@@ -92,6 +92,10 @@ pub fn unused_registration(pool: PgPool) -> Arc<Registration> {
             per_source: 10_000,
             global: 10_000,
         }),
+        RateLimiter::new(RateBudget {
+            per_source: 10_000,
+            global: 10_000,
+        }),
         RegistrationSettings {
             verify_client_id: "rs-pasien-mobile".into(),
             response_floor: std::time::Duration::from_millis(900),

@@ -1,4 +1,5 @@
-//! Pendaftaran pasien native (F1-T50; T1 autentikasi + persetujuan): US-101 AC1, AC1a, AC1b, AC1c, AC3, AC4;
+//! Pendaftaran pasien native (F1-T50) dan kirim ulang tautan verifikasi (F1-T51, US-101 AC2b); T1 autentikasi +
+//! persetujuan: US-101 AC1, AC1a, AC1b, AC1c, AC3, AC4;
 //! US-104 AC2, AC5; ADR-011 butir 6; klarifikasi §2.7 (UP-73 opsi B), T-02, T-04.
 //!
 //! Keycloak di test ini adalah tiruan Admin REST yang setia di 127.0.0.1 (proses test). Bentuk permintaan dan
@@ -134,6 +135,9 @@ async fn kc_find(
     h: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
+    if s.down.load(Ordering::SeqCst) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     if !authorized(&h) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -274,6 +278,13 @@ async fn fixture_with(valkey: Valkey, per_ip: u32) -> Fixture {
         Arc::clone(&clock),
         registrar(kc_addr),
         EmailQuota::new(valkey),
+        RateLimiter::with_window(
+            RateBudget {
+                per_source: per_ip,
+                global: 100_000,
+            },
+            Duration::from_secs(3600),
+        ),
         RateLimiter::with_window(
             RateBudget {
                 per_source: per_ip,
@@ -871,4 +882,85 @@ async fn keycloak_unavailable_is_service_unavailable_without_account() {
     assert_eq!(r.status, 503, "{}", r.body);
     assert!(f.account(&e).await.is_none());
     assert!(!r.body.contains(&e));
+}
+
+// ------------------------------------------------------------------------------------ kirim ulang (F1-T51)
+
+const RESEND: &str = "/patient/v1/email-verifications";
+
+impl Fixture {
+    async fn resend(&self, email: &str) -> Resp {
+        request_json(self.addr, "POST", RESEND, &[], &json!({"email": email})).await
+    }
+}
+
+// trace: US-101 AC2b (respons sama terdaftar atau tidak; email hanya bila belum terverifikasi; kuota per alamat)
+#[tokio::test]
+async fn resend_is_uniform_and_queues_link_only_for_unverified_account_within_quota() {
+    let _g = SERIAL.lock().await;
+    let vk = valkey_support::ValkeyContainer::start();
+    let f = fixture_with(vk.client(Duration::from_millis(250)), 100_000).await;
+    let unverified = email();
+    assert_accepted(&f.post(&body(&unverified)).await);
+    let (unverified_id, _, _) = f.account(&unverified).await.unwrap();
+    let verified = email();
+    assert_accepted(&f.post(&body(&verified)).await);
+    let (verified_id, _, _) = f.account(&verified).await.unwrap();
+    f.kc.users.lock().unwrap().get_mut(&verified).unwrap().1 = true;
+    let jobs = |id| f.jobs("identity_send_verification_email", "account_id", id);
+    let before_unverified = jobs(unverified_id).await;
+    let before_verified = jobs(verified_id).await;
+
+    let started = Instant::now();
+    let a = f.resend(&unverified.to_uppercase()).await;
+    assert!(started.elapsed() >= Duration::from_millis(900));
+    let b = f.resend(&verified).await;
+    let c = f.resend(&email()).await;
+    for r in [&a, &b, &c] {
+        assert_accepted(r);
+    }
+    assert_eq!(shape(&a), shape(&b));
+    assert_eq!(shape(&a), shape(&c));
+    assert_eq!(
+        jobs(unverified_id).await,
+        before_unverified + 1,
+        "belum terverifikasi: tautan dijadwalkan"
+    );
+    assert_eq!(
+        jobs(verified_id).await,
+        before_verified,
+        "sudah terverifikasi: tidak ada email"
+    );
+    // Dalam 60 detik: permintaan berikutnya tidak menjadwalkan email, respons tetap sama.
+    let again = f.resend(&unverified).await;
+    assert_eq!(shape(&again), shape(&a));
+    assert_eq!(jobs(unverified_id).await, before_unverified + 1);
+}
+
+// trace: US-101 AC2b (lebih dari batas per IP → 4290001)
+#[tokio::test]
+async fn resend_is_rate_limited_per_ip() {
+    let _g = SERIAL.lock().await;
+    let f = fixture_with(unreachable_valkey(), 2).await;
+    assert_eq!(f.resend("bukan-email").await.status, 422);
+    assert_eq!(f.resend("bukan-email").await.status, 422);
+    let r = f.resend("bukan-email").await;
+    assert_eq!(r.status, 429, "{}", r.body);
+    assert_eq!(r.json()["response_code"], "4290001");
+    // Anggaran pendaftaran terpisah dari kirim ulang.
+    let mut b = body(&email());
+    b["accepted_consent_item_ids"] = json!([]);
+    assert_eq!(f.post(&b).await.status, 422);
+}
+
+// KU-02: Keycloak tidak tersedia → 503 untuk semua email (tidak membuka keberadaan akun).
+#[tokio::test]
+async fn resend_with_keycloak_down_is_unavailable_for_any_email() {
+    let _g = SERIAL.lock().await;
+    let f = fixture().await;
+    f.kc.down.store(true, Ordering::SeqCst);
+    let r = f.resend(&email()).await;
+    assert_eq!(r.status, 503, "{}", r.body);
+    // Cocok pola skema tetapi label > 63 karakter: tidak mungkin milik akun, dijawab seperti email tak terdaftar.
+    assert_accepted(&f.resend(&format!("a@{}.com", "b".repeat(64))).await);
 }

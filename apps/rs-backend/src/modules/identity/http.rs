@@ -1,4 +1,5 @@
-//! Handler modul `identity` untuk API pasien tanpa login (`/patient/v1`): pendaftaran (F1-T50). Handler membaca
+//! Handler modul `identity` untuk API pasien tanpa login (`/patient/v1`): pendaftaran (F1-T50) dan kirim ulang
+//! tautan verifikasi email (F1-T51). Handler membaca
 //! permintaan, memanggil satu fungsi use case, dan memetakan hasil ke envelope ADR-023.
 
 use super::error::RegistrationError;
@@ -22,9 +23,32 @@ use utoipa::ToSchema;
 use utoipa_axum::routes;
 
 const REGISTER_ROUTE: &str = "/patient/v1/registrations";
+const RESEND_ROUTE: &str = "/patient/v1/email-verifications";
 
 pub(super) fn router() -> PolicyRouter<AppState> {
-    PolicyRouter::new().routes(policy::registration(), routes!(register))
+    PolicyRouter::new()
+        .routes(policy::registration(), routes!(register))
+        .routes(policy::registration(), routes!(resend_verification))
+}
+
+/// Permintaan kirim ulang tautan verifikasi email (US-101 AC2b).
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ResendVerificationRequest {
+    /// Email akun. Huruf besar/kecil tidak dibedakan.
+    #[schema(
+        example = "pasien.contoh@example.com",
+        max_length = 254,
+        pattern = r"^[A-Za-z0-9_+-]+(\.[A-Za-z0-9_+-]+)*@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$"
+    )]
+    email: String,
+}
+
+impl std::fmt::Debug for ResendVerificationRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResendVerificationRequest")
+            .finish_non_exhaustive()
+    }
 }
 
 /// Isian pendaftaran (US-101 AC1, US-104 AC2).
@@ -189,6 +213,52 @@ async fn register(
     }
 }
 
+/// Kirim ulang tautan verifikasi email (US-101 AC2b). Respons sama untuk email terdaftar atau tidak; email hanya
+/// dikirim bila akun ada dan belum terverifikasi, paling banyak 1 kali per 60 detik dan 5 kali per 60 menit per
+/// alamat. Tautan berlaku 24 jam (AC2).
+#[utoipa::path(
+    post,
+    path = "/patient/v1/email-verifications",
+    tag = "registration",
+    operation_id = "email_verification_resend",
+    request_body(content = ResendVerificationRequest, content_type = "application/json"),
+    responses(
+        (status = 202, description = "Diterima: periksa email (sama untuk email terdaftar atau tidak).", body = RegistrationAcceptedEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 422, description = "Format email tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Lebih dari batas per alamat IP (4290001).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 503, description = "Layanan tidak tersedia; coba lagi.", body = ErrorEnvelope, content_type = "application/problem+json")
+    )
+)]
+async fn resend_verification(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    addr: ClientAddr,
+    body: Result<Json<ResendVerificationRequest>, JsonRejection>,
+) -> Response {
+    let started = tokio::time::Instant::now();
+    let registration = state.registration();
+    if let Err(e) = registration.check_resend_ip(addr.0, RESEND_ROUTE) {
+        return fail(&state, cid, e);
+    }
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    match registration.resend_verification(&req.email, started).await {
+        Ok(()) => ApiSuccess(
+            Success::accepted(RegistrationAcceptedDto {
+                next_step: "check_email",
+            })
+            .with_correlation_id(cid),
+        )
+        .into_response(),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::modules::identity::registration::EMAIL_PATTERN;
@@ -201,5 +271,8 @@ mod tests {
         let pattern =
             &json["components"]["schemas"]["RegistrationRequest"]["properties"]["email"]["pattern"];
         assert_eq!(pattern, EMAIL_PATTERN);
+        let resend = &json["components"]["schemas"]["ResendVerificationRequest"]["properties"]["email"]
+            ["pattern"];
+        assert_eq!(resend, EMAIL_PATTERN);
     }
 }

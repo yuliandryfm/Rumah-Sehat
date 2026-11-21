@@ -60,6 +60,17 @@ pub(super) fn verification_job(
     ))
 }
 
+/// Menjadwalkan email verifikasi di luar transaksi (kirim ulang, F1-T51).
+pub(super) async fn enqueue_verification(
+    pool: &PgPool,
+    kc_id: Uuid,
+    account_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), JobError> {
+    platform_jobs::enqueue(pool, &verification_job(kc_id, account_id, now)?).await?;
+    Ok(())
+}
+
 /// Menjadwalkan email "Anda sudah punya akun" untuk akun `account_id`.
 pub(super) async fn enqueue_exists_notice(
     pool: &PgPool,

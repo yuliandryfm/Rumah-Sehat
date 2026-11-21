@@ -505,6 +505,7 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         Arc::new(registrar),
         EmailQuota::new(valkey.clone()),
         RateLimiter::with_window(config.registration.ip_budget, Duration::from_secs(3600)),
+        RateLimiter::with_window(config.registration.ip_budget, Duration::from_secs(3600)),
         RegistrationSettings {
             verify_client_id: config.registration.verify_client_id.clone(),
             response_floor: RESPONSE_FLOOR,

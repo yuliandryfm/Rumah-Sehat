@@ -12,7 +12,8 @@ Dua kelompok pemeriksaan:
   `realm-management/view-events`, cakupan `kc-admin-api`; bentuk event LOGIN_ERROR yang dipetakan backend.
 - klien layanan pendaftaran `rs-backend-registrar` (F1-T50, TD-26): realm pasien saja, hanya client credentials,
   `realm-management/manage-users`, cakupan `kc-admin-api`; bentuk jawaban Admin REST yang diuraikan backend dan
-  penolakan hak di luar itu.
+  penolakan hak di luar itu; tautan verifikasi email (F1-T51) berlaku sekali, tanpa perubahan saat dibuka ulang,
+  dan tidak berlaku setelah kedaluwarsa (mode relay).
 
 Jalur email (KC_CHECK_EMAIL_MODE):
 - `relay` (mode ephemeral, F1-T36/ADR-026): email realm dikirim apa adanya lewat SMTP realm (STARTTLS) ke relay
@@ -1172,6 +1173,63 @@ def cek_pendaftar():
     periksa(r.status == 404, f"[{realm}] hapus ulang dijawab 404 (idempoten di backend)", f"HTTP {r.status}")
 
 
+def cek_tautan_verifikasi():
+    """F1-T51 (US-101 AC2, KEPUTUSAN-187): tautan verifikasi yang dikirim lewat klien pendaftar
+    (`send-verify-email` dengan `client_id=rs-pasien-mobile` dan `lifespan=86400`, sama dengan job backend)
+    memverifikasi email sekali; membuka tautan lagi tidak mengubah apa pun (email sudah terverifikasi);
+    tautan kedaluwarsa tidak memverifikasi (SRC-641, SRC-642). Hanya mode relay (email ditangkap tiruan SES)."""
+    realm = "pasien"
+    print(f"== [{realm}] tautan verifikasi email (F1-T51)")
+    rahasia = os.environ.get("RS_KC_REGISTRAR_PASIEN_SECRET")
+    r = k.request("POST", f"{BASE}/realms/{realm}/protocol/openid-connect/token",
+                  form={"grant_type": "client_credentials", "client_id": PENDAFTAR, "client_secret": rahasia or ""})
+    if not periksa(r.status == 200, f"[{realm}] token pendaftar untuk kirim verifikasi", f"HTTP {r.status}"):
+        return
+    h = {"Authorization": "Bearer " + r.json()["access_token"]}
+
+    def kirim(user, lifespan):
+        sebelum = daftar_email()
+        r = k.request("PUT", f"{BASE}/admin/realms/{realm}/users/{user.id}/send-verify-email"
+                             f"?client_id=rs-pasien-mobile&lifespan={lifespan}", headers=h)
+        nama, raw = baca_email(sebelum)
+        return r.status, (tautan_atur_ulang(raw) if raw else None)
+
+    def buka_sampai_selesai(tautan):
+        """Membuka tautan di peramban baru lalu mengikuti tautan konfirmasi (halaman info Keycloak)."""
+        b = k.Browser(BASE)
+        r = ikuti(b, b.open(tautan))
+        for _ in range(3):
+            lanjut = [x for _, x in k.Page(r.body).links if x and "login-actions/action-token" in x]
+            if not lanjut:
+                break
+            r = ikuti(b, b.open(k.unescape(lanjut[0])))
+        return r
+
+    ses_mode(200)
+    user = UserUji(realm, "verif", email_terverifikasi=False)
+    status, tautan = kirim(user, 86400)
+    if not periksa(status == 204 and tautan, f"[{realm}] send-verify-email lifespan 86400 lewat pendaftar terkirim",
+                   f"HTTP {status}"):
+        return
+    buka_sampai_selesai(tautan)
+    u = ADMIN.get(f"{realm}/users/{user.id}")
+    periksa(u.get("emailVerified") is True and "VERIFY_EMAIL" not in (u.get("requiredActions") or []),
+            f"[{realm}] tautan berlaku memverifikasi email dan menghapus required action VERIFY_EMAIL (AC2)")
+    r = buka_sampai_selesai(tautan)
+    u2 = ADMIN.get(f"{realm}/users/{user.id}")
+    periksa(u2.get("emailVerified") is True and u2 == u,
+            f"[{realm}] tautan yang sudah dipakai / email sudah terverifikasi: tidak ada perubahan (AC2)")
+
+    user2 = UserUji(realm, "verifbasi", email_terverifikasi=False)
+    status, tautan = kirim(user2, 1)
+    if periksa(status == 204 and tautan, f"[{realm}] tautan berumur 1 detik terkirim", f"HTTP {status}"):
+        time.sleep(3)
+        buka_sampai_selesai(tautan)
+        u = ADMIN.get(f"{realm}/users/{user2.id}")
+        periksa(u.get("emailVerified") is False,
+                f"[{realm}] tautan kedaluwarsa tidak memverifikasi email (AC2)")
+
+
 def cek_pasca_kunci():
     """US-103 AC3 (revisi, KEPUTUSAN-285): perilaku penguncian Keycloak 26.8.2 SETELAH masa kunci berakhir
     (SRC-525). Hitungan gagal hanya kembali nol setelah login berhasil atau Failure Reset Time 12 jam, sehingga
@@ -1267,6 +1325,8 @@ def main():
             jalankan(f"[{realm}] tema MFA", cek_halaman_mfa_tema, realm)
             jalankan(f"[{realm}] penguncian dan pesan", cek_penguncian_dan_pesan, realm)
         jalankan("[pasien] klien pendaftaran", cek_pendaftar)
+        if EMAIL_MODE == "relay":
+            jalankan("[pasien] tautan verifikasi email", cek_tautan_verifikasi)
         jalankan("[uji] pasca-kunci", cek_pasca_kunci)
     finally:
         for realm, uid in USER_UJI:

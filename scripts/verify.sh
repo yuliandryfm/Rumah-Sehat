@@ -284,7 +284,9 @@ schemathesis_run() { # contract test: backend efemeral di 127.0.0.1 (port acak) 
     return 1
   fi
   # API_VALKEY_URL menunjuk loopback yang tidak melayani: resolver akun memakai cadangan PostgreSQL (RT-18).
-  KEYCLOAK_ADMIN_URL="$ST_KC_URL" KEYCLOAK_REGISTRAR_SECRET="$ST_KC_REGISTRAR_SECRET" \
+  # Batas waktu Admin REST dinaikkan ke maksimum (30 detik) untuk backend ini: Keycloak start-dev yang baru naik
+  # dapat lambat di mesin yang sibuk, dan 503 karena habis waktu bukan perilaku yang diuji kontrak.
+  KEYCLOAK_ADMIN_URL="$ST_KC_URL" KEYCLOAK_REGISTRAR_SECRET="$ST_KC_REGISTRAR_SECRET" KEYCLOAK_REGISTRAR_TIMEOUT_SECS=30 \
     REGISTRATION_RATE_LIMIT_PER_IP_PER_HOUR=1000000 REGISTRATION_RATE_LIMIT_GLOBAL_PER_HOUR=1000000 \
     API_DATABASE_URL="$RS_TEST_DB_APP_URL" \
     API_VALKEY_URL="redis://127.0.0.1:9" API_VALKEY_OP_TIMEOUT_MS=50 \
