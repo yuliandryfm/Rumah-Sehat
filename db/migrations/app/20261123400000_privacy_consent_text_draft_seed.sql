@@ -1,4 +1,4 @@
--- db/migrations/app/20261122100000_privacy_consent_text_draft_seed.sql
+-- db/migrations/app/20261123400000_privacy_consent_text_draft_seed.sql
 -- F1-T49 (US-104): seed versi teks persetujuan pemrosesan data pasien bertanda DRAF dan butir
 -- persetujuannya, lewat migrasi data (UP-75 a, KEPUTUSAN-12, klarifikasi T-10/T-11).
 --
@@ -34,8 +34,8 @@ BEGIN
   IF current_user <> 'rs_migration' THEN
     RAISE EXCEPTION 'migration must run as rs_migration, got % (session %)', current_user, session_user;
   END IF;
-  IF EXISTS (SELECT 1 FROM app._sqlx_migrations WHERE version > 20261122100000) THEN
-    RAISE EXCEPTION 'migration order: version 20261122100000 is older than an applied migration (forward-only, ADR-019)';
+  IF EXISTS (SELECT 1 FROM app._sqlx_migrations WHERE version > 20261123400000) THEN
+    RAISE EXCEPTION 'migration order: version 20261123400000 is older than an applied migration (forward-only, ADR-019)';
   END IF;
 END $$;
 SET LOCAL lock_timeout = '5s';

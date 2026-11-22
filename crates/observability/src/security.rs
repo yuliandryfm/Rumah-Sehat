@@ -5,8 +5,8 @@
 //! yang sama dengan application log. Layer ([`crate::log`]) merutekan target [`SECURITY_TARGET`] ke
 //! sink security dengan `log_stream = "security"`; field `log_stream` dari kode lain dibuang.
 //!
-//! Jenis yang belum punya fungsi (percobaan ubah/hapus audit, penguncian akun, kegagalan MFA, log audit
-//! penyedia cloud) ditambahkan oleh task pemilik fiturnya dengan pola yang sama. Relay dan verifikasi
+//! Jenis yang belum punya fungsi (penguncian akun, kegagalan MFA, log audit penyedia cloud) ditambahkan
+//! oleh task pemilik fiturnya dengan pola yang sama. Percobaan ubah/hapus audit lewat API: F1-T68. Relay dan verifikasi
 //! rantai audit: F1-T24/F1-T25. Event Keycloak yang diambil worker dan kegagalan/keterlambatan
 //! pengambilannya: F1-T34.
 
@@ -67,6 +67,20 @@ pub fn login_failed(account_id: Option<Uuid>, reason: LoginFailure) {
 /// Akses ditolak, termasuk percobaan ganti ID. `route` harus pola rute, bukan URL berisi ID.
 pub fn access_denied(account_id: Option<Uuid>, route: &str, reason: AccessDenial) {
     warn!(target: SECURITY_TARGET, event_type = "access_denied", account_id = %opt(account_id), route = route, reason = reason.as_str(), "security_event");
+}
+
+/// Permintaan mengubah atau menghapus audit log lewat API (US-1504 AC2; ADR-009: permintaan semacam itu
+/// ditolak dan dicatat sebagai kejadian keamanan; F1-T68). Tidak ada endpoint ubah/hapus audit, sehingga
+/// permintaan itu selalu ditolak. `method` dari daftar tertutup (`POST`, `PUT`, `PATCH`, `DELETE`); `route`
+/// = pola rute terdaftar, atau `unmatched` bila tidak ada rute (URL mentah tidak pernah dicatat);
+/// `authenticated` = token sah atau tidak; `account_id` kosong bila tanpa token atau akun tidak dikenal.
+pub fn audit_modification_attempt(
+    account_id: Option<Uuid>,
+    method: &'static str,
+    route: &str,
+    authenticated: bool,
+) {
+    warn!(target: SECURITY_TARGET, event_type = "audit_modification_attempt", account_id = %opt(account_id), method = method, route = route, authenticated = authenticated, "security_event");
 }
 
 /// Batas laju terlampaui.
@@ -310,6 +324,19 @@ pub fn idp_event_pull_delayed(realm: &'static str, lag_seconds: u64) {
 /// Proyeksi status tidak cocok dengan ledger status (ADR-008).
 pub fn status_projection_mismatch(entity: &'static str, entity_id: Uuid) {
     warn!(target: SECURITY_TARGET, event_type = "status_projection_mismatch", entity = entity, entity_id = %entity_id.hyphenated(), "security_event");
+}
+
+/// Pengajuan nomor identitas ditahan karena ambang penolakan tercapai (US-106 AC4: "setiap penahanan
+/// tercatat sebagai kejadian keamanan"; F1-T60). `scope` dari daftar tertutup: `account`,
+/// `identity_number`, `ip`. Nomor identitas dan alamat IP tidak dicatat.
+pub fn identity_submission_held(account_id: Option<Uuid>, scope: &'static str) {
+    warn!(target: SECURITY_TARGET, event_type = "identity_submission_held", account_id = %opt(account_id), scope = scope, "security_event");
+}
+
+/// Penolakan pengajuan nomor identitas di seluruh sistem melewati ambang per jam (US-106 AC4: lebih dari 20
+/// per jam memicu peringatan; F1-T60). Dipancarkan sekali per jam saat ambang terlewati.
+pub fn identity_rejection_surge(rejections_this_hour: u64) {
+    warn!(target: SECURITY_TARGET, event_type = "identity_rejection_surge", rejections_this_hour = rejections_this_hour, "security_event");
 }
 
 /// Hak akses seseorang berubah.

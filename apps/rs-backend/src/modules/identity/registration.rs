@@ -4,11 +4,17 @@
 //! Urutan satu permintaan:
 //! 1. Validasi isian tanpa menyentuh Keycloak: format email, kebijakan password realm `pasien` (cermin
 //!    `passwordPolicy` realm: panjang 8–128 unit UTF-16 dan tidak sama dengan email tanpa membedakan huruf;
-//!    SRC-644), dan persetujuan terhadap versi teks berlaku (versi lain → 409 `4090101`; butir wajib tidak
+//!    SRC-644), dan persetujuan terhadap versi teks berlaku (versi lain → 409 `4090104`; butir wajib tidak
 //!    dipilih → 422, US-101 AC4). Semua pemeriksaan ini tidak bergantung pada terdaftar-tidaknya email, sehingga
 //!    hasilnya tidak membuka keberadaan akun.
-//! 2. User Keycloak dibuat lewat Admin REST (`registrar`). Panggilan pihak ketiga ini terjadi tanpa transaksi
-//!    database terbuka (KEPUTUSAN-125).
+//! 2. Sebelum Keycloak dipanggil, job rekonsiliasi untuk ID permintaan pendaftaran (UUIDv7 acak) dijadwalkan
+//!    [`RECONCILE_DELAY`] kemudian (`jobs_registration`). User Keycloak lalu dibuat lewat Admin REST (`registrar`)
+//!    dengan atribut ID permintaan itu. Panggilan pihak ketiga ini terjadi tanpa transaksi database terbuka
+//!    (KEPUTUSAN-125). Bila jawaban Keycloak hilang (habis waktu, 5xx, koneksi putus), user mungkin sudah dibuat
+//!    tanpa ID-nya diketahui: user dicari lewat atribut ID permintaan dan, bila ada, dihapus berdasarkan ID-nya
+//!    (jalur kompensasi yang sama dengan langkah 3). Bila pencarian gagal atau Keycloak masih memproses, job
+//!    rekonsiliasi mengulang pencarian itu dan menghapus user hanya bila tidak ada akun aplikasi yang memetakannya;
+//!    job yang sama menutup kasus proses `api` berhenti di antara Keycloak dan transaksi (pasien 503, KU-02).
 //! 3. Email baru: akun aplikasi (`account` pasien berstatus `active`; "email belum diverifikasi" = Keycloak
 //!    `emailVerified` false + required action `VERIFY_EMAIL`, DD A1.1 "sumber kebenaran email dan verifikasinya
 //!    di Keycloak"), `patient`, bukti persetujuan, job kirim email verifikasi, E-04, dan E-13 ditulis dalam satu
@@ -27,7 +33,7 @@
 //! untuk email yang sudah terverifikasi ditangani halaman Keycloak tanpa mengubah status (SRC-642).
 
 use super::error::RegistrationError;
-use super::jobs_registration::{enqueue_delete_orphan, verification_job};
+use super::jobs_registration::{enqueue_delete_orphan, enqueue_reconcile, verification_job};
 use super::quota::{EmailQuota, NoticeKind};
 use super::registrar::{CreateOutcome, PasswordRule, RegistrarClient};
 use super::repo;
@@ -49,6 +55,10 @@ use tokio::time::Instant;
 
 /// Batas waktu tetap respons pendaftaran sejak permintaan diterima (klarifikasi §2.7 butir 4).
 pub const RESPONSE_FLOOR: Duration = Duration::from_millis(900);
+/// Jeda job rekonsiliasi user Keycloak per permintaan pendaftaran `[ASUMSI]`: jauh di atas batas waktu Admin REST
+/// (maksimal 30 detik) dan transaksi pendaftaran, sehingga saat job berjalan permintaan sudah selesai: user yang
+/// ditemukan tanpa akun aplikasi pasti yatim, dan "tidak ditemukan" berarti memang tidak dibuat.
+pub const RECONCILE_DELAY: Duration = Duration::from_secs(10 * 60);
 /// Masa berlaku tautan verifikasi email (US-101 AC2, KEPUTUSAN-187).
 pub const VERIFY_LINK_LIFESPAN: Duration = Duration::from_secs(24 * 60 * 60);
 /// Batas panjang email (RFC 5321 jalur: 254) dan bagian lokal (64, sama dengan Keycloak, SRC-645).
@@ -446,14 +456,31 @@ impl Registration {
         ctx: &AuditContext,
         correlation_id: Uuid,
     ) -> Result<(), RegistrationError> {
-        let outcome = self
+        let registration_id = new_id();
+        // Rekonsiliasi dijadwalkan lebih dulu: bila gagal, Keycloak tidak disentuh (tidak ada user tanpa jaring).
+        if enqueue_reconcile(
+            &self.pool,
+            registration_id,
+            self.clock.now() + RECONCILE_DELAY,
+        )
+        .await
+        .is_err()
+        {
+            tracing::warn!("registration_reconcile_enqueue_failed");
+            return Err(RegistrationError::Unavailable);
+        }
+        let outcome = match self
             .client
-            .create_user(email, password, self.clock.as_ref())
+            .create_user(email, password, registration_id, self.clock.as_ref())
             .await
-            .map_err(|e| {
+        {
+            Ok(o) => o,
+            Err(e) => {
                 tracing::warn!(error = %e, "registration_keycloak_unavailable");
-                RegistrationError::Unavailable
-            })?;
+                self.compensate_unknown(registration_id).await;
+                return Err(RegistrationError::Unavailable);
+            }
+        };
         match outcome {
             CreateOutcome::Created(kc_id) => {
                 self.record(kc_id, email, version_id, items, ctx, correlation_id)
@@ -583,6 +610,24 @@ impl Registration {
             kc_id,
         )
         .await;
+    }
+
+    /// Jawaban pembuatan user hilang: user yang mungkin sudah dibuat dicari lewat ID permintaan dan dihapus
+    /// berdasarkan ID-nya (tidak ada akun untuk user itu, karena transaksi pendaftaran belum berjalan). Tidak
+    /// ditemukan atau pencarian gagal: job rekonsiliasi permintaan ini yang menyelesaikan.
+    async fn compensate_unknown(&self, registration_id: Uuid) {
+        match self
+            .client
+            .find_user_by_registration_id(registration_id, self.clock.as_ref())
+            .await
+        {
+            Ok(Some(kc_id)) => self.compensate(kc_id, false).await,
+            Ok(None) => tracing::info!("registration_outcome_unknown_user_absent"),
+            Err(e) => {
+                tracing::warn!(error = %e, "registration_outcome_unknown_lookup_failed");
+                security::idp_user_compensation(IdpCompensation::Pending);
+            }
+        }
     }
 
     /// E-04 hasil gagal dicoba dicatat di transaksi tersendiri (KU-06); kegagalannya hanya di log.

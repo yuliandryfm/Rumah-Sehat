@@ -110,6 +110,28 @@
           ]
         },
         "multivalued": false
+      },
+      {
+        "name": "rs_registration_id",
+        "displayName": "ID permintaan pendaftaran",
+        "validations": {
+          "length": {
+            "min": 36,
+            "max": 36
+          },
+          "pattern": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        },
+        "permissions": {
+          "view": [
+            "admin"
+          ],
+          "edit": [
+            "admin"
+          ]
+        },
+        "multivalued": false
       }
     ],
     "groups": [
@@ -124,6 +146,12 @@
   "resetCredentialsFlow": "rs-reset-credentials-mfa",
   "directGrantFlow": "rs-direct-grant-mfa",
   "authenticatorConfig": [
+    {
+      "alias": "rs-reset-email-force-login",
+      "config": {
+        "force-login": "true"
+      }
+    },
     {
       "alias": "rs-browser-otp-default-condition",
       "config": {
@@ -265,6 +293,7 @@
           "authenticator": "reset-credential-email",
           "requirement": "REQUIRED",
           "priority": 20,
+          "authenticatorConfig": "rs-reset-email-force-login",
           "authenticatorFlow": false,
           "userSetupAllowed": false
         },
@@ -545,7 +574,7 @@
     {
       "clientId": "rs-backend-registrar",
       "name": "Pendaftaran pasien (rs-backend api dan worker)",
-      "description": "Klien layanan pendaftaran pasien lewat backend (ADR-011 butir 6, F1-T50): client credentials saja, hanya realm-management/manage-users di realm pasien dan cakupan kc-admin-api; Keycloak 26.8.2 tidak punya peran lebih sempit untuk membuat user (TD-26)",
+      "description": "Klien layanan pendaftaran pasien lewat backend (ADR-011 butir 6, F1-T50): client credentials saja, hanya realm-management/manage-users di realm pasien dan cakupan kc-admin-api; Keycloak 26.8.2 tidak punya peran lebih sempit untuk membuat user (TD-30)",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,

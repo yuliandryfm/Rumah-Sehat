@@ -5,7 +5,9 @@
 //! - versi yang sudah terbit tidak dapat diubah (trigger) dan butirnya tidak dapat ditambah atau diubah;
 //! - versi baru tampil tepat mulai `effective_from` menurut jam server aplikasi;
 //! - negatif: isi versi rusak tidak disajikan (500 tanpa isi galat), versi tanpa butir wajib tidak disajikan,
-//!   belum ada versi berlaku = 503, batas laju = 429.
+//!   belum ada versi berlaku = 503, batas laju = 429;
+//! - gate production (KEPUTUSAN-289): pemeriksaan kesiapan `consent_text_final` gagal selama versi berlaku
+//!   draf atau tidak ada, dan lulus untuk versi final.
 //!
 //! Versi uji memakai `effective_from` jauh di masa depan (2090-an) supaya tidak berlaku bagi test berkas lain
 //! yang memakai jam sistem. PostgreSQL sekali pakai dari `scripts/db-ephemeral.sh`; tanpa `RS_TEST_DB_*`
@@ -23,7 +25,8 @@ use common::{Resp, TestKeys, request};
 use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
-use rs_backend::modules::privacy::api::REQUIRED_SECTIONS;
+use rs_backend::modules::platform::api::ReadinessCheck;
+use rs_backend::modules::privacy::api::{ConsentTextReadiness, REQUIRED_SECTIONS};
 use rs_backend::rate_limit::{RateBudget, RateLimiter};
 use serde_json::json;
 use sqlx::PgPool;
@@ -62,6 +65,10 @@ async fn spawn(pool: &PgPool, clock: Arc<FixedClock>, limit: Arc<RateLimiter>) -
         AppServices {
             pool: pool.clone(),
             clock,
+            identity: common::unused_identity_services(
+                pool.clone(),
+                Arc::new(common::unused_file_storage()),
+            ),
             files: Arc::new(common::unused_file_storage()),
             public_content_limit: common::roomy_limiter(),
             public_image_limit: common::roomy_limiter(),
@@ -315,4 +322,24 @@ async fn consent_text_is_rate_limited_per_source() {
     let r = get(addr).await;
     assert_eq!(r.status, 429, "{}", r.body);
     assert_eq!(r.json()["response_code"], "4290001");
+}
+
+// trace: KEPUTUSAN-289 (production tidak siap selama teks persetujuan berlaku masih draf)
+#[tokio::test]
+async fn production_readiness_requires_final_effective_text() {
+    let _g = SERIAL.lock().await;
+    let pool = app_pool().await;
+    let clock = Arc::new(FixedClock::new(SystemClock.now()));
+    let check = ConsentTextReadiness::new(pool.clone(), clock.clone());
+    assert_eq!(check.name(), "consent_text_final");
+    assert!(!check.check().await, "versi berlaku = draf hasil seed");
+    clock.set(datetime!(2020-01-01 00:00:00 UTC));
+    assert!(!check.check().await, "belum ada versi berlaku");
+    let effective = datetime!(2094-01-01 00:00:00 UTC);
+    publish_version(&pool, effective, &valid_content("final"), true).await;
+    clock.set(effective);
+    assert!(check.check().await, "versi final berlaku");
+    // Database tidak dapat dijangkau = tidak siap.
+    let down = ConsentTextReadiness::new(common::unreachable_pool(), clock.clone());
+    assert!(!down.check().await);
 }

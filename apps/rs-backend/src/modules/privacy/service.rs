@@ -9,12 +9,14 @@
 use super::domain::{ConsentContent, ConsentItem, PATIENT_DATA_PROCESSING, parse_content};
 use super::error::PrivacyError;
 use super::repo::{self, NewConsentRecord};
+use crate::modules::platform::api::{ReadinessCheck, ReadinessFuture};
 use audit::{
     Actor, AuditContext, AuditEvent, Code, EventCode, FieldChange, FieldRule, ObjectPolicy,
     ObjectRef, Outcome, Value,
 };
 use foundation::{Clock, Uuid, new_id};
 use sqlx::{PgConnection, PgPool};
+use std::sync::Arc;
 use time::OffsetDateTime;
 
 /// Objek E-13: satu bukti persetujuan (DD A3.3); nilai yang boleh dicatat hanya kode butir dan aksinya.
@@ -112,6 +114,42 @@ pub async fn active_consent_text(
         .await
         .map_err(|_| PrivacyError::Unavailable)?;
     active_text(&mut conn, clock.now()).await
+}
+
+/// `true` bila versi berlaku ada dan isinya final (tanpa penanda draf, KEPUTUSAN-289).
+pub fn is_final_text(text: Option<&ActiveConsentText>) -> bool {
+    text.is_some_and(|t| t.content.draft_notice.is_none())
+}
+
+/// Pemeriksaan kesiapan proses `api` production (KEPUTUSAN-289): versi teks persetujuan pemrosesan data yang
+/// berlaku harus ada, terbaca utuh, dan bukan draf "menunggu L-08/PT-24". Selama belum terpenuhi, endpoint
+/// kesiapan menjawab tidak siap, sehingga teks draf hasil seed tidak pernah melayani pendaftaran production.
+/// Hanya dipasang untuk `DEPLOY_ENV=production`; local/staging/demo tetap memakai teks draf.
+pub struct ConsentTextReadiness {
+    pool: PgPool,
+    clock: Arc<dyn Clock>,
+}
+
+impl ConsentTextReadiness {
+    /// Pemeriksaan atas pool dan jam proses `api`.
+    pub fn new(pool: PgPool, clock: Arc<dyn Clock>) -> Self {
+        Self { pool, clock }
+    }
+}
+
+impl ReadinessCheck for ConsentTextReadiness {
+    fn name(&self) -> &'static str {
+        "consent_text_final"
+    }
+
+    fn check(&self) -> ReadinessFuture<'_> {
+        Box::pin(async move {
+            match active_consent_text(&self.pool, self.clock.as_ref()).await {
+                Ok(text) => is_final_text(text.as_ref()),
+                Err(_) => false,
+            }
+        })
+    }
 }
 
 /// Menulis bukti persetujuan `granted` kanal `patient_app` untuk setiap butir terpilih `items` versi

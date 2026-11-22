@@ -10,9 +10,15 @@
 //!
 //! - F1-T50: pendaftaran pasien native `POST /patient/v1/registrations` (`registration`, klien Admin REST
 //!   `registrar`, kuota email per alamat `quota`, job pendaftaran `jobs_registration` untuk `rs-backend worker`).
+//! - F1-T65: akun dan sub-peran admin Ruang Sehat (US-208): aturan murni `admin_domain`, query
+//!   `admin_repo`, use case `admin_service` (bootstrap Super Admin pertama dengan persetujuan orang kedua,
+//!   buat akun + undangan, ubah sub-peran, nonaktifkan), dan aktivasi pertama di pengambil event.
 //!
-//! Endpoint lain (keluar, kelola akun) menyusul di task masing-masing.
+//! Endpoint HTTP lain modul ini (keluar, kelola akun) menyusul di task masing-masing.
 
+mod admin_domain;
+mod admin_repo;
+mod admin_service;
 pub mod api;
 mod cache;
 mod domain;

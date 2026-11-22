@@ -6,8 +6,8 @@
 //! (test `tests/openapi_sync.rs`, langkah `openapi-sinkron` di `scripts/verify.sh`).
 //!
 //! Berkas yang dihasilkan: `ops.json` (endpoint operasional tanpa audiens: kesehatan) dan `backoffice.json`
-//! (F1-T92, `/backoffice/v1`), `public.json` (F1-T94, `/v1/public/content`), `pasien.json` (F1-T49, `/patient/v1`).
-//! Berkas audiens lain (`nakes`, `portal`, `partner-v1`, `webhook`,
+//! (F1-T92, `/backoffice/v1`), `pasien.json` (F1-T49, F1-T61, `/patient/v1`), `public.json` (F1-T94,
+//! `/v1/public/content`). Berkas audiens lain (`nakes`, `portal`, `partner-v1`, `webhook`,
 //! `rme`; docs/05-stack.md §7) ditambahkan task yang memperkenalkan endpoint audiens itu.
 
 use serde::Serialize;
@@ -107,6 +107,23 @@ pub struct OpsApiDoc;
 )]
 pub struct BackofficeApiDoc;
 
+/// Dasar spesifikasi aplikasi pasien (realm `pasien`, `/patient/v1`); path dari anotasi handler modul.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Ruang Sehat: API aplikasi pasien",
+        description = "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Endpoint tanpa login hanya untuk teks persetujuan dan pendaftaran (US-101, US-104). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-023.",
+        version = env!("CARGO_PKG_VERSION")
+    ),
+    tags(
+        (name = "consent", description = "Persetujuan pemrosesan data (US-104)"),
+        (name = "registration", description = "Pendaftaran pasien (US-101)"),
+        (name = "identity", description = "NIK dan foto KTP (US-106)")
+    ),
+    modifiers(&BearerAuth)
+)]
+pub struct PatientApiDoc;
+
 /// Dasar spesifikasi konten publik tanpa login (situs, ADR-027 butir 2 dan 5).
 #[derive(OpenApi)]
 #[openapi(
@@ -119,21 +136,6 @@ pub struct BackofficeApiDoc;
 )]
 pub struct PublicApiDoc;
 
-/// Dasar spesifikasi API pasien (`/patient/v1`, realm `pasien`; F1-T49 dan seterusnya).
-#[derive(OpenApi)]
-#[openapi(
-    info(
-        title = "Ruang Sehat: API pasien",
-        description = "Endpoint aplikasi pasien. Endpoint tanpa login hanya untuk teks persetujuan dan pendaftaran (US-101, US-104). Format respons: ADR-023.",
-        version = env!("CARGO_PKG_VERSION")
-    ),
-    tags(
-        (name = "consent", description = "Persetujuan pemrosesan data (US-104)"),
-        (name = "registration", description = "Pendaftaran pasien (US-101)")
-    )
-)]
-pub struct PatientApiDoc;
-
 /// Seluruh spesifikasi yang dihasilkan sebagai pasangan (nama berkas, isi JSON). Isi diakhiri satu
 /// baris baru; urutan kunci deterministik (utoipa memakai BTreeMap tanpa fitur `preserve_order`).
 /// `ops.json` selalu pertama (dipakai test `openapi_schema_drift`).
@@ -144,8 +146,8 @@ pub fn generate() -> Result<Vec<(&'static str, String)>, serde_json::Error> {
             "backoffice.json",
             crate::app::backoffice_router().into_openapi(),
         ),
-        ("public.json", crate::app::public_router().into_openapi()),
         ("pasien.json", crate::app::patient_router().into_openapi()),
+        ("public.json", crate::app::public_router().into_openapi()),
     ];
     let mut out = Vec::with_capacity(specs.len());
     for (name, mut spec) in specs {

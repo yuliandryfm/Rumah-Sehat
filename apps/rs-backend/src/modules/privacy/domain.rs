@@ -2,7 +2,7 @@
 //! butir saat pendaftaran (US-101 AC4, US-104 AC2, AC5). Tanpa I/O.
 //!
 //! Isi kolom `consent_text_version.content` berformat JSON `rs-consent-text/1` (migrasi
-//! `20261122100000_privacy_consent_text_draft_seed.sql`): tujuh bagian Pasal 21 ayat (1) UU PDP `[SRC-15]`
+//! `20261123400000_privacy_consent_text_draft_seed.sql`): tujuh bagian Pasal 21 ayat (1) UU PDP `[SRC-15]`
 //! dengan kode tetap dan urutan tetap, ditambah kontak Ruang Sehat dan penanda draf. Versi yang isinya tidak
 //! memenuhi bentuk ini tidak pernah disajikan (galat internal), sehingga layar persetujuan tidak dapat tampil
 //! dengan bagian yang hilang.

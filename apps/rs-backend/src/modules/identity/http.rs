@@ -147,7 +147,7 @@ pub(super) fn body_error(e: &JsonRejection) -> RegistrationError {
     responses(
         (status = 202, description = "Diterima: periksa email (email baru maupun terdaftar, tidak dibedakan).", body = RegistrationAcceptedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Versi teks persetujuan sudah berganti; muat ulang teks (4090101).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 409, description = "Versi teks persetujuan sudah berganti; muat ulang teks (4090104).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Isian tidak valid atau persetujuan wajib tidak dipilih.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 429, description = "Batas laju per alamat IP terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),

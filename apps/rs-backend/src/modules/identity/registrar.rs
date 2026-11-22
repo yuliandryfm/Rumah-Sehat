@@ -5,13 +5,18 @@
 //! `infra/keycloak/realms/pasien.json`, diperiksa `scripts/keycloak-check.sh`). Keycloak 26.8.2 tidak punya peran
 //! yang lebih sempit untuk membuat user: `UsersResource.createUser` mewajibkan `users().requireManage()`, dan jalur
 //! satu-satunya tanpa peran itu (izin admin rinci `manage-members` grup) mencakup populasi yang sama di realm
-//! `pasien` (SRC-640, SRC-643; TD-26).
+//! `pasien` (SRC-640, SRC-643; TD-30).
 //!
 //! Operasi sengaja sedikit dan berbasis ID:
 //! - [`RegistrarClient::create_user`]: `POST /admin/realms/pasien/users` (email = username, `emailVerified`
-//!   false, required action `VERIFY_EMAIL`, password tidak sementara). 201 + `Location` → ID user; 409 → email
-//!   sudah terdaftar; 400 kebijakan password → kunci pesan Keycloak dari daftar izin (SRC-640, SRC-644).
+//!   false, required action `VERIFY_EMAIL`, password tidak sementara, atribut [`REGISTRATION_ID_ATTRIBUTE`] = ID
+//!   permintaan pendaftaran). 201 + `Location` → ID user; 409 → email sudah terdaftar; 400 kebijakan password →
+//!   kunci pesan Keycloak dari daftar izin (SRC-640, SRC-644).
 //! - [`RegistrarClient::find_user_by_email`]: `GET /admin/realms/pasien/users?email=..&exact=true` (SRC-640).
+//! - [`RegistrarClient::find_user_by_registration_id`]: `GET /admin/realms/pasien/users?q=rs_registration_id:<id>
+//!   &exact=true` (atribut kustom dicocokkan persis tanpa membedakan huruf: `SearchQueryUtils.getFields`,
+//!   `JpaUserProvider` 26.8.2, SRC-649). Dipakai saat jawaban `create_user` hilang (habis waktu, 5xx): user yang
+//!   mungkin sudah dibuat permintaan itu ditemukan lewat ID permintaannya dan dihapus berdasarkan ID-nya.
 //! - [`RegistrarClient::send_verify_email`]: `PUT /admin/realms/pasien/users/{id}/send-verify-email` dengan
 //!   `client_id` dan `lifespan` detik (SRC-641). Email dikirim Keycloak lewat relay ADR-026.
 //! - [`RegistrarClient::delete_user`]: `DELETE /admin/realms/pasien/users/{id}` untuk kompensasi, hanya untuk ID
@@ -38,6 +43,11 @@ pub const DEFAULT_REGISTRAR_CLIENT_ID: &str = "rs-backend-registrar";
 
 /// Batas ukuran respons Admin REST user (byte).
 const MAX_USER_BYTES: usize = 64 * 1024;
+
+/// Atribut user Keycloak berisi ID permintaan pendaftaran (UUIDv7 acak per permintaan). Dideklarasikan di profil
+/// user realm `pasien` (`infra/keycloak/realms/pasien.json`): hanya admin yang dapat melihat dan mengubahnya,
+/// sehingga tidak tampil di konsol akun pasien. Bukan data pribadi.
+pub const REGISTRATION_ID_ATTRIBUTE: &str = "rs_registration_id";
 
 /// Aturan kebijakan password realm yang ditolak Keycloak (kunci pesan `PolicyError`, SRC-644).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +110,13 @@ pub enum SendOutcome {
 #[derive(Deserialize)]
 struct OAuthError {
     error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UserWithAttributes {
+    id: String,
+    #[serde(default)]
+    attributes: std::collections::HashMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -189,11 +206,13 @@ impl RegistrarClient {
     }
 
     /// Membuat user pasien: username = email (realm email-sebagai-username), `enabled`, `emailVerified` false,
-    /// required action `VERIFY_EMAIL`, password tidak sementara. `email` sudah dinormalisasi pemanggil.
+    /// required action `VERIFY_EMAIL`, password tidak sementara, atribut [`REGISTRATION_ID_ATTRIBUTE`] =
+    /// `registration_id`. `email` sudah dinormalisasi pemanggil.
     pub async fn create_user(
         &self,
         email: &str,
         password: &Sensitive<String>,
+        registration_id: Uuid,
         clock: &dyn Clock,
     ) -> Result<CreateOutcome, KeycloakError> {
         let body = json!({
@@ -202,6 +221,7 @@ impl RegistrarClient {
             "enabled": true,
             "emailVerified": false,
             "requiredActions": ["VERIFY_EMAIL"],
+            "attributes": {REGISTRATION_ID_ATTRIBUTE: [registration_id.hyphenated().to_string()]},
             "credentials": [{"type": "password", "value": password.expose(), "temporary": false}],
         });
         let bytes = serde_json::to_vec(&body).map_err(|_| KeycloakError::Json)?;
@@ -264,6 +284,40 @@ impl RegistrarClient {
                 id: Uuid::parse_str(&u.id).map_err(|_| KeycloakError::Json)?,
                 email_verified: u.email_verified.unwrap_or(false),
             })),
+        }
+    }
+
+    /// Mencari user yang dibuat permintaan pendaftaran `registration_id` (atribut
+    /// [`REGISTRATION_ID_ATTRIBUTE`]). `None` bila tidak ada. Hasil diperiksa ulang terhadap nilai atribut di
+    /// representasi lengkap, sehingga hanya user dengan ID permintaan itu persis yang dikembalikan.
+    pub async fn find_user_by_registration_id(
+        &self,
+        registration_id: Uuid,
+        clock: &dyn Clock,
+    ) -> Result<Option<Uuid>, KeycloakError> {
+        let wanted = registration_id.hyphenated().to_string();
+        let query = format!("{REGISTRATION_ID_ATTRIBUTE}:{wanted}");
+        let path = format!(
+            "/admin/realms/{}/users?q={}&exact=true&briefRepresentation=false&first=0&max=2",
+            REALM.as_str(),
+            form_encode(&query)
+        );
+        let reply = self.call(Method::GET, &path, None, clock).await?;
+        if reply.status != StatusCode::OK {
+            return Err(KeycloakError::Status(reply.status.as_u16()));
+        }
+        let users: Vec<UserWithAttributes> =
+            serde_json::from_slice(&reply.body).map_err(|_| KeycloakError::Json)?;
+        let found = users.into_iter().find(|u| {
+            u.attributes
+                .get(REGISTRATION_ID_ATTRIBUTE)
+                .is_some_and(|v| v.len() == 1 && v.iter().all(|x| *x == wanted))
+        });
+        match found {
+            None => Ok(None),
+            Some(u) => Uuid::parse_str(&u.id)
+                .map(Some)
+                .map_err(|_| KeycloakError::Json),
         }
     }
 

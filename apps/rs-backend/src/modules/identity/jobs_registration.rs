@@ -5,6 +5,11 @@
 //! - [`JOB_DELETE_ORPHAN`]: kompensasi yang tertunda; menghapus user Keycloak berdasarkan ID **hanya bila** tidak
 //!   ada akun aplikasi yang memetakan ID itu (transaksi pendaftaran memang batal), diulang sampai berhasil, setiap
 //!   kegagalan ke security log (US-101 AC1b).
+//! - [`JOB_RECONCILE_REGISTRATION`]: dijadwalkan sebelum Keycloak dipanggil, jatuh tempo
+//!   [`super::registration::RECONCILE_DELAY`] kemudian. Mencari user Keycloak lewat atribut ID permintaan
+//!   pendaftaran; user tanpa akun aplikasi dihapus berdasarkan ID-nya (jawaban `create_user` hilang atau proses
+//!   berhenti sebelum transaksi), user yang dipetakan akun dibiarkan, tidak ditemukan = selesai. Galat Keycloak
+//!   atau database diulang sampai berhasil (US-101 AC1b).
 //! - [`JOB_EXISTS_NOTICE`]: email "Anda sudah punya akun" ke alamat akun yang sudah terdaftar (US-101 AC3), dikirim
 //!   langsung lewat adaptor SES (ADR-026 butir 7: email aplikasi tidak lewat relay Keycloak).
 //!
@@ -30,6 +35,8 @@ use time::OffsetDateTime;
 pub const JOB_SEND_VERIFICATION: &str = "identity_send_verification_email";
 /// Jenis job: hapus user Keycloak tanpa akun aplikasi (kompensasi tertunda).
 pub const JOB_DELETE_ORPHAN: &str = "identity_delete_orphan_idp_user";
+/// Jenis job: rekonsiliasi user Keycloak per permintaan pendaftaran.
+pub const JOB_RECONCILE_REGISTRATION: &str = "identity_reconcile_registration_idp_user";
 /// Jenis job: email "Anda sudah punya akun".
 pub const JOB_EXISTS_NOTICE: &str = "identity_account_exists_notice";
 
@@ -87,6 +94,29 @@ pub(super) async fn enqueue_exists_notice(
     Ok(())
 }
 
+fn reconcile_job(registration_id: Uuid, run_at: OffsetDateTime) -> Result<NewJob, JobError> {
+    Ok(NewJob::new(
+        JobType::new(JOB_RECONCILE_REGISTRATION)?,
+        id_payload(&[("registration_id", registration_id)])?,
+        run_at,
+        MaxAttempts::new(COMPENSATION_ATTEMPTS)?,
+    )
+    .dedupe_key(platform_jobs::DedupeKey::for_entity(
+        JOB_RECONCILE_REGISTRATION,
+        registration_id,
+    )?))
+}
+
+/// Menjadwalkan rekonsiliasi permintaan pendaftaran `registration_id` pada `run_at`.
+pub(super) async fn enqueue_reconcile(
+    pool: &PgPool,
+    registration_id: Uuid,
+    run_at: OffsetDateTime,
+) -> Result<(), JobError> {
+    platform_jobs::enqueue(pool, &reconcile_job(registration_id, run_at)?).await?;
+    Ok(())
+}
+
 fn orphan_job(kc_id: Uuid, now: OffsetDateTime) -> Result<NewJob, JobError> {
     Ok(NewJob::new(
         JobType::new(JOB_DELETE_ORPHAN)?,
@@ -124,7 +154,9 @@ pub(super) async fn enqueue_delete_orphan(
         let mut delay = Duration::from_secs(1);
         loop {
             tokio::time::sleep(delay).await;
-            if delete_if_orphan(&pool, &client, clock.as_ref(), kc_id).await == Some(true)
+            if delete_if_orphan(&pool, &client, clock.as_ref(), kc_id)
+                .await
+                .is_settled()
                 || try_enqueue(pool.clone(), clock.now()).await
             {
                 break;
@@ -135,30 +167,45 @@ pub(super) async fn enqueue_delete_orphan(
     });
 }
 
-/// `Some(true)` bila user terhapus atau memang dimiliki akun (tidak perlu kompensasi), `Some(false)` bila
-/// penghapusan gagal, `None` bila database tidak dapat dibaca.
+/// Hasil [`delete_if_orphan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OrphanCheck {
+    /// User dipetakan akun aplikasi aktif: tidak dihapus.
+    Owned,
+    /// User tanpa akun sudah terhapus (atau memang sudah tidak ada).
+    Deleted,
+    /// Penghapusan di Keycloak gagal.
+    DeleteFailed,
+    /// Database tidak dapat dibaca.
+    DatabaseUnavailable,
+}
+
+impl OrphanCheck {
+    fn is_settled(self) -> bool {
+        matches!(self, Self::Owned | Self::Deleted)
+    }
+}
+
+/// Menghapus user Keycloak `kc_id` hanya bila tidak ada akun aplikasi yang memetakannya.
 async fn delete_if_orphan(
     pool: &PgPool,
     client: &RegistrarClient,
     clock: &dyn Clock,
     kc_id: Uuid,
-) -> Option<bool> {
+) -> OrphanCheck {
     match repo::patient_account_by_subject(pool, &kc_id.to_string()).await {
-        Ok(Some(_)) => {
-            tracing::warn!("compensation_skipped_account_exists");
-            Some(true)
-        }
+        Ok(Some(_)) => OrphanCheck::Owned,
         Ok(None) => match client.delete_user(kc_id, clock).await {
             Ok(()) => {
                 security::idp_user_compensation(IdpCompensation::Completed);
-                Some(true)
+                OrphanCheck::Deleted
             }
             Err(e) => {
                 tracing::warn!(error = %e, "compensation_delete_failed");
-                Some(false)
+                OrphanCheck::DeleteFailed
             }
         },
-        Err(_) => None,
+        Err(_) => OrphanCheck::DatabaseUnavailable,
     }
 }
 
@@ -312,10 +359,15 @@ impl RegistrationJobs {
 
     /// Jenis job yang ditangani.
     pub fn job_types() -> Result<Vec<JobType>, JobError> {
-        [JOB_SEND_VERIFICATION, JOB_DELETE_ORPHAN, JOB_EXISTS_NOTICE]
-            .iter()
-            .map(|t| JobType::new(t))
-            .collect()
+        [
+            JOB_SEND_VERIFICATION,
+            JOB_DELETE_ORPHAN,
+            JOB_RECONCILE_REGISTRATION,
+            JOB_EXISTS_NOTICE,
+        ]
+        .iter()
+        .map(|t| JobType::new(t))
+        .collect()
     }
 
     /// Menjalankan satu job.
@@ -326,6 +378,7 @@ impl RegistrationJobs {
         match job.job_type().as_str() {
             JOB_SEND_VERIFICATION => self.send_verification(&payload).await,
             JOB_DELETE_ORPHAN => self.delete_orphan(&payload, job.attempt()).await,
+            JOB_RECONCILE_REGISTRATION => self.reconcile(&payload, job.attempt()).await,
             JOB_EXISTS_NOTICE => self.exists_notice(&payload).await,
             _ => fail("unknown_job_type"),
         }
@@ -364,13 +417,51 @@ impl RegistrationJobs {
             return fail("invalid_payload");
         };
         match delete_if_orphan(&self.pool, &self.client, self.clock.as_ref(), kc_id).await {
-            Some(true) => JobOutcome::Succeeded,
-            Some(false) => {
+            OrphanCheck::Owned => {
+                tracing::warn!("compensation_skipped_account_exists");
+                JobOutcome::Succeeded
+            }
+            OrphanCheck::Deleted => JobOutcome::Succeeded,
+            OrphanCheck::DeleteFailed => {
                 security::idp_user_compensation(IdpCompensation::Retrying);
                 tracing::warn!(attempt = attempt, "compensation_job_retry");
                 code("keycloak_unavailable")
             }
-            None => code("database"),
+            OrphanCheck::DatabaseUnavailable => code("database"),
+        }
+    }
+
+    async fn reconcile(&self, p: &JobPayload, attempt: i16) -> JobOutcome {
+        let Some(registration_id) = p.id("registration_id") else {
+            return fail("invalid_payload");
+        };
+        let found = match self
+            .client
+            .find_user_by_registration_id(registration_id, self.clock.as_ref())
+            .await
+        {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!(error = %e, attempt = attempt, "reconcile_lookup_failed");
+                return code("keycloak_unavailable");
+            }
+        };
+        let Some(kc_id) = found else {
+            return JobOutcome::Succeeded; // permintaan tidak membuat user (email terdaftar, ditolak, atau gagal)
+        };
+        match delete_if_orphan(&self.pool, &self.client, self.clock.as_ref(), kc_id).await {
+            // Jalur normal: pendaftaran berhasil dan akunnya ada.
+            OrphanCheck::Owned => JobOutcome::Succeeded,
+            OrphanCheck::Deleted => {
+                tracing::warn!("reconcile_orphan_deleted");
+                JobOutcome::Succeeded
+            }
+            OrphanCheck::DeleteFailed => {
+                security::idp_user_compensation(IdpCompensation::Retrying);
+                tracing::warn!(attempt = attempt, "reconcile_delete_retry");
+                code("keycloak_unavailable")
+            }
+            OrphanCheck::DatabaseUnavailable => code("database"),
         }
     }
 
@@ -447,11 +538,12 @@ mod tests {
 
     #[test]
     fn job_types_are_valid_codes() {
-        assert_eq!(RegistrationJobs::job_types().unwrap().len(), 3);
+        assert_eq!(RegistrationJobs::job_types().unwrap().len(), 4);
         let id = Uuid::from_u128(7);
         let j = verification_job(id, id, OffsetDateTime::UNIX_EPOCH).unwrap();
         assert!(format!("{j:?}").contains(JOB_SEND_VERIFICATION));
         assert!(orphan_job(id, OffsetDateTime::UNIX_EPOCH).is_ok());
+        assert!(reconcile_job(id, OffsetDateTime::UNIX_EPOCH).is_ok());
     }
 
     // trace: US-101 AC3

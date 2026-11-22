@@ -7,6 +7,8 @@ use crate::modules::identity::api::Registration;
 use crate::modules::platform;
 use crate::modules::platform::api::{FileStorage, ReadinessCheck};
 use crate::modules::privacy;
+use crate::modules::profile;
+use crate::modules::profile::api::IdentityServices;
 use crate::openapi::{BackofficeApiDoc, OpsApiDoc, PatientApiDoc, PublicApiDoc};
 use crate::rate_limit::RateLimiter;
 use authn::AuthState;
@@ -32,6 +34,9 @@ pub struct AppServices {
     pub clock: Arc<dyn Clock>,
     /// Layanan berkas (modul platform, F1-T29).
     pub files: Arc<FileStorage>,
+    /// Use case identitas pasien (modul profile, F1-T60/F1-T61): DEK lewat Transit, blind index NIK,
+    /// batas NIK berlapis di Valkey.
+    pub identity: Arc<IdentityServices>,
     /// Batas laju endpoint konten publik (F1-T94), terpisah dari API lain (M-47).
     pub public_content_limit: Arc<RateLimiter>,
     /// Batas laju endpoint gambar konten publik (F1-T93).
@@ -84,6 +89,10 @@ impl AppState {
         &self.services.files
     }
 
+    pub(crate) fn identity(&self) -> &IdentityServices {
+        &self.services.identity
+    }
+
     pub(crate) fn public_content_limit(&self) -> &RateLimiter {
         &self.services.public_content_limit
     }
@@ -112,27 +121,29 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(content_support::backoffice_router())
 }
 
+/// Router API aplikasi pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120, realm `pasien`).
+/// Tanpa login: teks persetujuan untuk layar pendaftaran (F1-T49, US-104 AC1), pendaftaran dan kirim ulang
+/// verifikasi email (F1-T50/F1-T51, US-101); selebihnya akun pasien (identitas, F1-T61).
+pub(crate) fn patient_router() -> PolicyRouter<AppState> {
+    PolicyRouter::with_openapi(PatientApiDoc::openapi())
+        .merge(privacy::patient_router())
+        .merge(identity::patient_router())
+        .merge(profile::patient_router())
+}
+
 /// Router API publik tanpa login (`openapi/public.json`, awalan `/v1/public/content`, ADR-027 butir 2 dan 5,
 /// ADR-012 butir 3). Jaringan `web/situs` hanya menjangkau `/v1/public/*` (ADR-027 butir 6).
 pub(crate) fn public_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(PublicApiDoc::openapi()).merge(content_support::public_router())
 }
 
-/// Router API pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120). Sejak F1-T49: teks
-/// persetujuan tanpa login untuk layar pendaftaran (US-104 AC1); F1-T50: pendaftaran (US-101).
-pub(crate) fn patient_router() -> PolicyRouter<AppState> {
-    PolicyRouter::with_openapi(PatientApiDoc::openapi())
-        .merge(privacy::patient_router())
-        .merge(identity::patient_router())
-}
-
-/// Semua rute proses `api` (ops, backoffice, publik, pasien), masing-masing dengan kebijakannya.
+/// Semua rute proses `api` (ops, backoffice, pasien, publik), masing-masing dengan kebijakannya.
 pub(crate) fn all_routes() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .merge(ops_router())
         .merge(backoffice_router())
-        .merge(public_router())
         .merge(patient_router())
+        .merge(public_router())
 }
 
 /// Memasang [`ClientIp`] dari alamat peer TCP (`ConnectInfo`, tersedia lewat
@@ -156,7 +167,8 @@ async fn client_ip_middleware(mut req: Request, next: Next) -> Response {
 ///   middleware penegak: rute tidak dikenal, metode tidak diizinkan, atau rute tanpa kebijakan dijawab
 ///   `404` envelope (`4040001`). Registry `docs/05-response-codes.md` tidak memuat kode 405, dan 404 tidak
 ///   membedakan "tidak ada" dari "tidak boleh" (KU-03).
-/// - Endpoint terautentikasi (backoffice) memakai `auth` (validasi token realm `admin`), `resolver` dan
+/// - Endpoint terautentikasi memakai `auth` (validasi token realm `admin` untuk backoffice dan realm `pasien`
+///   untuk `/patient/v1`), `resolver` dan
 ///   `sessions` (modul identity `AccountDirectory`, F1-T33), dan `denials` (E-05 hasil gagal, F1-T38).
 /// - Middleware korelasi dan IP klien dipasang terakhir dengan `EnforcedRouter::layer`, sehingga membungkus
 ///   penegak dan `MatchedPath` tersedia. Router hasil `finish` tertutup untuk penambahan rute (TD-15).
@@ -225,12 +237,12 @@ mod tests {
         }
     }
 
-    // trace: US-104 AC1, US-101 AC1
+    // trace: US-104 AC1, US-101 AC1, ADR-012 butir 1, KEPUTUSAN-120 (selain pendaftaran: akun pasien saja)
     #[test]
     fn every_patient_route_is_under_patient_v1_with_policy() {
         let router = patient_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 3);
+        assert_eq!(entries.len(), 7);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             let expected = match (method.as_str(), path.as_str()) {
@@ -240,7 +252,7 @@ mod tests {
                 ("POST", "/patient/v1/registrations" | "/patient/v1/email-verifications") => {
                     Policy::Public(PublicReason::AccountRegistration)
                 }
-                other => panic!("rute pasien tak terduga {other:?}"),
+                _ => Policy::patient(),
             };
             assert_eq!(policy, &expected, "{path}");
         }

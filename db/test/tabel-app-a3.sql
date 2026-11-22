@@ -344,7 +344,7 @@ ROLLBACK;
 
 DO $$
 BEGIN
-  -- Seed versi draf migrasi 20261122100000 (F1-T49, KEPUTUSAN-289) adalah data rujukan, bukan data uji.
+  -- Seed versi draf migrasi 20261123400000 (F1-T49, KEPUTUSAN-289) adalah data rujukan, bukan data uji.
   IF EXISTS (SELECT 1 FROM app.consent_record)
      OR EXISTS (SELECT 1 FROM app.consent_item WHERE id <> '01a2008d-7400-7000-8000-000000000a4a')
      OR EXISTS (SELECT 1 FROM app.consent_text_version WHERE id <> '01a2008d-7400-7000-8000-000000000a49')

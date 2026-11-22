@@ -4,6 +4,63 @@
  */
 
 export interface paths {
+    "/patient/v1/care-recipients/{care_recipient_id}/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status identitas penerima layanan milik pemanggil (AB-05, US-106 AC1, AC5). */
+        get: operations["identity_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pengajuan NIK dan foto KTP (US-106 AC1, AC2, AC4, AC5). Status menjadi "Menunggu verifikasi";
+         *     verifikasi dilakukan manual oleh admin.
+         */
+        post: operations["identity_submission_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membatalkan pengiriman yang masih menunggu verifikasi (US-106 AC5): status kembali seperti sebelum
+         *     pengajuan itu. Bila Verifikator sudah memutuskan lebih dulu, dijawab `409` (US-201 AC5).
+         */
+        post: operations["identity_submission_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/consent-texts/current": {
         parameters: {
             query?: never;
@@ -39,6 +96,26 @@ export interface paths {
          *     alamat. Tautan berlaku 24 jam (AC2).
          */
         post: operations["email_verification_resend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/ktp-photos/upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Slot unggah foto KTP untuk akun pemanggil (US-106 AC3). Berkas diunggah langsung ke object storage,
+         *     lalu dikirim bersama NIK lewat `identity-submissions`.
+         */
+        post: operations["identity_ktp_upload_slot_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -180,6 +257,83 @@ export interface components {
              */
             message: string;
         };
+        /** @description Status identitas penerima layanan (AB-05, US-106 AC1, AC5). */
+        IdentityDto: {
+            /** @description Pengajuan yang menunggu dapat dibatalkan (US-106 AC5). */
+            can_cancel: boolean;
+            /** @description Pengajuan baru diizinkan (US-106 AC1, AC5). */
+            can_submit: boolean;
+            /**
+             * @description Permintaan efektif; `null` bila "Belum diunggah".
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            identity_verification_request_id?: string | null;
+            /**
+             * @description Empat digit terakhir NIK permintaan efektif.
+             * @example 0001
+             */
+            nik_last4?: string | null;
+            /**
+             * @description Kode alasan penolakan (hanya bila `rejected`, US-201 AC3).
+             * @example photo_unreadable
+             */
+            rejection_reason?: string | null;
+            status: components["schemas"]["IdentityStatusDto"];
+            /**
+             * Format: date-time
+             * @description Waktu pengajuan efektif.
+             */
+            submitted_at?: string | null;
+        };
+        /** @description Bentuk dokumentasi respons status identitas. */
+        IdentityEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["IdentityDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /**
+         * @description Status tampilan identitas (AB-05).
+         * @enum {string}
+         */
+        IdentityStatusDto: "not_uploaded" | "pending" | "approved" | "rejected";
+        /** @description Pengajuan NIK dan foto KTP (US-106 AC1, AC2). `Debug` manual tanpa NIK (KEPUTUSAN-122, ADR-005). */
+        IdentitySubmissionRequest: {
+            /**
+             * @description NIK tepat 16 digit angka (US-106 AC2). Tidak pernah dikembalikan di respons atau dicatat di log.
+             * @example 9900000000000001
+             */
+            nik: string;
+            /**
+             * @description ID slot dari `POST /patient/v1/ktp-photos/upload-slots` yang berkasnya sudah diunggah.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            upload_slot_id: string;
+        };
+        /** @description Permintaan slot unggah foto KTP (US-106 AC3). */
+        KtpUploadSlotRequest: {
+            /**
+             * @description Jenis yang dinyatakan: `image/jpeg` atau `image/png` (isi tetap diperiksa saat pengajuan).
+             * @example image/jpeg
+             */
+            content_type: string;
+            /**
+             * Format: int64
+             * @description Ukuran berkas (byte), maksimal 5.242.880 (KEPUTUSAN-191).
+             * @example 204800
+             */
+            size_bytes: number;
+        };
+        /**
+         * @description Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah
+         *     (rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).
+         */
+        NameValueDto: {
+            name: string;
+            value: string;
+        };
         /** @description Hasil pendaftaran: sama untuk email baru dan email terdaftar (US-101 AC3). */
         RegistrationAcceptedDto: {
             /**
@@ -231,6 +385,54 @@ export interface components {
              */
             email: string;
         };
+        /** @description Pengajuan yang diterima. */
+        SubmissionDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c */
+            identity_document_id: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            identity_verification_request_id: string;
+            /** @description Selalu `pending` ("Menunggu verifikasi"; verifikasi dilakukan manual oleh admin, US-106 AC1). */
+            status: components["schemas"]["IdentityStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons pengajuan. */
+        SubmissionEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["SubmissionDto"];
+            /** @example 2010000 */
+            response_code: string;
+            /** @example Berhasil dibuat */
+            response_description: string;
+        };
+        /**
+         * @description Cara unggah langsung ke object storage (rahasia berumur pendek; tidak boleh dicatat di log).
+         * @enum {string}
+         */
+        UploadMethodDto: "post" | "put";
+        /**
+         * @description Slot unggah yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual
+         *     menyamarkannya (KEPUTUSAN-122).
+         */
+        UploadSlotDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Field formulir (POST); kosong untuk PUT. */
+            fields: components["schemas"]["NameValueDto"][];
+            /** @description Header wajib (PUT); kosong untuk POST. */
+            headers: components["schemas"]["NameValueDto"][];
+            method: components["schemas"]["UploadMethodDto"];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            upload_slot_id: string;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons slot unggah. */
+        UploadSlotEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["UploadSlotDto"];
+            /** @example 2010000 */
+            response_code: string;
+            /** @example Berhasil dibuat */
+            response_description: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -240,6 +442,214 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    identity_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID penerima layanan (UUID). */
+                care_recipient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status identitas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Penerima layanan tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    identity_submission_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID penerima layanan (UUID). */
+                care_recipient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentitySubmissionRequest"];
+            };
+        };
+        responses: {
+            /** @description Pengajuan diterima; status Menunggu verifikasi. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Penerima layanan atau slot unggah tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4090201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 4090202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Berkas melebihi 5.242.880 byte. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas menurut isinya bukan JPG/PNG, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NIK bukan 16 digit angka (4220001), slot tidak valid, atau berkas belum diunggah. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    identity_submission_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID penerima layanan (UUID). */
+                care_recipient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dibatalkan; status identitas sesudahnya. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Penerima layanan tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tidak ada pengajuan dokumen yang menunggu, atau keputusan Verifikator tersimpan lebih dulu (4090001). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     consent_text_current: {
         parameters: {
             query?: never;
@@ -365,6 +775,93 @@ export interface operations {
             };
         };
     };
+    identity_ktp_upload_slot_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KtpUploadSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah diterbitkan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran melebihi 5.242.880 byte. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis bukan image/jpeg atau image/png, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Kuota slot unggah per akun terlampaui (4290001). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     registration_create: {
         parameters: {
             query?: never;
@@ -396,7 +893,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Versi teks persetujuan sudah berganti; muat ulang teks (4090101). */
+            /** @description Versi teks persetujuan sudah berganti; muat ulang teks (4090104). */
             409: {
                 headers: {
                     [name: string]: unknown;

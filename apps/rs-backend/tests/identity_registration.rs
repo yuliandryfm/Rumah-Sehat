@@ -6,7 +6,8 @@
 //! jawaban mengikuti kode sumber Keycloak 26.8.2 (SRC-640, SRC-641, SRC-644): `POST users` → 201 + `Location`
 //! `.../users/{id}`, 409 `{"errorMessage":"User exists with same username or email"}` untuk email terdaftar
 //! (diperiksa sebelum kebijakan password), 400 `{"error":"invalidPassword...Message"}` untuk kebijakan password;
-//! `GET users?email=&exact=true`; `PUT users/{id}/send-verify-email?client_id=&lifespan=` → 204; `DELETE
+//! `GET users?email=&exact=true`; `GET users?q=rs_registration_id:<id>&exact=true&briefRepresentation=false`
+//! (atribut kustom, SRC-649); `PUT users/{id}/send-verify-email?client_id=&lifespan=` → 204; `DELETE
 //! users/{id}` → 204/404; token tanpa izin → 401. Perilaku klien layanan terhadap Keycloak sungguhan (hak minimum
 //! `manage-users`, cakupan `kc-admin-api`) diuji `scripts/keycloak-check.sh`, dan endpoint ini dijalankan terhadap
 //! Keycloak efemeral sungguhan oleh langkah Schemathesis (KEPUTUSAN-288).
@@ -71,8 +72,20 @@ struct KcState {
     fail_delete: AtomicBool,
     fail_send: AtomicBool,
     down: AtomicBool,
+    /// Jawaban `POST users` hilang setelah user dibuat: `Some(Hang)` = jawaban ditahan melewati batas waktu klien,
+    /// `Some(ServerError)` = 500 (mis. galat setelah commit). Sekali pakai.
+    lose_create_reply: Mutex<Option<LostReply>>,
+    /// Setelah user dibuat, Keycloak tidak tersedia (pencarian langsung gagal).
+    down_after_create: AtomicBool,
+    reg_ids: Mutex<HashMap<String, Uuid>>, // rs_registration_id → id user
     fixed_id: Mutex<Option<Uuid>>,
     base: Mutex<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LostReply {
+    Hang,
+    ServerError,
 }
 
 fn authorized(h: &HeaderMap) -> bool {
@@ -123,9 +136,29 @@ async fn kc_create(State(s): State<Arc<KcState>>, h: HeaderMap, body: Bytes) -> 
     }
     let id = s.fixed_id.lock().unwrap().take().unwrap_or_else(new_id);
     s.users.lock().unwrap().insert(email, (id, false));
+    if let Some(reg) = v["attributes"]["rs_registration_id"][0].as_str() {
+        s.reg_ids.lock().unwrap().insert(reg.to_string(), id);
+    }
     let mut redacted = v.clone();
     redacted["credentials"][0]["value"] = json!("[disamarkan]");
     s.created_bodies.lock().unwrap().push(redacted);
+    if s.down_after_create.load(Ordering::SeqCst) {
+        s.down.store(true, Ordering::SeqCst);
+    }
+    let lost = s.lose_create_reply.lock().unwrap().take();
+    match lost {
+        Some(LostReply::Hang) => {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+        Some(LostReply::ServerError) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(json!({"error": "unknown_error"})),
+            )
+                .into_response();
+        }
+        None => {}
+    }
     let loc = format!("{}/admin/realms/pasien/users/{id}", s.base.lock().unwrap());
     (StatusCode::CREATED, [("location", loc)]).into_response()
 }
@@ -142,6 +175,24 @@ async fn kc_find(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     assert_eq!(q.get("exact").map(String::as_str), Some("true"));
+    if let Some(query) = q.get("q") {
+        // Pencarian atribut kustom (SearchQueryUtils.getFields: `nama:nilai`); representasi lengkap.
+        assert_eq!(
+            q.get("briefRepresentation").map(String::as_str),
+            Some("false")
+        );
+        let reg = query
+            .strip_prefix("rs_registration_id:")
+            .unwrap()
+            .to_string();
+        let id = s.reg_ids.lock().unwrap().get(&reg).copied();
+        let alive = id.filter(|id| s.users.lock().unwrap().values().any(|(u, _)| u == id));
+        let list: Vec<Value> = alive
+            .map(|id| json!({"id": id.to_string(), "enabled": true, "attributes": {"rs_registration_id": [reg]}}))
+            .into_iter()
+            .collect();
+        return axum::Json(list).into_response();
+    }
     let email = q.get("email").cloned().unwrap_or_default();
     let users = s.users.lock().unwrap();
     let list: Vec<Value> = users
@@ -241,10 +292,14 @@ async fn pool(var: &str) -> PgPool {
 }
 
 fn registrar(kc: SocketAddr) -> Arc<RegistrarClient> {
+    registrar_with_timeout(kc, Duration::from_secs(5))
+}
+
+fn registrar_with_timeout(kc: SocketAddr, timeout: Duration) -> Arc<RegistrarClient> {
     Arc::new(
         RegistrarClient::new(
             format!("http://{kc}").parse().unwrap(),
-            Duration::from_secs(5),
+            timeout,
             RealmCredential {
                 client_id: "rs-backend-registrar".into(),
                 secret: Sensitive::new(SECRET.into()),
@@ -270,13 +325,17 @@ struct Fixture {
 }
 
 async fn fixture_with(valkey: Valkey, per_ip: u32) -> Fixture {
+    fixture_full(valkey, per_ip, Duration::from_secs(5)).await
+}
+
+async fn fixture_full(valkey: Valkey, per_ip: u32, kc_timeout: Duration) -> Fixture {
     let app = pool("RS_TEST_DB_APP_URL").await;
     let (kc_addr, kc) = fake_keycloak().await;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let registration = Registration::new(
         app.clone(),
         Arc::clone(&clock),
-        registrar(kc_addr),
+        registrar_with_timeout(kc_addr, kc_timeout),
         EmailQuota::new(valkey),
         RateLimiter::with_window(
             RateBudget {
@@ -303,6 +362,10 @@ async fn fixture_with(valkey: Valkey, per_ip: u32) -> Fixture {
         AppServices {
             pool: app.clone(),
             clock: Arc::clone(&clock),
+            identity: common::unused_identity_services(
+                app.clone(),
+                Arc::new(common::unused_file_storage()),
+            ),
             files: Arc::new(common::unused_file_storage()),
             public_content_limit: common::roomy_limiter(),
             public_image_limit: common::roomy_limiter(),
@@ -592,7 +655,7 @@ async fn stale_consent_version_or_foreign_item_is_conflict() {
     b["consent_text_version_id"] = json!(new_id().to_string());
     let r = f.post(&b).await;
     assert_eq!(r.status, 409, "{}", r.body);
-    assert_eq!(r.json()["response_code"], "4090101");
+    assert_eq!(r.json()["response_code"], "4090104");
     let mut b = body(&email());
     b["accepted_consent_item_ids"] = json!([SEED_ITEM, new_id().to_string()]);
     assert_eq!(f.post(&b).await.status, 409);
@@ -741,6 +804,178 @@ async fn failed_compensation_is_retried_from_job_until_deleted() {
             .values()
             .any(|(u, _)| *u == clash)
     );
+}
+
+impl Fixture {
+    /// ID permintaan pendaftaran yang dikirim di atribut user Keycloak pada pembuatan ke-`n`.
+    fn registration_id(&self, n: usize) -> Uuid {
+        let bodies = self.kc.created_bodies.lock().unwrap();
+        Uuid::parse_str(
+            bodies[n]["attributes"]["rs_registration_id"][0]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn kc_has_user(&self, id: Uuid) -> bool {
+        self.kc
+            .users
+            .lock()
+            .unwrap()
+            .values()
+            .any(|(u, _)| *u == id)
+    }
+
+    async fn reconcile_status(&self, registration_id: Uuid) -> (String, OffsetDateTimeAlias) {
+        sqlx::query!(
+            "SELECT status, run_at FROM app.job WHERE job_type = 'identity_reconcile_registration_idp_user' \
+             AND payload ->> 'registration_id' = $1",
+            registration_id.hyphenated().to_string()
+        )
+        .fetch_one(&self.app)
+        .await
+        .map(|r| (r.status, r.run_at))
+        .unwrap()
+    }
+
+    async fn make_reconcile_due(&self, registration_id: Uuid) {
+        sqlx::query!(
+            "UPDATE app.job SET run_at = now() WHERE job_type = 'identity_reconcile_registration_idp_user' \
+             AND payload ->> 'registration_id' = $1",
+            registration_id.hyphenated().to_string()
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    fn jobs_runner(&self) -> RegistrationJobs {
+        RegistrationJobs::new(
+            self.app.clone(),
+            registrar(self.kc_addr),
+            Arc::new(NoNotices),
+            Arc::new(SystemClock),
+            "rs-pasien-mobile".into(),
+        )
+    }
+}
+
+type OffsetDateTimeAlias = time::OffsetDateTime;
+
+// trace: US-101 AC1b (jawaban pembuatan user hilang: habis waktu atau 5xx setelah user dibuat → user dicari lewat
+// atribut ID permintaan dan dihapus berdasarkan ID-nya; daftar ulang berhasil)
+#[tokio::test]
+async fn lost_create_reply_finds_user_by_registration_id_and_deletes_it() {
+    let _g = SERIAL.lock().await;
+    for lost in [LostReply::Hang, LostReply::ServerError] {
+        let f = fixture_full(unreachable_valkey(), 100_000, Duration::from_millis(300)).await;
+        *f.kc.lose_create_reply.lock().unwrap() = Some(lost);
+        let e = email();
+        let r = f.post(&body(&e)).await;
+        assert_eq!(r.status, 503, "{lost:?}: {}", r.body);
+        assert_eq!(r.json()["response_code"], "5030001");
+        let reg = f.registration_id(0);
+        let created = f.kc.reg_ids.lock().unwrap()[&reg.hyphenated().to_string()];
+        assert!(f.account(&e).await.is_none(), "{lost:?}: tanpa akun");
+        assert_eq!(
+            f.kc.deleted.lock().unwrap().clone(),
+            vec![created],
+            "{lost:?}: dihapus berdasarkan ID user yang dibuat permintaan itu"
+        );
+        assert!(!f.kc_has_user(created), "{lost:?}");
+        // Rekonsiliasi permintaan ini tetap terjadwal (jaring kedua), jatuh tempo kemudian.
+        let (status, run_at) = f.reconcile_status(reg).await;
+        assert_eq!(status, "queued");
+        assert!(run_at > SystemClock.now() + time::Duration::minutes(9));
+        // Daftar ulang email yang sama berhasil.
+        assert_accepted(&f.post(&body(&e)).await);
+        assert!(f.account(&e).await.is_some(), "{lost:?}");
+    }
+}
+
+// trace: US-101 AC1b (jawaban hilang dan Keycloak lalu tidak tersedia → job rekonsiliasi menghapus user yatim
+// berdasarkan ID setelah Keycloak pulih, diulang sampai berhasil)
+#[tokio::test]
+async fn lost_create_reply_with_keycloak_down_is_reconciled_by_job() {
+    let _g = SERIAL.lock().await;
+    let f = fixture_full(unreachable_valkey(), 100_000, Duration::from_millis(300)).await;
+    *f.kc.lose_create_reply.lock().unwrap() = Some(LostReply::Hang);
+    f.kc.down_after_create.store(true, Ordering::SeqCst);
+    let e = email();
+    assert_eq!(f.post(&body(&e)).await.status, 503);
+    let reg = f.registration_id(0);
+    let orphan = f.kc.reg_ids.lock().unwrap()[&reg.hyphenated().to_string()];
+    assert!(
+        f.kc_has_user(orphan),
+        "pencarian langsung gagal: user yatim masih ada"
+    );
+    assert!(f.kc.deleted.lock().unwrap().is_empty());
+    // Keycloak masih mati saat job jatuh tempo: diulang, user tidak disentuh.
+    let jobs = f.jobs_runner();
+    f.make_reconcile_due(reg).await;
+    run_jobs(&f.app, &jobs).await;
+    assert_eq!(f.reconcile_status(reg).await.0, "queued");
+    assert!(f.kc_has_user(orphan));
+    // Keycloak pulih: job menemukan user lewat ID permintaan, tidak ada akun → dihapus berdasarkan ID.
+    f.kc.down.store(false, Ordering::SeqCst);
+    f.kc.down_after_create.store(false, Ordering::SeqCst);
+    f.make_reconcile_due(reg).await;
+    run_jobs(&f.app, &jobs).await;
+    assert_eq!(f.reconcile_status(reg).await.0, "succeeded");
+    assert_eq!(f.kc.deleted.lock().unwrap().clone(), vec![orphan]);
+    assert!(!f.kc_has_user(orphan));
+    assert!(f.account(&e).await.is_none());
+}
+
+// trace: US-101 AC1 (rekonsiliasi tidak pernah menghapus user yang dimiliki akun; permintaan tanpa user = selesai)
+#[tokio::test]
+async fn reconcile_job_keeps_owned_user_and_ignores_request_without_user() {
+    let _g = SERIAL.lock().await;
+    let f = fixture().await;
+    let e = email();
+    assert_accepted(&f.post(&body(&e)).await);
+    let reg = f.registration_id(0);
+    let (_, subject, _) = f.account(&e).await.unwrap();
+    let kc_id = Uuid::parse_str(&subject).unwrap();
+    assert_eq!(
+        f.kc.reg_ids.lock().unwrap()[&reg.hyphenated().to_string()],
+        kc_id
+    );
+    // Email terdaftar: permintaan kedua tidak membuat user, tetapi tetap punya job rekonsiliasi sendiri.
+    let since = SystemClock.now();
+    assert_accepted(&f.post(&body(&e)).await);
+    let jobs: Vec<String> = sqlx::query_scalar!(
+        r#"SELECT payload ->> 'registration_id' AS "id!" FROM app.job
+           WHERE job_type = 'identity_reconcile_registration_idp_user' AND created_at >= $1"#,
+        since
+    )
+    .fetch_all(&f.app)
+    .await
+    .unwrap();
+    let mine: Vec<Uuid> = jobs
+        .iter()
+        .map(|s| Uuid::parse_str(s).unwrap())
+        .filter(|id| *id != reg)
+        .collect();
+    assert_eq!(
+        mine.len(),
+        1,
+        "satu job rekonsiliasi untuk permintaan email terdaftar"
+    );
+    let runner = f.jobs_runner();
+    f.make_reconcile_due(reg).await;
+    for other in &mine {
+        f.make_reconcile_due(*other).await;
+    }
+    run_jobs(&f.app, &runner).await;
+    assert_eq!(f.reconcile_status(reg).await.0, "succeeded");
+    for other in &mine {
+        assert_eq!(f.reconcile_status(*other).await.0, "succeeded");
+    }
+    assert!(f.kc_has_user(kc_id), "user milik akun tidak dihapus");
+    assert!(f.kc.deleted.lock().unwrap().is_empty());
+    assert!(f.account(&e).await.is_some());
 }
 
 struct NoNotices;

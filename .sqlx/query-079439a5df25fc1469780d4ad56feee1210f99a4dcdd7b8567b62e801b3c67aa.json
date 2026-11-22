@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.job SET run_at = now() WHERE job_type = 'identity_reconcile_registration_idp_user' AND payload ->> 'registration_id' = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "079439a5df25fc1469780d4ad56feee1210f99a4dcdd7b8567b62e801b3c67aa"
+}
