@@ -640,7 +640,41 @@ async fn super_admin_creates_admin_with_sub_roles_and_audit() {
     );
     assert!(verifier_grant["after_values"].get("staff_nik").is_none());
     let raw = serde_json::to_string(&evs).unwrap();
-    assert!(!raw.contains(STAFF_NIK) && !raw.contains(&STAFF_NIK[12..]));
+    assert!(!raw.contains(STAFF_NIK), "NIK staf lengkap bocor ke audit");
+    // Empat digit terakhir (dan bentuk tersamar) tidak boleh ada di nilai teks mana pun, kecuali kolom berformat
+    // acak (UUID, hash heksadesimal, cap waktu) yang bisa memuat "0007" secara kebetulan (TD-82).
+    for ev in &evs {
+        assert_no_nik_tail(ev, &STAFF_NIK[12..]);
+    }
+}
+
+/// Kolom berformat acak: UUID, hash heksadesimal (32 karakter atau lebih), atau cap waktu RFC 3339.
+fn is_random_format(s: &str) -> bool {
+    let hex = s.len() >= 32 && s.chars().all(|c| c.is_ascii_hexdigit());
+    let ts = s.contains('T')
+        && s.chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '-' | ':' | 'T' | '.' | 'Z' | '+'));
+    Uuid::parse_str(s).is_ok() || hex || ts
+}
+
+fn assert_no_nik_tail(v: &Value, tail: &str) {
+    match v {
+        Value::String(s) if !is_random_format(s) => {
+            assert!(!s.contains(tail), "4 digit akhir NIK bocor di nilai: {s}");
+        }
+        Value::Number(n) => assert!(!n.to_string().contains(tail), "4 digit akhir NIK bocor"),
+        Value::Array(a) => a.iter().for_each(|x| assert_no_nik_tail(x, tail)),
+        Value::Object(o) => {
+            for (k, x) in o {
+                assert!(
+                    !k.contains(tail),
+                    "4 digit akhir NIK bocor di nama kolom: {k}"
+                );
+                assert_no_nik_tail(x, tail);
+            }
+        }
+        _ => {}
+    }
 }
 
 // trace: US-201 AC8, KEPUTUSAN-294 (NIK staf wajib saat Verifikator diberikan, format 16 digit, dikosongkan
