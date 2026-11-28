@@ -24,7 +24,7 @@ SELECT pg_temp.uji_nol('A15.4 hak tabel persis (M: rs_app S,I,U + pekerja privas
         UNION ALL
         SELECT format('hak per kolom %s', att.attname) FROM pg_attribute att
          WHERE att.attrelid = 'app.cms_content'::regclass AND att.attnum > 0 AND att.attacl IS NOT NULL));
-SELECT pg_temp.uji_nol('A15.4 kolom persis (STD-M + DD A15.4 + image_alt_text, channel, site_page)',
+SELECT pg_temp.uji_nol('A15.4 kolom persis (STD-M + DD A15.4 + image_alt_text, channel, site_page, text_slot, text_fields)',
   ARRAY(SELECT format('kolom %s', x) FROM (
           SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
                             ',' ORDER BY attnum) AS x
@@ -34,13 +34,15 @@ SELECT pg_temp.uji_nol('A15.4 kolom persis (STD-M + DD A15.4 + image_alt_text, c
            || 'updated_by:uuid:n,deleted_at:timestamp with time zone:n,deleted_by:uuid:n,delete_reason:text:n,'
            || 'content_type:text:nn,title:text:nn,body:text:n,category:text:n,image_file_id:uuid:n,image_alt_text:text:n,'
            || 'link_target_type:text:n,link_target_ref:text:n,publish_start_at:timestamp with time zone:n,'
-           || 'publish_end_at:timestamp with time zone:n,editorial_status:text:nn,channel:text:nn,site_page:text:n'));
-SELECT pg_temp.uji_nol('A15.4 index persis: pk, ix DD (jenis, status, mulai), ix halaman situs, uqp satu halaman tetap terbuka',
+           || 'publish_end_at:timestamp with time zone:n,editorial_status:text:nn,channel:text:nn,site_page:text:n,text_slot:text:n,text_fields:jsonb:n'));
+SELECT pg_temp.uji_nol('A15.4 index persis: pk, ix DD (jenis, status, mulai), ix halaman situs, uqp satu halaman tetap terbuka, ix dan uqp slot teks situs (CR-043)',
   ARRAY(SELECT pg_temp.uji_indeks('app.cms_content', ARRAY[
     'CREATE UNIQUE INDEX pk_cms_content ON app.cms_content USING btree (id)',
     'CREATE INDEX ix_cms_content_type_status_start ON app.cms_content USING btree (content_type, editorial_status, publish_start_at) WHERE (deleted_at IS NULL)',
     'CREATE INDEX ix_cms_content_site_page_status_start ON app.cms_content USING btree (site_page, editorial_status, publish_start_at) WHERE ((deleted_at IS NULL) AND (site_page IS NOT NULL))',
-    'CREATE UNIQUE INDEX uqp_cms_content_site_page_open ON app.cms_content USING btree (site_page) WHERE ((deleted_at IS NULL) AND (content_type = ''info_page''::text) AND (editorial_status = ''scheduled''::text) AND (publish_end_at IS NULL) AND (site_page IS NOT NULL))'])));
+    'CREATE UNIQUE INDEX uqp_cms_content_site_page_open ON app.cms_content USING btree (site_page) WHERE ((deleted_at IS NULL) AND (content_type = ''info_page''::text) AND (editorial_status = ''scheduled''::text) AND (publish_end_at IS NULL) AND (site_page IS NOT NULL))',
+    'CREATE INDEX ix_cms_content_text_slot_status_start ON app.cms_content USING btree (text_slot, editorial_status, publish_start_at) WHERE ((deleted_at IS NULL) AND (text_slot IS NOT NULL))',
+    'CREATE UNIQUE INDEX uqp_cms_content_text_slot_open ON app.cms_content USING btree (text_slot) WHERE ((deleted_at IS NULL) AND (content_type = ''site_text''::text) AND (editorial_status = ''scheduled''::text) AND (publish_end_at IS NULL) AND (text_slot IS NOT NULL))'])));
 SELECT pg_temp.uji_nol('A15.4 FK persis (aktor -> account, gambar -> stored_file), tanpa CASCADE',
   ARRAY(SELECT x FROM (VALUES
       ('fk_cms_content_created_by', 'FOREIGN KEY (created_by) REFERENCES app.account(id)'),
@@ -55,7 +57,7 @@ SELECT pg_temp.uji_nol('A15.4 FK persis (aktor -> account, gambar -> stored_file
          WHERE conrelid = 'app.cms_content'::regclass AND contype = 'f' HAVING count(*) <> 4));
 SELECT pg_temp.uji_nol('A15.4 CHECK enum persis (jenis, tujuan tautan, status, kanal, sembilan halaman BR-130)',
   ARRAY(SELECT x FROM (VALUES
-      ('ck_cms_content_content_type', 'CHECK ((content_type = ANY (ARRAY[''banner''::text, ''info_page''::text, ''article''::text, ''promo''::text])))'),
+      ('ck_cms_content_content_type', 'CHECK ((content_type = ANY (ARRAY[''banner''::text, ''info_page''::text, ''article''::text, ''promo''::text, ''site_text''::text])))'),
       ('ck_cms_content_link_target_type', 'CHECK ((link_target_type = ANY (ARRAY[''article''::text, ''service''::text, ''partner''::text, ''product''::text])))'),
       ('ck_cms_content_editorial_status', 'CHECK ((editorial_status = ANY (ARRAY[''draft''::text, ''scheduled''::text, ''archived''::text])))'),
       ('ck_cms_content_channel', 'CHECK ((channel = ANY (ARRAY[''app''::text, ''site''::text, ''app_and_site''::text])))'),
@@ -152,6 +154,46 @@ SELECT pg_temp.uji_boleh('A15.4 halaman tetap lama diberi batas akhir lalu versi
 SELECT pg_temp.uji_boleh('A15.4 versi baru dijadwalkan setelah batas akhir versi lama', 'rs_api',
   'UPDATE app.cms_content SET editorial_status = ''scheduled'', publish_start_at = now() + interval ''1 day'' WHERE id = ''00000000-0000-7000-8000-0000000a1524''', 1);
 
+-- CR-043: teks situs terstruktur (jenis site_text, slot, isian). Data awal migrasi (tujuh slot) sudah tayang.
+SELECT pg_temp.uji_nol('A15.4 data awal teks situs: tujuh slot tayang, satu per slot, tanpa pembuat, teks persis',
+  ARRAY(SELECT x FROM (
+          SELECT format('jumlah slot awal %s', count(DISTINCT text_slot)) AS x FROM app.cms_content
+           WHERE content_type = 'site_text' AND editorial_status = 'scheduled' AND publish_end_at IS NULL AND deleted_at IS NULL
+             AND created_by IS NULL HAVING count(DISTINCT text_slot) <> 7
+          UNION ALL
+          SELECT format('teks hero awal %s', text_fields::text) FROM app.cms_content
+           WHERE text_slot = 'hero_cards' AND text_fields->>'card2_value' IS DISTINCT FROM '100% Transparan') s));
+SELECT pg_temp.uji_boleh('A15.4 rs_api membuat draf teks situs dengan slot, kanal situs, halaman sesuai slot', 'rs_api',
+  'INSERT INTO app.cms_content (id, created_by, updated_by, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a1531'', ''00000000-0000-7000-8000-0000000a1501'', ''00000000-0000-7000-8000-0000000a1501'', ''site_text'', ''Banner draf'', ''draft'', ''site'', ''contact'', ''security_banner'', ''{"title":"a","text":"b"}'')', 1);
+SELECT pg_temp.uji_tolak('A15.4 NEG teks situs tanpa slot (bentuk)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''{"a":"b"}'')',
+  '23514', 'ck_cms_content_site_text_shape');
+SELECT pg_temp.uji_tolak('A15.4 NEG slot pada jenis bukan teks situs', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''article'', ''x'', ''draft'', ''site'', ''contact'', ''security_banner'')',
+  '23514', 'ck_cms_content_site_text_shape');
+SELECT pg_temp.uji_tolak('A15.4 NEG slot di luar tujuh slot (ditolak pemetaan halaman dan daftar slot)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''slot_palsu'', ''{}'')',
+  '23514', 'ck_cms_content_site_text_page');
+SELECT pg_temp.uji_tolak('A15.4 NEG teks situs di kanal aplikasi dan situs', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''app_and_site'', ''contact'', ''security_banner'', ''{"title":"a","text":"b"}'')',
+  '23514', 'ck_cms_content_site_text_channel');
+SELECT pg_temp.uji_tolak('A15.4 NEG teks situs dengan isi Markdown', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, body, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''isi'', ''draft'', ''site'', ''contact'', ''security_banner'', ''{"title":"a","text":"b"}'')',
+  '23514', 'ck_cms_content_site_text_channel');
+SELECT pg_temp.uji_tolak('A15.4 NEG halaman tidak sesuai slot', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''home'', ''security_banner'', ''{"title":"a","text":"b"}'')',
+  '23514', 'ck_cms_content_site_text_page');
+SELECT pg_temp.uji_tolak('A15.4 NEG isian teks bukan objek JSON', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''security_banner'', ''["a"]'')',
+  '23514', 'ck_cms_content_text_fields_shape');
+SELECT pg_temp.uji_tolak('A15.4 NEG isian teks melebihi 4000 byte', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''security_banner'', jsonb_build_object(''title'', repeat(''x'', 4001), ''text'', ''b''))',
+  '23514', 'ck_cms_content_text_fields_shape');
+SELECT pg_temp.uji_tolak('A15.4 NEG versi terbuka kedua untuk slot yang sama (satu per slot)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields, publish_start_at) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''scheduled'', ''site'', ''contact'', ''security_banner'', ''{"title":"a","text":"b"}'', now() + interval ''1 day'')',
+  '23505', 'uqp_cms_content_text_slot_open');
+
 -- Negatif hak role.
 SELECT pg_temp.uji_tolak('A15.4 NEG rs_api DELETE konten (Master tanpa DELETE, ADR-003)', 'rs_api',
   'DELETE FROM app.cms_content WHERE id = ''00000000-0000-7000-8000-0000000a1521''', '42501', 'permission denied for table cms_content');
@@ -167,7 +209,9 @@ ROLLBACK;
 
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM app.cms_content) OR EXISTS (SELECT 1 FROM app.stored_file)
+  -- Data awal migrasi CR-043 (tujuh teks situs tanpa pembuat) adalah satu-satunya baris yang boleh ada.
+  IF EXISTS (SELECT 1 FROM app.cms_content WHERE content_type <> 'site_text' OR created_by IS NOT NULL)
+     OR (SELECT count(*) FROM app.cms_content) <> 7 OR EXISTS (SELECT 1 FROM app.stored_file)
      OR EXISTS (SELECT 1 FROM app.account) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a15: data uji tersisa';
   END IF;

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { KartuLayanan } from "../konten/struktur.ts";
+import { type LabelTab, TEKS_BAWAAN } from "../konten/teks-situs.ts";
 import { Ikon } from "./Ikon.tsx";
 import { PanelKartu } from "./PanelKartu.tsx";
 import { bangunTab, cocokKategori, idTab, type Pilihan, TabKategori, useSiap } from "./TabKategori.tsx";
@@ -20,7 +21,7 @@ function kurangiGerak(): boolean {
  * tanpa JS semua kartu tetap terbaca dan dapat digulir/digeser (tab dan tombol baru muncul setelah hidrasi).
  * Tanpa gaya sebaris dan tanpa skrip sebaris (CSP bernonce tetap).
  */
-export function SliderLayanan({ kartu, kepala }: { kartu: readonly KartuSlider[]; kepala: ReactNode }) {
+export function SliderLayanan({ kartu, kepala, label = TEKS_BAWAAN.tab }: { kartu: readonly KartuSlider[]; kepala: ReactNode; label?: LabelTab }) {
   const id = useId();
   const siap = useSiap();
   const [pilihan, setPilihan] = useState<Pilihan>("semua");
@@ -29,7 +30,7 @@ export function SliderLayanan({ kartu, kepala }: { kartu: readonly KartuSlider[]
   const tombolAwal = useRef<HTMLButtonElement>(null);
   const tombolAkhir = useRef<HTMLButtonElement>(null);
 
-  const tab = bangunTab(kartu, "Semua");
+  const tab = bangunTab(kartu, label.semua, label.kategori);
   const adaTab = tab.length > 0;
   const tampil = (k: KartuSlider) => cocokKategori(k.ikon, pilihan);
   const jumlah = kartu.filter(tampil).length;

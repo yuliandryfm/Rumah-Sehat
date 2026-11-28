@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { NAV_KEBIJAKAN, NAV_UNDUH } from "../navigasi.ts";
 import { ambilUrlKorporat } from "../konten/tautan-korporat.ts";
+import type { TeksSitus } from "../konten/teks-situs.ts";
 import { BandUnduh } from "./BandUnduh.tsx";
 import { Ikon } from "./Ikon.tsx";
 import { Logo } from "./Logo.tsx";
@@ -11,7 +12,7 @@ import { NavUtama } from "./NavUtama.tsx";
  * Tata letak situs: tautan lewati, header (logo, navigasi), `<main id="isi">`, footer. Mengikuti
  * docs/wireframes/s01-situs-publik.html. Navigasi berupa deretan tautan di header tanpa menu lipat (CR-038); tautan toko aplikasi di pojok kanan.
  */
-export function KerangkaSitus({ children }: { children: ReactNode }) {
+export function KerangkaSitus({ children, teksBand }: { children: ReactNode; teksBand?: TeksSitus["band"] }) {
   // Dibaca per permintaan (layout dinamis lewat `connection()`); tidak valid → tautan tidak tampil (CR-032).
   const urlKorporat = ambilUrlKorporat();
   return (
@@ -44,7 +45,7 @@ export function KerangkaSitus({ children }: { children: ReactNode }) {
       </header>
       <main id="isi">
         {children}
-        <BandUnduh />
+        <BandUnduh {...(teksBand === undefined ? {} : { teks: teksBand })} />
       </main>
       <footer className="situs-foot">
         <div className="situs-wadah situs-foot__grid">

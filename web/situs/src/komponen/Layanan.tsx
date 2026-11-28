@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { KartuLayanan } from "../konten/struktur.ts";
 import { tanpaSisa, uraiLayanan } from "../konten/struktur.ts";
+import type { LabelTab } from "../konten/teks-situs.ts";
 import type { Konten } from "../konten/tipe.ts";
 import { BagianHalaman } from "./BagianHalaman.tsx";
 import { DaftarLayanan } from "./DaftarLayanan.tsx";
@@ -13,7 +14,7 @@ import { BlokMarkdown } from "./Markdown.tsx";
  * PRD US-1801 AC2; `DaftarLayanan`); bila tidak cocok, halaman isi biasa (Markdown utuh, tidak ada isi yang hilang).
  * Isi lengkap tiap layanan ada di halaman detail (`DetailLayanan`).
  */
-export function HalamanLayanan({ konten }: { konten: Konten }) {
+export function HalamanLayanan({ konten, tab }: { konten: Konten; tab?: LabelTab }) {
   const uraian = uraiLayanan(konten.body);
   if (uraian === null) return <HalamanKonten konten={konten} />;
   const pengantar = uraian.pengantar;
@@ -39,7 +40,7 @@ export function HalamanLayanan({ konten }: { konten: Konten }) {
               <BlokMarkdown nodes={sisaPengantar} />
             </div>
           )}
-          <DaftarLayanan kartu={uraian.kartu.map(tanpaSisa)} />
+          <DaftarLayanan kartu={uraian.kartu.map(tanpaSisa)} {...(tab === undefined ? {} : { label: tab })} />
         </div>
       </div>
     </article>

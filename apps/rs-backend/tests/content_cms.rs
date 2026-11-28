@@ -362,7 +362,7 @@ async fn fixed_site_page_has_one_live_version() {
     f.clock.set(T0 + h);
     let live = f
         .get(&format!(
-            "/backoffice/v1/contents?status=live&site_page={page}"
+            "/backoffice/v1/contents?status=live&site_page={page}&content_type=info_page"
         ))
         .await
         .json();
@@ -735,4 +735,215 @@ async fn xss_payloads_are_rejected_on_save_and_never_stored() {
     ));
     let r = f.send("PUT", &path, &safe).await;
     assert_eq!(r.status, 200, "{}", r.body);
+}
+
+// ---------------------------------------------------------------- teks situs terstruktur (CR-043)
+
+fn site_text(slot: &str, fields: Value) -> Value {
+    json!({"content_type": "site_text", "title": "", "channel": "site", "text_slot": slot, "text_fields": fields})
+}
+
+fn tabs(all: &str) -> Value {
+    json!({"all": all, "all_services": "Semua layanan", "consultation": "Konsultasi",
+           "clinic_lab": "Klinik & Lab", "home_shopping": "Home & Belanja"})
+}
+
+// trace: CR-043
+#[tokio::test(flavor = "multi_thread")]
+async fn site_text_rejects_overlong_control_invisible_html_and_wrong_shape_without_echo() {
+    let f = Fixture::new().await;
+    let band = |title: &str, text: &str| {
+        site_text("security_banner", json!({"title": title, "text": text}))
+    };
+    let cases: Vec<(Value, &str, &str)> = vec![
+        (
+            band(&"x".repeat(121), "ok"),
+            "text_fields.title",
+            "too_long",
+        ),
+        (band("ok", &"x".repeat(301)), "text_fields.text", "too_long"),
+        (
+            band("baris\nbaru", "ok"),
+            "text_fields.title",
+            "control_character_not_allowed",
+        ),
+        (
+            band("ok", "tab\there"),
+            "text_fields.text",
+            "control_character_not_allowed",
+        ),
+        (
+            band("lebar\u{200B}nol", "ok"),
+            "text_fields.title",
+            "invisible_character_not_allowed",
+        ),
+        (
+            band("balik\u{202E}arah", "ok"),
+            "text_fields.title",
+            "invisible_character_not_allowed",
+        ),
+        (
+            band("<script>alert(1)</script>", "ok"),
+            "text_fields.title",
+            "html_not_allowed",
+        ),
+        (band("ok", "   "), "text_fields.text", "required"),
+        (
+            site_text("security_banner", json!({"title": "ok"})),
+            "text_fields.text",
+            "required",
+        ),
+        (
+            site_text(
+                "security_banner",
+                json!({"title": "ok", "text": "ok", "lain": "x"}),
+            ),
+            "text_fields",
+            "unknown_key",
+        ),
+        (
+            json!({"content_type": "site_text", "title": "", "channel": "site",
+                   "text_fields": {"title": "a", "text": "b"}}),
+            "text_slot",
+            "required",
+        ),
+        (
+            json!({"content_type": "site_text", "title": "", "channel": "app_and_site", "site_page": "contact",
+                   "text_slot": "security_banner", "text_fields": {"title": "a", "text": "b"}}),
+            "channel",
+            "not_allowed",
+        ),
+        (
+            json!({"content_type": "site_text", "title": "", "channel": "site", "site_page": "home",
+                   "text_slot": "security_banner", "text_fields": {"title": "a", "text": "b"}}),
+            "site_page",
+            "invalid_for_slot",
+        ),
+        (
+            json!({"content_type": "site_text", "title": "", "channel": "site", "text_slot": "security_banner",
+                   "body": "**md**", "text_fields": {"title": "a", "text": "b"}}),
+            "body",
+            "not_allowed",
+        ),
+        (
+            json!({"content_type": "article", "title": "x", "channel": "app", "text_slot": "hero_cards"}),
+            "text_slot",
+            "not_allowed",
+        ),
+        (site_text("slot_palsu", json!({})), "$", "invalid_format"),
+    ];
+    for (body, field, code) in cases {
+        let r = f.send("POST", "/backoffice/v1/contents", &body).await;
+        assert_eq!(r.status, 422, "{field}/{code}: {}", r.body);
+        let errors = r.json()["errors"].clone();
+        assert!(
+            errors
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["field"] == field && e["code"] == code),
+            "{field}/{code} tidak ada di {errors}"
+        );
+        // Isi berbahaya tidak digemakan balik di galat.
+        assert!(
+            !r.body.contains("<script>") && !r.body.contains('\u{202E}'),
+            "{}",
+            r.body
+        );
+    }
+}
+
+// trace: CR-043
+#[tokio::test(flavor = "multi_thread")]
+async fn site_text_follows_draft_preview_schedule_and_replaces_the_seeded_version() {
+    let f = Fixture::new().await;
+    // Teks awal hasil migrasi: tayang, tanpa pembuat.
+    let seeded = f
+        .get("/backoffice/v1/contents?content_type=site_text&status=live&limit=100")
+        .await
+        .json();
+    let seeded = seeded["data"].as_array().unwrap();
+    let old = seeded
+        .iter()
+        .find(|c| c["text_slot"] == "service_tabs")
+        .expect("teks awal tab layanan");
+    assert_eq!(old["text_fields"]["home_shopping"], "Home & Belanja");
+    assert_eq!(old["site_page"], "services");
+    let old_id = old["content_id"].as_str().unwrap().to_string();
+    // Draf baru: halaman dan judul diturunkan dari slot, teks dipangkas.
+    let id = f.draft(site_text("service_tabs", tabs("  Semua  "))).await;
+    let path = format!("/backoffice/v1/contents/{id}");
+    let d = f.get(&path).await.json();
+    assert_eq!(d["data"]["editorial_status"], "draft");
+    assert_eq!(d["data"]["site_page"], "services");
+    assert_eq!(d["data"]["title"], "Nama tab layanan");
+    assert_eq!(d["data"]["text_fields"]["all"], "Semua");
+    // Ubah draf lalu jadwalkan: versi awal berakhir saat versi baru mulai (US-1802 AC2).
+    let r = f
+        .send("PUT", &path, &site_text("service_tabs", tabs("Semuanya")))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let h = time::Duration::hours(1);
+    let r = f
+        .send(
+            "POST",
+            &format!("{path}/schedule"),
+            &json!({"publish_start_at": rfc(T0 + h)}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let old_now = f
+        .get(&format!("/backoffice/v1/contents/{old_id}"))
+        .await
+        .json();
+    assert_eq!(old_now["data"]["publish_end_at"], rfc(T0 + h));
+    f.clock.set(T0 + h);
+    let live = f
+        .get("/backoffice/v1/contents?content_type=site_text&status=live&site_page=services&limit=100")
+        .await
+        .json();
+    let ids: Vec<&str> = live["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["content_id"].as_str().unwrap())
+        .collect();
+    assert!(
+        ids.contains(&id.as_str()) && !ids.contains(&old_id.as_str()),
+        "{ids:?}"
+    );
+    // Konten tayang tidak dapat diubah (harus versi baru).
+    assert_eq!(
+        f.send("PUT", &path, &site_text("service_tabs", tabs("Lagi")))
+            .await
+            .status,
+        409
+    );
+}
+
+// trace: CR-043
+#[tokio::test(flavor = "multi_thread")]
+async fn site_text_is_only_for_content_sub_role() {
+    let f = Fixture::new().await;
+    let verifier = admin(&f.pool, "active", &["verifier"]).await;
+    let body = site_text("security_banner", json!({"title": "a", "text": "b"}));
+    let denied = request_json(
+        f.addr,
+        "POST",
+        "/backoffice/v1/contents",
+        &[&f.bearer(&verifier)],
+        &body,
+    )
+    .await;
+    assert_eq!(denied.status, 403);
+    let anon = request_json(f.addr, "POST", "/backoffice/v1/contents", &[], &body).await;
+    assert_eq!(anon.status, 401);
+    let list = request(
+        f.addr,
+        "GET",
+        "/backoffice/v1/contents?content_type=site_text",
+        &[&f.bearer(&verifier)],
+    )
+    .await;
+    assert_eq!(list.status, 403);
 }

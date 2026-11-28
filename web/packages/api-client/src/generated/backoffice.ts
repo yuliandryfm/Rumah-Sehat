@@ -438,6 +438,11 @@ export interface components {
             /** Format: date-time */
             publish_start_at?: string | null;
             site_page?: components["schemas"]["SitePage"] | null;
+            /** @description Isian teks polos slot (hanya `site_text`). */
+            text_fields?: {
+                [key: string]: string;
+            } | null;
+            text_slot?: components["schemas"]["TextSlot"] | null;
             title: string;
             /** Format: date-time */
             updated_at: string;
@@ -478,6 +483,14 @@ export interface components {
             link_target_type?: components["schemas"]["LinkTargetType"] | null;
             site_page?: components["schemas"]["SitePage"] | null;
             /**
+             * @description Isian teks polos slot (CR-043): persis kunci slot, nilai satu baris tanpa karakter kendali, karakter tak
+             *     terlihat, atau HTML; batas panjang per kunci menurut slot (40-300 karakter). Hanya untuk `site_text`.
+             */
+            text_fields?: {
+                [key: string]: string;
+            } | null;
+            text_slot?: components["schemas"]["TextSlot"] | null;
+            /**
              * @description Judul (1-200 karakter).
              * @example Tentang Ruang Sehat
              */
@@ -487,7 +500,7 @@ export interface components {
          * @description Jenis konten (`ck_cms_content_content_type`).
          * @enum {string}
          */
-        ContentType: "banner" | "info_page" | "article" | "promo";
+        ContentType: "banner" | "info_page" | "article" | "promo" | "site_text";
         /** @description Perusahaan baru dari Verifikator (US-1903 AC1). */
         CorporateClientCreateRequest: {
             /**
@@ -930,6 +943,11 @@ export interface components {
          */
         SitePage: "home" | "about" | "services" | "for_business" | "partners" | "articles" | "contact" | "download_app" | "privacy_terms";
         /**
+         * @description Slot teks situs (CR-043, `ck_cms_content_text_slot`). Isian per slot: [`TextSlot::fields`].
+         * @enum {string}
+         */
+        TextSlot: "hero_cards" | "download_band_default" | "download_band_services" | "download_band_contact" | "download_band_for_business" | "security_banner" | "service_tabs";
+        /**
          * @description Cara unggah langsung ke object storage (rahasia berumur pendek; tidak boleh dicatat di log).
          * @enum {string}
          */
@@ -1111,6 +1129,8 @@ export interface operations {
                 channel?: components["schemas"]["Channel"];
                 /** @description Halaman situs. */
                 site_page?: components["schemas"]["SitePage"];
+                /** @description Jenis konten (misalnya `site_text` untuk teks situs, CR-043). */
+                content_type?: components["schemas"]["ContentType"];
                 /** @description Cursor dari `meta.next_cursor` halaman sebelumnya (UUID). */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */

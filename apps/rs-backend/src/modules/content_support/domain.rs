@@ -11,6 +11,7 @@
 
 use envelope::FieldError;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
@@ -72,8 +73,124 @@ code_enum!(
         Article => "article",
         /// Promo informatif (tidak mengubah harga, US-1101 AC4).
         Promo => "promo",
+        /// Teks pemasaran situs terstruktur per slot (CR-043); kanal situs saja.
+        SiteText => "site_text",
     }
 );
+
+code_enum!(
+    /// Slot teks situs (CR-043, `ck_cms_content_text_slot`). Isian per slot: [`TextSlot::fields`].
+    TextSlot {
+        /// Dua kartu mengambang di hero Beranda (label dan nilai).
+        HeroCards => "hero_cards",
+        /// Pita unduh bawaan (halaman tanpa varian).
+        DownloadBandDefault => "download_band_default",
+        /// Pita unduh halaman Layanan.
+        DownloadBandServices => "download_band_services",
+        /// Pita unduh halaman Kontak.
+        DownloadBandContact => "download_band_contact",
+        /// Pita unduh halaman Untuk Perusahaan.
+        DownloadBandForBusiness => "download_band_for_business",
+        /// Banner keamanan halaman Kontak.
+        SecurityBanner => "security_banner",
+        /// Nama tab filter kategori layanan.
+        ServiceTabs => "service_tabs",
+    }
+);
+
+/// Satu isian teks slot: kunci dan batas panjang (karakter).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FieldSpec {
+    pub(super) key: &'static str,
+    pub(super) max: usize,
+}
+
+const fn spec(key: &'static str, max: usize) -> FieldSpec {
+    FieldSpec { key, max }
+}
+
+const BAND_FIELDS: &[FieldSpec] = &[spec("title", 120), spec("text", 300)];
+const HERO_FIELDS: &[FieldSpec] = &[
+    spec("card1_label", 80),
+    spec("card1_value", 80),
+    spec("card2_label", 80),
+    spec("card2_value", 80),
+];
+const TAB_FIELDS: &[FieldSpec] = &[
+    spec("all", 40),
+    spec("all_services", 40),
+    spec("consultation", 40),
+    spec("clinic_lab", 40),
+    spec("home_shopping", 40),
+];
+
+impl TextSlot {
+    /// Halaman situs tempat slot dipakai; sama dengan `ck_cms_content_site_text_page`.
+    pub(super) const fn page(self) -> SitePage {
+        match self {
+            Self::HeroCards => SitePage::Home,
+            Self::DownloadBandDefault => SitePage::DownloadApp,
+            Self::DownloadBandServices | Self::ServiceTabs => SitePage::Services,
+            Self::DownloadBandContact | Self::SecurityBanner => SitePage::Contact,
+            Self::DownloadBandForBusiness => SitePage::ForBusiness,
+        }
+    }
+
+    /// Judul admin bawaan (daftar backoffice) bila editor tidak mengisinya.
+    pub(super) const fn default_title(self) -> &'static str {
+        match self {
+            Self::HeroCards => "Kartu mengambang hero Beranda",
+            Self::DownloadBandDefault => "Pita unduh bawaan",
+            Self::DownloadBandServices => "Pita unduh halaman Layanan",
+            Self::DownloadBandContact => "Pita unduh halaman Kontak",
+            Self::DownloadBandForBusiness => "Pita unduh halaman Untuk Perusahaan",
+            Self::SecurityBanner => "Banner keamanan halaman Kontak",
+            Self::ServiceTabs => "Nama tab layanan",
+        }
+    }
+
+    /// Isian slot: semuanya wajib, tanpa kunci lain.
+    pub(super) const fn fields(self) -> &'static [FieldSpec] {
+        match self {
+            Self::HeroCards => HERO_FIELDS,
+            Self::ServiceTabs => TAB_FIELDS,
+            Self::DownloadBandDefault
+            | Self::DownloadBandServices
+            | Self::DownloadBandContact
+            | Self::DownloadBandForBusiness
+            | Self::SecurityBanner => BAND_FIELDS,
+        }
+    }
+}
+
+/// Karakter tak terlihat (kategori Unicode Cf serta pemisah baris/paragraf) yang dapat menyamarkan teks atau
+/// membalik arah tampilan (misalnya U+202E); ditolak di teks polos.
+fn is_invisible_format(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{061C}' | '\u{180E}'
+        | '\u{200B}'..='\u{200F}'
+        | '\u{2028}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}'
+        | '\u{FEFF}'
+        | '\u{FFF9}'..='\u{FFFB}'
+        | '\u{E0000}'..='\u{E007F}')
+}
+
+/// Teks polos satu baris: tanpa karakter kendali (termasuk baris baru dan tab), tanpa karakter tak terlihat,
+/// tanpa spasi selain spasi biasa (U+0020), dan tanpa `<` atau `>` (tidak ada HTML; teks dirender sebagai
+/// teks React). Mengembalikan kode galat bila melanggar.
+pub(super) fn plain_text_violation(s: &str) -> Option<&'static str> {
+    if s.chars().any(char::is_control) {
+        return Some("control_character_not_allowed");
+    }
+    if s.chars().any(is_invisible_format) || s.chars().any(|c| c.is_whitespace() && c != ' ') {
+        return Some("invisible_character_not_allowed");
+    }
+    if s.contains(['<', '>']) {
+        return Some("html_not_allowed");
+    }
+    None
+}
 
 code_enum!(
     /// Kanal tayang (`ck_cms_content_channel`).
@@ -214,6 +331,10 @@ pub(super) struct ContentFields {
     pub(super) image_alt_text: Option<String>,
     pub(super) link_target_type: Option<LinkTargetType>,
     pub(super) link_target_ref: Option<String>,
+    /// Slot teks situs (hanya untuk `site_text`).
+    pub(super) text_slot: Option<TextSlot>,
+    /// Isian teks polos slot (hanya untuk `site_text`).
+    pub(super) text_fields: Option<BTreeMap<String, String>>,
 }
 
 fn too_long(field: &str, max: usize) -> FieldError {
@@ -237,6 +358,19 @@ impl ContentFields {
         self.image_alt_text = trimmed(self.image_alt_text);
         self.link_target_ref = trimmed(self.link_target_ref);
         self.body = self.body.filter(|b| !b.trim().is_empty());
+        // Teks situs: judul admin dan halaman diturunkan dari slot bila tidak dikirim (kesesuaian halaman
+        // diperiksa di `normalize_site_text`).
+        if let (ContentType::SiteText, Some(slot)) = (self.content_type, self.text_slot)
+            && self.title.is_empty()
+        {
+            self.title = slot.default_title().to_string();
+        }
+        if let (ContentType::SiteText, Some(slot), None) =
+            (self.content_type, self.text_slot, self.site_page)
+            && self.channel == Channel::Site
+        {
+            self.site_page = Some(slot.page());
+        }
         let mut errors = Vec::new();
         if self.title.is_empty() {
             errors.push(FieldError::new("title", "required", "Judul wajib diisi"));
@@ -293,11 +427,108 @@ impl ContentFields {
             }
             _ => {}
         }
+        errors.extend(self.normalize_site_text());
         if errors.is_empty() {
             Ok(self)
         } else {
             Err(errors)
         }
+    }
+
+    /// Aturan jenis `site_text` (CR-043): slot wajib, kanal situs saja, halaman sesuai slot, isian persis
+    /// kunci slot dan berupa teks polos; jenis lain tidak boleh membawa slot atau isian.
+    fn normalize_site_text(&mut self) -> Vec<FieldError> {
+        let mut errors = Vec::new();
+        if self.content_type != ContentType::SiteText {
+            if self.text_slot.is_some() {
+                errors.push(FieldError::new(
+                    "text_slot",
+                    "not_allowed",
+                    "Slot hanya untuk jenis teks situs",
+                ));
+            }
+            if self.text_fields.is_some() {
+                errors.push(FieldError::new(
+                    "text_fields",
+                    "not_allowed",
+                    "Isian teks hanya untuk jenis teks situs",
+                ));
+            }
+            return errors;
+        }
+        let Some(slot) = self.text_slot else {
+            errors.push(FieldError::new(
+                "text_slot",
+                "required",
+                "Slot teks situs wajib dipilih",
+            ));
+            return errors;
+        };
+        if self.channel != Channel::Site {
+            errors.push(FieldError::new(
+                "channel",
+                "not_allowed",
+                "Teks situs hanya untuk kanal situs",
+            ));
+        }
+        if self.site_page.is_some_and(|p| p != slot.page()) {
+            errors.push(FieldError::new(
+                "site_page",
+                "invalid_for_slot",
+                "Halaman tidak sesuai slot",
+            ));
+        }
+        for (present, field) in [
+            (self.body.is_some(), "body"),
+            (self.category.is_some(), "category"),
+            (self.image_alt_text.is_some(), "image_alt_text"),
+            (self.link_target_type.is_some(), "link_target_type"),
+            (self.link_target_ref.is_some(), "link_target_ref"),
+        ] {
+            if present {
+                errors.push(FieldError::new(
+                    field,
+                    "not_allowed",
+                    "Tidak dipakai oleh teks situs",
+                ));
+            }
+        }
+        let given = self.text_fields.take().unwrap_or_default();
+        let mut clean = BTreeMap::new();
+        for spec in slot.fields() {
+            let field = format!("text_fields.{}", spec.key);
+            let v = given.get(spec.key).map_or("", |raw| raw.trim());
+            if v.is_empty() {
+                errors.push(FieldError::new(
+                    field.as_str(),
+                    "required",
+                    "Isian wajib diisi",
+                ));
+            } else if v.chars().count() > spec.max {
+                errors.push(too_long(&field, spec.max));
+            } else if let Some(code) = plain_text_violation(v) {
+                errors.push(FieldError::new(
+                    field.as_str(),
+                    code,
+                    "Hanya teks polos satu baris, tanpa karakter kendali, karakter tak terlihat, atau HTML",
+                ));
+            } else {
+                clean.insert(spec.key.to_string(), v.to_string());
+            }
+        }
+        if given
+            .keys()
+            .any(|k| !slot.fields().iter().any(|f| f.key == k))
+        {
+            errors.push(FieldError::new(
+                "text_fields",
+                "unknown_key",
+                "Ada isian yang tidak dikenal untuk slot ini",
+            ));
+        }
+        self.site_page = Some(slot.page());
+        self.text_fields = Some(clean);
+        errors
     }
 }
 
@@ -445,7 +676,163 @@ mod tests {
             image_alt_text: None,
             link_target_type: None,
             link_target_ref: None,
+            text_slot: None,
+            text_fields: None,
         }
+    }
+
+    fn site_text(slot: TextSlot, pairs: &[(&str, &str)]) -> ContentFields {
+        ContentFields {
+            content_type: ContentType::SiteText,
+            title: String::new(),
+            body: None,
+            category: None,
+            channel: Channel::Site,
+            site_page: None,
+            image_alt_text: None,
+            link_target_type: None,
+            link_target_ref: None,
+            text_slot: Some(slot),
+            text_fields: Some(
+                pairs
+                    .iter()
+                    .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                    .collect(),
+            ),
+        }
+    }
+
+    const BAND_OK: &[(&str, &str)] = &[("title", " Judul pita "), ("text", "Isi pita")];
+
+    // trace: CR-043
+    #[test]
+    fn site_text_is_normalized_and_page_derived_from_slot() {
+        let f = site_text(TextSlot::SecurityBanner, BAND_OK)
+            .normalized()
+            .unwrap();
+        assert_eq!(f.site_page, Some(SitePage::Contact));
+        assert_eq!(f.title, "Banner keamanan halaman Kontak");
+        assert_eq!(f.text_fields.unwrap()["title"], "Judul pita");
+        // Setiap slot punya halaman yang sama dengan CASE di migrasi (ck_cms_content_site_text_page).
+        let pages: Vec<&str> = TextSlot::ALL.iter().map(|s| s.page().as_str()).collect();
+        assert_eq!(
+            pages,
+            [
+                "home",
+                "download_app",
+                "services",
+                "contact",
+                "for_business",
+                "contact",
+                "services"
+            ]
+        );
+    }
+
+    // trace: CR-043
+    #[test]
+    fn site_text_rejects_wrong_shape() {
+        let codes = |f: ContentFields| -> Vec<(String, String)> {
+            f.normalized()
+                .unwrap_err()
+                .into_iter()
+                .map(|e| (e.field, e.code))
+                .collect()
+        };
+        let e = |f: &str, c: &str| (f.to_string(), c.to_string());
+        // Isian kurang, berlebih, atau kosong.
+        assert_eq!(
+            codes(site_text(TextSlot::SecurityBanner, &[("title", "x")])),
+            [e("text_fields.text", "required")]
+        );
+        assert_eq!(
+            codes(site_text(
+                TextSlot::SecurityBanner,
+                &[("title", "x"), ("text", "y"), ("lain", "z")]
+            )),
+            [e("text_fields", "unknown_key")]
+        );
+        assert_eq!(
+            codes(site_text(
+                TextSlot::SecurityBanner,
+                &[("title", "  "), ("text", "y")]
+            )),
+            [e("text_fields.title", "required")]
+        );
+        // Batas panjang per kunci.
+        let long = "x".repeat(121);
+        assert_eq!(
+            codes(site_text(
+                TextSlot::SecurityBanner,
+                &[("title", &long), ("text", "y")]
+            )),
+            [e("text_fields.title", "too_long")]
+        );
+        // Tanpa slot, kanal bukan situs, halaman tidak cocok, isi Markdown.
+        let mut f = site_text(TextSlot::SecurityBanner, BAND_OK);
+        f.text_slot = None;
+        assert!(codes(f).contains(&e("text_slot", "required")));
+        let mut f = site_text(TextSlot::SecurityBanner, BAND_OK);
+        f.channel = Channel::AppAndSite;
+        f.site_page = Some(SitePage::Contact);
+        assert_eq!(codes(f), [e("channel", "not_allowed")]);
+        let mut f = site_text(TextSlot::SecurityBanner, BAND_OK);
+        f.site_page = Some(SitePage::Home);
+        assert_eq!(codes(f), [e("site_page", "invalid_for_slot")]);
+        let mut f = site_text(TextSlot::SecurityBanner, BAND_OK);
+        f.body = Some("**tebal**".into());
+        assert_eq!(codes(f), [e("body", "not_allowed")]);
+        // Jenis lain tidak boleh membawa slot atau isian.
+        let mut f = fields(Channel::App, None);
+        f.text_slot = Some(TextSlot::HeroCards);
+        f.text_fields = Some(BTreeMap::new());
+        assert_eq!(
+            codes(f),
+            [
+                e("text_slot", "not_allowed"),
+                e("text_fields", "not_allowed")
+            ]
+        );
+    }
+
+    // trace: CR-043
+    #[test]
+    fn plain_text_rejects_control_invisible_and_html() {
+        assert_eq!(plain_text_violation("Klinik & Lab, 100% Transparan"), None);
+        assert_eq!(
+            plain_text_violation("a\nb"),
+            Some("control_character_not_allowed")
+        );
+        assert_eq!(
+            plain_text_violation("a\tb"),
+            Some("control_character_not_allowed")
+        );
+        assert_eq!(
+            plain_text_violation("a\0b"),
+            Some("control_character_not_allowed")
+        );
+        assert_eq!(
+            plain_text_violation("a\u{200B}b"),
+            Some("invisible_character_not_allowed")
+        );
+        assert_eq!(
+            plain_text_violation("a\u{202E}b"),
+            Some("invisible_character_not_allowed")
+        );
+        assert_eq!(
+            plain_text_violation("a\u{FEFF}b"),
+            Some("invisible_character_not_allowed")
+        );
+        assert_eq!(
+            plain_text_violation("a\u{00A0}b"),
+            Some("invisible_character_not_allowed")
+        );
+        assert_eq!(
+            plain_text_violation("a\u{2028}b"),
+            Some("invisible_character_not_allowed")
+        );
+        assert_eq!(plain_text_violation("<b>x</b>"), Some("html_not_allowed"));
+        assert_eq!(plain_text_violation("a > b"), Some("html_not_allowed"));
     }
 
     #[test]
@@ -453,7 +840,7 @@ mod tests {
         let codes = |v: Vec<&str>| v.join(",");
         assert_eq!(
             codes(ContentType::ALL.iter().map(|c| c.as_str()).collect()),
-            "banner,info_page,article,promo"
+            "banner,info_page,article,promo,site_text"
         );
         assert_eq!(
             codes(Channel::ALL.iter().map(|c| c.as_str()).collect()),
@@ -462,6 +849,11 @@ mod tests {
         assert_eq!(
             codes(SitePage::ALL.iter().map(|c| c.as_str()).collect()),
             "home,about,services,for_business,partners,articles,contact,download_app,privacy_terms"
+        );
+        assert_eq!(
+            codes(TextSlot::ALL.iter().map(|c| c.as_str()).collect()),
+            "hero_cards,download_band_default,download_band_services,download_band_contact,\
+             download_band_for_business,security_banner,service_tabs"
         );
         assert_eq!(
             codes(EditorialStatus::ALL.iter().map(|c| c.as_str()).collect()),

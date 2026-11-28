@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, publish_start_at, publish_end_at FROM app.cms_content WHERE text_slot = $1 AND content_type = 'site_text' AND editorial_status = 'scheduled' AND deleted_at IS NULL AND id <> $2 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "cms_content",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "publish_start_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "cms_content",
+            "name": "publish_start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "publish_end_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "cms_content",
+            "name": "publish_end_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "ecf228416efb283f7475bdba85787198a6baaed9a129d8980bbe2fb31fd2c66c"
+}

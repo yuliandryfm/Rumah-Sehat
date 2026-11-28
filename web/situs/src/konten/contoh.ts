@@ -1,4 +1,4 @@
-import type { HalamanSitus, HasilDaftar, KlienKonten, Konten } from "./tipe.ts";
+import type { HalamanSitus, HasilDaftar, KlienKonten, Konten, TeksSitusApi } from "./tipe.ts";
 
 const JUDUL_CONTOH: Readonly<Record<HalamanSitus, string>> = {
   home: "Beranda",
@@ -52,5 +52,10 @@ export class KlienKontenContoh implements KlienKonten {
 
   daftar(): Promise<HasilDaftar> {
     return Promise.resolve({ item: [], kursorBerikut: null });
+  }
+
+  /** Tanpa teks dari CMS: situs memakai teks bawaannya. */
+  teksSitus(): Promise<TeksSitusApi[]> {
+    return Promise.resolve([]);
   }
 }

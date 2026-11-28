@@ -34,14 +34,13 @@ export function ikonUntukJudul(judul: string): NamaIkonLayanan {
   return "generik";
 }
 
-/** Kelompok tab filter penggeser layanan di Beranda (desain Stitch `beranda_ruang_sehat`, KEPUTUSAN-490). */
+/**
+ * Kelompok tab filter penggeser layanan di Beranda (desain Stitch `beranda_ruang_sehat`, KEPUTUSAN-490). Pemetaan
+ * kartu → kategori ada di kode; nama tabnya dari CMS (CR-043, `konten/teks-situs.ts`).
+ */
 export type KategoriLayanan = "konsultasi" | "klinik-lab" | "home-belanja";
 
-export const TAB_KATEGORI: readonly { id: KategoriLayanan; label: string }[] = [
-  { id: "konsultasi", label: "Konsultasi" },
-  { id: "klinik-lab", label: "Klinik & Lab" },
-  { id: "home-belanja", label: "Home & Belanja" },
-];
+export const TAB_KATEGORI: readonly { id: KategoriLayanan }[] = [{ id: "konsultasi" }, { id: "klinik-lab" }, { id: "home-belanja" }];
 
 /**
  * Kelompok kartu menurut ikon hasil `ikonUntukJudul` (model konten CMS belum punya kolom kategori). Pengelompokan

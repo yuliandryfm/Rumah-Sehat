@@ -2,12 +2,21 @@
 
 import { type KeyboardEvent, useRef, useSyncExternalStore } from "react";
 import { type KartuLayanan, type KategoriLayanan, kategoriLayanan, TAB_KATEGORI } from "../konten/struktur.ts";
+import { TEKS_BAWAAN } from "../konten/teks-situs.ts";
 
 export type Pilihan = "semua" | KategoriLayanan;
 
 /** Tab yang ditampilkan: "Semua" + kategori yang punya kartu; kosong bila kurang dari dua kategori (filter tak berguna). */
-export function bangunTab(kartu: readonly Pick<KartuLayanan, "ikon">[], labelSemua: string): { id: Pilihan; label: string }[] {
-  const tab: { id: Pilihan; label: string }[] = [{ id: "semua", label: labelSemua }, ...TAB_KATEGORI.filter((t) => kartu.some((k) => kategoriLayanan(k.ikon) === t.id))];
+export function bangunTab(
+  kartu: readonly Pick<KartuLayanan, "ikon">[],
+  labelSemua: string,
+  labelKategori: Readonly<Record<KategoriLayanan, string>> = TEKS_BAWAAN.tab.kategori,
+): { id: Pilihan; label: string }[] {
+  // Pemetaan kartu → kategori tetap di kode; hanya nama tab yang dari CMS (CR-043).
+  const tab: { id: Pilihan; label: string }[] = [
+    { id: "semua", label: labelSemua },
+    ...TAB_KATEGORI.filter((t) => kartu.some((k) => kategoriLayanan(k.ikon) === t.id)).map((t) => ({ id: t.id, label: labelKategori[t.id] })),
+  ];
   return tab.length >= 3 ? tab : [];
 }
 

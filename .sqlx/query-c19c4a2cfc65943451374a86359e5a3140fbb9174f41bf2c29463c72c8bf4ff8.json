@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, publish_end_at, editorial_status, channel, site_page FROM app.cms_content WHERE id = $1 AND channel IN ('site', 'app_and_site') AND editorial_status = 'scheduled' AND deleted_at IS NULL AND publish_start_at <= $2 AND (publish_end_at IS NULL OR publish_end_at > $2)",
+  "query": "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, publish_end_at, editorial_status, channel, site_page, text_slot, text_fields FROM app.cms_content WHERE (CASE WHEN $1::text = 'deleted' THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL AND ( $1::text IS NULL OR ($1::text = 'draft' AND editorial_status = 'draft') OR ($1::text = 'archived' AND editorial_status = 'archived') OR ($1::text = 'scheduled' AND editorial_status = 'scheduled' AND publish_start_at > $2) OR ($1::text = 'live' AND editorial_status = 'scheduled' AND publish_start_at <= $2 AND (publish_end_at IS NULL OR publish_end_at > $2)) OR ($1::text = 'ended' AND editorial_status = 'scheduled' AND publish_end_at <= $2)) END) AND ($3::text IS NULL OR channel = $3) AND ($4::text IS NULL OR site_page = $4) AND ($5::uuid IS NULL OR id < $5) AND ($7::text IS NULL OR content_type = $7) ORDER BY id DESC LIMIT $6",
   "describe": {
     "columns": [
       {
@@ -200,12 +200,39 @@
             "name": "site_page"
           }
         }
+      },
+      {
+        "ordinal": 18,
+        "name": "text_slot",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cms_content",
+            "name": "text_slot"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "text_fields",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "cms_content",
+            "name": "text_fields"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
+        "Text",
+        "Timestamptz",
+        "Text",
+        "Text",
         "Uuid",
-        "Timestamptz"
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
@@ -226,8 +253,10 @@
       true,
       false,
       false,
+      true,
+      true,
       true
     ]
   },
-  "hash": "50bedef5d19edbc1907b1b88bb6a51bcbfe9f69b218f3da98cda33fb85e60564"
+  "hash": "c19c4a2cfc65943451374a86359e5a3140fbb9174f41bf2c29463c72c8bf4ff8"
 }

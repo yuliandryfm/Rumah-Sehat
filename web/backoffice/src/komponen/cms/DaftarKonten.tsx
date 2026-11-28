@@ -11,12 +11,14 @@ import {
   LABEL_STATUS,
   NADA_STATUS,
   URUTAN_HALAMAN,
+  URUTAN_JENIS,
   URUTAN_KANAL,
   URUTAN_STATUS,
   bolehDihapus,
   bolehDiubah,
   formatWaktu,
   type HalamanSitus,
+  type JenisKonten,
   type Kanal,
   type Konten,
   type StatusTampil,
@@ -67,6 +69,7 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
   const [kanal, setKanal] = useState<Kanal | "">("");
   const [status, setStatus] = useState<StatusTampil | "">("");
   const [halaman, setHalaman] = useState<HalamanSitus | "">("");
+  const [jenis, setJenis] = useState<JenisKonten | "">("");
   const [item, setItem] = useState<readonly Konten[] | null>(null);
   const [berikut, setBerikut] = useState<string | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
@@ -80,6 +83,7 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
         ...(status === "" ? {} : { status }),
         ...(kanal === "" ? {} : { channel: kanal }),
         ...(halaman === "" ? {} : { site_page: halaman }),
+        ...(jenis === "" ? {} : { content_type: jenis }),
         ...(cursor === undefined ? {} : { cursor }),
       });
       if (!h.ok) {
@@ -91,7 +95,7 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
       setItem((lama) => (cursor === undefined || lama === null ? h.data.items : [...lama, ...h.data.items]));
       setBerikut(h.data.hasMore ? h.data.nextCursor : null);
     },
-    [api, status, kanal, halaman],
+    [api, status, kanal, halaman, jenis],
   );
 
   useEffect(() => {
@@ -143,6 +147,7 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
         <Pilihan label="Kanal" nilai={kanal} semua="Semua" opsi={URUTAN_KANAL.map((v) => ({ v, l: LABEL_KANAL[v] }))} onUbah={setKanal} />
         <Pilihan label="Status" nilai={status} semua="Semua" opsi={URUTAN_STATUS.map((v) => ({ v, l: LABEL_STATUS[v] }))} onUbah={setStatus} />
         <Pilihan label="Halaman situs" nilai={halaman} semua="Semua" opsi={URUTAN_HALAMAN.map((v) => ({ v, l: LABEL_HALAMAN[v] }))} onUbah={setHalaman} />
+        <Pilihan label="Jenis" nilai={jenis} semua="Semua" opsi={URUTAN_JENIS.map((v) => ({ v, l: LABEL_JENIS[v] }))} onUbah={setJenis} />
       </div>
       {info === null ? null : (
         <Alert variant="success" title={info} />

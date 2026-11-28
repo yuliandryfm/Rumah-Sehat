@@ -10,9 +10,11 @@ import {
   LABEL_JENIS,
   LABEL_KANAL,
   LABEL_STATUS,
+  SPEK_SLOT,
   URUTAN_HALAMAN,
   URUTAN_JENIS,
   URUTAN_KANAL,
+  URUTAN_SLOT,
   bolehDiarsipkan,
   bolehDihapus,
   bolehDijadwalkan,
@@ -21,6 +23,8 @@ import {
   type JenisKonten,
   type Kanal,
   type Konten,
+  type PermintaanKonten,
+  type SlotTeks,
 } from "../../lib/cms/model.ts";
 import { DialogAlasan } from "./DialogAlasan.tsx";
 import { LayarTanpaAkses } from "./LayarTanpaAkses.tsx";
@@ -97,6 +101,11 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
   const [kanal, setKanal] = useState<Kanal>("site");
   const [halaman, setHalaman] = useState<HalamanSitus>("about");
   const [isi, setIsi] = useState("");
+  // Teks situs (CR-043): slot dan isian per slot; `tayang` = versi tayang saat ini, untuk mengisi awal draf baru.
+  const [slot, setSlot] = useState<SlotTeks>("hero_cards");
+  const [isian, setIsian] = useState<Record<string, string>>({});
+  const [tayang, setTayang] = useState<Partial<Record<SlotTeks, Record<string, string>>>>({});
+  const [disentuh, setDisentuh] = useState(false);
   const [teksAlt, setTeksAlt] = useState("");
   const [mulai, setMulai] = useState("");
   const [selesai, setSelesai] = useState("");
@@ -119,6 +128,8 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
     if (k.site_page !== null && k.site_page !== undefined) setHalaman(k.site_page);
     setIsi(k.body ?? "");
     setTeksAlt(k.image_alt_text ?? "");
+    if (k.text_slot !== null && k.text_slot !== undefined) setSlot(k.text_slot);
+    setIsian(k.text_fields ?? {});
   };
 
   useEffect(() => {
@@ -135,6 +146,27 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
     };
   }, [api, kontenId]);
 
+  const teksSitus = jenis === "site_text";
+
+  // Draf teks situs baru dimulai dari teks yang sedang tayang (supaya editor mengubah, bukan mengetik ulang).
+  useEffect(() => {
+    if (!baru || !teksSitus) return;
+    let batal = false;
+    void api.daftar({ status: "live", content_type: "site_text" }).then((h) => {
+      if (batal || !h.ok) return;
+      const peta: Partial<Record<SlotTeks, Record<string, string>>> = {};
+      for (const k of h.data.items) if (k.text_slot !== null && k.text_slot !== undefined && k.text_fields) peta[k.text_slot] = k.text_fields;
+      setTayang(peta);
+    });
+    return () => {
+      batal = true;
+    };
+  }, [api, baru, teksSitus]);
+
+  useEffect(() => {
+    if (baru && teksSitus && !disentuh) setIsian(tayang[slot] ?? {});
+  }, [baru, teksSitus, disentuh, tayang, slot]);
+
   if (galat?.status === 403) return <LayarTanpaAkses />;
   if (galat?.status === 404 && konten === null) {
     return (
@@ -147,12 +179,28 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
   if (memuat) return <Card loading aria-label="Memuat konten" />;
 
   const terkunci = konten !== null && !bolehDiubah(konten);
-  const untukSitus = kanal !== "app";
+  const untukSitus = kanal !== "app" && !teksSitus;
   const galatJudul = galat?.isian.filter((e) => e.field === "title") ?? [];
   const galatIsi = galat?.isian.filter((e) => e.field === "body") ?? [];
-  const galatLain = galat?.isian.filter((e) => e.field !== "title" && e.field !== "body") ?? [];
+  const galatLain = galat?.isian.filter((e) => e.field !== "title" && e.field !== "body" && !e.field.startsWith("text_fields.")) ?? [];
+  const galatIsian = (kunci: string) => galat?.isian.find((e) => e.field === `text_fields.${kunci}`)?.message;
+  const spek = SPEK_SLOT[slot];
 
-  const permintaan = () => ({
+  const permintaanTeksSitus = (): PermintaanKonten => ({
+    title: judul.trim(),
+    content_type: "site_text",
+    channel: "site",
+    site_page: null,
+    body: null,
+    category: null,
+    link_target_type: null,
+    link_target_ref: null,
+    image_alt_text: null,
+    text_slot: slot,
+    text_fields: Object.fromEntries(spek.isian.map((i) => [i.kunci, (isian[i.kunci] ?? "").trim()])),
+  });
+
+  const permintaan = (): PermintaanKonten => teksSitus ? permintaanTeksSitus() : ({
     title: judul.trim(),
     content_type: jenis,
     channel: kanal,
@@ -180,7 +228,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
   };
 
   const simpan = async () => {
-    if (judul.trim() === "") {
+    if (judul.trim() === "" && !teksSitus) {
       setGalat({ ok: false, status: 422, pesan: "Periksa isian yang ditandai.", kode: null, isian: [{ field: "title", code: "required", message: "Judul wajib diisi (1-200 karakter)." }] });
       return;
     }
@@ -265,7 +313,9 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
         <div role="alertdialog" aria-modal="true" aria-labelledby={`${idIsi}-t`} className="bo-dialog">
           <h2 id={`${idIsi}-t`}>{mulai === "" ? "Tayangkan konten ini?" : "Jadwalkan konten ini?"}</h2>
           <p>
-            {untukSitus
+            {teksSitus
+              ? `Bila teks "${spek.label}" sedang memiliki versi tayang, versi itu berakhir dan digantikan versi ini.`
+              : untukSitus
               ? `Bila halaman "${LABEL_HALAMAN[halaman]}" sedang memiliki versi tayang, versi itu berakhir dan digantikan versi ini.`
               : `Konten tampil di kanal ${LABEL_KANAL[kanal]}.`}
           </p>
@@ -290,6 +340,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
         >
           <TextField
             label="Judul"
+            {...(teksSitus ? { hint: "Opsional. Kosong memakai nama slot. Hanya untuk daftar di backoffice." } : {})}
             value={judul}
             maxLength={200}
             disabled={terkunci}
@@ -297,10 +348,45 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
             {...(galatJudul[0] === undefined ? {} : { error: galatJudul[0].message })}
           />
           <Pilih label="Jenis" nilai={jenis} disabled={terkunci} opsi={URUTAN_JENIS.map((v) => ({ v, l: LABEL_JENIS[v] }))} onUbah={setJenis} />
-          <Pilih label="Kanal" nilai={kanal} disabled={terkunci} opsi={URUTAN_KANAL.map((v) => ({ v, l: LABEL_KANAL[v] }))} onUbah={setKanal} />
+          {teksSitus ? null : (
+            <Pilih label="Kanal" nilai={kanal} disabled={terkunci} opsi={URUTAN_KANAL.map((v) => ({ v, l: LABEL_KANAL[v] }))} onUbah={setKanal} />
+          )}
+          {teksSitus ? (
+            <fieldset className="bo-fieldset" disabled={terkunci}>
+              <legend>Teks situs</legend>
+              <Pilih
+                label="Slot teks"
+                nilai={slot}
+                disabled={terkunci}
+                opsi={URUTAN_SLOT.map((v) => ({ v, l: SPEK_SLOT[v].label }))}
+                onUbah={(v) => {
+                  setSlot(v);
+                  setDisentuh(false);
+                }}
+              />
+              <p className="bo-bantu">
+                Tampil di halaman {LABEL_HALAMAN[spek.halaman]}. Teks polos satu baris: tanpa HTML dan tanpa karakter kendali. Label tombol dan menu tidak diubah di sini.
+              </p>
+              {spek.isian.map((i) => (
+                <TextField
+                  key={`${slot}-${i.kunci}`}
+                  label={i.label}
+                  hint={`Wajib. Maksimal ${String(i.maks)} karakter.`}
+                  value={isian[i.kunci] ?? ""}
+                  maxLength={i.maks}
+                  onChange={(e) => {
+                    setDisentuh(true);
+                    setIsian((lama) => ({ ...lama, [i.kunci]: e.target.value }));
+                  }}
+                  {...(galatIsian(i.kunci) === undefined ? {} : { error: galatIsian(i.kunci) ?? "" })}
+                />
+              ))}
+            </fieldset>
+          ) : null}
           {untukSitus ? (
             <Pilih label="Halaman situs tujuan" nilai={halaman} disabled={terkunci} opsi={URUTAN_HALAMAN.map((v) => ({ v, l: LABEL_HALAMAN[v] }))} onUbah={setHalaman} />
           ) : null}
+          {teksSitus ? null : (
           <div className="rs-field">
             <label className="rs-field__label" htmlFor={idIsi}>
               Isi (Markdown)
@@ -323,6 +409,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
               <GalatTeks key={i}>{e.message}</GalatTeks>
             ))}
           </div>
+          )}
           {galatLain.length === 0 ? null : (
             <ul className="bo-galat-daftar" aria-label="Galat isian lain">
               {galatLain.map((e, i) => (
@@ -334,9 +421,12 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
           )}
 
           {baru ? (
-            <p className="bo-bantu">Simpan draf terlebih dahulu untuk memasang gambar dan menjadwalkan tayang.</p>
+            <p className="bo-bantu">
+              {teksSitus ? "Simpan draf terlebih dahulu untuk menjadwalkan tayang." : "Simpan draf terlebih dahulu untuk memasang gambar dan menjadwalkan tayang."}
+            </p>
           ) : (
             <>
+              {teksSitus ? null : (
               <fieldset className="bo-fieldset" disabled={terkunci}>
                 <legend>Gambar (opsional)</legend>
                 {konten?.image_file_id === null || konten?.image_file_id === undefined ? null : (
@@ -367,6 +457,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
                 </Button>
                 {berkas === null ? <p className="rs-field__hint">Pilih berkas gambar lebih dulu.</p> : null}
               </fieldset>
+              )}
               <fieldset className="bo-fieldset" disabled={terkunci || (konten !== null && !bolehDijadwalkan(konten))}>
                 <legend>Jadwal tayang (opsional, WIB)</legend>
                 <div className="rs-field">
@@ -412,8 +503,24 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
         </form>
         <section className="bo-pratinjau-bungkus" aria-labelledby={`${idIsi}-p`}>
           <h2 id={`${idIsi}-p`}>Pratinjau</h2>
-          <p className="bo-kecil">Terisolasi: skrip apa pun di pratinjau tidak dapat memakai sesi backoffice.</p>
-          <PratinjauAman judul={judul} markdown={isi} />
+          {teksSitus ? (
+            <>
+              <p className="bo-kecil">Teks polos: ditampilkan apa adanya, tidak pernah sebagai HTML.</p>
+              <dl className="bo-pratinjau-teks">
+                {spek.isian.map((i) => (
+                  <div key={i.kunci}>
+                    <dt>{i.label}</dt>
+                    <dd>{(isian[i.kunci] ?? "").trim() === "" ? "-" : (isian[i.kunci] ?? "")}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          ) : (
+            <>
+              <p className="bo-kecil">Terisolasi: skrip apa pun di pratinjau tidak dapat memakai sesi backoffice.</p>
+              <PratinjauAman judul={judul} markdown={isi} />
+            </>
+          )}
         </section>
       </div>
     </>
