@@ -947,3 +947,100 @@ async fn site_text_is_only_for_content_sub_role() {
     .await;
     assert_eq!(list.status, 403);
 }
+
+// trace: CR-043 (D2), US-1101 AC3, US-1802 AC2
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_that_clashes_with_an_open_version_is_409_for_site_text_and_info_page() {
+    let f = Fixture::new().await;
+    let h = time::Duration::hours(1);
+    // Halaman tetap: v1 tayang lalu dihapus, v2 tayang, memulihkan v1 bentrok dengan v2.
+    let v1 = f.draft(fixed_page("partners", "Rekanan v1")).await;
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{v1}/schedule"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{v1}/delete"),
+            &json!({"delete_reason": "Salah tayang"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v2 = f.draft(fixed_page("partners", "Rekanan v2")).await;
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{v2}/schedule"),
+            &json!({"publish_start_at": rfc(T0 + h)}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{v1}/restore"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(r.json()["response_code"], "4090001");
+    assert!(
+        !r.body.contains("uqp_"),
+        "nama constraint bocor: {}",
+        r.body
+    );
+    // Tetap terhapus setelah restore ditolak.
+    assert_eq!(
+        f.get(&format!("/backoffice/v1/contents/{v1}")).await.status,
+        404
+    );
+
+    // Teks situs: hal yang sama pada slot.
+    let slot = "download_band_contact";
+    let body = |t: &str| site_text(slot, json!({"title": t, "text": "Isi"}));
+    let t1 = f.draft(body("Satu")).await;
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{t1}/schedule"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{t1}/delete"),
+            &json!({"delete_reason": "Salah tayang"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let t2 = f.draft(body("Dua")).await;
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{t2}/schedule"),
+            &json!({"publish_start_at": rfc(T0 + h)}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{t1}/restore"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(r.json()["response_code"], "4090001");
+    assert!(
+        !r.body.contains("uqp_"),
+        "nama constraint bocor: {}",
+        r.body
+    );
+}

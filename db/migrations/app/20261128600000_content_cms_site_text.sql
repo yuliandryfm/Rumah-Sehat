@@ -71,7 +71,8 @@ ALTER TABLE app.cms_content
   -- Bentuk isian: objek JSON, ukuran terbatas (pertahanan terakhir; batas per kunci di aplikasi).
   ADD CONSTRAINT ck_cms_content_text_fields_shape CHECK (
     text_fields IS NULL
-    OR (jsonb_typeof(text_fields) = 'object' AND octet_length(text_fields::text) <= 4000));
+    OR (jsonb_typeof(text_fields) = 'object' AND octet_length(text_fields::text) <= 4000
+        AND NOT jsonb_path_exists(text_fields, 'strict $.* ? (@.type() != "string")')));
 
 -- US-1802 AC2 untuk slot: satu versi terjadwal tanpa batas akhir per slot.
 CREATE UNIQUE INDEX uqp_cms_content_text_slot_open

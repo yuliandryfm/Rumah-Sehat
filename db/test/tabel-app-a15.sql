@@ -161,6 +161,12 @@ SELECT pg_temp.uji_nol('A15.4 data awal teks situs: tujuh slot tayang, satu per 
            WHERE content_type = 'site_text' AND editorial_status = 'scheduled' AND publish_end_at IS NULL AND deleted_at IS NULL
              AND created_by IS NULL HAVING count(DISTINCT text_slot) <> 7
           UNION ALL
+          SELECT format('ID awal hilang %s', i) FROM unnest(ARRAY[
+            '0193a3d0-0000-7000-8000-000000000001', '0193a3d0-0000-7000-8000-000000000002', '0193a3d0-0000-7000-8000-000000000003',
+            '0193a3d0-0000-7000-8000-000000000004', '0193a3d0-0000-7000-8000-000000000005', '0193a3d0-0000-7000-8000-000000000006',
+            '0193a3d0-0000-7000-8000-000000000007']::uuid[]) i
+           WHERE NOT EXISTS (SELECT 1 FROM app.cms_content c WHERE c.id = i AND c.content_type = 'site_text' AND c.created_by IS NULL)
+          UNION ALL
           SELECT format('teks hero awal %s', text_fields::text) FROM app.cms_content
            WHERE text_slot = 'hero_cards' AND text_fields->>'card2_value' IS DISTINCT FROM '100% Transparan') s));
 SELECT pg_temp.uji_boleh('A15.4 rs_api membuat draf teks situs dengan slot, kanal situs, halaman sesuai slot', 'rs_api',
@@ -187,6 +193,21 @@ SELECT pg_temp.uji_tolak('A15.4 NEG halaman tidak sesuai slot', 'rs_api',
 SELECT pg_temp.uji_tolak('A15.4 NEG isian teks bukan objek JSON', 'rs_api',
   'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''security_banner'', ''["a"]'')',
   '23514', 'ck_cms_content_text_fields_shape');
+SELECT pg_temp.uji_tolak('A15.4 NEG isian teks bernilai angka (hanya string)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''security_banner'', ''{"title":"a","text":1}'')',
+  '23514', 'ck_cms_content_text_fields_shape');
+SELECT pg_temp.uji_tolak('A15.4 NEG isian teks bernilai objek bersarang (hanya string)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''security_banner'', ''{"title":"a","text":{"x":"y"}}'')',
+  '23514', 'ck_cms_content_text_fields_shape');
+SELECT pg_temp.uji_tolak('A15.4 NEG isian teks bernilai null (hanya string)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''security_banner'', ''{"title":"a","text":null}'')',
+  '23514', 'ck_cms_content_text_fields_shape');
+SELECT pg_temp.uji_tolak('A15.4 NEG isian teks bernilai larik (hanya string)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''security_banner'', ''{"title":"a","text":["b"]}'')',
+  '23514', 'ck_cms_content_text_fields_shape');
+SELECT pg_temp.uji_tolak('A15.4 NEG isian teks bernilai boolean (hanya string)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''security_banner'', ''{"title":"a","text":true}'')',
+  '23514', 'ck_cms_content_text_fields_shape');
 SELECT pg_temp.uji_tolak('A15.4 NEG isian teks melebihi 4000 byte', 'rs_api',
   'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page, text_slot, text_fields) VALUES (''00000000-0000-7000-8000-0000000a1532'', ''site_text'', ''x'', ''draft'', ''site'', ''contact'', ''security_banner'', jsonb_build_object(''title'', repeat(''x'', 4001), ''text'', ''b''))',
   '23514', 'ck_cms_content_text_fields_shape');
@@ -211,7 +232,12 @@ DO $$
 BEGIN
   -- Data awal migrasi CR-043 (tujuh teks situs tanpa pembuat) adalah satu-satunya baris yang boleh ada.
   IF EXISTS (SELECT 1 FROM app.cms_content WHERE content_type <> 'site_text' OR created_by IS NOT NULL)
-     OR (SELECT count(*) FROM app.cms_content) <> 7 OR EXISTS (SELECT 1 FROM app.stored_file)
+     OR (SELECT count(*) FROM app.cms_content) <> 7
+     OR (SELECT array_agg(id ORDER BY id) FROM app.cms_content) IS DISTINCT FROM ARRAY[
+          '0193a3d0-0000-7000-8000-000000000001', '0193a3d0-0000-7000-8000-000000000002', '0193a3d0-0000-7000-8000-000000000003',
+          '0193a3d0-0000-7000-8000-000000000004', '0193a3d0-0000-7000-8000-000000000005', '0193a3d0-0000-7000-8000-000000000006',
+          '0193a3d0-0000-7000-8000-000000000007']::uuid[]
+     OR EXISTS (SELECT 1 FROM app.stored_file)
      OR EXISTS (SELECT 1 FROM app.account) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a15: data uji tersisa';
   END IF;

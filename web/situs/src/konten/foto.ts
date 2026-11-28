@@ -8,6 +8,9 @@ import type { GambarKartu, NamaIkonLayanan } from "./struktur.ts";
  * tetap melewati `fotoLokalDiizinkan` dan wajib beralt (lihat `komponen/FotoStatis.tsx` dan `PanelKartu.tsx`).
  * Foto vaksinasi memuat papan meja berteks nama perusahaan fiktif ("PT. SINERGI MAJU", TD-73 butir 8); berkas tidak
  * diubah.
+ *
+ * Tidak ada foto statis untuk artikel: gambar artikel hanya dari kolom gambar CMS (konten artikel, `adaGambar`),
+ * tidak pernah dipetakan lewat judul atau kata kunci di kode (arahan koordinator, tinjauan T1 CR-043).
  */
 
 const foto = (nama: string, alt: string, lebar: number, tinggi: number): GambarKartu => ({ src: `/foto/${nama}.webp`, alt, lebar, tinggi });
@@ -39,14 +42,4 @@ export const FOTO = {
   korporatHero: foto("untuk-perusahaan-program-kesehatan-karyawan", "Tim karyawan perusahaan mengikuti program kesehatan karyawan bersama Ruang Sehat", 1200, 896),
   korporatVaksinasi: foto("untuk-perusahaan-vaksinasi-mcu-massal", "Karyawan perusahaan mengikuti program vaksinasi dan MCU massal", 1200, 670),
   tentangKami: foto("tentang-kami-platform-penghubung-kesehatan", "Dokter dan pasien berkomunikasi melalui layanan kesehatan Ruang Sehat", 1200, 670),
-  artikelPanduanKonsultasi: foto("artikel-panduan-konsultasi-online", "Panduan memilih konsultasi online atau datang ke klinik", 1200, 670),
 } as const satisfies Record<string, GambarKartu>;
-
-/**
- * Foto kartu artikel: hanya untuk artikel yang judulnya memang tentang panduan konsultasi online (pola yang sama
- * dengan `ikonUntukJudul`: kata kunci judul, bukan tebakan). Artikel lain, dan artikel yang punya gambar dari CMS,
- * tidak mendapat foto statis.
- */
-export function fotoArtikelUntukJudul(judul: string): GambarKartu | null {
-  return /konsultasi online/i.test(judul) ? FOTO.artikelPanduanKonsultasi : null;
-}

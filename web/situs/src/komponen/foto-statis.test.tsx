@@ -1,10 +1,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { fotoLokalDiizinkan } from "../konten/aturan-aman.ts";
-import { FOTO, FOTO_BERANDA_LAYANAN, FOTO_LAYANAN, fotoArtikelUntukJudul } from "../konten/foto.ts";
+import { FOTO, FOTO_BERANDA_LAYANAN, FOTO_LAYANAN } from "../konten/foto.ts";
 import { uraiLayanan } from "../konten/struktur.ts";
 import type { Konten } from "../konten/tipe.ts";
 import { KartuArtikel } from "./Artikel.tsx";
@@ -45,9 +45,9 @@ describe("katalog foto statis (TD-69, KEPUTUSAN-481)", () => {
     }
   });
 
-  test("tiga belas berkas foto dipakai dan tidak ada berkas yatim", () => {
+  test("dua belas berkas foto dipakai dan tidak ada berkas yatim", () => {
     const dipakai = new Set(SEMUA.map((f) => f.src));
-    expect(dipakai.size).toBe(13);
+    expect(dipakai.size).toBe(12);
     expect(readdirSync(join(publik, "foto")).map((n) => `/foto/${n}`).sort()).toEqual([...dipakai].sort());
   });
 });
@@ -125,22 +125,31 @@ describe("penempatan foto menurut desain", () => {
     expect(screen.getByAltText("Karyawan perusahaan mengikuti program vaksinasi dan MCU massal")).toBeDefined();
   });
 
-  test("foto artikel hanya untuk artikel panduan konsultasi online tanpa gambar CMS", () => {
-    expect(fotoArtikelUntukJudul("Panduan memilih konsultasi online atau ke klinik")?.src).toBe("/foto/artikel-panduan-konsultasi-online.webp");
-    expect(fotoArtikelUntukJudul("Tips tidur sehat")).toBeNull();
-    const a = konten({ content_type: "article", title: "Panduan konsultasi online" });
-    const { container } = render(<KartuArtikel artikel={a} tingkat={3} />);
-    expect(container.querySelector(".situs-artikel__foto img")?.getAttribute("alt")).toBe("Panduan memilih konsultasi online atau datang ke klinik");
+  test("tidak ada jalur kode yang memetakan foto artikel lewat judul: gambar kartu hanya dari kolom gambar CMS", () => {
+    const judul = ["Panduan memilih konsultasi online atau ke klinik", "Konsultasi online", "Tips tidur sehat"];
+    for (const j of judul) {
+      const { container } = render(<KartuArtikel artikel={konten({ content_type: "article", title: j })} tingkat={3} />);
+      expect(container.querySelector("img"), j).toBeNull();
+      cleanup();
+    }
+    const url = "/v1/public/content/images/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
+    const cms = render(<KartuArtikel artikel={konten({ content_type: "article", title: "Tips tidur sehat", image: { url, alt_text: "Gambar CMS" } })} tingkat={3} />);
+    const img = cms.container.querySelector(".situs-artikel__foto img");
+    expect(img?.getAttribute("src")).toBe(url);
+    expect(img?.getAttribute("alt")).toBe("Gambar CMS");
+    expect(img?.getAttribute("loading")).toBe("lazy");
     cleanup();
-    const lain = render(<KartuArtikel artikel={konten({ content_type: "article", title: "Tips tidur sehat" })} tingkat={3} />);
-    expect(lain.container.querySelector("img")).toBeNull();
-    cleanup();
-    const cms = render(
-      <KartuArtikel
-        artikel={konten({ content_type: "article", title: "Panduan konsultasi online", image: { url: "/v1/public/content/images/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b", alt_text: "Gambar CMS" } })}
-        tingkat={3}
-      />,
-    );
-    expect(cms.container.querySelector(".situs-artikel__foto")).toBeNull();
+    // Gambar CMS tanpa alt atau dari luar jalur publik tidak dirender.
+    for (const image of [{ url, alt_text: " " }, { url: "https://evil.test/a.png", alt_text: "x" }]) {
+      const r = render(<KartuArtikel artikel={konten({ content_type: "article", title: "x", image })} tingkat={3} />);
+      expect(r.container.querySelector("img")).toBeNull();
+      cleanup();
+    }
+    // Penjaga sumber: katalog foto tidak punya slot artikel dan Artikel.tsx tidak mengimpor katalog foto statis.
+    const sumber = (rel: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), rel), "utf8");
+    expect(Object.keys(FOTO).some((k) => /artikel/i.test(k))).toBe(false);
+    expect(sumber("../konten/foto.ts")).not.toMatch(/fotoArtikel|artikel-panduan/);
+    expect(sumber("./Artikel.tsx")).not.toMatch(/konten\/foto|FotoStatis/);
+    expect(existsSync(join(publik, "foto", "artikel-panduan-konsultasi-online.webp"))).toBe(false);
   });
 });
