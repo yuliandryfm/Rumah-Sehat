@@ -101,7 +101,7 @@ KLIEN_LAIN = {
 }
 # korporat: idle 30 menit (US-1904 AC6, NFR-SEC-04), mutlak 12 jam (F1-T85)
 SESI = {"pasien": (2592000, 7776000), "admin": (1800, 43200), "korporat": (1800, 43200)}
-# Ingat perangkat (CR-044, `[USER]` 2026-11-28 "A"): hanya korporat yang mengaktifkan rememberMe, dengan batas idle/mutlak
+# Ingat perangkat (CR-044, `[USER]` 2026-11-28: kotak ditampilkan B 16:58, batas sesi A 17:15): hanya korporat yang mengaktifkan rememberMe, dengan batas idle/mutlak
 # SAMA dengan batas biasa (NFR-SEC-04, US-1904 AC6, ADR-011 butir 7); realm lain tetap mati dan tidak memakai nilai khusus.
 INGAT_PERANGKAT = {"pasien": False, "admin": False, "korporat": True}
 
@@ -891,6 +891,8 @@ def cek_tema_korporat(realm, halaman):
     periksa(f is not None and set(f["inputs"]) >= {"rememberMe", "credentialId"} and 'id="username"' in halaman and 'id="password"' in halaman
             and 'autocomplete="current-password"' in halaman and 'for="username"' in halaman and 'for="password"' in halaman,
             f"[{realm}] formulir masuk: isian email dan kata sandi berlabel, kotak 'Ingat perangkat ini' (name=rememberMe)")
+    periksa('aria-pressed="false"' in halaman and "js/rsPasswordPressed.js" in halaman,
+            f"[{realm}] tombol kata sandi punya aria-pressed (desain) dan skrip penyelaras dari origin Keycloak, bukan skrip sebaris")
     periksa('data-password-toggle' in halaman and 'aria-controls="password"' in halaman and 'aria-label="Tampilkan kata sandi"' in halaman,
             f"[{realm}] tombol tampil/sembunyikan kata sandi memakai modul bawaan Keycloak (tanpa skrip sendiri)")
     periksa("aria-describedby" not in halaman, f"[{realm}] halaman bersih tanpa aria-describedby galat")
@@ -901,9 +903,14 @@ def cek_tema_korporat(realm, halaman):
     harap = os.environ.get("RS_KC_KORPORAT_DAFTAR_URL") or f"{asal.scheme}://{asal.netloc}/daftar"
     daftar = [h for i, h in p.links if i == "kc-daftar-perusahaan"]
     periksa(daftar == [harap], f"[{realm}] 'Daftarkan perusahaan' menuju halaman /daftar web korporat dari konfigurasi", f"{daftar} != {harap}")
+    if daftar:
+        hp = urllib.parse.urlsplit(daftar[0])
+        periksa(hp.scheme == "https" or (hp.scheme == "http" and hp.hostname in ("127.0.0.1", "localhost")),
+                f"[{realm}] URL 'Daftarkan perusahaan' https:// (http hanya untuk loopback lokal/CI; staging/production wajib https)", daftar[0])
     periksa('target="_blank" rel="noopener noreferrer"' in halaman, f"[{realm}] tautan daftar membuka tab baru dengan rel=noopener noreferrer (desain)")
     isi = open(os.path.join(RAIZ, "infra", "keycloak", "themes", "ruang-sehat-korporat", "login", "login.ftl"), encoding="utf-8").read()
-    periksa(not re.search(r"https?://(?!www\.w3\.org)[A-Za-z0-9]", isi), f"[{realm}] login.ftl tanpa host tertulis (URL daftar dari konfigurasi)")
+    periksa(not re.search(r"https?://(?!www\.w3\.org|127\.0\.0\.1|localhost)[A-Za-z0-9]", isi),
+            f"[{realm}] login.ftl tanpa host tertulis selain loopback pada penjaga skema (URL daftar dari konfigurasi)")
     # Aset lokal: font, foto, logo, ikon manfaat disajikan Keycloak.
     gambar = sorted({k.unescape(m.group(1)) for m in re.finditer(r'<img\b[^>]*?\bsrc="([^"]+)"', halaman)})
     periksa(len(gambar) >= 5, f"[{realm}] logo, foto, dan tiga ikon manfaat sebagai gambar lokal", str(gambar))
@@ -1436,6 +1443,17 @@ def cek_ingat_perangkat(realm, user):
     if sesi:
         durasi = (sesi[0].get("lastAccess", 0) - sesi[0].get("start", 0)) / 1000
         periksa(durasi < 60, f"[{realm}] sesi baru dimulai (kontrol waktu uji)", str(durasi))
+    # 1b. Cookie KEYCLOAK_REMEMBER_ME (nama pengguna = email HR) ikut persisten; dibiarkan sesuai pilihan user (B, KEPUTUSAN-506)
+    # tetapi atributnya dikunci di sini: HttpOnly, Secure, terbatas ke path realm, dan lamanya tercatat.
+    rm = [c for c in b.set_cookie_mentah if c.startswith("KEYCLOAK_REMEMBER_ME=") and not c.startswith("KEYCLOAK_REMEMBER_ME=;")]
+    if periksa(len(rm) >= 1, f"[{realm}] login dengan rememberMe menetapkan cookie KEYCLOAK_REMEMBER_ME"):
+        rc = rm[-1]
+        ma = re.search(r"Max-Age=(\d+)", rc, flags=re.I)
+        periksa("HttpOnly" in rc and "Secure" in rc and f"Path=/realms/{realm}/" in rc,
+                f"[{realm}] KEYCLOAK_REMEMBER_ME: HttpOnly, Secure, Path=/realms/{realm}/", rc.split(";", 1)[-1][:140])
+        periksa(ma is not None and int(ma.group(1)) > 0,
+                f"[{realm}] KEYCLOAK_REMEMBER_ME persisten (Max-Age tercatat; mengisi ulang email HR di komputer bersama, KEPUTUSAN-506)",
+                rc.split(";", 1)[-1][:140])
     # 2. Tanpa rememberMe: cookie SSO tetap cookie sesi (tanpa Max-Age), jadi ciri persisten memang berasal dari kotak itu.
     b2, v2, rp2, ra2 = _login_ingat(realm, user, False)
     c2 = kode_dari(ra2, realm) if ra2 is not None else None
@@ -1453,6 +1471,11 @@ def cek_ingat_perangkat(realm, user):
     rr = segarkan(realm, tok["refresh_token"])
     periksa(rr.status == 400 and (rr.json() or {}).get("error") == "invalid_grant",
             f"[{realm}] token penyegar sesi yang diingat ditolak setelah Keluar", f"HTTP {rr.status}")
+    # 3b. Nasib KEYCLOAK_REMEMBER_ME setelah Keluar jalur BFF: back-channel tidak dapat menghapus cookie di peramban, jadi
+    # tidak ada Set-Cookie penghapusan dan cookie tetap di peramban (email terisi lagi di halaman masuk). Diuji apa adanya.
+    hapus = [c for c in b.set_cookie_mentah if re.match(r"KEYCLOAK_REMEMBER_ME=;|KEYCLOAK_REMEMBER_ME=[^;]*;.*Max-Age=0", c)]
+    periksa(not hapus and any(n == "KEYCLOAK_REMEMBER_ME" for (_, n) in b.cookies),
+            f"[{realm}] KEYCLOAK_REMEMBER_ME tidak dihapus oleh Keluar jalur BFF (tetap di peramban, KEPUTUSAN-506)", str(len(hapus)))
     # 4. Cookie SSO lama di peramban yang sama tidak lagi memberi masuk: formulir login muncul, bukan kode otorisasi.
     _, _, r_ulang = mulai(realm, browser=b)
     periksa(kode_dari(r_ulang, realm) is None and k.Page(r_ulang.body).form("kc-form-login") is not None,

@@ -47,7 +47,7 @@
                     <div class="rs-isian">
                         <span class="rs-isian__ikon"><@icon.material name="lock" /></span>
                         <input id="password" name="password" type="password" class="rs-input rs-input--sandi" autocomplete="current-password" required<#if usernameHidden??> autofocus</#if> placeholder="${msg("rsPlaceholderSandi")}"<#if rsGagal> aria-describedby="kc-login-error"</#if>>
-                        <button type="button" id="password-show-password" class="rs-intip" aria-label="${msg("rsTampilkanSandi")}" aria-controls="password" data-password-toggle
+                        <button type="button" id="password-show-password" class="rs-intip" aria-label="${msg("rsTampilkanSandi")}" aria-controls="password" aria-pressed="false" data-password-toggle
                                 data-icon-show="rs-mata rs-mata--tampil" data-icon-hide="rs-mata rs-mata--sembunyi"
                                 data-label-show="${msg("rsTampilkanSandi")}" data-label-hide="${msg("rsSembunyikanSandi")}"><span class="rs-mata rs-mata--tampil" aria-hidden="true"></span></button>
                     </div>
@@ -93,7 +93,7 @@
                     <span class="rs-daftar__judul">${msg("rsBelumTerdaftar")}</span>
                     <span class="rs-daftar__isi">${msg("rsSiapkanDokumen")}</span>
                 </div>
-                <#if rsDaftarUrl?starts_with("https://") || rsDaftarUrl?starts_with("http://")>
+                <#if rsDaftarUrl?starts_with("https://") || rsDaftarUrl?starts_with("http://127.0.0.1") || rsDaftarUrl?starts_with("http://localhost")>
                     <a id="kc-daftar-perusahaan" href="${rsDaftarUrl}" target="_blank" rel="noopener noreferrer" class="rs-tombol rs-tombol--sekunder">${msg("rsDaftarkan")}</a>
                 </#if>
             </div>
