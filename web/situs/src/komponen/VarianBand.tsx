@@ -2,46 +2,24 @@
 
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-
-interface TeksBand {
-  judul: string;
-  isi: string;
-}
+import { TEKS_BAWAAN, type TeksSitus } from "../konten/teks-situs.ts";
 
 /**
- * Variasi teks pita unduh per halaman, mengikuti desain Stitch. Teks mockup apa adanya atas keputusan user
- * (`[USER]` 2026-11-28 "A (pakai teks mockup apa adanya)", KEPUTUSAN-494): termasuk "gratis" (keputusan bisnis
- * milik user), "Pantau status penanganan keluhan" (PRD US-1103), dan "undangan lewat email" (PRD AB-85).
+ * Variasi teks pita unduh per halaman, mengikuti desain Stitch. Teksnya dari CMS (CR-043, slot `download_band_*`)
+ * dan diterima sebagai properti dari server; tanpa properti dipakai teks bawaan (`TEKS_BAWAAN`, teks mockup yang
+ * disetujui user, KEPUTUSAN-494). Rendering sebagai teks React biasa.
  */
-const TEKS_UMUM: TeksBand = {
-  judul: "Mulai hidup lebih sehat bersama Ruang Sehat",
-  isi: "Tersedia gratis untuk perangkat Android dan iOS. Semua layanan kesehatan terpadu dalam genggaman.",
-};
-const TEKS_HALAMAN: Readonly<Record<string, TeksBand>> = {
-  "/layanan": {
-    judul: "Semua layanan dipesan dan dipakai di aplikasi Ruang Sehat",
-    isi: "Unduh aplikasi untuk mulai. Tersedia gratis untuk perangkat Android dan iOS.",
-  },
-  "/kontak": {
-    judul: "Ajukan keluhan lebih cepat lewat aplikasi",
-    isi: "Pantau status penanganan keluhan langsung dari aplikasi Ruang Sehat di Android dan iOS.",
-  },
-  "/untuk-perusahaan": {
-    judul: "Aplikasi Ruang Sehat untuk peserta",
-    isi: "Karyawan menerima undangan lewat email dan memakai aplikasi Ruang Sehat untuk jadwal serta hasil pemeriksaan.",
-  },
-};
 
 /** Klien hanya untuk membaca jalur; tautan toko (anak) tetap dirender server. */
-export function VarianBand({ children }: { children: ReactNode }) {
-  const teks = TEKS_HALAMAN[usePathname()] ?? TEKS_UMUM;
+export function VarianBand({ children, teks = TEKS_BAWAAN.band }: { children: ReactNode; teks?: TeksSitus["band"] }) {
+  const isi = teks.halaman[usePathname()] ?? teks.bawaan;
   return (
     <section className="situs-band" aria-labelledby="band-unduh-judul">
       <div className="situs-wadah">
         <div className="situs-band__kartu">
           <div className="situs-band__teks">
-            <h2 id="band-unduh-judul">{teks.judul}</h2>
-            <p>{teks.isi}</p>
+            <h2 id="band-unduh-judul">{isi.judul}</h2>
+            <p>{isi.isi}</p>
           </div>
           {children}
         </div>

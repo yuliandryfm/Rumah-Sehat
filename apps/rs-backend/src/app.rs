@@ -388,8 +388,9 @@ mod tests {
     fn every_public_route_is_public_content_under_v1_public() {
         let router = public_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        // 4 konten situs (GET) + 2 pendaftaran perusahaan mandiri (F1-T101: POST + GET teks persetujuan)
-        assert_eq!(entries.len(), 6);
+        // 5 konten situs (GET; CR-043 menambah teks situs) + 2 pendaftaran perusahaan mandiri (F1-T101: POST + GET
+        // teks persetujuan)
+        assert_eq!(entries.len(), 7);
         for ((method, path), policy) in entries {
             if path.starts_with("/v1/public/corporate-registrations") {
                 // trace: US-1901, ADR-012 butir 3 (amandemen KEPUTUSAN-323)

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, publish_end_at, editorial_status, channel, site_page FROM app.cms_content WHERE id = $1 FOR UPDATE",
+  "query": "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, publish_end_at, editorial_status, channel, site_page, text_slot, text_fields FROM app.cms_content WHERE id = $1 AND channel IN ('site', 'app_and_site') AND editorial_status = 'scheduled' AND content_type <> 'site_text' AND deleted_at IS NULL AND publish_start_at <= $2 AND (publish_end_at IS NULL OR publish_end_at > $2)",
   "describe": {
     "columns": [
       {
@@ -200,11 +200,34 @@
             "name": "site_page"
           }
         }
+      },
+      {
+        "ordinal": 18,
+        "name": "text_slot",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cms_content",
+            "name": "text_slot"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "text_fields",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "cms_content",
+            "name": "text_fields"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -225,8 +248,10 @@
       true,
       false,
       false,
+      true,
+      true,
       true
     ]
   },
-  "hash": "5067a127cc71a6dbec4fbd65c9f2dab257368484e6292d19295b4e2f6d82b742"
+  "hash": "164abcc78a71642c6ad0a0c158ad1fffe7a04d6a14bae093c9440cb6f1684499"
 }

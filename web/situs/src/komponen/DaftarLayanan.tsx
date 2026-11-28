@@ -2,15 +2,16 @@
 
 import Link from "next/link";
 import { useId, useState } from "react";
-import { kategoriLayanan, TAB_KATEGORI } from "../konten/struktur.ts";
+import { kategoriLayanan } from "../konten/struktur.ts";
+import { type LabelTab, TEKS_BAWAAN } from "../konten/teks-situs.ts";
 import { Ikon } from "./Ikon.tsx";
 import { PanelKartu } from "./PanelKartu.tsx";
 import type { KartuSlider } from "./SliderLayanan.tsx";
 import { bangunTab, cocokKategori, idTab, type Pilihan, TabKategori, useSiap } from "./TabKategori.tsx";
 
-const labelKategori = (k: KartuSlider): string | null => {
+const labelKategori = (k: KartuSlider, label: LabelTab): string | null => {
   const kat = kategoriLayanan(k.ikon);
-  return TAB_KATEGORI.find((t) => t.id === kat)?.label ?? null;
+  return kat === null ? null : label.kategori[kat];
 };
 
 /**
@@ -19,11 +20,11 @@ const labelKategori = (k: KartuSlider): string | null => {
  * sama (panel gambar, lencana kategori, judul, ringkasan pendek, tautan "Lihat detail layanan"). Isi lengkap ada di
  * halaman detail. Tanpa JS semua kartu tampil dan tab tersembunyi.
  */
-export function DaftarLayanan({ kartu }: { kartu: readonly KartuSlider[] }) {
+export function DaftarLayanan({ kartu, label = TEKS_BAWAAN.tab }: { kartu: readonly KartuSlider[]; label?: LabelTab }) {
   const id = useId();
   const siap = useSiap();
   const [pilihan, setPilihan] = useState<Pilihan>("semua");
-  const tab = bangunTab(kartu, "Semua layanan");
+  const tab = bangunTab(kartu, label.semuaLayanan, label.kategori);
   const sebagaiTab = siap && tab.length > 0;
   const tampil = (k: KartuSlider) => cocokKategori(k.ikon, pilihan);
   const jumlah = kartu.filter(tampil).length;
@@ -45,7 +46,7 @@ export function DaftarLayanan({ kartu }: { kartu: readonly KartuSlider[] }) {
       >
         <ul className="situs-grid-layanan situs-grid-layanan--rinci situs-daftar">
           {kartu.map((k) => {
-            const kategori = labelKategori(k);
+            const kategori = labelKategori(k, label);
             return (
               <li key={k.id} id={k.id} className="situs-layanan situs-layanan--rinci" hidden={!tampil(k)}>
                 <PanelKartu kartu={k} />

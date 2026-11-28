@@ -6,8 +6,8 @@ use super::domain::{DisplayStatus, SitePage};
 use super::dto::{
     AttachImageRequest, ContentDto, ContentEnvelope, ContentListEnvelope, ContentRequest,
     DeleteRequest, DeletedDto, DeletedEnvelope, ImageSlotRequest, ListParams, PublicContentDto,
-    PublicContentEnvelope, PublicContentListEnvelope, PublicListParams, ScheduleRequest,
-    UploadSlotDto, UploadSlotEnvelope,
+    PublicContentEnvelope, PublicContentListEnvelope, PublicListParams, PublicSiteTextDto,
+    PublicSiteTextListEnvelope, ScheduleRequest, UploadSlotDto, UploadSlotEnvelope,
 };
 use super::error::ContentError;
 use super::policy;
@@ -168,6 +168,7 @@ async fn list(
         status: p.status,
         channel: p.channel,
         site_page: p.site_page,
+        content_type: p.content_type,
         cursor,
         limit: p.limit,
     };
@@ -475,6 +476,7 @@ pub(super) fn public_router() -> PolicyRouter<AppState> {
         .routes(policy::public_content(), routes!(public_page))
         .routes(policy::public_content(), routes!(public_items))
         .routes(policy::public_content(), routes!(public_item))
+        .routes(policy::public_content(), routes!(public_site_texts))
         .routes(policy::public_content(), routes!(public_image))
 }
 
@@ -608,6 +610,38 @@ async fn public_items(
         }
         Err(e) => fail(&state, cid, e),
     })
+}
+
+/// Teks pemasaran situs yang sedang tayang per slot (CR-043): kartu hero, pita unduh, banner keamanan, nama tab.
+/// Slot tanpa versi tayang tidak muncul; situs memakai teks bawaannya.
+#[utoipa::path(
+    get,
+    path = "/v1/public/content/site-texts",
+    tag = "public-content",
+    operation_id = "public_site_texts_list",
+    responses(
+        (status = 200, description = "Teks situs yang sedang tayang (paling banyak satu per slot).", body = PublicSiteTextListEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json")
+    )
+)]
+async fn public_site_texts(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    addr: ClientAddr,
+) -> Response {
+    if let Err(e) = public_limit(&state, addr, "/v1/public/content/site-texts") {
+        return no_store(fail(&state, cid, e));
+    }
+    no_store(
+        match service::public_site_texts(state.pool(), state.clock()).await {
+            Ok(items) => {
+                let d: Vec<PublicSiteTextDto> = items.into_iter().map(Into::into).collect();
+                ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()
+            }
+            Err(e) => fail(&state, cid, e),
+        },
+    )
 }
 
 /// Satu konten situs yang sedang tayang (misalnya artikel). Selain tayang = 404 (US-1801 AC3).

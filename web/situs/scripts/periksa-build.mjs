@@ -69,6 +69,8 @@ await stat(join(standalone, "server.js")).catch(() => {
 });
 // Server standalone tidak menyalin berkas statis sendiri (docs Next.js, output: standalone).
 await cp(join(akarSitus, ".next", "static"), join(standalone, ".next", "static"), { recursive: true });
+// Foto statis situs (`public/foto`, CR-043 lanjutan): standalone juga tidak menyalin `public/`.
+await cp(join(akarSitus, "public"), join(standalone, "public"), { recursive: true });
 
 const port = await portBebas();
 const server = spawn(process.execPath, ["server.js"], {
@@ -157,6 +159,32 @@ try {
       // Berkas CSS ada di /_next/static/chunks/, jadi `../media/` = /_next/static/media/ (origin sendiri).
       periksa(u.startsWith("/_next/static/media/") || u.startsWith("../media/"), `statis: CSS memuat url() di luar origin: ${u}`);
     }
+  }
+  // Foto statis (CR-043 lanjutan, TD-69): Beranda merujuk foto lokal beralt dan berukuran, CSP `img-src 'self'` tetap,
+  // dan berkas foto disajikan dari origin sendiri dengan jenis isi yang benar dan header keamanan.
+  periksa(/img-src 'self'(;|$)/.test(beranda.headers.get("content-security-policy") ?? ""), "/: CSP img-src bukan 'self' saja");
+  const gambarBeranda = [...html.matchAll(/<img\b([^>]*)>/g)].map((m) => m[1] ?? "");
+  const fotoBeranda = gambarBeranda.filter((a) => /src="\/foto\//.test(a));
+  periksa(fotoBeranda.length >= 1, "/: tidak ada foto statis (/foto/...) di Beranda");
+  for (const a of gambarBeranda) {
+    periksa(!/src="(https?:)?\/\//.test(a), `/: <img> bukan dari origin sendiri: ${a.slice(0, 80)}`);
+    periksa(/\salt="[^"]+"/.test(a) || /\salt=""/.test(a), `/: <img> tanpa atribut alt: ${a.slice(0, 80)}`);
+  }
+  for (const a of fotoBeranda) {
+    periksa(/\swidth="\d+"/.test(a) && /\sheight="\d+"/.test(a), `/: foto tanpa width/height: ${a.slice(0, 80)}`);
+    periksa(/\salt="[^"]{5,}"/.test(a), `/: foto tanpa teks alternatif bermakna: ${a.slice(0, 80)}`);
+  }
+  const hero = fotoBeranda[0] ?? "";
+  periksa(/loading="eager"/.test(hero) && !/loading="lazy"/.test(hero), "/: foto hero harus dimuat segera");
+  for (const a of fotoBeranda.slice(1)) periksa(/loading="lazy"/.test(a), `/: foto selain hero harus lazy: ${a.slice(0, 80)}`);
+  const srcFoto = /src="(\/foto\/[^"]+)"/.exec(hero)?.[1];
+  if (srcFoto !== undefined) {
+    const resFoto = await fetch(`${dasar}${srcFoto}`);
+    periksa(resFoto.status === 200, `${srcFoto}: status ${resFoto.status}, seharusnya 200`);
+    periksa(resFoto.headers.get("content-type") === "image/webp", `${srcFoto}: content-type ${resFoto.headers.get("content-type")}, seharusnya image/webp`);
+    periksaHeader(srcFoto, resFoto);
+    const byteFoto = (await resFoto.arrayBuffer()).byteLength;
+    periksa(byteFoto > 1000 && byteFoto < 300 * 1024, `${srcFoto}: ukuran ${byteFoto} byte di luar batas (1 KB sampai 300 KB)`);
   }
   periksa((await readFile(join(standalone, "server.js"), "utf8")).length > 0, "server.js kosong");
 } catch (e) {

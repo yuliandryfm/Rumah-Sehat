@@ -1,7 +1,10 @@
 import Link from "next/link";
+import { FOTO, FOTO_BERANDA_LAYANAN } from "../konten/foto.ts";
 import { pisahPembuka, tanpaSisa, teksPolos, uraiLayanan } from "../konten/struktur.ts";
+import { TEKS_BAWAAN, type TeksSitus } from "../konten/teks-situs.ts";
 import type { Konten } from "../konten/tipe.ts";
 import { KartuArtikel } from "./Artikel.tsx";
+import { FotoStatis, fotoLayak } from "./FotoStatis.tsx";
 import { adaGambar, GambarKonten } from "./HalamanKonten.tsx";
 import { Ikon, IkonLingkar, type NamaIkon } from "./Ikon.tsx";
 import { BlokMarkdown } from "./Markdown.tsx";
@@ -15,6 +18,8 @@ export interface DataBeranda {
   layanan: Konten | null;
   untukPerusahaan: Konten | null;
   artikelTerbaru: Konten[];
+  /** Teks pemasaran dari CMS (CR-043); tanpa nilai dipakai teks bawaan (`TEKS_BAWAAN`). */
+  teks?: TeksSitus;
 }
 
 /**
@@ -27,17 +32,12 @@ const CHIP_NILAI: readonly { teks: string; sumber: string }[] = [
   { teks: "Android & iOS", sumber: "BRIEF" },
 ];
 /**
- * Kartu mengambang hero: teks mockup apa adanya atas keputusan user (`[USER]` 2026-11-28 "A (pakai teks mockup
- * apa adanya)", KEPUTUSAN-494); klaim bisnisnya milik user.
+ * Kartu mengambang hero: ikon dan penempatan tetap di kode, teks (label dan nilai) dari CMS (CR-043, slot
+ * `hero_cards`; bawaan = teks mockup apa adanya atas keputusan user, `[USER]` 2026-11-28 "A", KEPUTUSAN-494).
  */
-const KARTU_MENGAMBANG: readonly {
-  label: string;
-  isi: string;
-  ikon: NamaIkon;
-  kelas: string;
-}[] = [
-  { label: "Chat & Video Privat", isi: "Resep digital resmi", ikon: "video", kelas: "situs-mengambang--a" },
-  { label: "Biaya MCU terlihat awal", isi: "100% Transparan", ikon: "struk", kelas: "situs-mengambang--b" },
+const GAYA_KARTU_MENGAMBANG: readonly { ikon: NamaIkon; kelas: string }[] = [
+  { ikon: "video", kelas: "situs-mengambang--a" },
+  { ikon: "struk", kelas: "situs-mengambang--b" },
 ];
 const UBIN_PONSEL: readonly NamaIkon[] = ["konsultasi", "psikolog", "klinik", "lab", "home-visit", "belanja"];
 
@@ -71,7 +71,7 @@ function MockupPonsel() {
 }
 
 /** Visual hero (C-03): gambar CMS dalam bingkai bila ada; selain itu mockup ponsel di atas blob daun. */
-function VisualHero({ beranda }: { beranda: Konten | null }) {
+function VisualHero({ beranda, kartu }: { beranda: Konten | null; kartu: TeksSitus["kartuHero"] }) {
   return (
     <div className="situs-visual">
       <OrnamenHero />
@@ -79,12 +79,17 @@ function VisualHero({ beranda }: { beranda: Konten | null }) {
         <div className="situs-bingkai situs-bingkai--hero">
           <GambarKonten konten={beranda} />
         </div>
+      ) : fotoLayak(FOTO.heroBeranda) ? (
+        // Foto hero (desain Stitch): satu-satunya foto yang dimuat segera; tanpa foto layak, mockup ponsel.
+        <div className="situs-bingkai situs-bingkai--hero">
+          <FotoStatis foto={FOTO.heroBeranda} prioritas />
+        </div>
       ) : (
         <MockupPonsel />
       )}
-      {KARTU_MENGAMBANG.map((k) => (
-        <p key={k.label} className={`situs-mengambang ${k.kelas}`}>
-          <IkonLingkar nama={k.ikon} kelas="situs-ikon-lingkar--kecil" />
+      {kartu.map((k, i) => (
+        <p key={GAYA_KARTU_MENGAMBANG[i]?.kelas} className={`situs-mengambang ${GAYA_KARTU_MENGAMBANG[i]?.kelas ?? ""}`}>
+          <IkonLingkar nama={GAYA_KARTU_MENGAMBANG[i]?.ikon ?? "struk"} kelas="situs-ikon-lingkar--kecil" />
           <span className="situs-mengambang__teks">
             <span className="situs-mengambang__label">{k.label}</span>
             <span className="situs-mengambang__isi">{k.isi}</span>
@@ -98,9 +103,10 @@ function VisualHero({ beranda }: { beranda: Konten | null }) {
 /** Isi Beranda (wireframe s01 bagian 1, konsep A brief §7): hero, Layanan, Untuk Perusahaan, artikel terbaru. */
 export function Beranda({ data }: { data: DataBeranda }) {
   const { beranda, layanan, untukPerusahaan, artikelTerbaru } = data;
+  const teks = data.teks ?? TEKS_BAWAAN;
   const isiBeranda = beranda === null ? null : pisahPembuka(beranda.body);
   const pembukaBeranda = isiBeranda?.pembuka ?? null;
-  const uraianLayanan = uraiLayanan(layanan?.body);
+  const uraianLayanan = uraiLayanan(layanan?.body, FOTO_BERANDA_LAYANAN);
   const pembukaKorporat = (untukPerusahaan === null ? null : pisahPembuka(untukPerusahaan.body))?.pembuka ?? null;
   const sorotanKorporat = (uraiLayanan(untukPerusahaan?.body)?.kartu ?? []).slice(0, 4);
   return (
@@ -141,7 +147,7 @@ export function Beranda({ data }: { data: DataBeranda }) {
               ))}
             </ul>
           </div>
-          <VisualHero beranda={beranda} />
+          <VisualHero beranda={beranda} kartu={teks.kartuHero} />
         </div>
       </div>
       <section className="situs-sec" aria-labelledby="b-layanan">
@@ -162,6 +168,7 @@ export function Beranda({ data }: { data: DataBeranda }) {
             </div>
           ) : (
             <SliderLayanan
+              label={teks.tab}
               kartu={uraianLayanan.kartu.map(tanpaSisa)}
               kepala={
                 <div className="situs-kepala-sec">
@@ -200,25 +207,34 @@ export function Beranda({ data }: { data: DataBeranda }) {
               </Link>
             </p>
           </div>
-          {sorotanKorporat.length === 0 ? (
-            <div className="situs-korporat__hias" aria-hidden="true">
-              <IkonLingkar nama="korporat" kelas="situs-ikon-lingkar--besar" />
-            </div>
-          ) : (
-            <div className="situs-kaca">
-              <p className="situs-kaca__judul" id="b-korporat-sorotan">
-                Di halaman Untuk Perusahaan
-              </p>
-              <ul className="situs-daftar situs-sorotan" aria-labelledby="b-korporat-sorotan">
-                {sorotanKorporat.map((k) => (
-                  <li key={k.id}>
-                    <Ikon nama="cek" />
-                    <span>{k.judul}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          <div className="situs-korporat__kolom">
+            {fotoLayak(FOTO.korporatBeranda) ? (
+              <figure className="situs-korporat__foto">
+                <FotoStatis foto={FOTO.korporatBeranda} />
+              </figure>
+            ) : null}
+            {sorotanKorporat.length === 0 ? (
+              fotoLayak(FOTO.korporatBeranda) ? null : (
+                <div className="situs-korporat__hias" aria-hidden="true">
+                  <IkonLingkar nama="korporat" kelas="situs-ikon-lingkar--besar" />
+                </div>
+              )
+            ) : (
+              <div className="situs-kaca">
+                <p className="situs-kaca__judul" id="b-korporat-sorotan">
+                  Di halaman Untuk Perusahaan
+                </p>
+                <ul className="situs-daftar situs-sorotan" aria-labelledby="b-korporat-sorotan">
+                  {sorotanKorporat.map((k) => (
+                    <li key={k.id}>
+                      <Ikon nama="cek" />
+                      <span>{k.judul}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         </div>
       </section>
       <section className="situs-sec" aria-labelledby="b-artikel">

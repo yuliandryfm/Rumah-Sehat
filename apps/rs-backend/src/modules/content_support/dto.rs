@@ -3,12 +3,14 @@
 
 use super::domain::{
     Channel, ContentFields, ContentType, DisplayStatus, EditorialStatus, LinkTargetType, SitePage,
+    TextSlot,
 };
 use super::markdown::PUBLIC_IMAGE_PATH;
-use super::service::{ContentView, PublicContent};
+use super::service::{ContentView, PublicContent, PublicSiteText};
 use crate::modules::platform::api::{UploadInstruction, UploadTicket};
 use crate::openapi::MetaSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::{IntoParams, ToSchema};
@@ -46,6 +48,13 @@ pub(super) struct ContentRequest {
     #[serde(default)]
     #[schema(max_length = 500)]
     pub(super) link_target_ref: Option<String>,
+    /// Slot teks situs; wajib untuk jenis `site_text`, dilarang untuk jenis lain (CR-043).
+    #[serde(default)]
+    pub(super) text_slot: Option<TextSlot>,
+    /// Isian teks polos slot (CR-043): persis kunci slot, nilai satu baris tanpa karakter kendali, karakter tak
+    /// terlihat, atau HTML; batas panjang per kunci menurut slot (40-300 karakter). Hanya untuk `site_text`.
+    #[serde(default)]
+    pub(super) text_fields: Option<BTreeMap<String, String>>,
 }
 
 impl From<ContentRequest> for ContentFields {
@@ -60,6 +69,8 @@ impl From<ContentRequest> for ContentFields {
             image_alt_text: r.image_alt_text,
             link_target_type: r.link_target_type,
             link_target_ref: r.link_target_ref,
+            text_slot: r.text_slot,
+            text_fields: r.text_fields,
         }
     }
 }
@@ -98,6 +109,8 @@ pub(super) struct ListParams {
     pub(super) channel: Option<Channel>,
     /// Halaman situs.
     pub(super) site_page: Option<SitePage>,
+    /// Jenis konten (misalnya `site_text` untuk teks situs, CR-043).
+    pub(super) content_type: Option<ContentType>,
     /// Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).
     #[param(
         pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -125,6 +138,10 @@ pub(super) struct ContentDto {
     pub(super) image_alt_text: Option<String>,
     pub(super) link_target_type: Option<LinkTargetType>,
     pub(super) link_target_ref: Option<String>,
+    /// Slot teks situs (hanya `site_text`).
+    pub(super) text_slot: Option<TextSlot>,
+    /// Isian teks polos slot (hanya `site_text`).
+    pub(super) text_fields: Option<BTreeMap<String, String>>,
     #[schema(format = DateTime)]
     pub(super) publish_start_at: Option<String>,
     #[schema(format = DateTime)]
@@ -166,6 +183,8 @@ impl ContentDto {
             image_alt_text: v.image_alt_text,
             link_target_type: v.link_target_type,
             link_target_ref: v.link_target_ref,
+            text_slot: v.text_slot,
+            text_fields: v.text_fields,
             publish_start_at: ts_opt(v.publish_start_at)?,
             publish_end_at: ts_opt(v.publish_end_at)?,
             editorial_status: v.editorial_status,
@@ -319,6 +338,37 @@ pub(super) struct PublicContentListEnvelope {
     response_description: String,
     data: Vec<PublicContentDto>,
     meta: MetaSchema,
+    #[schema(nullable = false)]
+    correlation_id: Option<String>,
+}
+
+/// Satu slot teks situs yang sedang tayang (CR-043). Teks polos; dirender situs sebagai teks, bukan HTML.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct PublicSiteTextDto {
+    /// Slot teks.
+    pub(super) slot: TextSlot,
+    /// Isian teks polos slot, kunci menurut slot.
+    pub(super) fields: BTreeMap<String, String>,
+}
+
+impl From<PublicSiteText> for PublicSiteTextDto {
+    fn from(p: PublicSiteText) -> Self {
+        Self {
+            slot: p.slot,
+            fields: p.fields,
+        }
+    }
+}
+
+/// Bentuk dokumentasi respons teks situs tayang.
+#[derive(ToSchema)]
+#[allow(dead_code)] // hanya untuk pembangkitan skema
+pub(super) struct PublicSiteTextListEnvelope {
+    #[schema(example = "2000000")]
+    response_code: String,
+    #[schema(example = "Berhasil")]
+    response_description: String,
+    data: Vec<PublicSiteTextDto>,
     #[schema(nullable = false)]
     correlation_id: Option<String>,
 }

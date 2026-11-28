@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { HalamanKonten } from "../../komponen/HalamanKonten.tsx";
 import { MasukMemberArea } from "../../komponen/MasukMemberArea.tsx";
+import { FOTO } from "../../konten/foto.ts";
 import { ambilHalamanTayang } from "../../konten/halaman.ts";
 
 export const metadata: Metadata = { title: "Untuk Perusahaan" };
@@ -10,7 +11,7 @@ export default async function HalamanUntukPerusahaan() {
   const konten = await ambilHalamanTayang("for_business");
   return (
     <>
-      <HalamanKonten konten={konten} label="Untuk HR dan perusahaan" />
+      <HalamanKonten konten={konten} label="Untuk HR dan perusahaan" foto={{ atas: FOTO.korporatHero, bawah: FOTO.korporatVaksinasi }} />
       <MasukMemberArea />
     </>
   );

@@ -42,12 +42,18 @@ const dasar = (isi: Partial<Konten>): Konten => ({
 const KOSONG: DataBeranda = { beranda: null, layanan: null, untukPerusahaan: null, artikelTerbaru: [] };
 
 describe("hero Beranda (C-03)", () => {
-  test("tanpa gambar CMS: mockup ponsel dekoratif (aria-hidden), dua kartu mengambang faktual, CTA ganda, tiga chip nilai", () => {
+  test("tanpa gambar CMS: foto hero desain (dimuat segera, beralt, berukuran), dua kartu mengambang, CTA ganda, tiga chip nilai", () => {
     const { container } = render(<Beranda data={{ ...KOSONG, beranda: dasar({ title: "Halo", body: "Pembuka **singkat**.\n\n- butir satu\n- butir dua" }) }} />);
-    const ponsel = container.querySelector(".situs-ponsel");
-    expect(ponsel?.getAttribute("aria-hidden")).toBe("true");
-    expect(ponsel?.textContent).toBe("");
-    expect(container.querySelector(".situs-hero img")).toBeNull();
+    // Foto statis menggantikan mockup ponsel (mockup hanya cadangan bila foto tidak layak).
+    expect(container.querySelector(".situs-ponsel")).toBeNull();
+    const hero = container.querySelectorAll(".situs-hero img");
+    expect(hero).toHaveLength(1);
+    const foto = hero[0];
+    expect(foto?.getAttribute("src")).toBe("/foto/hero-beranda-konsultasi-dari-rumah.webp");
+    expect(foto?.getAttribute("alt")).toBe("Pasien berkonsultasi kesehatan dengan nyaman dari rumah menggunakan aplikasi Ruang Sehat");
+    expect(foto?.getAttribute("loading")).toBe("eager");
+    expect(foto?.getAttribute("width")).toBe("1200");
+    expect(foto?.getAttribute("height")).toBe("896");
     // Teks mockup apa adanya atas keputusan user (2026-11-28 "A", KEPUTUSAN-494).
     for (const t of ["Chat & Video Privat", "Resep digital resmi", "Biaya MCU terlihat awal", "100% Transparan"]) expect(screen.getByText(t)).toBeDefined();
     expect(screen.getByRole("link", { name: "Unduh aplikasi" }).getAttribute("href")).toBe("/unduh");
@@ -76,14 +82,14 @@ describe("hero Beranda (C-03)", () => {
     expect(container.querySelector(".situs-gambar")).toBeNull();
   });
 
-  test("gambar CMS tidak sah (domain luar atau tanpa alt) → mockup, bukan gambar", () => {
+  test("gambar CMS tidak sah (domain luar atau tanpa alt) → tidak dipakai; hero memakai foto statis desain", () => {
     for (const image of [
       { url: "https://contoh.test/a.png", alt_text: "x" },
       { url: IMG, alt_text: " " },
     ]) {
       const { container } = render(<Beranda data={{ ...KOSONG, beranda: dasar({ image }) }} />);
-      expect(container.querySelector("img")).toBeNull();
-      expect(container.querySelector(".situs-ponsel")).not.toBeNull();
+      expect(container.querySelector(`.situs-hero img[src="${image.url}"], img[src^="https:"]`)).toBeNull();
+      expect(container.querySelector(".situs-hero img")?.getAttribute("src")).toBe("/foto/hero-beranda-konsultasi-dari-rumah.webp");
       cleanup();
     }
   });
@@ -167,7 +173,8 @@ describe("halaman Layanan (C-02)", () => {
     const body = "## Dokter\n\nRingkasan <script>alert(1)</script>.\n\n[x](javascript:alert(1)) <img src=x onerror=alert(1)>";
     const { container } = render(<HalamanLayanan konten={dasar({ body })} />);
     expect(container.querySelector("script")).toBeNull();
-    expect(container.querySelector("img")).toBeNull();
+    // Foto statis kartu "Dokter" boleh ada; elemen dari HTML mentah (src="x") tidak boleh.
+    expect(container.querySelector('img[src="x"], [onerror]')).toBeNull();
     expect(container.querySelector('a[href^="javascript"]')).toBeNull();
     for (const el of container.querySelectorAll("*")) {
       for (const a of el.getAttributeNames()) expect(a.startsWith("on") || a === "style", `${el.tagName} ${a}`).toBe(false);
@@ -207,7 +214,7 @@ describe("tinjauan CR-033: draf dan masukan berbahaya", () => {
     const layananMd = "## Dokter <img src=x onerror=alert(1)>\n\n[x](javascript:alert(1)) <script>alert(1)</script>\n\n## Lab\n\nAman.";
     const korporatMd = "Pembuka <script>alert(2)</script>.\n\n## Sorotan <img src=y onerror=alert(2)>\n\n[y](javascript:alert(2))";
     const { container } = render(<Beranda data={{ ...KOSONG, layanan: dasar({ body: layananMd }), untukPerusahaan: dasar({ body: korporatMd }) }} />);
-    expect(container.querySelector("img, script, a[href^='javascript' i]")).toBeNull();
+    expect(container.querySelector("img[src='x'], img[src='y'], [onerror], script, a[href^='javascript' i]")).toBeNull();
     for (const el of container.querySelectorAll("*")) {
       for (const a of el.getAttributeNames()) expect(a.startsWith("on") || a === "style", `${el.tagName} ${a}`).toBe(false);
     }
