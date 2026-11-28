@@ -2,7 +2,7 @@
   "realm": "korporat",
   "enabled": true,
   "displayName": "Ruang Sehat Korporat",
-  "loginTheme": "ruang-sehat",
+  "loginTheme": "ruang-sehat-korporat",
   "internationalizationEnabled": true,
   "supportedLocales": [
     "id"
@@ -15,7 +15,7 @@
   "duplicateEmailsAllowed": false,
   "editUsernameAllowed": false,
   "resetPasswordAllowed": true,
-  "rememberMe": false,
+  "rememberMe": true,
   "verifyEmail": true,
   "bruteForceProtected": true,
   "permanentLockout": false,
@@ -39,6 +39,8 @@
   "accessTokenLifespan": 300,
   "ssoSessionIdleTimeout": 1800,
   "ssoSessionMaxLifespan": 43200,
+  "ssoSessionIdleTimeoutRememberMe": 1800,
+  "ssoSessionMaxLifespanRememberMe": 43200,
   "actionTokenGeneratedByUserLifespan": 3600,
   "eventsEnabled": true,
   "eventsExpiration": 604800,

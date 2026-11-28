@@ -65,6 +65,7 @@ class Browser:
     def __init__(self, base):
         self.base = base
         self.cookies = {}  # (path, name) -> value
+        self.set_cookie_mentah = []  # semua baris Set-Cookie yang pernah diterima (untuk memeriksa atribut Max-Age)
 
     def _cookie_header(self, url):
         path = urllib.parse.urlsplit(url).path or "/"
@@ -73,6 +74,7 @@ class Browser:
 
     def _store(self, headers):
         for raw in headers.get_all("Set-Cookie") or []:
+            self.set_cookie_mentah.append(raw)
             parts = [p.strip() for p in raw.split(";")]
             name, _, value = parts[0].partition("=")
             path = "/"
