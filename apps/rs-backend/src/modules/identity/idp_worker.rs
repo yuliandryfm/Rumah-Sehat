@@ -66,6 +66,8 @@ static IDP_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("idp_user"),
         FieldRule::value("idp_user_found"),
         FieldRule::name_only("delete_reason"),
+        FieldRule::value("patient_id"),
+        FieldRule::value("care_recipient_id"),
     ],
 );
 
@@ -794,13 +796,22 @@ async fn write_result(
                     e = e.change(FieldChange::changed("delete_reason"));
                     if i.realm == IdpRealm::Pasien {
                         // Pasien dan penerima layanan pemilik yang dibuat saat pendaftaran ikut dihapus lunak.
-                        profile::abandon_patient_of_account(
+                        let gone = profile::abandon_patient_of_account(
                             conn,
                             i.account_id,
                             PROVISIONING_FAILED_REASON,
                         )
                         .await
                         .map_err(|_| Work::Db)?;
+                        // ADR-005: event merujuk pasien dan penerima layanan yang ikut dihapus lunak.
+                        for (name, id) in [
+                            ("patient_id", gone.patient_id),
+                            ("care_recipient_id", gone.care_recipient_id),
+                        ] {
+                            if let Some(id) = id {
+                                e = e.change(FieldChange::new(name, None, Some(Value::Uuid(id))));
+                            }
+                        }
                     }
                 }
                 if r != Refusal::EmailTaken {

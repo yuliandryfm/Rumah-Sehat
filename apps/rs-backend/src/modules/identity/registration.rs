@@ -42,12 +42,12 @@ use super::idp_service::{
 };
 use super::notice::enqueue_exists_notice;
 use super::quota::{EmailQuota, NoticeKind};
+use super::rate::{DistributedLimiter, RateLimitSettings};
 use crate::modules::privacy::api::{
     ConsentSubject, ConsentType, DraftPolicy, PrivacyError, SelectionCheck, active_consent_text,
     check_selection, record_granted_consent,
 };
 use crate::modules::profile::api::{self as profile, OwnerProfileInput};
-use crate::rate_limit::{RateBudget, RateLimiter};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, ObjectPolicy, ObjectRef,
     Outcome, Source, SourceComponent, in_audited_tx,
@@ -59,6 +59,7 @@ use std::convert::Infallible;
 use std::fmt;
 use std::net::IpAddr;
 use std::time::Duration;
+use valkey::Valkey;
 
 /// Batas jumlah butir persetujuan yang dikirim (pertahanan; teks nyata memuat sedikit butir).
 pub const CONSENT_ITEMS_MAX: usize = 20;
@@ -72,14 +73,14 @@ const FAILED_AUDIT_ATTEMPTS: u8 = 3;
 static ACCOUNT_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical("account", &[]);
 
 /// Batas laju dan penyamaan waktu respons pendaftaran pasien dan kirim ulang verifikasi (US-101 AC2b, AC3;
-/// KEPUTUSAN-201 butir 3), beserta kuota email per alamat tujuan. Dipasang di `AppState`; bawaan tanpa kuota
-/// (gagal-tertutup: tidak ada email aplikasi/kirim ulang) sampai perakitan `serve` memasang Valkey.
+/// KEPUTUSAN-201 butir 3), beserta kuota email per alamat tujuan. Dipasang di `AppState`; bawaan tanpa Valkey
+/// (pembatas dalam proses, tanpa kuota email: gagal-tertutup) sampai perakitan `serve` memasang Valkey.
 #[derive(Debug)]
 pub struct PatientRegistrationGuard {
-    /// Batas laju pendaftaran per alamat IP (jendela 60 menit).
-    pub register_limiter: RateLimiter,
-    /// Batas laju kirim ulang verifikasi per alamat IP: lebih dari 30 per 60 menit dijawab `4290001` (AC2b).
-    pub resend_limiter: RateLimiter,
+    /// Batas laju pendaftaran (per sumber, per /48, global; terdistribusi bila Valkey dipasang).
+    pub register_limiter: DistributedLimiter,
+    /// Batas laju kirim ulang verifikasi: lebih dari batas per sumber dijawab `4290001` (AC2b).
+    pub resend_limiter: DistributedLimiter,
     /// Waktu respons minimum (900 ms sejak permintaan diterima, AC3, KEPUTUSAN-201 butir 3).
     pub min_response: Duration,
     /// Kuota email per alamat tujuan (Valkey); `None` bila belum dipasang.
@@ -87,27 +88,31 @@ pub struct PatientRegistrationGuard {
 }
 
 impl PatientRegistrationGuard {
-    /// Anggaran bawaan: kirim ulang 30 per IP per 60 menit (angka PRD AC2b), pendaftaran 30 per IP per 60 menit
-    /// (angka teknis F1-T50, PRD tidak menetapkan), 3.000 seluruh sumber per jendela. Di balik proxy, "IP" adalah
-    /// alamat proxy sampai IP klien asli tersedia (TD-22).
+    /// Anggaran bawaan [`RateLimitSettings::DEFAULT`], hanya dalam proses.
     pub fn standard() -> Self {
-        let budget = RateBudget {
-            per_source: 30,
-            global: 3_000,
-        };
-        Self {
-            register_limiter: RateLimiter::with_window(budget, Duration::from_secs(3600)),
-            resend_limiter: RateLimiter::with_window(budget, Duration::from_secs(3600)),
-            min_response: Duration::from_millis(900),
-            quota: None,
-        }
+        Self::with_settings(RateLimitSettings::DEFAULT, None, None)
     }
 
-    /// Memasang kuota email per alamat tujuan.
-    #[must_use]
-    pub fn with_quota(mut self, quota: EmailQuota) -> Self {
-        self.quota = Some(quota);
-        self
+    /// Anggaran dari konfigurasi; `valkey` memasang batas terdistribusi dan kuota email.
+    pub fn with_settings(
+        settings: RateLimitSettings,
+        valkey: Option<Valkey>,
+        quota: Option<EmailQuota>,
+    ) -> Self {
+        Self {
+            register_limiter: DistributedLimiter::new(
+                "/patient/v1/registrations",
+                settings,
+                valkey.clone(),
+            ),
+            resend_limiter: DistributedLimiter::new(
+                "/patient/v1/email-verifications",
+                settings,
+                valkey,
+            ),
+            min_response: Duration::from_millis(900),
+            quota,
+        }
     }
 }
 
@@ -271,6 +276,10 @@ pub async fn register_patient(
     let (Some(email), Some(owner), true) = (email, owner, errors.is_empty()) else {
         return Err(RegistrationError::Validation(errors));
     };
+    // S1 (review keamanan, TD-75; KEPUTUSAN PENDING user): bukti persetujuan dan profil pemilik dicatat sebelum email
+    // terbukti milik pendaftar, sehingga pihak lain dapat mendaftarkan email korban dengan nama dan tanggal lahir
+    // karangan. Keputusan yang akan datang (mis. bukti persetujuan baru berlaku setelah verifikasi email, atau
+    // data diri diisi setelah login pertama) mendarat di sini dan di transaksi di bawah. TIDAK diubah di commit ini.
     let version_id = text.version_id;
     let ctx = AuditContext::new(
         deps.correlation_id,
@@ -329,7 +338,7 @@ pub async fn register_patient(
     match result {
         Ok(()) => Ok(()),
         Err(AuditedTxError::Work(Work::EmailTaken)) => {
-            notice_existing(deps, &email).await;
+            follow_up_existing(deps, &email).await;
             record_rejected(deps, &ctx, EMAIL_TAKEN_REASON).await;
             Ok(())
         }
@@ -382,11 +391,16 @@ async fn record_rejected(
     }
 }
 
-/// Email terdaftar: bila akun pasiennya ada dan kuota alamat tujuan masih ada, jadwalkan email "Anda sudah punya
-/// akun" (AC3). Semua kegagalan diam (respons tetap sama).
-async fn notice_existing(deps: &PatientRegistrationDeps<'_>, email: &str) {
-    let account = match idp_repo::live_patient_account_by_email(deps.pool, email).await {
-        Ok(Some(a)) => a.account_id,
+/// Email terdaftar saat pendaftaran (AC3), review keamanan S5. Menurut keadaan akun yang ada, selalu di bawah kuota
+/// alamat tujuan dan diam (respons ke pendaftar tetap sama):
+/// - `pending_activation` ("email belum diverifikasi", pengguna Keycloak ada): tautan aktivasi DIKIRIM ULANG
+///   (niat `send_activation`, kuota `Verification` yang sama dengan kirim ulang AC2b), bukan email "sudah punya
+///   akun", karena pemilik email itu justru membutuhkan tautan untuk menyelesaikan akunnya;
+/// - `pending_provisioning`: tidak ada email (tautan aktivasi pertama sedang disiapkan worker);
+/// - selain itu (aktif, nonaktif): email "Anda sudah punya akun" (job notice, kuota `AccountExists`).
+async fn follow_up_existing(deps: &PatientRegistrationDeps<'_>, email: &str) {
+    let target = match idp_repo::live_patient_account_by_email(deps.pool, email).await {
+        Ok(Some(a)) => a,
         Ok(None) => return,
         Err(_) => {
             tracing::warn!("registration_existing_lookup_failed");
@@ -396,14 +410,28 @@ async fn notice_existing(deps: &PatientRegistrationDeps<'_>, email: &str) {
     let Some(quota) = deps.quota else {
         return;
     };
-    if !quota.take(NoticeKind::AccountExists, account).await {
-        return;
-    }
-    if enqueue_exists_notice(deps.pool, account, deps.clock.now())
-        .await
-        .is_err()
-    {
-        tracing::warn!("registration_exists_notice_enqueue_failed");
+    match (target.status.as_str(), target.origin_intent_id) {
+        ("pending_activation", Some(origin)) => {
+            if quota
+                .take(NoticeKind::Verification, target.account_id)
+                .await
+                && let Err(e) = enqueue_activation(deps, target.account_id, origin).await
+            {
+                tracing::warn!(error = %e, "registration_existing_resend_failed");
+            }
+        }
+        ("pending_provisioning" | "pending_activation", _) => {}
+        _ => {
+            if quota
+                .take(NoticeKind::AccountExists, target.account_id)
+                .await
+                && enqueue_exists_notice(deps.pool, target.account_id, deps.clock.now())
+                    .await
+                    .is_err()
+            {
+                tracing::warn!("registration_exists_notice_enqueue_failed");
+            }
+        }
     }
 }
 

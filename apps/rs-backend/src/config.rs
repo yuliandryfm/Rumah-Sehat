@@ -1,7 +1,7 @@
 //! Konfigurasi proses `api` (KEPUTUSAN-132): struct bertipe, gagal cepat, tanpa membaca env langsung.
 
 use crate::http_support::TrustedProxies;
-use crate::modules::identity::api::{IdpWorkerConfig, KeycloakEventConfig};
+use crate::modules::identity::api::{IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings};
 use crate::modules::platform::api::{
     DEFAULT_PDF_INSPECT_TIMEOUT_SECONDS, FileStorageConfig, QpdfConfig,
 };
@@ -54,6 +54,9 @@ pub struct ApiConfig {
     /// teknis; lalu lintas situs yang diharapkan `[TIDAK DIKETAHUI]`. Berlaku terpisah untuk konten, gambar, dan teks
     /// persetujuan pendaftaran (F1-T49).
     pub public_rate: RateBudget,
+    /// Batas laju pendaftaran pasien dan kirim ulang verifikasi, terdistribusi di Valkey (F1-T50, review S2):
+    /// `PATIENT_REGISTRATION_RATE_*`.
+    pub patient_rate: RateLimitSettings,
     /// `TRUSTED_PROXY_CIDRS` (KEPUTUSAN-400, TD-22): alamat atau CIDR proxy tepercaya dipisah koma (alamat Caddy di
     /// depan API, `/32`). Tidak diisi = tidak ada proxy tepercaya (alamat klien = peer TCP); di
     /// `DEPLOY_ENV=production` wajib diisi (KEPUTUSAN-403). Diisi tetapi kosong
@@ -204,6 +207,7 @@ impl ApiConfig {
             },
             files: FileStorageConfig::load(env)?,
             pdf_inspector: load_pdf_inspector(env)?,
+            patient_rate: RateLimitSettings::load(env)?,
             public_rate: RateBudget {
                 per_source: env.optional_or("PUBLIC_RATE_LIMIT_PER_SOURCE_PER_MINUTE", 300)?,
                 global: env.optional_or("PUBLIC_RATE_LIMIT_GLOBAL_PER_MINUTE", 3_000)?,
@@ -537,9 +541,11 @@ pub struct NoticeEmailConfig {
     pub openbao_addr: String,
     /// `OPENBAO_TOKEN`: token OpenBao proses worker (rahasia).
     pub openbao_token: Sensitive<String>,
-    /// `SES_CREDENTIALS_KV_MOUNT` (bawaan `secret`).
+    /// `NOTICE_SES_CREDENTIALS_KV_MOUNT` (bawaan `secret`).
     pub ses_kv_mount: String,
-    /// `SES_CREDENTIALS_KV_PATH`.
+    /// `NOTICE_SES_CREDENTIALS_KV_PATH`: entri KV KHUSUS worker untuk email aplikasi, dengan kunci IAM SES sendiri
+    /// (review keamanan S3). Tidak boleh sama dengan entri `email-relay` (`SES_CREDENTIALS_KV_PATH`) dan hanya dapat
+    /// dibaca identitas OpenBao worker (`rs-worker.hcl`).
     pub ses_kv_path: String,
 }
 
@@ -570,6 +576,17 @@ impl std::str::FromStr for FromAddress {
             .map(|m| Self(m.as_str().to_string()))
             .ok_or(())
     }
+}
+
+/// `NOTICE_SES_CREDENTIALS_KV_PATH`: wajib, dan tidak boleh sama dengan entri `email-relay`
+/// (`SES_CREDENTIALS_KV_PATH`): kunci IAM SES worker terpisah (review keamanan S3).
+fn notice_kv_path(env: &EnvSource) -> Result<String, ConfigError> {
+    let path: String = env.required("NOTICE_SES_CREDENTIALS_KV_PATH")?;
+    let relay: String = env.optional_or("SES_CREDENTIALS_KV_PATH", String::new())?;
+    if !relay.is_empty() && relay == path {
+        return Err(ConfigError::invalid("NOTICE_SES_CREDENTIALS_KV_PATH"));
+    }
+    Ok(path)
 }
 
 impl NoticeEmailConfig {
@@ -608,8 +625,9 @@ impl NoticeEmailConfig {
             ses_local_endpoint,
             openbao_addr: env.required("OPENBAO_ADDR")?,
             openbao_token: env.required_secret("OPENBAO_TOKEN")?,
-            ses_kv_mount: env.optional_or("SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
-            ses_kv_path: env.required("SES_CREDENTIALS_KV_PATH")?,
+            ses_kv_mount: env
+                .optional_or("NOTICE_SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
+            ses_kv_path: notice_kv_path(env)?,
         }))
     }
 
@@ -1196,5 +1214,49 @@ mod tests {
         ])
         .unwrap_err();
         assert_eq!(e.name(), "PDF_INSPECTOR_TIMEOUT_SECONDS");
+    }
+
+    // trace: US-101 AC3, review keamanan S3 (kunci SES worker terpisah dari relay, opsional)
+    #[test]
+    fn notice_email_uses_its_own_ses_kv_path_and_is_optional() {
+        let base = [
+            ("DEPLOY_ENV", "local"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:18200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis-worker"),
+            ("NOTICE_EMAIL_FROM", "noreply@uji.example"),
+            ("NOTICE_SES_CONFIGURATION_SET", "notice-uji"),
+        ];
+        assert!(
+            NoticeEmailConfig::load(&EnvSource::from_pairs([("DEPLOY_ENV", "local")]))
+                .unwrap()
+                .is_none()
+        );
+        let load = |extra: &[(&str, &str)]| {
+            let mut pairs = base.to_vec();
+            pairs.extend_from_slice(extra);
+            NoticeEmailConfig::load(&EnvSource::from_pairs(pairs))
+        };
+        // Wajib punya path sendiri; path lama bersama relay tidak diterima sebagai pengganti.
+        assert!(load(&[]).is_err());
+        assert!(load(&[("SES_CREDENTIALS_KV_PATH", "ruang-sehat/ses/email-relay")]).is_err());
+        // Sama dengan entri relay ditolak.
+        assert!(
+            load(&[
+                ("SES_CREDENTIALS_KV_PATH", "ruang-sehat/ses/email-relay"),
+                (
+                    "NOTICE_SES_CREDENTIALS_KV_PATH",
+                    "ruang-sehat/ses/email-relay"
+                ),
+            ])
+            .is_err()
+        );
+        let ok = load(&[
+            ("SES_CREDENTIALS_KV_PATH", "ruang-sehat/ses/email-relay"),
+            ("NOTICE_SES_CREDENTIALS_KV_PATH", "rs/ses/notice-worker"),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(ok.ses_kv_path, "rs/ses/notice-worker");
+        assert_eq!(ok.ses_kv_mount, "secret");
     }
 }

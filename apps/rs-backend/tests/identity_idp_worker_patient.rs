@@ -663,6 +663,17 @@ async fn resend_sends_a_new_link_but_never_to_a_credentialed_or_foreign_user() {
         "{out:?}"
     );
     assert_eq!(env.intent_status(used).await, "rejected");
+    // D6 (review DBA): penolakan kirim ulang tercatat audit E-10 hasil gagal, tanpa email.
+    let refused: Vec<Value> = env
+        .audit(p.account_id)
+        .await
+        .into_iter()
+        .filter(|e| e["action_name"] == "idp_activation_email_refused")
+        .collect();
+    assert_eq!(refused.len(), 1);
+    assert_event_complete(&refused[0], "e_10");
+    assert_eq!(refused[0]["outcome_reason_code"], "idp_user_credentialed");
+    assert!(!refused[0].to_string().contains(&mail));
     assert_eq!(env.kc.count("PUT", "execute-actions-email"), 2);
 
     // Pengguna Keycloak milik niat lain (atribut berbeda): ditolak tanpa email.
@@ -731,6 +742,35 @@ async fn keycloak_failures_are_retried_and_permanent_failure_compensates_and_fre
         Some("idp_provisioning_failed")
     );
     assert_eq!(env.patient_rows_deleted(q.account_id).await, (1, 1));
+    // D4/D5 (review DBA): penghapusan lunak oleh sistem (updated_by dan deleted_by NULL), event kegagalan merujuk
+    // pasien dan penerima layanan yang ikut dihapus.
+    let actors = sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
+        "SELECT p.updated_by, p.deleted_by FROM app.patient p WHERE p.account_id = $1",
+    )
+    .bind(q.account_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(actors, (None, None));
+    let ids: (Uuid, Uuid) = sqlx::query_as(
+        "SELECT p.id, c.id FROM app.patient p JOIN app.care_recipient c ON c.patient_id = p.id \
+          WHERE p.account_id = $1",
+    )
+    .bind(q.account_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    let failed: Vec<Value> = env
+        .audit(q.account_id)
+        .await
+        .into_iter()
+        .filter(|e| e["action_name"] == "idp_user_provisioning_failed")
+        .collect();
+    assert_eq!(failed.len(), 1);
+    assert_event_complete(&failed[0], "e_10");
+    let dump = failed[0].to_string();
+    assert!(dump.contains(&ids.0.hyphenated().to_string()), "{dump}");
+    assert!(dump.contains(&ids.1.hyphenated().to_string()), "{dump}");
     assert!(env.kc.user(&victim).is_some(), "akun lain utuh");
     assert_eq!(env.kc.count("DELETE", USERS), 0);
     env.kc.users.lock().unwrap().retain(|u| u.id != victim);

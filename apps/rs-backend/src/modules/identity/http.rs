@@ -4,11 +4,11 @@
 
 use super::error::RegistrationError;
 use super::policy;
+use super::rate::{Decision as PatientRateDecision, DistributedLimiter, Scope as PatientRateScope};
 use super::registration::{self as use_case, NewPatientRegistration, PatientRegistrationDeps};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
 use crate::openapi::ErrorEnvelope;
-use crate::rate_limit::Verdict;
 use authz::PolicyRouter;
 use axum::Extension;
 use axum::extract::rejection::JsonRejection;
@@ -50,6 +50,15 @@ impl std::fmt::Debug for ResendVerificationRequest {
     }
 }
 
+/// ID butir persetujuan (UUID bertanda hubung); skema memuat pola yang sama dengan penguraian server.
+#[derive(Deserialize, ToSchema)]
+#[serde(transparent)]
+#[schema(
+    example = "01a2008d-7400-7000-8000-0000000000e2",
+    pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)]
+pub(super) struct ConsentItemId(String);
+
 /// Isian pendaftaran (US-101 AC1, US-104 AC2). Tanpa password: password dibuat lewat tautan aktivasi email
 /// (KEPUTUSAN-303). Nama, tanggal lahir, dan jenis kelamin dibutuhkan untuk penerima layanan pemilik akun
 /// (KEPUTUSAN-496).
@@ -64,10 +73,21 @@ pub(super) struct RegistrationRequest {
     )]
     email: String,
     /// Nama lengkap, 1-100 karakter (huruf, spasi, titik, koma, apostrof, tanda hubung; US-105 AC1a).
-    #[schema(example = "Siti Contoh", min_length = 1, max_length = 100)]
+    #[schema(
+        example = "Siti Contoh",
+        min_length = 1,
+        max_length = 100,
+        pattern = r"^\s*[^\W\d_](?:[^\W\d_]|[ .,'-])*\s*$"
+    )]
     full_name: String,
     /// Tanggal lahir `YYYY-MM-DD`; usia minimum pemilik akun berlaku (US-105 AC1b).
-    #[schema(example = "1990-05-17", min_length = 10, max_length = 10)]
+    #[schema(
+        example = "1990-05-17",
+        format = Date,
+        min_length = 10,
+        max_length = 10,
+        pattern = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    )]
     birth_date: String,
     /// Jenis kelamin.
     #[schema(example = "female")]
@@ -80,7 +100,7 @@ pub(super) struct RegistrationRequest {
     consent_text_version_id: String,
     /// Butir persetujuan yang dicentang; butir wajib harus ada (US-101 AC4).
     #[schema(example = json!(["01a2008d-7400-7000-8000-0000000000e2"]), min_items = 1, max_items = 20)]
-    accepted_consent_item_ids: Vec<String>,
+    accepted_consent_item_ids: Vec<ConsentItemId>,
 }
 
 /// Jenis kelamin pemilik akun.
@@ -147,8 +167,13 @@ pub(super) fn body_error(e: &JsonRejection) -> RegistrationError {
     }
 }
 
-/// Pendaftaran pasien dengan email dan password (US-101 AC1–AC4, US-104 AC2, AC5). Respons sukses sama untuk
+/// Pendaftaran pasien dengan email, nama, tanggal lahir, dan jenis kelamin (US-101 AC1–AC4, US-104 AC2, AC5).
+/// Password tidak diminta: diatur pasien lewat tautan aktivasi di email (KEPUTUSAN-303). Respons sukses sama untuk
 /// email baru dan email yang sudah terdaftar, dan ditahan sampai 900 ms sejak permintaan diterima (UP-73).
+///
+/// **Perubahan yang melanggar kompatibilitas klien (KEPUTUSAN-498, CR-019):** field `password` dihapus dan
+/// ditolak (422); `full_name`, `birth_date`, dan `sex` wajib. Klien mobile yang masih mengirim `password` harus
+/// diperbarui.
 #[utoipa::path(
     post,
     path = "/patient/v1/registrations",
@@ -174,7 +199,7 @@ async fn register(
 ) -> Response {
     let started = tokio::time::Instant::now();
     let guard = state.patient_registration();
-    if limited(&guard.register_limiter, &addr, REGISTER_ROUTE) {
+    if limited(&guard.register_limiter, &addr, REGISTER_ROUTE).await {
         return fail(&state, cid, RegistrationError::RateLimited);
     }
     let Json(req) = match body {
@@ -192,14 +217,22 @@ async fn register(
             )]),
         );
     };
-    // Butir yang bukan UUID tidak mungkin milik versi berlaku: sama dengan butir asing (muat ulang teks).
+    // Butir yang bukan UUID = galat isian (422), bukan versi basi (409): bentuknya salah, bukan milik versi lain.
     let Ok(items) = req
         .accepted_consent_item_ids
         .iter()
-        .map(|s| Uuid::parse_str(s))
+        .map(|s| Uuid::parse_str(&s.0))
         .collect::<Result<Vec<Uuid>, _>>()
     else {
-        return fail(&state, cid, RegistrationError::ConsentOutdated);
+        return fail(
+            &state,
+            cid,
+            RegistrationError::Validation(vec![FieldError::new(
+                "accepted_consent_item_ids",
+                "invalid_format",
+                "ID butir persetujuan tidak valid",
+            )]),
+        );
     };
     let input = NewPatientRegistration {
         email: Sensitive::new(req.email),
@@ -239,19 +272,18 @@ async fn accepted(
     .into_response()
 }
 
-/// Batas laju per sumber dan global; penolakan pertama per jendela dicatat di security log.
-fn limited(
-    limiter: &crate::rate_limit::RateLimiter,
-    addr: &ClientAddr,
-    route: &'static str,
-) -> bool {
-    if let Verdict::Limited { first } = limiter.check(addr.0) {
-        if first {
-            security::rate_limited(None, route);
+/// Batas laju per sumber, per /48, dan global (terdistribusi di Valkey); penolakan pertama per jendela dicatat di
+/// security log (global: peringatan tersendiri dari pembatas).
+async fn limited(limiter: &DistributedLimiter, addr: &ClientAddr, route: &'static str) -> bool {
+    match limiter.check(addr.0).await {
+        PatientRateDecision::Allowed => false,
+        PatientRateDecision::Limited { scope, first } => {
+            if first && scope != PatientRateScope::Global {
+                security::rate_limited(None, route);
+            }
+            true
         }
-        return true;
     }
-    false
 }
 
 /// Kirim ulang tautan verifikasi email (US-101 AC2b). Respons sama untuk email terdaftar atau tidak; email hanya
@@ -281,7 +313,7 @@ async fn resend_verification(
 ) -> Response {
     let started = tokio::time::Instant::now();
     let guard = state.patient_registration();
-    if limited(&guard.resend_limiter, &addr, RESEND_ROUTE) {
+    if limited(&guard.resend_limiter, &addr, RESEND_ROUTE).await {
         return fail(&state, cid, RegistrationError::RateLimited);
     }
     let Json(req) = match body {

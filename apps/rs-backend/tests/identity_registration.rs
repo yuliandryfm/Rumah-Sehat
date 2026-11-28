@@ -28,8 +28,7 @@ use common::Resp;
 use foundation::{SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
-use rs_backend::modules::identity::api::{EmailQuota, PatientRegistrationGuard};
-use rs_backend::rate_limit::{RateBudget, RateLimiter};
+use rs_backend::modules::identity::api::{EmailQuota, PatientRegistrationGuard, RateLimitSettings};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -67,8 +66,7 @@ fn random_hex(n: usize) -> String {
 
 struct Options {
     min_response: Duration,
-    register_budget: u32,
-    resend_budget: u32,
+    rate_budget: u32,
     valkey: Option<Arc<ValkeyContainer>>,
 }
 
@@ -76,8 +74,7 @@ impl Options {
     fn quick() -> Self {
         Self {
             min_response: Duration::ZERO,
-            register_budget: 10_000,
-            resend_budget: 10_000,
+            rate_budget: 10_000,
             valkey: None,
         }
     }
@@ -111,21 +108,13 @@ async fn world(o: Options) -> World {
             .unwrap(),
         ),
     };
-    let mut guard = PatientRegistrationGuard::standard().with_quota(quota);
-    guard.register_limiter = RateLimiter::with_window(
-        RateBudget {
-            per_source: o.register_budget,
-            global: 100_000,
-        },
-        Duration::from_secs(3600),
-    );
-    guard.resend_limiter = RateLimiter::with_window(
-        RateBudget {
-            per_source: o.resend_budget,
-            global: 100_000,
-        },
-        Duration::from_secs(3600),
-    );
+    let settings = RateLimitSettings {
+        per_source: o.rate_budget,
+        per_prefix48: o.rate_budget.saturating_mul(10),
+        global: 1_000_000,
+        window: Duration::from_secs(3600),
+    };
+    let mut guard = PatientRegistrationGuard::with_settings(settings, None, Some(quota));
     guard.min_response = o.min_response;
     let state = AppState::new(
         common::TYPE_BASE,
@@ -560,11 +549,41 @@ async fn registered_email_is_indistinguishable_changes_nothing_and_is_audited_as
     .await
     .unwrap();
     assert_eq!(name.as_deref(), Some(f.full_name.as_str()));
-    // Email "Anda sudah punya akun" dijadwalkan sekali; permintaan lanjutan dalam 60 detik tidak menambah.
-    assert_eq!(w.notice_jobs(account).await, 1);
+    // Akun masih menunggu penyediaan: tidak ada email baru (tautan aktivasi pertama disiapkan worker).
+    assert_eq!(w.notice_jobs(account).await, 0);
+    assert!(w.activation_intents(account).await.is_empty());
+    // S5: akun "email belum diverifikasi" (pengguna Keycloak ada) mendaftar ulang dengan email sama: tautan aktivasi
+    // DIKIRIM ULANG (niat send_activation, kuota Verification), bukan email "sudah punya akun"; jawaban sama.
+    let origin = w.mark_provisioned(account).await;
     let third = w.register(&again).await;
     assert_eq!(answer(&first), answer(&third));
+    let intents = w.activation_intents(account).await;
+    assert_eq!(intents.len(), 1);
+    assert_eq!(intents[0].1, Some(origin));
+    assert_eq!(w.notice_jobs(account).await, 0);
+    let fourth = w.register(&again).await;
+    assert_eq!(answer(&first), answer(&fourth));
+    assert_eq!(
+        w.activation_intents(account).await.len(),
+        1,
+        "kuota 1 per 60 detik"
+    );
+    assert_eq!(w.counts(&f.email).await.accounts, 1);
+    // Akun aktif: email "Anda sudah punya akun" dijadwalkan sekali; permintaan lanjutan dalam 60 detik tidak menambah.
+    sqlx::query!(
+        "UPDATE app.account SET status = 'active' WHERE id = $1",
+        account
+    )
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let fifth = w.register(&again).await;
+    assert_eq!(answer(&first), answer(&fifth));
+    assert_eq!(w.notice_jobs(account).await, 1);
+    let sixth = w.register(&again).await;
+    assert_eq!(answer(&first), answer(&sixth));
     assert_eq!(w.notice_jobs(account).await, 1, "kuota 1 per 60 detik");
+    assert_eq!(w.activation_intents(account).await.len(), 1);
     // Penolakan tercatat E-04 hasil gagal (aktor sistem), tanpa email atau nama.
     let cid = second.json()["correlation_id"]
         .as_str()
@@ -647,9 +666,14 @@ async fn missing_consent_or_stale_version_is_rejected_without_any_row() {
     let r = w.register(&b).await;
     assert_eq!((r.status, code(&r).as_str()), (409, "4090104"));
     let mut b = f.body();
+    // Butir yang bukan UUID = galat isian 422 (bukan 409): bentuknya salah, bukan butir versi lain.
     b["accepted_consent_item_ids"] = json!(["bukan-uuid"]);
     let r = w.register(&b).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090104"));
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(
+        field_names(&r),
+        vec!["accepted_consent_item_ids".to_string()]
+    );
     assert_eq!(w.counts(&f.email).await, zero);
 }
 
@@ -683,6 +707,16 @@ async fn invalid_fields_are_reported_per_field_before_anything_is_written() {
         "{}",
         r.body
     );
+    // Nama berisi angka dan tanggal yang bukan tanggal kalender.
+    let mut b = f.body();
+    b["full_name"] = json!("R2D2");
+    b["birth_date"] = json!("1990-13-45");
+    let r = w.register(&b).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(
+        field_names(&r),
+        vec!["birth_date".to_string(), "full_name".to_string()]
+    );
     // Jenis kelamin di luar daftar.
     let mut b = f.body();
     b["sex"] = json!("lainnya");
@@ -704,8 +738,7 @@ async fn invalid_fields_are_reported_per_field_before_anything_is_written() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn registration_and_resend_are_rate_limited_per_ip() {
     let w = world(Options {
-        register_budget: 2,
-        resend_budget: 2,
+        rate_budget: 2,
         ..Options::quick()
     })
     .await;

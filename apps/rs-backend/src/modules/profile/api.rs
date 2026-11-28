@@ -120,16 +120,30 @@ pub async fn create_patient_with_owner(
     Ok(created)
 }
 
+/// Pasien dan penerima layanan pemilik yang dihapus lunak karena penyediaan identitas gagal permanen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AbandonedPatient {
+    /// `patient.id` yang dihapus lunak, bila ada.
+    pub patient_id: Option<Uuid>,
+    /// `care_recipient.id` pemilik yang dihapus lunak, bila ada.
+    pub care_recipient_id: Option<Uuid>,
+}
+
 /// Menghapus lunak pasien dan penerima layanan milik akun yang penyediaan identitasnya gagal permanen (ADR-030
-/// butir 5), di transaksi milik pemanggil (worker IdP). Akun itu tidak pernah aktif.
+/// butir 5), di transaksi milik pemanggil (worker IdP). Akun itu tidak pernah aktif; aktor = sistem (`deleted_by`
+/// dan `updated_by` NULL). Mengembalikan ID yang dihapus supaya pemanggil mencatatnya di audit (ADR-005).
 pub async fn abandon_patient_of_account(
     conn: &mut PgConnection,
     account_id: Uuid,
     reason: &str,
-) -> Result<(), ProfileError> {
-    repo::soft_delete_patient_of_account(conn, account_id, reason)
+) -> Result<AbandonedPatient, ProfileError> {
+    let a = repo::soft_delete_patient_of_account(conn, account_id, reason)
         .await
-        .map_err(|_| ProfileError::Database)
+        .map_err(|_| ProfileError::Database)?;
+    Ok(AbandonedPatient {
+        patient_id: a.patient_id,
+        care_recipient_id: a.care_recipient_id,
+    })
 }
 
 /// Pemilik penerima layanan `care_recipient_id` (`patient.account_id`, `is_account_owner`). `None` bila

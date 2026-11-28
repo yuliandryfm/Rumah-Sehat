@@ -79,31 +79,43 @@ pub(super) async fn insert_patient_with_owner(
     Ok(())
 }
 
+/// Pasien dan penerima layanan pemilik yang dihapus lunak.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Abandoned {
+    pub(super) patient_id: Option<Uuid>,
+    pub(super) care_recipient_id: Option<Uuid>,
+}
+
 /// Hapus lunak pasien dan penerima layanannya milik akun `account_id` yang gagal disediakan (ADR-030 butir 5,
-/// ADR-003): akun tidak pernah aktif, sehingga tidak ada data layanan yang bergantung padanya. Bukti persetujuan
-/// (T, tidak dapat diubah) tidak disentuh.
+/// ADR-003): akun tidak pernah aktif, sehingga tidak ada data layanan yang bergantung padanya. Aktor penghapusan =
+/// sistem (worker): `deleted_by` dan `updated_by` dibiarkan NULL (DD §0, review DBA D4). Bukti persetujuan (T,
+/// tidak dapat diubah) tidak disentuh. Mengembalikan ID yang dihapus untuk dicatat di audit (review D5).
 pub(super) async fn soft_delete_patient_of_account(
     conn: &mut PgConnection,
     account_id: Uuid,
     reason: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "UPDATE app.care_recipient SET deleted_at = now(), delete_reason = $2, updated_at = now() \
-          WHERE deleted_at IS NULL AND patient_id IN (SELECT id FROM app.patient WHERE account_id = $1)",
+) -> Result<Abandoned, sqlx::Error> {
+    let care_recipient_id = sqlx::query_scalar!(
+        "UPDATE app.care_recipient SET deleted_at = now(), delete_reason = $2, updated_at = now(), updated_by = NULL \
+          WHERE deleted_at IS NULL AND patient_id IN (SELECT id FROM app.patient WHERE account_id = $1) \
+          RETURNING id",
         account_id,
         reason,
     )
-    .execute(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    sqlx::query!(
-        "UPDATE app.patient SET deleted_at = now(), delete_reason = $2, updated_at = now() \
-          WHERE account_id = $1 AND deleted_at IS NULL",
+    let patient_id = sqlx::query_scalar!(
+        "UPDATE app.patient SET deleted_at = now(), delete_reason = $2, updated_at = now(), updated_by = NULL \
+          WHERE account_id = $1 AND deleted_at IS NULL RETURNING id",
         account_id,
         reason,
     )
-    .execute(conn)
+    .fetch_optional(conn)
     .await?;
-    Ok(())
+    Ok(Abandoned {
+        patient_id,
+        care_recipient_id,
+    })
 }
 
 /// Pemilik satu penerima layanan.

@@ -1034,7 +1034,8 @@
         "tags": [
           "registration"
         ],
-        "summary": "Pendaftaran pasien dengan email dan password (US-101 AC1–AC4, US-104 AC2, AC5). Respons sukses sama untuk\nemail baru dan email yang sudah terdaftar, dan ditahan sampai 900 ms sejak permintaan diterima (UP-73).",
+        "summary": "Pendaftaran pasien dengan email, nama, tanggal lahir, dan jenis kelamin (US-101 AC1–AC4, US-104 AC2, AC5).\nPassword tidak diminta: diatur pasien lewat tautan aktivasi di email (KEPUTUSAN-303). Respons sukses sama untuk\nemail baru dan email yang sudah terdaftar, dan ditahan sampai 900 ms sejak permintaan diterima (UP-73).",
+        "description": "**Perubahan yang melanggar kompatibilitas klien (KEPUTUSAN-498, CR-019):** field `password` dihapus dan\nditolak (422); `full_name`, `birth_date`, dan `sex` wajib. Klien mobile yang masih mengirim `password` harus\ndiperbarui.",
         "operationId": "registration_create",
         "requestBody": {
           "content": {
@@ -1401,6 +1402,12 @@
             "format": "int32"
           }
         }
+      },
+      "ConsentItemId": {
+        "type": "string",
+        "description": "ID butir persetujuan (UUID bertanda hubung); skema memuat pola yang sama dengan penguraian server.",
+        "example": "01a2008d-7400-7000-8000-0000000000e2",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
       },
       "ConsentSectionDto": {
         "type": "object",
@@ -1856,7 +1863,7 @@
           "accepted_consent_item_ids": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ConsentItemId"
             },
             "description": "Butir persetujuan yang dicentang; butir wajib harus ada (US-101 AC4).",
             "example": [
@@ -1867,10 +1874,12 @@
           },
           "birth_date": {
             "type": "string",
+            "format": "date",
             "description": "Tanggal lahir `YYYY-MM-DD`; usia minimum pemilik akun berlaku (US-105 AC1b).",
             "example": "1990-05-17",
             "maxLength": 10,
-            "minLength": 10
+            "minLength": 10,
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
           },
           "consent_text_version_id": {
             "type": "string",
@@ -1890,7 +1899,8 @@
             "description": "Nama lengkap, 1-100 karakter (huruf, spasi, titik, koma, apostrof, tanda hubung; US-105 AC1a).",
             "example": "Siti Contoh",
             "maxLength": 100,
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^\\s*[^\\W\\d_](?:[^\\W\\d_]|[ .,'-])*\\s*$"
           },
           "sex": {
             "$ref": "#/components/schemas/SexDto",

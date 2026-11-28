@@ -54,6 +54,7 @@ mod keycloak;
 mod notice;
 mod policy;
 mod quota;
+mod rate;
 mod registration;
 mod repo;
 mod service;

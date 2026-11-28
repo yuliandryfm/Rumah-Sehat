@@ -87,6 +87,10 @@ pub use super::notice::{
     NoticeJobs, NoticeSender, SesNoticeSender, exists_message, run_notice_jobs,
 };
 pub use super::quota::{EmailQuota, NoticeKind};
+pub use super::rate::{
+    Decision as PatientRateDecision, DistributedLimiter, RateLimitSettings,
+    Scope as PatientRateScope,
+};
 pub use super::registration::{
     CONSENT_ITEMS_MAX, NewPatientRegistration, PatientRegistrationDeps, PatientRegistrationGuard,
     register_patient, resend_verification,

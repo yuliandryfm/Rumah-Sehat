@@ -19,3 +19,11 @@ path "secret/data/rs/keycloak/korporat/idp-worker" {
 path "secret/data/rs/keycloak/pasien/idp-worker" {
   capabilities = ["read"]
 }
+
+# Kunci IAM SES KHUSUS worker untuk email aplikasi "Anda sudah punya akun" (F1-T50, review keamanan S3;
+# `NOTICE_SES_CREDENTIALS_KV_PATH`, field `access_key_id` dan `secret_access_key`). Entri sengaja terpisah dari
+# `ruang-sehat/ses/email-relay` (relay email Keycloak): kompromi worker tidak membuka kunci relay, dan sebaliknya.
+# Hanya baca; rotasi lewat skrip deploy.
+path "secret/data/rs/ses/notice-worker" {
+  capabilities = ["read"]
+}

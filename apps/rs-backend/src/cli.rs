@@ -369,21 +369,29 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 return false;
             }
         };
-        // Email aplikasi "Anda sudah punya akun" (F1-T50, US-101 AC3): hanya bila NOTICE_EMAIL_FROM diisi.
-        let notices = match notice_worker(notice.as_ref(), &directory_url, Arc::clone(&clock)).await
-        {
-            Ok(n) => n,
-            Err(stage) => {
-                tracing::error!(stage, "notice_worker_start_failed");
-                return false;
-            }
-        };
+        // Email aplikasi "Anda sudah punya akun" (F1-T50, US-101 AC3): hanya bila NOTICE_EMAIL_FROM diisi. Gagal
+        // memuat kunci SES (OpenBao, entri KV khusus worker) TIDAK menghentikan worker IdP (review S3): pekerja
+        // email mencoba lagi tiap 60 detik, job email tetap antre.
+        let notice_pool_url = directory_url.clone();
+        let notice_clock = Arc::clone(&clock);
         let notice_loop = async move {
-            match notices {
-                Some((jobs, settings)) => {
-                    crate::modules::identity::api::run_notice_jobs(jobs, settings).await;
+            let Some(cfg) = notice else {
+                tracing::info!("notice_worker_disabled");
+                std::future::pending::<()>().await;
+                return;
+            };
+            loop {
+                match notice_worker(Some(&cfg), &notice_pool_url, Arc::clone(&notice_clock)).await {
+                    Ok(Some((jobs, settings))) => {
+                        crate::modules::identity::api::run_notice_jobs(jobs, settings).await;
+                        return;
+                    }
+                    Ok(None) => return,
+                    Err(stage) => {
+                        tracing::error!(stage, "notice_worker_start_failed_retrying");
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                    }
                 }
-                None => std::future::pending::<()>().await,
             }
         };
         let poll = idp_config.poll_interval();
@@ -639,6 +647,7 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     .map_err(|_| setup_failed("api_valkey_url"))?;
     // Kuota email per alamat tujuan untuk pendaftaran pasien dan kirim ulang verifikasi (F1-T50/F1-T51).
     let email_quota = EmailQuota::new(valkey.clone());
+    let rate_valkey = valkey.clone();
     let identity = identity_services(
         &config,
         pool.clone(),
@@ -705,9 +714,11 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         "trusted_proxies_loaded"
     );
     let state = state.with_trusted_proxies(config.trusted_proxies.clone());
-    let state = state.with_patient_registration_guard(
-        PatientRegistrationGuard::standard().with_quota(email_quota),
-    );
+    let state = state.with_patient_registration_guard(PatientRegistrationGuard::with_settings(
+        config.patient_rate,
+        Some(rate_valkey),
+        Some(email_quota),
+    ));
     // KEPUTUSAN-289: production juga menolak teks draf di jalur layanan, bukan hanya di probe kesiapan.
     let state = if production {
         state.reject_consent_drafts()

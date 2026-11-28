@@ -78,9 +78,9 @@ Kolom standar ditulis sekali di sini. Di tabel per entitas, barisnya diringkas s
 | created_at | timestamptz | tidak | | |
 | created_by | uuid | ya | FK→account | `NULL` bila pelaku sistem atau integrasi; jenis pelaku tercatat di audit (ADR-008) |
 | updated_at | timestamptz | tidak | | |
-| updated_by | uuid | ya | FK→account | |
+| updated_by | uuid | ya | FK→account | `NULL` bila pelaku sistem (mis. worker IdP yang menghapus lunak pasien dan penerima layanan akun yang gagal disediakan, KEPUTUSAN-499) |
 | deleted_at | timestamptz | ya | | Soft delete (ADR-003) |
-| deleted_by | uuid | ya | FK→account | |
+| deleted_by | uuid | ya | FK→account | `NULL` bila pelaku sistem; jenis pelaku dan ID objek yang dihapus tercatat di audit (ADR-005, review DBA D4) |
 | delete_reason | text | ya | | |
 
 CHECK: `(deleted_at IS NULL AND deleted_by IS NULL AND delete_reason IS NULL) OR (deleted_at IS NOT NULL AND delete_reason IS NOT NULL)`. Setiap soft delete dan pemulihan tercatat E-16 (ADR-003).

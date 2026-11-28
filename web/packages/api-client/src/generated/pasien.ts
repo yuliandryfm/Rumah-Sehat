@@ -201,8 +201,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Pendaftaran pasien dengan email dan password (US-101 AC1–AC4, US-104 AC2, AC5). Respons sukses sama untuk
+         * Pendaftaran pasien dengan email, nama, tanggal lahir, dan jenis kelamin (US-101 AC1–AC4, US-104 AC2, AC5).
+         *     Password tidak diminta: diatur pasien lewat tautan aktivasi di email (KEPUTUSAN-303). Respons sukses sama untuk
          *     email baru dan email yang sudah terdaftar, dan ditahan sampai 900 ms sejak permintaan diterima (UP-73).
+         * @description **Perubahan yang melanggar kompatibilitas klien (KEPUTUSAN-498, CR-019):** field `password` dihapus dan
+         *     ditolak (422); `full_name`, `birth_date`, dan `sex` wajib. Klien mobile yang masih mengirim `password` harus
+         *     diperbarui.
          */
         post: operations["registration_create"];
         delete?: never;
@@ -330,6 +334,11 @@ export interface components {
             /** Format: int32 */
             sort_order: number;
         };
+        /**
+         * @description ID butir persetujuan (UUID bertanda hubung); skema memuat pola yang sama dengan penguraian server.
+         * @example 01a2008d-7400-7000-8000-0000000000e2
+         */
+        ConsentItemId: string;
         /** @description Satu bagian teks persetujuan. */
         ConsentSectionDto: {
             /** @description Isi bagian, teks biasa (bukan HTML). */
@@ -562,8 +571,9 @@ export interface components {
              *       "01a2008d-7400-7000-8000-0000000000e2"
              *     ]
              */
-            accepted_consent_item_ids: string[];
+            accepted_consent_item_ids: components["schemas"]["ConsentItemId"][];
             /**
+             * Format: date
              * @description Tanggal lahir `YYYY-MM-DD`; usia minimum pemilik akun berlaku (US-105 AC1b).
              * @example 1990-05-17
              */
