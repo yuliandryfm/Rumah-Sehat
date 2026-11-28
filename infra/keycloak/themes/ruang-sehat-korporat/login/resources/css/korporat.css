@@ -1,0 +1,774 @@
+/*
+ * Tema login Ruang Sehat Korporat (CR-044). Warna, bentuk, jarak, dan tipografi dari sistem desain pada paket desain
+ * user "korporat_login" (konfigurasi Tailwind di code.html, ditulis ulang sebagai CSS biasa; tanpa Tailwind/CDN).
+ * Dimuat setelah tokens.css dan ruang-sehat.css (tema induk): token induk ditimpa di bawah supaya halaman alur lain
+ * (Lupa password, OTP, ubah password, info, galat) yang memakai gaya induk ikut bergaya sama.
+ * Font disajikan Keycloak sendiri (url() relatif ke ../fonts, SIL OFL 1.1).
+ */
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("../fonts/InstrumentSans-wght.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Alata";
+  src: url("../fonts/Alata-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --k-primary: #00645e;
+  --k-on-primary: #ffffff;
+  --k-primary-container: #00504b;
+  --k-secondary: #006a61;
+  --k-primary-soft: #b1fff7;
+  --k-primary-tint: #dff4ed;
+  --k-error: #ba1a1a;
+  --k-error-container: #ffdad6;
+  --k-on-error-container: #93000a;
+  --k-surface: #fafbf7;
+  --k-surface-lowest: #ffffff;
+  --k-surface-low: #f0f4f3;
+  --k-on-surface: #181c1c;
+  --k-on-surface-variant: #3e4947;
+  --k-surface-variant: #d9e5e3;
+  --k-outline: #636e6d;
+  --k-outline-variant: #bdc9c7;
+  --keycloak-card-top-color: var(--k-primary); /* garis atas kartu (bawaan keycloak.v2: biru) */
+  --k-font-judul: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --k-font-isi: "Alata", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Timpa token induk (tokens.css) untuk halaman alur lain. */
+  --c-primary: var(--k-primary);
+  --c-primary-strong: var(--k-primary-container);
+  --c-bg-app: var(--k-surface);
+  --c-text-primary: var(--k-on-surface);
+  --c-text-secondary: var(--k-on-surface-variant);
+  --c-danger: var(--k-error);
+  --c-danger-bg: var(--k-error-container);
+  --f-sans: var(--k-font-isi);
+  --pf-v5-global--FontFamily--text: var(--k-font-isi);
+  --pf-v5-global--FontFamily--heading: var(--k-font-judul);
+  --pf-v5-global--FontFamily--sans-serif: var(--k-font-isi);
+}
+
+body.rs-korporat {
+  background: var(--k-surface);
+  color: var(--k-on-surface);
+  font-family: var(--k-font-isi);
+  font-size: 15px;
+  line-height: 24px;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+body.rs-korporat ::selection {
+  background: var(--k-primary-soft);
+  color: var(--k-primary);
+}
+
+/* ---------------------------------------------------------------- merek (kepala) */
+.rs-merek {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rs-merek__nama {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rs-merek__logo {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+.rs-merek__teks {
+  font-family: var(--k-font-judul);
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.rs-lencana {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  background: var(--k-primary-tint);
+  color: var(--k-secondary);
+  font-family: var(--k-font-judul);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  font-weight: 600;
+}
+
+.rs-lencana__titik {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--k-secondary);
+}
+
+/* ---------------------------------------------------------------- halaman masuk (dua kolom) */
+body.rs-korporat--masuk {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.rs-masuk {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+}
+
+.rs-masuk__kartu {
+  width: 100%;
+  max-width: 1080px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 28px;
+  overflow: hidden;
+  border: 1px solid rgb(189 201 199 / 60%);
+  background: var(--k-surface-lowest);
+  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 10%), 0 2px 4px -2px rgb(0 0 0 / 10%);
+}
+
+.rs-panel-merek {
+  background: var(--k-primary-container);
+  color: var(--k-on-primary);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.rs-panel-merek__atas {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rs-panel-merek .rs-merek__teks {
+  color: var(--k-on-primary);
+}
+
+.rs-foto {
+  border-radius: 20px;
+  overflow: hidden;
+  aspect-ratio: 16 / 10;
+  background: var(--k-primary);
+  border: 1px solid rgb(177 255 247 / 20%);
+}
+
+.rs-foto img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rs-panel-merek__judul {
+  margin: 0;
+  font-family: var(--k-font-judul);
+  font-size: 28px;
+  line-height: 36px;
+  letter-spacing: -0.4px;
+  font-weight: 600;
+  color: var(--k-on-primary);
+  text-wrap: balance;
+}
+
+.rs-panel-merek__deskripsi {
+  margin: 0;
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--k-primary-tint);
+  text-wrap: pretty;
+}
+
+.rs-manfaat {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 0;
+  border-top: 1px solid rgb(177 255 247 / 20%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rs-manfaat__butir {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--k-primary-tint);
+}
+
+.rs-manfaat__ubin {
+  width: 32px;
+  height: 32px;
+  border-radius: 12px;
+  background: var(--k-surface-lowest);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rs-manfaat__ubin img {
+  width: 20px;
+  height: 20px;
+}
+
+.rs-panel-form {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 0;
+}
+
+.rs-panel-form__kepala {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rs-panel-form__judul {
+  margin: 0;
+  font-family: var(--k-font-judul);
+  font-size: 28px;
+  line-height: 36px;
+  letter-spacing: -0.4px;
+  font-weight: 600;
+  color: var(--k-on-surface);
+}
+
+.rs-panel-form__bantuan {
+  margin: 0;
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--k-on-surface-variant);
+}
+
+.rs-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rs-kolom {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rs-label-baris {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rs-label {
+  font-family: var(--k-font-judul);
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.1px;
+  font-weight: 600;
+  color: var(--k-on-surface);
+}
+
+.rs-tautan-kecil,
+.rs-tautan-kecil:visited {
+  font-family: var(--k-font-judul);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  font-weight: 600;
+  color: var(--k-primary);
+  text-decoration: none;
+}
+
+.rs-tautan-kecil:hover {
+  text-decoration: underline;
+}
+
+.rs-isian {
+  position: relative;
+}
+
+.rs-isian__ikon {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--k-outline);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.rs-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px 16px 12px 44px;
+  border-radius: 20px;
+  background: var(--k-surface-low);
+  border: 1px solid var(--k-outline-variant);
+  color: var(--k-on-surface);
+  font-family: var(--k-font-isi);
+  font-size: 15px;
+  line-height: 24px;
+  transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.rs-input--sandi {
+  padding-right: 48px;
+}
+
+.rs-input::placeholder {
+  color: var(--k-outline);
+  opacity: 1;
+}
+
+.rs-input:focus,
+.rs-input:focus-visible {
+  background: var(--k-surface-lowest);
+  border-color: var(--k-primary);
+  box-shadow: 0 0 0 2px rgb(0 100 94 / 20%);
+  outline: 2px solid transparent;
+}
+
+.rs-intip {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--k-on-surface-variant);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 150ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.rs-intip:hover {
+  color: var(--k-primary);
+  background: var(--k-surface-variant);
+}
+
+.rs-intip:focus-visible {
+  outline: 2px solid var(--k-primary);
+  outline-offset: 0;
+  box-shadow: none;
+}
+
+/* Ikon mata (Material Symbols "visibility" dan "visibility_off", Apache-2.0) sebagai mask; modul bawaan Keycloak
+   menukar kelas anak pertama tombol lewat data-icon-show / data-icon-hide. */
+.rs-mata {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  background-color: currentcolor;
+  -webkit-mask: var(--rs-mata-gambar) center / contain no-repeat;
+  mask: var(--rs-mata-gambar) center / contain no-repeat;
+}
+
+.rs-mata--tampil {
+  --rs-mata-gambar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'%3E%3Cpath d='M600.5-379.5Q650-429 650-500t-49.5-120.5Q551-670 480-670t-120.5 49.5Q310-571 310-500t49.5 120.5Q409-330 480-330t120.5-49.5Zm-200-41Q368-453 368-500t32.5-79.5Q433-612 480-612t79.5 32.5Q592-547 592-500t-32.5 79.5Q527-388 480-388t-79.5-32.5ZM216-283Q98-366 40-500q58-134 176-217t264-83q146 0 264 83t176 217q-58 134-176 217t-264 83q-146 0-264-83Zm264-217Zm222.5 174.5Q804-391 857-500q-53-109-154.5-174.5T480-740q-121 0-222.5 65.5T102-500q54 109 155.5 174.5T480-260q121 0 222.5-65.5Z'/%3E%3C/svg%3E");
+}
+
+.rs-mata--sembunyi {
+  --rs-mata-gambar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'%3E%3Cpath d='m629-419-44-44q26-71-27-118t-115-24l-44-44q17-11 38-16t43-5q71 0 120.5 49.5T650-500q0 22-5.5 43.5T629-419Zm129 129-40-40q49-36 85.5-80.5T857-500q-50-111-150-175.5T490-740q-42 0-86 8t-69 19l-46-47q35-16 89.5-28T485-800q143 0 261.5 81.5T920-500q-26 64-67 117t-95 93Zm58 226L648-229q-35 14-79 21.5t-89 7.5q-146 0-265-81.5T40-500q20-52 55.5-101.5T182-696L56-822l42-43 757 757-39 44ZM223-654q-37 27-71.5 71T102-500q51 111 153.5 175.5T488-260q33 0 65-4t48-12l-64-64q-11 5-27 7.5t-30 2.5q-70 0-120-49t-50-121q0-15 2.5-30t7.5-27l-97-97Zm305 142Zm-116 58Z'/%3E%3C/svg%3E");
+}
+
+.rs-ingat {
+  padding-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rs-ingat__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 400;
+  color: var(--k-on-surface-variant);
+}
+
+.rs-cek {
+  appearance: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+  border: 1px solid var(--k-outline-variant);
+  border-radius: 6px;
+  background: var(--k-surface-lowest);
+  display: inline-grid;
+  place-content: center;
+}
+
+.rs-cek:checked {
+  background: var(--k-primary);
+  border-color: var(--k-primary);
+}
+
+.rs-cek:checked::after {
+  content: "";
+  width: 8px;
+  height: 4px;
+  margin-top: -2px;
+  border-left: 2px solid var(--k-on-primary);
+  border-bottom: 2px solid var(--k-on-primary);
+  transform: rotate(-45deg);
+}
+
+.rs-cek:focus-visible {
+  outline: 2px solid var(--k-primary);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* Umpan balik (galat dan info Keycloak): kotak seperti banner "login-feedback" pada desain. Teks, bukan hanya warna. */
+.rs-umpan {
+  border-radius: 20px;
+  padding: 12px 16px;
+  background: var(--k-primary-tint);
+  border: 1px solid rgb(189 201 199 / 60%);
+  color: var(--k-primary);
+}
+
+.rs-umpan p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.rs-umpan--galat {
+  background: var(--k-error-container);
+  border-color: var(--k-error);
+  color: var(--k-on-error-container);
+}
+
+.rs-aksi {
+  padding-top: 4px;
+}
+
+.rs-tombol,
+.rs-tombol:visited {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 9999px;
+  font-family: var(--k-font-judul);
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.1px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.rs-tombol--utama {
+  width: 100%;
+  padding: 14px 24px;
+  border: 0;
+  background: var(--k-primary);
+  color: var(--k-on-primary);
+}
+
+.rs-tombol--utama:hover {
+  background: var(--k-primary-container);
+}
+
+.rs-tombol--utama:active {
+  transform: scale(0.95);
+}
+
+.rs-tombol--utama:focus-visible {
+  outline: 2px solid var(--k-primary);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.rs-tombol--sekunder,
+.rs-tombol--sekunder:visited {
+  padding: 10px 16px;
+  background: var(--k-surface-lowest);
+  color: var(--k-primary);
+  border: 1px solid var(--k-outline-variant);
+  flex-shrink: 0;
+}
+
+.rs-tombol--sekunder:hover {
+  background: var(--k-surface-variant);
+}
+
+.rs-tombol--sekunder:focus-visible {
+  outline: 2px solid var(--k-primary);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.rs-kaki {
+  padding-top: 16px;
+  border-top: 1px solid rgb(189 201 199 / 50%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rs-daftar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 20px;
+  background: var(--k-surface-low);
+  padding: 16px;
+}
+
+.rs-daftar__teks {
+  display: flex;
+  flex-direction: column;
+}
+
+.rs-daftar__judul {
+  font-family: var(--k-font-judul);
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.1px;
+  font-weight: 600;
+  color: var(--k-on-surface);
+}
+
+.rs-daftar__isi {
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--k-on-surface-variant);
+}
+
+.rs-keamanan {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--k-on-surface-variant);
+  font-family: var(--k-font-judul);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  font-weight: 600;
+}
+
+.rs-keamanan__ikon {
+  color: var(--k-primary);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+/* sm (640 px): blok "belum terdaftar" menjadi baris. */
+@media (min-width: 640px) {
+  .rs-daftar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
+/* lg (1024 px): dua kolom 5/7, jarak lebih lega. */
+@media (min-width: 1024px) {
+  .rs-masuk {
+    padding: 48px 24px;
+  }
+
+  .rs-masuk__kartu {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .rs-panel-merek {
+    grid-column: span 5 / span 5;
+    padding: 32px;
+  }
+
+  .rs-panel-form {
+    grid-column: span 7 / span 7;
+    padding: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rs-input,
+  .rs-intip,
+  .rs-tombol {
+    transition: none;
+  }
+
+  .rs-tombol--utama:active {
+    transform: none;
+  }
+}
+
+/* ---------------------------------------------------------------- halaman alur lain (kartu tunggal) */
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-login__container {
+  max-width: 480px;
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-login__header {
+  margin-bottom: 24px;
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .rs-merek__teks {
+  color: var(--k-primary-container);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-login__main {
+  max-width: 480px;
+  border-radius: 28px;
+  border: 1px solid rgb(189 201 199 / 60%);
+  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 10%), 0 2px 4px -2px rgb(0 0 0 / 10%);
+  padding: 32px;
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) #kc-page-title {
+  font-family: var(--k-font-judul);
+  font-size: 22px;
+  line-height: 28px;
+  letter-spacing: -0.2px;
+  font-weight: 600;
+  color: var(--k-on-surface);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) label,
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-form__label-text,
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-button {
+  font-family: var(--k-font-judul);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-form-control {
+  border-radius: 20px;
+  background: var(--k-surface-low);
+  --pf-v5-c-form-control--BorderColor: var(--k-outline);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-form-control::before {
+  border-radius: 20px;
+  border-color: var(--k-outline);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-form-control:focus-within {
+  background: var(--k-surface-lowest);
+  box-shadow: 0 0 0 2px rgb(0 100 94 / 20%);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-form-control:focus-within::before {
+  border-color: var(--k-primary);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-button {
+  border-radius: 9999px;
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-button.pf-m-primary {
+  background: var(--k-primary);
+  color: var(--k-on-primary);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-button.pf-m-primary:hover {
+  background: var(--k-primary-container);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-button.pf-m-secondary {
+  color: var(--k-primary);
+  border-color: var(--k-outline-variant);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-alert {
+  border-radius: 20px;
+  background: var(--k-primary-tint);
+  color: var(--k-primary);
+  border: 1px solid rgb(189 201 199 / 60%);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-alert.pf-m-danger {
+  background: var(--k-error-container);
+  border-color: var(--k-error);
+  color: var(--k-on-error-container);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-alert__title {
+  color: inherit;
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) a {
+  color: var(--k-primary);
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-login__main-footer {
+  color: var(--k-on-surface-variant);
+}
+
+@media (max-width: 767px) {
+  body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-login__main {
+    padding: 20px;
+  }
+}
+
+/* Id #kc-header-wrapper dipakai ulang untuk teks merek; tema induk memberinya gaya judul besar, huruf kapital, dan
+   tengah. Kembalikan ke gaya desain (title-lg). */
+#kc-header-wrapper.rs-merek__teks {
+  margin: 0;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: -0.025em;
+  font-family: var(--k-font-judul);
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rs-panel-merek #kc-header-wrapper.rs-merek__teks {
+  color: var(--k-on-primary) !important; /* styles.css keycloak.v2 memakai !important */
+}
+
+body.rs-korporat:not(.rs-korporat--masuk) #kc-header-wrapper.rs-merek__teks {
+  color: var(--k-primary-container) !important;
+}
+
+.rs-lencana {
+  white-space: nowrap;
+}

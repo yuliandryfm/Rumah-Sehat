@@ -102,6 +102,7 @@ services:
     volumes:
       - ../keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro
       - ../keycloak/themes/ruang-sehat:/opt/keycloak/themes/ruang-sehat:ro
+      - ../keycloak/themes/ruang-sehat-korporat:/opt/keycloak/themes/ruang-sehat-korporat:ro
     depends_on:
       postgres-app:
         condition: service_healthy
@@ -113,6 +114,8 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?isi di infra/local/.env}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?isi di infra/local/.env}
       KC_HEALTH_ENABLED: "true"
+      # Tautan "Daftarkan perusahaan" di tema login korporat (CR-044): halaman /daftar web korporat lokal.
+      RS_KC_KORPORAT_DAFTAR_URL: ${RS_KC_KORPORAT_DAFTAR_URL:-http://127.0.0.1:3002/daftar}
     ports:
       - "127.0.0.1:${KEYCLOAK_PORT:-18081}:8080"
     healthcheck:
