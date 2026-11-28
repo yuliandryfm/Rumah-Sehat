@@ -1,29 +1,34 @@
 //! Perakitan aplikasi HTTP: router berkebijakan (KEPUTUSAN-127, crate `authz`), validasi token (`authn`)
 //! dan resolver akun, middleware korelasi (KEPUTUSAN-123), dan penolakan berformat envelope.
 
+use crate::http_support::{FORWARDED_FOR_HEADER, TrustedProxies};
 use crate::modules::content_support;
+use crate::modules::corporate;
+use crate::modules::corporate::api::CorporateDirectory;
 use crate::modules::identity;
-use crate::modules::identity::api::Registration;
+use crate::modules::identity::api::{CorporateHrAccounts, PatientRegistrationGuard};
 use crate::modules::platform;
 use crate::modules::platform::api::{FileStorage, ReadinessCheck};
 use crate::modules::privacy;
+use crate::modules::privacy::api::DraftPolicy;
 use crate::modules::profile;
 use crate::modules::profile::api::IdentityServices;
-use crate::openapi::{BackofficeApiDoc, OpsApiDoc, PatientApiDoc, PublicApiDoc};
-use crate::rate_limit::RateLimiter;
+use crate::openapi::{BackofficeApiDoc, CorporateApiDoc, OpsApiDoc, PatientApiDoc, PublicApiDoc};
+use crate::rate_limit::{RateBudget, RateLimiter};
 use authn::AuthState;
 use authz::{
-    ClientIp, DenialSink, EnforcedRouter, Enforcement, PolicyRouter, PolicySetupError,
-    PrincipalResolver, SessionGuard,
+    ClientIp, DenialSink, EndpointKey, EnforcedRouter, Enforcement, Policy, PolicyRouter,
+    PolicySetupError, PrincipalResolver, SessionGuard, is_corporate_path,
 };
-use axum::extract::{ConnectInfo, Request};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
-use foundation::Clock;
+use foundation::{Clock, Uuid};
 use observability::correlation_middleware;
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use utoipa::OpenApi;
 
 /// Dependensi bersama use case (pool database role `rs_app`, jam server, layanan berkas).
@@ -41,10 +46,40 @@ pub struct AppServices {
     pub public_content_limit: Arc<RateLimiter>,
     /// Batas laju endpoint gambar konten publik (F1-T93).
     pub public_image_limit: Arc<RateLimiter>,
+    /// Kelola anggota HR perusahaan (modul identity, F1-T107).
+    pub corporate_hr: Arc<CorporateHrAccounts>,
     /// Batas laju endpoint teks persetujuan tanpa login (F1-T49), terpisah dari konten situs.
     pub consent_text_limit: Arc<RateLimiter>,
-    /// Pendaftaran pasien (F1-T50): klien Admin REST Keycloak, kuota email, batas laju per IP.
-    pub registration: Arc<Registration>,
+}
+
+/// Batas laju dan penyamaan waktu respons pendaftaran perusahaan tanpa login (F1-T101, KEPUTUSAN-326).
+#[derive(Debug)]
+pub struct RegistrationGuard {
+    /// Batas laju (anggaran terpisah dari konten publik dan teks persetujuan pasien, M-47).
+    pub limiter: RateLimiter,
+    /// Batas laju GET teks persetujuan, terpisah dari POST supaya banjir salah satunya tidak memblokir yang lain.
+    pub consent_text_limiter: RateLimiter,
+    /// Waktu respons minimum jawaban seragam pendaftaran (ADR-030 butir 7: ditahan sampai 900 ms), supaya
+    /// jalur "NIB atau email sudah terdaftar" tidak lebih cepat dari pendaftaran baru.
+    pub min_response: Duration,
+}
+
+impl RegistrationGuard {
+    /// Anggaran bawaan: POST 20 per sumber dan 120 seluruh sumber per menit, GET teks persetujuan 60 dan 600 (anggaran terpisah); 900 ms. Angka teknis
+    /// keputusan implementasi (KEPUTUSAN-326), bukan angka PRD (RT-45 `[TIDAK DIKETAHUI]`).
+    pub fn standard() -> Self {
+        Self {
+            limiter: RateLimiter::new(RateBudget {
+                per_source: 20,
+                global: 120,
+            }),
+            consent_text_limiter: RateLimiter::new(RateBudget {
+                per_source: 60,
+                global: 600,
+            }),
+            min_response: Duration::from_millis(900),
+        }
+    }
 }
 
 /// Keadaan bersama handler. Murah di-clone.
@@ -53,7 +88,21 @@ pub struct AppState {
     problem_type_base: Arc<str>,
     readiness: Arc<[Arc<dyn ReadinessCheck>]>,
     services: Arc<AppServices>,
+    consent_drafts: DraftPolicy,
+    registration: Arc<RegistrationGuard>,
+    patient_registration: Arc<PatientRegistrationGuard>,
+    corporate_resubmission_limit: Arc<RateLimiter<Uuid>>,
+    trusted_proxies: Arc<TrustedProxies>,
 }
+
+/// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
+/// 300 seluruh akun per menit. Pengajuan ulang yang sah paling banyak sekali per keputusan Verifikator; anggaran
+/// ini membatasi percobaan berulang (termasuk yang ditolak dan dicatat E-10 gagal) tanpa mengganggu klik ulang
+/// wajar. Angka teknis keputusan implementasi, bukan angka PRD.
+pub const CORPORATE_RESUBMISSION_BUDGET: RateBudget = RateBudget {
+    per_source: 10,
+    global: 300,
+};
 
 impl AppState {
     /// `problem_type_base` adalah awalan URI `type` respons galat; `readiness` pemeriksaan kesiapan.
@@ -66,7 +115,46 @@ impl AppState {
             problem_type_base: Arc::from(problem_type_base),
             readiness: Arc::from(readiness),
             services: Arc::new(services),
+            consent_drafts: DraftPolicy::Allow,
+            registration: Arc::new(RegistrationGuard::standard()),
+            patient_registration: Arc::new(PatientRegistrationGuard::standard()),
+            corporate_resubmission_limit: Arc::new(RateLimiter::new(CORPORATE_RESUBMISSION_BUDGET)),
+            trusted_proxies: Arc::new(TrustedProxies::none()),
         }
+    }
+
+    /// Proxy tepercaya untuk alamat klien (`TRUSTED_PROXY_CIDRS`, KEPUTUSAN-400); bawaan tidak ada.
+    #[must_use]
+    pub fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Self {
+        self.trusted_proxies = Arc::new(proxies);
+        self
+    }
+
+    /// Mengganti batas laju dan waktu respons minimum pendaftaran perusahaan (test dan konfigurasi).
+    #[must_use]
+    pub fn with_registration_guard(mut self, guard: RegistrationGuard) -> Self {
+        self.registration = Arc::new(guard);
+        self
+    }
+
+    /// Mengganti batas laju, waktu respons minimum, dan kuota email pendaftaran pasien (perakitan `serve`, test).
+    #[must_use]
+    pub fn with_patient_registration_guard(mut self, guard: PatientRegistrationGuard) -> Self {
+        self.patient_registration = Arc::new(guard);
+        self
+    }
+
+    /// Menolak teks persetujuan berstatus draf di semua jalur layanan (endpoint teks dan `privacy::api`);
+    /// dipasang untuk `DEPLOY_ENV=production` (KEPUTUSAN-289).
+    #[must_use]
+    pub fn reject_consent_drafts(mut self) -> Self {
+        self.consent_drafts = DraftPolicy::Reject;
+        self
+    }
+
+    /// Kebijakan teks draf untuk pemanggil `privacy::api` (pendaftaran pasien, pendaftaran perusahaan).
+    pub fn consent_draft_policy(&self) -> DraftPolicy {
+        self.consent_drafts
     }
 
     pub(crate) fn problem_type_base(&self) -> &str {
@@ -101,12 +189,25 @@ impl AppState {
         &self.services.public_image_limit
     }
 
-    pub(crate) fn consent_text_limit(&self) -> &RateLimiter {
-        &self.services.consent_text_limit
+    pub(crate) fn corporate_hr(&self) -> &CorporateHrAccounts {
+        &self.services.corporate_hr
     }
 
-    pub(crate) fn registration(&self) -> &Registration {
-        &self.services.registration
+    pub(crate) fn patient_registration(&self) -> &PatientRegistrationGuard {
+        &self.patient_registration
+    }
+
+    pub(crate) fn registration(&self) -> &RegistrationGuard {
+        &self.registration
+    }
+
+    /// Batas laju pengajuan ulang verifikasi perusahaan per akun HR (KEPUTUSAN-389).
+    pub(crate) fn corporate_resubmission_limit(&self) -> &RateLimiter<Uuid> {
+        &self.corporate_resubmission_limit
+    }
+
+    pub(crate) fn consent_text_limit(&self) -> &RateLimiter {
+        &self.services.consent_text_limit
     }
 }
 
@@ -120,22 +221,54 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(BackofficeApiDoc::openapi())
         .merge(content_support::backoffice_router())
         .merge(profile::backoffice_router())
+        .merge(corporate::backoffice_router())
 }
 
 /// Router API aplikasi pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120, realm `pasien`).
-/// Tanpa login: teks persetujuan untuk layar pendaftaran (F1-T49, US-104 AC1), pendaftaran dan kirim ulang
-/// verifikasi email (F1-T50/F1-T51, US-101); selebihnya akun pasien (identitas, F1-T61).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(PatientApiDoc::openapi())
+        .merge(profile::patient_router())
         .merge(privacy::patient_router())
         .merge(identity::patient_router())
-        .merge(profile::patient_router())
 }
 
-/// Router API publik tanpa login (`openapi/public.json`, awalan `/v1/public/content`, ADR-027 butir 2 dan 5,
-/// ADR-012 butir 3). Jaringan `web/situs` hanya menjangkau `/v1/public/*` (ADR-027 butir 6).
+/// Router API publik tanpa login (`openapi/public.json`, awalan `/v1/public/`: konten situs dan pendaftaran
+/// perusahaan mandiri, ADR-027 butir 2 dan 5, ADR-012 butir 3). Jaringan `web/situs` hanya menjangkau `/v1/public/*` (ADR-027 butir 6).
 pub(crate) fn public_router() -> PolicyRouter<AppState> {
-    PolicyRouter::with_openapi(PublicApiDoc::openapi()).merge(content_support::public_router())
+    PolicyRouter::with_openapi(PublicApiDoc::openapi())
+        .merge(content_support::public_router())
+        .merge(corporate::public_router())
+}
+
+/// Router API korporat untuk HR perusahaan (`openapi/korporat.json`, awalan `/v1/corporate/`, realm
+/// `korporat`, ADR-027 butir 3, ADR-028 butir 1). Setiap endpoint wajib punya kasus di harness isolasi.
+pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
+    PolicyRouter::with_openapi(CorporateApiDoc::openapi())
+        .merge(identity::corporate_router())
+        .merge(corporate::corporate_router())
+}
+
+/// Endpoint terdaftar di namespace API korporat `/v1/corporate/` beserta kebijakannya (F1-T100, ADR-028
+/// butir 1). Dipakai harness isolasi `tests/corporate_isolation.rs`, yang gagal bila ada endpoint di sini
+/// tanpa kasus harness (H-18).
+pub fn corporate_endpoints() -> Vec<(EndpointKey, Policy)> {
+    all_routes()
+        .registry()
+        .iter()
+        .filter(|((_, path), _)| is_corporate_path(path))
+        .map(|(k, p)| (k.clone(), p.clone()))
+        .collect()
+}
+
+/// Semua endpoint terautentikasi proses `api` di luar namespace korporat (F1-T100): harness memastikan
+/// token realm `korporat` ditolak di semuanya (US-1904 AC4).
+pub fn non_corporate_authenticated_endpoints() -> Vec<EndpointKey> {
+    all_routes()
+        .registry()
+        .iter()
+        .filter(|((_, path), p)| !is_corporate_path(path) && matches!(p, Policy::Require(_)))
+        .map(|(k, _)| k.clone())
+        .collect()
 }
 
 /// Semua rute proses `api` (ops, backoffice, pasien, publik), masing-masing dengan kebijakannya.
@@ -145,17 +278,24 @@ pub(crate) fn all_routes() -> PolicyRouter<AppState> {
         .merge(backoffice_router())
         .merge(patient_router())
         .merge(public_router())
+        .merge(corporate_router())
 }
 
-/// Memasang [`ClientIp`] dari alamat peer TCP (`ConnectInfo`, tersedia lewat
-/// `EnforcedRouter::serve_with_peer_addr`) untuk field "Sumber" audit (PRD §7.2) dan batas laju per sumber.
-/// Tidak ada header klien yang dipercaya (IP asli di balik proxy `[TIDAK DIKETAHUI]`, PT-39).
-async fn client_ip_middleware(mut req: Request, next: Next) -> Response {
-    if let Some(ip) = req
+/// Memasang [`ClientIp`] untuk field "Sumber" audit (PRD §7.2), E-05 penolakan, dan batas laju per sumber. Dasarnya
+/// alamat peer TCP (`ConnectInfo`, tersedia lewat `EnforcedRouter::serve_with_peer_addr`); `X-Forwarded-For` hanya
+/// dibaca bila peer termasuk proxy tepercaya, alamat paling kanan yang bukan proxy tepercaya
+/// ([`TrustedProxies::client_ip`], KEPUTUSAN-400, TD-22).
+async fn client_ip_middleware(
+    State(proxies): State<Arc<TrustedProxies>>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    if let Some(peer) = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip())
     {
+        let ip = proxies.client_ip(peer, req.headers().get_all(FORWARDED_FOR_HEADER).iter());
         req.extensions_mut().insert(ClientIp(ip));
     }
     next.run(req).await
@@ -171,6 +311,8 @@ async fn client_ip_middleware(mut req: Request, next: Next) -> Response {
 /// - Endpoint terautentikasi memakai `auth` (validasi token realm `admin` untuk backoffice dan realm `pasien`
 ///   untuk `/patient/v1`), `resolver` dan
 ///   `sessions` (modul identity `AccountDirectory`, F1-T33), dan `denials` (E-05 hasil gagal, F1-T38).
+/// - Endpoint HR perusahaan memakai pembaca keanggotaan aktif modul `corporate` di atas pool aplikasi
+///   ([`CorporateDirectory`], F1-T100, ADR-028 butir 1).
 /// - Middleware korelasi dan IP klien dipasang terakhir dengan `EnforcedRouter::layer`, sehingga membungkus
 ///   penegak dan `MatchedPath` tersedia. Router hasil `finish` tertutup untuk penambahan rute (TD-15).
 pub fn build_router(
@@ -180,11 +322,17 @@ pub fn build_router(
     sessions: Arc<dyn SessionGuard>,
     denials: DenialSink,
 ) -> Result<EnforcedRouter, PolicySetupError> {
-    let (router, _spec) =
-        all_routes().finish(Enforcement::new(auth, resolver, sessions, denials))?;
+    let corporate = Arc::new(CorporateDirectory::new(state.pool().clone()));
+    let proxies = Arc::clone(&state.trusted_proxies);
+    let (router, _spec) = all_routes().finish(
+        Enforcement::new(auth, resolver, sessions, denials).with_corporate_scopes(corporate),
+    )?;
     Ok(router
         .with_state(state)
-        .layer(axum::middleware::from_fn(client_ip_middleware))
+        .layer(axum::middleware::from_fn_with_state(
+            proxies,
+            client_ip_middleware,
+        ))
         .layer(axum::middleware::from_fn(correlation_middleware)))
 }
 
@@ -205,15 +353,19 @@ mod tests {
         }
     }
 
-    // trace: US-1802 AC4 (CMS hanya sub-peran Konten), US-201 AC6 (verifikasi identitas hanya Verifikator)
+    // trace: US-1802 AC4 (CMS hanya sub-peran Konten), US-201 AC6 (verifikasi identitas hanya Verifikator),
+    // US-1902 AC5 (verifikasi perusahaan hanya Verifikator)
     #[test]
     fn every_backoffice_route_requires_exactly_one_sub_role() {
         let router = backoffice_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 16);
+        assert_eq!(entries.len(), 23);
         for ((_method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
-            let role = if path.starts_with("/backoffice/v1/identity-verification") {
+            let role = if path.starts_with("/backoffice/v1/identity-verification")
+                || path.starts_with("/backoffice/v1/corporate-verification")
+                || path.starts_with("/backoffice/v1/corporate-clients")
+            {
                 authz::AdminSubRole::Verifier
             } else {
                 authz::AdminSubRole::Content
@@ -222,13 +374,56 @@ mod tests {
         }
     }
 
+    // trace: ADR-012 butir 1, KEPUTUSAN-120 (endpoint pasien hanya untuk akun pasien, awalan /patient/v1)
+    #[test]
+    fn every_patient_route_has_patient_policy_or_public_registration() {
+        let router = patient_router();
+        let entries: Vec<_> = router.registry().iter().collect();
+        // 4 identitas (US-106) + 6 profil dan alamat (US-105) + 1 teks persetujuan tanpa login (US-104)
+        // + 2 pendaftaran dan kirim ulang verifikasi tanpa login (US-101)
+        assert_eq!(entries.len(), 13);
+        for ((method, path), policy) in entries {
+            assert!(path.starts_with("/patient/v1/"), "{path}");
+            match (method.as_str(), path.as_str()) {
+                ("GET", "/patient/v1/consent-texts/current") => {
+                    // trace: US-104 AC1 (teks persetujuan terbuka untuk layar pendaftaran)
+                    assert_eq!(
+                        policy,
+                        &Policy::Public(PublicReason::PublicContent),
+                        "{path}"
+                    );
+                }
+                ("POST", "/patient/v1/registrations" | "/patient/v1/email-verifications") => {
+                    // trace: US-101 AC1, AC2b (tanpa login: akun belum ada atau belum dapat masuk)
+                    assert_eq!(
+                        policy,
+                        &Policy::Public(PublicReason::AccountRegistration),
+                        "{path}"
+                    );
+                }
+                _ => assert_eq!(policy, &Policy::patient(), "{path}"),
+            }
+        }
+    }
+
     // trace: ADR-012 butir 3
     #[test]
     fn every_public_route_is_public_content_under_v1_public() {
         let router = public_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 4);
+        // 4 konten situs (GET) + 2 pendaftaran perusahaan mandiri (F1-T101: POST + GET teks persetujuan)
+        assert_eq!(entries.len(), 6);
         for ((method, path), policy) in entries {
+            if path.starts_with("/v1/public/corporate-registrations") {
+                // trace: US-1901, ADR-012 butir 3 (amandemen KEPUTUSAN-323)
+                assert!(method == "POST" || method == "GET", "{path}");
+                assert_eq!(
+                    policy,
+                    &Policy::Public(PublicReason::CorporateRegistration),
+                    "{path}"
+                );
+                continue;
+            }
             assert_eq!(method, "GET", "{path}");
             assert!(path.starts_with("/v1/public/content/"), "{path}");
             assert_eq!(
@@ -239,25 +434,20 @@ mod tests {
         }
     }
 
-    // trace: US-104 AC1, US-101 AC1, ADR-012 butir 1, KEPUTUSAN-120 (selain pendaftaran: akun pasien saja)
+    // trace: ADR-028 butir 1, US-1904 AC3 (endpoint korporat hanya untuk HR, awalan /v1/corporate/)
     #[test]
-    fn every_patient_route_is_under_patient_v1_with_policy() {
-        let router = patient_router();
+    fn every_corporate_route_requires_corporate_hr_under_v1_corporate() {
+        let router = corporate_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 7);
-        for ((method, path), policy) in entries {
-            assert!(path.starts_with("/patient/v1/"), "{path}");
-            let expected = match (method.as_str(), path.as_str()) {
-                ("GET", "/patient/v1/consent-texts/current") => {
-                    Policy::Public(PublicReason::PublicContent)
-                }
-                ("POST", "/patient/v1/registrations" | "/patient/v1/email-verifications") => {
-                    Policy::Public(PublicReason::AccountRegistration)
-                }
-                _ => Policy::patient(),
-            };
-            assert_eq!(policy, &expected, "{path}");
+        assert_eq!(entries.len(), 9);
+        for ((_method, path), policy) in entries {
+            assert!(is_corporate_path(path), "{path}");
+            assert!(
+                matches!(policy, Policy::Require(r) if r.is_corporate()),
+                "{path}"
+            );
         }
+        assert_eq!(corporate_endpoints().len(), 9);
     }
 
     #[test]

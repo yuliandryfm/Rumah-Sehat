@@ -148,6 +148,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membuat perusahaan Aktif dan mengundang HR pertama (US-1903 AC1-AC4). Perusahaan langsung Aktif tanpa
+         *     antrean verifikasi; HR menerima tautan aktivasi (password dan TOTP) berlaku 24 jam dan sekali pakai.
+         */
+        post: operations["corporate_client_create_by_admin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-verification-reasons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar alasan penolakan perusahaan (hanya baca; dikelola lewat migrasi data, US-1902 AC3). */
+        get: operations["corporate_verification_reason_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-verifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Antrean pengajuan perusahaan "Menunggu verifikasi", terlama lebih dulu (US-1902 AC1). */
+        get: operations["corporate_verification_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-verifications/{corporate_client_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail perusahaan termasuk NPWP dan jenis dokumen aktif (US-1902 AC1). */
+        get: operations["corporate_verification_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-verifications/{corporate_client_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Menyetujui pengajuan perusahaan: status Aktif (US-1902 AC2, AC4). */
+        post: operations["corporate_verification_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-verifications/{corporate_client_id}/documents/{document_kind}/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh dokumen NIB, NPWP, atau bukti kewenangan pendaftar berumur pendek (US-1902 AC1; ADR-018
+         *     butir 3). E-05 tercatat sebelum URL terbit; gagal mencatat = tidak ada URL.
+         */
+        post: operations["corporate_verification_document_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-verifications/{corporate_client_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Menolak pengajuan perusahaan dengan kode alasan dari daftar: status Ditolak (US-1902 AC3, AC4). */
+        post: operations["corporate_verification_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/identity-verification-reasons": {
         parameters: {
             query?: never;
@@ -257,6 +382,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Persetujuan (US-1902 AC2), terikat versi dokumen yang dilihat. */
+        ApproveRequest: {
+            /**
+             * @description `documents_version` dari detail yang dilihat Verifikator; nilai yang berbeda dari token saat ini dijawab `409`.
+             * @example 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+             */
+            documents_version: string;
+        };
         /** @description Memasang gambar yang sudah diunggah ke draf. */
         AttachImageRequest: {
             /**
@@ -355,6 +488,88 @@ export interface components {
          * @enum {string}
          */
         ContentType: "banner" | "info_page" | "article" | "promo";
+        /** @description Perusahaan baru dari Verifikator (US-1903 AC1). */
+        CorporateClientCreateRequest: {
+            /**
+             * @description Email HR pertama: penerima undangan aktivasi (password dan TOTP) di realm `korporat`.
+             * @example hr@perusahaan.example
+             */
+            hr_email: string;
+            /**
+             * @description Nama badan usaha (maks 200 karakter).
+             * @example PT Contoh Sintetis
+             */
+            legal_name: string;
+            /**
+             * @description NIB (maks 64 karakter, tanpa spasi; format resmi belum ditetapkan).
+             * @example 1234567890123
+             */
+            nib: string;
+            /**
+             * @description NPWP (Terbatas; maks 64 karakter, tanpa spasi).
+             * @example 012345678901234
+             */
+            npwp: string;
+            /**
+             * @description Alamat kantor (maks 500 karakter).
+             * @example Jl. Contoh No. 1, Jakarta
+             */
+            office_address: string;
+            /**
+             * @description Telepon kantor (maks 32 karakter).
+             * @example 021-0000000
+             */
+            office_phone: string;
+        };
+        /** @description Hasil pembuatan perusahaan. */
+        CorporateClientCreatedDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            corporate_client_id: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c */
+            corporate_member_id: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d */
+            hr_account_id: string;
+            /**
+             * @description Selalu `processing`: pengguna HR dibuat dan email aktivasi dikirim worker beberapa saat setelah respons
+             *     (ADR-030 butir 7-8); tautan berlaku 24 jam dan sekali pakai.
+             * @example processing
+             */
+            hr_invitation: string;
+            /**
+             * @description Selalu `active`: perusahaan dibuat Verifikator langsung Aktif (US-1903 AC1).
+             * @example active
+             */
+            status: string;
+        };
+        /** @description Bentuk dokumentasi respons pembuatan perusahaan. */
+        CorporateClientCreatedEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["CorporateClientCreatedDto"];
+            /** @example 2010000 */
+            response_code: string;
+            /** @example Berhasil dibuat */
+            response_description: string;
+        };
+        /**
+         * @description Status perusahaan.
+         * @enum {string}
+         */
+        CorporateStatusDto: "pending_verification" | "active" | "rejected" | "inactive";
+        /**
+         * @description Field data perusahaan yang dapat dikoreksi HR (CR-036).
+         * @enum {string}
+         */
+        CorrectableFieldDto: "legal_name" | "nib" | "npwp" | "office_address" | "office_phone";
+        /** @description Satu field yang dikoreksi HR beserta nilai putaran sebelumnya (CR-040). */
+        CorrectedFieldDto: {
+            field: components["schemas"]["CorrectableFieldDto"];
+            /**
+             * @description Nilai putaran sebelumnya. NIB dan NPWP selalu termasking (`************` + 4 karakter terakhir); nilai
+             *     lengkap sebelumnya tidak disimpan.
+             * @example PT Sintetis Lama
+             */
+            previous_value: string;
+        };
         /** @description Hasil keputusan. */
         DecisionDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -398,12 +613,88 @@ export interface components {
             /** @example Berhasil */
             response_description: string;
         };
+        /** @description Detail perusahaan untuk Verifikator (US-1902 AC1). */
+        DetailDto: {
+            /** @description Setuju/tolak tersedia (masih menunggu verifikasi). */
+            can_decide: boolean;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            corporate_client_id: string;
+            /**
+             * @description Penanda "Data dikoreksi" (CR-040): field yang dikoreksi HR pada putaran berjalan dibandingkan putaran
+             *     sebelumnya, beserta nilai sebelumnya. Kosong bila putaran ini pengajuan pertama, pengajuan ulang tanpa
+             *     koreksi (dokumen saja), atau koreksi tanpa nilai yang benar-benar berubah.
+             */
+            corrected_fields: components["schemas"]["CorrectedFieldDto"][];
+            /**
+             * Format: date-time
+             * @description Waktu keputusan putaran berjalan, bila sudah diputuskan.
+             */
+            decided_at?: string | null;
+            /**
+             * @description Jenis dokumen aktif; dibuka lewat endpoint URL dokumen. Lengkap bila ketiganya ada (`nib`, `npwp`,
+             *     `authority_proof`); persetujuan ditolak `4090113` bila belum (F1-T102).
+             */
+            documents: components["schemas"]["DocumentKindDto"][];
+            /**
+             * @description Token versi pengajuan (putaran + dokumen aktif, KEPUTUSAN-415); kirim kembali apa adanya saat menyetujui atau
+             *     menolak (`4090114` bila dokumen diganti atau data dikoreksi dan diajukan ulang sejak detail dilihat).
+             *     Nilai apa pun yang tidak sama dengan token saat ini (termasuk kosong atau terlalu panjang) dijawab `409`.
+             * @example 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+             */
+            documents_version: string;
+            /** @example PT Sintetis Sejahtera */
+            legal_name: string;
+            /** @example 9120000000001 */
+            nib: string;
+            /**
+             * @description Penanda "NIB sudah dipakai perusahaan lain" (status apa pun, CR-035). Persetujuan dijawab `4090116` bila
+             *     NIB sudah dipakai perusahaan Aktif lain.
+             */
+            nib_used_by_other_company: boolean;
+            /**
+             * @description NPWP (klasifikasi Terbatas): jangan disimpan atau dicatat di log klien.
+             * @example 990000000000001
+             */
+            npwp: string;
+            /** @example Jl. Sintetis No. 1, Jakarta */
+            office_address: string;
+            /** @example 0210000001 */
+            office_phone: string;
+            origin: components["schemas"]["OriginDto"];
+            /**
+             * @description Kode alasan penolakan putaran berjalan (hanya bila `rejected`).
+             * @example authority_proof_insufficient
+             */
+            rejection_reason?: string | null;
+            status: components["schemas"]["CorporateStatusDto"];
+            /**
+             * Format: int32
+             * @example 1
+             */
+            submission_round: number;
+            /** Format: date-time */
+            submitted_at: string;
+        };
+        /** @description Bentuk dokumentasi respons detail. */
+        DetailEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["DetailDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
         /**
          * @description Status tampilan yang dihitung (wireframe C14: Draf, Tayang (terjadwal), Tayang, Selesai, Diarsipkan,
          *     Terhapus).
          * @enum {string}
          */
         DisplayStatus: "draft" | "scheduled" | "live" | "ended" | "archived" | "deleted";
+        /**
+         * @description Jenis dokumen perusahaan.
+         * @enum {string}
+         */
+        DocumentKindDto: "authority_proof" | "nib" | "npwp";
         /** @description URL unduh foto dokumen berumur pendek (ADR-018 butir 3). URL adalah rahasia: jangan dicatat. */
         DocumentPhotoDto: {
             /** Format: date-time */
@@ -421,6 +712,28 @@ export interface components {
         DocumentPhotoEnvelope: {
             correlation_id?: string;
             data: components["schemas"]["DocumentPhotoDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /** @description URL unduh dokumen berumur pendek (ADR-018 butir 3). URL adalah rahasia: jangan dicatat. */
+        DocumentUrlDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @example image/jpeg */
+            mime_type: string;
+            /**
+             * Format: int32
+             * @example 204800
+             */
+            size_bytes: number;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons URL dokumen. */
+        DocumentUrlEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["DocumentUrlDto"];
             /** @example 2000000 */
             response_code: string;
             /** @example Berhasil */
@@ -510,6 +823,11 @@ export interface components {
             name: string;
             value: string;
         };
+        /**
+         * @description Asal perusahaan.
+         * @enum {string}
+         */
+        OriginDto: "self_registered" | "created_by_admin";
         /** @description Bentuk dokumentasi respons antrean. */
         QueueEnvelope: {
             correlation_id?: string;
@@ -1501,6 +1819,533 @@ export interface operations {
                 };
             };
             /** @description Jadwal atau teks alternatif tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_client_create_by_admin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateClientCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Perusahaan Aktif dibuat; undangan HR diproses. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateClientCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4090110: NIB sudah dipakai perusahaan Aktif (US-1903 AC4, diubah CR-035). 4090111: email HR sudah dipakai akun lain di realm korporat. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_verification_reason_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar alasan penolakan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RejectionReasonsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_verification_queue: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Cursor dari `meta.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque; memuat posisi
+                 *     `submitted_at` dan ID item terakhir, review T1 CR-035).
+                 */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+                /** @description Isi antrean menurut kelengkapan dokumen (bawaan `ready`, F1-T102). */
+                readiness?: "ready" | "incomplete" | "all";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Antrean. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_verification_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID perusahaan (UUID). */
+                corporate_client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail perusahaan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_verification_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID perusahaan (UUID). */
+                corporate_client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Disetujui. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4090001: pengajuan sudah diputuskan atau tidak lagi menunggu verifikasi; keputusan pertama yang berlaku (US-1902 AC4). 4090113: NIB, NPWP, atau bukti kewenangan belum diunggah (F1-T102). 4090114: pengajuan berubah sejak detail dilihat, yaitu dokumen diunggah atau diganti, atau data dikoreksi dan diajukan ulang oleh HR (token terikat putaran dan dokumen; F1-T102, KEPUTUSAN-415). 4090116: NIB sudah dipakai perusahaan Aktif lain (CR-035). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Field documents_version tidak ada atau ada field yang tidak dikenal (token yang salah nilainya dijawab 409 4090114). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_verification_document_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID perusahaan (UUID). */
+                corporate_client_id: string;
+                /** @description Jenis dokumen. */
+                document_kind: components["schemas"]["DocumentKindDto"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh berumur pendek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan, jenis dokumen, atau berkas tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_verification_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID perusahaan (UUID). */
+                corporate_client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRequest"];
+            };
+        };
+        responses: {
+            /** @description Ditolak. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4090001: pengajuan sudah diputuskan atau tidak lagi menunggu verifikasi; keputusan pertama yang berlaku (US-1902 AC4). 4090114: pengajuan berubah sejak detail dilihat, yaitu dokumen diunggah atau diganti, atau data dikoreksi dan diajukan ulang oleh HR (token terikat putaran dan dokumen; F1-T102, KEPUTUSAN-415). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan di luar daftar. */
             422: {
                 headers: {
                     [name: string]: unknown;

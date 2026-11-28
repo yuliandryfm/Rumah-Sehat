@@ -1080,6 +1080,700 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-clients": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Membuat perusahaan Aktif dan mengundang HR pertama (US-1903 AC1-AC4). Perusahaan langsung Aktif tanpa\nantrean verifikasi; HR menerima tautan aktivasi (password dan TOTP) berlaku 24 jam dan sekali pakai.",
+        "operationId": "corporate_client_create_by_admin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateClientCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Perusahaan Aktif dibuat; undangan HR diproses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateClientCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "4090110: NIB sudah dipakai perusahaan Aktif (US-1903 AC4, diubah CR-035). 4090111: email HR sudah dipakai akun lain di realm korporat.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-verification-reasons": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Daftar alasan penolakan perusahaan (hanya baca; dikelola lewat migrasi data, US-1902 AC3).",
+        "operationId": "corporate_verification_reason_list",
+        "responses": {
+          "200": {
+            "description": "Daftar alasan penolakan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RejectionReasonsEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-verifications": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Antrean pengajuan perusahaan \"Menunggu verifikasi\", terlama lebih dulu (US-1902 AC1).",
+        "operationId": "corporate_verification_queue",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `meta.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque; memuat posisi\n`submitted_at` dan ID item terakhir, review T1 CR-035).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,19}\\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "readiness",
+            "in": "query",
+            "description": "Isi antrean menurut kelengkapan dokumen (bawaan `ready`, F1-T102).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Pilihan isi antrean menurut kelengkapan dokumen NIB, NPWP, dan bukti kewenangan (F1-T102, keputusan user Q8).",
+              "enum": [
+                "ready",
+                "incomplete",
+                "all"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Antrean.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-verifications/{corporate_client_id}": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Detail perusahaan termasuk NPWP dan jenis dokumen aktif (US-1902 AC1).",
+        "operationId": "corporate_verification_get",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail perusahaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ada.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-verifications/{corporate_client_id}/approve": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Menyetujui pengajuan perusahaan: status Aktif (US-1902 AC2, AC4).",
+        "operationId": "corporate_verification_approve",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Disetujui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ada.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "4090001: pengajuan sudah diputuskan atau tidak lagi menunggu verifikasi; keputusan pertama yang berlaku (US-1902 AC4). 4090113: NIB, NPWP, atau bukti kewenangan belum diunggah (F1-T102). 4090114: pengajuan berubah sejak detail dilihat, yaitu dokumen diunggah atau diganti, atau data dikoreksi dan diajukan ulang oleh HR (token terikat putaran dan dokumen; F1-T102, KEPUTUSAN-415). 4090116: NIB sudah dipakai perusahaan Aktif lain (CR-035).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Field documents_version tidak ada atau ada field yang tidak dikenal (token yang salah nilainya dijawab 409 4090114).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-verifications/{corporate_client_id}/documents/{document_kind}/download-url": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "URL unduh dokumen NIB, NPWP, atau bukti kewenangan pendaftar berumur pendek (US-1902 AC1; ADR-018\nbutir 3). E-05 tercatat sebelum URL terbit; gagal mencatat = tidak ada URL.",
+        "operationId": "corporate_verification_document_url",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "document_kind",
+            "in": "path",
+            "description": "Jenis dokumen.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DocumentKindDto"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan, jenis dokumen, atau berkas tidak ada.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-verifications/{corporate_client_id}/reject": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Menolak pengajuan perusahaan dengan kode alasan dari daftar: status Ditolak (US-1902 AC3, AC4).",
+        "operationId": "corporate_verification_reject",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ditolak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ada.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "4090001: pengajuan sudah diputuskan atau tidak lagi menunggu verifikasi; keputusan pertama yang berlaku (US-1902 AC4). 4090114: pengajuan berubah sejak detail dilihat, yaitu dokumen diunggah atau diganti, atau data dikoreksi dan diajukan ulang oleh HR (token terikat putaran dan dokumen; F1-T102, KEPUTUSAN-415).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan di luar daftar.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/identity-verification-reasons": {
       "get": {
         "tags": [
@@ -1619,6 +2313,21 @@
   },
   "components": {
     "schemas": {
+      "ApproveRequest": {
+        "type": "object",
+        "description": "Persetujuan (US-1902 AC2), terikat versi dokumen yang dilihat.",
+        "required": [
+          "documents_version"
+        ],
+        "properties": {
+          "documents_version": {
+            "type": "string",
+            "description": "`documents_version` dari detail yang dilihat Verifikator; nilai yang berbeda dari token saat ini dijawab `409`.",
+            "example": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          }
+        },
+        "additionalProperties": false
+      },
       "AttachImageRequest": {
         "type": "object",
         "description": "Memasang gambar yang sudah diunggah ke draf.",
@@ -1921,6 +2630,168 @@
           "promo"
         ]
       },
+      "CorporateClientCreateRequest": {
+        "type": "object",
+        "description": "Perusahaan baru dari Verifikator (US-1903 AC1).",
+        "required": [
+          "legal_name",
+          "nib",
+          "npwp",
+          "office_address",
+          "office_phone",
+          "hr_email"
+        ],
+        "properties": {
+          "hr_email": {
+            "type": "string",
+            "description": "Email HR pertama: penerima undangan aktivasi (password dan TOTP) di realm `korporat`.",
+            "example": "hr@perusahaan.example",
+            "maxLength": 254,
+            "minLength": 5,
+            "pattern": "^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$"
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Nama badan usaha (maks 200 karakter).",
+            "example": "PT Contoh Sintetis",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff][^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+          },
+          "nib": {
+            "type": "string",
+            "description": "NIB (maks 64 karakter, tanpa spasi; format resmi belum ditetapkan).",
+            "example": "1234567890123",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]+$"
+          },
+          "npwp": {
+            "type": "string",
+            "description": "NPWP (Terbatas; maks 64 karakter, tanpa spasi).",
+            "example": "012345678901234",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]+$"
+          },
+          "office_address": {
+            "type": "string",
+            "description": "Alamat kantor (maks 500 karakter).",
+            "example": "Jl. Contoh No. 1, Jakarta",
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff][^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+          },
+          "office_phone": {
+            "type": "string",
+            "description": "Telepon kantor (maks 32 karakter).",
+            "example": "021-0000000",
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff][^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorporateClientCreatedDto": {
+        "type": "object",
+        "description": "Hasil pembuatan perusahaan.",
+        "required": [
+          "corporate_client_id",
+          "status",
+          "corporate_member_id",
+          "hr_account_id",
+          "hr_invitation"
+        ],
+        "properties": {
+          "corporate_client_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "corporate_member_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          },
+          "hr_account_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          },
+          "hr_invitation": {
+            "type": "string",
+            "description": "Selalu `processing`: pengguna HR dibuat dan email aktivasi dikirim worker beberapa saat setelah respons\n(ADR-030 butir 7-8); tautan berlaku 24 jam dan sekali pakai.",
+            "example": "processing"
+          },
+          "status": {
+            "type": "string",
+            "description": "Selalu `active`: perusahaan dibuat Verifikator langsung Aktif (US-1903 AC1).",
+            "example": "active"
+          }
+        }
+      },
+      "CorporateClientCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pembuatan perusahaan.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CorporateClientCreatedDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2010000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil dibuat"
+          }
+        }
+      },
+      "CorporateStatusDto": {
+        "type": "string",
+        "description": "Status perusahaan.",
+        "enum": [
+          "pending_verification",
+          "active",
+          "rejected",
+          "inactive"
+        ]
+      },
+      "CorrectableFieldDto": {
+        "type": "string",
+        "description": "Field data perusahaan yang dapat dikoreksi HR (CR-036).",
+        "enum": [
+          "legal_name",
+          "nib",
+          "npwp",
+          "office_address",
+          "office_phone"
+        ]
+      },
+      "CorrectedFieldDto": {
+        "type": "object",
+        "description": "Satu field yang dikoreksi HR beserta nilai putaran sebelumnya (CR-040).",
+        "required": [
+          "field",
+          "previous_value"
+        ],
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/CorrectableFieldDto"
+          },
+          "previous_value": {
+            "type": "string",
+            "description": "Nilai putaran sebelumnya. NIB dan NPWP selalu termasking (`************` + 4 karakter terakhir); nilai\nlengkap sebelumnya tidak disimpan.",
+            "example": "PT Sintetis Lama"
+          }
+        }
+      },
       "DecisionDto": {
         "type": "object",
         "description": "Hasil keputusan.",
@@ -2029,6 +2900,138 @@
           }
         }
       },
+      "DetailDto": {
+        "type": "object",
+        "description": "Detail perusahaan untuk Verifikator (US-1902 AC1).",
+        "required": [
+          "corporate_client_id",
+          "legal_name",
+          "nib",
+          "npwp",
+          "office_address",
+          "office_phone",
+          "status",
+          "origin",
+          "submission_round",
+          "submitted_at",
+          "documents",
+          "documents_version",
+          "can_decide",
+          "nib_used_by_other_company",
+          "corrected_fields"
+        ],
+        "properties": {
+          "can_decide": {
+            "type": "boolean",
+            "description": "Setuju/tolak tersedia (masih menunggu verifikasi)."
+          },
+          "corporate_client_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "corrected_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorrectedFieldDto"
+            },
+            "description": "Penanda \"Data dikoreksi\" (CR-040): field yang dikoreksi HR pada putaran berjalan dibandingkan putaran\nsebelumnya, beserta nilai sebelumnya. Kosong bila putaran ini pengajuan pertama, pengajuan ulang tanpa\nkoreksi (dokumen saja), atau koreksi tanpa nilai yang benar-benar berubah."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu keputusan putaran berjalan, bila sudah diputuskan."
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentKindDto"
+            },
+            "description": "Jenis dokumen aktif; dibuka lewat endpoint URL dokumen. Lengkap bila ketiganya ada (`nib`, `npwp`,\n`authority_proof`); persetujuan ditolak `4090113` bila belum (F1-T102)."
+          },
+          "documents_version": {
+            "type": "string",
+            "description": "Token versi pengajuan (putaran + dokumen aktif, KEPUTUSAN-415); kirim kembali apa adanya saat menyetujui atau\nmenolak (`4090114` bila dokumen diganti atau data dikoreksi dan diajukan ulang sejak detail dilihat).\nNilai apa pun yang tidak sama dengan token saat ini (termasuk kosong atau terlalu panjang) dijawab `409`.",
+            "example": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          },
+          "legal_name": {
+            "type": "string",
+            "example": "PT Sintetis Sejahtera"
+          },
+          "nib": {
+            "type": "string",
+            "example": "9120000000001"
+          },
+          "nib_used_by_other_company": {
+            "type": "boolean",
+            "description": "Penanda \"NIB sudah dipakai perusahaan lain\" (status apa pun, CR-035). Persetujuan dijawab `4090116` bila\nNIB sudah dipakai perusahaan Aktif lain."
+          },
+          "npwp": {
+            "type": "string",
+            "description": "NPWP (klasifikasi Terbatas): jangan disimpan atau dicatat di log klien.",
+            "example": "990000000000001"
+          },
+          "office_address": {
+            "type": "string",
+            "example": "Jl. Sintetis No. 1, Jakarta"
+          },
+          "office_phone": {
+            "type": "string",
+            "example": "0210000001"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/OriginDto"
+          },
+          "rejection_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan penolakan putaran berjalan (hanya bila `rejected`).",
+            "example": "authority_proof_insufficient"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateStatusDto"
+          },
+          "submission_round": {
+            "type": "integer",
+            "format": "int32",
+            "example": 1,
+            "minimum": 1
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DetailDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
       "DisplayStatus": {
         "type": "string",
         "description": "Status tampilan yang dihitung (wireframe C14: Draf, Tayang (terjadwal), Tayang, Selesai, Diarsipkan,\nTerhapus).",
@@ -2039,6 +3042,15 @@
           "ended",
           "archived",
           "deleted"
+        ]
+      },
+      "DocumentKindDto": {
+        "type": "string",
+        "description": "Jenis dokumen perusahaan.",
+        "enum": [
+          "authority_proof",
+          "nib",
+          "npwp"
         ]
       },
       "DocumentPhotoDto": {
@@ -2083,6 +3095,59 @@
           },
           "data": {
             "$ref": "#/components/schemas/DocumentPhotoDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "DocumentUrlDto": {
+        "type": "object",
+        "description": "URL unduh dokumen berumur pendek (ADR-018 butir 3). URL adalah rahasia: jangan dicatat.",
+        "required": [
+          "url",
+          "expires_at",
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mime_type": {
+            "type": "string",
+            "example": "image/jpeg"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32",
+            "example": 204800
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "DocumentUrlEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons URL dokumen.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DocumentUrlDto"
           },
           "response_code": {
             "type": "string",
@@ -2241,6 +3306,14 @@
             "type": "string"
           }
         }
+      },
+      "OriginDto": {
+        "type": "string",
+        "description": "Asal perusahaan.",
+        "enum": [
+          "self_registered",
+          "created_by_admin"
+        ]
       },
       "QueueEnvelope": {
         "type": "object",
@@ -2657,6 +3730,10 @@
     {
       "name": "identity-verification",
       "description": "Verifikasi identitas oleh Verifikator (US-201)"
+    },
+    {
+      "name": "corporate-verification",
+      "description": "Verifikasi perusahaan oleh Verifikator (US-1902)"
     }
   ]
 }

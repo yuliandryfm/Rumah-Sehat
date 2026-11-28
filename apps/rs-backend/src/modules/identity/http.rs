@@ -4,20 +4,19 @@
 
 use super::error::RegistrationError;
 use super::policy;
-use super::registration::RegistrationInput;
+use super::registration::{self as use_case, NewPatientRegistration, PatientRegistrationDeps};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
 use crate::openapi::ErrorEnvelope;
-use audit::{AuditContext, Source, SourceComponent};
+use crate::rate_limit::Verdict;
 use authz::PolicyRouter;
 use axum::Extension;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Json, State};
-use axum::http::HeaderMap;
-use axum::http::header::USER_AGENT;
 use axum::response::{IntoResponse, Response};
 use envelope::{FieldError, Success};
 use foundation::{CorrelationId, Sensitive, Uuid};
+use observability::security;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
@@ -51,7 +50,9 @@ impl std::fmt::Debug for ResendVerificationRequest {
     }
 }
 
-/// Isian pendaftaran (US-101 AC1, US-104 AC2).
+/// Isian pendaftaran (US-101 AC1, US-104 AC2). Tanpa password: password dibuat lewat tautan aktivasi email
+/// (KEPUTUSAN-303). Nama, tanggal lahir, dan jenis kelamin dibutuhkan untuk penerima layanan pemilik akun
+/// (KEPUTUSAN-496).
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RegistrationRequest {
@@ -62,9 +63,15 @@ pub(super) struct RegistrationRequest {
         pattern = r"^[A-Za-z0-9_+-]+(\.[A-Za-z0-9_+-]+)*@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$"
     )]
     email: String,
-    /// Password 8–128 karakter, semua karakter boleh, tidak sama dengan email (NFR-SEC-03).
-    #[schema(example = "kata-sandi-contoh-panjang", min_length = 8, max_length = 128, format = Password)]
-    password: String,
+    /// Nama lengkap, 1-100 karakter (huruf, spasi, titik, koma, apostrof, tanda hubung; US-105 AC1a).
+    #[schema(example = "Siti Contoh", min_length = 1, max_length = 100)]
+    full_name: String,
+    /// Tanggal lahir `YYYY-MM-DD`; usia minimum pemilik akun berlaku (US-105 AC1b).
+    #[schema(example = "1990-05-17", min_length = 10, max_length = 10)]
+    birth_date: String,
+    /// Jenis kelamin.
+    #[schema(example = "female")]
+    sex: SexDto,
     /// Versi teks persetujuan yang ditampilkan (`GET /patient/v1/consent-texts/current`).
     #[schema(
         example = "01a2008d-7400-7000-8000-000000000a49",
@@ -74,6 +81,25 @@ pub(super) struct RegistrationRequest {
     /// Butir persetujuan yang dicentang; butir wajib harus ada (US-101 AC4).
     #[schema(example = json!(["01a2008d-7400-7000-8000-0000000000e2"]), min_items = 1, max_items = 20)]
     accepted_consent_item_ids: Vec<String>,
+}
+
+/// Jenis kelamin pemilik akun.
+#[derive(Deserialize, ToSchema, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SexDto {
+    /// Laki-laki.
+    Male,
+    /// Perempuan.
+    Female,
+}
+
+impl SexDto {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Male => "male",
+            Self::Female => "female",
+        }
+    }
 }
 
 impl std::fmt::Debug for RegistrationRequest {
@@ -102,21 +128,6 @@ pub(super) struct RegistrationAcceptedEnvelope {
     data: RegistrationAcceptedDto,
     #[schema(nullable = false)]
     correlation_id: Option<String>,
-}
-
-pub(super) fn audit_context(
-    cid: CorrelationId,
-    addr: ClientAddr,
-    headers: &HeaderMap,
-) -> AuditContext {
-    let mut source = Source::component(SourceComponent::PatientApp);
-    if let Some(ip) = addr.0 {
-        source = source.ip(ip);
-    }
-    if let Some(ua) = headers.get(USER_AGENT).and_then(|v| v.to_str().ok()) {
-        source = source.user_agent(ua);
-    }
-    AuditContext::new(cid, source)
 }
 
 pub(super) fn fail(state: &AppState, cid: CorrelationId, e: RegistrationError) -> Response {
@@ -159,13 +170,12 @@ async fn register(
     State(state): State<AppState>,
     Extension(cid): Extension<CorrelationId>,
     addr: ClientAddr,
-    headers: HeaderMap,
     body: Result<Json<RegistrationRequest>, JsonRejection>,
 ) -> Response {
     let started = tokio::time::Instant::now();
-    let registration = state.registration();
-    if let Err(e) = registration.check_ip(addr.0, REGISTER_ROUTE) {
-        return fail(&state, cid, e);
+    let guard = state.patient_registration();
+    if limited(&guard.register_limiter, &addr, REGISTER_ROUTE) {
+        return fail(&state, cid, RegistrationError::RateLimited);
     }
     let Json(req) = match body {
         Ok(b) => b,
@@ -191,26 +201,57 @@ async fn register(
     else {
         return fail(&state, cid, RegistrationError::ConsentOutdated);
     };
-    let input = RegistrationInput {
-        email: req.email,
-        password: Sensitive::new(req.password),
+    let input = NewPatientRegistration {
+        email: Sensitive::new(req.email),
+        full_name: Sensitive::new(req.full_name),
+        birth_date: Sensitive::new(req.birth_date),
+        sex: req.sex.as_str().to_string(),
         consent_text_version_id: version,
-        accepted_consent_item_ids: items,
+        consent_item_ids: items,
     };
-    let ctx = audit_context(cid, addr, &headers);
-    match registration
-        .register(input, ctx, cid.as_uuid(), started)
-        .await
-    {
-        Ok(()) => ApiSuccess(
-            Success::accepted(RegistrationAcceptedDto {
-                next_step: "check_email",
-            })
-            .with_correlation_id(cid),
-        )
-        .into_response(),
+    let deps = PatientRegistrationDeps {
+        pool: state.pool(),
+        clock: state.clock(),
+        drafts: state.consent_draft_policy(),
+        correlation_id: cid,
+        client_ip: addr.0,
+        quota: guard.quota.as_ref(),
+    };
+    match use_case::register_patient(&deps, &input).await {
+        Ok(()) => accepted(cid, started, guard.min_response).await,
         Err(e) => fail(&state, cid, e),
     }
+}
+
+/// Jawaban seragam setelah waktu minimum (UP-73): baru, terdaftar, dan kirim ulang tidak terbedakan.
+async fn accepted(
+    cid: CorrelationId,
+    started: tokio::time::Instant,
+    floor: std::time::Duration,
+) -> Response {
+    tokio::time::sleep_until(started + floor).await;
+    ApiSuccess(
+        Success::accepted(RegistrationAcceptedDto {
+            next_step: "check_email",
+        })
+        .with_correlation_id(cid),
+    )
+    .into_response()
+}
+
+/// Batas laju per sumber dan global; penolakan pertama per jendela dicatat di security log.
+fn limited(
+    limiter: &crate::rate_limit::RateLimiter,
+    addr: &ClientAddr,
+    route: &'static str,
+) -> bool {
+    if let Verdict::Limited { first } = limiter.check(addr.0) {
+        if first {
+            security::rate_limited(None, route);
+        }
+        return true;
+    }
+    false
 }
 
 /// Kirim ulang tautan verifikasi email (US-101 AC2b). Respons sama untuk email terdaftar atau tidak; email hanya
@@ -239,30 +280,33 @@ async fn resend_verification(
     body: Result<Json<ResendVerificationRequest>, JsonRejection>,
 ) -> Response {
     let started = tokio::time::Instant::now();
-    let registration = state.registration();
-    if let Err(e) = registration.check_resend_ip(addr.0, RESEND_ROUTE) {
-        return fail(&state, cid, e);
+    let guard = state.patient_registration();
+    if limited(&guard.resend_limiter, &addr, RESEND_ROUTE) {
+        return fail(&state, cid, RegistrationError::RateLimited);
     }
     let Json(req) = match body {
         Ok(b) => b,
         Err(e) => return fail(&state, cid, body_error(&e)),
     };
-    match registration.resend_verification(&req.email, started).await {
-        Ok(()) => ApiSuccess(
-            Success::accepted(RegistrationAcceptedDto {
-                next_step: "check_email",
-            })
-            .with_correlation_id(cid),
-        )
-        .into_response(),
+    let deps = PatientRegistrationDeps {
+        pool: state.pool(),
+        clock: state.clock(),
+        drafts: state.consent_draft_policy(),
+        correlation_id: cid,
+        client_ip: addr.0,
+        quota: guard.quota.as_ref(),
+    };
+    match use_case::resend_verification(&deps, &req.email).await {
+        Ok(()) => accepted(cid, started, guard.min_response).await,
         Err(e) => fail(&state, cid, e),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::modules::identity::registration::EMAIL_PATTERN;
+    use super::super::email::EMAIL_PATTERN;
 
+    // trace: US-101 AC1
     #[test]
     fn schema_pattern_matches_use_case_email_pattern() {
         // Pola di anotasi skema harus sama persis dengan pola use case (satu sumber aturan email).

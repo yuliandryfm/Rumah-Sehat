@@ -1,11 +1,15 @@
 //! Konfigurasi proses `api` (KEPUTUSAN-132): struct bertipe, gagal cepat, tanpa membaca env langsung.
 
-use crate::modules::identity::api::{KeycloakEventConfig, RegistrationConfig};
-use crate::modules::platform::api::FileStorageConfig;
+use crate::http_support::TrustedProxies;
+use crate::modules::identity::api::{IdpWorkerConfig, KeycloakEventConfig};
+use crate::modules::platform::api::{
+    DEFAULT_PDF_INSPECT_TIMEOUT_SECONDS, FileStorageConfig, QpdfConfig,
+};
 use crate::rate_limit::RateBudget;
 use foundation::Sensitive;
 use observability::{BaseConfig, ConfigError, EnvSource};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Awalan URI `type` RFC 9457 bila `PROBLEM_TYPE_BASE` tidak diisi. Domain dokumentasi jenis masalah
 /// `[TIDAK DIKETAHUI]` (docs/05-response-codes.md §4.7); TLD `.invalid` dicadangkan RFC 2606 sehingga
@@ -32,18 +36,30 @@ pub struct ApiConfig {
     pub admin_realm: RealmAuthConfig,
     /// Validasi token realm `pasien` untuk endpoint `/patient/v1` (F1-T61, ADR-011 butir 3 dan 8).
     pub patient_realm: RealmAuthConfig,
+    /// Validasi token realm `korporat` untuk endpoint `/v1/corporate` (F1-T100, ADR-027 butir 2 dan 3, ADR-011
+    /// butir 8). Realm Keycloak korporat sebagai kode dibuat F1-T85.
+    pub corporate_realm: RealmAuthConfig,
     /// Kunci data identitas (F1-T61, KEPUTUSAN-293): OpenBao Transit untuk DEK dan kunci blind index NIK
     /// dari OpenBao KV yang dimuat saat start (gagal cepat).
     pub identity_keys: IdentityKeysConfig,
     /// Object storage untuk berkas (F1-T29; gambar konten F1-T93).
     pub files: FileStorageConfig,
+    /// Pemeriksa PDF qpdf (F1-T102, KEPUTUSAN-86): `PDF_INSPECTOR_QPDF_PATH` (path biner `qpdf`; kosong atau tidak
+    /// diisi = PDF belum didukung, slot unggah PDF ditolak `415`) dan `PDF_INSPECTOR_TIMEOUT_SECONDS` (bawaan
+    /// 10, 1..=60), `PDF_INSPECTOR_TEMP_DIR` (direktori khusus berkas sementara, dibuat 0700 saat start; bawaan
+    /// `<tmp>/rs-pdf-inspect`).
+    pub pdf_inspector: Option<QpdfConfig>,
     /// Anggaran batas laju endpoint publik per menit (F1-T94): `PUBLIC_RATE_LIMIT_PER_SOURCE_PER_MINUTE`
     /// (bawaan 300) dan `PUBLIC_RATE_LIMIT_GLOBAL_PER_MINUTE` (bawaan 3000). Angka bawaan adalah usulan
     /// teknis; lalu lintas situs yang diharapkan `[TIDAK DIKETAHUI]`. Berlaku terpisah untuk konten, gambar, dan teks
     /// persetujuan pendaftaran (F1-T49).
     pub public_rate: RateBudget,
-    /// Pendaftaran pasien (F1-T50): `KEYCLOAK_ADMIN_URL`, `KEYCLOAK_REGISTRAR_*`, `REGISTRATION_*`.
-    pub registration: RegistrationConfig,
+    /// `TRUSTED_PROXY_CIDRS` (KEPUTUSAN-400, TD-22): alamat atau CIDR proxy tepercaya dipisah koma (alamat Caddy di
+    /// depan API, `/32`). Tidak diisi = tidak ada proxy tepercaya (alamat klien = peer TCP); di
+    /// `DEPLOY_ENV=production` wajib diisi (KEPUTUSAN-403). Diisi tetapi kosong
+    /// atau tidak valid (prefiks 0, bit host, nama host, port, zona, lebih dari 64 entri) = start gagal tanpa
+    /// mencetak nilainya.
+    pub trusted_proxies: TrustedProxies,
 }
 
 /// Konfigurasi validasi token satu realm. Alamat JWKS dikonfigurasi terpisah dari issuer dan tidak
@@ -150,7 +166,7 @@ impl std::str::FromStr for PoolSize {
 impl ApiConfig {
     /// Memuat dari sumber; nilai tidak valid menggagalkan start tanpa mencetak nilainya.
     pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
-        Ok(Self {
+        let config = Self {
             base: BaseConfig::load(env)?,
             problem_type_base: env
                 .optional_or("PROBLEM_TYPE_BASE", DEFAULT_PROBLEM_TYPE_BASE.to_string())?,
@@ -170,6 +186,11 @@ impl ApiConfig {
                 jwks_url: env.required("AUTH_PATIENT_JWKS_URL")?,
                 audience: env.required("AUTH_PATIENT_AUDIENCE")?,
             },
+            corporate_realm: RealmAuthConfig {
+                issuer: env.required("AUTH_CORPORATE_ISSUER")?,
+                jwks_url: env.required("AUTH_CORPORATE_JWKS_URL")?,
+                audience: env.required("AUTH_CORPORATE_AUDIENCE")?,
+            },
             identity_keys: IdentityKeysConfig {
                 openbao_addr: env.required("OPENBAO_ADDR")?,
                 openbao_token: env.required_secret("OPENBAO_TOKEN")?,
@@ -182,13 +203,49 @@ impl ApiConfig {
                 dek_cache_capacity: env.required("API_DEK_CACHE_CAPACITY")?,
             },
             files: FileStorageConfig::load(env)?,
+            pdf_inspector: load_pdf_inspector(env)?,
             public_rate: RateBudget {
                 per_source: env.optional_or("PUBLIC_RATE_LIMIT_PER_SOURCE_PER_MINUTE", 300)?,
                 global: env.optional_or("PUBLIC_RATE_LIMIT_GLOBAL_PER_MINUTE", 3_000)?,
             },
-            registration: RegistrationConfig::load(env)?,
-        })
+            trusted_proxies: env.optional_or("TRUSTED_PROXY_CIDRS", TrustedProxies::none())?,
+        };
+        // KEPUTUSAN-403: production selalu di balik Caddy; tanpa proxy tepercaya batas laju per sumber menjadi
+        // global (ADR-031), jadi `TRUSTED_PROXY_CIDRS` wajib diisi (start gagal bila tidak).
+        if config.files.object_storage.deployment == object_storage::Deployment::Production
+            && config.trusted_proxies.is_empty()
+        {
+            return Err(ConfigError::invalid("TRUSTED_PROXY_CIDRS"));
+        }
+        Ok(config)
     }
+}
+
+/// Memuat konfigurasi pemeriksa PDF; path kosong atau tidak diisi = tidak dipasang (PDF ditolak).
+fn load_pdf_inspector(env: &EnvSource) -> Result<Option<QpdfConfig>, ConfigError> {
+    let path: String = env.optional_or("PDF_INSPECTOR_QPDF_PATH", String::new())?;
+    let timeout: u64 = env.optional_or(
+        "PDF_INSPECTOR_TIMEOUT_SECONDS",
+        DEFAULT_PDF_INSPECT_TIMEOUT_SECONDS,
+    )?;
+    if path.trim().is_empty() {
+        return Ok(None);
+    }
+    // Jalur absolut wajib: jalur relatif bergantung pada direktori kerja proses dan PATH (lingkungan anak dikosongkan).
+    if !Path::new(path.trim()).is_absolute() {
+        return Err(ConfigError::invalid("PDF_INSPECTOR_QPDF_PATH"));
+    }
+    if !(1..=60).contains(&timeout) {
+        return Err(ConfigError::invalid("PDF_INSPECTOR_TIMEOUT_SECONDS"));
+    }
+    let temp_dir: String = env.optional_or("PDF_INSPECTOR_TEMP_DIR", String::new())?;
+    let mut config = QpdfConfig::new(path.trim());
+    config.timeout = Duration::from_secs(timeout);
+    config.cpu_limit_seconds = timeout + 5;
+    if !temp_dir.trim().is_empty() {
+        config.temp_dir = PathBuf::from(temp_dir.trim());
+    }
+    Ok(Some(config))
 }
 
 /// Ukuran batch relay audit `1..=64` (`audit_store::MAX_BATCH_EVENTS`); di luar rentang = tidak valid.
@@ -458,28 +515,6 @@ impl EmailRelayConfig {
     }
 }
 
-/// Konfigurasi `rs-backend worker` (F1-T34): login `rs_worker` ke `ruang_sehat` dan pengambil event Keycloak
-/// (ADR-011 butir 10). Proses ini tidak memegang kredensial relay/penulis audit (ADR-009 butir 3).
-#[derive(Debug, Clone)]
-pub struct WorkerConfig {
-    /// `LOG_LEVEL` (dan `HTTP_BIND`, tidak dipakai proses ini).
-    pub base: BaseConfig,
-    /// `WORKER_DATABASE_URL`: login `rs_worker` (anggota `rs_app`) ke `ruang_sehat` (rahasia).
-    pub database_url: Sensitive<String>,
-    /// Pengambil event Keycloak (`KEYCLOAK_ADMIN_URL`, `KEYCLOAK_EVENT_*`).
-    pub keycloak_events: KeycloakEventConfig,
-    /// `WORKER_VALKEY_URL`: Valkey aplikasi yang sama dengan `API_VALKEY_URL`, untuk menyalin pencabutan sesi
-    /// dari event LOGOUT Keycloak (TD-27; rahasia). Valkey mati tidak menghentikan pengambil: pencabutan tetap
-    /// di PostgreSQL dan API memakai jalur cadangan (RT-18).
-    pub valkey_url: Sensitive<String>,
-    /// `WORKER_VALKEY_OP_TIMEOUT_MS` (bawaan `valkey::DEFAULT_OP_TIMEOUT_MS`).
-    pub valkey_op_timeout_ms: u64,
-    /// Job pendaftaran pasien (F1-T50): klien Admin REST `KEYCLOAK_REGISTRAR_*`, klien tautan verifikasi.
-    pub registration: RegistrationConfig,
-    /// Email aplikasi "Anda sudah punya akun" lewat SES (F1-T50, ADR-026 butir 7).
-    pub notice_email: NoticeEmailConfig,
-}
-
 /// Konfigurasi email aplikasi pendaftaran yang dikirim `worker` langsung lewat adaptor SES v2 (ADR-026 butir 7;
 /// F1-T50). Nama variabel SES sama dengan `email-relay` (proses berbeda); configuration set terpisah.
 #[derive(Debug, Clone)]
@@ -538,8 +573,16 @@ impl std::str::FromStr for FromAddress {
 }
 
 impl NoticeEmailConfig {
-    /// Memuat dari sumber; gagal cepat tanpa mencetak nilai.
-    pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
+    /// Memuat dari sumber. Opsional: tanpa `NOTICE_EMAIL_FROM` email aplikasi tidak dikirim (job "Anda sudah
+    /// punya akun" tetap antre) dan tidak ada variabel lain yang diwajibkan; bila diisi, semuanya wajib lengkap
+    /// (gagal cepat tanpa mencetak nilai).
+    pub fn load(env: &EnvSource) -> Result<Option<Self>, ConfigError> {
+        if env
+            .optional_or("NOTICE_EMAIL_FROM", String::new())?
+            .is_empty()
+        {
+            return Ok(None);
+        }
         let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
         let ses_local_endpoint: Option<String> =
             match env.optional_or("SES_LOCAL_ENDPOINT", String::new())? {
@@ -552,7 +595,7 @@ impl NoticeEmailConfig {
         let from: FromAddress = env.required("NOTICE_EMAIL_FROM")?;
         let name: DisplayName =
             env.optional_or("NOTICE_EMAIL_FROM_NAME", DisplayName("Ruang Sehat".into()))?;
-        Ok(Self {
+        Ok(Some(Self {
             deploy_env,
             from_address: from.0,
             from_name: name.0,
@@ -567,13 +610,37 @@ impl NoticeEmailConfig {
             openbao_token: env.required_secret("OPENBAO_TOKEN")?,
             ses_kv_mount: env.optional_or("SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
             ses_kv_path: env.required("SES_CREDENTIALS_KV_PATH")?,
-        })
+        }))
     }
 
     /// Nilai header `From`.
     pub fn from_header(&self) -> String {
         format!("{} <{}>", self.from_name, self.from_address)
     }
+}
+
+/// Konfigurasi `rs-backend worker` (F1-T34): login `rs_worker` ke `ruang_sehat` dan pengambil event Keycloak
+/// (ADR-011 butir 10). Proses ini tidak memegang kredensial relay/penulis audit (ADR-009 butir 3).
+#[derive(Debug, Clone)]
+pub struct WorkerConfig {
+    /// `LOG_LEVEL` (dan `HTTP_BIND`, tidak dipakai proses ini).
+    pub base: BaseConfig,
+    /// `WORKER_DATABASE_URL`: login `rs_worker` (anggota `rs_app`) ke `ruang_sehat` (rahasia).
+    pub database_url: Sensitive<String>,
+    /// Pengambil event Keycloak (`KEYCLOAK_ADMIN_URL`, `KEYCLOAK_EVENT_*`).
+    pub keycloak_events: KeycloakEventConfig,
+    /// `WORKER_VALKEY_URL`: Valkey aplikasi yang sama dengan `API_VALKEY_URL`, untuk menyalin pencabutan sesi
+    /// dari event LOGOUT Keycloak (TD-27; rahasia). Valkey mati tidak menghentikan pengambil: pencabutan tetap
+    /// di PostgreSQL dan API memakai jalur cadangan (RT-18).
+    pub valkey_url: Sensitive<String>,
+    /// `WORKER_VALKEY_OP_TIMEOUT_MS` (bawaan `valkey::DEFAULT_OP_TIMEOUT_MS`).
+    pub valkey_op_timeout_ms: u64,
+    /// Worker IdP (ADR-030): realm `IDP_WORKER_REALMS`; rahasia klien `manage-users` dibaca dari OpenBao KV saat
+    /// start, tidak dari lingkungan. `ApiConfig` tidak punya padanannya (KEPUTUSAN-305).
+    pub idp: IdpWorkerConfig,
+    /// Email aplikasi "Anda sudah punya akun" lewat SES (F1-T50, US-101 AC3, ADR-026 butir 7); `None` bila
+    /// `NOTICE_EMAIL_FROM` tidak diisi.
+    pub notice_email: Option<NoticeEmailConfig>,
 }
 
 impl WorkerConfig {
@@ -586,7 +653,7 @@ impl WorkerConfig {
             valkey_url: env.required_secret("WORKER_VALKEY_URL")?,
             valkey_op_timeout_ms: env
                 .optional_or("WORKER_VALKEY_OP_TIMEOUT_MS", valkey::DEFAULT_OP_TIMEOUT_MS)?,
-            registration: RegistrationConfig::load(env)?,
+            idp: IdpWorkerConfig::load(env)?,
             notice_email: NoticeEmailConfig::load(env)?,
         })
     }
@@ -717,6 +784,15 @@ mod tests {
                 "http://127.0.0.1:18081/realms/pasien/protocol/openid-connect/certs",
             ),
             ("AUTH_PATIENT_AUDIENCE", "rs-patient-api"),
+            (
+                "AUTH_CORPORATE_ISSUER",
+                "https://auth.ruang-sehat.invalid/realms/korporat",
+            ),
+            (
+                "AUTH_CORPORATE_JWKS_URL",
+                "http://127.0.0.1:18081/realms/korporat/protocol/openid-connect/certs",
+            ),
+            ("AUTH_CORPORATE_AUDIENCE", "rs-corporate-api"),
             ("OPENBAO_ADDR", "http://127.0.0.1:18200"),
             ("OPENBAO_TOKEN", "token-uji-sintetis-api"),
             ("NIK_BLIND_INDEX_KV_PATH", "ruang-sehat/blind-index/nik"),
@@ -732,17 +808,60 @@ mod tests {
                 "sintetis-uji-rahasia-0123456789abcdef",
             ),
             ("OBJECT_STORAGE_BUCKET_PREFIX", "rs-local-"),
-            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
-            (
-                "KEYCLOAK_REGISTRAR_SECRET",
-                "sintetis-registrar-0123456789abcdef",
-            ),
         ];
         for (k, v) in extra {
             all.retain(|(ek, _)| ek != k);
             all.push((k, v));
         }
         EnvSource::from_pairs(all)
+    }
+
+    // trace: ADR-030 langkah 3 (api tanpa rahasia manage-users)
+    #[test]
+    fn api_config_never_carries_idp_worker_secret() {
+        let c = ApiConfig::load(&api_env(&[
+            ("IDP_WORKER_REALMS", "korporat"),
+            (
+                "IDP_WORKER_KV_PATH_KORPORAT",
+                "rs/keycloak/korporat/idp-worker",
+            ),
+            ("IDP_WORKER_CLIENT_SECRET", "rahasia-sintetis-manage-users"),
+        ]))
+        .unwrap();
+        let dump = format!("{c:?}");
+        assert!(!dump.contains("rahasia-sintetis-manage-users"));
+        assert!(!dump.contains("idp-worker"));
+        assert!(!dump.contains("IdpWorker"));
+    }
+
+    #[test]
+    fn worker_idp_is_disabled_unless_configured_and_then_fails_closed() {
+        let base = [
+            (
+                "WORKER_DATABASE_URL",
+                "postgres://rs_worker@127.0.0.1/ruang_sehat",
+            ),
+            ("WORKER_VALKEY_URL", "redis://127.0.0.1:16379"),
+            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18080"),
+            ("KEYCLOAK_EVENT_SECRET_PASIEN", "s1"),
+            ("KEYCLOAK_EVENT_SECRET_ADMIN", "s2"),
+            ("KEYCLOAK_EVENT_SECRET_KORPORAT", "s3"),
+        ];
+        let c = WorkerConfig::load(&EnvSource::from_pairs(base)).unwrap();
+        assert!(!c.idp.enabled());
+        let mut with_realm: Vec<(&str, &str)> = base.to_vec();
+        with_realm.push(("IDP_WORKER_REALMS", "korporat"));
+        let e = WorkerConfig::load(&EnvSource::from_pairs(with_realm.clone())).unwrap_err();
+        assert_eq!(e.kind(), ConfigErrorKind::Missing);
+        with_realm.push((
+            "IDP_WORKER_KV_PATH_KORPORAT",
+            "rs/keycloak/korporat/idp-worker",
+        ));
+        with_realm.push(("OPENBAO_ADDR", "http://127.0.0.1:18200"));
+        with_realm.push(("OPENBAO_TOKEN", "token-uji-sintetis-worker"));
+        let c = WorkerConfig::load(&EnvSource::from_pairs(with_realm)).unwrap();
+        assert!(c.idp.enabled());
+        assert!(!format!("{c:?}").contains("token-uji-sintetis-worker"));
     }
 
     fn email_relay_env(extra: &[(&'static str, &'static str)]) -> EnvSource {
@@ -828,6 +947,7 @@ mod tests {
         assert_eq!(c.database_max_connections.get(), 20);
         assert_eq!(c.admin_realm.audience, "rs-backoffice-api");
         assert_eq!(c.patient_realm.audience, "rs-patient-api");
+        assert_eq!(c.corporate_realm.audience, "rs-corporate-api");
         assert_eq!(c.identity_keys.transit_mount, "transit");
         assert_eq!(c.identity_keys.transit_key, "rs-dek-kek");
         assert_eq!(c.identity_keys.blind_index_kv_mount, "secret");
@@ -840,19 +960,74 @@ mod tests {
                 global: 3_000
             }
         );
-        assert_eq!(
-            c.registration.ip_budget,
-            RateBudget {
-                per_source: 30,
-                global: 3_000
-            }
-        );
-        assert_eq!(c.registration.credential.client_id, "rs-backend-registrar");
+        assert!(c.trusted_proxies.is_empty(), "bawaan tanpa proxy tepercaya");
         // Rahasia tidak muncul di Debug (KEPUTUSAN-132).
         let dbg = format!("{c:?}");
         assert!(!dbg.contains("postgres://"), "{dbg}");
         assert!(!dbg.contains("0123456789abcdef"), "{dbg}");
         assert!(!dbg.contains("token-uji-sintetis-api"), "{dbg}");
+    }
+
+    // trace: TD-22, KEPUTUSAN-400 (daftar proxy tepercaya; nilai tidak valid = start gagal tanpa mencetak nilai)
+    #[test]
+    fn trusted_proxy_cidrs_are_parsed_and_invalid_values_fail_start() {
+        let c = ApiConfig::load(&api_env(&[(
+            "TRUSTED_PROXY_CIDRS",
+            "172.30.0.10/32, 10.10.0.0/24",
+        )]))
+        .unwrap();
+        assert_eq!(c.trusted_proxies.len(), 2);
+        assert!(!format!("{c:?}").contains("172.30.0.10"));
+        for bad in [
+            "",
+            "0.0.0.0/0",
+            "10.0.0.1/8",
+            "caddy",
+            "10.0.0.0/8,",
+            "198.51.100.77:80",
+        ] {
+            let e = ApiConfig::load(&api_env(&[("TRUSTED_PROXY_CIDRS", bad)])).unwrap_err();
+            assert_eq!(e.name(), "TRUSTED_PROXY_CIDRS", "{bad:?}");
+            let shown = e.to_string();
+            assert!(
+                !shown.contains("198.51.100.77") && !shown.contains("caddy"),
+                "{shown}"
+            );
+        }
+    }
+
+    // trace: KEPUTUSAN-403 (production tanpa proxy tepercaya = start gagal; staging/local boleh tanpa)
+    #[test]
+    fn production_requires_trusted_proxy_cidrs() {
+        let prod = [
+            ("DEPLOY_ENV", "production"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+        ];
+        let e = ApiConfig::load(&api_env(&prod)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "TRUSTED_PROXY_CIDRS")
+        );
+        let mut with = prod.to_vec();
+        with.push(("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"));
+        assert_eq!(
+            ApiConfig::load(&api_env(&with))
+                .unwrap()
+                .trusted_proxies
+                .len(),
+            1
+        );
+        let staging = [
+            ("DEPLOY_ENV", "staging"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+        ];
+        assert!(ApiConfig::load(&api_env(&staging)).is_ok());
     }
 
     #[test]
@@ -877,14 +1052,15 @@ mod tests {
             "AUTH_PATIENT_ISSUER",
             "AUTH_PATIENT_JWKS_URL",
             "AUTH_PATIENT_AUDIENCE",
+            "AUTH_CORPORATE_ISSUER",
+            "AUTH_CORPORATE_JWKS_URL",
+            "AUTH_CORPORATE_AUDIENCE",
             "OPENBAO_ADDR",
             "OPENBAO_TOKEN",
             "NIK_BLIND_INDEX_KV_PATH",
             "API_DEK_CACHE_TTL_SECONDS",
             "API_DEK_CACHE_CAPACITY",
             "OBJECT_STORAGE_ENDPOINT",
-            "KEYCLOAK_ADMIN_URL",
-            "KEYCLOAK_REGISTRAR_SECRET",
         ] {
             let pairs: Vec<(&str, &str)> = [
                 ("API_DATABASE_URL", "postgres://x"),
@@ -895,6 +1071,9 @@ mod tests {
                 ("AUTH_PATIENT_ISSUER", "https://p"),
                 ("AUTH_PATIENT_JWKS_URL", "http://127.0.0.1:1/p"),
                 ("AUTH_PATIENT_AUDIENCE", "p"),
+                ("AUTH_CORPORATE_ISSUER", "https://k"),
+                ("AUTH_CORPORATE_JWKS_URL", "http://127.0.0.1:1/k"),
+                ("AUTH_CORPORATE_AUDIENCE", "k"),
                 ("OPENBAO_ADDR", "http://127.0.0.1:1"),
                 ("OPENBAO_TOKEN", "t"),
                 ("NIK_BLIND_INDEX_KV_PATH", "rs/nik"),
@@ -910,11 +1089,6 @@ mod tests {
                     "sintetis-uji-rahasia-0123456789abcdef",
                 ),
                 ("OBJECT_STORAGE_BUCKET_PREFIX", "rs-local-"),
-                ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
-                (
-                    "KEYCLOAK_REGISTRAR_SECRET",
-                    "sintetis-registrar-0123456789abcdef",
-                ),
             ]
             .into_iter()
             .filter(|(k, _)| *k != missing)
@@ -952,25 +1126,14 @@ mod tests {
             ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
             ("KEYCLOAK_EVENT_SECRET_PASIEN", "rahasia-pasien"),
             ("KEYCLOAK_EVENT_SECRET_ADMIN", "rahasia-admin"),
-            ("KEYCLOAK_REGISTRAR_SECRET", "rahasia-registrar"),
-            ("DEPLOY_ENV", "local"),
-            ("NOTICE_EMAIL_FROM", "noreply@uji.invalid"),
-            ("NOTICE_SES_CONFIGURATION_SET", "rs-aplikasi"),
-            ("OPENBAO_ADDR", "http://127.0.0.1:8200"),
-            ("OPENBAO_TOKEN", "token-rahasia-uji"),
-            ("SES_CREDENTIALS_KV_PATH", "ruang-sehat/ses/worker"),
+            ("KEYCLOAK_EVENT_SECRET_KORPORAT", "rahasia-korporat"),
             (
                 "WORKER_VALKEY_URL",
                 "redis://:rahasia-valkey@127.0.0.1:16379",
             ),
         ]);
         let c = WorkerConfig::load(&ok).unwrap();
-        assert_eq!(c.keycloak_events.options().realms.len(), 2);
-        assert_eq!(c.registration.verify_client_id, "rs-pasien-mobile");
-        assert_eq!(
-            c.notice_email.from_header(),
-            "Ruang Sehat <noreply@uji.invalid>"
-        );
+        assert_eq!(c.keycloak_events.options().realms.len(), 3);
         assert_eq!(c.valkey_op_timeout_ms, valkey::DEFAULT_OP_TIMEOUT_MS);
         let dbg = format!("{c:?}");
         assert!(!dbg.contains("postgres://") && !dbg.contains("rahasia"));
@@ -979,6 +1142,7 @@ mod tests {
             ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
             ("KEYCLOAK_EVENT_SECRET_PASIEN", "x"),
             ("KEYCLOAK_EVENT_SECRET_ADMIN", "x"),
+            ("KEYCLOAK_EVENT_SECRET_KORPORAT", "x"),
         ]);
         assert_eq!(
             WorkerConfig::load(&no_valkey).unwrap_err().name(),
@@ -998,5 +1162,39 @@ mod tests {
             WorkerConfig::load(&no_secret).unwrap_err().name(),
             "KEYCLOAK_EVENT_SECRET_ADMIN"
         );
+    }
+
+    // trace: review T1 F1-T102 (jalur qpdf wajib absolut; kosong = tidak dipasang; temp dir dari env)
+    #[test]
+    fn pdf_inspector_requires_an_absolute_qpdf_path() {
+        let load = |pairs: &[(&'static str, &'static str)]| {
+            load_pdf_inspector(&EnvSource::from_pairs(pairs.to_vec()))
+        };
+        assert!(load(&[]).unwrap().is_none());
+        assert!(
+            load(&[("PDF_INSPECTOR_QPDF_PATH", "  ")])
+                .unwrap()
+                .is_none()
+        );
+        for relative in ["qpdf", "./qpdf", "bin/qpdf", "../qpdf"] {
+            let e = load(&[("PDF_INSPECTOR_QPDF_PATH", relative)]).unwrap_err();
+            assert_eq!(e.name(), "PDF_INSPECTOR_QPDF_PATH", "{relative}");
+        }
+        let c = load(&[
+            ("PDF_INSPECTOR_QPDF_PATH", "/usr/bin/qpdf"),
+            ("PDF_INSPECTOR_TEMP_DIR", "/var/lib/ruang-sehat/pdf"),
+            ("PDF_INSPECTOR_TIMEOUT_SECONDS", "20"),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(c.program, PathBuf::from("/usr/bin/qpdf"));
+        assert_eq!(c.temp_dir, PathBuf::from("/var/lib/ruang-sehat/pdf"));
+        assert_eq!((c.timeout.as_secs(), c.cpu_limit_seconds), (20, 25));
+        let e = load(&[
+            ("PDF_INSPECTOR_QPDF_PATH", "/usr/bin/qpdf"),
+            ("PDF_INSPECTOR_TIMEOUT_SECONDS", "0"),
+        ])
+        .unwrap_err();
+        assert_eq!(e.name(), "PDF_INSPECTOR_TIMEOUT_SECONDS");
     }
 }

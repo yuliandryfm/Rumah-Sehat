@@ -1,6 +1,5 @@
 //! Klien Admin REST Keycloak minimal untuk pengambil event (F1-T34; ADR-011 butir 10) dan pengelolaan
-//! pengguna realm `admin` (F1-T65, US-208), beserta transport HTTP dan token client credentials yang dipakai
-//! juga klien pendaftaran `registrar` (F1-T50).
+//! pengguna realm `admin` (F1-T65, US-208).
 //!
 //! - Token akses: grant `client_credentials` klien layanan `rs-backend-event-reader` per realm, yang hanya
 //!   memegang peran `realm-management/view-events` dan cakupan `kc-admin-api` (audience Admin REST Keycloak
@@ -40,8 +39,6 @@ const MAX_TOKEN_BYTES: usize = 64 * 1024;
 const MAX_EVENTS_BYTES: usize = 2 * 1024 * 1024;
 /// Token dianggap kedaluwarsa sekian detik sebelum `expires_in`.
 const TOKEN_SKEW_SECONDS: i64 = 30;
-/// Batas panjang header `Location` yang dibaca.
-const MAX_LOCATION_BYTES: usize = 2048;
 
 /// Kegagalan Admin REST. Tidak memuat isi respons, URL, maupun rahasia.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,46 +121,16 @@ impl fmt::Debug for RealmCredential {
     }
 }
 
-/// Token akses klien layanan beserta batas pakainya.
-pub(super) struct CachedToken {
-    pub(super) value: Sensitive<String>,
-    pub(super) valid_until: OffsetDateTime,
-}
-
-/// Badan permintaan ke Keycloak. Keduanya dapat memuat rahasia (rahasia klien, password), jadi selalu
-/// `Sensitive`.
-pub(super) enum Body {
-    /// `application/x-www-form-urlencoded`.
-    Form(Sensitive<String>),
-    /// `application/json`.
-    Json(Sensitive<Vec<u8>>),
-}
-
-/// Jawaban HTTP Keycloak: status, header `Location` (bila ada dan ASCII), dan isi yang dibatasi ukurannya.
-pub(super) struct Reply {
-    pub(super) status: StatusCode,
-    pub(super) location: Option<String>,
-    pub(super) body: Bytes,
-}
-
-/// Transport HTTP/1.1 ke Keycloak di alamat loopback (satu koneksi per permintaan, batas waktu per permintaan).
-pub(super) struct Transport {
-    addr: SocketAddr,
-    host_header: HeaderValue,
-    timeout: Duration,
-}
-
-impl fmt::Debug for Transport {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Transport")
-            .field("addr", &self.addr)
-            .finish_non_exhaustive()
-    }
+struct CachedToken {
+    value: Sensitive<String>,
+    valid_until: OffsetDateTime,
 }
 
 /// Klien Admin REST event Keycloak.
 pub struct KeycloakClient {
-    transport: Transport,
+    addr: SocketAddr,
+    host_header: HeaderValue,
+    timeout: Duration,
     credentials: HashMap<IdpRealm, RealmCredential>,
     tokens: Mutex<HashMap<IdpRealm, CachedToken>>,
 }
@@ -171,7 +138,7 @@ pub struct KeycloakClient {
 impl fmt::Debug for KeycloakClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("KeycloakClient")
-            .field("transport", &self.transport)
+            .field("addr", &self.addr)
             .finish_non_exhaustive()
     }
 }
@@ -180,6 +147,21 @@ impl fmt::Debug for KeycloakClient {
 struct TokenResponse {
     access_token: String,
     expires_in: Option<i64>,
+}
+
+/// Isi permintaan.
+enum Body {
+    /// `application/x-www-form-urlencoded` (permintaan token; memuat rahasia klien).
+    Form(Sensitive<String>),
+    /// `application/json`.
+    Json(Vec<u8>),
+}
+
+/// Jawaban HTTP mentah (dibaca juga klien pekerja IdP `idp_worker_client`, ADR-030).
+pub(super) struct Reply {
+    pub(super) status: StatusCode,
+    pub(super) location: Option<String>,
+    pub(super) body: Bytes,
 }
 
 /// Batas ukuran jawaban Admin REST pengguna (byte).
@@ -213,8 +195,12 @@ impl KeycloakClient {
         timeout: Duration,
         credentials: HashMap<IdpRealm, RealmCredential>,
     ) -> Result<Self, InvalidKeycloakAddress> {
+        let host_header =
+            HeaderValue::from_str(&addr.0.to_string()).map_err(|_| InvalidKeycloakAddress)?;
         Ok(Self {
-            transport: Transport::new(addr, timeout)?,
+            addr: addr.0,
+            host_header,
+            timeout,
             credentials,
             tokens: Mutex::new(HashMap::new()),
         })
@@ -244,7 +230,6 @@ impl KeycloakClient {
         for attempt in 0..2 {
             let token = self.token(realm, clock).await?;
             let reply = self
-                .transport
                 .send(Method::GET, &path, Some(&token), None, MAX_EVENTS_BYTES)
                 .await?;
             if reply.status == StatusCode::UNAUTHORIZED && attempt == 0 {
@@ -262,7 +247,9 @@ impl KeycloakClient {
     }
 
     /// Permintaan Admin REST dengan token klien layanan realm; token dicoba ulang sekali bila ditolak (401).
-    async fn admin_call(
+    /// Selain berkas ini hanya dipanggil klien pekerja IdP (`idp_worker_client`, ADR-030; dijaga arch-check
+    /// `idp-admin-client`).
+    pub(super) async fn admin_call(
         &self,
         realm: IdpRealm,
         method: Method,
@@ -273,12 +260,11 @@ impl KeycloakClient {
         for attempt in 0..2 {
             let token = self.token(realm, clock).await?;
             let reply = self
-                .transport
                 .send(
                     method.clone(),
                     path,
                     Some(&token),
-                    json.clone().map(|j| Body::Json(Sensitive::new(j))),
+                    json.clone().map(Body::Json),
                     MAX_USER_BYTES,
                 )
                 .await?;
@@ -409,36 +395,6 @@ impl KeycloakClient {
             .credentials
             .get(&realm)
             .ok_or(KeycloakError::Token(0))?;
-        let fresh = self.transport.client_token(realm, cred, now).await?;
-        let value = fresh.value.clone();
-        tokens.insert(realm, fresh);
-        Ok(value)
-    }
-}
-
-impl Transport {
-    /// Transport ke `addr` dengan batas waktu per permintaan `timeout`.
-    pub(super) fn new(
-        addr: KeycloakAddress,
-        timeout: Duration,
-    ) -> Result<Self, InvalidKeycloakAddress> {
-        let host_header =
-            HeaderValue::from_str(&addr.0.to_string()).map_err(|_| InvalidKeycloakAddress)?;
-        Ok(Self {
-            addr: addr.0,
-            host_header,
-            timeout,
-        })
-    }
-
-    /// Token client credentials klien layanan `cred` di realm `realm`; masa pakainya `expires_in` dikurangi
-    /// `TOKEN_SKEW_SECONDS` (maksimal 1 jam).
-    pub(super) async fn client_token(
-        &self,
-        realm: IdpRealm,
-        cred: &RealmCredential,
-        now: OffsetDateTime,
-    ) -> Result<CachedToken, KeycloakError> {
         let form = format!(
             "grant_type=client_credentials&client_id={}&client_secret={}",
             form_encode(&cred.client_id),
@@ -460,14 +416,18 @@ impl Transport {
         let parsed: TokenResponse =
             serde_json::from_slice(&reply.body).map_err(|_| KeycloakError::Json)?;
         let lifetime = parsed.expires_in.unwrap_or(60).clamp(0, 3600) - TOKEN_SKEW_SECONDS;
-        Ok(CachedToken {
-            value: Sensitive::new(parsed.access_token),
-            valid_until: now + time::Duration::seconds(lifetime.max(0)),
-        })
+        let value = Sensitive::new(parsed.access_token);
+        tokens.insert(
+            realm,
+            CachedToken {
+                value: value.clone(),
+                valid_until: now + time::Duration::seconds(lifetime.max(0)),
+            },
+        );
+        Ok(value)
     }
 
-    /// Satu permintaan dengan batas waktu keseluruhan (koneksi, kirim, baca isi sampai `limit` byte).
-    pub(super) async fn send(
+    async fn send(
         &self,
         method: Method,
         path: &str,
@@ -520,7 +480,7 @@ impl Transport {
             }
             Some(Body::Json(j)) => {
                 builder = builder.header(header::CONTENT_TYPE, "application/json");
-                Full::new(Bytes::from(j.into_inner()))
+                Full::new(Bytes::from(j))
             }
             None => Full::new(Bytes::new()),
         };
@@ -535,7 +495,6 @@ impl Transport {
                 .headers()
                 .get(header::LOCATION)
                 .and_then(|v| v.to_str().ok())
-                .filter(|v| v.len() <= MAX_LOCATION_BYTES)
                 .map(str::to_string);
             let collected = Limited::new(response.into_body(), limit)
                 .collect()
@@ -553,9 +512,8 @@ impl Transport {
     }
 }
 
-/// `application/x-www-form-urlencoded` dan komponen query URL: karakter tak-cadangan RFC 3986 apa adanya,
-/// sisanya `%XX`.
-pub(super) fn form_encode(s: &str) -> String {
+/// `application/x-www-form-urlencoded`: karakter tak-cadangan RFC 3986 apa adanya, sisanya `%XX`.
+fn form_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {

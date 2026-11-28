@@ -66,7 +66,8 @@ db/roles/               bootstrap klaster idempoten oleh superuser: role, atribu
 openapi/                spesifikasi OpenAPI hasil generate (di-commit) + asyncapi/
 infra/                  Compose per lingkungan, Caddyfile, LiveKit, realm Keycloak,
                         policy OpenBao, pgBackRest, Prometheus/Loki/alert rules, skrip deploy
-scripts/verify.sh       pintu verifikasi tunggal
+scripts/verify.sh       pintu verifikasi tunggal (cache sidik isi lokal, KEPUTUSAN-301)
+scripts/verify-penuh.sh verify.sh tanpa cache sidik, untuk jadwal tiap malam
 docs/
 ```
 
@@ -464,6 +465,7 @@ Audit trail dibuat aplikasi lewat **satu pustaka**, crate `audit`, yang dipakai 
 6. Field wajib PRD §7.2 (aktor, aksi, objek, sumber, hasil, ID korelasi, dan subjek data bila ada) diisi dari `RequestContext`, bukan disusun ulang di setiap handler.
 7. Kode event mengikuti PRD §7.1 (E-01–E-18; E-18 dari CR-021, PRD v1.3). Story yang menyentuh aksi sensitif wajib mencatat event-nya (ADR-005 konsekuensi, Definition of Done).
 8. **Transaksi yang mencatat audit dipegang pustaka** (F1-T23, review keamanan BLOKIR-2): use case memanggil `audit::in_audited_tx(&pool, &clock, |conn| ...)`. Pustaka memulai transaksi tingkat atas, menjalankan aksi bisnis dengan `conn` (`&mut PgConnection`, diteruskan ke repository dan fungsi `api.rs` modul lain sebagai `&mut Tx`, §1.3), menulis event yang dikembalikan aksi ke `audit_outbox`, lalu commit. Aksi tidak pernah memegang objek transaksi tingkat atas, jadi savepoint di dalamnya ikut batal bila event gagal ditulis. Tidak ada API publik untuk menulis event ke transaksi milik pemanggil. Test arsitektur menolak penyebutan `audit_outbox` di luar crate `audit` (aturan `audit-outbox`) dan literal SQL kendali transaksi (`COMMIT`, `ROLLBACK`, `BEGIN`, `SAVEPOINT`, ...; aturan `tx-control`) di kode non-test. Ini **menggantikan** ilustrasi `audit::record(&mut tx, ...)` / `record_committed` / `record_detached` versi 1.0 dokumen ini.
+9. **Kelengkapan per kode event dan inventaris pemancar** (F1-T69, US-1501 AC1–AC2): `AuditEvent::finish` menjalankan `audit::check_payload` atas payload jadi dan menolak event yang kurang field wajib untuk kodenya (mis. E-07 tanpa subjek data atau tanpa before/after, E-02 yang tidak gagal, ID objek kosong di luar autentikasi IdP dengan subjek tidak dikenal); aturan lengkapnya di dokumentasi modul `crates/audit/src/requirements.rs`. Setiap berkas kode yang menyebut `EventCode::Exx` atau memanggil `AuditEvent::new` wajib terdaftar di `audit-event-coverage.toml` beserta test integrasi yang membaca payload tersimpan dan memanggil pemeriksa (`assert_event_complete` di `apps/rs-backend/tests/audit_support`); aturan arch-check `audit-coverage` menolak pemancar atau kode event baru tanpa entri. Efek eksternal yang dipicu pengguna (mis. undangan aktivasi Keycloak) dicatat **sebelum** efek dijalankan; kegagalan efeknya dicatat sebagai aksi yang sama dengan hasil gagal.
 
 ```rust
 // API reference implementation F1-T23 (crate audit); nama modul bisnis tetap ilustrasi.
@@ -551,6 +553,7 @@ Aturan khusus:
 - Hanya lewat berkas SQL murni di `db/migrations/<app|audit|rme>/` dengan sqlx-cli 0.9.1 `[SRC-182]`; maju saja (forward-only), pola expand/contract (ADR-019 butir 2) `[KEPUTUSAN-74]`. Perubahan manual di database dilarang `[DOK: CLAUDE.md]`.
 - Bagian deskripsi nama berkas snake_case (ADR-001); format awalan mengikuti sqlx-cli (diverifikasi Tahap 8).
 - **Dilarang** mengubah berkas migrasi yang sudah di-commit ke `main`; koreksi lewat migrasi baru.
+- **Setelah go-live**: `ADD CONSTRAINT` pada tabel besar (terutama kelas Log) memakai `NOT VALID` lalu `VALIDATE CONSTRAINT` di migrasi terpisah, dan `CREATE INDEX` memakai `CONCURRENTLY` (review DBA F1-T101 butir c).
 - **Hak per tabel** (`GRANT`/`REVOKE` sesuai kelas ADR-008) ditulis di berkas migrasi yang membuat atau mengubah tabelnya. `db/roles/` hanya berisi **bootstrap klaster** yang idempoten dan dijalankan superuser: role, atribut role, keanggotaan, skema, ekstensi, dan pencabutan hak `PUBLIC`; **tanpa password** (kredensial dari OpenBao, `[KEPUTUSAN-79]`) `[DOK: review/tahap-05-dba.md]` (N10, F-P08–F-P10).
 - **Dilarang** `DISABLE TRIGGER` atau `DROP TRIGGER tg_*_reject_*` di migrasi. Koreksi data kelas Transaksi dan Riwayat status hanya lewat baris pembalik atau versi baru (ADR-004), bukan dengan melepas trigger penolak. `scripts/verify.sh` menolak pola tersebut di berkas migrasi `[DOK: review/tahap-05-dba.md]`.
 - Setiap tabel baru: kelasnya tercatat di data dictionary (ADR-008); hak role sesuai kelas di migrasinya; trigger penolak untuk kelas Transaksi, Riwayat status, dan Log; partial unique `WHERE deleted_at IS NULL` untuk Master (ADR-003); RLS `FORCE` untuk tabel tenant RME (ADR-012 butir 6).

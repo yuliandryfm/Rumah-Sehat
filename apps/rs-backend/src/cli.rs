@@ -11,9 +11,12 @@ use crate::config::{
 };
 use crate::http_support::EnvelopeRenderer;
 use crate::modules::identity::api::{
-    AccountDirectory, EmailQuota, RESPONSE_FLOOR, Registration, RegistrationSettings,
+    AccountDirectory, CorporateHrAccounts, EmailQuota, PatientRegistrationGuard,
+    ProvisionerNotConfigured,
 };
-use crate::modules::platform::api::{DatabaseReadiness, FileStorage, ReadinessCheck};
+use crate::modules::platform::api::{
+    DatabaseReadiness, FileStorage, QpdfInspector, ReadinessCheck,
+};
 use crate::modules::privacy::api::ConsentTextReadiness;
 use crate::modules::profile::api::IdentityServices;
 use crate::rate_limit::RateLimiter;
@@ -27,7 +30,7 @@ use crypto::{
     DataKeyring, KeyEncryptionKey, Keyring, KeyringConfig, System, TransitConfig, TransitKek,
     constant_time_eq,
 };
-use foundation::{Clock, SystemClock};
+use foundation::{Clock, Sensitive, SystemClock};
 use observability::{BaseConfig, Component, ConfigError, EnvSource, JsonLogLayer, install};
 use platform_jobs::lock::RS_KEYCLOAK_EVENT_PULLER;
 use sqlx::postgres::PgPoolOptions;
@@ -308,19 +311,9 @@ fn run_email_relay(config: EmailRelayConfig) -> ExitCode {
 /// `worker`: pengambil event Keycloak E-01–E-04 ke `audit_outbox`, satu aktif (kunci 7001002), instans lain
 /// siaga; berhenti pada SIGINT/SIGTERM (ADR-011 butir 10, F1-T34).
 fn run_worker(config: WorkerConfig) -> ExitCode {
-    use crate::modules::identity::api::{
-        NoticeSender, PullerSettings, RegistrationJobSettings, RegistrationJobs, SesNoticeSender,
-        run_puller, run_registration_jobs,
-    };
+    use crate::modules::identity::api::{PullerSettings, run_idp_worker, run_puller};
     let Some(runtime) = runtime() else {
         return ExitCode::FAILURE;
-    };
-    let registrar = match config.registration.client() {
-        Ok(c) => Arc::new(c),
-        Err(_) => {
-            tracing::error!("keycloak_registrar_client_invalid");
-            return ExitCode::FAILURE;
-        }
     };
     let events = config.keycloak_events;
     let client = match events.client() {
@@ -336,6 +329,8 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         op_timeout: Duration::from_millis(config.valkey_op_timeout_ms),
     };
     let directory_url = config.database_url.clone();
+    let idp_config = config.idp.clone();
+    let notice = config.notice_email.clone();
     let settings = PullerSettings {
         options: events.options(),
         database_url: config.database_url,
@@ -347,9 +342,6 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         realms = settings.options.realms.len(),
         "worker_starting"
     );
-    let notice = config.notice_email;
-    let verify_client_id = config.registration.verify_client_id;
-    let jobs_db_url = settings.database_url.clone();
     let started = runtime.block_on(async move {
         // Pencabutan sesi dari event LOGOUT (TD-27): PostgreSQL sumber kebenaran, Valkey salinan (F1-T33).
         let Ok(valkey) = Valkey::connect_lazy(&valkey_config) else {
@@ -369,67 +361,42 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             Arc::clone(&clock),
             Duration::from_secs(crate::modules::identity::api::DEFAULT_ACCOUNT_CACHE_TTL_SECONDS),
         ));
-        // Job pendaftaran (F1-T50): kunci SES dari OpenBao saat start (rotasi = restart), email aplikasi lewat
-        // adaptor SES v2 langsung (ADR-026 butir 7).
-        let openbao = crypto::OpenBaoConfig {
-            address: notice.openbao_addr.clone(),
-            token: notice.openbao_token.clone(),
-            timeout: OPENBAO_TIMEOUT,
-        };
-        let credentials =
-            match ses::load_from_openbao(&openbao, &notice.ses_kv_mount, &notice.ses_kv_path).await
-            {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::error!(error = %e, "worker_ses_credentials_failed");
-                    return false;
-                }
-            };
-        let ses_client = match ses::SesClient::new(&ses::SesConfig {
-            local_endpoint: notice.ses_local_endpoint.clone(),
-            ca_file: notice.ses_ca_file.clone(),
-            timeout: Duration::from_millis(notice.ses_timeout_ms),
-            configuration_set: notice.ses_configuration_set.clone(),
-            credentials,
-        }) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::error!(error = %e, "worker_ses_setup_failed");
+        // Worker IdP (ADR-030): rahasia klien manage-users dibaca dari OpenBao KV di sini, gagal-tertutup.
+        let idp = match idp_worker(&idp_config, &directory_url, Arc::clone(&clock)).await {
+            Ok(w) => w,
+            Err(stage) => {
+                tracing::error!(stage, "idp_worker_start_failed");
                 return false;
             }
         };
-        let jobs_pool = match PgPoolOptions::new()
-            .max_connections(4)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect_lazy(jobs_db_url.expose())
+        // Email aplikasi "Anda sudah punya akun" (F1-T50, US-101 AC3): hanya bila NOTICE_EMAIL_FROM diisi.
+        let notices = match notice_worker(notice.as_ref(), &directory_url, Arc::clone(&clock)).await
         {
-            Ok(p) => p,
-            Err(_) => {
-                tracing::error!("worker_database_url_invalid");
+            Ok(n) => n,
+            Err(stage) => {
+                tracing::error!(stage, "notice_worker_start_failed");
                 return false;
             }
         };
-        let notices: Arc<dyn NoticeSender> = Arc::new(SesNoticeSender::new(
-            ses_client,
-            notice.from_address.clone(),
-            notice.from_header(),
-            Arc::clone(&clock),
-        ));
-        let jobs = Arc::new(RegistrationJobs::new(
-            jobs_pool,
-            registrar,
-            notices,
-            Arc::clone(&clock),
-            verify_client_id,
-        ));
-        let job_settings = RegistrationJobSettings {
-            poll_interval: Duration::from_secs(2),
-            lease: time::Duration::seconds(60),
-            backoff: (time::Duration::seconds(30), time::Duration::minutes(30)),
+        let notice_loop = async move {
+            match notices {
+                Some((jobs, settings)) => {
+                    crate::modules::identity::api::run_notice_jobs(jobs, settings).await;
+                }
+                None => std::future::pending::<()>().await,
+            }
+        };
+        let poll = idp_config.poll_interval();
+        let idp_loop = async move {
+            match idp {
+                Some(w) => run_idp_worker(w, poll).await,
+                None => std::future::pending::<()>().await,
+            }
         };
         tokio::select! {
-            () = run_puller(settings, client, clock, directory) => {}
-            () = run_registration_jobs(jobs, job_settings) => {}
+            () = run_puller(settings, client, Arc::clone(&clock), directory) => {}
+            () = idp_loop => {}
+            () = notice_loop => {}
             () = shutdown_signal() => {}
         }
         true
@@ -439,6 +406,102 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     }
     tracing::info!("worker_stopped");
     ExitCode::SUCCESS
+}
+
+/// Merakit pekerja email aplikasi (F1-T50): kunci SES dari OpenBao saat start (rotasi = restart), adaptor SES v2
+/// langsung (ADR-026 butir 7). `Ok(None)` = `NOTICE_EMAIL_FROM` tidak diisi. Galat = tahap (tanpa nilai rahasia).
+async fn notice_worker(
+    notice: Option<&crate::config::NoticeEmailConfig>,
+    database_url: &Sensitive<String>,
+    clock: Arc<dyn Clock>,
+) -> Result<
+    Option<(
+        Arc<crate::modules::identity::api::NoticeJobs>,
+        crate::modules::identity::api::NoticeJobSettings,
+    )>,
+    &'static str,
+> {
+    use crate::modules::identity::api::{
+        NoticeJobSettings, NoticeJobs, NoticeSender, SesNoticeSender,
+    };
+    let Some(notice) = notice else {
+        tracing::info!("notice_worker_disabled");
+        return Ok(None);
+    };
+    let openbao = crypto::OpenBaoConfig {
+        address: notice.openbao_addr.clone(),
+        token: notice.openbao_token.clone(),
+        timeout: OPENBAO_TIMEOUT,
+    };
+    let credentials = ses::load_from_openbao(&openbao, &notice.ses_kv_mount, &notice.ses_kv_path)
+        .await
+        .map_err(|_| "notice_ses_credentials")?;
+    let ses_client = ses::SesClient::new(&ses::SesConfig {
+        local_endpoint: notice.ses_local_endpoint.clone(),
+        ca_file: notice.ses_ca_file.clone(),
+        timeout: Duration::from_millis(notice.ses_timeout_ms),
+        configuration_set: notice.ses_configuration_set.clone(),
+        credentials,
+    })
+    .map_err(|_| "notice_ses_setup")?;
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_lazy(database_url.expose())
+        .map_err(|_| "notice_database_url")?;
+    let sender: Arc<dyn NoticeSender> = Arc::new(SesNoticeSender::new(
+        ses_client,
+        notice.from_address.clone(),
+        notice.from_header(),
+        Arc::clone(&clock),
+    ));
+    let jobs = Arc::new(NoticeJobs::new(pool, sender, clock));
+    let settings = NoticeJobSettings {
+        poll_interval: Duration::from_secs(2),
+        lease: time::Duration::seconds(60),
+        backoff: (time::Duration::seconds(30), time::Duration::minutes(30)),
+    };
+    tracing::info!("notice_worker_starting");
+    Ok(Some((jobs, settings)))
+}
+
+/// Merakit worker IdP (ADR-030) bila `IDP_WORKER_REALMS` diisi; `Ok(None)` = tidak dikonfigurasi. Galat = tahap
+/// (tanpa nilai rahasia).
+async fn idp_worker(
+    cfg: &crate::modules::identity::api::IdpWorkerConfig,
+    database_url: &Sensitive<String>,
+    clock: Arc<dyn Clock>,
+) -> Result<Option<crate::modules::identity::api::IdpWorker>, &'static str> {
+    use crate::modules::identity::api::{
+        IdpUserAdmin, IdpWorker, idp_job_types, load_idp_credentials,
+    };
+    if !cfg.enabled() {
+        tracing::info!("idp_worker_disabled");
+        return Ok(None);
+    }
+    let credentials = load_idp_credentials(cfg)
+        .await
+        .map_err(|_| "idp_worker_credentials")?;
+    let addr = cfg.keycloak_url.ok_or("idp_worker_keycloak_url")?;
+    let admin = IdpUserAdmin::new(addr, cfg.timeout(), credentials)
+        .map_err(|_| "idp_worker_keycloak_url")?;
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect_lazy(database_url.expose())
+        .map_err(|_| "idp_worker_database_url")?;
+    let jobs = platform_jobs::WorkerConfig::new(
+        platform_jobs::WorkerId::new("idp_worker").map_err(|_| "idp_worker_config")?,
+        idp_job_types().map_err(|_| "idp_worker_config")?,
+        cfg.batch_size(),
+        time::Duration::seconds(i64::from(cfg.lease_secs)),
+        platform_jobs::Backoff::new(time::Duration::seconds(5), time::Duration::minutes(10))
+            .map_err(|_| "idp_worker_config")?,
+    )
+    .map_err(|_| "idp_worker_config")?;
+    let worker =
+        IdpWorker::new(pool, clock, Arc::new(admin), jobs).map_err(|_| "idp_worker_config")?;
+    tracing::info!(realms = cfg.realms.realms().len(), "idp_worker_starting");
+    Ok(Some(worker))
 }
 
 /// `audit-verify`: verifikasi rantai harian (kunci 7001003) atau sekali (`AUDIT_VERIFY_ONCE`).
@@ -512,12 +575,22 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         .max_lifetime(Duration::from_secs(1800))
         .connect_lazy(config.database_url.expose())
         .map_err(|_| setup_failed("api_database_url"))?;
-    let files =
-        Arc::new(FileStorage::new(&config.files).map_err(|_| setup_failed("object_storage"))?);
+    let mut file_storage =
+        FileStorage::new(&config.files).map_err(|_| setup_failed("object_storage"))?;
+    // F1-T102: pemeriksa PDF (qpdf, KEPUTUSAN-86) hanya bila dikonfigurasi; tanpa itu PDF ditolak.
+    if let Some(qpdf) = &config.pdf_inspector {
+        // Direktori berkas sementara 0700 dan sisa `rs-pdf-*` proses sebelumnya dibersihkan (gagal cepat).
+        QpdfInspector::prepare(qpdf).map_err(|_| setup_failed("pdf_inspector_temp_dir"))?;
+        file_storage = file_storage.with_pdf_inspector(Arc::new(QpdfInspector::new(qpdf.clone())));
+    }
+    let files = Arc::new(file_storage);
     let jwks = HttpJwksSource::new(&config.admin_realm.jwks_url, Duration::from_secs(5))
         .map_err(|_| setup_failed("auth_admin_jwks_url"))?;
     let patient_jwks = HttpJwksSource::new(&config.patient_realm.jwks_url, Duration::from_secs(5))
         .map_err(|_| setup_failed("auth_patient_jwks_url"))?;
+    let corporate_jwks =
+        HttpJwksSource::new(&config.corporate_realm.jwks_url, Duration::from_secs(5))
+            .map_err(|_| setup_failed("auth_corporate_jwks_url"))?;
     let authenticator = Authenticator::new(
         AuthnConfig::with_defaults(
             Backend::RuangSehat,
@@ -539,6 +612,16 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
                     authorized_parties: Vec::new(),
                     jwks: Arc::new(patient_jwks),
                 },
+                // Realm korporat (F1-T100): endpoint /v1/corporate untuk HR perusahaan, audience sendiri
+                // (ADR-027 butir 2); token realm ini ditolak di endpoint lain dan sebaliknya.
+                RealmConfig {
+                    realm: Realm::Korporat,
+                    issuer: config.corporate_realm.issuer.clone(),
+                    audiences: vec![config.corporate_realm.audience.clone()],
+                    algorithms: vec![Algorithm::RS256],
+                    authorized_parties: Vec::new(),
+                    jwks: Arc::new(corporate_jwks),
+                },
             ],
         ),
         Arc::clone(&clock),
@@ -554,23 +637,8 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         op_timeout: Duration::from_millis(config.valkey_op_timeout_ms),
     })
     .map_err(|_| setup_failed("api_valkey_url"))?;
-    // Pendaftaran pasien (F1-T50): klien Admin REST realm pasien, kuota email per alamat di Valkey.
-    let registrar = config
-        .registration
-        .client()
-        .map_err(|_| setup_failed("keycloak_registrar"))?;
-    let registration = Registration::new(
-        pool.clone(),
-        Arc::clone(&clock),
-        Arc::new(registrar),
-        EmailQuota::new(valkey.clone()),
-        RateLimiter::with_window(config.registration.ip_budget, Duration::from_secs(3600)),
-        RateLimiter::with_window(config.registration.ip_budget, Duration::from_secs(3600)),
-        RegistrationSettings {
-            verify_client_id: config.registration.verify_client_id.clone(),
-            response_floor: RESPONSE_FLOOR,
-        },
-    );
+    // Kuota email per alamat tujuan untuk pendaftaran pasien dan kirim ulang verifikasi (F1-T50/F1-T51).
+    let email_quota = EmailQuota::new(valkey.clone());
     let identity = identity_services(
         &config,
         pool.clone(),
@@ -597,10 +665,20 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         ))),
     )
     .map_err(|_| setup_failed("denial_sink"))?;
+    // Kelola anggota HR (F1-T107). Penyedia realm `korporat` belum dipasang (ADR-030: klien
+    // `manage-users` hanya di worker, pemasangan task terpisah): tanpa Admin REST.
+    let corporate_hr = Arc::new(CorporateHrAccounts::new(
+        pool.clone(),
+        Arc::clone(&clock),
+        Arc::clone(&directory),
+        Arc::new(ProvisionerNotConfigured),
+    ));
+    let production =
+        config.files.object_storage.deployment == object_storage::Deployment::Production;
     let mut readiness: Vec<Arc<dyn ReadinessCheck>> =
         vec![Arc::new(DatabaseReadiness::new(pool.clone()))];
     // KEPUTUSAN-289: production tidak siap selama teks persetujuan yang berlaku masih draf.
-    if config.files.object_storage.deployment == object_storage::Deployment::Production {
+    if production {
         readiness.push(Arc::new(ConsentTextReadiness::new(
             pool.clone(),
             Arc::clone(&clock),
@@ -616,18 +694,34 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
             identity: Arc::new(identity),
             public_content_limit: Arc::new(RateLimiter::new(config.public_rate)),
             public_image_limit: Arc::new(RateLimiter::new(config.public_rate)),
+            corporate_hr,
             consent_text_limit: Arc::new(RateLimiter::new(config.public_rate)),
-            registration: Arc::new(registration),
         },
     );
+    // KEPUTUSAN-400 (TD-22): X-Forwarded-For hanya dipercaya dari proxy di TRUSTED_PROXY_CIDRS. Hanya jumlahnya
+    // yang dicatat. Production tanpa daftar sudah ditolak saat memuat konfigurasi (KEPUTUSAN-403).
+    tracing::info!(
+        networks = config.trusted_proxies.len(),
+        "trusted_proxies_loaded"
+    );
+    let state = state.with_trusted_proxies(config.trusted_proxies.clone());
+    let state = state.with_patient_registration_guard(
+        PatientRegistrationGuard::standard().with_quota(email_quota),
+    );
+    // KEPUTUSAN-289: production juga menolak teks draf di jalur layanan, bukan hanya di probe kesiapan.
+    let state = if production {
+        state.reject_consent_drafts()
+    } else {
+        state
+    };
     let router = build_router(state, auth, directory.clone(), directory, denials).map_err(|e| {
         // Rute tanpa kebijakan atau kebijakan tidak valid: start gagal (KEPUTUSAN-127).
         tracing::error!("policy_setup_failed: {e}");
         std::io::Error::other("policy_setup_failed")
     })?;
     tracing::info!(bind = %listener.local_addr()?, "api_listening");
-    // Alamat peer TCP (ConnectInfo -> authz::ClientIp) untuk sumber audit dan batas laju per sumber. Di balik
-    // reverse proxy alamat ini milik proxy; IP klien asli `[TIDAK DIKETAHUI]` (docs/05-stack.md, PT-39).
+    // Alamat peer TCP (ConnectInfo -> authz::ClientIp) untuk sumber audit dan batas laju per sumber; dari proxy
+    // tepercaya diganti alamat klien dari X-Forwarded-For (KEPUTUSAN-400).
     router
         .serve_with_peer_addr(listener, shutdown_signal())
         .await

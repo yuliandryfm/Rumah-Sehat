@@ -1,4 +1,4 @@
-"""Test realm `pasien` dan `admin` sebagai kode terhadap Keycloak sungguhan (F1-T31, modul kritis T1).
+"""Test realm `pasien`, `admin`, dan `korporat` sebagai kode (korporat: F1-T85, F1-T87, F1-T88) terhadap Keycloak sungguhan (F1-T31, modul kritis T1).
 
 Dijalankan oleh scripts/keycloak-check.sh setelah konfigurasi diterapkan dengan keycloak-config-cli.
 Hanya pustaka standar Python 3. Semua user uji sintetis (domain .invalid) dan dihapus di akhir.
@@ -12,10 +12,6 @@ Dua kelompok pemeriksaan:
   siklus buat → undangan sekali pakai 24 jam → aktivasi (TOTP + password) → nonaktifkan → hapus;
 - klien layanan pengambil event `rs-backend-event-reader` (F1-T34): hanya client credentials,
   `realm-management/view-events`, cakupan `kc-admin-api`; bentuk event LOGIN_ERROR yang dipetakan backend.
-- klien layanan pendaftaran `rs-backend-registrar` (F1-T50, TD-30): realm pasien saja, hanya client credentials,
-  `realm-management/manage-users`, cakupan `kc-admin-api`; bentuk jawaban Admin REST yang diuraikan backend dan
-  penolakan hak di luar itu; tautan verifikasi email (F1-T51) berlaku sekali, tanpa perubahan saat dibuka ulang,
-  dan tidak berlaku setelah kedaluwarsa (mode relay).
 
 Jalur email (KC_CHECK_EMAIL_MODE):
 - `relay` (mode ephemeral, F1-T36/ADR-026): email realm dikirim apa adanya lewat SMTP realm (STARTTLS) ke relay
@@ -41,8 +37,8 @@ import secrets
 import subprocess
 import sys
 import time
-import urllib.parse
 import uuid
+import urllib.parse
 
 sys.dont_write_bytecode = True  # tanpa __pycache__ di repo
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -77,6 +73,9 @@ KC_CONTAINER = env("KC_CHECK_KC_CONTAINER") if EMAIL_MODE == "relay" else None
 SES_CONFIG_SET = env("KC_CHECK_SES_CONFIG_SET") if EMAIL_MODE == "relay" else None
 RINCI = os.environ.get("KC_CHECK_RINCI") == "1"
 
+# Audiens API backend per realm (AUTH_*_AUDIENCE di konfigurasi rs-backend; CR-028).
+AUDIENS_API = {"admin": "rs-backoffice-api", "korporat": "rs-corporate-api"}
+
 KLIEN = {
     "pasien": {
         "client_id": "rs-pasien-mobile",
@@ -88,12 +87,19 @@ KLIEN = {
         "redirect": env("RS_KC_BACKOFFICE_BFF_REDIRECT_URI"),
         "secret": env("RS_KC_BACKOFFICE_BFF_SECRET"),
     },
+    "korporat": {
+        "client_id": "rs-korporat-bff",
+        "redirect": env("RS_KC_KORPORAT_BFF_REDIRECT_URI"),
+        "secret": env("RS_KC_KORPORAT_BFF_SECRET"),
+    },
 }
 KLIEN_LAIN = {
     "admin": [("rs-portal-bff", env("RS_KC_PORTAL_BFF_REDIRECT_URI"), False)],
     "pasien": [],
+    "korporat": [],
 }
-SESI = {"pasien": (2592000, 7776000), "admin": (1800, 43200)}
+# korporat: idle 30 menit (US-1904 AC6, NFR-SEC-04), mutlak 12 jam (F1-T85)
+SESI = {"pasien": (2592000, 7776000), "admin": (1800, 43200), "korporat": (1800, 43200)}
 
 LULUS = 0
 GAGAL = 0
@@ -394,6 +400,18 @@ def cek_konfigurasi(realm):
             s = ADMIN.get(f"{realm}/clients/{c['id']}/client-secret")
             want = os.environ.get("RS_KC_" + cid.replace("rs-", "").replace("-", "_").upper() + "_SECRET")
             periksa(s.get("value") == want, f"[{realm}] klien {cid}: secret berasal dari variabel lingkungan saat penerapan")
+
+    # CR-028: token akses BFF wajib beraudiens API backend; tanpa mapper API menolak token (wrong_audience).
+    aud = AUDIENS_API.get(realm)
+    if aud is not None:
+        cid = KLIEN[realm]["client_id"]
+        c = next((c for c in klien if c["clientId"] == cid), {})
+        pm = c.get("protocolMappers") or []
+        am = [m for m in pm if m.get("protocolMapper") == "oidc-audience-mapper"]
+        cfg = (am[0].get("config") or {}) if len(am) == 1 else {}
+        periksa(len(pm) == 1 and len(am) == 1 and cfg.get("included.custom.audience") == aud
+                and cfg.get("access.token.claim") == "true" and cfg.get("id.token.claim") == "false",
+                f"[{realm}] klien {cid}: satu audience mapper ke {aud}, hanya di access token (CR-028)", str(cfg))
 
 
 # ------------------------------------------------------------------------------------- pemeriksaan perilaku
@@ -1306,188 +1324,6 @@ def cek_pembaca_event(realm):
             f"[{realm}] type event tak dikenal dijawab 500 (daftar type backend wajib persis nama EventType)")
 
 
-PENDAFTAR = "rs-backend-registrar"
-
-
-def cek_pendaftar():
-    """F1-T50 (ADR-011 butir 6, TD-30): klien layanan pendaftaran pasien `rs-backend-registrar` hanya di realm
-    `pasien`, hanya client credentials, peran efektif dan cakupan token persis `realm-management/manage-users`
-    (tidak ada peran lebih sempit untuk membuat user, SRC-640); operasi Admin REST yang dipakai backend
-    berbentuk seperti yang diuraikan backend; hak di luar itu ditolak."""
-    realm = "pasien"
-    print(f"== [{realm}] klien pendaftaran rs-backend api (F1-T50, TD-30)")
-    for lain in ("admin",):
-        ada = [c for c in ADMIN.get(f"{lain}/clients") if c["clientId"] == PENDAFTAR]
-        periksa(ada == [], f"[{lain}] tidak ada klien {PENDAFTAR} (hanya realm pasien)")
-    klien = {c["clientId"]: c for c in ADMIN.get(f"{realm}/clients")}
-    c = klien.get(PENDAFTAR)
-    if not periksa(c is not None, f"[{realm}] klien {PENDAFTAR} ada"):
-        return
-    periksa(c.get("publicClient") is False and c.get("serviceAccountsEnabled") is True
-            and c.get("standardFlowEnabled") is False and c.get("implicitFlowEnabled") is False
-            and c.get("directAccessGrantsEnabled") is False and c.get("fullScopeAllowed") is False
-            and not c.get("redirectUris"),
-            f"[{realm}] {PENDAFTAR}: rahasia, hanya client credentials, tanpa redirect, fullScopeAllowed mati")
-    cakupan = sorted(x["name"] for x in ADMIN.get(f"{realm}/clients/{c['id']}/default-client-scopes"))
-    opsional = ADMIN.get(f"{realm}/clients/{c['id']}/optional-client-scopes")
-    # `service_account` ditambahkan Keycloak sendiri untuk klien service account (klaim client_id/clientHost).
-    periksa("kc-admin-api" in cakupan and set(cakupan) <= {"kc-admin-api", "service_account"} and opsional == [],
-            f"[{realm}] {PENDAFTAR}: cakupan kc-admin-api (+ service_account bawaan), tanpa cakupan data pribadi", str(cakupan))
-    rahasia = os.environ.get("RS_KC_REGISTRAR_PASIEN_SECRET")
-    s = ADMIN.get(f"{realm}/clients/{c['id']}/client-secret")
-    periksa(rahasia and s.get("value") == rahasia, f"[{realm}] {PENDAFTAR}: secret berasal dari variabel lingkungan")
-    rm = ADMIN.get(f"{realm}/clients?clientId=realm-management")
-    sa = ADMIN.get(f"{realm}/clients/{c['id']}/service-account-user")
-    efektif = sorted(x["name"] for x in ADMIN.get(f"{realm}/users/{sa['id']}/role-mappings/clients/{rm[0]['id']}/composite"))
-    periksa(efektif == ["manage-users"], f"[{realm}] service account hanya realm-management/manage-users", str(efektif))
-    peta = sorted(x["name"] for x in ADMIN.get(f"{realm}/clients/{c['id']}/scope-mappings/clients/{rm[0]['id']}"))
-    periksa(peta == ["manage-users"], f"[{realm}] cakupan peran token klien hanya manage-users", str(peta))
-    realm_peran = [x["name"] for x in ADMIN.get(f"{realm}/users/{sa['id']}/role-mappings/realm/composite")]
-    periksa("impersonation" not in efektif and set(realm_peran) <= {"default-roles-pasien", "offline_access", "uma_authorization"},
-            f"[{realm}] service account tanpa impersonation dan tanpa peran realm tambahan", str(realm_peran))
-
-    r = k.request("POST", f"{BASE}/realms/{realm}/protocol/openid-connect/token",
-                  form={"grant_type": "client_credentials", "client_id": PENDAFTAR, "client_secret": rahasia or ""})
-    if not periksa(r.status == 200, f"[{realm}] token client credentials pendaftar terbit", f"HTTP {r.status}"):
-        return
-    h = {"Authorization": "Bearer " + r.json()["access_token"]}
-
-    def panggil(metode, path, body=None):
-        return k.request(metode, f"{BASE}/admin/realms/{path}", data=body, headers=h)
-
-    surel = f"t50-{secrets.token_hex(4)}@uji.invalid"
-    reg_id = str(uuid.uuid4())
-    tubuh = {"username": surel, "email": surel, "enabled": True, "emailVerified": False,
-             "requiredActions": ["VERIFY_EMAIL"], "attributes": {"rs_registration_id": [reg_id]},
-             "credentials": [{"type": "password", "value": "Uji-" + secrets.token_hex(8), "temporary": False}]}
-    r = panggil("POST", f"{realm}/users", tubuh)
-    lokasi = r.location or ""
-    uid = lokasi.rsplit("/", 1)[-1]
-    if not periksa(r.status == 201 and lokasi.endswith(f"/admin/realms/{realm}/users/{uid}") and len(uid) == 36,
-                   f"[{realm}] pendaftar membuat user: 201 + Location .../users/<uuid>", f"HTTP {r.status}"):
-        return
-    USER_UJI.append((realm, uid))
-    r = panggil("POST", f"{realm}/users", dict(tubuh, username=surel.upper(), email=surel.upper()))
-    periksa(r.status == 409 and "errorMessage" in (r.json() or {}),
-            f"[{realm}] email terdaftar (beda huruf) dijawab 409 errorMessage", f"HTTP {r.status}")
-    surel2 = f"t50-{secrets.token_hex(4)}@uji.invalid"
-    r = panggil("POST", f"{realm}/users", dict(tubuh, username=surel2, email=surel2,
-                                                credentials=[{"type": "password", "value": "pendek", "temporary": False}]))
-    periksa(r.status == 400 and (r.json() or {}).get("error") == "invalidPasswordMinLengthMessage",
-            f"[{realm}] password pendek dijawab 400 error=invalidPasswordMinLengthMessage", f"HTTP {r.status}")
-    r = panggil("POST", f"{realm}/users", dict(tubuh, username=surel2, email=surel2,
-                                                credentials=[{"type": "password", "value": surel2.upper(), "temporary": False}]))
-    periksa(r.status == 400 and (r.json() or {}).get("error") == "invalidPasswordNotEmailMessage",
-            f"[{realm}] password = email (beda huruf) dijawab 400 error=invalidPasswordNotEmailMessage", f"HTTP {r.status}")
-    r = panggil("GET", f"{realm}/users?email={surel}&exact=true&briefRepresentation=true&first=0&max=2")
-    daftar = r.json() if r.status == 200 else []
-    periksa(r.status == 200 and len(daftar) == 1 and daftar[0].get("id") == uid
-            and daftar[0].get("emailVerified") is False and daftar[0].get("email") == surel,
-            f"[{realm}] cari user berdasarkan email persis: id, email, emailVerified false", f"HTTP {r.status}")
-    rinci = ADMIN.get(f"{realm}/users/{uid}")
-    periksa(rinci.get("requiredActions") == ["VERIFY_EMAIL"] and rinci.get("username") == surel,
-            f"[{realm}] user baru: required action VERIFY_EMAIL, username = email huruf kecil")
-    # Review T1 F1-T50: ID permintaan pendaftaran di atribut user (profil user: hanya admin), dicari lewat q=.
-    up = {a["name"]: a for a in ADMIN.get(f"{realm}/users/profile").get("attributes", [])}
-    izin = up.get("rs_registration_id", {}).get("permissions", {})
-    periksa(izin.get("view") == ["admin"] and izin.get("edit") == ["admin"],
-            f"[{realm}] profil user: atribut rs_registration_id hanya dilihat/diubah admin", str(izin))
-    periksa((rinci.get("attributes") or {}).get("rs_registration_id") == [reg_id],
-            f"[{realm}] user baru menyimpan atribut rs_registration_id dari permintaan pendaftar")
-    def cari(nilai):
-        q = urllib.parse.quote(f"rs_registration_id:{nilai}", safe="")
-        return panggil("GET", f"{realm}/users?q={q}&exact=true&briefRepresentation=false&first=0&max=2")
-
-    r = cari(reg_id)
-    daftar = r.json() if r.status == 200 else []
-    periksa(r.status == 200 and len(daftar) == 1 and daftar[0].get("id") == uid
-            and (daftar[0].get("attributes") or {}).get("rs_registration_id") == [reg_id],
-            f"[{realm}] pendaftar menemukan user lewat q=rs_registration_id:<id> (representasi lengkap memuat atribut)",
-            f"HTTP {r.status} {len(daftar)}")
-    r = cari(str(uuid.uuid4()))
-    periksa(r.status == 200 and r.json() == [], f"[{realm}] ID permintaan lain tidak menemukan user", f"HTTP {r.status}")
-    r = cari(reg_id[:8])
-    periksa(r.status == 200 and r.json() == [], f"[{realm}] pencarian atribut persis (awalan ID tidak cocok)", f"HTTP {r.status}")
-    surel3 = f"t50-{secrets.token_hex(4)}@uji.invalid"
-    r = panggil("POST", f"{realm}/users", dict(tubuh, username=surel3, email=surel3,
-                                                attributes={"rs_registration_id": ["bukan-uuid"]}))
-    periksa(r.status == 400, f"[{realm}] atribut rs_registration_id bukan UUID ditolak 400 (validasi profil user)",
-            f"HTTP {r.status}")
-    if r.status == 201:
-        USER_UJI.append((realm, (r.location or "").rsplit("/", 1)[-1]))
-    hasil = {p: panggil(m, q).status for p, (m, q) in {
-        "clients": ("GET", f"{realm}/clients"), "events": ("GET", f"{realm}/events"),
-        "realm-lain": ("GET", "admin/users"), "impersonasi": ("POST", f"{realm}/users/{uid}/impersonation")}.items()}
-    hasil["ubah-realm"] = panggil("PUT", realm, {"registrationAllowed": True}).status
-    peran = [x for x in ADMIN.get(f"{realm}/clients/{rm[0]['id']}/roles") if x["name"] == "manage-realm"]
-    hasil["beri-manage-realm"] = panggil("POST", f"{realm}/users/{uid}/role-mappings/clients/{rm[0]['id']}", peran).status
-    periksa(all(v == 403 for v in hasil.values()),
-            f"[{realm}] pendaftar tidak dapat membaca klien/event, menyentuh realm lain, impersonasi, mengubah realm, "
-            "atau memberi peran admin", str(hasil))
-    periksa(ADMIN.get(realm).get("registrationAllowed") is False, f"[{realm}] registrationAllowed tetap mati")
-    r = panggil("DELETE", f"{realm}/users/{uid}")
-    periksa(r.status == 204, f"[{realm}] pendaftar menghapus user berdasarkan ID (kompensasi)", f"HTTP {r.status}")
-    r = panggil("DELETE", f"{realm}/users/{uid}")
-    periksa(r.status == 404, f"[{realm}] hapus ulang dijawab 404 (idempoten di backend)", f"HTTP {r.status}")
-
-
-def cek_tautan_verifikasi():
-    """F1-T51 (US-101 AC2, KEPUTUSAN-187): tautan verifikasi yang dikirim lewat klien pendaftar
-    (`send-verify-email` dengan `client_id=rs-pasien-mobile` dan `lifespan=86400`, sama dengan job backend)
-    memverifikasi email sekali; membuka tautan lagi tidak mengubah apa pun (email sudah terverifikasi);
-    tautan kedaluwarsa tidak memverifikasi (SRC-641, SRC-642). Hanya mode relay (email ditangkap tiruan SES)."""
-    realm = "pasien"
-    print(f"== [{realm}] tautan verifikasi email (F1-T51)")
-    rahasia = os.environ.get("RS_KC_REGISTRAR_PASIEN_SECRET")
-    r = k.request("POST", f"{BASE}/realms/{realm}/protocol/openid-connect/token",
-                  form={"grant_type": "client_credentials", "client_id": PENDAFTAR, "client_secret": rahasia or ""})
-    if not periksa(r.status == 200, f"[{realm}] token pendaftar untuk kirim verifikasi", f"HTTP {r.status}"):
-        return
-    h = {"Authorization": "Bearer " + r.json()["access_token"]}
-
-    def kirim(user, lifespan):
-        sebelum = daftar_email()
-        r = k.request("PUT", f"{BASE}/admin/realms/{realm}/users/{user.id}/send-verify-email"
-                             f"?client_id=rs-pasien-mobile&lifespan={lifespan}", headers=h)
-        nama, raw = baca_email(sebelum)
-        return r.status, (tautan_atur_ulang(raw) if raw else None)
-
-    def buka_sampai_selesai(tautan):
-        """Membuka tautan di peramban baru lalu mengikuti tautan konfirmasi (halaman info Keycloak)."""
-        b = k.Browser(BASE)
-        r = ikuti(b, b.open(tautan))
-        for _ in range(3):
-            lanjut = [x for _, x in k.Page(r.body).links if x and "login-actions/action-token" in x]
-            if not lanjut:
-                break
-            r = ikuti(b, b.open(k.unescape(lanjut[0])))
-        return r
-
-    ses_mode(200)
-    user = UserUji(realm, "verif", email_terverifikasi=False)
-    status, tautan = kirim(user, 86400)
-    if not periksa(status == 204 and tautan, f"[{realm}] send-verify-email lifespan 86400 lewat pendaftar terkirim",
-                   f"HTTP {status}"):
-        return
-    buka_sampai_selesai(tautan)
-    u = ADMIN.get(f"{realm}/users/{user.id}")
-    periksa(u.get("emailVerified") is True and "VERIFY_EMAIL" not in (u.get("requiredActions") or []),
-            f"[{realm}] tautan berlaku memverifikasi email dan menghapus required action VERIFY_EMAIL (AC2)")
-    r = buka_sampai_selesai(tautan)
-    u2 = ADMIN.get(f"{realm}/users/{user.id}")
-    periksa(u2.get("emailVerified") is True and u2 == u,
-            f"[{realm}] tautan yang sudah dipakai / email sudah terverifikasi: tidak ada perubahan (AC2)")
-
-    user2 = UserUji(realm, "verifbasi", email_terverifikasi=False)
-    status, tautan = kirim(user2, 1)
-    if periksa(status == 204 and tautan, f"[{realm}] tautan berumur 1 detik terkirim", f"HTTP {status}"):
-        time.sleep(3)
-        buka_sampai_selesai(tautan)
-        u = ADMIN.get(f"{realm}/users/{user2.id}")
-        periksa(u.get("emailVerified") is False,
-                f"[{realm}] tautan kedaluwarsa tidak memverifikasi email (AC2)")
-
-
 PENGELOLA = "rs-backend-admin-manager"
 
 
@@ -1689,6 +1525,282 @@ def cek_pasca_kunci():
         ADMIN.call("DELETE", nama)
 
 
+PEKERJA_IDP = "rs-backend-idp-worker"
+
+
+def cek_pekerja_idp(realm):
+    """ADR-030 langkah 4 (CR-026, F1-T50): klien worker IdP realm korporat dan pasien berhak minimum; atribut user profile
+    `rs_intent_id` hanya Admin dan tidak masuk token; siklus job IdP (apps/rs-backend modul identity,
+    idp_worker_client.rs) berjalan di Keycloak sungguhan: buat pengguna tanpa kredensial beratribut, cari menurut
+    atribut, baca kredensial, email aksi, nonaktifkan, akhiri sesi, hapus. Admin event setiap panggilan dicatat
+    (operationType/resourcePath/authDetails.clientId DIAMATI, dicetak untuk docs, ADR-030 butir 9)."""
+    print(f"== [{realm}] klien worker IdP rs-backend (ADR-030)")
+    klien = {c["clientId"]: c for c in ADMIN.get(f"{realm}/clients")}
+    c = klien.get(PEKERJA_IDP)
+    if realm not in ("korporat", "pasien"):
+        periksa(c is None, f"[{realm}] klien {PEKERJA_IDP} hanya ada di realm korporat dan pasien (langkah ini)")
+        return
+    if not periksa(c is not None, f"[{realm}] klien {PEKERJA_IDP} ada"):
+        return
+    periksa(c.get("publicClient") is False and c.get("serviceAccountsEnabled") is True
+            and c.get("standardFlowEnabled") is False and c.get("implicitFlowEnabled") is False
+            and c.get("directAccessGrantsEnabled") is False and c.get("fullScopeAllowed") is False
+            and not c.get("redirectUris"),
+            f"[{realm}] {PEKERJA_IDP}: rahasia, hanya client credentials, tanpa redirect, fullScopeAllowed mati")
+    cakupan = sorted(x["name"] for x in ADMIN.get(f"{realm}/clients/{c['id']}/default-client-scopes"))
+    periksa(set(cakupan) - {"service_account"} == {"kc-admin-api"},
+            f"[{realm}] {PEKERJA_IDP}: hanya cakupan kc-admin-api (+ service_account bawaan)", str(cakupan))
+    rahasia = os.environ.get(f"RS_KC_IDP_WORKER_{realm.upper()}_SECRET")
+    s = ADMIN.get(f"{realm}/clients/{c['id']}/client-secret")
+    periksa(rahasia and s.get("value") == rahasia, f"[{realm}] {PEKERJA_IDP}: secret berasal dari variabel lingkungan saat penerapan")
+    rm = ADMIN.get(f"{realm}/clients?clientId=realm-management")
+    sa = ADMIN.get(f"{realm}/clients/{c['id']}/service-account-user")
+    efektif = sorted(x["name"] for x in ADMIN.get(f"{realm}/users/{sa['id']}/role-mappings/clients/{rm[0]['id']}/composite"))
+    periksa(efektif == ["manage-users"], f"[{realm}] service account worker IdP hanya realm-management/manage-users", str(efektif))
+    peta = sorted(x["name"] for x in ADMIN.get(f"{realm}/clients/{c['id']}/scope-mappings/clients/{rm[0]['id']}"))
+    periksa(peta == ["manage-users"], f"[{realm}] cakupan peran token worker IdP hanya manage-users", str(peta))
+
+    # Atribut rs_intent_id: dideklarasikan, hanya Admin (lihat/ubah), tanpa mapper token.
+    profil = ADMIN.get(f"{realm}/users/profile")
+    atr = next((a for a in profil.get("attributes", []) if a.get("name") == "rs_intent_id"), None)
+    periksa(atr is not None and (atr.get("permissions") or {}).get("view") == ["admin"]
+            and (atr.get("permissions") or {}).get("edit") == ["admin"] and not atr.get("multivalued"),
+            f"[{realm}] user profile: rs_intent_id hanya Admin (view/edit admin), tunggal", str(atr))
+    mapper = [m for kl in ADMIN.get(f"{realm}/clients") for m in (kl.get("protocolMappers") or [])
+              if (m.get("config") or {}).get("user.attribute") == "rs_intent_id"]
+    mapper += [m for sc in ADMIN.get(f"{realm}/client-scopes") for m in (sc.get("protocolMappers") or [])
+               if (m.get("config") or {}).get("user.attribute") == "rs_intent_id"]
+    periksa(mapper == [], f"[{realm}] tidak ada protocol mapper untuk rs_intent_id", str([m.get("name") for m in mapper]))
+
+    r = k.request("POST", f"{BASE}/realms/{realm}/protocol/openid-connect/token",
+                  form={"grant_type": "client_credentials", "client_id": PEKERJA_IDP, "client_secret": rahasia or ""})
+    if not periksa(r.status == 200, f"[{realm}] token client credentials worker IdP terbit", f"HTTP {r.status}"):
+        return
+    tok_worker = r.json()["access_token"]
+    periksa("rs_intent_id" not in klaim(tok_worker), f"[{realm}] token worker tanpa klaim rs_intent_id")
+    h = {"Authorization": "Bearer " + tok_worker}
+
+    def panggil(metode, path, body=None):
+        return k.request(metode, f"{BASE}/admin/realms/{path}", headers=h, data=body)
+
+    asli = smtp_ke_penangkap(realm)
+    uid = None
+    try:
+        niat = str(uuid.uuid4())
+        surel = f"a30-{secrets.token_hex(4)}@uji.invalid"
+        r = panggil("POST", f"{realm}/users", {"username": surel, "email": surel, "enabled": True, "emailVerified": False,
+                                               "attributes": {"rs_intent_id": [niat]}})
+        lokasi = r.location or ""
+        periksa(r.status == 201 and "/users/" in lokasi, f"[{realm}] worker membuat pengguna beratribut rs_intent_id (201 + Location)", f"HTTP {r.status}")
+        if r.status != 201:
+            return
+        uid = lokasi.rsplit("/", 1)[1]
+        USER_UJI.append((realm, uid))
+        r = panggil("POST", f"{realm}/users", {"username": f"x{surel}", "email": f"x{surel}", "enabled": True,
+                                               "attributes": {"rs_intent_id": ["bukan-uuid"]}})
+        periksa(r.status == 400, f"[{realm}] rs_intent_id bukan UUID ditolak validasi user profile (400)", f"HTTP {r.status}")
+        r = panggil("POST", f"{realm}/users", {"username": surel, "email": surel, "enabled": True,
+                                               "attributes": {"rs_intent_id": [str(uuid.uuid4())]}})
+        periksa(r.status == 409, f"[{realm}] email sama ditolak 409 (worker lalu mencari menurut atribut)", f"HTTP {r.status}")
+        r = panggil("GET", f"{realm}/users?q=rs_intent_id:{niat}&briefRepresentation=false&first=0&max=2")
+        hasil = r.json() if r.status == 200 else []
+        periksa(r.status == 200 and [u.get("id") for u in hasil] == [uid]
+                and (hasil[0].get("attributes") or {}).get("rs_intent_id") == [niat],
+                f"[{realm}] pencarian q=rs_intent_id:<niat> mengembalikan tepat pengguna itu beserta atributnya (adopsi)",
+                f"HTTP {r.status}, {len(hasil)} pengguna")
+        r = panggil("GET", f"{realm}/users?q=rs_intent_id:{uuid.uuid4()}&briefRepresentation=false&first=0&max=2")
+        periksa(r.status == 200 and r.json() == [], f"[{realm}] pencarian atribut niat lain kosong", f"HTTP {r.status}")
+        r = panggil("GET", f"{realm}/users/{uid}/credentials")
+        periksa(r.status == 200 and r.json() == [], f"[{realm}] worker membaca kredensial: pengguna baru tanpa kredensial", f"HTTP {r.status}")
+
+        manage_realm = [x for x in ADMIN.get(f"{realm}/clients/{rm[0]['id']}/roles") if x["name"] == "manage-realm"]
+        hasil = {
+            "baca-klien": panggil("GET", f"{realm}/clients").status,
+            "peta-manage-realm": panggil("POST", f"{realm}/users/{uid}/role-mappings/clients/{rm[0]['id']}", manage_realm).status,
+            "impersonasi": panggil("POST", f"{realm}/users/{uid}/impersonation").status,
+            "realm-admin": panggil("GET", "admin/users").status,
+            "realm-pasien": panggil("GET", "pasien/users").status,
+            "baca-event": panggil("GET", f"{realm}/events").status,
+            "baca-admin-event": panggil("GET", f"{realm}/admin-events").status,
+        }
+        periksa(all(v == 403 for v in hasil.values()),
+                f"[{realm}] worker IdP tidak dapat membaca klien, memetakan peran admin Keycloak, impersonasi, realm lain, atau event",
+                str(hasil))
+
+        sebelum = daftar_email()
+        r = panggil("PUT", f"{realm}/users/{uid}/execute-actions-email?lifespan=86400",
+                    ["VERIFY_EMAIL", "UPDATE_PASSWORD"] if realm == "pasien"
+                    else ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"])
+        periksa(r.status == 204, f"[{realm}] worker: execute-actions-email lifespan 86400 diterima (204)", f"HTTP {r.status}")
+        nama, raw = baca_email(sebelum)
+        periksa(raw is not None and tautan_atur_ulang(raw) is not None, f"[{realm}] email aktivasi HR terkirim dengan tautan token aksi")
+
+        # Atribut tidak masuk token pengguna: pengguna yang sama diaktifkan oleh admin uji lalu masuk.
+        rep = ADMIN.get(f"{realm}/users/{uid}")
+        rep["emailVerified"] = True
+        rep["requiredActions"] = []
+        ADMIN.call("PUT", f"{realm}/users/{uid}", rep)
+        user = UserUji.__new__(UserUji)
+        user.realm, user.email, user.otp_key, user.recovery, user._dipakai = realm, surel, None, [], set()
+        user.id = uid
+        user.password = "Uji-" + secrets.token_urlsafe(12)
+        ADMIN.call("PUT", f"{realm}/users/{uid}/reset-password", {"type": "password", "value": user.password, "temporary": False})
+        periksa((ADMIN.get(f"{realm}/users/{uid}").get("attributes") or {}).get("rs_intent_id") == [niat],
+                f"[{realm}] atribut rs_intent_id tetap setelah perubahan oleh admin")
+        tok = login_mfa_lengkap(realm, user)
+        if tok is not None:
+            semua = {}
+            semua.update(klaim(tok["access_token"]))
+            if tok.get("id_token"):
+                semua.update(klaim(tok["id_token"]))
+            ui = k.request("GET", f"{BASE}/realms/{realm}/protocol/openid-connect/userinfo",
+                           headers={"Authorization": "Bearer " + tok["access_token"]})
+            if ui.status == 200:
+                semua.update(ui.json() or {})
+            periksa("rs_intent_id" not in semua and niat not in json.dumps(semua),
+                    f"[{realm}] rs_intent_id tidak ada di token akses, ID token, maupun userinfo", str(sorted(semua)))
+        r = panggil("GET", f"{realm}/users/{uid}/credentials")
+        jenis = sorted(x.get("type") for x in (r.json() if r.status == 200 else []))
+        periksa(r.status == 200 and "password" in jenis,
+                f"[{realm}] worker melihat pengguna berkredensial (prasyarat penolakan email aktivasi/hapus yatim)", str(jenis))
+
+        r = panggil("PUT", f"{realm}/users/{uid}", {"enabled": False})
+        periksa(r.status == 204 and ADMIN.get(f"{realm}/users/{uid}").get("enabled") is False,
+                f"[{realm}] worker menonaktifkan pengguna (204)", f"HTTP {r.status}")
+        periksa((ADMIN.get(f"{realm}/users/{uid}").get("attributes") or {}).get("rs_intent_id") == [niat],
+                f"[{realm}] PUT enabled=false tidak menghapus atribut rs_intent_id")
+        r = panggil("POST", f"{realm}/users/{uid}/logout")
+        periksa(r.status == 204, f"[{realm}] worker mengakhiri sesi pengguna (204)", f"HTTP {r.status}")
+        r = panggil("DELETE", f"{realm}/users/{uid}")
+        periksa(r.status == 204, f"[{realm}] worker menghapus pengguna (204)", f"HTTP {r.status}")
+        r = panggil("DELETE", f"{realm}/users/{uid}")
+        periksa(r.status == 404, f"[{realm}] hapus ulang 404 (worker menganggap sukses)", f"HTTP {r.status}")
+
+        # Admin event per panggilan worker: nilai DIAMATI dan dicetak (ADR-030 butir 9, langkah 4).
+        ev = ADMIN.get(f"{realm}/admin-events?first=0&max=200")
+        milik = [e for e in ev if (e.get("authDetails") or {}).get("clientId") == c["id"]
+                 and uid in (e.get("resourcePath") or "")]
+        for e in sorted(milik, key=lambda x: x.get("time", 0)):
+            jalur = (e.get("resourcePath") or "").replace(uid, "{id}")
+            print(f"  INFO [{realm}] admin event worker: operationType={e.get('operationType')} "
+                  f"resourceType={e.get('resourceType')} resourcePath={jalur} "
+                  f"authDetails.clientId=<id internal {PEKERJA_IDP}> authDetails.userId=<service account>"
+                  f"{' (sama)' if (e.get('authDetails') or {}).get('userId') == sa['id'] else ' (BEDA)'}")
+        jenis_op = {(e.get("operationType"), (e.get("resourcePath") or "").replace(uid, "{id}")) for e in milik}
+        periksa(("CREATE", "users/{id}") in jenis_op and ("DELETE", "users/{id}") in jenis_op
+                and all((e.get("authDetails") or {}).get("userId") == sa["id"] for e in milik),
+                f"[{realm}] admin event mencatat panggilan worker dengan authDetails klien worker dan service account-nya",
+                str(sorted(jenis_op, key=str)))
+    finally:
+        pulihkan_smtp(realm, asli)
+
+
+def cek_undangan_hr(realm):
+    """F1-T105/F1-T107 (US-1903 AC1-AC2, US-1904 AC2; ADR-030; KEPUTUSAN-306): undangan aktivasi HR realm korporat
+    seperti yang dijalankan worker IdP (apps/rs-backend modul identity, idp_worker_client.rs): pengguna tanpa
+    kredensial beratribut rs_intent_id, email aksi VERIFY_EMAIL + UPDATE_PASSWORD + CONFIGURE_TOTP dengan
+    lifespan 86400. Diuji di Keycloak sungguhan: masa berlaku tautan 24 jam (klaim exp token aksi), aktivasi lewat
+    tautan (email terverifikasi, password dan TOTP terdaftar), tautan yang sudah dipakai ditolak (sekali pakai),
+    dan tautan yang kedaluwarsa ditolak tanpa mengubah pengguna (lifespan pendek, perilaku token aksi yang sama)."""
+    if realm != "korporat":
+        return
+    print(f"== [{realm}] undangan aktivasi HR: kedaluwarsa dan sekali pakai (F1-T105/F1-T107)")
+    klien = {c["clientId"]: c for c in ADMIN.get(f"{realm}/clients")}
+    if not periksa(PEKERJA_IDP in klien, f"[{realm}] klien {PEKERJA_IDP} ada"):
+        return
+    rahasia = os.environ.get("RS_KC_IDP_WORKER_KORPORAT_SECRET")
+    r = k.request("POST", f"{BASE}/realms/{realm}/protocol/openid-connect/token",
+                  form={"grant_type": "client_credentials", "client_id": PEKERJA_IDP, "client_secret": rahasia or ""})
+    if not periksa(r.status == 200, f"[{realm}] token worker IdP untuk undangan terbit", f"HTTP {r.status}"):
+        return
+    h = {"Authorization": "Bearer " + r.json()["access_token"]}
+
+    def panggil(metode, path, body=None):
+        return k.request(metode, f"{BASE}/admin/realms/{path}", headers=h, data=body)
+
+    def buat_dan_undang(lifespan):
+        """Pengguna baru seperti `idp_create_user` lalu email aksi seperti `idp_send_activation`."""
+        niat = str(uuid.uuid4())
+        surel = f"a105-{secrets.token_hex(4)}@uji.invalid"
+        r = panggil("POST", f"{realm}/users", {"username": surel, "email": surel, "enabled": True, "emailVerified": False,
+                                               "attributes": {"rs_intent_id": [niat]}})
+        if not periksa(r.status == 201 and "/users/" in (r.location or ""),
+                       f"[{realm}] worker membuat pengguna HR undangan (201)", f"HTTP {r.status}"):
+            return None
+        uid = r.location.rsplit("/", 1)[1]
+        USER_UJI.append((realm, uid))
+        sebelum = daftar_email()
+        r = panggil("PUT", f"{realm}/users/{uid}/execute-actions-email?lifespan={lifespan}",
+                    ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"])
+        if not periksa(r.status == 204, f"[{realm}] email aktivasi HR lifespan {lifespan} diterima (204)", f"HTTP {r.status}"):
+            return None
+        nama, raw = baca_email(sebelum)
+        link = tautan_atur_ulang(raw) if raw else None
+        if not periksa(link is not None, f"[{realm}] email aktivasi HR (lifespan {lifespan}) memuat tautan token aksi"):
+            return None
+        return uid, surel, link
+
+    def halaman_ditolak(link):
+        """Tautan tidak lagi membuka form password/TOTP atau tautan token aksi lanjutan."""
+        b = k.Browser(BASE)
+        p = k.Page(ikuti(b, b.open(link)).body)
+        return (p.form("kc-passwd-update-form") is None and p.form("kc-totp-settings-form") is None
+                and not [hh for _, hh in p.links if "action-token" in (hh or "")])
+
+    asli = smtp_ke_penangkap(realm)
+    try:
+        # 1. Tautan 24 jam: masa berlaku, aktivasi, lalu dipakai ulang ditolak.
+        hasil = buat_dan_undang(86400)
+        if hasil:
+            uid, surel, link = hasil
+            kunci = urllib.parse.parse_qs(urllib.parse.urlparse(html.unescape(link)).query).get("key", [""])[0]
+            try:
+                sisa = klaim(kunci).get("exp", 0) - time.time()
+            except Exception:  # noqa: BLE001 (token aksi tidak terbaca = GAGAL di bawah)
+                sisa = -1
+            periksa(86400 - 600 <= sisa <= 86400 + 600,
+                    f"[{realm}] token aksi undangan HR berlaku 24 jam (exp = sekarang + 86400 detik)", f"sisa {sisa:.0f} detik")
+            user = UserUji.__new__(UserUji)
+            user.realm, user.email, user.otp_key, user.recovery, user._dipakai = realm, surel, None, [], set()
+            user.password = "Aktivasi-" + secrets.token_urlsafe(12)
+            b = k.Browser(BASE)
+            r = ikuti(b, b.open(link))
+            for _ in range(8):
+                p = k.Page(r.body)
+                tautan = [hh for _, hh in p.links if "action-token" in (hh or "")]
+                if p.form("kc-totp-settings-form"):
+                    r = daftar_mfa(b, r, user)
+                elif p.form("kc-recovery-codes-settings-form"):
+                    r = simpan_kode_pemulihan(b, r, user)
+                elif p.form("kc-passwd-update-form"):
+                    f = p.form("kc-passwd-update-form")
+                    time.sleep(JEDA)
+                    r = ikuti(b, b.open(f["action"], dict(f["inputs"], **{"password-new": user.password, "password-confirm": user.password})))
+                elif tautan:
+                    r = ikuti(b, b.open(html.unescape(tautan[0])))
+                else:
+                    break
+            info = ADMIN.get(f"{realm}/users/{uid}")
+            jenis = sorted(x["type"] for x in ADMIN.get(f"{realm}/users/{uid}/credentials"))
+            periksa(info.get("emailVerified") is True and "otp" in jenis and "password" in jenis and not info.get("requiredActions"),
+                    f"[{realm}] aktivasi HR lewat tautan: email terverifikasi, password dan TOTP terdaftar",
+                    f"{jenis} {info.get('requiredActions')} emailVerified={info.get('emailVerified')}")
+            periksa(halaman_ditolak(link), f"[{realm}] tautan undangan HR yang sudah dipakai ditolak (sekali pakai)")
+        # 2. Tautan kedaluwarsa: lifespan pendek, dibuka setelah lewat batas; pengguna tidak berubah.
+        hasil = buat_dan_undang(2)
+        if hasil:
+            uid, surel, link = hasil
+            time.sleep(5)
+            periksa(halaman_ditolak(link), f"[{realm}] tautan undangan HR yang kedaluwarsa ditolak")
+            info = ADMIN.get(f"{realm}/users/{uid}")
+            kred = ADMIN.get(f"{realm}/users/{uid}/credentials")
+            periksa(info.get("emailVerified") is False and kred == [],
+                    f"[{realm}] tautan kedaluwarsa tidak memverifikasi email atau membuat kredensial",
+                    f"emailVerified={info.get('emailVerified')} kredensial={len(kred)}")
+    finally:
+        pulihkan_smtp(realm, asli)
+
+
 def jalankan(nama, fungsi, *args):
     """Satu skenario; galat tak terduga dihitung GAGAL tanpa menghentikan skenario lain."""
     try:
@@ -1704,7 +1816,7 @@ def main():
         print(f"Keycloak tidak siap di {BASE}: HTTP {r.status}", file=sys.stderr)
         return 1
     try:
-        for realm in ("pasien", "admin"):
+        for realm in ("pasien", "admin", "korporat"):
             r = k.request("GET", f"{BASE}/realms/{realm}")
             if not periksa(r.status == 200, f"[{realm}] realm ada"):
                 continue
@@ -1712,6 +1824,8 @@ def main():
             jalankan(f"[{realm}] drift", cek_drift, realm)
             jalankan(f"[{realm}] pembaca event", cek_pembaca_event, realm)
             jalankan(f"[{realm}] pengelola pengguna admin", cek_pengelola_admin, realm)
+            jalankan(f"[{realm}] worker IdP", cek_pekerja_idp, realm)
+            jalankan(f"[{realm}] undangan HR", cek_undangan_hr, realm)
             print(f"== [{realm}] pendaftaran, PKCE")
             jalankan(f"[{realm}] pendaftaran mati", cek_pendaftaran_mati, realm)
             jalankan(f"[{realm}] PKCE wajib", cek_pkce_wajib, realm)
@@ -1735,9 +1849,6 @@ def main():
             jalankan(f"[{realm}] penguncian dan pesan", cek_penguncian_dan_pesan, realm)
             jalankan(f"[{realm}] OTP salah dikunci", cek_otp_dan_kode_pemulihan_salah_dikunci, realm)
             jalankan(f"[{realm}] batal pendaftaran TOTP", cek_batal_pendaftaran_totp, realm)
-        jalankan("[pasien] klien pendaftaran", cek_pendaftar)
-        if EMAIL_MODE == "relay":
-            jalankan("[pasien] tautan verifikasi email", cek_tautan_verifikasi)
         jalankan("[uji] pasca-kunci", cek_pasca_kunci)
     finally:
         for realm, uid in USER_UJI:

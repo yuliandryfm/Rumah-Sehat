@@ -95,7 +95,7 @@ fn audited_error(e: AuditedTxError<ProfileError>) -> ProfileError {
     }
 }
 
-fn transition_error<E>(e: TransitionError<VerificationStatus, E>) -> ProfileError
+pub(super) fn transition_error<E>(e: TransitionError<VerificationStatus, E>) -> ProfileError
 where
     E: Into<ProfileError>,
 {
@@ -121,6 +121,7 @@ pub(super) fn source_component(t: AccountType) -> SourceComponent {
         AccountType::HealthWorker => SourceComponent::PractitionerApp,
         AccountType::RsAdmin => SourceComponent::Backoffice,
         AccountType::PartnerAdmin => SourceComponent::PartnerPortal,
+        AccountType::CorporateAdmin => SourceComponent::CorporatePortal,
     }
 }
 

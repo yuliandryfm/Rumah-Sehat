@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.patient SET deleted_at = now(), delete_reason = $2, updated_at = now() WHERE account_id = $1 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "136f13963e909a270d2cbfab862a9cf8a706909662a35d5d2da214622eca5cfa"
+}

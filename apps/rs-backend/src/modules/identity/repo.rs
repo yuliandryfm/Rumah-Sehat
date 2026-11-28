@@ -243,59 +243,6 @@ pub(super) async fn active_revocations(
     .await
 }
 
-// ----- F1-T50: pendaftaran pasien -----
-
-/// Menyisipkan akun pasien baru (`account_type` patient, realm `pasien`, status `active`) di transaksi milik
-/// pemanggil. Verifikasi email dicatat Keycloak (`emailVerified`, required action `VERIFY_EMAIL`), bukan di sini
-/// (DD A1.1: sumber kebenaran email dan verifikasinya di Keycloak).
-pub(super) async fn insert_patient_account(
-    conn: &mut PgConnection,
-    id: Uuid,
-    idp_subject: &str,
-    email: &str,
-    now: OffsetDateTime,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
-         VALUES ($1, 'patient', 'pasien', $2, $3, 'active', $4)",
-        id,
-        idp_subject,
-        email,
-        now,
-    )
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
-/// Akun pasien aktif (belum terhapus) untuk subjek Keycloak realm `pasien`.
-pub(super) async fn patient_account_by_subject(
-    pool: &PgPool,
-    idp_subject: &str,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    sqlx::query_scalar!(
-        "SELECT id FROM app.account \
-         WHERE idp_realm = 'pasien' AND account_type = 'patient' AND idp_subject = $1 AND deleted_at IS NULL",
-        idp_subject,
-    )
-    .fetch_optional(pool)
-    .await
-}
-
-/// Email akun pasien aktif `account_id` (tujuan email aplikasi; tidak pernah ditulis ke log).
-pub(super) async fn patient_account_email(
-    pool: &PgPool,
-    account_id: Uuid,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar!(
-        "SELECT email FROM app.account \
-         WHERE id = $1 AND idp_realm = 'pasien' AND account_type = 'patient' AND deleted_at IS NULL",
-        account_id,
-    )
-    .fetch_optional(pool)
-    .await
-}
-
 /// Menghapus pencabutan yang token terakhirnya pasti sudah kedaluwarsa (DD A1.4).
 pub(super) async fn purge_expired(pool: &PgPool, now: OffsetDateTime) -> Result<u64, sqlx::Error> {
     let r = sqlx::query!(

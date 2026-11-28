@@ -17,8 +17,7 @@ use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState, build_router};
 use rs_backend::http_support::EnvelopeRenderer;
 use rs_backend::modules::identity::api::{
-    AccountDirectory, EmailQuota, RealmCredential, RegistrarClient, Registration,
-    RegistrationSettings,
+    AccountDirectory, CorporateHrAccounts, ProvisionerNotConfigured,
 };
 use rs_backend::modules::platform::api::{FileStorage, FileStorageConfig, ReadinessCheck};
 use rs_backend::modules::profile::api::IdentityServices;
@@ -38,6 +37,8 @@ pub const ADMIN_ISS: &str = "https://auth.ruang-sehat.invalid/realms/admin";
 pub const ADMIN_AUD: &str = "rs-backoffice-api";
 pub const PASIEN_ISS: &str = "https://auth.ruang-sehat.invalid/realms/pasien";
 pub const PASIEN_AUD: &str = "rs-patient-api";
+pub const KORPORAT_ISS: &str = "https://auth.ruang-sehat.invalid/realms/korporat";
+pub const KORPORAT_AUD: &str = "rs-corporate-api";
 
 pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -107,43 +108,6 @@ pub fn roomy_limiter() -> Arc<RateLimiter> {
     }))
 }
 
-/// Layanan pendaftaran dengan Keycloak dan Valkey yang tidak terjangkau (untuk test yang tidak menguji
-/// pendaftaran, F1-T50).
-pub fn unused_registration(pool: PgPool) -> Arc<Registration> {
-    let client = RegistrarClient::new(
-        "http://127.0.0.1:9".parse().unwrap(),
-        std::time::Duration::from_millis(200),
-        RealmCredential {
-            client_id: "rs-backend-registrar".into(),
-            secret: foundation::Sensitive::new("sintetis-registrar-tidak-dipakai".into()),
-        },
-    )
-    .unwrap();
-    let valkey = Valkey::connect_lazy(&ValkeyConfig {
-        url: foundation::Sensitive::new("redis://127.0.0.1:9".to_string()),
-        op_timeout: std::time::Duration::from_millis(50),
-    })
-    .unwrap();
-    Arc::new(Registration::new(
-        pool,
-        Arc::new(SystemClock),
-        Arc::new(client),
-        EmailQuota::new(valkey),
-        RateLimiter::new(RateBudget {
-            per_source: 10_000,
-            global: 10_000,
-        }),
-        RateLimiter::new(RateBudget {
-            per_source: 10_000,
-            global: 10_000,
-        }),
-        RegistrationSettings {
-            verify_client_id: "rs-pasien-mobile".into(),
-            response_floor: std::time::Duration::from_millis(900),
-        },
-    ))
-}
-
 /// Pool yang tidak pernah tersambung (untuk test tanpa database).
 pub fn unreachable_pool() -> PgPool {
     PgPoolOptions::new()
@@ -152,10 +116,11 @@ pub fn unreachable_pool() -> PgPool {
         .unwrap()
 }
 
-/// Kunci realm uji `admin` dan `pasien`.
+/// Kunci realm uji `admin`, `pasien`, dan `korporat`.
 pub struct TestKeys {
     pub admin: TestRealmKey,
     pub pasien: TestRealmKey,
+    pub korporat: TestRealmKey,
 }
 
 impl TestKeys {
@@ -163,11 +128,13 @@ impl TestKeys {
         Self {
             admin: TestRealmKey::generate("kid-admin").unwrap(),
             pasien: TestRealmKey::generate("kid-pasien").unwrap(),
+            korporat: TestRealmKey::generate("kid-korporat").unwrap(),
         }
     }
 }
 
-/// Validator token realm `admin` dan `pasien` (kunci uji) seperti konfigurasi proses `api`.
+/// Validator token realm `admin`, `pasien`, dan `korporat` (kunci uji; realm `korporat` Keycloak belum
+/// ada sebagai kode, F1-T85) seperti konfigurasi proses `api`.
 pub fn auth_state(keys: &TestKeys, clock: Arc<dyn Clock>) -> AuthState {
     let admin = RealmConfig {
         realm: Realm::Admin,
@@ -185,8 +152,16 @@ pub fn auth_state(keys: &TestKeys, clock: Arc<dyn Clock>) -> AuthState {
         authorized_parties: vec![],
         jwks: Arc::new(StaticJwks::new(jwks_document(&[keys.pasien.jwk()]))),
     };
+    let korporat = RealmConfig {
+        realm: Realm::Korporat,
+        issuer: KORPORAT_ISS.to_string(),
+        audiences: vec![KORPORAT_AUD.to_string()],
+        algorithms: vec![Algorithm::RS256],
+        authorized_parties: vec![],
+        jwks: Arc::new(StaticJwks::new(jwks_document(&[keys.korporat.jwk()]))),
+    };
     let authenticator = Authenticator::new(
-        AuthnConfig::with_defaults(Backend::RuangSehat, vec![admin, pasien]),
+        AuthnConfig::with_defaults(Backend::RuangSehat, vec![admin, pasien, korporat]),
         clock,
     )
     .unwrap();
@@ -237,6 +212,17 @@ pub fn account_directory(pool: PgPool) -> Arc<AccountDirectory> {
     ))
 }
 
+/// Kelola anggota HR (F1-T107) di atas `pool`, dengan resolver akun tanpa Valkey dan tanpa penyedia
+/// Keycloak (sama dengan proses `api` saat ini).
+pub fn corporate_hr(pool: PgPool) -> Arc<CorporateHrAccounts> {
+    Arc::new(CorporateHrAccounts::new(
+        pool.clone(),
+        Arc::new(SystemClock),
+        account_directory(pool),
+        Arc::new(ProvisionerNotConfigured),
+    ))
+}
+
 /// Menjalankan router lengkap di localhost dengan `ConnectInfo` (alamat klien untuk audit dan batas laju).
 pub async fn spawn_app(
     state: AppState,
@@ -271,8 +257,8 @@ pub async fn spawn(readiness: Vec<Arc<dyn ReadinessCheck>>) -> SocketAddr {
             files,
             public_content_limit: roomy_limiter(),
             public_image_limit: roomy_limiter(),
+            corporate_hr: corporate_hr(unreachable_pool()),
             consent_text_limit: roomy_limiter(),
-            registration: unused_registration(unreachable_pool()),
         },
     );
     spawn_app(

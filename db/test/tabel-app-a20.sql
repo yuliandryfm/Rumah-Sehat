@@ -59,10 +59,11 @@ SELECT pg_temp.uji_nol('A20 hak tabel persis (M: rs_app S,I,U + pekerja privasi 
          WHERE att.attrelid IN ('app.corporate_client'::regclass, 'app.corporate_client_document'::regclass,
                                 'app.corporate_verification_decision'::regclass)
            AND att.attnum > 0 AND att.attacl IS NOT NULL));
-SELECT pg_temp.uji_nol('A20 corporate_client: index persis pk, uqp nib aktif (US-1901 AC7), ix antrean pending',
+SELECT pg_temp.uji_nol('A20 corporate_client: index persis pk, uqp nib hanya perusahaan Aktif (CR-035), ix nib, ix antrean pending',
   ARRAY(SELECT pg_temp.uji_indeks('app.corporate_client', ARRAY[
     'CREATE UNIQUE INDEX pk_corporate_client ON app.corporate_client USING btree (id)',
-    'CREATE UNIQUE INDEX uqp_corporate_client_nib ON app.corporate_client USING btree (nib) WHERE (deleted_at IS NULL)',
+    'CREATE UNIQUE INDEX uqp_corporate_client_nib_active ON app.corporate_client USING btree (nib) WHERE ((deleted_at IS NULL) AND (status = ''active''::text))',
+    'CREATE INDEX ix_corporate_client_nib ON app.corporate_client USING btree (nib) WHERE (deleted_at IS NULL)',
     'CREATE INDEX ix_corporate_client_submitted_at_pending ON app.corporate_client USING btree (submitted_at) WHERE ((deleted_at IS NULL) AND (status = ''pending_verification''::text))'])));
 SELECT pg_temp.uji_nol('A20 corporate_client_document: index persis pk, uq stored_file_id, uqp satu dokumen aktif per jenis',
   ARRAY(SELECT pg_temp.uji_indeks('app.corporate_client_document', ARRAY[
@@ -149,11 +150,12 @@ SELECT pg_temp.uji_nol('A20 corporate_member: hak tabel persis (rs_app S,I,U + p
            WHERE att.attrelid = 'app.corporate_member'::regclass AND att.attnum > 0 AND att.attacl IS NOT NULL) s
          WHERE k IS DISTINCT FROM
            'anonymized_at:rs_privacy_worker:UPDATE,job_title:rs_privacy_worker:UPDATE,updated_at:rs_privacy_worker:UPDATE,updated_by:rs_privacy_worker:UPDATE'));
-SELECT pg_temp.uji_nol('A20 corporate_member: index persis pk, uqp satu keanggotaan aktif per akun (M-51), ix anggota aktif per perusahaan',
+SELECT pg_temp.uji_nol('A20 corporate_member: index persis pk, uqp satu keanggotaan aktif per akun (M-51), ix anggota aktif per perusahaan, ix riwayat keanggotaan per akun (KEPUTUSAN-386)',
   ARRAY(SELECT pg_temp.uji_indeks('app.corporate_member', ARRAY[
     'CREATE UNIQUE INDEX pk_corporate_member ON app.corporate_member USING btree (id)',
     'CREATE UNIQUE INDEX uqp_corporate_member_account_id ON app.corporate_member USING btree (account_id) WHERE (deleted_at IS NULL)',
-    'CREATE INDEX ix_corporate_member_corporate_client_id ON app.corporate_member USING btree (corporate_client_id) WHERE (deleted_at IS NULL)'])));
+    'CREATE INDEX ix_corporate_member_corporate_client_id ON app.corporate_member USING btree (corporate_client_id) WHERE (deleted_at IS NULL)',
+    'CREATE INDEX ix_corporate_member_account_id_deleted_at ON app.corporate_member USING btree (account_id, deleted_at DESC, id DESC)'])));
 SELECT pg_temp.uji_nol('A20 corporate_member: FK persis, tanpa CASCADE; tanpa trigger',
   ARRAY(SELECT x FROM (VALUES
       ('fk_corporate_member_created_by', 'FOREIGN KEY (created_by) REFERENCES app.account(id)'),
@@ -205,9 +207,12 @@ BEGIN
       ('T-08 trigger penolak keputusan dinonaktifkan', 'ALTER TABLE app.corporate_verification_decision DISABLE TRIGGER tg_corporate_verification_decision_reject_truncate', kelas, 'T-08 corporate_verification_decision'),
       ('T-07 UPDATE kolom non-anonymize keanggotaan untuk pekerja privasi', 'GRANT UPDATE (corporate_client_id) ON app.corporate_member TO rs_privacy_worker', kelas, 'T-07 corporate_member'),
       ('T-06 DELETE keanggotaan untuk rs_app (Master, ADR-003)', 'GRANT DELETE ON app.corporate_member TO rs_app', kelas, 'T-06 corporate_member .*lebih rs_app:DELETE'),
-      ('index uqp nib tanpa WHERE deleted_at terdeteksi', 'DROP INDEX app.uqp_corporate_client_nib; CREATE UNIQUE INDEX uqp_corporate_client_nib ON app.corporate_client (nib)',
-       $q$SELECT pg_temp.uji_indeks('app.corporate_client', ARRAY['CREATE UNIQUE INDEX pk_corporate_client ON app.corporate_client USING btree (id)', 'CREATE UNIQUE INDEX uqp_corporate_client_nib ON app.corporate_client USING btree (nib) WHERE (deleted_at IS NULL)', 'CREATE INDEX ix_corporate_client_submitted_at_pending ON app.corporate_client USING btree (submitted_at) WHERE ((deleted_at IS NULL) AND (status = ''pending_verification''::text))'])$q$,
-       'index app.corporate_client kurang: .*WHERE \(deleted_at IS NULL\)')
+      ('index uqp nib aktif tanpa syarat status terdeteksi (CR-035)', 'DROP INDEX app.uqp_corporate_client_nib_active; CREATE UNIQUE INDEX uqp_corporate_client_nib_active ON app.corporate_client (nib) WHERE deleted_at IS NULL',
+       $q$SELECT pg_temp.uji_indeks('app.corporate_client', ARRAY['CREATE UNIQUE INDEX pk_corporate_client ON app.corporate_client USING btree (id)', 'CREATE UNIQUE INDEX uqp_corporate_client_nib_active ON app.corporate_client USING btree (nib) WHERE ((deleted_at IS NULL) AND (status = ''active''::text))', 'CREATE INDEX ix_corporate_client_nib ON app.corporate_client USING btree (nib) WHERE (deleted_at IS NULL)', 'CREATE INDEX ix_corporate_client_submitted_at_pending ON app.corporate_client USING btree (submitted_at) WHERE ((deleted_at IS NULL) AND (status = ''pending_verification''::text))'])$q$,
+       'index app.corporate_client kurang: .*status = ''active'''),
+      ('index uqp nib lama (status apa pun) kembali terdeteksi (CR-035)', 'CREATE UNIQUE INDEX uqp_corporate_client_nib ON app.corporate_client (nib) WHERE deleted_at IS NULL',
+       $q$SELECT pg_temp.uji_indeks('app.corporate_client', ARRAY['CREATE UNIQUE INDEX pk_corporate_client ON app.corporate_client USING btree (id)', 'CREATE UNIQUE INDEX uqp_corporate_client_nib_active ON app.corporate_client USING btree (nib) WHERE ((deleted_at IS NULL) AND (status = ''active''::text))', 'CREATE INDEX ix_corporate_client_nib ON app.corporate_client USING btree (nib) WHERE (deleted_at IS NULL)', 'CREATE INDEX ix_corporate_client_submitted_at_pending ON app.corporate_client USING btree (submitted_at) WHERE ((deleted_at IS NULL) AND (status = ''pending_verification''::text))'])$q$,
+       'index app.corporate_client lebih: .*uqp_corporate_client_nib ')
     ) AS t(label, stmt, pemeriksa, pola)
   LOOP
     PERFORM pg_temp.uji_rusak(c.label, c.stmt, c.pemeriksa, c.pola);
@@ -230,9 +235,29 @@ SELECT pg_temp.uji_boleh('A20 rs_api mendaftarkan perusahaan menunggu verifikasi
   'INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES (''00000000-0000-7000-8000-0000000a2021'', ''PT Sintetis Satu'', ''NIB-UJI-1'', ''NPWP-UJI-1'', ''Jl. Uji 1'', ''0210000001'', ''pending_verification'', ''self_registered'')', 1);
 SELECT pg_temp.uji_boleh('A20 rs_api membuat perusahaan aktif oleh admin (US-1903 AC1)', 'rs_api',
   'INSERT INTO app.corporate_client (id, created_by, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES (''00000000-0000-7000-8000-0000000a2022'', ''00000000-0000-7000-8000-0000000a2001'', ''PT Sintetis Dua'', ''NIB-UJI-2'', ''NPWP-UJI-2'', ''Jl. Uji 2'', ''0210000002'', ''active'', ''created_by_admin'')', 1);
-SELECT pg_temp.uji_tolak('A20 NEG NIB ganda pada perusahaan aktif ditolak (US-1901 AC7, US-1903 AC4)', 'rs_api',
-  'INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES (''00000000-0000-7000-8000-0000000a2023'', ''PT Lain'', ''NIB-UJI-1'', ''NPWP-UJI-3'', ''Jl. Uji 3'', ''0210000003'', ''pending_verification'', ''self_registered'')',
-  '23505', 'uqp_corporate_client_nib');
+-- CR-035 (Q10 = B2): NIB unik hanya di antara perusahaan Aktif yang belum dihapus lunak.
+SELECT pg_temp.uji_boleh('A20 pengajuan menunggu verifikasi boleh memakai NIB perusahaan Aktif (CR-035)', 'rs_api',
+  'INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES (''00000000-0000-7000-8000-0000000a2027'', ''PT Lain Menunggu'', ''NIB-UJI-2'', ''NPWP-UJI-7'', ''Jl. Uji 7'', ''0210000007'', ''pending_verification'', ''self_registered'')', 1);
+SELECT pg_temp.uji_boleh('A20 pengajuan ditolak boleh memakai NIB yang sama (CR-035)', 'rs_api',
+  'INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES (''00000000-0000-7000-8000-0000000a2028'', ''PT Lain Ditolak'', ''NIB-UJI-2'', ''NPWP-UJI-8'', ''Jl. Uji 8'', ''0210000008'', ''rejected'', ''self_registered'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG perusahaan Aktif kedua dengan NIB sama ditolak (CR-035, US-1903 AC4)', 'rs_api',
+  'INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES (''00000000-0000-7000-8000-0000000a2023'', ''PT Lain'', ''NIB-UJI-2'', ''NPWP-UJI-3'', ''Jl. Uji 3'', ''0210000003'', ''active'', ''created_by_admin'')',
+  '23505', 'uqp_corporate_client_nib_active');
+SELECT pg_temp.uji_tolak('A20 NEG persetujuan pengajuan ber-NIB perusahaan Aktif ditolak database (CR-035, 4090116)', 'rs_api',
+  'UPDATE app.corporate_client SET status = ''active'' WHERE id = ''00000000-0000-7000-8000-0000000a2027''',
+  '23505', 'uqp_corporate_client_nib_active');
+-- Review T1 CR-035 (DBA 5): pemilik pertama yang Nonaktif atau sudah dihapus lunak tidak menghalangi perusahaan
+-- Aktif kedua dengan NIB yang sama (predikat index: deleted_at IS NULL AND status = 'active').
+SELECT pg_temp.uji_boleh('A20 perusahaan Aktif pertama dinonaktifkan (CR-035)', 'rs_api',
+  'INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES (''00000000-0000-7000-8000-0000000a2024'', ''PT Nonaktif'', ''NIB-UJI-9'', ''NPWP-UJI-4'', ''Jl. Uji 4'', ''0210000004'', ''inactive'', ''created_by_admin'')', 1);
+SELECT pg_temp.uji_boleh('A20 perusahaan Aktif kedua boleh memakai NIB pemilik pertama yang Nonaktif (CR-035)', 'rs_api',
+  'INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES (''00000000-0000-7000-8000-0000000a2025'', ''PT Aktif Pengganti'', ''NIB-UJI-9'', ''NPWP-UJI-5'', ''Jl. Uji 5'', ''0210000005'', ''active'', ''created_by_admin'')', 1);
+SELECT pg_temp.uji_boleh('A20 perusahaan Aktif pertama ber-NIB-UJI-10 (CR-035)', 'rs_api',
+  'INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES (''00000000-0000-7000-8000-0000000a2026'', ''PT Aktif Dihapus'', ''NIB-UJI-10'', ''NPWP-UJI-6'', ''Jl. Uji 6'', ''0210000006'', ''active'', ''created_by_admin'')', 1);
+SELECT pg_temp.uji_boleh('A20 perusahaan Aktif pertama dihapus lunak (ADR-003)', 'rs_api',
+  'UPDATE app.corporate_client SET deleted_at = now(), deleted_by = ''00000000-0000-7000-8000-0000000a2001'', delete_reason = ''uji CR-035'' WHERE id = ''00000000-0000-7000-8000-0000000a2026''', 1);
+SELECT pg_temp.uji_boleh('A20 perusahaan Aktif kedua boleh memakai NIB pemilik Aktif yang sudah dihapus lunak (CR-035)', 'rs_api',
+  'INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES (''00000000-0000-7000-8000-0000000a2029'', ''PT Aktif Baru'', ''NIB-UJI-10'', ''NPWP-UJI-9'', ''Jl. Uji 9'', ''0210000009'', ''active'', ''created_by_admin'')', 1);
 SELECT pg_temp.uji_tolak('A20 NEG status di luar daftar', 'rs_api',
   'UPDATE app.corporate_client SET status = ''verified'' WHERE id = ''00000000-0000-7000-8000-0000000a2021''', '23514', 'ck_corporate_client_status');
 SELECT pg_temp.uji_tolak('A20 NEG asal di luar daftar', 'rs_api',
@@ -413,4 +438,109 @@ BEGIN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
+
+-- 3. CR-040 (keputusan user Q34 = A, KEPUTUSAN-442/443): corporate_client_correction (T), nilai sebelumnya field
+-- yang dikoreksi HR pada satu pengajuan ulang. Aturan kelas T generik (hak, trigger) juga diperiksa kelas-app.sql.
+SELECT pg_temp.uji_nol('A20 corporate_client_correction: komentar kelas T (alias), kolom persis, tanpa kolom berkomentar (anonymize)',
+  ARRAY(SELECT coalesce(obj_description('app.corporate_client_correction'::regclass, 'pg_class'), '<tidak ada>')
+         WHERE obj_description('app.corporate_client_correction'::regclass, 'pg_class')
+               IS DISTINCT FROM 'class:T module:korporat alias:corp_client_corr'
+        UNION ALL
+        SELECT format('kolom %s', x) FROM (
+          SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                            ',' ORDER BY attnum) AS x
+            FROM pg_attribute WHERE attrelid = 'app.corporate_client_correction'::regclass AND attnum > 0 AND NOT attisdropped) s
+         WHERE x IS DISTINCT FROM
+           'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,corporate_client_id:uuid:nn,'
+           || 'submission_round:integer:nn,previous_legal_name:text:n,previous_nib_last4:text:n,previous_npwp_last4:text:n,'
+           || 'previous_office_address:text:n,previous_office_phone:text:n'
+        UNION ALL
+        SELECT format('kolom berkomentar %s', attname) FROM pg_attribute
+         WHERE attrelid = 'app.corporate_client_correction'::regclass AND attnum > 0 AND NOT attisdropped
+           AND col_description(attrelid, attnum) IS NOT NULL));
+SELECT pg_temp.uji_nol('A20 corporate_client_correction: hak persis rs_app S,I (Transaksi); tanpa pekerja privasi, relay, PUBLIC, hak per kolom',
+  ARRAY(SELECT format('corporate_client_correction: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                  ',' ORDER BY 1) AS k
+                  FROM pg_class c, aclexplode(c.relacl) x
+                 WHERE c.oid = 'app.corporate_client_correction'::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('hak per kolom %s', attname) FROM pg_attribute
+         WHERE attrelid = 'app.corporate_client_correction'::regclass AND attnum > 0 AND attacl IS NOT NULL));
+SELECT pg_temp.uji_nol('A20 corporate_client_correction: index persis pk, uq (perusahaan, putaran)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_client_correction', ARRAY[
+    'CREATE UNIQUE INDEX pk_corporate_client_correction ON app.corporate_client_correction USING btree (id)',
+    'CREATE UNIQUE INDEX uq_corp_client_corr_corporate_client_id_submission_round ON app.corporate_client_correction USING btree (corporate_client_id, submission_round)'])));
+SELECT pg_temp.uji_nol('A20 corporate_client_correction: FK persis tanpa CASCADE, CHECK putaran dan 4 karakter NIB/NPWP, dua trigger penolak',
+  ARRAY(SELECT x FROM (VALUES
+      ('fk_corporate_client_correction_created_by', 'FOREIGN KEY (created_by) REFERENCES app.account(id)'),
+      ('fk_corporate_client_correction_corporate_client_id', 'FOREIGN KEY (corporate_client_id) REFERENCES app.corporate_client(id)'),
+      ('ck_corp_client_corr_submission_round', 'CHECK ((submission_round >= 2))'),
+      ('ck_corp_client_corr_prev_nib_last4_length', 'CHECK (((previous_nib_last4 IS NULL) OR ((char_length(previous_nib_last4) >= 1) AND (char_length(previous_nib_last4) <= 4))))'),
+      ('ck_corp_client_corr_prev_npwp_last4_length', 'CHECK (((previous_npwp_last4 IS NULL) OR ((char_length(previous_npwp_last4) >= 1) AND (char_length(previous_npwp_last4) <= 4))))')) v(n, def),
+        LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
+                   FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = 'app.corporate_client_correction'::regclass) z
+         WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)
+        UNION ALL
+        SELECT format('jumlah FK %s', count(*)) FROM pg_constraint
+         WHERE conrelid = 'app.corporate_client_correction'::regclass AND contype = 'f' HAVING count(*) <> 2
+        UNION ALL
+        SELECT format('trigger %s', coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '<kosong>'))
+          FROM pg_trigger WHERE tgrelid = 'app.corporate_client_correction'::regclass AND NOT tgisinternal
+        HAVING coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '') <>
+               'tg_corporate_client_correction_reject_truncate,tg_corporate_client_correction_reject_ud'));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a2101', 'corporate_admin', 'korporat', 'sub-a20-corr', 'a20-corr@contoh.invalid', 'active', now());
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin, submission_round)
+  VALUES ('00000000-0000-7000-8000-0000000a2102', 'PT Koreksi Sintetis', '9900000000101', '9900000000000101', 'Jl. Uji Koreksi', '0210000101',
+          'pending_verification', 'self_registered', 2);
+RESET ROLE;
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat koreksi putaran 2 (NIB/NPWP hanya 4 karakter terakhir, CR-040)', 'rs_api',
+  'INSERT INTO app.corporate_client_correction (id, created_by, corporate_client_id, submission_round, previous_legal_name, previous_nib_last4, previous_npwp_last4) VALUES (''00000000-0000-7000-8000-0000000a2111'', ''00000000-0000-7000-8000-0000000a2101'', ''00000000-0000-7000-8000-0000000a2102'', 2, ''PT Lama Sintetis'', ''0001'', ''0002'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG koreksi kedua untuk putaran yang sama (CR-040)', 'rs_api',
+  'INSERT INTO app.corporate_client_correction (id, corporate_client_id, submission_round, previous_office_phone) VALUES (''00000000-0000-7000-8000-0000000a2112'', ''00000000-0000-7000-8000-0000000a2102'', 2, ''0210000000'')',
+  '23505', 'uq_corp_client_corr_corporate_client_id_submission_round');
+SELECT pg_temp.uji_tolak('A20 NEG koreksi pada putaran 1 (pengajuan pertama, tanpa putaran sebelumnya)', 'rs_api',
+  'INSERT INTO app.corporate_client_correction (id, corporate_client_id, submission_round, previous_office_phone) VALUES (''00000000-0000-7000-8000-0000000a2112'', ''00000000-0000-7000-8000-0000000a2102'', 1, ''0210000000'')',
+  '23514', 'ck_corp_client_corr_submission_round');
+SELECT pg_temp.uji_tolak('A20 NEG koreksi tanpa field yang berubah', 'rs_api',
+  'INSERT INTO app.corporate_client_correction (id, corporate_client_id, submission_round) VALUES (''00000000-0000-7000-8000-0000000a2112'', ''00000000-0000-7000-8000-0000000a2102'', 3)',
+  '23514', 'ck_corp_client_corr_any_field');
+SELECT pg_temp.uji_tolak('A20 NEG NIB sebelumnya lengkap tidak boleh disimpan (minimasi data, KEPUTUSAN-443)', 'rs_api',
+  'INSERT INTO app.corporate_client_correction (id, corporate_client_id, submission_round, previous_nib_last4) VALUES (''00000000-0000-7000-8000-0000000a2112'', ''00000000-0000-7000-8000-0000000a2102'', 3, ''9900000000101'')',
+  '23514', 'ck_corp_client_corr_prev_nib_last4_length');
+SELECT pg_temp.uji_tolak('A20 NEG NPWP sebelumnya lengkap tidak boleh disimpan (NPWP Terbatas, DD A20)', 'rs_api',
+  'INSERT INTO app.corporate_client_correction (id, corporate_client_id, submission_round, previous_npwp_last4) VALUES (''00000000-0000-7000-8000-0000000a2112'', ''00000000-0000-7000-8000-0000000a2102'', 3, ''9900000000000101'')',
+  '23514', 'ck_corp_client_corr_prev_npwp_last4_length');
+SELECT pg_temp.uji_tolak('A20 NEG koreksi untuk perusahaan yang tidak ada', 'rs_api',
+  'INSERT INTO app.corporate_client_correction (id, corporate_client_id, submission_round, previous_office_phone) VALUES (''00000000-0000-7000-8000-0000000a2112'', ''00000000-0000-7000-8000-0000000affff'', 2, ''0210000000'')',
+  '23503', 'fk_corporate_client_correction_corporate_client_id');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE koreksi (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_client_correction SET previous_legal_name = ''x''', '42501', 'permission denied for table corporate_client_correction');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE koreksi (Transaksi, ADR-004)', 'rs_api',
+  'DELETE FROM app.corporate_client_correction', '42501', 'permission denied for table corporate_client_correction');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik UPDATE koreksi ditolak trigger', 'rs_migration',
+  'UPDATE app.corporate_client_correction SET previous_legal_name = ''x''', '42501', '^immutable_violation: UPDATE on app\.corporate_client_correction rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik DELETE koreksi ditolak trigger', 'rs_migration',
+  'DELETE FROM app.corporate_client_correction', '42501', '^immutable_violation: DELETE on app\.corporate_client_correction rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik TRUNCATE koreksi ditolak trigger', 'rs_migration',
+  'TRUNCATE app.corporate_client_correction', '42501', '^immutable_violation: TRUNCATE on app\.corporate_client_correction rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca koreksi (tanpa FK subjek data pribadi)', 'rs_privacy_worker_login',
+  'SELECT id FROM app.corporate_client_correction', '42501', 'permission denied for table corporate_client_correction');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca koreksi', 'rs_audit_relay_login',
+  'SELECT id FROM app.corporate_client_correction', '42501', 'permission denied for table corporate_client_correction');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_client_correction) OR EXISTS (SELECT 1 FROM app.corporate_client)
+     OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-040: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-040: tidak ada data uji tersisa (ROLLBACK)';
 END $$;

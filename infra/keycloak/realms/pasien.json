@@ -114,15 +114,16 @@
         "multivalued": false
       },
       {
-        "name": "rs_registration_id",
-        "displayName": "ID permintaan pendaftaran",
+        "name": "rs_intent_id",
+        "displayName": "rs_intent_id",
         "validations": {
           "length": {
             "min": 36,
             "max": 36
           },
           "pattern": {
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "error-message": "rs_intent_id harus UUID huruf kecil"
           }
         },
         "permissions": {
@@ -574,14 +575,14 @@
       "optionalClientScopes": []
     },
     {
-      "clientId": "rs-backend-registrar",
-      "name": "Pendaftaran pasien (rs-backend api dan worker)",
-      "description": "Klien layanan pendaftaran pasien lewat backend (ADR-011 butir 6, F1-T50): client credentials saja, hanya realm-management/manage-users di realm pasien dan cakupan kc-admin-api; Keycloak 26.8.2 tidak punya peran lebih sempit untuk membuat user (TD-30)",
+      "clientId": "rs-backend-idp-worker",
+      "name": "Worker IdP (rs-backend worker)",
+      "description": "Klien layanan rs-backend worker: client credentials saja, realm-management/manage-users dan cakupan kc-admin-api untuk job IdP daftar tertutup; rahasia hanya di KV OpenBao identitas worker (ADR-030, CR-026, F1-T50)",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
-      "secret": "$(env:RS_KC_REGISTRAR_PASIEN_SECRET)",
+      "secret": "$(env:RS_KC_IDP_WORKER_PASIEN_SECRET)",
       "standardFlowEnabled": false,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
@@ -618,7 +619,7 @@
         ]
       },
       {
-        "client": "rs-backend-registrar",
+        "client": "rs-backend-idp-worker",
         "roles": [
           "manage-users"
         ]
@@ -637,9 +638,9 @@
       }
     },
     {
-      "username": "service-account-rs-backend-registrar",
+      "username": "service-account-rs-backend-idp-worker",
       "enabled": true,
-      "serviceAccountClientId": "rs-backend-registrar",
+      "serviceAccountClientId": "rs-backend-idp-worker",
       "clientRoles": {
         "realm-management": [
           "manage-users"

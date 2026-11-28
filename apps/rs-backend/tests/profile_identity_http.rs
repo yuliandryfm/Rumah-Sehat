@@ -78,7 +78,7 @@ impl Fixture {
                 public_content_limit: common::roomy_limiter(),
                 public_image_limit: common::roomy_limiter(),
                 consent_text_limit: common::roomy_limiter(),
-                registration: common::unused_registration(env.pool.clone()),
+                corporate_hr: common::corporate_hr(common::unreachable_pool()),
             },
         );
         let auth = common::auth_state(&keys, Arc::new(SystemClock));

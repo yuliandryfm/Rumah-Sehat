@@ -40,6 +40,9 @@ async function tunggu(url, server) {
   throw new Error("server standalone tidak siap dalam 10 detik");
 }
 
+// Rujukan yang tidak boleh ada di HTML halaman mana pun (CR-042): CDN, Google Fonts, foto googleusercontent, Material Symbols.
+const RUJUKAN_EKSTERNAL = /googleapis|gstatic|googleusercontent|cdn\.tailwindcss|material-symbols/i;
+
 const WAJIB = {
   "strict-transport-security": /max-age=\d+/,
   "x-content-type-options": /^nosniff$/,
@@ -97,8 +100,22 @@ try {
   }
   periksa(!/\son[a-z]+\s*=/i.test(html), "/: ada atribut event handler inline");
   periksa(!/\sstyle\s*=/i.test(html), "/: ada atribut style inline");
+  periksa(!RUJUKAN_EKSTERNAL.test(html), "/: ada rujukan ke CDN atau font jarak jauh (CR-042)");
   periksa(html.includes("[TIDAK DIKETAHUI]"), "/: penanda [TIDAK DIKETAHUI] tidak tampil");
   periksa(/<main[^>]*id="isi"/.test(html), "/: landmark <main id=isi> tidak ada");
+
+  // Font merek (CR-042): dua woff2 (Instrument Sans, Alata) di-preload dari origin sendiri, tanpa font jarak jauh.
+  // Next mengirim preload font lewat header `Link` (bukan elemen <link> di HTML).
+  const fontPreload = [...(beranda.headers.get("link") ?? "").matchAll(/<([^>]+)>;[^,]*rel=preload[^,]*as="font"/g)].map((m) => m[1]);
+  periksa(fontPreload.length === 2, `/: preload font harus tepat dua, ada ${fontPreload.length}`);
+  for (const fontHref of fontPreload) {
+    periksa(fontHref !== undefined && /^\/_next\/static\/media\/[^/]+\.woff2$/.test(fontHref), `/: preload font bukan berkas woff2 lokal: ${fontHref}`);
+    if (fontHref === undefined || !fontHref.startsWith("/")) continue;
+    const resFont = await fetch(`${dasar}${fontHref}`);
+    periksa(resFont.status === 200, `font: status ${resFont.status}`);
+    periksaHeader("font", resFont);
+    periksa((await resFont.arrayBuffer()).byteLength > 1000, "font: berkas kosong");
+  }
 
   const nonce2 = /'nonce-([^']+)'/.exec((await fetch(`${dasar}/`)).headers.get("content-security-policy") ?? "")?.[1];
   periksa(nonce2 !== undefined && nonce2 !== nonce, "nonce tidak berganti antar permintaan");
@@ -112,6 +129,7 @@ try {
     const isi = await res.text();
     periksa(/<main[^>]*id="isi"/.test(isi), `${jalur}: landmark <main id=isi> tidak ada`);
     periksa(!/\son[a-z]+\s*=/i.test(isi) && !/\sstyle\s*=/i.test(isi), `${jalur}: atribut event atau style inline`);
+    periksa(!RUJUKAN_EKSTERNAL.test(isi), `${jalur}: ada rujukan ke CDN atau font jarak jauh (CR-042)`);
   }
   const kebijakan = await (await fetch(`${dasar}/kebijakan`)).text();
   periksa(kebijakan.includes("Draf."), "/kebijakan: penanda draf tidak tampil");
@@ -132,7 +150,13 @@ try {
     const res = await fetch(`${dasar}${css}`);
     periksa(res.status === 200, `statis: status ${res.status}`);
     periksaHeader("statis", res);
-    periksa(!/https?:\/\//.test(await res.text()), "statis: CSS memuat URL jarak jauh");
+    const teksCss = await res.text();
+    periksa(!/https?:\/\//.test(teksCss), "statis: CSS memuat URL jarak jauh");
+    for (const m of teksCss.matchAll(/url\(([^)]*)\)/g)) {
+      const u = (m[1] ?? "").replace(/["']/g, "");
+      // Berkas CSS ada di /_next/static/chunks/, jadi `../media/` = /_next/static/media/ (origin sendiri).
+      periksa(u.startsWith("/_next/static/media/") || u.startsWith("../media/"), `statis: CSS memuat url() di luar origin: ${u}`);
+    }
   }
   periksa((await readFile(join(standalone, "server.js"), "utf8")).length > 0, "server.js kosong");
 } catch (e) {

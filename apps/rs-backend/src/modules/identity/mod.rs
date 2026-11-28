@@ -8,28 +8,52 @@
 //!   `authz::SessionGuard`, dengan cache Valkey dan cadangan PostgreSQL (ADR-011 butir 8, KU-10,
 //!   US-103 AC5, RT-18).
 //!
-//! - F1-T50: pendaftaran pasien native `POST /patient/v1/registrations` (`registration`, klien Admin REST
-//!   `registrar`, kuota email per alamat `quota`, job pendaftaran `jobs_registration` untuk `rs-backend worker`).
+//! - F1-T50/F1-T51: pendaftaran pasien `POST /patient/v1/registrations` dan kirim ulang verifikasi `POST
+//!   /patient/v1/email-verifications` (`registration`, `http`): niat dan job ke worker IdP (ADR-030), tanpa
+//!   klien Admin REST di `api`; kuota email per alamat `quota`; email "sudah punya akun" `notice`.
 //! - F1-T65: akun dan sub-peran admin Ruang Sehat (US-208): aturan murni `admin_domain`, query
 //!   `admin_repo`, use case `admin_service` (bootstrap Super Admin pertama dengan persetujuan orang kedua,
 //!   buat akun + undangan, ubah sub-peran, nonaktifkan), dan aktivasi pertama di pengambil event.
 //!
-//! Endpoint HTTP lain modul ini (keluar, kelola akun) menyusul di task masing-masing.
+//! - F1-T107: kelola anggota HR perusahaan (US-1904 AC2, AC5): aturan murni `corporate_hr_domain`, query
+//!   akun `corporate_hr_repo` (keanggotaan lewat `corporate::api`), use case `corporate_hr_service`, dan
+//!   endpoint `/v1/corporate/members` (`corporate_hr_http`).
+//!
+//! - ADR-030 langkah 1-4 (CR-026, KEPUTUSAN-302/305): penyediaan identitas lewat worker. Aturan murni
+//!   `idp_domain`, query niat `idp_repo`, API internal pencatatan niat `idp_service` (dipanggil use case di
+//!   transaksinya), klien pengguna Keycloak `idp_worker_client` (hanya worker), dan worker `idp_worker`.
+//!
+//! - F1-T105/F1-T107 (ADR-030, KEPUTUSAN-303/306): undangan HR lewat `corporate_hr_invite` (akun
+//!   `pending_provisioning` + niat `create_user`; email aktivasi dicatat worker) dipakai pembuatan perusahaan
+//!   oleh Verifikator (modul `corporate`) dan endpoint undang HR (`corporate_hr_service`).
+//!
+//! Endpoint HTTP lain modul ini (registrasi, keluar, kelola akun admin) menyusul di task masing-masing.
 
 mod admin_domain;
 mod admin_repo;
 mod admin_service;
 pub mod api;
 mod cache;
+mod corporate_hr_domain;
+mod corporate_hr_http;
+mod corporate_hr_invite;
+mod corporate_hr_repo;
+mod corporate_hr_service;
 mod domain;
+mod email;
 mod error;
 mod http;
+mod idp_config;
+mod idp_domain;
+mod idp_repo;
+mod idp_service;
+mod idp_worker;
+mod idp_worker_client;
 mod jobs;
-mod jobs_registration;
 mod keycloak;
+mod notice;
 mod policy;
 mod quota;
-mod registrar;
 mod registration;
 mod repo;
 mod service;
@@ -37,7 +61,14 @@ mod service;
 use crate::app::AppState;
 use authz::PolicyRouter;
 
-/// Rute API pasien tanpa login modul ini (`openapi/pasien.json`), masing-masing dengan kebijakannya.
+/// Rute API korporat modul ini (`openapi/korporat.json`, `/v1/corporate/members`, F1-T107), masing-masing
+/// dengan kebijakannya (KEPUTUSAN-127).
+pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
+    corporate_hr_http::router()
+}
+
+/// Rute API pasien tanpa login modul ini (`openapi/pasien.json`): pendaftaran dan kirim ulang verifikasi,
+/// masing-masing dengan kebijakannya (KEPUTUSAN-127).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     http::router()
 }

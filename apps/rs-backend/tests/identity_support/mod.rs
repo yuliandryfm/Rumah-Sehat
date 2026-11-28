@@ -201,7 +201,7 @@ pub struct Patient {
 pub async fn new_patient(pool: &PgPool) -> Patient {
     let account_id = files::new_account(pool).await;
     let subject: String = sqlx::query_scalar!(
-        "SELECT idp_subject FROM app.account WHERE id = $1",
+        r#"SELECT idp_subject AS "idp_subject!" FROM app.account WHERE id = $1"#,
         account_id
     )
     .fetch_one(pool)
@@ -493,7 +493,58 @@ async fn connection(var: &str) -> PgConnection {
 
 /// Memindahkan semua event outbox ke database audit lewat relay, lalu mengembalikan event berkode
 /// `event_code` (misalnya `e_10`) yang subjeknya `subject`.
+///
+/// F1-T69 (US-1501 AC1–AC2): sebelum dipindahkan, SEMUA payload di `audit_outbox` diperiksa
+/// `audit::check_payload` (field wajib PRD §7.2 per kode event, larangan §7.3); test gagal bila ada event
+/// yang kurang field atau memuat data terlarang, termasuk event hasil gagal dan E-05 yang dipancarkan
+/// sepanjang test itu.
 pub async fn audit_events(event_code: &str, subject: Uuid) -> Vec<StoredEvent> {
+    for p in &pending_payloads().await {
+        assert_payload_complete(p, audit::check_payload(p));
+    }
+    relay_and_read(|e| {
+        e.event.body.event_code == event_code && e.event.body.subject_id == Some(subject)
+    })
+    .await
+}
+
+/// Seperti [`audit_events`] (termasuk pemeriksaan `audit::check_payload` atas semua payload outbox), tetapi
+/// untuk event berkode `event_code` atas objek `object_id` (event tanpa subjek, misalnya percobaan gagal
+/// atas objek yang tidak ditemukan).
+pub async fn audit_events_for_object(event_code: &str, object_id: Uuid) -> Vec<StoredEvent> {
+    for p in &pending_payloads().await {
+        assert_payload_complete(p, audit::check_payload(p));
+    }
+    let object_id = object_id.hyphenated().to_string();
+    relay_and_read(|e| {
+        e.event.body.event_code == event_code
+            && e.event.body.object_id.as_deref() == Some(object_id.as_str())
+    })
+    .await
+}
+
+async fn pending_payloads() -> Vec<serde_json::Value> {
+    let mut conn = connection("RS_TEST_DB_RELAY_URL").await;
+    sqlx::query_scalar!("SELECT payload FROM app.audit_outbox ORDER BY occurred_at, id")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap()
+}
+
+fn assert_payload_complete(p: &serde_json::Value, violations: Vec<audit::Violation>) {
+    assert!(
+        violations.is_empty(),
+        "event {} `{}` tidak lengkap/terlarang: {:?}",
+        p["event_code"],
+        p["action_name"],
+        violations
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    );
+}
+
+async fn relay_and_read(keep: impl Fn(&StoredEvent) -> bool) -> Vec<StoredEvent> {
     let mut conn = connection("RS_TEST_DB_RELAY_URL").await;
     let mut lock = None;
     for _ in 0..300 {
@@ -534,9 +585,7 @@ pub async fn audit_events(event_code: &str, subject: Uuid) -> Vec<StoredEvent> {
             seq: last.event.seq,
             event_id: last.event.body.event_id,
         };
-        out.extend(page.into_iter().filter(|e| {
-            e.event.body.event_code == event_code && e.event.body.subject_id == Some(subject)
-        }));
+        out.extend(page.into_iter().filter(|e| keep(e)));
     }
     out
 }

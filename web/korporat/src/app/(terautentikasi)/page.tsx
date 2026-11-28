@@ -1,4 +1,11 @@
-/** Dasbor Fase 1 (status perusahaan, jumlah HR) dibangun di F1-T108; kerangka ini hanya judul. */
-export default function Dasbor() {
-  return <h1>Dasbor</h1>;
+import type { Metadata } from "next";
+import { Beranda } from "../../komponen/beranda/Beranda.tsx";
+import { wajibSesi } from "../../lib/server/sesi.ts";
+
+export const metadata: Metadata = { title: "Beranda" };
+
+/** Beranda HR (CR-039, Q32): status perusahaan dan satu langkah berikutnya. Data dimuat lewat BFF; otorisasi di API Rust. */
+export default async function HalamanBeranda() {
+  const { csrfToken } = await wajibSesi();
+  return <Beranda csrfToken={csrfToken} />;
 }

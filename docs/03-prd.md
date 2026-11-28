@@ -486,23 +486,23 @@ Catatan Checkpoint 2: AC story EP-01 Fase 1 di bawah memuat rumusan klarifikasi 
 
 #### US-101 Registrasi dengan email dan password
 
-Sebagai pasien, saya ingin mendaftar dengan email dan password, agar dapat memakai layanan Ruang Sehat.
-Rujukan: BR-001, BR-103, ADR-011 butir 4–6 · Audit: E-04
+Sebagai pasien, saya ingin mendaftar dengan email, nama, tanggal lahir, dan jenis kelamin, lalu mengatur password lewat tautan yang dikirim ke email saya, agar dapat memakai layanan Ruang Sehat. `[USER]` (KEPUTUSAN-303: password diatur lewat tautan aktivasi; 2026-11-28 Telegram "setuju", KEPUTUSAN-496: formulir memuat nama, tanggal lahir, dan jenis kelamin)
+Rujukan: BR-001, BR-103, ADR-011 butir 4–6, ADR-030 · Audit: E-04
 
-- AC1. Given email belum terdaftar dan password memenuhi kebijakan NFR-SEC-03, When pasien mengisi formulir, menyetujui persetujuan pemrosesan data (US-104), dan mengirim, Then akun dibuat berstatus "email belum diverifikasi" dan tautan verifikasi dikirim ke email itu `[KEPUTUSAN-06]`.
-- AC1a. Given password tidak memenuhi NFR-SEC-03, When formulir dikirim, Then pendaftaran ditolak, pesan menyebut aturan yang dilanggar (panjang, kata sandi umum atau bocor, kata konteks, sama dengan email), dan isian lain tidak hilang (KU-01). Rumusan ini juga berlaku untuk atur ulang password (US-103 AC4b), aktivasi akun admin (US-206, US-208), dan ubah password (US-103 AC6) `[KEPUTUSAN-188]` (T-02).
+- AC1. Given email belum terdaftar dan isian benar (email, nama lengkap, tanggal lahir, jenis kelamin; aturan nama, tanggal lahir, dan usia minimum sama dengan US-105 AC1a dan AC1b), When pasien mengisi formulir (tanpa password), menyetujui persetujuan pemrosesan data (US-104), dan mengirim, Then akun dan penerima layanan pemilik akun dibuat, akun berstatus "email belum diverifikasi", dan tautan aktivasi (verifikasi email dan pengaturan password, berlaku 24 jam) dikirim ke email itu beberapa detik setelah respons, setelah pembuatan pengguna di Keycloak oleh proses `worker` `[KEPUTUSAN-06]` `[KEPUTUSAN-303]` `[KEPUTUSAN-495]` `[KEPUTUSAN-496]` `[USER]` (ADR-030).
+- AC1a. Given password yang diketik di halaman aktivasi tidak memenuhi NFR-SEC-03, When pasien mengirimnya, Then password ditolak di halaman itu, pesan menyebut aturan yang dilanggar (panjang, kata sandi umum atau bocor, kata konteks, sama dengan email), dan akun tidak berubah (KU-01). Rumusan ini juga berlaku untuk atur ulang password (US-103 AC4b), aktivasi akun admin (US-206, US-208), dan ubah password (US-103 AC6) `[KEPUTUSAN-188]` (T-02). Formulir pendaftaran tidak memuat password; isian formulir yang salah (email, nama, tanggal lahir, usia di bawah minimum, jenis kelamin) ditolak per field dan isian lain tidak hilang (KU-01) `[KEPUTUSAN-303]` `[KEPUTUSAN-496]` `[USER]`.
 - AC1b. Given salah satu langkah pembuatan akun gagal (user Keycloak, akun aplikasi, atau bukti persetujuan), When pendaftaran diproses, Then:
   - tidak ada akun setengah jadi, dan user Keycloak yang dibuat oleh permintaan itu dihapus kembali berdasarkan ID-nya, bukan berdasarkan email;
   - user Keycloak, akun aplikasi, dan bukti persetujuan milik akun lain yang sudah ada tidak berubah;
-  - pasien melihat pesan gagal dengan tombol coba lagi (KU-02);
+  - pasien tidak melihat pesan gagal di layar pendaftaran, karena pembuatan pengguna Keycloak berjalan di `worker` setelah respons; bila email aktivasi tidak tiba, pasien mendaftar ulang atau meminta kirim ulang (AC2b); akun yang gagal disediakan dihapus lunak beserta pasien dan penerima layanannya;
   - setelah kompensasi selesai, pendaftaran ulang dengan email yang sama berhasil;
   - bila penghapusan kompensasi gagal, penghapusan diulang dari antrean job sampai berhasil dan memicu entri security log;
   - event E-04 dengan hasil gagal dicoba dicatat (KU-06).
-  `[KEPUTUSAN-189]` `[KEPUTUSAN-201]` (T-04)
-- AC1c. Given akun berhasil dibuat tetapi email verifikasi gagal terkirim, Then akun tetap berstatus "email belum diverifikasi" dan pendaftaran tidak dibatalkan; pengiriman dicoba ulang otomatis dari antrean job; pasien tetap dapat meminta kirim ulang (AC2b) `[KEPUTUSAN-189]` (T-04).
+  `[KEPUTUSAN-189]` `[KEPUTUSAN-201]` `[KEPUTUSAN-303]` `[USER]` (T-04, ADR-030)
+- AC1c. Given akun berhasil dibuat tetapi email aktivasi gagal terkirim, Then akun tetap berstatus "email belum diverifikasi" dan pendaftaran tidak dibatalkan; pengiriman dicoba ulang otomatis dari antrean job (proses `worker`); pasien tetap dapat meminta kirim ulang (AC2b) `[KEPUTUSAN-189]` `[USER]` (T-04, ADR-030).
 - AC2. Given tautan verifikasi dibuka paling lambat 24 jam sejak tautan itu dikirim dan belum pernah dipakai, When pasien membukanya, Then email berstatus terverifikasi dan pasien dapat masuk (AC5). Given tautan sudah lewat 24 jam atau sudah dipakai, Then status email tidak berubah dan pasien diminta mengirim ulang tautan. Given email akun sudah terverifikasi, When tautan verifikasi lain untuk akun itu dibuka, Then tidak ada perubahan dan pasien diarahkan ke halaman masuk `[KEPUTUSAN-187]` (T-01).
 - AC2b. Given pasien meminta kirim ulang tautan untuk sebuah email, When permintaan dikirim, Then respons sama, terdaftar atau tidak.
-  - Email hanya dikirim bila akun ada dan belum terverifikasi, paling banyak 1 kali per 60 detik dan 5 kali per 60 menit per email (dinormalisasi huruf kecil). Permintaan di atas batas itu tidak mengirim email, tanpa respons yang berbeda.
+  - Email hanya dikirim bila akun ada dan belum terverifikasi, paling banyak 1 kali per 60 detik dan 5 kali per 60 menit per email (dinormalisasi huruf kecil). Pengiriman dilakukan proses `worker` atas niat yang dicatat `api`, dan ditolak bila pengguna Keycloak sudah punya kredensial (tautan sudah dipakai) `[USER]` (ADR-030). Permintaan di atas batas itu tidak mengirim email, tanpa respons yang berbeda.
   - Lebih dari 30 permintaan per 60 menit dari satu alamat IP dijawab `4290001`.
   - Tautan yang terkirim lebih dulu tidak dijamin batal sebelum kedaluwarsa.
   `[KEPUTUSAN-192]` (T-01)

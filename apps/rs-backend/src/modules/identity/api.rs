@@ -9,6 +9,10 @@
 //! admin beserta undangan aktivasi sekali pakai 24 jam, perubahan sub-peran, dan penonaktifan, semuanya
 //! dengan E-10/E-11 lewat `audit::in_audited_tx`.
 //!
+//! F1-T107 (US-1904 AC2, AC5): [`CorporateHrAccounts`] daftar dan penonaktifan anggota HR perusahaan
+//! (invarian HR aktif terakhir, E-10/E-11), dengan antarmuka penyedia realm `korporat`
+//! [`CorporateIdentityProvisioner`] yang belum punya implementasi produksi ([`ProvisionerNotConfigured`]).
+//!
 //! F1-T33: resolver akun dan penjaga sesi yang dicabut untuk perakitan aplikasi dan modul lain:
 //! - [`AccountDirectory`]: dipasang ke `authz::Enforcement::new(auth, directory.clone(), directory, denials)`
 //!   sebagai resolver akun dan penjaga sesi yang dicabut.
@@ -33,8 +37,35 @@ pub use super::admin_service::{
     CreatedAdmin, Deactivated, IdpFailure, IdpFuture, InviteDelivery, KeycloakAdminUsers,
     NewAdminInput, NoAccountCache, StaffNikIndex, staff_nik_index,
 };
+pub use super::corporate_hr_domain::HrRuleViolation;
+pub use super::corporate_hr_invite::{
+    HrInviteError, normalize_hr_email, register_hr_invitation, register_hr_self_registration,
+};
+pub use super::corporate_hr_service::{
+    CorporateHrAccounts, CorporateIdentityProvisioner, HrDeactivated, HrIdpFailure, HrIdpFuture,
+    HrMemberView, ProvisionerNotConfigured,
+};
 pub use super::domain::{IdpRealm, Mapped, PULLED_TYPES, map_event, reason_code};
 pub use super::error::IdentityError;
+pub use super::idp_config::{
+    DEFAULT_IDP_WORKER_CLIENT_ID, IDP_WORKER_ALLOWED_REALMS, IDP_WORKER_KV_FIELD, IdpRealms,
+    IdpSecretError, IdpWorkerConfig, load_idp_credentials,
+};
+pub use super::idp_domain::{
+    HR_ACTIVATION_ACTIONS, HR_ACTIVATION_LIFESPAN_SECONDS, INTENT_ATTRIBUTE, IdpJobKind,
+    IntentPurpose, IntentStatus, PAYLOAD_INTENT_KEY, Refusal,
+};
+pub use super::idp_repo::RepoError as IntentRepoError;
+pub use super::idp_service::{
+    IDP_JOB_DEDUPE_PURPOSE, IDP_JOB_MAX_ATTEMPTS, IntentActor, IntentError, IntentRequest,
+    PendingAccount, PendingAccountRequest, record_intent, register_pending_account,
+};
+pub use super::idp_worker::{
+    IdpWorker, InvalidIdpWorkerConfig, PROVISIONING_FAILED_REASON, idp_job_types, run_idp_worker,
+};
+pub use super::idp_worker_client::{
+    CreateOutcome, HTTP_SENDS_PER_ADMIN_CALL, IdpUserAdmin, MAX_ADMIN_CALLS_PER_JOB,
+};
 pub use super::jobs::{
     LOGOUT_REVOCATION_TTL, MAX_PAGES_PER_ROUND, PAGE_SIZE_RANGE, PullError, PullOptions, Puller,
     PullerSettings, RoundReport, SAME_MS_LIMIT, pull_realm, run_puller,
@@ -46,80 +77,20 @@ pub use super::keycloak::{
 pub use super::service::{
     AccountDirectory, DEFAULT_ACCOUNT_CACHE_TTL_SECONDS, RecordedRevocation, RevocationReason,
 };
-// F1-T50: pendaftaran pasien.
+// F1-T50/F1-T51: pendaftaran pasien dan kirim ulang verifikasi (tanpa klien Admin REST di api, ADR-030).
+pub use super::email::{
+    EMAIL_PATTERN, matches_email_pattern, normalize_email as normalize_patient_email,
+};
 pub use super::error::{CONSENT_OUTDATED, RegistrationError};
-pub use super::jobs_registration::{
-    EXISTS_BODY, EXISTS_SUBJECT, JOB_DELETE_ORPHAN, JOB_EXISTS_NOTICE, JOB_SEND_VERIFICATION,
-    NoticeError, NoticeFuture, NoticeSender, RegistrationJobSettings, RegistrationJobs,
-    SesNoticeSender, exists_message, run_registration_jobs,
+pub use super::notice::{
+    EXISTS_BODY, EXISTS_SUBJECT, JOB_EXISTS_NOTICE, NoticeError, NoticeFuture, NoticeJobSettings,
+    NoticeJobs, NoticeSender, SesNoticeSender, exists_message, run_notice_jobs,
 };
 pub use super::quota::{EmailQuota, NoticeKind};
-pub use super::registrar::{
-    CreateOutcome, DEFAULT_REGISTRAR_CLIENT_ID, KcUser, PasswordRule, RegistrarClient, SendOutcome,
-};
 pub use super::registration::{
-    EMAIL_PATTERN, PASSWORD_MAX_UNITS, PASSWORD_MIN_UNITS, RESPONSE_FLOOR, Registration,
-    RegistrationInput, RegistrationSettings, VERIFY_LINK_LIFESPAN, normalize_email,
-    password_errors,
+    CONSENT_ITEMS_MAX, NewPatientRegistration, PatientRegistrationDeps, PatientRegistrationGuard,
+    register_patient, resend_verification,
 };
-
-use crate::rate_limit::RateBudget;
-
-/// `client_id` bawaan klien OIDC tautan verifikasi email (aplikasi pasien, `infra/keycloak/realms/pasien.json`).
-pub const DEFAULT_VERIFY_CLIENT_ID: &str = "rs-pasien-mobile";
-
-/// Konfigurasi pendaftaran pasien di proses `api` dan job pendaftaran di `worker` (F1-T50; KEPUTUSAN-132).
-#[derive(Debug, Clone)]
-pub struct RegistrationConfig {
-    /// `KEYCLOAK_ADMIN_URL`: `http://<ip-loopback>:<port>` (TLS lintas host belum diterapkan).
-    pub keycloak_url: KeycloakAddress,
-    /// `KEYCLOAK_REGISTRAR_CLIENT_ID` (bawaan [`DEFAULT_REGISTRAR_CLIENT_ID`]) dan `KEYCLOAK_REGISTRAR_SECRET`
-    /// (rahasia, dari OpenBao lewat skrip deploy).
-    pub credential: RealmCredential,
-    /// `KEYCLOAK_REGISTRAR_TIMEOUT_SECS` (bawaan 5).
-    pub timeout_secs: TimeoutSecs,
-    /// `REGISTRATION_VERIFY_CLIENT_ID` (bawaan [`DEFAULT_VERIFY_CLIENT_ID`]): klien OIDC tautan verifikasi email.
-    pub verify_client_id: String,
-    /// `REGISTRATION_RATE_LIMIT_PER_IP_PER_HOUR` (bawaan 30) dan `REGISTRATION_RATE_LIMIT_GLOBAL_PER_HOUR`
-    /// (bawaan 3000): batas laju pendaftaran dan kirim ulang verifikasi per jam per proses. 30 per IP sama dengan
-    /// angka kirim ulang US-101 AC2b; angka untuk pendaftaran tidak ditetapkan PRD (usulan teknis F1-T50). Di
-    /// balik proxy, "IP" adalah alamat proxy sampai IP klien asli tersedia (TD-22, PT-39).
-    pub ip_budget: RateBudget,
-}
-
-impl RegistrationConfig {
-    /// Memuat dari sumber; gagal cepat tanpa mencetak nilai.
-    pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
-        Ok(Self {
-            keycloak_url: env.required("KEYCLOAK_ADMIN_URL")?,
-            credential: RealmCredential {
-                client_id: env.optional_or(
-                    "KEYCLOAK_REGISTRAR_CLIENT_ID",
-                    DEFAULT_REGISTRAR_CLIENT_ID.to_string(),
-                )?,
-                secret: env.required_secret("KEYCLOAK_REGISTRAR_SECRET")?,
-            },
-            timeout_secs: env.optional_or("KEYCLOAK_REGISTRAR_TIMEOUT_SECS", TimeoutSecs(5))?,
-            verify_client_id: env.optional_or(
-                "REGISTRATION_VERIFY_CLIENT_ID",
-                DEFAULT_VERIFY_CLIENT_ID.to_string(),
-            )?,
-            ip_budget: RateBudget {
-                per_source: env.optional_or("REGISTRATION_RATE_LIMIT_PER_IP_PER_HOUR", 30)?,
-                global: env.optional_or("REGISTRATION_RATE_LIMIT_GLOBAL_PER_HOUR", 3_000)?,
-            },
-        })
-    }
-
-    /// Klien Admin REST pendaftaran.
-    pub fn client(&self) -> Result<RegistrarClient, InvalidKeycloakAddress> {
-        RegistrarClient::new(
-            self.keycloak_url,
-            Duration::from_secs(self.timeout_secs.0),
-            self.credential.clone(),
-        )
-    }
-}
 
 /// `client_id` bawaan klien layanan pembaca event di setiap realm (`infra/keycloak/realms/*.json`).
 pub const DEFAULT_EVENT_CLIENT_ID: &str = "rs-backend-event-reader";
@@ -185,12 +156,18 @@ impl FromStr for TimeoutSecs {
     }
 }
 
+/// Realm bawaan pengambil event (KEPUTUSAN-380). Daftar eksplisit `KEYCLOAK_EVENT_REALMS` yang menghilangkan salah
+/// satunya padahal `KEYCLOAK_EVENT_SECRET_<REALM>`-nya diset ditolak saat start.
+pub const DEFAULT_EVENT_REALMS: [IdpRealm; 3] =
+    [IdpRealm::Pasien, IdpRealm::Admin, IdpRealm::Korporat];
+
 /// Konfigurasi pengambil event Keycloak (KEPUTUSAN-132: struct bertipe, gagal cepat, tanpa nilai di galat).
 #[derive(Debug, Clone)]
 pub struct KeycloakEventConfig {
     /// `KEYCLOAK_ADMIN_URL`: `http://<ip-loopback>:<port>` (TLS lintas host belum diterapkan).
     pub keycloak_url: KeycloakAddress,
-    /// `KEYCLOAK_EVENT_REALMS` (bawaan `pasien,admin`, realm yang sudah ada sebagai kode).
+    /// `KEYCLOAK_EVENT_REALMS` (bawaan `pasien,admin,korporat`, realm yang sudah ada sebagai kode; `korporat`
+    /// sejak F1-T109, KEPUTUSAN-380: E-01–E-04 akun HR).
     pub realms: RealmList,
     /// `KEYCLOAK_EVENT_CLIENT_ID` (bawaan [`DEFAULT_EVENT_CLIENT_ID`]).
     pub client_id: String,
@@ -219,7 +196,7 @@ impl KeycloakEventConfig {
     pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
         let realms: RealmList = env.optional_or(
             "KEYCLOAK_EVENT_REALMS",
-            RealmList(vec![IdpRealm::Pasien, IdpRealm::Admin]),
+            RealmList(DEFAULT_EVENT_REALMS.to_vec()),
         )?;
         let client_id: String = env.optional_or(
             "KEYCLOAK_EVENT_CLIENT_ID",
@@ -238,6 +215,18 @@ impl KeycloakEventConfig {
                     secret: env.required_secret(&name)?,
                 },
             );
+        }
+        // F1-T109 (review keamanan butir 5, KEPUTUSAN-380): daftar eksplisit yang menghilangkan realm bawaan padahal
+        // rahasia realm itu dikirim skrip deploy hampir pasti sisa konfigurasi lama; E-01–E-04 realm itu akan hilang
+        // diam-diam. Ditolak saat start (gagal cepat), tanpa nilai di galat.
+        for realm in DEFAULT_EVENT_REALMS {
+            let secret = format!(
+                "KEYCLOAK_EVENT_SECRET_{}",
+                realm.as_str().to_ascii_uppercase()
+            );
+            if !realms.realms().contains(&realm) && env.required_secret(&secret).is_ok() {
+                return Err(ConfigError::invalid("KEYCLOAK_EVENT_REALMS"));
+            }
         }
         Ok(Self {
             keycloak_url: env.required("KEYCLOAK_ADMIN_URL")?,
@@ -295,13 +284,17 @@ mod tests {
             ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
             ("KEYCLOAK_EVENT_SECRET_PASIEN", "rahasia-pasien"),
             ("KEYCLOAK_EVENT_SECRET_ADMIN", "rahasia-admin"),
+            ("KEYCLOAK_EVENT_SECRET_KORPORAT", "rahasia-korporat"),
         ]
     }
 
     #[test]
     fn defaults_follow_adr_011() {
         let c = KeycloakEventConfig::load(&EnvSource::from_pairs(base())).unwrap();
-        assert_eq!(c.realms.realms(), &[IdpRealm::Pasien, IdpRealm::Admin]);
+        assert_eq!(
+            c.realms.realms(),
+            &[IdpRealm::Pasien, IdpRealm::Admin, IdpRealm::Korporat]
+        );
         assert_eq!(c.client_id, DEFAULT_EVENT_CLIENT_ID);
         assert_eq!(c.poll_interval(), Duration::from_secs(60));
         let o = c.options();
@@ -328,6 +321,33 @@ mod tests {
         assert_eq!(
             KeycloakEventConfig::load(&only).unwrap().credentials.len(),
             1
+        );
+    }
+
+    // trace: F1-T109 review keamanan butir 5 (KEPUTUSAN-380): daftar eksplisit tanpa realm bawaan yang rahasianya
+    // dikirim deploy ditolak; tanpa rahasianya (dev/test satu realm) tetap boleh.
+    #[test]
+    fn explicit_list_dropping_a_realm_whose_secret_is_deployed_is_rejected() {
+        let mut v = base();
+        v.push(("KEYCLOAK_EVENT_REALMS", "pasien,admin"));
+        let e = KeycloakEventConfig::load(&EnvSource::from_pairs(v)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "KEYCLOAK_EVENT_REALMS")
+        );
+        assert!(!e.to_string().contains("rahasia"), "{e}");
+        let without_secret = EnvSource::from_pairs([
+            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
+            ("KEYCLOAK_EVENT_REALMS", "pasien,admin"),
+            ("KEYCLOAK_EVENT_SECRET_PASIEN", "x"),
+            ("KEYCLOAK_EVENT_SECRET_ADMIN", "y"),
+        ]);
+        assert_eq!(
+            KeycloakEventConfig::load(&without_secret)
+                .unwrap()
+                .realms
+                .realms(),
+            &[IdpRealm::Pasien, IdpRealm::Admin]
         );
     }
 

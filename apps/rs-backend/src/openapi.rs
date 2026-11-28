@@ -6,8 +6,8 @@
 //! (test `tests/openapi_sync.rs`, langkah `openapi-sinkron` di `scripts/verify.sh`).
 //!
 //! Berkas yang dihasilkan: `ops.json` (endpoint operasional tanpa audiens: kesehatan) dan `backoffice.json`
-//! (F1-T92, `/backoffice/v1`), `pasien.json` (F1-T49, F1-T61, `/patient/v1`), `public.json` (F1-T94,
-//! `/v1/public/content`). Berkas audiens lain (`nakes`, `portal`, `partner-v1`, `webhook`,
+//! (F1-T92, `/backoffice/v1`), `pasien.json` (F1-T61, `/patient/v1`), `public.json` (F1-T94,
+//! `/v1/public/content`), `korporat.json` (F1-T107, `/v1/corporate/`). Berkas audiens lain (`nakes`, `portal`, `partner-v1`, `webhook`,
 //! `rme`; docs/05-stack.md §7) ditambahkan task yang memperkenalkan endpoint audiens itu.
 
 use serde::Serialize;
@@ -104,7 +104,8 @@ pub struct OpsApiDoc;
     ),
     tags(
         (name = "cms", description = "Konten (CMS) aplikasi dan situs"),
-        (name = "identity-verification", description = "Verifikasi identitas oleh Verifikator (US-201)")
+        (name = "identity-verification", description = "Verifikasi identitas oleh Verifikator (US-201)"),
+        (name = "corporate-verification", description = "Verifikasi perusahaan oleh Verifikator (US-1902)")
     ),
     modifiers(&BearerAuth)
 )]
@@ -115,13 +116,13 @@ pub struct BackofficeApiDoc;
 #[openapi(
     info(
         title = "Ruang Sehat: API aplikasi pasien",
-        description = "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Endpoint tanpa login hanya untuk teks persetujuan dan pendaftaran (US-101, US-104). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-023.",
+        description = "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-023.",
         version = env!("CARGO_PKG_VERSION")
     ),
     tags(
-        (name = "consent", description = "Persetujuan pemrosesan data (US-104)"),
-        (name = "registration", description = "Pendaftaran pasien (US-101)"),
-        (name = "identity", description = "NIK dan foto KTP (US-106)")
+        (name = "identity", description = "NIK dan foto KTP (US-106)"),
+        (name = "profile", description = "Profil data diri dan alamat (US-105)"),
+        (name = "consent", description = "Teks persetujuan pemrosesan data tanpa login (US-104)")
     ),
     modifiers(&BearerAuth)
 )]
@@ -135,9 +136,29 @@ pub struct PatientApiDoc;
         description = "Konten situs yang sedang tayang tanpa login (ADR-012 butir 3, ADR-027 butir 5), dengan batas laju. Format respons: ADR-023.",
         version = env!("CARGO_PKG_VERSION")
     ),
-    tags((name = "public-content", description = "Konten situs yang sedang tayang"))
+    tags(
+        (name = "public-content", description = "Konten situs yang sedang tayang"),
+        (name = "corporate-registration", description = "Pendaftaran perusahaan mandiri oleh calon HR (US-1901)")
+    )
 )]
 pub struct PublicApiDoc;
+
+/// Dasar spesifikasi API korporat (HR perusahaan, realm `korporat`, `/v1/corporate/`); path dari anotasi
+/// handler modul. Dipanggil server BFF `web/korporat` (ADR-027 butir 3).
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Ruang Sehat: API korporat",
+        description = "Endpoint member area HR perusahaan (realm korporat, akun HR dengan keanggotaan aktif; data perusahaan lain dijawab 404, ADR-028 butir 1). Format respons: ADR-023.",
+        version = env!("CARGO_PKG_VERSION")
+    ),
+    tags(
+        (name = "corporate-hr", description = "Anggota HR perusahaan (US-1904)"),
+        (name = "corporate-documents", description = "Dokumen NIB, NPWP, dan bukti kewenangan perusahaan (US-1901 AC2)")
+    ),
+    modifiers(&BearerAuth)
+)]
+pub struct CorporateApiDoc;
 
 /// Seluruh spesifikasi yang dihasilkan sebagai pasangan (nama berkas, isi JSON). Isi diakhiri satu
 /// baris baru; urutan kunci deterministik (utoipa memakai BTreeMap tanpa fitur `preserve_order`).
@@ -151,6 +172,10 @@ pub fn generate() -> Result<Vec<(&'static str, String)>, serde_json::Error> {
         ),
         ("pasien.json", crate::app::patient_router().into_openapi()),
         ("public.json", crate::app::public_router().into_openapi()),
+        (
+            "korporat.json",
+            crate::app::corporate_router().into_openapi(),
+        ),
     ];
     let mut out = Vec::with_capacity(specs.len());
     for (name, mut spec) in specs {

@@ -1,0 +1,823 @@
+//! F1-T50/F1-T51 (T1; ADR-030 langkah 4-6 untuk realm `pasien`, US-101 AC1, AC1b, AC1c, AC2, AC2b; KEPUTUSAN-303,
+//! KEPUTUSAN-495): worker IdP untuk pendaftaran pasien terhadap PostgreSQL 18 sekali pakai
+//! (`scripts/db-ephemeral.sh`) dan tiruan Admin REST Keycloak realm `pasien` di 127.0.0.1 yang menyimpan keadaan
+//! pengguna (atribut `rs_intent_id`, kredensial, `enabled`) dan mencatat setiap panggilan. Perilaku Keycloak
+//! sungguhan untuk endpoint yang sama diuji `scripts/keycloak-check.sh`. Tanpa variabel `RS_TEST_DB_*` test GAGAL.
+//!
+//! Job IdP berbagi tabel `app.job`, sehingga test di berkas ini berjalan satu per satu dan setiap test mulai
+//! dengan menggagalkan job IdP sisa test lain.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod audit_support;
+
+use audit_support::assert_event_complete;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use foundation::{Clock, CorrelationId, FixedClock, Sensitive, SystemClock, Uuid, new_id};
+use observability::EnvSource;
+use platform_jobs::{
+    Backoff, ClaimRequest, ClaimedJob, JobOutcome, LeaseOutcome, WorkerConfig, WorkerId, claim,
+    sweep_expired,
+};
+use rs_backend::modules::identity::api::{
+    CreateOutcome, IdpJobKind, IdpRealm, IdpUserAdmin, IdpWorker, IntentActor, IntentError,
+    IntentPurpose, IntentRequest, KeycloakAddress, PendingAccount, PendingAccountRequest,
+    RealmCredential, idp_job_types, record_intent, register_pending_account,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const SECRET: &str = "rahasia-uji-idp-worker-pasien-0123456789";
+const CLIENT: &str = "rs-backend-idp-worker";
+const USERS: &str = "/admin/realms/pasien/users";
+
+// ------------------------------------------------------------------------------- tiruan Keycloak
+
+#[derive(Clone, Debug)]
+struct KcUser {
+    id: String,
+    email: String,
+    attrs: Vec<String>,
+    enabled: bool,
+    creds: Vec<String>,
+}
+
+#[derive(Default)]
+struct Kc {
+    users: Mutex<Vec<KcUser>>,
+    calls: Mutex<Vec<(String, String, Value)>>,
+    down: AtomicBool,
+}
+
+type S = Arc<Kc>;
+
+impl Kc {
+    fn calls(&self) -> Vec<(String, String, Value)> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn count(&self, method: &str, contains: &str) -> usize {
+        self.calls()
+            .iter()
+            .filter(|(m, p, _)| m == method && p.contains(contains))
+            .count()
+    }
+    fn user(&self, id: &str) -> Option<KcUser> {
+        self.users
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|u| u.id == id)
+            .cloned()
+    }
+    fn edit(&self, id: &str, f: impl FnOnce(&mut KcUser)) {
+        let mut users = self.users.lock().unwrap();
+        f(users.iter_mut().find(|u| u.id == id).unwrap());
+    }
+    fn add(&self, email: &str, attrs: Vec<String>) -> String {
+        let id = new_id().hyphenated().to_string();
+        self.users.lock().unwrap().push(KcUser {
+            id: id.clone(),
+            email: email.to_string(),
+            attrs,
+            enabled: true,
+            creds: Vec::new(),
+        });
+        id
+    }
+}
+
+fn rep(u: &KcUser) -> Value {
+    json!({"id": u.id, "username": u.email, "email": u.email, "enabled": u.enabled,
+           "attributes": {"rs_intent_id": u.attrs}})
+}
+
+async fn any(
+    State(f): State<S>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let path = uri.path().to_string();
+    if path == "/realms/pasien/protocol/openid-connect/token" {
+        let form = String::from_utf8(body.to_vec()).unwrap();
+        if form.contains(&format!("client_id={CLIENT}"))
+            && form.contains(&format!("client_secret={SECRET}"))
+        {
+            return (
+                StatusCode::OK,
+                axum::Json(json!({"access_token": "token-akses-uji-worker", "expires_in": 300})),
+            )
+                .into_response();
+        }
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if headers.get("authorization").and_then(|v| v.to_str().ok())
+        != Some("Bearer token-akses-uji-worker")
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let json_body: Value = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body).unwrap()
+    };
+    f.calls
+        .lock()
+        .unwrap()
+        .push((method.to_string(), uri.to_string(), json_body.clone()));
+    if f.down.load(Ordering::SeqCst) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let rest = path.strip_prefix(USERS).unwrap_or("!");
+    let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
+    match (method.as_str(), rest, parts.as_slice()) {
+        ("POST", "", _) => {
+            let email = json_body["email"].as_str().unwrap().to_string();
+            if f.users.lock().unwrap().iter().any(|u| u.email == email) {
+                return StatusCode::CONFLICT.into_response();
+            }
+            let attrs: Vec<String> = json_body["attributes"]["rs_intent_id"]
+                .as_array()
+                .map(|a| a.iter().map(|v| v.as_str().unwrap().to_string()).collect())
+                .unwrap_or_default();
+            let id = f.add(&email, attrs);
+            let mut h = HeaderMap::new();
+            h.insert(
+                "location",
+                format!("http://127.0.0.1{USERS}/{id}").parse().unwrap(),
+            );
+            (StatusCode::CREATED, h).into_response()
+        }
+        ("GET", "", _) => {
+            let q = uri
+                .query()
+                .unwrap_or("")
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("q=rs_intent_id:"))
+                .unwrap_or("")
+                .to_string();
+            let list: Vec<Value> = f
+                .users
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|u| u.attrs.contains(&q))
+                .map(rep)
+                .collect();
+            axum::Json(Value::Array(list)).into_response()
+        }
+        ("GET", _, [id]) => match f.user(id) {
+            Some(u) => axum::Json(rep(&u)).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+        ("GET", _, [id, "credentials"]) => match f.user(id) {
+            Some(u) => axum::Json(Value::Array(
+                u.creds
+                    .iter()
+                    .map(|c| json!({"id": "c", "type": c, "createdDate": 1}))
+                    .collect(),
+            ))
+            .into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+        ("PUT", _, [id, "execute-actions-email"]) | ("POST", _, [id, "logout"]) => {
+            if f.user(id).is_some() {
+                StatusCode::NO_CONTENT.into_response()
+            } else {
+                StatusCode::NOT_FOUND.into_response()
+            }
+        }
+        ("PUT", _, [id]) => {
+            if f.user(id).is_none() {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            let enabled = json_body["enabled"].as_bool().unwrap_or(true);
+            f.edit(id, |u| u.enabled = enabled);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        ("DELETE", _, [id]) => {
+            let mut users = f.users.lock().unwrap();
+            let before = users.len();
+            users.retain(|u| u.id != *id);
+            if users.len() < before {
+                StatusCode::NO_CONTENT.into_response()
+            } else {
+                StatusCode::NOT_FOUND.into_response()
+            }
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+// ------------------------------------------------------------------------------------- perakitan
+
+async fn connect(var: &str) -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret(var)
+        .unwrap_or_else(|_| {
+            panic!(
+                "{var} tidak diset: jalankan lewat `bash scripts/db-ephemeral.sh cargo test ...`"
+            )
+        });
+    PgPoolOptions::new()
+        .max_connections(8)
+        .connect(url.expose())
+        .await
+        .unwrap()
+}
+
+struct Env {
+    pool: PgPool,
+    relay: PgPool,
+    kc: S,
+    admin: Arc<IdpUserAdmin>,
+    worker: IdpWorker,
+    /// Jam pengambilan job (di depan jam sistem supaya job baru sudah jatuh tempo).
+    claim_clock: FixedClock,
+}
+
+async fn start() -> Env {
+    let pool = connect("RS_TEST_DB_APP_URL").await;
+    let relay = connect("RS_TEST_DB_RELAY_URL").await;
+    // Job IdP sisa test lain tidak ikut diambil.
+    sqlx::query(
+        "UPDATE app.job SET status = 'failed', finished_at = now(), locked_until = NULL, \
+         last_error = 'test_cleanup' WHERE job_type LIKE 'idp\\_%' AND status IN ('queued', 'running')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let kc: S = Arc::new(Kc::default());
+    let app = Router::new().fallback(any).with_state(kc.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let admin = Arc::new(
+        IdpUserAdmin::new(
+            format!("http://{addr}").parse::<KeycloakAddress>().unwrap(),
+            Duration::from_secs(5),
+            HashMap::from([(
+                IdpRealm::Pasien,
+                RealmCredential {
+                    client_id: CLIENT.into(),
+                    secret: Sensitive::new(SECRET.into()),
+                },
+            )]),
+        )
+        .unwrap(),
+    );
+    let cfg = WorkerConfig::new(
+        WorkerId::new("idp_worker").unwrap(),
+        idp_job_types().unwrap(),
+        10,
+        time::Duration::seconds(60),
+        Backoff::new(time::Duration::seconds(1), time::Duration::seconds(5)).unwrap(),
+    )
+    .unwrap();
+    let worker =
+        IdpWorker::new(pool.clone(), Arc::new(SystemClock), Arc::clone(&admin), cfg).unwrap();
+    let claim_clock = FixedClock::new(SystemClock.now() + time::Duration::hours(1));
+    Env {
+        pool,
+        relay,
+        kc,
+        admin,
+        worker,
+        claim_clock,
+    }
+}
+
+impl Env {
+    async fn register(&self, email: &str, purpose: IntentPurpose) -> PendingAccount {
+        let mut tx = self.pool.begin().await.unwrap();
+        let p = register_pending_account(
+            &mut tx,
+            &PendingAccountRequest {
+                account_type: "patient",
+                realm: IdpRealm::Pasien,
+                email,
+                full_name: Some("Pasien Sintetis"),
+                purpose,
+                actor: IntentActor::SYSTEM,
+                correlation_id: CorrelationId::new(),
+            },
+            &SystemClock,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        p
+    }
+
+    async fn claim_as(&self, worker: &WorkerId, clock: &FixedClock) -> Option<ClaimedJob> {
+        let types = idp_job_types().unwrap();
+        let mut jobs = claim(
+            &self.pool,
+            &ClaimRequest {
+                worker,
+                job_types: &types,
+                limit: 1,
+                lease: time::Duration::seconds(60),
+            },
+            clock,
+        )
+        .await
+        .unwrap();
+        jobs.pop()
+    }
+
+    async fn claim(&self) -> ClaimedJob {
+        self.claim_as(&WorkerId::new("idp_worker").unwrap(), &self.claim_clock)
+            .await
+            .expect("ada job IdP jatuh tempo")
+    }
+
+    async fn scalar_text(&self, sql: &'static str, id: Uuid) -> Option<String> {
+        sqlx::query_scalar::<_, Option<String>>(sql)
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn account(&self, id: Uuid) -> (String, Option<String>, Option<String>) {
+        sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
+            "SELECT status, idp_subject, delete_reason FROM app.account WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn intent_status(&self, id: Uuid) -> String {
+        self.scalar_text(
+            "SELECT status FROM app.idp_provisioning_intent_state WHERE idp_provisioning_intent_id = $1",
+            id,
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Niat lanjutan (operasi) dengan niat asal `origin`.
+    async fn follow_up(&self, origin: Uuid, operation: &str) -> Option<Uuid> {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM app.idp_provisioning_intent WHERE origin_intent_id = $1 AND operation = $2",
+        )
+        .bind(origin)
+        .bind(operation)
+        .fetch_optional(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    /// Payload audit di outbox untuk objek akun `account`.
+    async fn audit(&self, account: Uuid) -> Vec<Value> {
+        let all: Vec<Value> = sqlx::query_scalar::<_, Value>(
+            "SELECT payload FROM app.audit_outbox ORDER BY occurred_at, id",
+        )
+        .fetch_all(&self.relay)
+        .await
+        .unwrap();
+        let id = account.hyphenated().to_string();
+        all.into_iter()
+            .filter(|p| p["object_id"].as_str() == Some(id.as_str()))
+            .collect()
+    }
+
+    /// Niat tanpa niat asal (nonaktifkan/akhiri sesi) di transaksi sendiri, seperti pemanggil API.
+    async fn record(
+        &self,
+        account_id: Uuid,
+        realm: IdpRealm,
+        kind: IdpJobKind,
+        purpose: IntentPurpose,
+    ) -> Result<Uuid, IntentError> {
+        let mut tx = self.pool.begin().await.unwrap();
+        let id = record_intent(
+            &mut tx,
+            &IntentRequest {
+                account_id,
+                realm,
+                kind,
+                purpose,
+                origin_intent_id: None,
+                actor: IntentActor::SYSTEM,
+                correlation_id: CorrelationId::new(),
+            },
+            &SystemClock,
+        )
+        .await?;
+        tx.commit().await.unwrap();
+        Ok(id)
+    }
+
+    /// Menjalankan job `create_user` akun sampai pengguna diadopsi; mengembalikan ID pengguna Keycloak.
+    async fn provision(&self, p: &PendingAccount) -> String {
+        let job = self.claim().await;
+        let out = self.worker.handle(job).await;
+        assert_eq!(out, JobOutcome::Completed(LeaseOutcome::Applied));
+        self.account(p.account_id).await.1.unwrap()
+    }
+
+    /// Tidak ada email (bagian lokal maupun utuh) di `app.job` atau tabel niat (ADR-030 butir 2).
+    async fn assert_no_email_in_job_or_intent(&self, email: &str) {
+        let local = email.split('@').next().unwrap();
+        let dumps: Vec<String> = sqlx::query_scalar::<_, String>(
+            "SELECT to_jsonb(j)::text FROM app.job j WHERE job_type LIKE 'idp\\_%' \
+             UNION ALL SELECT to_jsonb(i)::text FROM app.idp_provisioning_intent i \
+             UNION ALL SELECT to_jsonb(e)::text FROM app.idp_provisioning_intent_status_event e \
+             UNION ALL SELECT to_jsonb(s)::text FROM app.idp_provisioning_intent_state s",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        assert!(!dumps.is_empty());
+        for d in dumps {
+            assert!(
+                !d.contains(local) && !d.contains('@') && !d.contains(SECRET),
+                "data pribadi/rahasia di job atau niat: {d}"
+            );
+        }
+    }
+}
+
+fn email(tag: &str) -> String {
+    format!(
+        "pasien-{tag}-{}@example.com",
+        &new_id().simple().to_string()[20..]
+    )
+}
+
+impl Env {
+    /// Pendaftaran pasien seperti `api`: akun `pending_provisioning` + niat + job, ditambah pasien dan penerima
+    /// layanan pemilik (dihapus lunak bila penyediaan gagal permanen).
+    async fn register_patient(&self, mail: &str) -> PendingAccount {
+        let p = self
+            .register(mail, IntentPurpose::PatientSelfRegistration)
+            .await;
+        let mut tx = self.pool.begin().await.unwrap();
+        let owner = rs_backend::modules::profile::api::validate_owner_profile(
+            &rs_backend::modules::profile::api::OwnerProfileInput {
+                full_name: "Pasien Sintetis",
+                birth_date: "1990-05-17",
+                sex: "female",
+            },
+            SystemClock.now(),
+        )
+        .unwrap();
+        rs_backend::modules::profile::api::create_patient_with_owner(
+            &mut tx,
+            p.account_id,
+            &owner,
+            SystemClock.now(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        p
+    }
+
+    async fn run_next(&self) -> JobOutcome {
+        let job = self.claim().await;
+        self.worker.handle(job).await
+    }
+
+    /// Niat kirim ulang seperti `api` (F1-T51): `send_activation` berasal dari niat `create_user`.
+    async fn resend(&self, account: Uuid, origin: Uuid) -> Uuid {
+        let mut tx = self.pool.begin().await.unwrap();
+        let id = record_intent(
+            &mut tx,
+            &IntentRequest {
+                account_id: account,
+                realm: IdpRealm::Pasien,
+                kind: IdpJobKind::SendActivation,
+                purpose: IntentPurpose::PatientSelfRegistration,
+                origin_intent_id: Some(origin),
+                actor: IntentActor {
+                    actor_type: "patient",
+                    account_id: Some(account),
+                },
+                correlation_id: CorrelationId::new(),
+            },
+            &SystemClock,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    async fn patient_rows_deleted(&self, account: Uuid) -> (i64, i64) {
+        let p = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM app.patient WHERE account_id = $1 AND deleted_at IS NOT NULL",
+        )
+        .bind(account)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        let c = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM app.care_recipient c JOIN app.patient p ON p.id = c.patient_id \
+              WHERE p.account_id = $1 AND c.deleted_at IS NOT NULL",
+        )
+        .bind(account)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        (p, c)
+    }
+}
+
+// trace: US-101 AC1, AC1c, AC2; ADR-030 butir 3, 4 R1 (VERIFY_EMAIL + UPDATE_PASSWORD, tanpa TOTP, 24 jam),
+// KEPUTUSAN-303, KEPUTUSAN-495
+#[tokio::test]
+async fn patient_user_is_created_without_credentials_and_activation_mail_has_only_verify_and_password_actions()
+ {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let mail = email("aktivasi");
+    let p = env.register_patient(&mail).await;
+    assert_eq!(env.account(p.account_id).await.0, "pending_provisioning");
+
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    let (status, subject, _) = env.account(p.account_id).await;
+    assert_eq!(status, "pending_activation", "email belum diverifikasi");
+    let subject = subject.unwrap();
+    let user = env.kc.user(&subject).unwrap();
+    assert_eq!(user.attrs, vec![p.intent_id.hyphenated().to_string()]);
+    assert!(
+        user.creds.is_empty(),
+        "tanpa password/kredensial dari backend"
+    );
+    let create = env
+        .kc
+        .calls()
+        .into_iter()
+        .find(|(m, _, _)| m == "POST")
+        .unwrap();
+    assert!(
+        create.2.get("credentials").is_none() && !create.2.to_string().contains("password"),
+        "{}",
+        create.2
+    );
+
+    // Niat lanjutan send_activation lalu email aksi: tepat dua aksi, 86400 detik, tanpa redirect/client.
+    let activation = env.follow_up(p.intent_id, "send_activation").await.unwrap();
+    let job = env.claim().await;
+    assert_eq!(job.payload().unwrap().id("intent_id"), Some(activation));
+    assert_eq!(
+        env.worker.handle(job).await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    let mail_call = env
+        .kc
+        .calls()
+        .into_iter()
+        .find(|(_, uri, _)| uri.contains("execute-actions-email"))
+        .unwrap();
+    assert!(
+        mail_call
+            .1
+            .ends_with("execute-actions-email?lifespan=86400"),
+        "{}",
+        mail_call.1
+    );
+    assert!(!mail_call.1.contains("redirect_uri") && !mail_call.1.contains("client_id"));
+    assert_eq!(mail_call.2, json!(["VERIFY_EMAIL", "UPDATE_PASSWORD"]));
+    assert_eq!(env.intent_status(activation).await, "succeeded");
+
+    // Tidak ada reset password, kredensial, atau peran yang disentuh worker.
+    for (_, uri, _) in env.kc.calls() {
+        for banned in [
+            "reset-password",
+            "credentials/",
+            "role-mappings",
+            "groups",
+            "impersonation",
+        ] {
+            assert!(!uri.contains(banned), "{uri}");
+        }
+    }
+    let events = env.audit(p.account_id).await;
+    assert_eq!(events.len(), 2);
+    for e in &events {
+        assert_event_complete(e, "e_10");
+        assert!(!e.to_string().contains(&mail));
+    }
+    assert_eq!(events[0]["action_name"], "idp_user_provisioned");
+    assert_eq!(events[1]["action_name"], "idp_activation_email_sent");
+    env.assert_no_email_in_job_or_intent(&mail).await;
+}
+
+// trace: US-101 AC2b (tautan baru), AC2 (sudah dipakai: pengguna berkredensial tidak dikirimi lagi), ADR-030 butir 3
+#[tokio::test]
+async fn resend_sends_a_new_link_but_never_to_a_credentialed_or_foreign_user() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let mail = email("kirimulang");
+    let p = env.register_patient(&mail).await;
+    let subject = env.provision(&p).await;
+    // Email aktivasi pertama.
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert_eq!(env.kc.count("PUT", "execute-actions-email"), 1);
+
+    // Tautan kedaluwarsa: kirim ulang berhasil, email kedua.
+    let resend = env.resend(p.account_id, p.intent_id).await;
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert_eq!(env.intent_status(resend).await, "succeeded");
+    assert_eq!(env.kc.count("PUT", "execute-actions-email"), 2);
+
+    // Tautan sudah dipakai (password sudah dibuat): kirim ulang ditolak tanpa email.
+    env.kc.edit(&subject, |u| u.creds = vec!["password".into()]);
+    let used = env.resend(p.account_id, p.intent_id).await;
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "idp_user_credentialed"),
+        "{out:?}"
+    );
+    assert_eq!(env.intent_status(used).await, "rejected");
+    assert_eq!(env.kc.count("PUT", "execute-actions-email"), 2);
+
+    // Pengguna Keycloak milik niat lain (atribut berbeda): ditolak tanpa email.
+    env.kc.edit(&subject, |u| {
+        u.creds.clear();
+        u.attrs = vec![new_id().hyphenated().to_string()];
+    });
+    let foreign = env.resend(p.account_id, p.intent_id).await;
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "intent_attribute_mismatch"),
+        "{out:?}"
+    );
+    assert_eq!(env.intent_status(foreign).await, "rejected");
+    assert_eq!(env.kc.count("PUT", "execute-actions-email"), 2);
+}
+
+// trace: US-101 AC1b, AC1c; ADR-030 butir 5, 6 (kegagalan Keycloak, kompensasi, pendaftaran ulang)
+#[tokio::test]
+async fn keycloak_failures_are_retried_and_permanent_failure_compensates_and_frees_the_email() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+
+    // (a) Keycloak mati: dicoba ulang, akun dan niat tetap menunggu (pasien tidak melihat galat, AC1c).
+    let mail = email("mati");
+    let p = env.register_patient(&mail).await;
+    env.kc.down.store(true, Ordering::SeqCst);
+    let out = env.run_next().await;
+    env.kc.down.store(false, Ordering::SeqCst);
+    assert!(matches!(out, JobOutcome::Retry(_)), "{out:?}");
+    assert_eq!(env.account(p.account_id).await.0, "pending_provisioning");
+    assert_eq!(env.intent_status(p.intent_id).await, "pending");
+    // Keycloak pulih: sewa job habis, penyapu mengembalikannya, dan percobaan kedua berhasil.
+    let later = FixedClock::new(env.claim_clock.now() + time::Duration::minutes(5));
+    sweep_expired(&env.pool, &idp_job_types().unwrap(), &later)
+        .await
+        .unwrap();
+    let job = env
+        .claim_as(&WorkerId::new("idp_worker").unwrap(), &later)
+        .await
+        .expect("job dikembalikan penyapu");
+    assert_eq!(job.attempt(), 2);
+    assert_eq!(
+        env.worker.handle(job).await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert_eq!(env.account(p.account_id).await.0, "pending_activation");
+    // Email aktivasi menyusul sebagai niat lanjutan.
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+
+    // (b) Email sudah dipakai pengguna Keycloak lain (409 tanpa atribut cocok): gagal permanen, akun, pasien,
+    // dan penerima layanan dihapus lunak; pengguna Keycloak lain tidak tersentuh; email bebas lagi (AC1b).
+    let taken = email("dipakai");
+    let victim = env.kc.add(&taken, Vec::new());
+    let q = env.register_patient(&taken).await;
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "idp_email_taken"),
+        "{out:?}"
+    );
+    assert_eq!(
+        env.account(q.account_id).await.2.as_deref(),
+        Some("idp_provisioning_failed")
+    );
+    assert_eq!(env.patient_rows_deleted(q.account_id).await, (1, 1));
+    assert!(env.kc.user(&victim).is_some(), "akun lain utuh");
+    assert_eq!(env.kc.count("DELETE", USERS), 0);
+    env.kc.users.lock().unwrap().retain(|u| u.id != victim);
+    // Pendaftaran ulang dengan email yang sama berhasil dan bisa disediakan.
+    let again = env.register_patient(&taken).await;
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert_eq!(env.account(again.account_id).await.0, "pending_activation");
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+
+    // (c) Percobaan habis setelah POST berhasil: akun/pasien dihapus lunak, user Keycloak tanpa kredensial
+    // dihapus berdasarkan ID lewat niat delete_orphan; yang berkredensial tidak.
+    for (tag, credentialed) in [("habis", false), ("habis-kredensial", true)] {
+        let mail = email(tag);
+        let p = env.register_patient(&mail).await;
+        let orphan = match env
+            .admin
+            .create_user(IdpRealm::Pasien, &mail, p.intent_id, &SystemClock)
+            .await
+            .unwrap()
+        {
+            CreateOutcome::Created(id) => id,
+            CreateOutcome::Conflict => panic!("bentrok"),
+        };
+        if credentialed {
+            env.kc.edit(&orphan, |u| u.creds = vec!["password".into()]);
+        }
+        sqlx::query(
+            "UPDATE app.job SET attempt_count = max_attempts - 1 \
+             WHERE job_type = 'idp_create_user' AND status = 'queued' AND payload->>'intent_id' = $1",
+        )
+        .bind(p.intent_id.hyphenated().to_string())
+        .execute(&env.pool)
+        .await
+        .unwrap();
+        env.kc.down.store(true, Ordering::SeqCst);
+        let out = env.run_next().await;
+        env.kc.down.store(false, Ordering::SeqCst);
+        assert!(
+            matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "retries_exhausted"),
+            "{out:?}"
+        );
+        assert_eq!(env.patient_rows_deleted(p.account_id).await, (1, 1));
+        let comp = env.follow_up(p.intent_id, "delete_orphan").await.unwrap();
+        let out = env.run_next().await;
+        if credentialed {
+            assert!(
+                matches!(out, JobOutcome::FailedInTx(_, ref c) if c.as_str() == "idp_user_credentialed")
+            );
+            assert!(env.kc.user(&orphan).is_some());
+        } else {
+            assert_eq!(out, JobOutcome::Completed(LeaseOutcome::Applied));
+            assert!(env.kc.user(&orphan).is_none());
+            assert_eq!(env.intent_status(comp).await, "succeeded");
+        }
+    }
+}
+
+// trace: ADR-030 butir 3 (tujuan pasien hanya di realm pasien), KEPUTUSAN-495
+#[tokio::test]
+async fn patient_purpose_is_refused_outside_the_patient_realm_and_for_other_operations() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let mail = email("tujuan");
+    let p = env.register_patient(&mail).await;
+    for (realm, kind) in [
+        (IdpRealm::Korporat, IdpJobKind::CreateUser),
+        (IdpRealm::Admin, IdpJobKind::CreateUser),
+        (IdpRealm::Pasien, IdpJobKind::DeleteOrphan),
+        (IdpRealm::Pasien, IdpJobKind::DisableUser),
+    ] {
+        let r = env
+            .record(
+                p.account_id,
+                realm,
+                kind,
+                IntentPurpose::PatientSelfRegistration,
+            )
+            .await;
+        assert!(
+            matches!(r, Err(IntentError::InvalidIntent)),
+            "{realm:?} {kind:?}"
+        );
+    }
+}

@@ -2,7 +2,7 @@
 //! butir saat pendaftaran (US-101 AC4, US-104 AC2, AC5). Tanpa I/O.
 //!
 //! Isi kolom `consent_text_version.content` berformat JSON `rs-consent-text/1` (migrasi
-//! `20261123400000_privacy_consent_text_draft_seed.sql`): tujuh bagian Pasal 21 ayat (1) UU PDP `[SRC-15]`
+//! `20261126200000_privacy_consent_text_draft_seed.sql`): tujuh bagian Pasal 21 ayat (1) UU PDP `[SRC-15]`
 //! dengan kode tetap dan urutan tetap, ditambah kontak Ruang Sehat dan penanda draf. Versi yang isinya tidak
 //! memenuhi bentuk ini tidak pernah disajikan (galat internal), sehingga layar persetujuan tidak dapat tampil
 //! dengan bagian yang hilang.
@@ -32,8 +32,32 @@ const MAX_BODY_CHARS: usize = 20_000;
 /// Batas panjang penanda draf (karakter).
 const MAX_NOTICE_CHARS: usize = 1_000;
 
-/// Jenis persetujuan yang ditampilkan saat pendaftaran pasien (DD A3.1 `consent_type`).
-pub(super) const PATIENT_DATA_PROCESSING: &str = "patient_data_processing";
+/// Jenis teks persetujuan (DD A3.1 `consent_type`, CHECK `ck_consent_text_version_consent_type`). Modul lain
+/// memilih jenis lewat tipe ini; jenis baru menunggu perluasan skema A3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConsentType {
+    /// Pemrosesan data pasien saat pendaftaran.
+    PatientDataProcessing,
+    /// Pernyataan dewasa untuk anggota keluarga.
+    FamilyAdultStatement,
+    /// Persetujuan wali.
+    GuardianConsent,
+    /// Persetujuan HR perusahaan saat mendaftarkan perusahaan (US-1901 AC1, F1-T101; PRD L-20).
+    CorporateHrRegistration,
+}
+
+impl ConsentType {
+    /// Nilai kolom `consent_type`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PatientDataProcessing => "patient_data_processing",
+            Self::FamilyAdultStatement => "family_adult_statement",
+            Self::GuardianConsent => "guardian_consent",
+            Self::CorporateHrRegistration => "corporate_hr_registration",
+        }
+    }
+}
 
 /// Satu bagian teks.
 #[derive(Debug, Clone, PartialEq, Eq)]

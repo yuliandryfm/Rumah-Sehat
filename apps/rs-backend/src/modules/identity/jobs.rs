@@ -54,10 +54,12 @@
 use super::admin_service::{self, ActivationError};
 use super::domain::{IdpRealm, InvalidEvent, KcEvent, Mapped, RawEvent};
 use super::keycloak::{KeycloakClient, KeycloakError};
+use super::registration;
 use super::repo::{self, AccountRef};
 use super::service::{
     AccountDirectory, RecordedRevocation, RevocationReason, record_revocation_in_tx,
 };
+use crate::modules::corporate::api as corporate;
 use audit::{
     Actor, AuditContext, AuditErrorKind, AuditEvent, AuditedTxError, Code, EventCode, ObjectPolicy,
     ObjectRef, Outcome, Source,
@@ -82,8 +84,11 @@ pub const MAX_PAGES_PER_ROUND: usize = 200;
 pub const PAGE_SIZE_RANGE: std::ops::RangeInclusive<usize> = 1..=500;
 /// Tanda terima disimpan sekian lama di luar jendela tumpang-tindih sebelum dihapus.
 pub const RECEIPT_MARGIN: time::Duration = time::Duration::hours(1);
-/// Umur pencabutan sesi dari event LOGOUT, dihitung dari waktu event: umur token akses realm `pasien` dan
-/// `admin` (`accessTokenLifespan` 300 detik, `infra/keycloak/realms/*.json`, diperiksa
+/// Jenis akun HR perusahaan (DD A1.1 `account_type`, realm `korporat`).
+const CORPORATE_ADMIN_ACCOUNT_TYPE: &str = "corporate_admin";
+
+/// Umur pencabutan sesi dari event LOGOUT, dihitung dari waktu event: umur token akses realm `pasien`,
+/// `admin`, dan `korporat` (`accessTokenLifespan` 300 detik, `infra/keycloak/realms/*.json`, diperiksa
 /// `scripts/keycloak-check.sh`) ditambah 60 detik kelonggaran jam antar-node.
 pub const LOGOUT_REVOCATION_TTL: time::Duration = time::Duration::seconds(360);
 /// Jeda minimum antar-peringatan keterlambatan per realm.
@@ -489,8 +494,17 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                     .map_err(TxWork::Db)?,
                 None => None,
             };
-            let event =
-                build_event(&ev, mapped, account.as_ref(), correlation).map_err(TxWork::Audit)?;
+            // F1-T109 (KEPUTUSAN-381): event akun HR realm `korporat` membawa perusahaannya sebagai tenant.
+            let tenant = match account.as_ref() {
+                Some(a) if a.account_type == CORPORATE_ADMIN_ACCOUNT_TYPE => {
+                    corporate::hr_account_tenant(conn, a.id)
+                        .await
+                        .map_err(TxWork::Db)?
+                }
+                _ => None,
+            };
+            let event = build_event(&ev, mapped, account.as_ref(), tenant, correlation)
+                .map_err(TxWork::Audit)?;
             let mut events = vec![event];
             // F1-T65 (US-208 AC1/AC4): login pertama yang berhasil di realm `admin` (password + TOTP wajib,
             // undangan aktivasi sudah dijalankan) mengaktifkan akun admin yang menunggu aktivasi, dengan E-10
@@ -509,6 +523,25 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                 let ctx = AuditContext::new(correlation, event_source(&ev));
                 match admin_service::activate_on_first_login(conn, a.id, roles, &ctx, ev.time).await
                 {
+                    Ok(Some(e)) => events.push(e),
+                    Ok(None) => {}
+                    Err(ActivationError::Db(e)) => return Err(TxWork::Db(e)),
+                    Err(ActivationError::Audit) => {
+                        return Err(TxWork::Audit(AuditErrorKind::InvalidCode));
+                    }
+                }
+            }
+            // F1-T50 (US-101 AC2, AC5): login pertama yang berhasil di realm `pasien` (tautan aktivasi sudah
+            // dipakai: email terverifikasi, password dan TOTP ada) mengaktifkan akun pasien yang menunggu, dengan
+            // E-10 di transaksi yang sama.
+            if let Some(a) = account
+                .as_ref()
+                .filter(|a| a.account_type == "patient" && realm == IdpRealm::Pasien)
+                && mapped.code == EventCode::E01
+                && mapped.failure.is_none()
+            {
+                let ctx = AuditContext::new(correlation, event_source(&ev));
+                match registration::activate_on_first_login(conn, a.id, &ctx, ev.time).await {
                     Ok(Some(e)) => events.push(e),
                     Ok(None) => {}
                     Err(ActivationError::Db(e)) => return Err(TxWork::Db(e)),
@@ -582,6 +615,7 @@ fn build_event(
     ev: &KcEvent,
     mapped: Mapped,
     account: Option<&AccountRef>,
+    tenant: Option<foundation::Uuid>,
     correlation: CorrelationId,
 ) -> Result<AuditEvent, AuditErrorKind> {
     let code = |s: &str| Code::new(s).map_err(|e| e.kind());
@@ -605,11 +639,13 @@ fn build_event(
         None => Outcome::success(),
         Some(reason) => Outcome::failure(code(reason)?),
     };
-    Ok(
-        AuditEvent::new(mapped.code, code(mapped.action)?, actor, object)
-            .outcome(outcome)
-            .context(&ctx),
-    )
+    let event = AuditEvent::new(mapped.code, code(mapped.action)?, actor, object)
+        .outcome(outcome)
+        .context(&ctx);
+    Ok(match tenant {
+        Some(t) => event.tenant(t),
+        None => event,
+    })
 }
 
 /// Pengaturan proses `rs-backend worker` untuk pengambil event.
