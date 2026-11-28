@@ -4,6 +4,7 @@ import { tanpaSisa, uraiLayanan } from "../konten/struktur.ts";
 import type { LabelTab } from "../konten/teks-situs.ts";
 import type { Konten } from "../konten/tipe.ts";
 import { BagianHalaman } from "./BagianHalaman.tsx";
+import { FotoStatis, fotoLayak } from "./FotoStatis.tsx";
 import { DaftarLayanan } from "./DaftarLayanan.tsx";
 import { HalamanKonten, HeroHalaman } from "./HalamanKonten.tsx";
 import { Ikon } from "./Ikon.tsx";
@@ -58,6 +59,15 @@ export function DetailLayanan({ kartu }: { kartu: KartuLayanan }) {
       <HeroHalaman judul={kartu.judul} label="Layanan">
         <p className="situs-lead">{kartu.ringkasan}</p>
       </HeroHalaman>
+      {fotoLayak(kartu.gambar) ? (
+        <div className="situs-sec situs-sec--rapat">
+          <div className="situs-wadah">
+            <figure className="situs-foto-lebar">
+              <FotoStatis foto={kartu.gambar} />
+            </figure>
+          </div>
+        </div>
+      ) : null}
       <BagianHalaman nodes={kartu.sisa} tingkat={3} />
       <div className="situs-sec situs-sec--rapat">
         <div className="situs-wadah">

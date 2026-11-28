@@ -107,7 +107,8 @@ describe("Beranda: heading dan penanda", () => {
 
   test("teks CMS dirender sebagai teks (React meng-escape), bukan HTML", () => {
     const { container } = render(<Beranda data={{ ...KOSONG, beranda: { ...KONTEN, title: "<img src=x onerror=alert(1)>" } }} />);
-    expect(container.querySelector("img")).toBeNull();
+    // Foto statis desain boleh ada; elemen dari teks CMS (src="x", onerror) tidak boleh.
+    expect(container.querySelector('img[src="x"], [onerror]')).toBeNull();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("<img src=x onerror=alert(1)>");
   });
 });

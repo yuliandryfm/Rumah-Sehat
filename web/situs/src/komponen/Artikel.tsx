@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { fotoArtikelUntukJudul } from "../konten/foto.ts";
 import type { Konten } from "../konten/tipe.ts";
+import { FotoStatis } from "./FotoStatis.tsx";
 import { adaGambar, formatTanggal, GambarKonten, HeroHalaman, IsiKonten } from "./HalamanKonten.tsx";
 import { Ikon } from "./Ikon.tsx";
 import { TidakDiketahui } from "./TidakDiketahui.tsx";
@@ -11,8 +13,15 @@ import { TidakDiketahui } from "./TidakDiketahui.tsx";
 export function KartuArtikel({ artikel, tingkat }: { artikel: Konten; tingkat: 2 | 3 }) {
   const Judul = tingkat === 2 ? "h2" : "h3";
   const kategori = artikel.category ?? null;
+  // Foto statis hanya bila artikel tanpa gambar CMS dan judulnya memang tentang panduan konsultasi online.
+  const foto = adaGambar(artikel) ? null : fotoArtikelUntukJudul(artikel.title);
   return (
     <li className="situs-artikel">
+      {foto === null ? null : (
+        <span className="situs-artikel__foto">
+          <FotoStatis foto={foto} />
+        </span>
+      )}
       <p className="situs-artikel__meta">
         {kategori === null || kategori.trim() === "" ? null : <span className="situs-chip">{kategori}</span>}
         <span className="situs-cap">{formatTanggal(artikel.published_at) ?? "[Tanggal]"}</span>

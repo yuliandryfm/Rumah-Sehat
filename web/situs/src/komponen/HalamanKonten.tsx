@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { gambarDiizinkan } from "../konten/aturan-aman.ts";
-import { pisahPembuka } from "../konten/struktur.ts";
+import { type GambarKartu, pisahPembuka } from "../konten/struktur.ts";
 import type { Konten } from "../konten/tipe.ts";
 import { BagianHalaman } from "./BagianHalaman.tsx";
+import { FotoStatis, fotoLayak } from "./FotoStatis.tsx";
 import { BlokMarkdown, Markdown } from "./Markdown.tsx";
 import { OrnamenHalaman } from "./Ornamen.tsx";
 import { TidakDiketahui } from "./TidakDiketahui.tsx";
@@ -79,7 +80,20 @@ export function HeroHalaman({ judul, label, children, aksi }: { judul: string; l
  * sisanya dirender di kolom baca. `draf` menampilkan penanda draf serta tanggal berlaku dan versi
  * (US-1801 AC4).
  */
-export function HalamanKonten({ konten, draf = false, label, susunan = "bagian" }: { konten: Konten; draf?: boolean; label?: string; susunan?: "bagian" | "kartu" }) {
+export function HalamanKonten({
+  konten,
+  draf = false,
+  label,
+  susunan = "bagian",
+  foto,
+}: {
+  konten: Konten;
+  draf?: boolean;
+  label?: string;
+  susunan?: "bagian" | "kartu";
+  /** Foto statis desain (`konten/foto.ts`): `atas` tepat di bawah pita judul, `bawah` di akhir isi. */
+  foto?: { atas?: GambarKartu; bawah?: GambarKartu };
+}) {
   const berlaku = formatTanggal(konten.published_at);
   // Draf (Kebijakan, US-1801 AC4): paragraf pembuka tidak dipindah ke pita judul, sehingga spanduk "Draf."
   // tampil sebelum teks isi pertama.
@@ -92,6 +106,7 @@ export function HalamanKonten({ konten, draf = false, label, susunan = "bagian" 
       <HeroHalaman judul={konten.title} {...(label === undefined ? {} : { label })}>
         {pembuka === null ? null : <BlokMarkdown nodes={[pembuka]} kelas="situs-md situs-lead" />}
       </HeroHalaman>
+      <FotoLebar foto={foto?.atas} prioritas />
       {!draf && bagian !== null && bagian.sisa.length > 0 ? (
         <>
           {adaGambar(konten) ? (
@@ -127,6 +142,21 @@ export function HalamanKonten({ konten, draf = false, label, susunan = "bagian" 
           </div>
         </div>
       ) : null}
+      <FotoLebar foto={foto?.bawah} />
     </article>
+  );
+}
+
+/** Foto lebar bersudut membulat di dalam wadah halaman; tidak dirender bila foto tidak layak. */
+function FotoLebar({ foto, prioritas = false }: { foto: GambarKartu | undefined; prioritas?: boolean }) {
+  if (!fotoLayak(foto)) return null;
+  return (
+    <div className="situs-sec situs-sec--rapat">
+      <div className="situs-wadah">
+        <figure className="situs-foto-lebar">
+          <FotoStatis foto={foto} prioritas={prioritas} />
+        </figure>
+      </div>
+    </div>
   );
 }

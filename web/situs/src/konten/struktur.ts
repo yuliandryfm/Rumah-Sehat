@@ -86,6 +86,9 @@ function anakTingkatAtas(teks: string): Node[] {
 export interface GambarKartu {
   src: string;
   alt: string;
+  /** Ukuran asli berkas (piksel): dipasang sebagai atribut width/height supaya tata letak tidak bergeser. */
+  lebar?: number;
+  tinggi?: number;
 }
 
 export interface KartuLayanan {

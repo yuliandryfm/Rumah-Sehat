@@ -1,5 +1,5 @@
-import { fotoLokalDiizinkan } from "../konten/aturan-aman.ts";
 import type { KartuLayanan } from "../konten/struktur.ts";
+import { FotoStatis, fotoLayak } from "./FotoStatis.tsx";
 import { IkonLingkar } from "./Ikon.tsx";
 
 /**
@@ -7,10 +7,10 @@ import { IkonLingkar } from "./Ikon.tsx";
  * lolos `fotoLokalDiizinkan` (TD-69); selain itu ilustrasi ikon dekoratif. Slot terisi lewat `konten/foto.ts`.
  */
 export function PanelKartu({ kartu }: { kartu: Pick<KartuLayanan, "ikon" | "gambar"> }) {
-  if (kartu.gambar === undefined || !fotoLokalDiizinkan(kartu.gambar.src) || kartu.gambar.alt.trim() === "") return <IkonLingkar nama={kartu.ikon} />;
+  if (!fotoLayak(kartu.gambar)) return <IkonLingkar nama={kartu.ikon} />;
   return (
     <span className="situs-layanan__foto">
-      <img src={kartu.gambar.src} alt={kartu.gambar.alt} loading="lazy" />
+      <FotoStatis foto={kartu.gambar} />
     </span>
   );
 }

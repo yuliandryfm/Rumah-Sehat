@@ -115,7 +115,10 @@ describe("slot foto kartu: jalur kode nyata dan batasan sumber", () => {
     ]) {
       const kartu = (uraiLayanan(MD_LAYANAN)?.kartu ?? []).map((k, i) => (i === 0 ? { ...k, gambar } : k));
       const { container } = render(<SliderLayanan kartu={kartu} kepala={<h2>x</h2>} />);
-      expect(container.querySelector("img"), gambar.src).toBeNull();
+      // Kartu pertama (src berbahaya atau tanpa alt) jatuh ke panel ikon; foto bawaan kartu lain tetap lokal.
+      expect(container.querySelector(".situs-slider__daftar > li:first-child img"), gambar.src).toBeNull();
+      expect(container.querySelector("img[src*='evil']"), gambar.src).toBeNull();
+      expect(container.querySelector("img[src='/foto/a.webp']"), gambar.src).toBeNull();
       cleanup();
     }
   });

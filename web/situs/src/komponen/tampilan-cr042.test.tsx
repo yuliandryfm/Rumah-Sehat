@@ -155,18 +155,29 @@ const css = readFileSync(join(sini, "../app/situs.css"), "utf8");
 const KOSONG: DataBeranda = { beranda: null, layanan: null, untukPerusahaan: null, artikelTerbaru: [] };
 
 describe("tampilan baru (CR-042): panel ilustrasi kartu layanan dekoratif", () => {
-  test("panel ikon aria-hidden, tanpa <img> (foto belum ada, TD-69); nama kartu hanya dari judul", () => {
-    const md = "Pengantar.\n\n## Konsultasi dokter\n\nChat dan video.\n\n## Home visit\n\nTenaga medis datang.";
+  test("kartu bergambar memakai foto lokal beralt, berukuran, dimuat malas; kartu tanpa foto memakai panel ikon aria-hidden", () => {
+    const md = "Pengantar.\n\n## Konsultasi dokter\n\nChat dan video.\n\n## Home visit\n\nTenaga medis datang.\n\n## Kolaborasi\n\nTanpa kata kunci ikon.";
     const { container } = render(<Beranda data={{ ...KOSONG, layanan: konten({ body: md }) }} />);
     const kartu = [...container.querySelectorAll(".situs-slider__daftar > li")];
-    expect(kartu).toHaveLength(2);
-    for (const k of kartu) {
-      const panel = k.querySelector(".situs-ikon-lingkar");
-      expect(panel?.getAttribute("aria-hidden")).toBe("true");
-      expect(panel?.querySelector("svg")?.getAttribute("focusable")).toBe("false");
-      expect(k.querySelector("img")).toBeNull();
-      expect(k.querySelectorAll("a")).toHaveLength(1);
+    expect(kartu).toHaveLength(3);
+    const [dokter, home, generik] = kartu;
+    for (const [k, src, alt] of [
+      [dokter, "/foto/layanan-konsultasi-dokter.webp", "Dokter melayani konsultasi video online dengan pasien"],
+      [home, "/foto/layanan-home-visit.webp", "Perawat memberikan layanan pemeriksaan home visit di rumah pasien"],
+    ] as const) {
+      const img = k?.querySelector("img");
+      expect(img?.getAttribute("src")).toBe(src);
+      expect(img?.getAttribute("alt")).toBe(alt);
+      expect(img?.getAttribute("loading")).toBe("lazy");
+      expect(img?.getAttribute("width")).toBe("1200");
+      expect(img?.getAttribute("height")).toBe("670");
+      expect(k?.querySelectorAll("a")).toHaveLength(1);
     }
+    // Kartu tanpa foto (ikon generik): panel ikon dekoratif, tanpa <img>.
+    const panel = generik?.querySelector(".situs-ikon-lingkar");
+    expect(panel?.getAttribute("aria-hidden")).toBe("true");
+    expect(panel?.querySelector("svg")?.getAttribute("focusable")).toBe("false");
+    expect(generik?.querySelector("img")).toBeNull();
     expect(screen.getByRole("link", { name: "Konsultasi dokter" })).toBeDefined();
   });
 });
