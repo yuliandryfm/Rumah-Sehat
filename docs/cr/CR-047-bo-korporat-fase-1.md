@@ -1,9 +1,9 @@
 # CR-047: Semua fitur Backoffice dan Web Korporat selesai di Fase 1
 
 Tanggal: 2026-11-29
-Versi: 0.1 (draf usulan)
+Versi: 0.2 (tanggal disetujui user, Q-1–Q-5 dan Q-7 menunggu)
 Penyusun: Claude, persona Project Manager dengan tinjauan Tech Lead (urutan dan dependensi teknis)
-Status: **Diusulkan (menunggu persetujuan tanggal user)**. Tabel phase plan yang sudah disetujui **tidak diubah** oleh dokumen ini. Perubahannya diusulkan di §12.
+Status: **Tanggal disetujui user** (2026-11-29 13:03, §17): gerbang Fase 1 **2027-01-15**, dengan target antara **2026-12-15** untuk set prioritas. Q-1–Q-5 dan Q-7 masih ditanyakan satu per satu. Tabel phase plan belum diubah; perubahannya diterapkan setelah Q-1–Q-5 terjawab (§12).
 Tingkat ketelitian: T2 (dokumen perencanaan). Urutan task modul kritis T1 (uang, data karyawan, integrasi, autentikasi) ditinjau teliti.
 
 **Label sumber.** `[USER]` adalah pernyataan user yang dikutip. `[DOK: berkas]` merujuk dokumen proyek. `[KEPUTUSAN-xx]` dan `[ASUMSI-xx]` tercatat di `docs/decision-log.md`. `[TIDAK DIKETAHUI]` masuk §14. Semua angka jam-task adalah **estimasi** dengan metode `[KEPUTUSAN-178]`, bukan janji. Satuannya sama dengan phase plan: satu jam-task adalah ukuran usaha task, termasuk `scripts/verify.sh` dan satu putaran review `[ASUMSI-01]`.
@@ -466,3 +466,34 @@ Butir `[TIDAK DIKETAHUI]` lain dari dokumen ini:
 4. Tanggal go-live baru tidak ditetapkan sekarang. Tanggal itu ditetapkan di gerbang dengan `v` terukur dan kemajuan jalur mobile (§10.2), sesuai CR-022.
 
 Alasan memilih B: hanya skenario B yang menjaga go-live dalam jarak ±2–3 minggu dari 1 Maret 2027 tanpa mengandalkan laju yang belum pernah dicapai untuk task T1 korporat. Syaratnya, porsi kapasitas untuk scope terencana naik dari ±11% (minggu terakhir) ke ±45%. Hal itu bergantung pada keputusan user soal CR baru, bukan pada kemampuan teknis.
+
+---
+
+## 17. Keputusan tanggal user (2026-11-29)
+
+- `[USER]` Telegram 2026-11-29 (setelah pertanyaan "apa yang membuat lama"): "saya mau kejar di 15 Desember 2026". Orkestrator menjawab bahwa ±937 jam-task dalam 16 hari (±58 per hari) tidak bisa dijanjikan, lalu menawarkan tiga pilihan.
+- `[USER]` Telegram 2026-11-29 13:03: "A", yaitu "15 Des untuk prioritas utama, sisanya tetap mengejar 15 Jan. Prioritasnya: alur korporat inti (katalog, pesan, peserta, invoice, catat transfer, kehadiran) + BO kelola admin, keluhan, audit log". Ini menjawab Q-6: gerbang Fase 1 **2027-01-15** (kandidat B) `[KEPUTUSAN-540]`.
+
+### 17.1 Set prioritas, target antara 2026-12-15 (bukan gerbang)
+
+| Butir user | ID | BW |
+| --- | --- | --- |
+| Katalog | US-1905 | 12 |
+| Pesan | US-1906 | 21 |
+| Peserta | US-1907 (unggah daftar peserta) | 21 |
+| Invoice | US-1909, ditambah email aplikasi korporat (outbox, templat invoice) | 21 + 12 |
+| Catat transfer | US-1910, ditambah mutasi bank dan alokasi | 21 + 6 |
+| Kehadiran | US-1912 | 12 |
+| BO kelola admin | F1-T67 | 3 |
+| BO keluhan | US-1104 | 12 |
+| BO audit log | US-1502 | 12 |
+| **Total** | | **±153** |
+
+Pemetaan butir user ke ID dilakukan penyusun dari tabel §3 `[KEPUTUSAN-540]`. Undangan peserta (US-1908) tidak disebut user, jadi tidak masuk set prioritas.
+
+±153 jam-task dalam 16 hari kalender (2026-11-30 – 12-15) butuh ±9,6 per hari, di atas laju 5 hari terakhir (±5,4) dan di bawah skenario B (20). Risiko set prioritas:
+- US-1905 bergantung pada kanal harga rekanan CR-023 (Q-4). Selama Q-4 belum dijawab, katalog dibangun dengan data master sintetis dan perilaku harga yang belum diputuskan ditolak gagal-tertutup (§13 kategori 2).
+- US-1906/US-1909/US-1910 adalah modul kritis T1 (invoice B2B, mutasi bank) dan butuh review keamanan + DBA. Pengalaman F1-T101–F1-T103: 2–3 putaran.
+- Gerbang bisnis K2 (PT-59/L-21, PT-62–PT-66) yang belum dijawab menjadi AC bertahap, bukan pemblokir target antara.
+
+Titik pantau 2026-12-11 (§16 butir 3) tetap berlaku, ditambah laporan kemajuan set prioritas.

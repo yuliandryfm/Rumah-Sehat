@@ -783,7 +783,9 @@ Isi usulan: `docs/cr/CR-047-bo-korporat-fase-1.md`.
 - kriteria demo F1-T70/F1-T80 dengan aplikasi pasien.
 
 Keputusan teknis: KEPUTUSAN-531–535, ASUMSI-03–05. Pertanyaan ke user: Q-1–Q-7 di dokumen CR.
-Status: **Diusulkan (menunggu persetujuan tanggal user)**. Tabel phase plan belum diubah; perubahannya di dokumen CR §12.
+- `[USER]` Telegram 2026-11-29 13:03: "A", yaitu target antara 2026-12-15 untuk set prioritas (alur korporat inti: katalog, pesan, peserta, invoice, catat transfer, kehadiran; ditambah BO kelola admin, keluhan, audit log), sedangkan sisanya mengejar gerbang Fase 1 2027-01-15 (KEPUTUSAN-540, dokumen CR §17).
+
+Status: **Tanggal disetujui** (gerbang 2027-01-15, target antara 2026-12-15). Q-1–Q-5 dan Q-7 ditanyakan satu per satu; phase plan v0.6 diterapkan setelah itu (dokumen CR §12).
 
 ## Tech Debt
 
