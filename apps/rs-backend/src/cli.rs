@@ -10,6 +10,7 @@ use crate::config::{
     ApiConfig, AuditRelayConfig, AuditVerifyConfig, EmailRelayConfig, WorkerConfig,
 };
 use crate::http_support::EnvelopeRenderer;
+use crate::modules::audit_log::api::AuditLogReader;
 use crate::modules::identity::api::{
     AccountDirectory, CorporateHrAccounts, ProvisionerNotConfigured,
 };
@@ -498,6 +499,34 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         .max_lifetime(Duration::from_secs(1800))
         .connect_lazy(config.database_url.expose())
         .map_err(|_| setup_failed("api_database_url"))?;
+    // Pembaca database audit untuk halaman Audit Log (US-1502): login `rs_audit_reader_login` (hanya SELECT).
+    // Batas waktu pernyataan 30 dtk dan transaksi baca-saja per sesi (skema fisik §10.3); koneksi 2 dtk.
+    let audit_reader = match &config.audit_reader_database_url {
+        None => {
+            tracing::warn!("audit_log_reader_not_configured");
+            None
+        }
+        Some(url) => Some(AuditLogReader::new(
+            PgPoolOptions::new()
+                .max_connections(5)
+                .acquire_timeout(Duration::from_secs(2))
+                .idle_timeout(Duration::from_secs(600))
+                .max_lifetime(Duration::from_secs(1800))
+                .after_connect(|conn, _meta| {
+                    Box::pin(async move {
+                        sqlx::query("SET statement_timeout = '30s'")
+                            .execute(&mut *conn)
+                            .await?;
+                        sqlx::query("SET default_transaction_read_only = on")
+                            .execute(&mut *conn)
+                            .await?;
+                        Ok(())
+                    })
+                })
+                .connect_lazy(url.expose())
+                .map_err(|_| setup_failed("api_audit_reader_database_url"))?,
+        )),
+    };
     let mut file_storage =
         FileStorage::new(&config.files).map_err(|_| setup_failed("object_storage"))?;
     // F1-T102: pemeriksa PDF (qpdf, KEPUTUSAN-86) hanya bila dikonfigurasi; tanpa itu PDF ditolak.
@@ -626,6 +655,10 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         "trusted_proxies_loaded"
     );
     let state = state.with_trusted_proxies(config.trusted_proxies.clone());
+    let state = match audit_reader {
+        Some(reader) => state.with_audit_log(reader),
+        None => state,
+    };
     // KEPUTUSAN-289: production juga menolak teks draf di jalur layanan, bukan hanya di probe kesiapan.
     let state = if production {
         state.reject_consent_drafts()

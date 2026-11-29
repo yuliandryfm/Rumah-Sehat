@@ -1,0 +1,423 @@
+"use client";
+
+import { Alert, Badge, Button, Card } from "@rs/ui";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { buatKlienAudit, KODE_CSRF_DITOLAK, type Gagal, type KlienAudit } from "../../lib/audit/klien.ts";
+import {
+  FILTER_KOSONG,
+  LABEL_AKTOR,
+  LABEL_HASIL,
+  URUTAN_EVENT,
+  formatWibDetik,
+  labelEvent,
+  periksaFilter,
+  type DetailAudit,
+  type FilterAudit,
+  type GalatFilter,
+  type ItemAudit,
+} from "../../lib/audit/model.ts";
+import { LayarTanpaAksesAudit } from "./LayarTanpaAksesAudit.tsx";
+
+export interface PanelAuditLogProps {
+  readonly csrfToken: string;
+  /** Hanya untuk test. */
+  readonly klien?: KlienAudit;
+}
+
+function Isian({
+  label,
+  nilai,
+  galat,
+  bantu,
+  type = "text",
+  onUbah,
+}: {
+  label: string;
+  nilai: string;
+  galat?: string | undefined;
+  bantu?: string;
+  type?: "text" | "datetime-local";
+  onUbah: (v: string) => void;
+}) {
+  const id = useId();
+  const ket = bantu === undefined ? undefined : `${id}-bantu`;
+  const err = galat === undefined ? undefined : `${id}-galat`;
+  return (
+    <div className="rs-field bo-filter">
+      <label className="rs-field__label" htmlFor={id}>
+        {label}
+      </label>
+      <input
+        id={id}
+        type={type}
+        className="rs-field__input"
+        value={nilai}
+        autoComplete="off"
+        spellCheck={false}
+        aria-invalid={galat === undefined ? undefined : true}
+        aria-describedby={[ket, err].filter(Boolean).join(" ") || undefined}
+        onChange={(e) => { onUbah(e.target.value); }}
+      />
+      {bantu === undefined ? null : (
+        <p id={ket} className="rs-field__hint">
+          {bantu}
+        </p>
+      )}
+      {galat === undefined ? null : (
+        <p id={err} className="rs-field__error">
+          <span aria-hidden="true" className="rs-field__error-icon">!</span>
+          <span>{galat}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Pilih({
+  label,
+  nilai,
+  semua,
+  opsi,
+  onUbah,
+}: {
+  label: string;
+  nilai: string;
+  semua: string;
+  opsi: readonly { v: string; l: string }[];
+  onUbah: (v: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="rs-field bo-filter">
+      <label className="rs-field__label" htmlFor={id}>
+        {label}
+      </label>
+      <select id={id} className="rs-field__input" value={nilai} onChange={(e) => { onUbah(e.target.value); }}>
+        <option value="">{semua}</option>
+        {opsi.map((o) => (
+          <option key={o.v} value={o.v}>
+            {o.l}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+const ada = (v: string | null | undefined): string => (v === null || v === undefined || v === "" ? "-" : v);
+
+function Nilai({ nilai }: { nilai: unknown }) {
+  if (nilai === null || nilai === undefined) return <>-</>;
+  return <pre className="bo-json">{JSON.stringify(nilai, null, 2)}</pre>;
+}
+
+/** Panel detail: semua field PRD §7.2 (nilai sudah termasking oleh API, PRD §7.3). Hanya baca. */
+function PanelDetail({ d, onTutup }: { d: DetailAudit; onTutup: () => void }) {
+  const aktor = d.actor_type === "account" ? `${ada(d.actor_account_type)}, ${ada(d.actor_account_id)}` : (LABEL_AKTOR[d.actor_type] ?? d.actor_type);
+  return (
+    <>
+      <div className="bo-judul-baris">
+        <h2>{labelEvent(d.event_code)}</h2>
+        <Badge tone={d.outcome === "success" ? "success" : "danger"}>{LABEL_HASIL[d.outcome] ?? d.outcome}</Badge>
+      </div>
+      <dl className="bo-dl">
+        <dt>ID event</dt>
+        <dd data-testid="detail-event-id">{d.event_id}</dd>
+        <dt>Nomor urut</dt>
+        <dd>{d.seq}</dd>
+        <dt>Waktu aksi</dt>
+        <dd>{formatWibDetik(d.occurred_at)}</dd>
+        <dt>Waktu tersimpan</dt>
+        <dd>{formatWibDetik(d.recorded_at)}</dd>
+        <dt>Aktor</dt>
+        <dd>{aktor}</dd>
+        <dt>Peran aktor</dt>
+        <dd>{d.actor_roles.length === 0 ? "-" : d.actor_roles.join(", ")}</dd>
+        <dt>Rekanan aktor</dt>
+        <dd>{ada(d.actor_partner_id)}</dd>
+        <dt>Aksi</dt>
+        <dd>{d.action_name}</dd>
+        <dt>Objek</dt>
+        <dd>
+          {d.object_type} &middot; {ada(d.object_id)}
+          {d.object_version === null || d.object_version === undefined ? "" : ` (versi ${String(d.object_version)})`}
+        </dd>
+        <dt>Subjek data</dt>
+        <dd>{d.subject_ids.length === 0 ? "-" : d.subject_ids.join(", ")}</dd>
+        <dt>Perusahaan atau fasyankes</dt>
+        <dd>{ada(d.tenant_id)}</dd>
+        <dt>Komponen</dt>
+        <dd>{d.source_component}</dd>
+        <dt>Alamat IP</dt>
+        <dd>{ada(d.source_ip)}</dd>
+        <dt>Perangkat atau user agent</dt>
+        <dd>{ada(d.user_agent)}</dd>
+        <dt>Versi aplikasi</dt>
+        <dd>{ada(d.app_version)}</dd>
+        <dt>Hasil</dt>
+        <dd>
+          {LABEL_HASIL[d.outcome] ?? d.outcome}
+          {d.outcome_reason_code === null || d.outcome_reason_code === undefined ? "" : ` (${d.outcome_reason_code})`}
+        </dd>
+        <dt>ID korelasi</dt>
+        <dd>{d.correlation_id}</dd>
+        {d.disclosure_recipient === null || d.disclosure_recipient === undefined ? null : (
+          <>
+            <dt>Penerima data</dt>
+            <dd>
+              {d.disclosure_recipient}
+              {d.disclosure_data_categories.length === 0 ? "" : ` (${d.disclosure_data_categories.join(", ")})`}
+            </dd>
+          </>
+        )}
+        <dt>Field berubah</dt>
+        <dd>{d.changed_fields.length === 0 ? "-" : d.changed_fields.join(", ")}</dd>
+      </dl>
+      <h3>Nilai sebelum</h3>
+      <Nilai nilai={d.before_values} />
+      <h3>Nilai sesudah</h3>
+      <Nilai nilai={d.after_values} />
+      <p className="bo-bantu">Nilai sensitif tampil termasking. Audit log hanya dapat dibaca: tidak dapat diubah atau dihapus.</p>
+      <div className="bo-aksi">
+        <Button variant="text" onClick={onTutup}>
+          Tutup
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** Layar Audit Log (D-C10, US-1502): filter, tabel berhalaman urut terbaru, dan panel detail. Tanpa ubah atau hapus. */
+export function PanelAuditLog({ csrfToken, klien }: PanelAuditLogProps) {
+  const api = useMemo(() => klien ?? buatKlienAudit(csrfToken), [klien, csrfToken]);
+  const [isian, setIsian] = useState<FilterAudit>(FILTER_KOSONG);
+  const [terapan, setTerapan] = useState<FilterAudit>(FILTER_KOSONG);
+  const [galatIsian, setGalatIsian] = useState<GalatFilter>({});
+  const [item, setItem] = useState<readonly ItemAudit[] | null>(null);
+  const [berikut, setBerikut] = useState<string | null>(null);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const [sinkron, setSinkron] = useState<string | null>(null);
+  const [bukaId, setBukaId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<DetailAudit | null>(null);
+  const [galatPanel, setGalatPanel] = useState<Gagal | null>(null);
+  // Permintaan lama yang selesai belakangan tidak boleh menimpa hasil filter yang lebih baru.
+  const urutan = useRef(0);
+  const judulId = useId();
+
+  const muat = useCallback(
+    async (filter: FilterAudit, cursor?: string) => {
+      const saya = ++urutan.current;
+      setSibuk(true);
+      const h = await api.daftar(filter, cursor);
+      if (saya !== urutan.current) return;
+      setSibuk(false);
+      if (!h.ok) {
+        setGalat(h);
+        if (cursor === undefined) {
+          setItem(null);
+          setBerikut(null);
+        }
+        return;
+      }
+      setGalat(null);
+      setItem((lama) => (cursor === undefined || lama === null ? h.data.items : [...lama, ...h.data.items]));
+      setBerikut(h.data.hasMore ? h.data.nextCursor : null);
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    void muat(FILTER_KOSONG);
+    void api.sinkron().then((h) => {
+      if (h.ok) setSinkron(h.data.last_recorded_at ?? null);
+    });
+  }, [api, muat]);
+
+  if (galat?.status === 403 && galat.kode !== KODE_CSRF_DITOLAK) return <LayarTanpaAksesAudit />;
+
+  const ubah = (k: keyof FilterAudit) => (v: string) => {
+    setIsian((f) => ({ ...f, [k]: v }));
+    setGalatIsian((g) => Object.fromEntries(Object.entries(g).filter(([n]) => n !== k)));
+  };
+
+  const cari = (e: SyntheticEvent) => {
+    e.preventDefault();
+    const g = periksaFilter(isian);
+    setGalatIsian(g);
+    if (Object.keys(g).length > 0) return;
+    setTerapan(isian);
+    setBukaId(null);
+    setDetail(null);
+    setGalatPanel(null);
+    void muat(isian);
+  };
+
+  const aturUlang = () => {
+    setIsian(FILTER_KOSONG);
+    setTerapan(FILTER_KOSONG);
+    setGalatIsian({});
+    setBukaId(null);
+    setDetail(null);
+    setGalatPanel(null);
+    void muat(FILTER_KOSONG);
+  };
+
+  const tutupPanel = () => {
+    // Isi detail dibuang dari memori saat panel ditutup.
+    setBukaId(null);
+    setDetail(null);
+    setGalatPanel(null);
+  };
+
+  const buka = async (id: string) => {
+    setBukaId(id);
+    setDetail(null);
+    setGalatPanel(null);
+    const h = await api.detail(id);
+    if (!h.ok) {
+      setGalatPanel(h);
+      return;
+    }
+    setDetail(h.data);
+  };
+
+  return (
+    <>
+      <h1 id={judulId}>Audit log</h1>
+      <p className="bo-bantu">
+        Hanya baca, urut dari event terbaru. Semua waktu dalam WIB dan nilai sensitif termasking. Event dari aksi yang baru
+        terjadi dapat muncul setelah beberapa saat.
+        {sinkron === null ? null : <> Event terakhir tersinkron: <strong>{formatWibDetik(sinkron)}</strong>.</>}
+      </p>
+      <form onSubmit={cari} aria-labelledby={judulId} noValidate>
+        <div className="bo-filter-baris" role="group" aria-label="Saring audit log">
+          <Isian label="Dari (WIB)" type="datetime-local" nilai={isian.dari} galat={galatIsian.dari} onUbah={ubah("dari")} />
+          <Isian label="Sampai (WIB)" type="datetime-local" nilai={isian.sampai} galat={galatIsian.sampai} onUbah={ubah("sampai")} />
+          <Isian label="ID akun aktor" nilai={isian.aktor} galat={galatIsian.aktor} onUbah={ubah("aktor")} />
+          <Isian label="Peran aktor" bantu="Misalnya verifier atau auditor" nilai={isian.peran} galat={galatIsian.peran} onUbah={ubah("peran")} />
+          <Pilih
+            label="Jenis event"
+            nilai={isian.jenisEvent}
+            semua="Semua"
+            opsi={URUTAN_EVENT.map((v) => ({ v, l: labelEvent(v) }))}
+            onUbah={ubah("jenisEvent")}
+          />
+          <Isian label="Jenis objek" nilai={isian.jenisObjek} galat={galatIsian.jenisObjek} onUbah={ubah("jenisObjek")} />
+          <Isian label="ID objek" nilai={isian.idObjek} galat={galatIsian.idObjek} onUbah={ubah("idObjek")} />
+          <Isian label="ID subjek data" nilai={isian.subjek} galat={galatIsian.subjek} onUbah={ubah("subjek")} />
+          <Pilih
+            label="Hasil"
+            nilai={isian.hasil}
+            semua="Semua"
+            opsi={[
+              { v: "success", l: "Sukses" },
+              { v: "failure", l: "Gagal" },
+            ]}
+            onUbah={ubah("hasil")}
+          />
+          <Isian label="Alamat IP" nilai={isian.ip} galat={galatIsian.ip} onUbah={ubah("ip")} />
+        </div>
+        <div className="bo-aksi">
+          <Button type="submit" variant="primary" loading={sibuk}>
+            Cari
+          </Button>
+          <Button type="button" variant="secondary" onClick={aturUlang}>
+            Atur ulang
+          </Button>
+        </div>
+      </form>
+      {galat === null ? null : (
+        <Alert variant="danger" title="Audit log gagal dimuat">
+          {galat.pesan}
+        </Alert>
+      )}
+      <div className="bo-verif">
+        <section aria-label="Hasil audit log">
+          {item === null && galat === null ? (
+            <Card loading aria-label="Memuat audit log" />
+          ) : item !== null && item.length === 0 ? (
+            <Card>
+              <h2>Tidak ada event</h2>
+              <p>
+                {JSON.stringify(terapan) === JSON.stringify(FILTER_KOSONG)
+                  ? "Belum ada event audit tercatat."
+                  : "Tidak ada event yang cocok dengan filter ini."}
+              </p>
+            </Card>
+          ) : item === null ? null : (
+            <div className="bo-tabel-bungkus">
+              <table className="bo-tabel">
+                <caption className="bo-sr">Audit log, terbaru lebih dulu</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Waktu (WIB)</th>
+                    <th scope="col">Event</th>
+                    <th scope="col">Aktor</th>
+                    <th scope="col">Objek</th>
+                    <th scope="col">Hasil</th>
+                    <th scope="col">Alamat IP</th>
+                    <th scope="col">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {item.map((e) => (
+                    <tr key={e.event_id} aria-selected={e.event_id === bukaId}>
+                      <td>{formatWibDetik(e.occurred_at)}</td>
+                      <th scope="row">{labelEvent(e.event_code)}</th>
+                      <td>
+                        {LABEL_AKTOR[e.actor_type] ?? e.actor_type}
+                        {e.actor_roles.length === 0 ? "" : ` (${e.actor_roles.join(", ")})`}
+                      </td>
+                      <td>
+                        {e.object_type}
+                        {e.object_id === null || e.object_id === undefined ? "" : ` · ${e.object_id}`}
+                      </td>
+                      <td>
+                        <Badge tone={e.outcome === "success" ? "success" : "danger"}>{LABEL_HASIL[e.outcome] ?? e.outcome}</Badge>
+                      </td>
+                      <td>{ada(e.source_ip)}</td>
+                      <td>
+                        <Button variant="secondary" onClick={() => void buka(e.event_id)}>
+                          Lihat
+                          <span className="bo-sr"> detail event {labelEvent(e.event_code)}</span>
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {berikut === null ? null : (
+                <Button variant="secondary" loading={sibuk} onClick={() => void muat(terapan, berikut)}>
+                  Muat lebih banyak
+                </Button>
+              )}
+            </div>
+          )}
+        </section>
+
+        {bukaId === null ? null : (
+          <section aria-label="Detail event" className="bo-verif-detail">
+            {detail === null && galatPanel === null ? <Card loading aria-label="Memuat detail" /> : null}
+            {galatPanel === null ? null : (
+              <Alert variant="danger" title="Detail gagal dimuat">
+                {galatPanel.pesan}
+              </Alert>
+            )}
+            {detail === null ? (
+              galatPanel === null ? null : (
+                <div className="bo-aksi">
+                  <Button variant="text" onClick={tutupPanel}>
+                    Tutup
+                  </Button>
+                </div>
+              )
+            ) : (
+              <PanelDetail d={detail} onTutup={tutupPanel} />
+            )}
+          </section>
+        )}
+      </div>
+    </>
+  );
+}

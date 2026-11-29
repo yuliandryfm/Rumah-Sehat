@@ -7,7 +7,7 @@ use crate::modules::platform::api::{
 };
 use crate::rate_limit::RateBudget;
 use foundation::Sensitive;
-use observability::{BaseConfig, ConfigError, EnvSource};
+use observability::{BaseConfig, ConfigError, ConfigErrorKind, EnvSource};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -60,6 +60,10 @@ pub struct ApiConfig {
     /// atau tidak valid (prefiks 0, bit host, nama host, port, zona, lebih dari 64 entri) = start gagal tanpa
     /// mencetak nilainya.
     pub trusted_proxies: TrustedProxies,
+    /// `API_AUDIT_READER_DATABASE_URL`: login `rs_audit_reader_login` ke `ruang_sehat_audit` (hanya `SELECT`;
+    /// rahasia, US-1502, ADR-009 butir 8, skema fisik §3.2 (b)). Tidak diisi = endpoint Audit Log menjawab `503`
+    /// (gagal tertutup); di `DEPLOY_ENV=production` wajib diisi. Diisi tetapi kosong = start gagal.
+    pub audit_reader_database_url: Option<Sensitive<String>>,
 }
 
 /// Konfigurasi validasi token satu realm. Alamat JWKS dikonfigurasi terpisah dari issuer dan tidak
@@ -209,6 +213,11 @@ impl ApiConfig {
                 global: env.optional_or("PUBLIC_RATE_LIMIT_GLOBAL_PER_MINUTE", 3_000)?,
             },
             trusted_proxies: env.optional_or("TRUSTED_PROXY_CIDRS", TrustedProxies::none())?,
+            audit_reader_database_url: match env.required_secret("API_AUDIT_READER_DATABASE_URL") {
+                Ok(url) => Some(url),
+                Err(e) if e.kind() == ConfigErrorKind::Missing => None,
+                Err(e) => return Err(e),
+            },
         };
         // KEPUTUSAN-403: production selalu di balik Caddy; tanpa proxy tepercaya batas laju per sumber menjadi
         // global (ADR-031), jadi `TRUSTED_PROXY_CIDRS` wajib diisi (start gagal bila tidak).
@@ -216,6 +225,12 @@ impl ApiConfig {
             && config.trusted_proxies.is_empty()
         {
             return Err(ConfigError::invalid("TRUSTED_PROXY_CIDRS"));
+        }
+        // US-1502: production tanpa pembaca database audit berarti halaman Audit Log mati; start gagal.
+        if config.files.object_storage.deployment == object_storage::Deployment::Production
+            && config.audit_reader_database_url.is_none()
+        {
+            return Err(ConfigError::invalid("API_AUDIT_READER_DATABASE_URL"));
         }
         Ok(config)
     }
@@ -905,6 +920,10 @@ mod tests {
         );
         let mut with = prod.to_vec();
         with.push(("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"));
+        with.push((
+            "API_AUDIT_READER_DATABASE_URL",
+            "postgres://rs_audit_reader_login@127.0.0.1:15432/ruang_sehat_audit",
+        ));
         assert_eq!(
             ApiConfig::load(&api_env(&with))
                 .unwrap()
@@ -920,6 +939,39 @@ mod tests {
             ),
         ];
         assert!(ApiConfig::load(&api_env(&staging)).is_ok());
+    }
+
+    // trace: US-1502 (production tanpa pembaca database audit = start gagal; di luar production tanpa nilai =
+    // endpoint Audit Log 503; nilai kosong = start gagal)
+    #[test]
+    fn audit_reader_url_is_optional_except_in_production_and_never_empty() {
+        let none = ApiConfig::load(&api_env(&[])).unwrap();
+        assert!(none.audit_reader_database_url.is_none());
+        let some = ApiConfig::load(&api_env(&[(
+            "API_AUDIT_READER_DATABASE_URL",
+            "postgres://rs_audit_reader_login@127.0.0.1:15432/ruang_sehat_audit",
+        )]))
+        .unwrap();
+        assert!(some.audit_reader_database_url.is_some());
+        let empty =
+            ApiConfig::load(&api_env(&[("API_AUDIT_READER_DATABASE_URL", "")])).unwrap_err();
+        assert_eq!(
+            (empty.kind(), empty.name()),
+            (ConfigErrorKind::Empty, "API_AUDIT_READER_DATABASE_URL")
+        );
+        let prod = ApiConfig::load(&api_env(&[
+            ("DEPLOY_ENV", "production"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+            ("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"),
+        ]))
+        .unwrap_err();
+        assert_eq!(
+            (prod.kind(), prod.name()),
+            (ConfigErrorKind::Invalid, "API_AUDIT_READER_DATABASE_URL")
+        );
     }
 
     #[test]

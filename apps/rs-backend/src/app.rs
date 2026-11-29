@@ -2,6 +2,8 @@
 //! dan resolver akun, middleware korelasi (KEPUTUSAN-123), dan penolakan berformat envelope.
 
 use crate::http_support::{FORWARDED_FOR_HEADER, TrustedProxies};
+use crate::modules::audit_log;
+use crate::modules::audit_log::api::AuditLogReader;
 use crate::modules::content_support;
 use crate::modules::corporate;
 use crate::modules::corporate::api::CorporateDirectory;
@@ -92,6 +94,7 @@ pub struct AppState {
     registration: Arc<RegistrationGuard>,
     corporate_resubmission_limit: Arc<RateLimiter<Uuid>>,
     trusted_proxies: Arc<TrustedProxies>,
+    audit_log: Option<Arc<AuditLogReader>>,
 }
 
 /// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
@@ -118,7 +121,16 @@ impl AppState {
             registration: Arc::new(RegistrationGuard::standard()),
             corporate_resubmission_limit: Arc::new(RateLimiter::new(CORPORATE_RESUBMISSION_BUDGET)),
             trusted_proxies: Arc::new(TrustedProxies::none()),
+            audit_log: None,
         }
+    }
+
+    /// Memasang pembaca database audit untuk halaman Audit Log (US-1502; login `rs_audit_reader_login`, hanya
+    /// SELECT). Tanpa ini endpoint Audit Log menjawab `503` (gagal tertutup).
+    #[must_use]
+    pub fn with_audit_log(mut self, reader: AuditLogReader) -> Self {
+        self.audit_log = Some(Arc::new(reader));
+        self
     }
 
     /// Proxy tepercaya untuk alamat klien (`TRUSTED_PROXY_CIDRS`, KEPUTUSAN-400); bawaan tidak ada.
@@ -154,6 +166,10 @@ impl AppState {
 
     pub(crate) fn readiness(&self) -> &[Arc<dyn ReadinessCheck>] {
         &self.readiness
+    }
+
+    pub(crate) fn audit_log(&self) -> Option<&AuditLogReader> {
+        self.audit_log.as_deref()
     }
 
     pub(crate) fn pool(&self) -> &PgPool {
@@ -209,6 +225,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(content_support::backoffice_router())
         .merge(profile::backoffice_router())
         .merge(corporate::backoffice_router())
+        .merge(audit_log::backoffice_router())
 }
 
 /// Router API aplikasi pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120, realm `pasien`).
@@ -345,9 +362,22 @@ mod tests {
     fn every_backoffice_route_requires_exactly_one_sub_role() {
         let router = backoffice_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 23);
-        for ((_method, path), policy) in entries {
+        assert_eq!(entries.len(), 26);
+        for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
+            if path.starts_with("/backoffice/v1/audit-") {
+                // trace: US-1502 AC3 (Audit Log hanya Auditor dan Super Admin), US-1504 AC1 (hanya baca)
+                assert_eq!(method, "GET", "{path}");
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[
+                        authz::AdminSubRole::Auditor,
+                        authz::AdminSubRole::SuperAdmin
+                    ]),
+                    "{path}"
+                );
+                continue;
+            }
             let role = if path.starts_with("/backoffice/v1/identity-verification")
                 || path.starts_with("/backoffice/v1/corporate-verification")
                 || path.starts_with("/backoffice/v1/corporate-clients")

@@ -69,6 +69,7 @@ main:focus { outline: none; }
 /* CR-040: penanda "Data dikoreksi" + nilai sebelumnya, di baris sendiri di bawah nilai terbaru. */
 .bo-koreksi { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s1); }
 .bo-koreksi__lama { color: var(--c-text-secondary); }
+.bo-json { margin: 0; padding: var(--s3); overflow: auto; max-height: 280px; background: var(--c-bg-neutral); border: 1px solid var(--c-border-divider); border-radius: var(--r-md); font-family: var(--f-mono, monospace); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bo-foto { max-width: 100%; border: 1px solid var(--c-border-divider); border-radius: var(--r-md); }
 @media (max-width: 767px) {
   .bo-editor { grid-template-columns: 1fr; }
