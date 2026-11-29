@@ -69,6 +69,7 @@ static IDP_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("idp_user"),
         FieldRule::value("idp_user_found"),
         FieldRule::name_only("delete_reason"),
+        FieldRule::name_only("expiry_account_unchanged"),
         FieldRule::value("patient_id"),
         FieldRule::value("care_recipient_id"),
     ],
@@ -586,7 +587,7 @@ impl IdpWorker {
                 intent_id = %i.id,
                 job_type = i.kind.job_type(),
                 reason_code = r.code(),
-                security_relevant = r.is_security_relevant(),
+                security_relevant = r.is_security_relevant() && !account_already_active(i, *r),
                 "idp_intent_refused"
             );
         }
@@ -608,6 +609,14 @@ impl IdpWorker {
             Err(_) => JobOutcome::Retry(code("result_write")),
         }
     }
+}
+
+/// Penolakan `origin_state` atas niat kedaluwarsa untuk akun yang sudah aktif bukan penyalahgunaan: login pertama
+/// selesai sesudah niat dicatat (balapan yang wajar), jadi tidak memicu peringatan keamanan.
+fn account_already_active(i: &Intent, r: Refusal) -> bool {
+    r == Refusal::OriginState
+        && i.purpose == IntentPurpose::RegistrationExpiry
+        && i.account_status == "active"
 }
 
 fn refuse_job(r: Refusal) -> JobOutcome {
@@ -793,6 +802,17 @@ async fn write_result(
                         FinalizeError::Db => Work::Db,
                         FinalizeError::Audit => Work::Audit,
                     })?;
+                if gone.is_empty() && found == Some(true) {
+                    // Jendela antara "belum ada OTP" dan DELETE: pengguna Keycloak sudah terhapus, tetapi akun
+                    // aplikasi sudah tidak menunggu (mis. diaktivasi pembaca event login pada saat itu), sehingga
+                    // tidak ada yang dihapus lunak. Tanpa data pribadi; ditandai di audit dan log untuk rekonsiliasi.
+                    tracing::warn!(
+                        intent_id = %i.id,
+                        account_id = %i.account_id,
+                        "idp_expiry_keycloak_user_deleted_account_not_pending"
+                    );
+                    e = e.change(FieldChange::changed("expiry_account_unchanged"));
+                }
                 events.extend(gone);
             }
             e = match i.kind {

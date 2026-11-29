@@ -1044,7 +1044,7 @@
         "tags": [
           "profile"
         ],
-        "summary": "Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,\nKEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =\nunconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (4090001); koreksi nama\natau tanggal lahir saat identitas sudah diajukan juga `409` (ubah lewat `PUT /patient/v1/profile`, yang\nmemicu verifikasi ulang, lalu konfirmasi).",
+        "summary": "Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,\nKEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =\nunconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (4090001); koreksi nama\natau tanggal lahir saat identitas sudah diajukan juga `409` sebagai pengaman, tetapi keadaan itu tidak dapat terjadi\nlewat API karena pengajuan identitas menunggu konfirmasi (`4090206`).",
         "operationId": "profile_confirm",
         "requestBody": {
           "content": {
@@ -1098,7 +1098,7 @@
             }
           },
           "409": {
-            "description": "Sudah terkonfirmasi, atau koreksi nama/tanggal lahir saat identitas sudah diajukan (4090001).",
+            "description": "Sudah terkonfirmasi (4090001). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 4090001 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (4090206).",
             "content": {
               "application/problem+json": {
                 "schema": {

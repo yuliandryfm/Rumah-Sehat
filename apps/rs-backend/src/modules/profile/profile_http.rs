@@ -134,8 +134,8 @@ async fn profile_update(
 /// Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,
 /// KEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =
 /// unconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (4090001); koreksi nama
-/// atau tanggal lahir saat identitas sudah diajukan juga `409` (ubah lewat `PUT /patient/v1/profile`, yang
-/// memicu verifikasi ulang, lalu konfirmasi).
+/// atau tanggal lahir saat identitas sudah diajukan juga `409` sebagai pengaman, tetapi keadaan itu tidak dapat terjadi
+/// lewat API karena pengajuan identitas menunggu konfirmasi (`4090206`).
 #[utoipa::path(
     post,
     path = "/patient/v1/profile/confirmation",
@@ -148,7 +148,7 @@ async fn profile_update(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Sudah terkonfirmasi, atau koreksi nama/tanggal lahir saat identitas sudah diajukan (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 409, description = "Sudah terkonfirmasi (4090001). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 4090001 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (4090206).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Isian tidak valid per field (4220001).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")

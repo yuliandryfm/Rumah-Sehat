@@ -21,8 +21,9 @@
 //! - Event E-16 (akun, pasien, tiap penerima layanan) tanpa nilai data pribadi: hanya ID objek, nama field, dan
 //!   kode alasan (ADR-005).
 //!
-//! Akun yang masih punya niat kedaluwarsa `pending`, atau yang niatnya dicatat kurang dari satu jam lalu (ditolak
-//! atau gagal), dilewati putaran berikutnya supaya penyapu tidak menumpuk niat.
+//! Akun yang masih punya niat kedaluwarsa `pending`, yang pernah DITOLAK (permanen), yang niat gagalnya dicatat
+//! kurang dari satu jam lalu, atau yang sudah mencapai tiga niat dilewati, supaya penyapu tidak menumpuk niat dan
+//! peringatan keamanan. Akun tertahan itu tetap hidup dan emailnya tetap terpakai sampai direkonsiliasi (TD-87).
 //!
 //! Penyapu berhenti sementara (peringatan di log) bila pembaca event Keycloak realm `pasien` tidak sehat: belum
 //! pernah menyelesaikan putaran atau putaran terakhir lebih tua dari `max_event_lag` ([`reader_lag_ok`]), supaya
@@ -46,6 +47,12 @@ use foundation::{Clock, CorrelationId, FixedClock, Uuid};
 use sqlx::{PgConnection, PgPool};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// Niat kedaluwarsa paling banyak per akun. Penolakan permanen (`rejected`, mis. `intent_attribute_mismatch`)
+/// menghentikan percobaan seketika; kegagalan sementara (`failed`) diulang paling cepat sejam kemudian sampai batas
+/// ini. Akun yang tertahan tetap hidup (emailnya tetap terpakai) dan perlu rekonsiliasi (TD-87), bukan peringatan
+/// keamanan berulang tiap jam.
+const MAX_EXPIRY_ATTEMPTS: i64 = 3;
 
 /// Alasan hapus lunak akun yang tidak diaktivasi (`delete_reason`).
 pub const EXPIRED_REASON: &str = "registration_not_activated";
@@ -284,11 +291,16 @@ async fn expire_one(
                         LEFT JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id \
                        WHERE i.account_id = a.id AND i.operation = 'delete_orphan' \
                          AND i.purpose = 'registration_expiry' \
-                         AND (s.status IS NULL OR s.status = 'pending' OR i.created_at > $3)) \
+                         AND (s.status IS NULL OR s.status IN ('pending', 'rejected') \
+                              OR i.created_at > $3)) \
+                    AND (SELECT count(*) FROM app.idp_provisioning_intent c \
+                          WHERE c.account_id = a.id AND c.operation = 'delete_orphan' \
+                            AND c.purpose = 'registration_expiry') < $4 \
                   FOR UPDATE OF a SKIP LOCKED",
                 account_id,
                 cutoff,
                 retry_after,
+                MAX_EXPIRY_ATTEMPTS,
             )
             .fetch_optional(&mut *conn)
             .await

@@ -63,6 +63,8 @@ struct Kc {
     users: Mutex<Vec<KcUser>>,
     calls: Mutex<Vec<(String, String, Value)>>,
     down: AtomicBool,
+    /// Dijalankan tepat sebelum `DELETE` pengguna: mensimulasikan login pertama yang diaktivasi pada saat itu.
+    on_delete: Mutex<Option<(PgPool, Uuid)>>,
 }
 
 type S = Arc<Kc>;
@@ -213,6 +215,14 @@ async fn any(
             StatusCode::NO_CONTENT.into_response()
         }
         ("DELETE", _, [id]) => {
+            let hook = f.on_delete.lock().unwrap().take();
+            if let Some((pool, account)) = hook {
+                sqlx::query("UPDATE app.account SET status = 'active' WHERE id = $1")
+                    .bind(account)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
             let mut users = f.users.lock().unwrap();
             let before = users.len();
             users.retain(|u| u.id != *id);
@@ -1159,4 +1169,149 @@ async fn pending_compensation_of_an_old_registration_never_touches_the_new_one_w
     let new_user = env.account(b.account_id).await.1.unwrap();
     assert!(env.kc.user(&new_user).is_some(), "pengguna baru utuh");
     assert_eq!(env.kc.count("DELETE", USERS), 0);
+}
+
+// trace: US-101 AC1d (review F1-T50 putaran 3 butir 2): pengguna Keycloak terhapus tetapi akun aplikasi sudah tidak
+// menunggu (diaktivasi tepat pada jendela itu): tidak ada yang dihapus lunak, hasil ditandai di audit
+// (`expiry_account_unchanged`, tanpa data pribadi) supaya dapat direkonsiliasi
+#[tokio::test]
+async fn expiry_marks_the_audit_when_the_keycloak_user_is_deleted_but_the_account_is_no_longer_pending()
+ {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let (p, kc) = env.provisioned_and_mailed(&email("jendela")).await;
+    env.backdate(p.account_id).await;
+    sweep_once(&env.pool, &SystemClock, TTL, 1000)
+        .await
+        .unwrap();
+    let intent = env.follow_up(p.intent_id, "delete_orphan").await.unwrap();
+    *env.kc.on_delete.lock().unwrap() = Some((env.pool.clone(), p.account_id));
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(env.kc.user(&kc).is_none());
+    assert_eq!(env.intent_status(intent).await, "succeeded");
+    assert_eq!(env.account(p.account_id).await.0, "active");
+    assert_eq!(env.patient_rows_deleted(p.account_id).await, (0, 0));
+    let marked: Vec<Value> = env
+        .audit(p.account_id)
+        .await
+        .into_iter()
+        .filter(|e| e["action_name"] == "idp_orphan_deleted")
+        .collect();
+    assert_eq!(marked.len(), 1);
+    let dump = marked[0].to_string();
+    assert!(dump.contains("expiry_account_unchanged"), "{dump}");
+    assert!(!dump.contains('@'), "{dump}");
+}
+
+impl Env {
+    /// Mengakhiri niat `pending` sebagai `failed` (percobaan habis) atau `rejected` seperti worker.
+    async fn end_intent(&self, intent: Uuid, status: &str, reason: &str) {
+        let mut tx = self.pool.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO app.idp_provisioning_intent_status_event \
+                 (id, idp_provisioning_intent_id, version, from_status, to_status, reason_code, actor_type, correlation_id) \
+             VALUES ($1, $2, 2, 'pending', $3, $4, 'system', $5)",
+        )
+        .bind(new_id())
+        .bind(intent)
+        .bind(status)
+        .bind(reason)
+        .bind(new_id())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE app.idp_provisioning_intent_state SET status = $2, version = 2 \
+              WHERE idp_provisioning_intent_id = $1 AND version = 1",
+        )
+        .bind(intent)
+        .bind(status)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn expiry_intent_count(&self, account: Uuid) -> i64 {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM app.idp_provisioning_intent \
+              WHERE account_id = $1 AND operation = 'delete_orphan' AND purpose = 'registration_expiry'",
+        )
+        .bind(account)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+}
+
+// trace: US-101 AC1d (review F1-T50 putaran 3 butir 4): penolakan permanen niat kedaluwarsa (mis.
+// `intent_attribute_mismatch`) tidak dicatat ulang tiap jam; kegagalan sementara diulang paling banyak tiga niat
+// per akun; akun yang sudah aktif tidak memicu peringatan keamanan `origin_state`
+#[tokio::test]
+async fn expiry_intent_is_not_re_recorded_after_a_permanent_rejection_and_is_capped_after_transient_failures()
+ {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+
+    // (a) Niat ditolak permanen (mis. `intent_attribute_mismatch`): tidak ada niat kedua.
+    let (p, kc) = env.provisioned_and_mailed(&email("ditolak-permanen")).await;
+    env.backdate(p.account_id).await;
+    sweep_once(&env.pool, &SystemClock, TTL, 1000)
+        .await
+        .unwrap();
+    let first = env.follow_up(p.intent_id, "delete_orphan").await.unwrap();
+    env.end_intent(first, "rejected", "intent_attribute_mismatch")
+        .await;
+    assert_eq!(env.intent_status(first).await, "rejected");
+    // Dua jam kemudian (jam uji): penolakan permanen tetap tidak dicatat ulang.
+    let later = |h: i64| FixedClock::new(SystemClock.now() + time::Duration::hours(h));
+    sweep_once(&env.pool, &later(2), TTL, 1000).await.unwrap();
+    assert_eq!(env.expiry_intent_count(p.account_id).await, 1);
+    assert!(env.kc.user(&kc).is_some());
+
+    // (b) Kegagalan sementara: diulang setelah jeda, berhenti di tiga niat. Job niat yang sudah diakhiri tidak
+    // ikut diambil worker.
+    sqlx::query(
+        "UPDATE app.job SET status = 'failed', finished_at = now(), locked_until = NULL, \
+         last_error = 'test_cleanup' WHERE job_type LIKE 'idp\\_%' AND status IN ('queued', 'running')",
+    )
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let (q, _) = env.provisioned_and_mailed(&email("gagal-berulang")).await;
+    env.backdate(q.account_id).await;
+    for expected in 1..=3_i64 {
+        sweep_once(&env.pool, &later(2 * expected), TTL, 1000)
+            .await
+            .unwrap();
+        assert_eq!(env.expiry_intent_count(q.account_id).await, expected);
+        let latest = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM app.idp_provisioning_intent WHERE account_id = $1 \
+               AND operation = 'delete_orphan' ORDER BY id DESC LIMIT 1",
+        )
+        .bind(q.account_id)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+        // Selama niat menunggu, atau baru gagal (< 1 jam), putaran lain tidak menambah niat.
+        sweep_once(&env.pool, &later(2 * expected), TTL, 1000)
+            .await
+            .unwrap();
+        assert_eq!(env.expiry_intent_count(q.account_id).await, expected);
+        env.end_intent(latest, "failed", "retries_exhausted").await;
+        sweep_once(&env.pool, &SystemClock, TTL, 1000)
+            .await
+            .unwrap();
+        assert_eq!(env.expiry_intent_count(q.account_id).await, expected);
+    }
+    sweep_once(&env.pool, &later(10), TTL, 1000).await.unwrap();
+    assert_eq!(
+        env.expiry_intent_count(q.account_id).await,
+        3,
+        "batas tiga niat per akun"
+    );
+    assert_eq!(env.account(q.account_id).await.0, "pending_activation");
 }

@@ -334,6 +334,25 @@ pub(super) async fn update_profile(
     get_profile(s, principal).await
 }
 
+/// Pengaman berlapis (defence in depth): koreksi nama atau tanggal lahir saat konfirmasi ditolak
+/// (`TransitionConflict`) bila identitas sudah pernah diajukan, karena mengubahnya harus memicu verifikasi ulang
+/// lewat `PUT /profile`.
+///
+/// Catatan jujur: sejak pagar `4090206` (KEPUTUSAN-536) pengajuan identitas hanya bisa terjadi SESUDAH konfirmasi,
+/// sehingga lewat HTTP cabang ini tidak dapat dicapai (status identitas selalu `NotUploaded` selama belum
+/// terkonfirmasi, dan yang sudah terkonfirmasi ditolak lebih dulu). Dipertahankan untuk data yang masuk lewat jalur
+/// lain (migrasi, perbaikan data, pagar yang kelak dilonggarkan); dijaga test unit.
+fn confirm_correction_allowed(
+    identity_fields_changed: bool,
+    status: IdentityStatus,
+) -> Result<(), ProfileError> {
+    if identity_fields_changed && status != IdentityStatus::NotUploaded {
+        Err(ProfileError::TransitionConflict)
+    } else {
+        Ok(())
+    }
+}
+
 /// Konfirmasi sekali data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,
 /// KEPUTUSAN-524 s.d. KEPUTUSAN-526). Pasien menegaskan nilai yang tampil atau mengoreksinya. Atomik dalam satu transaksi teraudit:
 /// koreksi (bila ada), `patient.profile_confirmed_at`, dan event E-10 `patient_profile_confirmed` (nama field saja).
@@ -372,11 +391,8 @@ pub(super) async fn confirm_profile(
             let name_changed = before.full_name != full_name;
             let birth_changed = before.birth_date != birth_date;
             let sex_changed = before.sex != sex;
-            if (name_changed || birth_changed)
-                && identity_status(&before)? != IdentityStatus::NotUploaded
-            {
-                return Err(Abort::Error(ProfileError::TransitionConflict));
-            }
+            confirm_correction_allowed(name_changed || birth_changed, identity_status(&before)?)
+                .map_err(Abort::Error)?;
             if name_changed || birth_changed || sex_changed {
                 repo::update_owner_profile(
                     conn,
@@ -847,6 +863,26 @@ pub(super) async fn delete_address(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // trace: US-101 AC1d (KEPUTUSAN-536): cabang pengaman koreksi saat identitas sudah diajukan; tidak terjangkau
+    // lewat HTTP karena pagar 4090206, maka dijaga di sini
+    #[test]
+    fn correction_of_name_or_birth_date_is_refused_once_identity_was_submitted() {
+        for status in [
+            IdentityStatus::Pending,
+            IdentityStatus::Approved,
+            IdentityStatus::Rejected,
+        ] {
+            assert!(matches!(
+                confirm_correction_allowed(true, status),
+                Err(ProfileError::TransitionConflict)
+            ));
+            // Hanya menegaskan nilai yang sama (atau mengubah jenis kelamin saja) tetap boleh.
+            assert!(confirm_correction_allowed(false, status).is_ok());
+        }
+        assert!(confirm_correction_allowed(true, IdentityStatus::NotUploaded).is_ok());
+        assert!(confirm_correction_allowed(false, IdentityStatus::NotUploaded).is_ok());
+    }
 
     // trace: ADR-009 butir 7 (daftar izin before/after sah); PRD §7.3 (tanpa data terlarang)
     #[test]
