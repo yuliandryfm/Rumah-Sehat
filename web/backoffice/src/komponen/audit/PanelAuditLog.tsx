@@ -203,6 +203,8 @@ export function PanelAuditLog({ csrfToken, klien }: PanelAuditLogProps) {
   const [galatPanel, setGalatPanel] = useState<Gagal | null>(null);
   // Permintaan lama yang selesai belakangan tidak boleh menimpa hasil filter yang lebih baru.
   const urutan = useRef(0);
+  // Sama untuk detail: membuka event B sebelum A selesai dimuat tidak boleh memunculkan detail A di bawah B (F-1).
+  const urutanDetail = useRef(0);
   const judulId = useId();
 
   const muat = useCallback(
@@ -247,6 +249,7 @@ export function PanelAuditLog({ csrfToken, klien }: PanelAuditLogProps) {
     setGalatIsian(g);
     if (Object.keys(g).length > 0) return;
     setTerapan(isian);
+    urutanDetail.current++;
     setBukaId(null);
     setDetail(null);
     setGalatPanel(null);
@@ -257,6 +260,7 @@ export function PanelAuditLog({ csrfToken, klien }: PanelAuditLogProps) {
     setIsian(FILTER_KOSONG);
     setTerapan(FILTER_KOSONG);
     setGalatIsian({});
+    urutanDetail.current++;
     setBukaId(null);
     setDetail(null);
     setGalatPanel(null);
@@ -264,17 +268,20 @@ export function PanelAuditLog({ csrfToken, klien }: PanelAuditLogProps) {
   };
 
   const tutupPanel = () => {
-    // Isi detail dibuang dari memori saat panel ditutup.
+    // Isi detail dibuang dari memori saat panel ditutup; permintaan detail yang masih jalan dibatalkan hasilnya.
+    urutanDetail.current++;
     setBukaId(null);
     setDetail(null);
     setGalatPanel(null);
   };
 
   const buka = async (id: string) => {
+    const saya = ++urutanDetail.current;
     setBukaId(id);
     setDetail(null);
     setGalatPanel(null);
     const h = await api.detail(id);
+    if (saya !== urutanDetail.current) return;
     if (!h.ok) {
       setGalatPanel(h);
       return;

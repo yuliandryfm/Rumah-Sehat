@@ -9,6 +9,8 @@ use std::fmt;
 pub enum AuditLogError {
     /// Masukan tidak valid (422).
     Validation(Vec<FieldError>),
+    /// Batas laju per akun terlampaui (429).
+    RateLimited,
     /// Event tidak ada, atau ID bukan UUID (404, KU-03).
     NotFound,
     /// Database audit tidak dikonfigurasi atau tidak tersedia (503; detail hanya di log).
@@ -21,6 +23,7 @@ impl fmt::Display for AuditLogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Validation(_) => f.write_str("parameter tidak valid"),
+            Self::RateLimited => f.write_str("batas laju"),
             Self::NotFound => f.write_str("event tidak ditemukan"),
             Self::Unavailable => f.write_str("database audit tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
@@ -34,6 +37,7 @@ impl ApiError for AuditLogError {
     fn response_code(&self) -> ResponseCode {
         match self {
             Self::Validation(_) => codes::INVALID,
+            Self::RateLimited => codes::RATE_LIMITED,
             Self::NotFound => codes::NOT_FOUND,
             Self::Unavailable => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
@@ -56,6 +60,7 @@ mod tests {
     fn errors_map_to_registered_codes() {
         let cases = [
             (AuditLogError::Validation(vec![]), "4220001"),
+            (AuditLogError::RateLimited, "4290001"),
             (AuditLogError::NotFound, "4040001"),
             (AuditLogError::Unavailable, "5030001"),
             (AuditLogError::Internal("x"), "5000001"),

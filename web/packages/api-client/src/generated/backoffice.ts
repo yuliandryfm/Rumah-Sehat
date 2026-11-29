@@ -1299,6 +1299,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Terlalu banyak permintaan dari akun ini. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Database audit tidak tersedia. */
             503: {
                 headers: {
@@ -1358,6 +1367,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Terlalu banyak permintaan dari akun ini. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Database audit tidak tersedia. */
             503: {
                 headers: {
@@ -1398,6 +1416,15 @@ export interface operations {
             };
             /** @description Akun bukan Auditor atau Super Admin. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak permintaan dari akun ini. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -5,7 +5,7 @@
 
 use super::domain::{mask_field_names, mask_values, rfc3339, scrub};
 use crate::openapi::MetaSchema;
-use audit_store::StoredEvent;
+use audit_store::ChainEvent;
 use audit_store::query::EventListItem;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -213,8 +213,7 @@ pub(super) struct AuditEventDetailDto {
 }
 
 impl AuditEventDetailDto {
-    pub(super) fn from_stored(s: StoredEvent) -> Result<Self, DtoError> {
-        let e = s.event;
+    pub(super) fn from_stored(e: ChainEvent) -> Result<Self, DtoError> {
         let b = e.body;
         let uuid = |u: foundation::Uuid| u.hyphenated().to_string();
         let mut subject_ids: Vec<String> = b.subjects.iter().map(|x| uuid(x.subject_id)).collect();

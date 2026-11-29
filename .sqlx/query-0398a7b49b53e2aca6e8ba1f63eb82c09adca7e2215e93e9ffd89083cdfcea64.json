@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT e.seq, e.event_id, e.occurred_at, e.event_code, e.action_name, e.actor_type,\n                  e.actor_account_id, e.actor_account_type, e.actor_roles, e.object_type, e.object_id,\n                  e.subject_id, e.subject_count, e.source_component, host(e.source_ip) AS source_ip,\n                  e.outcome, e.outcome_reason_code, e.correlation_id\n             FROM audit.audit_event e\n            WHERE ($1::timestamptz IS NULL OR e.occurred_at >= $1)\n              AND ($2::timestamptz IS NULL OR e.occurred_at <= $2)\n              AND ($3::uuid IS NULL OR e.actor_account_id = $3)\n              AND ($4::text IS NULL OR $4 = ANY(e.actor_roles))\n              AND ($5::text IS NULL OR e.event_code = $5)\n              AND ($6::text IS NULL OR e.object_type = $6)\n              AND ($7::text IS NULL OR e.object_id = $7)\n              AND ($8::uuid IS NULL OR e.subject_id = $8 OR EXISTS (\n                     SELECT 1 FROM audit.audit_event_subject s\n                      WHERE s.event_id = e.event_id AND s.recorded_at = e.recorded_at\n                        AND s.subject_id = $8))\n              AND ($9::text IS NULL OR e.outcome = $9)\n              AND ($10::text IS NULL OR e.source_ip = ($10::text)::inet)\n              AND ($11::bigint IS NULL OR (e.seq, e.event_id) < ($11::bigint, $12::uuid))\n            ORDER BY e.seq DESC, e.event_id DESC\n            LIMIT $13",
+  "query": "SELECT e.seq, e.event_id, e.occurred_at, e.event_code, e.action_name, e.actor_type,\n                  e.actor_account_id, e.actor_account_type, e.actor_roles, e.object_type, e.object_id,\n                  e.subject_id, e.subject_count, e.source_component, host(e.source_ip) AS source_ip,\n                  e.outcome, e.outcome_reason_code, e.correlation_id\n             FROM audit.audit_event e\n            WHERE (e.event_id, e.recorded_at) IN (\n                     SELECT a.event_id, a.recorded_at FROM audit.audit_event a WHERE a.subject_id = $13\n                     UNION ALL\n                     SELECT s.event_id, s.recorded_at FROM audit.audit_event_subject s WHERE s.subject_id = $13)\n              AND ($1::timestamptz IS NULL OR e.occurred_at >= $1)\n              AND ($2::timestamptz IS NULL OR e.occurred_at <= $2)\n              AND ($3::uuid IS NULL OR e.actor_account_id = $3)\n              AND ($4::text IS NULL OR $4 = ANY(e.actor_roles))\n              AND ($5::text IS NULL OR e.event_code = $5)\n              AND ($6::text IS NULL OR e.object_type = $6)\n              AND ($7::text IS NULL OR e.object_id = $7)\n              AND ($8::text IS NULL OR e.outcome = $8)\n              AND ($9::text IS NULL OR e.source_ip = ($9::text)::inet)\n              AND ($10::bigint IS NULL OR (e.seq, e.event_id) < ($10::bigint, $11::uuid))\n            ORDER BY e.seq DESC, e.event_id DESC\n            LIMIT $12",
   "describe": {
     "columns": [
       {
@@ -206,12 +206,12 @@
         "Text",
         "Text",
         "Text",
-        "Uuid",
         "Text",
         "Text",
         "Int8",
         "Uuid",
-        "Int8"
+        "Int8",
+        "Uuid"
       ]
     },
     "nullable": [
@@ -235,5 +235,5 @@
       false
     ]
   },
-  "hash": "715a1e2daeec7f3197e55ef081392cc2cec0481ea351e647d1a07df34f910c25"
+  "hash": "0398a7b49b53e2aca6e8ba1f63eb82c09adca7e2215e93e9ffd89083cdfcea64"
 }

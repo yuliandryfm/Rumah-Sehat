@@ -17,6 +17,7 @@ use super::{policy, service};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::openapi::ErrorEnvelope;
+use crate::rate_limit::Verdict;
 use authz::{PolicyRouter, Principal};
 use axum::Extension;
 use axum::extract::rejection::QueryRejection;
@@ -26,6 +27,7 @@ use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
 use envelope::{FieldError, Success};
 use foundation::CorrelationId;
+use observability::security;
 use utoipa_axum::routes;
 
 pub(super) fn router() -> PolicyRouter<AppState> {
@@ -61,6 +63,17 @@ fn reader(state: &AppState) -> Result<&AuditLogReader, AuditLogError> {
     })
 }
 
+/// Batas laju per akun sebelum menyentuh database (review keamanan L-1); security log sekali per jendela.
+fn limited(r: &AuditLogReader, p: &Principal, route: &str) -> Result<(), AuditLogError> {
+    if let Verdict::Limited { first } = r.check(p.account_id()) {
+        if first {
+            security::rate_limited(Some(p.account_id()), route);
+        }
+        return Err(AuditLogError::RateLimited);
+    }
+    Ok(())
+}
+
 /// Daftar event audit, terbaru lebih dulu, berhalaman, dengan filter (US-1502 AC1).
 #[utoipa::path(
     get,
@@ -74,13 +87,14 @@ fn reader(state: &AppState) -> Result<&AuditLogReader, AuditLogError> {
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 403, description = "Akun bukan Auditor atau Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Parameter tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Terlalu banyak permintaan dari akun ini.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Database audit tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
 )]
 async fn list(
     State(state): State<AppState>,
     Extension(cid): Extension<CorrelationId>,
-    _principal: Principal,
+    principal: Principal,
     params: Result<Query<AuditListParams>, QueryRejection>,
 ) -> Response {
     let Query(p) = match params {
@@ -113,6 +127,9 @@ async fn list(
         Ok(r) => r,
         Err(e) => return fail(&state, cid, e),
     };
+    if let Err(e) = limited(r, &principal, "/backoffice/v1/audit-events") {
+        return fail(&state, cid, e);
+    }
     match service::list(r, &raw, p.cursor.as_deref(), p.limit).await {
         Ok((items, meta)) => {
             match items
@@ -144,19 +161,23 @@ async fn list(
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 403, description = "Akun bukan Auditor atau Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 404, description = "Event tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Terlalu banyak permintaan dari akun ini.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Database audit tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
 )]
 async fn detail(
     State(state): State<AppState>,
     Extension(cid): Extension<CorrelationId>,
-    _principal: Principal,
+    principal: Principal,
     Path(raw): Path<String>,
 ) -> Response {
     let r = match reader(&state) {
         Ok(r) => r,
         Err(e) => return fail(&state, cid, e),
     };
+    if let Err(e) = limited(r, &principal, "/backoffice/v1/audit-events/{event_id}") {
+        return fail(&state, cid, e);
+    }
     let out = service::detail(r, &raw)
         .await
         .and_then(|s| AuditEventDetailDto::from_stored(s).map_err(dto_error));
@@ -177,18 +198,22 @@ async fn detail(
         (status = 200, description = "Waktu tersimpan event terakhir.", body = AuditSyncStatusEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 403, description = "Akun bukan Auditor atau Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Terlalu banyak permintaan dari akun ini.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Database audit tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
 )]
 async fn sync_status(
     State(state): State<AppState>,
     Extension(cid): Extension<CorrelationId>,
-    _principal: Principal,
+    principal: Principal,
 ) -> Response {
     let r = match reader(&state) {
         Ok(r) => r,
         Err(e) => return fail(&state, cid, e),
     };
+    if let Err(e) = limited(r, &principal, "/backoffice/v1/audit-sync-status") {
+        return fail(&state, cid, e);
+    }
     let out = service::last_recorded_at(r)
         .await
         .and_then(|t| AuditSyncStatusDto::new(t).map_err(dto_error));

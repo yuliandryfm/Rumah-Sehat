@@ -82,6 +82,14 @@ export function waktuWibKeIso(lokal: string): string {
   return `${lokal}:00+07:00`;
 }
 
+/**
+ * Batas atas rentang (inklusif di server): menit yang dipilih mencakup seluruh menitnya, jadi detik dan
+ * mikrodetik terakhir ikut (`2027-03-02T08:00` menjadi `...08:00:59.999999+07:00`, presisi `timestamptz`).
+ */
+export function waktuWibAkhirKeIso(lokal: string): string {
+  return `${lokal}:59.999999+07:00`;
+}
+
 export type GalatFilter = Partial<Record<keyof FilterAudit, string>>;
 
 /**
@@ -112,7 +120,7 @@ export function queryDariFilter(f: FilterAudit): Record<string, string> {
     if (v.trim() !== "") q[k] = v.trim();
   };
   if (f.dari !== "") q["occurred_from"] = waktuWibKeIso(f.dari);
-  if (f.sampai !== "") q["occurred_to"] = waktuWibKeIso(f.sampai);
+  if (f.sampai !== "") q["occurred_to"] = waktuWibAkhirKeIso(f.sampai);
   set("actor_account_id", f.aktor);
   set("actor_role", f.peran);
   set("event_code", f.jenisEvent);

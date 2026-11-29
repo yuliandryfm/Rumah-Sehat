@@ -35,7 +35,8 @@ use identity_support::new_admin;
 use observability::EnvSource;
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState, build_router};
-use rs_backend::modules::audit_log::api::AuditLogReader;
+use rs_backend::modules::audit_log::api::{AuditLogReader, reader_pool};
+use rs_backend::rate_limit::RateBudget;
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Connection, PgConnection, PgPool};
@@ -75,6 +76,10 @@ struct Fixture {
 impl Fixture {
     /// `with_reader` = pembaca database audit terpasang (seperti proses `api` yang dikonfigurasi).
     async fn new(with_reader: bool) -> Self {
+        Self::build(with_reader, None).await
+    }
+
+    async fn build(with_reader: bool, budget: Option<RateBudget>) -> Self {
         let pool = pool_from("RS_TEST_DB_APP_URL", 10).await;
         let keys = TestKeys::generate();
         let files = Arc::new(common::unused_file_storage());
@@ -93,9 +98,11 @@ impl Fixture {
             },
         );
         if with_reader {
-            state = state.with_audit_log(AuditLogReader::new(
-                pool_from("RS_TEST_DB_AUDIT_READER_URL", 5).await,
-            ));
+            let pool = reader_pool(&secret_url("RS_TEST_DB_AUDIT_READER_URL")).unwrap();
+            state = state.with_audit_log(match budget {
+                None => AuditLogReader::new(pool),
+                Some(b) => AuditLogReader::with_budget(pool, b),
+            });
         }
         let auth = common::auth_state(&keys, Arc::new(SystemClock));
         let directory = common::account_directory(pool.clone());
@@ -867,6 +874,8 @@ async fn the_reader_login_can_only_select_audit_data() {
         "DELETE FROM audit.audit_event_subject",
         "SELECT * FROM audit.fn_chain_head()",
         "DROP TABLE audit.audit_event",
+        "INSERT INTO audit.audit_event (event_id, recorded_at, seq) VALUES (gen_random_uuid(), now(), 1)",
+        "INSERT INTO audit.audit_event_subject (id, recorded_at, event_id, subject_id, subject_kind) VALUES (gen_random_uuid(), now(), gen_random_uuid(), gen_random_uuid(), 'care_recipient')",
     ] {
         let e = sqlx::raw_sql(sql).execute(&mut r).await.unwrap_err();
         let state = e
@@ -874,4 +883,58 @@ async fn the_reader_login_can_only_select_audit_data() {
             .and_then(|d| d.code().map(|c| c.into_owned()));
         assert_eq!(state.as_deref(), Some("42501"), "{sql}");
     }
+}
+
+#[tokio::test]
+async fn the_shared_reader_pool_sets_read_only_custom_plans_and_a_short_timeout() {
+    // trace: US-1502 (review DBA C1, C5, C8: pool pembaca yang sama dengan cli.rs; baca-saja per sesi)
+    let _s = SERIAL.lock().await;
+    let pool = reader_pool(&secret_url("RS_TEST_DB_AUDIT_READER_URL")).unwrap();
+    let ro: String = sqlx::query_scalar("SHOW default_transaction_read_only")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let plan: String = sqlx::query_scalar("SHOW plan_cache_mode")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ro, "on");
+    assert_eq!(plan, "force_custom_plan");
+    assert_eq!(timeout, "10s");
+    // Transaksi baca-saja: menulis ditolak walau hak ada (25006) atau hak tidak ada (42501).
+    let e = sqlx::raw_sql("CREATE TEMP TABLE x (a int)")
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert!(e.as_database_error().is_some());
+}
+
+#[tokio::test]
+async fn audit_routes_are_rate_limited_per_account() {
+    // trace: US-1502 (review keamanan L-1: pembatas laju per akun pada rute audit-*)
+    let _s = SERIAL.lock().await;
+    let f = Fixture::build(
+        true,
+        Some(RateBudget {
+            per_source: 3,
+            global: 1000,
+        }),
+    )
+    .await;
+    let a = f.auditor().await;
+    let b = f.auditor().await;
+    for _ in 0..3 {
+        assert_eq!(f.get(LIST, &a).await.status, 200);
+    }
+    let r = f.get(LIST, &a).await;
+    assert_eq!(r.status, 429);
+    assert_eq!(code(&r), "4290001");
+    // Semua rute audit berbagi satu anggaran per akun; akun lain tidak terdampak.
+    assert_eq!(f.get(SYNC, &a).await.status, 429);
+    assert_eq!(f.get(&format!("{LIST}/{}", new_id()), &a).await.status, 429);
+    assert_eq!(f.get(LIST, &b).await.status, 200);
 }

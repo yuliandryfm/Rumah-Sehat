@@ -7,6 +7,7 @@ import {
   formatWibDetik,
   periksaFilter,
   queryDariFilter,
+  waktuWibAkhirKeIso,
   waktuWibKeIso,
   type DetailAudit,
   type ItemAudit,
@@ -216,6 +217,32 @@ describe("panel detail", () => {
     expect(panel.textContent).toContain("versi 3");
   });
 
+  // trace: US-1502 AC2 (review kode F-1: urutan permintaan detail)
+  test("detail yang selesai terlambat tidak menimpa event yang dibuka belakangan", async () => {
+    const B = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a99";
+    const tunda: Record<string, (d: DetailAudit) => void> = {};
+    const detailFn = vi.fn(
+      (id: string) =>
+        new Promise<{ ok: true; data: DetailAudit }>((res) => {
+          tunda[id] = (d) => { res({ ok: true, data: d }); };
+        }),
+    );
+    const daftar = () => ok({ items: [item(), item({ event_id: B, event_code: "e_02" })], hasMore: false, nextCursor: null });
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ daftar, detail: detailFn })} />);
+    const tombol = await screen.findAllByRole("button", { name: /Lihat/ });
+    const [satu, dua] = tombol;
+    if (satu === undefined || dua === undefined) throw new Error("tombol tidak ada");
+    fireEvent.click(satu);
+    fireEvent.click(dua);
+    // B selesai dulu, lalu A (yang lebih lama dibuka) selesai belakangan.
+    tunda[B]?.(detail({ event_id: B, event_code: "e_02" }));
+    expect((await screen.findByTestId("detail-event-id")).textContent).toBe(B);
+    tunda[ID]?.(detail({ event_id: ID }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByTestId("detail-event-id").textContent).toBe(B);
+  });
+
   // trace: US-1504 AC1 (tidak ada tombol ubah/hapus di mana pun)
   test("tidak ada tombol ubah, hapus, atau ekspor di daftar maupun detail", async () => {
     render(<PanelAuditLog csrfToken="csrf" klien={klienUji()} />);
@@ -322,6 +349,12 @@ describe("klien dan model", () => {
     expect(queryDariFilter(FILTER_KOSONG)).toEqual({});
     expect(queryDariFilter({ ...FILTER_KOSONG, aktor: ` ${AKTOR} `, hasil: "failure" })).toEqual({ actor_account_id: AKTOR, outcome: "failure" });
     expect(waktuWibKeIso("2027-03-01T08:00")).toBe("2027-03-01T08:00:00+07:00");
+    // F-2: batas atas inklusif mencakup seluruh menit yang dipilih.
+    expect(waktuWibAkhirKeIso("2027-03-01T08:00")).toBe("2027-03-01T08:00:59.999999+07:00");
+    expect(queryDariFilter({ ...FILTER_KOSONG, dari: "2027-03-01T08:00", sampai: "2027-03-01T08:00" })).toEqual({
+      occurred_from: "2027-03-01T08:00:00+07:00",
+      occurred_to: "2027-03-01T08:00:59.999999+07:00",
+    });
   });
 
   test("periksaFilter menolak bentuk salah dan rentang terbalik", () => {

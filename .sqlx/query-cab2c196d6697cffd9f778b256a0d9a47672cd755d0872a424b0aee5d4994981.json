@@ -1,0 +1,238 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.seq, e.event_id, e.occurred_at, e.event_code, e.action_name, e.actor_type,\n                  e.actor_account_id, e.actor_account_type, e.actor_roles, e.object_type, e.object_id,\n                  e.subject_id, e.subject_count, e.source_component, host(e.source_ip) AS source_ip,\n                  e.outcome, e.outcome_reason_code, e.correlation_id\n             FROM audit.audit_event e\n            WHERE ($1::timestamptz IS NULL OR e.occurred_at >= $1)\n              AND ($2::timestamptz IS NULL OR e.occurred_at <= $2)\n              AND ($3::uuid IS NULL OR e.actor_account_id = $3)\n              AND ($4::text IS NULL OR $4 = ANY(e.actor_roles))\n              AND ($5::text IS NULL OR e.event_code = $5)\n              AND ($6::text IS NULL OR e.object_type = $6)\n              AND ($7::text IS NULL OR e.object_id = $7)\n              AND ($8::text IS NULL OR e.outcome = $8)\n              AND ($9::text IS NULL OR e.source_ip = ($9::text)::inet)\n              AND ($10::bigint IS NULL OR (e.seq, e.event_id) < ($10::bigint, $11::uuid))\n            ORDER BY e.seq DESC, e.event_id DESC\n            LIMIT $12",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "event_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "event_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "occurred_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "event_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "event_code"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "action_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "action_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "actor_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "actor_type"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "actor_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "actor_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "actor_account_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "actor_account_type"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "actor_roles",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "actor_roles"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "object_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "object_type"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "object_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "object_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "subject_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "subject_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "subject_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "subject_count"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "source_component",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "source_component"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "source_ip",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "outcome_reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "outcome_reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "correlation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "audit_event",
+            "name": "correlation_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      null,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "cab2c196d6697cffd9f778b256a0d9a47672cd755d0872a424b0aee5d4994981"
+}

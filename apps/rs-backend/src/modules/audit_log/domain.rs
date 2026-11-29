@@ -251,6 +251,7 @@ fn mask_at(v: &Json, depth: usize) -> Json {
     match v {
         Json::Object(m) => {
             let mut out = Map::new();
+            let mut cut_keys = 0usize;
             for (k, val) in m {
                 let masked = if forbidden_name(k) {
                     Json::String(MASK.to_string())
@@ -259,12 +260,30 @@ fn mask_at(v: &Json, depth: usize) -> Json {
                 } else {
                     mask_at(val, depth + 1)
                 };
-                out.insert(k.clone(), masked);
+                // Kunci objek juga teks bebas: kunci yang berubah setelah disaring diganti placeholder unik
+                // (nomor urut per objek, supaya dua kunci terlarang tidak saling menimpa; review keamanan L-2).
+                let clean = scrub(k);
+                let key = if clean == *k {
+                    clean
+                } else {
+                    cut_keys += 1;
+                    format!("[KUNCI-DISAMARKAN-{cut_keys}]")
+                };
+                out.insert(key, masked);
             }
             Json::Object(out)
         }
         Json::Array(a) => Json::Array(a.iter().map(|x| mask_at(x, depth + 1)).collect()),
         Json::String(s) => Json::String(scrub(s)),
+        // Angka lain di luar nama nomor (mis. nomor HP sebagai angka) disaring seperti teks; bila berubah = MASK.
+        Json::Number(n) => {
+            let t = n.to_string();
+            if scrub(&t) == t {
+                v.clone()
+            } else {
+                Json::String(MASK.to_string())
+            }
+        }
         other => other.clone(),
     }
 }
@@ -445,6 +464,31 @@ mod tests {
             json!({"nik": MASK})
         );
         assert_eq!(mask_values(&json!({"nik": "12"})), json!({"nik": MASK}));
+    }
+
+    // trace: US-1502 AC2 (review keamanan L-2: kunci objek dan angka ikut disaring)
+    #[test]
+    fn object_keys_and_bare_numbers_are_scrubbed_too() {
+        let m = mask_values(&json!({
+            "ok": 1,
+            "Bearer abcdef0123456789abcdef0123456789": "x",
+            "hubungi 081234567890": "y",
+            "telp": 6281234567890u64,
+            "jumlah": 12,
+        }));
+        let t = m.to_string();
+        assert!(!t.contains("abcdef0123456789abcdef"), "{t}");
+        assert!(!t.contains("081234567890"), "{t}");
+        assert!(!t.contains("6281234567890"), "{t}");
+        assert_eq!(m["telp"], MASK);
+        assert_eq!(m["jumlah"], 12);
+        assert_eq!(m["ok"], 1);
+        // Dua kunci terlarang tidak saling menimpa.
+        assert_eq!(
+            m.as_object()
+                .map(|o| o.keys().filter(|k| k.starts_with("[KUNCI-")).count()),
+            Some(2)
+        );
     }
 
     #[test]

@@ -429,7 +429,7 @@ Tidak diterapkan sekarang. Bila user menyetujui CR-047 dan tanggalnya, orkestrat
 | Q-1 | Apakah portal rekanan (EP-12, US-301) dan web RME (EP-13) **tidak** termasuk "fitur BO & Web Korporat"? | Tidak termasuk (§1, `[KEPUTUSAN-532]`) | Total jam-task |
 | Q-2 | Apakah definisi selesai §13 (dengan AC bertahap untuk mobile, portal, dan jawaban bisnis yang belum ada) dapat diterima? | Diterapkan seperti §13 | Kriteria gerbang |
 | Q-3 | Apakah butir BO yang tidak ada di daftar user ikut di Fase 1? Kelompok C: US-808, US-809, US-812, US-1003, US-110 BO, US-1405, US-1603, master layanan CR-023. Ditambah US-1916 sisa, US-207 AC5, dan US-208 AC8 | Ikut | Total jam-task (±117 + 6 + 18) |
-| Q-4 | CR-023: harga rekanan per layanan diisi lewat portal rekanan atau lewat backoffice saat onboarding? | `[TIDAK DIKETAHUI]`, perlu jawaban sebelum US-1905 | US-1905, C8; bila portal, layar portal ikut scope |
+| Q-4 | CR-023: harga rekanan per layanan diisi lewat portal rekanan atau lewat backoffice saat onboarding? | **Dijawab 2026-11-29 13:12: lewat Backoffice oleh staf Ruang Sehat saat onboarding rekanan** `[USER]` `[KEPUTUSAN-547]` | US-1905, C8; layar portal tidak ikut scope |
 | Q-5 | Selama CR-047, apakah CR baru yang tidak memblokir (mis. tampilan situs) ditunda sampai setelah gerbang? | Tidak ditunda (laju mengikuti skenario C) | Tanggal |
 | Q-6 | Tanggal gerbang: A 2026-12-31, B 2027-01-15, atau C 2027-02-16? | — | Phase plan v0.6 |
 | Q-7 | Apakah keputusan PT-53 (developer tambahan) tetap bertenggat 2026-12-11, walaupun gerbang mundur? | Tetap 2026-12-11 | Kapasitas Januari |
@@ -492,7 +492,7 @@ Alasan memilih B: hanya skenario B yang menjaga go-live dalam jarak ±2–3 ming
 Pemetaan butir user ke ID dilakukan penyusun dari tabel §3 `[KEPUTUSAN-540]`. Undangan peserta (US-1908) tidak disebut user, jadi tidak masuk set prioritas.
 
 ±153 jam-task dalam 16 hari kalender (2026-11-30 – 12-15) butuh ±9,6 per hari, di atas laju 5 hari terakhir (±5,4) dan di bawah skenario B (20). Risiko set prioritas:
-- US-1905 bergantung pada kanal harga rekanan CR-023 (Q-4). Selama Q-4 belum dijawab, katalog dibangun dengan data master sintetis dan perilaku harga yang belum diputuskan ditolak gagal-tertutup (§13 kategori 2).
+- US-1905 bergantung pada kanal harga rekanan CR-023. Q-4 dijawab user 2026-11-29 13:12: harga diisi staf Ruang Sehat lewat Backoffice saat onboarding rekanan `[KEPUTUSAN-547]`, sehingga master layanan dan harga rekanan (C8) dibangun di Backoffice sebelum katalog.
 - US-1906/US-1909/US-1910 adalah modul kritis T1 (invoice B2B, mutasi bank) dan butuh review keamanan + DBA. Pengalaman F1-T101–F1-T103: 2–3 putaran.
 - Gerbang bisnis K2 (PT-59/L-21, PT-62–PT-66) yang belum dijawab menjadi AC bertahap, bukan pemblokir target antara.
 

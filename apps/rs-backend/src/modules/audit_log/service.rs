@@ -8,7 +8,7 @@ use super::domain::{
 };
 use super::error::AuditLogError;
 use super::repo;
-use audit_store::StoredEvent;
+use audit_store::ChainEvent;
 use audit_store::query::{DescCursor, EventListItem};
 use envelope::{FieldError, Meta};
 use foundation::Uuid;
@@ -69,7 +69,7 @@ pub(super) async fn list(
 pub(super) async fn detail(
     reader: &AuditLogReader,
     raw_id: &str,
-) -> Result<StoredEvent, AuditLogError> {
+) -> Result<ChainEvent, AuditLogError> {
     let id = Uuid::parse_str(raw_id)
         .ok()
         .filter(|_| raw_id.len() == 36)

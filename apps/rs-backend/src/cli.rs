@@ -10,7 +10,7 @@ use crate::config::{
     ApiConfig, AuditRelayConfig, AuditVerifyConfig, EmailRelayConfig, WorkerConfig,
 };
 use crate::http_support::EnvelopeRenderer;
-use crate::modules::audit_log::api::AuditLogReader;
+use crate::modules::audit_log::api::{AuditLogReader, reader_pool};
 use crate::modules::identity::api::{
     AccountDirectory, CorporateHrAccounts, ProvisionerNotConfigured,
 };
@@ -500,31 +500,14 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         .connect_lazy(config.database_url.expose())
         .map_err(|_| setup_failed("api_database_url"))?;
     // Pembaca database audit untuk halaman Audit Log (US-1502): login `rs_audit_reader_login` (hanya SELECT).
-    // Batas waktu pernyataan 30 dtk dan transaksi baca-saja per sesi (skema fisik §10.3); koneksi 2 dtk.
+    // Pool dibangun `reader_pool` (baca-saja, batas waktu 10 dtk, rencana kustom; KEPUTUSAN-557).
     let audit_reader = match &config.audit_reader_database_url {
         None => {
             tracing::warn!("audit_log_reader_not_configured");
             None
         }
         Some(url) => Some(AuditLogReader::new(
-            PgPoolOptions::new()
-                .max_connections(5)
-                .acquire_timeout(Duration::from_secs(2))
-                .idle_timeout(Duration::from_secs(600))
-                .max_lifetime(Duration::from_secs(1800))
-                .after_connect(|conn, _meta| {
-                    Box::pin(async move {
-                        sqlx::query("SET statement_timeout = '30s'")
-                            .execute(&mut *conn)
-                            .await?;
-                        sqlx::query("SET default_transaction_read_only = on")
-                            .execute(&mut *conn)
-                            .await?;
-                        Ok(())
-                    })
-                })
-                .connect_lazy(url.expose())
-                .map_err(|_| setup_failed("api_audit_reader_database_url"))?,
+            reader_pool(url.expose()).map_err(|_| setup_failed("api_audit_reader_database_url"))?,
         )),
     };
     let mut file_storage =

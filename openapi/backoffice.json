@@ -180,6 +180,16 @@
               }
             }
           },
+          "429": {
+            "description": "Terlalu banyak permintaan dari akun ini.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Database audit tidak tersedia.",
             "content": {
@@ -257,6 +267,16 @@
               }
             }
           },
+          "429": {
+            "description": "Terlalu banyak permintaan dari akun ini.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Database audit tidak tersedia.",
             "content": {
@@ -305,6 +325,16 @@
           },
           "403": {
             "description": "Akun bukan Auditor atau Super Admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan dari akun ini.",
             "content": {
               "application/problem+json": {
                 "schema": {

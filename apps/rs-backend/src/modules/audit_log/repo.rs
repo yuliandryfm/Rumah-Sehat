@@ -5,7 +5,7 @@
 
 use super::error::AuditLogError;
 use audit_store::query::{self, DescCursor, EventFilter, EventListItem};
-use audit_store::{StoreError, StoredEvent, find_event};
+use audit_store::{ChainEvent, StoreError};
 use foundation::Uuid;
 use sqlx::PgPool;
 use sqlx::Postgres;
@@ -41,9 +41,9 @@ pub(super) async fn list(
         .map_err(|e| failed(&e))
 }
 
-pub(super) async fn find(pool: &PgPool, id: Uuid) -> Result<Option<StoredEvent>, AuditLogError> {
+pub(super) async fn find(pool: &PgPool, id: Uuid) -> Result<Option<ChainEvent>, AuditLogError> {
     let mut c = conn(pool).await?;
-    find_event(&mut c, id).await.map_err(|e| failed(&e))
+    query::get_event(&mut c, id).await.map_err(|e| failed(&e))
 }
 
 pub(super) async fn last_recorded_at(
