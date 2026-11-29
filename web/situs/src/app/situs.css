@@ -99,6 +99,23 @@ main:focus { outline: none; }
 .situs-aksi__unduh:hover { background: var(--c-primary-strong); } /* K7 */
 .situs-aksi a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
+/* Menu seluler (CR-045): <details>, hanya di bawah 1024 px (aturan di blok responsif). Panel melebar
+   dari bawah header; <details> tanpa posisi agar panel berpatokan pada .situs-top__isi. */
+.situs-menu { display: none; }
+.situs-menu__tombol { list-style: none; cursor: pointer; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--c-border-control); border-radius: var(--r-full); background: var(--c-bg-surface); color: var(--c-text-primary); transition: background-color var(--situs-gerak), border-color var(--situs-gerak); } /* K1 */
+.situs-menu__tombol::-webkit-details-marker { display: none; }
+.situs-menu__tombol:hover { background: var(--c-mint); color: var(--c-primary-strong); } /* K6 di atas mint */
+.situs-menu__tombol:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.situs-menu__silang { display: none; }
+.situs-menu[open] .situs-menu__garis { display: none; }
+.situs-menu[open] .situs-menu__silang { display: inline; }
+.situs-menu__panel { position: absolute; top: 100%; right: var(--situs-tepi); z-index: 25; width: min(320px, calc(100vw - 2 * var(--situs-tepi))); padding: var(--s2); border: 1px solid var(--c-border-divider); border-radius: var(--situs-r-dalam); background: var(--c-bg-surface); box-shadow: var(--e3); }
+.situs-menu__panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.situs-menu__panel a { display: flex; align-items: center; min-height: 44px; padding: 0 var(--s4); border-radius: var(--r-full); color: var(--c-text-primary); font-family: var(--situs-f-judul); font-size: 15px; line-height: 20px; font-weight: 600; text-decoration: none; } /* K1 */
+.situs-menu__panel a:hover, .situs-menu__panel a[aria-current="page"] { background: var(--c-mint); color: var(--c-primary-strong); } /* K6 di atas mint */
+.situs-menu__panel a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.situs-menu__masuk { display: none; }
+
 /* ---------- Tipografi situs ---------- */
 /* Eyebrow bagian: label-sm kapital dengan jarak huruf; di hero berubah menjadi lencana pil mint bertitik. */
 .situs-eyebrow { margin: 0; font-family: var(--situs-f-judul); font-size: var(--situs-eyebrow-size); line-height: var(--situs-eyebrow-line); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--c-primary-strong); } /* K6 */
@@ -457,6 +474,7 @@ main:focus { outline: none; }
   .situs-logo__tanda { width: 30px; height: 30px; }
   .situs-toko { gap: var(--s1); }
   .situs-aksi__masuk { display: none; }
+  .situs-menu__masuk { display: block; border-top: 1px solid var(--c-border-divider); margin-top: var(--s1); padding-top: var(--s1); }
   .situs-aksi__unduh { padding: 0 var(--s4); font-size: 13px; }
   .situs-slider__panah { display: none; }
   .situs-toko__tautan { padding: 0 var(--s3); font-size: 13px; }
@@ -504,9 +522,10 @@ main:focus { outline: none; }
 }
 
 
-/* Desain Stitch: navigasi utama `hidden lg:flex` tanpa menu hamburger; di bawah 1024 px hanya logo dan aksi (tautan ada di footer). */
+/* Desain Stitch: navigasi utama `hidden lg:flex` tanpa menu hamburger. Penyimpangan `[USER]` CR-045: di bawah 1024 px tombol menu (<details>) menggantikannya. */
 @media (max-width: 1023px) {
   .situs-nav-baris { display: none; }
+  .situs-menu { display: block; }
   .situs-top__isi { padding-top: 0; min-height: var(--situs-tinggi-kepala); flex-wrap: nowrap; }
   html { scroll-padding-top: calc(var(--situs-tinggi-kepala) + var(--s4)); }
 }
