@@ -1,0 +1,114 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, s.status, s.updated_at AS status_since FROM app.complaint_ticket_state s JOIN app.complaint_ticket t ON t.id = s.complaint_ticket_id WHERE (($1::text IS NULL AND s.status <> 'closed') OR s.status = $1) AND ($2::uuid IS NULL OR (s.updated_at, t.id) > (SELECT s2.updated_at, s2.complaint_ticket_id FROM app.complaint_ticket_state s2 WHERE s2.complaint_ticket_id = $2)) ORDER BY s.updated_at, t.id LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ticket_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket",
+            "name": "ticket_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "category",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket",
+            "name": "category"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "patient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket",
+            "name": "patient_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "data_key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket",
+            "name": "data_key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "status_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket_state",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b02f43851f99fea26d9543ec3a182bda6d4da2fc82d04e2544619dff45364bfe"
+}

@@ -2039,6 +2039,8 @@ Penerusan tiket ke rekanan (US-1104 AC2). Rekanan melihat tiket di portal hanya 
 
 Index: `UQ (complaint_ticket_id, partner_id)`; `ix (partner_id, created_at)`.
 
+**Catatan implementasi A16 (US-1103/US-1104, KEPUTUSAN-560 sampai KEPUTUSAN-566; migrasi `20261129300000_content_support_complaint_ticket.sql`):** tabel A16.1-A16.4 dan A16.6 dibuat. Belum dibuat sampai tabel yang dirujuk ada (TD-94): `complaint_ticket.patient_order_id` (FK→patient_order), FK `complaint_ticket_forward.partner_id` (kolom ada, tanpa FK), `actor_partner_id` di A16.2, dan seluruh A16.5 lampiran. Tambahan atas DD: CHECK `ck_ct_message_patient_not_partner_visible` (pesan `patient` tidak pernah `visible_to_partner`, KEPUTUSAN-53); `complaint_ticket.ticket_number` ber-CHECK format KEPUTUSAN-107; waktu `created_at` dan `updated_at` diisi dari `Clock` aplikasi (KEPUTUSAN-562). Kolom `note_enc` riwayat ada tetapi belum dipakai. Konteks enkripsi `complaint_ticket_message.body_enc` (wadah `complaint_ticket`) terdaftar di `crates/crypto`.
+
 ### A17. Hak subjek data dan retensi
 
 #### A17.1 `data_subject_request` (T)

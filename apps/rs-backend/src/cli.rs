@@ -10,6 +10,7 @@ use crate::config::{
     ApiConfig, AuditRelayConfig, AuditVerifyConfig, EmailRelayConfig, WorkerConfig,
 };
 use crate::http_support::EnvelopeRenderer;
+use crate::modules::content_support::api::ComplaintServices;
 use crate::modules::identity::api::{
     AccountDirectory, CorporateHrAccounts, ProvisionerNotConfigured,
 };
@@ -560,7 +561,7 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         op_timeout: Duration::from_millis(config.valkey_op_timeout_ms),
     })
     .map_err(|_| setup_failed("api_valkey_url"))?;
-    let identity = identity_services(
+    let (identity, dek_keyring) = identity_services(
         &config,
         pool.clone(),
         Arc::clone(&clock),
@@ -626,6 +627,8 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         "trusted_proxies_loaded"
     );
     let state = state.with_trusted_proxies(config.trusted_proxies.clone());
+    // US-1103/US-1104: tiket keluhan memakai keyring DEK yang sama dengan use case identitas.
+    let state = state.with_complaints(ComplaintServices::new(dek_keyring));
     // KEPUTUSAN-289: production juga menolak teks draf di jalur layanan, bukan hanya di probe kesiapan.
     let state = if production {
         state.reject_consent_drafts()
@@ -670,7 +673,7 @@ async fn identity_services(
     clock: Arc<dyn Clock>,
     files: &Arc<FileStorage>,
     valkey: Valkey,
-) -> Result<IdentityServices, &'static str> {
+) -> Result<(IdentityServices, Arc<dyn DataKeyring>), &'static str> {
     let keys = &config.identity_keys;
     let openbao = crypto::OpenBaoConfig {
         address: keys.openbao_addr.clone(),
@@ -706,13 +709,17 @@ async fn identity_services(
     .await
     .map_err(|_| "nik_blind_index_keys")?;
     let keyring: Arc<dyn DataKeyring> = Arc::new(keyring);
-    Ok(IdentityServices::new(
-        pool,
-        clock,
-        Arc::clone(files),
+    // Keyring yang sama dipakai tiket keluhan (wadah `complaint_ticket`, US-1103).
+    Ok((
+        IdentityServices::new(
+            pool,
+            clock,
+            Arc::clone(files),
+            Arc::clone(&keyring),
+            Arc::new(blind_index),
+            valkey,
+        ),
         keyring,
-        Arc::new(blind_index),
-        valkey,
     ))
 }
 

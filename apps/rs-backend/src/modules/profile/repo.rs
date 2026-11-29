@@ -59,6 +59,20 @@ pub(super) async fn care_recipient_owner(
     .await
 }
 
+/// ID pasien milik akun (`patient.account_id`); `None` bila belum ada atau terhapus (ADR-003). Dipakai modul
+/// lain lewat `api::patient_id_of_account` (tiket keluhan, US-1103).
+pub(super) async fn patient_id_of_account(
+    pool: &PgPool,
+    account_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT id FROM app.patient WHERE account_id = $1 AND deleted_at IS NULL",
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
 /// Penerima layanan yang dikunci untuk satu use case identitas (`FOR UPDATE`): pengajuan, pembatalan, dan
 /// keputusan atas penerima layanan yang sama berjalan berurutan.
 pub(super) struct LockedRecipient {

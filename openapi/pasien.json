@@ -621,6 +621,364 @@
         ]
       }
     },
+    "/patient/v1/complaints": {
+      "get": {
+        "tags": [
+          "complaint"
+        ],
+        "summary": "Tiket milik pemanggil, terbaru lebih dulu.",
+        "operationId": "complaint_list",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar tiket milik pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "complaint"
+        ],
+        "summary": "Mengajukan tiket keluhan (US-1103 AC1). Tiket berstatus \"Baru\" dan nomor tiket dikembalikan. Hanya untuk akun\npemanggil sendiri. Klaim refund (US-807) dan permintaan hak subjek data (US-1602) memakai alurnya sendiri.",
+        "operationId": "complaint_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateComplaintRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Tiket dibuat; status Baru.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/complaints/{ticket_id}": {
+      "get": {
+        "tags": [
+          "complaint"
+        ],
+        "summary": "Detail tiket milik pemanggil beserta percakapannya (US-1103 AC2). Tiket milik pasien lain dijawab 404.",
+        "operationId": "complaint_get",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "description": "ID tiket (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail tiket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientTicketEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tiket tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/complaints/{ticket_id}/replies": {
+      "post": {
+        "tags": [
+          "complaint"
+        ],
+        "summary": "Pasien membalas tiketnya (US-1103 AC2). Tiket \"Menunggu pasien\" kembali \"Diproses\". Tiket \"Selesai\" dibuka\nkembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3); lewat dari itu `4091101`.",
+        "operationId": "complaint_reply",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "description": "ID tiket (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BodyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Balasan tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplyEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tiket tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "4091101: tiket sudah selesai lebih dari 7 hari; ajukan tiket baru (US-1104 AC3). 4090001: status berubah bersamaan.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Teks kosong atau lebih dari 2000 karakter.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/consent-texts/current": {
       "get": {
         "tags": [
@@ -1156,6 +1514,31 @@
         },
         "additionalProperties": false
       },
+      "BodyRequest": {
+        "type": "object",
+        "description": "Teks balasan (pasien, Layanan Pelanggan, atau catatan tanggapan rekanan).",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Teks (1-2000 karakter).",
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false
+      },
+      "Category": {
+        "type": "string",
+        "description": "Kategori keluhan (US-1103 AC1; CHECK `ck_complaint_ticket_category`).",
+        "enum": [
+          "service",
+          "payment",
+          "account",
+          "other"
+        ]
+      },
       "ConsentContactDto": {
         "type": "object",
         "description": "Kontak Ruang Sehat.",
@@ -1314,6 +1697,27 @@
             "example": "Berhasil"
           }
         }
+      },
+      "CreateComplaintRequest": {
+        "type": "object",
+        "description": "Pengajuan tiket (US-1103 AC1). Pesanan terkait dan lampiran foto belum didukung (AC bertahap).",
+        "required": [
+          "category",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Deskripsi keluhan (1-2000 karakter). Dapat memuat data kesehatan; tidak pernah diteruskan ke rekanan.",
+            "example": "Pembayaran saya terpotong dua kali.",
+            "maxLength": 2000
+          },
+          "category": {
+            "$ref": "#/components/schemas/Category",
+            "description": "Kategori: layanan, pembayaran, akun, atau lainnya."
+          }
+        },
+        "additionalProperties": false
       },
       "ErrorEnvelope": {
         "type": "object",
@@ -1529,6 +1933,26 @@
         },
         "additionalProperties": false
       },
+      "MetaSchema": {
+        "type": "object",
+        "description": "Pagination cursor `meta` (ADR-023 butir 1), sama dengan `envelope::Meta`.",
+        "required": [
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
       "NameValueDto": {
         "type": "object",
         "description": "Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah\n(rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).",
@@ -1542,6 +1966,95 @@
           },
           "value": {
             "type": "string"
+          }
+        }
+      },
+      "PatientAuthorDto": {
+        "type": "string",
+        "description": "Pengirim pesan menurut pasien.",
+        "enum": [
+          "patient",
+          "support"
+        ]
+      },
+      "PatientMessageDto": {
+        "type": "object",
+        "description": "Satu pesan di tiket menurut pasien.",
+        "required": [
+          "message_id",
+          "author",
+          "created_at"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/PatientAuthorDto"
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Teks pesan; `null` bila datanya sudah dimusnahkan sesuai retensi."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "message_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        }
+      },
+      "PatientTicketDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TicketSummaryDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "can_reply",
+              "messages"
+            ],
+            "properties": {
+              "can_reply": {
+                "type": "boolean",
+                "description": "Pasien masih dapat membalas: tiket belum Selesai atau baru Selesai kurang dari 7 hari (US-1104 AC3)."
+              },
+              "messages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PatientMessageDto"
+                }
+              }
+            }
+          }
+        ],
+        "description": "Detail tiket untuk pasien (US-1103 AC2)."
+      },
+      "PatientTicketEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail tiket pasien.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PatientTicketDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
           }
         }
       },
@@ -1610,6 +2123,54 @@
           }
         }
       },
+      "ReplyDto": {
+        "type": "object",
+        "description": "Hasil balasan pasien.",
+        "required": [
+          "message_id",
+          "ticket_status",
+          "reopened"
+        ],
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "reopened": {
+            "type": "boolean",
+            "description": "Balasan membuka kembali tiket yang sudah Selesai (US-1104 AC3)."
+          },
+          "ticket_status": {
+            "$ref": "#/components/schemas/TicketStatusDto",
+            "description": "Status tiket sesudah balasan."
+          }
+        }
+      },
+      "ReplyEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons balasan pasien.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ReplyDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2010000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil dibuat"
+          }
+        }
+      },
       "SexDto": {
         "type": "string",
         "description": "Jenis kelamin (CHECK `ck_care_recipient_sex`).",
@@ -1663,6 +2224,139 @@
           "response_description": {
             "type": "string",
             "example": "Berhasil dibuat"
+          }
+        }
+      },
+      "TicketCreatedDto": {
+        "type": "object",
+        "description": "Tiket yang baru dibuat (US-1103 AC1).",
+        "required": [
+          "ticket_id",
+          "ticket_number",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TicketStatusDto",
+            "description": "Selalu `new`."
+          },
+          "ticket_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "ticket_number": {
+            "type": "string",
+            "description": "Nomor tiket yang dibacakan pasien: `TK-YYMMDD-XXXXXX`.",
+            "example": "TK-270301-2HQ8WN"
+          }
+        }
+      },
+      "TicketCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pembuatan tiket.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TicketCreatedDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2010000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil dibuat"
+          }
+        }
+      },
+      "TicketListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar ringkasan tiket.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketSummaryDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/MetaSchema"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "TicketStatusDto": {
+        "type": "string",
+        "description": "Status tiket di kontrak: Baru, Diproses, Menunggu pasien, Selesai (US-1104 AC1).",
+        "enum": [
+          "new",
+          "in_progress",
+          "awaiting_patient",
+          "closed"
+        ]
+      },
+      "TicketSummaryDto": {
+        "type": "object",
+        "description": "Ringkasan tiket (daftar pasien dan antrean). Tanpa teks pesan dan tanpa data pasien.",
+        "required": [
+          "ticket_id",
+          "ticket_number",
+          "category",
+          "status",
+          "created_at",
+          "status_changed_at"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TicketStatusDto"
+          },
+          "status_changed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu masuk ke status terkini (untuk `closed`: waktu penutupan)."
+          },
+          "ticket_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "ticket_number": {
+            "type": "string",
+            "example": "TK-270301-2HQ8WN"
           }
         }
       },
@@ -1797,6 +2491,10 @@
     {
       "name": "consent",
       "description": "Teks persetujuan pemrosesan data tanpa login (US-104)"
+    },
+    {
+      "name": "complaint",
+      "description": "Tiket keluhan pasien (US-1103)"
     }
   ]
 }
