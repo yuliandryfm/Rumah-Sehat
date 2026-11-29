@@ -430,7 +430,7 @@ Tidak diterapkan sekarang. Bila user menyetujui CR-047 dan tanggalnya, orkestrat
 | Q-2 | Apakah definisi selesai §13 (dengan AC bertahap untuk mobile, portal, dan jawaban bisnis yang belum ada) dapat diterima? | Diterapkan seperti §13 | Kriteria gerbang |
 | Q-3 | Apakah butir BO yang tidak ada di daftar user ikut di Fase 1? Kelompok C: US-808, US-809, US-812, US-1003, US-110 BO, US-1405, US-1603, master layanan CR-023. Ditambah US-1916 sisa, US-207 AC5, dan US-208 AC8 | Ikut | Total jam-task (±117 + 6 + 18) |
 | Q-4 | CR-023: harga rekanan per layanan diisi lewat portal rekanan atau lewat backoffice saat onboarding? | **Dijawab 2026-11-29 13:12: lewat Backoffice oleh staf Ruang Sehat saat onboarding rekanan** `[USER]` `[KEPUTUSAN-547]` | US-1905, C8; layar portal tidak ikut scope |
-| Q-5 | Selama CR-047, apakah CR baru yang tidak memblokir (mis. tampilan situs) ditunda sampai setelah gerbang? | Tidak ditunda (laju mengikuti skenario C) | Tanggal |
+| Q-5 | Selama CR-047, apakah CR baru yang tidak memblokir (mis. tampilan situs) ditunda sampai setelah gerbang? | **Dijawab 2026-11-29 23:43: tidak ditunda, tetap dikerjakan langsung** `[USER]` `[KEPUTUSAN-573]`. Risiko ke target 2026-12-15 dan gerbang 2027-01-15 dipantau di titik pantau 2026-12-11 | Tanggal |
 | Q-6 | Tanggal gerbang: A 2026-12-31, B 2027-01-15, atau C 2027-02-16? | — | Phase plan v0.6 |
 | Q-7 | Apakah keputusan PT-53 (developer tambahan) tetap bertenggat 2026-12-11, walaupun gerbang mundur? | Tetap 2026-12-11 | Kapasitas Januari |
 
