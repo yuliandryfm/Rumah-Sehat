@@ -156,8 +156,8 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | --- | --- | --- | --- | --- | --- |
 | US-1101 | Pengelolaan konten (CMS) | BR-061, BR-131 | Must | **1** (v0.3, dipindah dari Fase 3 untuk situs CR-021; F1-T91–F1-T95) `[USER] C21-P4` | Backlog |
 | US-1102 | Konten di aplikasi pasien | BR-061 | Must | 3 | Backlog |
-| US-1103 | Ajukan keluhan | BR-062 | Must | 3; **bagian backend dimajukan ke Fase 1** (CR-047, KEPUTUSAN-533; layar di repositori mobile) | Backend selesai (commit di bawah); AC bertahap KEPUTUSAN-564 |
-| US-1104 | Kelola keluhan | BR-062, BR-064, BR-065 | Must | 3; **dimajukan ke Fase 1** (CR-047, set prioritas 2026-12-15, KEPUTUSAN-540) | Selesai kecuali AC bertahap AC2 (portal rekanan, KEPUTUSAN-564); commit di bawah |
+| US-1103 | Ajukan keluhan | BR-062 | Must | 3; **bagian backend dimajukan ke Fase 1** (CR-047, KEPUTUSAN-533; layar di repositori mobile) | Backend selesai (commit `3aab789`); AC bertahap KEPUTUSAN-564 |
+| US-1104 | Kelola keluhan | BR-062, BR-064, BR-065 | Must | 3; **dimajukan ke Fase 1** (CR-047, set prioritas 2026-12-15, KEPUTUSAN-540) | Selesai kecuali AC bertahap AC2 (portal rekanan, KEPUTUSAN-564); commit `3aab789` |
 
 ### [EP-12] Portal rekanan
 
