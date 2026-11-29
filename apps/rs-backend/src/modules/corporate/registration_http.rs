@@ -127,8 +127,8 @@ pub(super) struct CorporateRegistrationRequest {
         pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     )]
     consent_text_version_id: String,
-    /// Butir persetujuan yang dicentang; butir wajib harus ada.
-    #[schema(example = json!(["01a2008d-7400-7000-8000-000000000b02"]), max_items = 20)]
+    /// Butir persetujuan yang dicentang: minimal satu; semua butir wajib dari versi teks harus ada.
+    #[schema(example = json!(["01a2008d-7400-7000-8000-000000000b02"]), min_items = 1, max_items = 20)]
     consent_item_ids: Vec<ConsentItemId>,
 }
 

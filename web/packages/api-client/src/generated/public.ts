@@ -172,7 +172,7 @@ export interface components {
         /** @description Isian pendaftaran perusahaan. Tanpa password: password diatur lewat tautan aktivasi email (KEPUTUSAN-303). */
         CorporateRegistrationRequest: {
             /**
-             * @description Butir persetujuan yang dicentang; butir wajib harus ada.
+             * @description Butir persetujuan yang dicentang: minimal satu; semua butir wajib dari versi teks harus ada.
              * @example [
              *       "01a2008d-7400-7000-8000-000000000b02"
              *     ]
