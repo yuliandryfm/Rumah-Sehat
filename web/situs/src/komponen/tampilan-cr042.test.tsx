@@ -235,16 +235,20 @@ describe("tampilan baru (CR-042 lanjutan): aksi header (KEPUTUSAN-491)", () => {
       </KerangkaSitus>,
     );
     const header = screen.getByRole("banner");
-    const masuk = within(header).getByRole("link", { name: "Masuk HR" });
+    const masuk = within(header).getAllByRole("link", { name: "Masuk HR" })[0];
+    if (masuk === undefined) throw new Error("Masuk HR tidak ada");
     expect(masuk.getAttribute("href")).toBe("https://member.contoh.test/");
     expect(masuk.getAttribute("rel")).toBe("noopener noreferrer");
     const aksi = masuk.parentElement;
-    expect([...(aksi?.children ?? [])].map((e) => e.textContent)).toEqual(["Masuk HR", "Unduh aplikasi"]);
+    const anak = [...(aksi?.children ?? [])];
+    expect(anak.slice(0, 2).map((e) => e.textContent)).toEqual(["Masuk HR", "Unduh aplikasi"]);
+    expect(anak[2]?.className).toBe("situs-menu"); // CR-045: tombol menu seluler di ujung kanan
+    expect(anak).toHaveLength(3);
   });
 });
 
 describe("tampilan baru (CR-042): navigasi seluler dan gerak", () => {
-  test("di bawah 1024 px navigasi utama tidak tampil (desain: hidden lg:flex, tanpa hamburger) dan header tetap lengket", () => {
+  test("di bawah 1024 px navigasi utama tidak tampil (desain: hidden lg:flex) diganti menu seluler (CR-045) dan header tetap lengket", () => {
     const sempit = css.includes("@media (max-width: 1023px) {\n  .situs-nav-baris { display: none; }");
     expect(sempit).toBe(true);
     const ponsel = /@media \(max-width: 767px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";

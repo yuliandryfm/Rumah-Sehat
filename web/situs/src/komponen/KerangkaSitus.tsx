@@ -6,11 +6,12 @@ import type { TeksSitus } from "../konten/teks-situs.ts";
 import { BandUnduh } from "./BandUnduh.tsx";
 import { Ikon } from "./Ikon.tsx";
 import { Logo } from "./Logo.tsx";
+import { MenuSeluler } from "./MenuSeluler.tsx";
 import { NavUtama } from "./NavUtama.tsx";
 
 /**
  * Tata letak situs: tautan lewati, header (logo, navigasi), `<main id="isi">`, footer. Mengikuti
- * docs/wireframes/s01-situs-publik.html. Navigasi berupa deretan tautan di header tanpa menu lipat (CR-038); tautan toko aplikasi di pojok kanan.
+ * docs/wireframes/s01-situs-publik.html. Navigasi berupa deretan tautan di header (CR-038); di bawah 1024 px diganti tombol menu <details> (CR-045); tautan toko aplikasi di pojok kanan.
  */
 export function KerangkaSitus({ children, teksBand }: { children: ReactNode; teksBand?: TeksSitus["band"] }) {
   // Dibaca per permintaan (layout dinamis lewat `connection()`); tidak valid → tautan tidak tampil (CR-032).
@@ -40,6 +41,8 @@ export function KerangkaSitus({ children, teksBand }: { children: ReactNode; tek
               <Ikon nama="unduh" />
               {NAV_UNDUH.label}
             </Link>
+            {/* CR-045: menu seluler (<details>) hanya tampil di bawah 1024 px; desktop memakai deretan tautan. */}
+            <MenuSeluler urlKorporat={urlKorporat} />
           </div>
         </div>
       </header>

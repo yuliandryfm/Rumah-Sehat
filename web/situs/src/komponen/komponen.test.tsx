@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 describe("KerangkaSitus: landmark dan navigasi", () => {
-  test("header, main, footer, tautan lewati, dan satu navigasi utama (tanpa menu lipat)", () => {
+  test("header, main, footer, tautan lewati, dan navigasi utama, menu seluler, dan navigasi kaki", () => {
     render(
       <KerangkaSitus>
         <p>isi</p>
@@ -28,7 +28,7 @@ describe("KerangkaSitus: landmark dan navigasi", () => {
     expect(screen.getByRole("contentinfo")).toBeDefined();
     expect(screen.getByRole("link", { name: "Lewati ke isi" }).getAttribute("href")).toBe("#isi");
     const nama = screen.getAllByRole("navigation").map((n) => n.getAttribute("aria-label"));
-    expect(nama).toEqual(["Utama", "Tautan kaki"]);
+    expect(nama).toEqual(["Utama", "Menu seluler", "Tautan kaki"]);
     expect(new Set(nama).size).toBe(nama.length);
   });
 
@@ -56,13 +56,13 @@ describe("KerangkaSitus: landmark dan navigasi", () => {
     expect(aktif.map((a) => a.textContent)).toEqual(["Layanan"]);
   });
 
-  test("navigasi header berupa deretan tautan berurutan tanpa menu lipat dan tanpa skrip (CR-038)", () => {
+  test("navigasi header berupa deretan tautan berurutan dan tanpa skrip (CR-038); menu seluler berupa details (CR-045)", () => {
     const { container } = render(
       <KerangkaSitus>
         <p>isi</p>
       </KerangkaSitus>,
     );
-    expect(container.querySelector("details")).toBeNull();
+    expect(container.querySelectorAll("details")).toHaveLength(1);
     expect(container.querySelector("script")).toBeNull();
     const nav = screen.getByRole("navigation", { name: "Utama" });
     expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual([
