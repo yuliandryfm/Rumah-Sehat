@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, effective_from) VALUES ($1, $2, $3, now() + ($4::bigint * interval '1 second'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b2cc44d2b4eaecf14a0389c568876eaf9f8fe21097ff1220c241fdd872622850"
+}

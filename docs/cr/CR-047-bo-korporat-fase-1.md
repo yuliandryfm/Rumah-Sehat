@@ -497,3 +497,52 @@ Pemetaan butir user ke ID dilakukan penyusun dari tabel §3 `[KEPUTUSAN-540]`. U
 - Gerbang bisnis K2 (PT-59/L-21, PT-62–PT-66) yang belum dijawab menjadi AC bertahap, bukan pemblokir target antara.
 
 Titik pantau 2026-12-11 (§16 butir 3) tetap berlaku, ditambah laporan kemajuan set prioritas.
+
+---
+
+## 18. Catatan dampak dan rancangan C8 (master jenis layanan, pilihan layanan, harga rekanan) dan US-1905
+
+Dibuat 2026-11-29 sebelum kode C8 (T1: harga dan margin, ADR-015). Dasar: CR-023 dan CR-024 `[DOK: backlog.md]`, `[KEPUTUSAN-547]` `[USER]` Telegram 2026-11-29 13:12, PRD US-1905, AB-10/AB-11a/AB-13/AB-80, KU-04, KU-08, DD A5.1/A6.1/A7.1/A20 dan §0.8. Keputusan implementasi bernomor `[KEPUTUSAN-548]`–`[KEPUTUSAN-555]` di `docs/decision-log.md`.
+
+### 18.1 Model data (a)
+
+Yang sudah dirancang di DD dan yang belum:
+
+| Kebutuhan | Keadaan di DD v1.5 dan migrasi | Tindakan |
+| --- | --- | --- |
+| Rekanan | `partner` (A5.1) dirancang lengkap, **belum ada migrasi** (US-205 belum dikerjakan) | Dibuat sesuai A5.1 apa adanya sebagai dependensi. Tanpa endpoint tulis (pendaftaran rekanan tetap milik US-205) |
+| Margin per rekanan | `margin_rule` (A6.1, pola §0.8) dirancang, **belum ada migrasi** | Dibuat sesuai A6.1. Tanpa endpoint tulis (milik US-809/C2, sub-peran Keuangan). Tanpa baris = rekanan tidak tampil (gagal-tertutup) |
+| Master jenis layanan | **Tidak ada** di DD. A7.1 `partner_service` adalah salinan layanan dari sistem rekanan (`external_id`, `synced_at`), bertentangan dengan CR-023 | Tabel baru `service_type` (kelas M) |
+| Rekanan memilih layanan | Tidak ada | Tabel baru `partner_service_offer` (kelas M) |
+| Harga rekanan per layanan | A7.1 menyimpan satu `partner_price_idr` yang ditimpa sinkron | Tabel baru `partner_service_price` (kelas M berlaku-mulai, §0.8): setiap perubahan baris baru, baris yang sudah berlaku tidak dapat diubah atau dihapus (trigger `util.fn_effective_row_lock`), riwayat tersedia tanpa membaca audit |
+
+Pola yang dipakai semuanya sudah ada standarnya: kelas M dengan soft delete (ADR-003), pola berlaku-mulai DD §0.8 (sama dengan `margin_rule`), UUIDv7 (ADR-002), snake_case (ADR-001). **Tidak ada pola baru, jadi tidak perlu ADR.** Nasib A7.1 `partner_service` dan A20 `corporate_package` (salinan lewat API) untuk EP-04/EP-06/EP-09 belum dianalisis; analisis dampak CR-023 yang dijadwalkan di backlog belum dikerjakan. Ini dicatat sebagai TD-90, bukan diputuskan di sini.
+
+Rancangan kolom (rincian final di migrasi `20261129200000` dan DD A7.8–A7.10):
+- `service_type`: `code` (unik di antara yang belum terhapus), `name`, `description`, `package_kind` (NULL = bukan paket korporat; selain itu `mass_vaccination`, `mass_mcu`, `mass_lab`, nilai dari DD A20). Granularitas master (jenis atau item pemeriksaan) `[TIDAK DIKETAHUI]` (CR-023); struktur ini tidak mengunci jawabannya.
+- `partner_service_offer`: `partner_id`, `service_type_id`, `onsite_available`. Unik per rekanan dan jenis layanan yang belum terhapus.
+- `partner_service_price`: `partner_service_offer_id`, `price_idr` (bigint, `>= 0`, harga rekanan per satuan), `effective_from`. Harga yang berlaku = baris dengan `effective_from <= now()` terbesar yang belum terhapus. Perubahan harga lewat API selalu berlaku segera; tanggal berlaku mendatang tidak dibangun (TD-92).
+
+Harga ke HR dihitung server: harga rekanan + margin per satuan, margin persen dibulatkan ke Rupiah penuh terdekat (setengah ke atas) (AB-11a, AB-80). Margin tidak pernah ada di respons katalog (AB-13). Pajak tidak termasuk dan tampil sebagai baris terpisah di ringkasan pesanan (US-1906 AC1, AB-10a).
+
+### 18.2 AC5 US-1905 bertentangan dengan CR-023 dan KEPUTUSAN-547 (b)
+
+US-1905 AC5 berbunyi "rekanan mengirim paket dan harga lewat Partner Integration API ... harga tidak dapat diisi lewat portal rekanan (K-04 opsi a)". AB-80 dan BR-138 juga menyebut harga rekanan masuk lewat integrasi. Itu keputusan CR-021 `[USER] C21-P4`. CR-023 (`[USER]` 2026-11-20 "R") mengubahnya: jenis layanan dari master Ruang Sehat dan harga ditetapkan per rekanan per layanan, bukan dari API. `[KEPUTUSAN-547]` (2026-11-29, terbaru) menetapkan staf Ruang Sehat mengisinya lewat Backoffice saat onboarding, bukan portal rekanan. Yang paling baru berlaku: **AC5 dinyatakan direvisi oleh CR-023 dan KEPUTUSAN-547, dan API itu tidak dibangun** `[KEPUTUSAN-549]`. Penyelarasan teks PRD (AC5, AB-80, BR-138, DD A20 `corporate_package`) menjadi tugas dokumen orkestrator; task ini menandai revisi di backlog.
+
+### 18.3 Butir `[TIDAK DIKETAHUI]` dan perlakuannya (c)
+
+| Butir | Sumber | Perlakuan (CR-047 §13 kategori 2: struktur dibangun, perilaku yang belum diputuskan ditolak gagal-tertutup) |
+| --- | --- | --- |
+| Besaran margin korporat | PT-62, PT-17 | Tidak ada nilai bawaan dan tidak diisi. Tabel `margin_rule` ada, tanpa endpoint tulis. Rekanan tanpa margin berlaku tidak tampil di katalog (US-809 AC3). Margin 0 sah bila kelak diisi |
+| Satuan harga | PT-62 | Tidak disimpan dan tidak diberi arti. Katalog menampilkan "harga per satuan" (kata AB-80) tanpa menyebut satuannya |
+| Peserta minimum | PT-62 | Tidak ada kolom dan tidak ditegakkan |
+| Sub-peran pengelola master jenis layanan | CR-047 §3.3 C8, CR-023 | Tidak ditebak. Pengelolaan master (tambah, ubah, hapus) hanya lolos bagi sub-peran yang tercantum di konfigurasi `SERVICE_MASTER_SUB_ROLES`, **bawaan kosong = semua ditolak `403` `4030501`** `[KEPUTUSAN-551]`. Setelah user memutuskan, cukup konfigurasi diisi |
+| Sub-peran yang mengisi pilihan layanan dan harga rekanan | tidak ada keputusan eksplisit; US-205 AC1: Verifikator mendaftarkan rekanan saat onboarding | Verifikator (sub-peran yang sudah ada dan memegang onboarding). Super Admin tidak otomatis berhak. Diberi label `[KEPUTUSAN-550]`, dibawa ke user untuk konfirmasi |
+| Layanan tanpa `package_kind` | — | Tidak tampil di katalog korporat |
+
+Penolakan dilakukan di kebijakan endpoint dan di use case (pertahanan berlapis). Test negatif: perusahaan tidak Aktif ditolak, sub-peran tak berhak ditolak, rekanan nonaktif tersembunyi, margin belum diputuskan menyembunyikan rekanan, isolasi tenant.
+
+### 18.4 Cakupan dan batas task
+
+Di dalam: tabel `partner`, `margin_rule`, `service_type`, `partner_service_offer`, `partner_service_price`; modul backend `catalog` (backoffice dan `/v1/corporate/catalog`); halaman backoffice `/layanan-master` dan `/rekanan-layanan` (tanpa mengubah navigasi); halaman `/katalog` di `web/korporat`; OpenAPI; test.
+Di luar: pendaftaran dan verifikasi rekanan (US-205), endpoint margin (US-809), pemesanan (US-1906), analisis dampak CR-023 atas EP-04/06/09 (TD-90), tanggal berlaku harga mendatang (TD-92).

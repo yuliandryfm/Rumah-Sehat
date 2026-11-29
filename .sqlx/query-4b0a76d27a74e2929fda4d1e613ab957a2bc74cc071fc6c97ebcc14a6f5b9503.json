@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT price_idr FROM app.partner_service_price WHERE partner_service_offer_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "price_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "price_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4b0a76d27a74e2929fda4d1e613ab957a2bc74cc071fc6c97ebcc14a6f5b9503"
+}

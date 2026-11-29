@@ -1021,6 +1021,49 @@ Stok produk menurut outlet. Dipisah dari `product` karena diperbarui jauh lebih 
 
 Index: `UQp (product_id) WHERE deleted_at IS NULL`.
 
+#### A7.8 `service_type` (M), master jenis layanan (CR-047 C8)
+
+Master jenis layanan Ruang Sehat (CR-023): rekanan memilih dari daftar ini, bukan mengirim jenis layanan lewat Partner Integration API. **Tidak memakai A7.1 `partner_service`**, yang adalah salinan layanan dari sistem rekanan dan bertentangan dengan CR-023 (nasibnya TD-90). Granularitas master (jenis atau item pemeriksaan per lab) `[TIDAK DIKETAHUI]` (CR-023). Sumber: CR-023, `[KEPUTUSAN-547]`, `[KEPUTUSAN-548]`, `docs/cr/CR-047-bo-korporat-fase-1.md` §18; migrasi `20261129200000_catalog_service_master_partner_price.sql`.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-M* | | | | | `created_by` = pengelola master (sub-peran `[TIDAK DIKETAHUI]`, `[KEPUTUSAN-551]`) |
+| code | text | tidak | | — | CHECK `^[a-z][a-z0-9_]{0,63}$`; aplikasi membatasi paling banyak 4 angka (agar dapat dicatat di audit). Tidak dapat diubah lewat API |
+| name | text | tidak | | — | 1–200 karakter |
+| description | text | ya | | — | Isi paket; 1–2000 karakter |
+| package_kind | text | ya | | — | CHECK (`mass_vaccination`, `mass_mcu`, `mass_lab`), nilai dari A20. NULL = bukan paket korporat (tidak tampil di katalog korporat) |
+
+Index: `UQp (code) WHERE deleted_at IS NULL`.
+
+#### A7.9 `partner_service_offer` (M), jenis layanan yang dipilih rekanan
+
+Pilihan satu rekanan atas satu jenis layanan master, diisi staf Ruang Sehat saat onboarding (`[KEPUTUSAN-547]`, sub-peran Verifikator `[KEPUTUSAN-550]`). Sumber: CR-023, CR-047 §18.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-M* | | | | | `created_by` = Verifikator |
+| partner_id | uuid | tidak | FK→partner | — | |
+| service_type_id | uuid | tidak | FK→service_type | — | |
+| onsite_available | boolean | tidak | | — | Rekanan dapat melayani di lokasi perusahaan. Bawaan `false` |
+
+Index: `UQp (partner_id, service_type_id) WHERE deleted_at IS NULL`; `ix (service_type_id) WHERE deleted_at IS NULL`.
+
+#### A7.10 `partner_service_price` (M, berlaku-mulai), harga rekanan per satuan
+
+Harga rekanan untuk satu pilihan layanan. Pola §0.8: setiap perubahan baris baru; baris yang `effective_from`-nya sudah lewat tidak dapat diubah atau dihapus lunak (trigger `util.fn_effective_row_lock`); tanggal mundur ditolak (`util.fn_effective_row_no_backdate`). Harga berlaku = baris `deleted_at IS NULL` dengan `effective_from <= now()` terbesar. API hanya membuat harga yang berlaku segera (`effective_from = now()` jam database; tanggal mendatang TD-92). Satuan harga dan peserta minimum `[TIDAK DIKETAHUI]` (PT-62) sengaja tanpa kolom. Harga ke HR = harga ini + margin berlaku (A6.1), dihitung server saat dibaca (AB-80); harga terkunci pesanan korporat memakai tabel A20 (US-1906). Sumber: `[KEPUTUSAN-547]`, `[KEPUTUSAN-548]`, AB-10, AB-11a, AB-80.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-M* | | | | | `created_by` = Verifikator |
+| partner_service_offer_id | uuid | tidak | FK→partner_service_offer | — | |
+| price_idr | bigint | tidak | | — | CHECK `BETWEEN 0 AND 999999999999` (batas nilai Rupiah di pustaka audit) |
+| effective_from | timestamptz | tidak | | — | |
+
+Index: `UQp (partner_service_offer_id, effective_from) WHERE deleted_at IS NULL` (juga melayani FK).
+
+Catatan migrasi `20261129200000`: `partner` (A5.1) dan `margin_rule` (A6.1) dibuat persis sesuai rancangan sebagai dependensi, tanpa endpoint tulis (US-205 dan US-809). `partner` menambah kolom `anonymized_at` untuk kolom "Anonimkan" `contact_phone` dan `contact_email` (pola `corporate_member`); A5.1 tidak mencantumkannya. Modul pemilik: `catalog` (`module-tables.toml`).
+
+
 ### A8. Pesanan, status, dan harga terkunci
 
 Satu tabel pesanan untuk lima jenis, dengan tabel detail 1:1 per jenis: `consultation_session` (konsultasi), `appointment` (klinik dan lab), `home_visit_detail`, dan `product_order_detail` (PRD §8.1).

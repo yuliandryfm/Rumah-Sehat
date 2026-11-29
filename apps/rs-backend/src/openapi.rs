@@ -105,7 +105,8 @@ pub struct OpsApiDoc;
     tags(
         (name = "cms", description = "Konten (CMS) aplikasi dan situs"),
         (name = "identity-verification", description = "Verifikasi identitas oleh Verifikator (US-201)"),
-        (name = "corporate-verification", description = "Verifikasi perusahaan oleh Verifikator (US-1902)")
+        (name = "corporate-verification", description = "Verifikasi perusahaan oleh Verifikator (US-1902)"),
+        (name = "service-catalog", description = "Master jenis layanan, layanan dan harga rekanan saat onboarding (CR-047 C8, KEPUTUSAN-547)")
     ),
     modifiers(&BearerAuth)
 )]
@@ -154,7 +155,8 @@ pub struct PublicApiDoc;
     ),
     tags(
         (name = "corporate-hr", description = "Anggota HR perusahaan (US-1904)"),
-        (name = "corporate-documents", description = "Dokumen NIB, NPWP, dan bukti kewenangan perusahaan (US-1901 AC2)")
+        (name = "corporate-documents", description = "Dokumen NIB, NPWP, dan bukti kewenangan perusahaan (US-1901 AC2)"),
+        (name = "corporate-catalog", description = "Katalog paket korporat (US-1905)")
     ),
     modifiers(&BearerAuth)
 )]
