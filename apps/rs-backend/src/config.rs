@@ -1,7 +1,9 @@
 //! Konfigurasi proses `api` (KEPUTUSAN-132): struct bertipe, gagal cepat, tanpa membaca env langsung.
 
 use crate::http_support::TrustedProxies;
-use crate::modules::identity::api::{IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings};
+use crate::modules::identity::api::{
+    ExpirySettings, IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings,
+};
 use crate::modules::platform::api::{
     DEFAULT_PDF_INSPECT_TIMEOUT_SECONDS, FileStorageConfig, QpdfConfig,
 };
@@ -659,6 +661,8 @@ pub struct WorkerConfig {
     /// Email aplikasi "Anda sudah punya akun" lewat SES (F1-T50, US-101 AC3, ADR-026 butir 7); `None` bila
     /// `NOTICE_EMAIL_FROM` tidak diisi.
     pub notice_email: Option<NoticeEmailConfig>,
+    /// Pembersihan pendaftaran pasien yang tidak diaktivasi (F1-T50, `[USER]` S1): `PATIENT_REGISTRATION_EXPIRY_*`.
+    pub registration_expiry: ExpirySettings,
 }
 
 impl WorkerConfig {
@@ -673,6 +677,7 @@ impl WorkerConfig {
                 .optional_or("WORKER_VALKEY_OP_TIMEOUT_MS", valkey::DEFAULT_OP_TIMEOUT_MS)?,
             idp: IdpWorkerConfig::load(env)?,
             notice_email: NoticeEmailConfig::load(env)?,
+            registration_expiry: ExpirySettings::load(env)?,
         })
     }
 }

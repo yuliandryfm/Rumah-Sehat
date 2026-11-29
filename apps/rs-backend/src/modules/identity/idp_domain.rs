@@ -112,11 +112,14 @@ pub enum IntentPurpose {
     Reconciliation,
     /// Pendaftaran mandiri pasien dan kirim ulang tautan verifikasi (US-101, KEPUTUSAN-303, KEPUTUSAN-495).
     PatientSelfRegistration,
+    /// Pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari: hapus pengguna Keycloak miliknya
+    /// (KEPUTUSAN-526, `[USER]` S1).
+    RegistrationExpiry,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
@@ -124,6 +127,7 @@ impl IntentPurpose {
         Self::ProvisioningCompensation,
         Self::Reconciliation,
         Self::PatientSelfRegistration,
+        Self::RegistrationExpiry,
     ];
 
     /// Nilai kolom `purpose`.
@@ -136,6 +140,7 @@ impl IntentPurpose {
             Self::ProvisioningCompensation => "provisioning_compensation",
             Self::Reconciliation => "reconciliation",
             Self::PatientSelfRegistration => "patient_self_registration",
+            Self::RegistrationExpiry => "registration_expiry",
         }
     }
 
@@ -157,11 +162,11 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
         ),
         K::DisableUser => purpose == P::AccountDeactivation,
         K::LogoutUser => purpose == P::SessionRevocation,
-        K::DeleteOrphan => purpose == P::ProvisioningCompensation,
+        K::DeleteOrphan => matches!(purpose, P::ProvisioningCompensation | P::RegistrationExpiry),
         K::Reconcile => purpose == P::Reconciliation,
     };
     let hr = matches!(purpose, P::HrSelfRegistration | P::HrInvitation);
-    let patient = purpose == P::PatientSelfRegistration;
+    let patient = matches!(purpose, P::PatientSelfRegistration | P::RegistrationExpiry);
     pair && (!hr || realm == IdpRealm::Korporat) && (!patient || realm == IdpRealm::Pasien)
 }
 
@@ -370,6 +375,19 @@ pub fn may_delete_orphan(user: &KcUserFacts, origin: Uuid) -> Result<(), Refusal
     Ok(())
 }
 
+/// Prasyarat `idp_delete_orphan` tujuan `registration_expiry` (KEPUTUSAN-526): pengguna dibuat oleh niat asal
+/// (atribut `rs_intent_id` sama persis). Berbeda dari [`may_delete_orphan`], pengguna BERKREDENSIAL boleh dihapus:
+/// pendaftar yang sudah memakai tautan aktivasi (password dibuat) tetapi tidak pernah masuk dalam 7 hari tetap
+/// dibersihkan, supaya emailnya dapat mendaftar lagi; tanpa itu pengguna Keycloak yatim memblokir email selamanya.
+/// Pengguna tanpa atribut atau beratribut niat lain tidak pernah dihapus.
+pub fn may_delete_expired(user: &KcUserFacts, origin: Uuid) -> Result<(), Refusal> {
+    if user.created_by(origin) {
+        Ok(())
+    } else {
+        Err(Refusal::IntentAttributeMismatch)
+    }
+}
+
 /// Email ternormalisasi untuk kunci advisory dan pencarian akun per realm: tanpa spasi tepi, huruf kecil
 /// (Keycloak menyimpan username/email huruf kecil).
 pub fn normalize_email(email: &str) -> String {
@@ -495,6 +513,27 @@ mod tests {
             P::PatientSelfRegistration,
             IdpRealm::Pasien
         ));
+        // KEPUTUSAN-526: pembersihan kedaluwarsa hanya delete_orphan di realm pasien.
+        assert!(valid_combination(
+            K::DeleteOrphan,
+            P::RegistrationExpiry,
+            IdpRealm::Pasien
+        ));
+        assert!(!valid_combination(
+            K::DeleteOrphan,
+            P::RegistrationExpiry,
+            IdpRealm::Korporat
+        ));
+        assert!(!valid_combination(
+            K::DisableUser,
+            P::RegistrationExpiry,
+            IdpRealm::Pasien
+        ));
+        assert!(!valid_combination(
+            K::CreateUser,
+            P::RegistrationExpiry,
+            IdpRealm::Pasien
+        ));
         assert!(!valid_combination(
             K::DeleteOrphan,
             P::HrInvitation,
@@ -612,6 +651,32 @@ mod tests {
         );
         assert_eq!(
             may_delete_orphan(
+                &facts(&[&new_id().hyphenated().to_string()], &[], true),
+                origin
+            ),
+            Err(Refusal::IntentAttributeMismatch)
+        );
+    }
+
+    // trace: KEPUTUSAN-526 (pembersihan kedaluwarsa: hanya pengguna milik niat asal, berkredensial boleh)
+    #[test]
+    fn expired_registration_deletes_only_users_created_by_the_origin_intent() {
+        let origin = new_id();
+        let id = origin.hyphenated().to_string();
+        assert_eq!(
+            may_delete_expired(&facts(&[&id], &[], true), origin),
+            Ok(())
+        );
+        assert_eq!(
+            may_delete_expired(&facts(&[&id], &["password", "otp"], true), origin),
+            Ok(())
+        );
+        assert_eq!(
+            may_delete_expired(&facts(&[], &[], true), origin),
+            Err(Refusal::IntentAttributeMismatch)
+        );
+        assert_eq!(
+            may_delete_expired(
                 &facts(&[&new_id().hyphenated().to_string()], &[], true),
                 origin
             ),

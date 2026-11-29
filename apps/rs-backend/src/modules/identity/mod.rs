@@ -56,6 +56,7 @@ mod policy;
 mod quota;
 mod rate;
 mod registration;
+mod registration_expiry;
 mod repo;
 mod service;
 

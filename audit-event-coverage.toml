@@ -91,6 +91,15 @@ tests = [
   "apps/rs-backend/tests/identity_keycloak_events.rs::first_patient_login_activates_pending_patient_account",
 ]
 
+# E-16 pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari: akun, pasien, penerima layanan dihapus lunak
+# oleh worker (F1-T50, `[USER]` S1, KEPUTUSAN-526).
+[[emitter]]
+file = "apps/rs-backend/src/modules/identity/registration_expiry.rs"
+codes = ["E16"]
+tests = [
+  "apps/rs-backend/tests/identity_registration.rs::unactivated_registration_expires_with_data_soft_deleted_audited_and_email_reusable",
+]
+
 # E-10 hasil job worker IdP (ADR-030 langkah 2, CR-026): penyediaan, email aktivasi, kompensasi; berhasil dan ditolak.
 [[emitter]]
 file = "apps/rs-backend/src/modules/identity/idp_worker.rs"
@@ -195,6 +204,7 @@ file = "apps/rs-backend/src/modules/profile/profile_service.rs"
 codes = ["E10", "E16"]
 tests = [
   "apps/rs-backend/tests/profile_patient_profile_http.rs::profile_is_read_saved_and_unchanged_save_writes_no_event",
+  "apps/rs-backend/tests/profile_patient_profile_http.rs::registration_profile_is_flagged_unconfirmed_and_confirmed_once_with_correction_and_audit",
   "apps/rs-backend/tests/profile_patient_profile_http.rs::name_or_birth_date_change_returns_approved_identity_to_pending",
   "apps/rs-backend/tests/profile_patient_profile_http.rs::addresses_keep_exactly_one_default_and_soft_delete",
   "apps/rs-backend/tests/profile_patient_profile_http.rs::foreign_address_is_not_found_identically_and_audited",

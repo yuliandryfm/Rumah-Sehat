@@ -191,6 +191,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/profile/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,
+         *     KEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =
+         *     unconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (4090001); koreksi nama
+         *     atau tanggal lahir saat identitas sudah diajukan juga `409` (ubah lewat `PUT /patient/v1/profile`, yang
+         *     memicu verifikasi ulang, lalu konfirmasi).
+         */
+        post: operations["profile_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/registrations": {
         parameters: {
             query?: never;
@@ -314,6 +337,29 @@ export interface components {
              */
             time_zone?: string | null;
         };
+        /**
+         * @description Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d). Kirim nilai yang
+         *     tampil untuk menegaskan, atau nilai yang dikoreksi. Aturan field sama dengan profil.
+         */
+        ConfirmProfileRequest: {
+            /**
+             * Format: date
+             * @description Tanggal sah `TTTT-BB-HH`; usia minimum pemilik akun.
+             * @example 1990-01-31
+             */
+            birth_date: string;
+            /**
+             * @description 1-100 karakter setelah dipangkas; huruf, spasi, titik, koma, apostrof, tanda hubung.
+             * @example Budi Santoso
+             */
+            full_name: string;
+            sex: components["schemas"]["SexDto"];
+        };
+        /**
+         * @description Status konfirmasi data diri pendaftaran (KEPUTUSAN-524).
+         * @enum {string}
+         */
+        ConfirmationStatusDto: "unconfirmed" | "confirmed";
         /** @description Kontak Ruang Sehat. */
         ConsentContactDto: {
             body: string;
@@ -522,6 +568,13 @@ export interface components {
             birth_date: string;
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
             care_recipient_id: string;
+            /** @description `unconfirmed` sampai pasien mengonfirmasi data pendaftarannya (KEPUTUSAN-524). */
+            confirmation_status: components["schemas"]["ConfirmationStatusDto"];
+            /**
+             * Format: date-time
+             * @description Waktu konfirmasi (RFC 3339); `null` selama `unconfirmed`.
+             */
+            confirmed_at?: string | null;
             /** @example Budi Santoso */
             full_name: string;
             /**
@@ -1482,6 +1535,93 @@ export interface operations {
                 };
             };
             /** @description Isian tidak valid per field (4220001): nama, tanggal lahir (sah, rentang, usia minimum), jenis kelamin, nomor HP. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    profile_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Terkonfirmasi; profil sesudahnya (`confirmation_status = confirmed`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki profil. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sudah terkonfirmasi, atau koreksi nama/tanggal lahir saat identitas sudah diajukan (4090001). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid per field (4220001). */
             422: {
                 headers: {
                     [name: string]: unknown;

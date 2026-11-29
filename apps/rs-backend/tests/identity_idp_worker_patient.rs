@@ -27,6 +27,7 @@ use platform_jobs::{
     Backoff, ClaimRequest, ClaimedJob, JobOutcome, LeaseOutcome, WorkerConfig, WorkerId, claim,
     sweep_expired,
 };
+use rs_backend::modules::identity::api::sweep_once;
 use rs_backend::modules::identity::api::{
     CreateOutcome, IdpJobKind, IdpRealm, IdpUserAdmin, IdpWorker, IntentActor, IntentError,
     IntentPurpose, IntentRequest, KeycloakAddress, PendingAccount, PendingAccountRequest,
@@ -526,6 +527,39 @@ impl Env {
         id
     }
 
+    /// Niat penghapusan kedaluwarsa seperti yang dicatat penyapu (KEPUTUSAN-526).
+    async fn expiry_intent(&self, account: Uuid, origin: Uuid) -> Uuid {
+        let mut tx = self.pool.begin().await.unwrap();
+        let id = record_intent(
+            &mut tx,
+            &IntentRequest {
+                account_id: account,
+                realm: IdpRealm::Pasien,
+                kind: IdpJobKind::DeleteOrphan,
+                purpose: IntentPurpose::RegistrationExpiry,
+                origin_intent_id: Some(origin),
+                actor: IntentActor::SYSTEM,
+                correlation_id: CorrelationId::new(),
+            },
+            &SystemClock,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    /// Pendaftaran yang disediakan sampai email aktivasi terkirim; mengembalikan (niat asal, ID pengguna KC).
+    async fn provisioned_and_mailed(&self, mail: &str) -> (PendingAccount, String) {
+        let p = self.register_patient(mail).await;
+        let kc = self.provision(&p).await;
+        assert_eq!(
+            self.run_next().await,
+            JobOutcome::Completed(LeaseOutcome::Applied)
+        );
+        (p, kc)
+    }
+
     async fn patient_rows_deleted(&self, account: Uuid) -> (i64, i64) {
         let p = sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM app.patient WHERE account_id = $1 AND deleted_at IS NOT NULL",
@@ -860,4 +894,75 @@ async fn patient_purpose_is_refused_outside_the_patient_realm_and_for_other_oper
             "{realm:?} {kind:?}"
         );
     }
+}
+
+const TTL: Duration = Duration::from_secs(7 * 24 * 3600);
+
+// trace: US-101 AC1d (KEPUTUSAN-526; ADR-030 butir 3): penyapu kedaluwarsa mencatat niat, worker menghapus pengguna
+// Keycloak milik pendaftaran itu (juga yang sudah berkredensial, supaya emailnya dapat mendaftar lagi); tidak pernah
+// akun aktif, atau pengguna milik niat lain
+#[tokio::test]
+async fn expiry_deletes_the_users_own_keycloak_account_but_never_an_active_or_foreign_one() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+
+    // (a) Pendaftar sudah memakai tautan (password dibuat) tetapi tidak pernah masuk dalam 7 hari: dihapus.
+    let (p, kc) = env.provisioned_and_mailed(&email("kedaluwarsa")).await;
+    env.kc.edit(&kc, |u| u.creds = vec!["password".into()]);
+    sqlx::query("UPDATE app.account SET created_at = now() - interval '8 days' WHERE id = $1")
+        .bind(p.account_id)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    sweep_once(&env.pool, &SystemClock, TTL, 1000)
+        .await
+        .unwrap();
+    assert_eq!(env.patient_rows_deleted(p.account_id).await, (1, 1));
+    let intent = env.follow_up(p.intent_id, "delete_orphan").await.unwrap();
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(
+        env.kc.user(&kc).is_none(),
+        "pengguna Keycloak dihapus berdasarkan ID"
+    );
+    assert_eq!(env.intent_status(intent).await, "succeeded");
+
+    // (b) Akun aplikasi aktif (login pertama sudah terjadi): niat kedaluwarsa palsu ditolak, pengguna utuh.
+    let (q, kq) = env.provisioned_and_mailed(&email("aktif")).await;
+    sqlx::query("UPDATE app.account SET status = 'active' WHERE id = $1")
+        .bind(q.account_id)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let forged = env.expiry_intent(q.account_id, q.intent_id).await;
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "origin_state"),
+        "{out:?}"
+    );
+    assert_eq!(env.intent_status(forged).await, "rejected");
+    assert!(env.kc.user(&kq).is_some());
+
+    // (c) Pengguna Keycloak milik niat lain (atribut berbeda): tidak ditemukan menurut niat asal, pengguna utuh.
+    let (r, kr) = env.provisioned_and_mailed(&email("asing")).await;
+    env.kc
+        .edit(&kr, |u| u.attrs = vec![new_id().hyphenated().to_string()]);
+    sqlx::query("UPDATE app.account SET created_at = now() - interval '8 days' WHERE id = $1")
+        .bind(r.account_id)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    sweep_once(&env.pool, &SystemClock, TTL, 1000)
+        .await
+        .unwrap();
+    let intent = env.follow_up(r.intent_id, "delete_orphan").await.unwrap();
+    // Pencarian menurut atribut niat asal tidak menemukan pengguna beratribut lain: tidak ada yang dihapus.
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert_eq!(env.intent_status(intent).await, "succeeded");
+    assert!(env.kc.user(&kr).is_some());
 }

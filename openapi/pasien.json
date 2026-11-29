@@ -1029,6 +1029,112 @@
         ]
       }
     },
+    "/patient/v1/profile/confirmation": {
+      "post": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,\nKEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =\nunconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (4090001); koreksi nama\natau tanggal lahir saat identitas sudah diajukan juga `409` (ubah lewat `PUT /patient/v1/profile`, yang\nmemicu verifikasi ulang, lalu konfirmasi).",
+        "operationId": "profile_confirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Terkonfirmasi; profil sesudahnya (`confirmation_status = confirmed`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki profil.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Sudah terkonfirmasi, atau koreksi nama/tanggal lahir saat identitas sudah diajukan (4090001).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid per field (4220001).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/registrations": {
       "post": {
         "tags": [
@@ -1348,6 +1454,41 @@
           }
         },
         "additionalProperties": false
+      },
+      "ConfirmProfileRequest": {
+        "type": "object",
+        "description": "Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d). Kirim nilai yang\ntampil untuk menegaskan, atau nilai yang dikoreksi. Aturan field sama dengan profil.",
+        "required": [
+          "full_name",
+          "birth_date",
+          "sex"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal sah `TTTT-BB-HH`; usia minimum pemilik akun.",
+            "example": "1990-01-31"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "1-100 karakter setelah dipangkas; huruf, spasi, titik, koma, apostrof, tanda hubung.",
+            "example": "Budi Santoso",
+            "maxLength": 100
+          },
+          "sex": {
+            "$ref": "#/components/schemas/SexDto"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConfirmationStatusDto": {
+        "type": "string",
+        "description": "Status konfirmasi data diri pendaftaran (KEPUTUSAN-524).",
+        "enum": [
+          "unconfirmed",
+          "confirmed"
+        ]
       },
       "ConsentContactDto": {
         "type": "object",
@@ -1752,7 +1893,8 @@
           "full_name",
           "birth_date",
           "sex",
-          "identity_status"
+          "identity_status",
+          "confirmation_status"
         ],
         "properties": {
           "birth_date": {
@@ -1763,6 +1905,18 @@
           "care_recipient_id": {
             "type": "string",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "confirmation_status": {
+            "$ref": "#/components/schemas/ConfirmationStatusDto",
+            "description": "`unconfirmed` sampai pasien mengonfirmasi data pendaftarannya (KEPUTUSAN-524)."
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu konfirmasi (RFC 3339); `null` selama `unconfirmed`."
           },
           "full_name": {
             "type": "string",

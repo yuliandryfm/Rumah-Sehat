@@ -27,7 +27,8 @@
 use super::domain::IdpRealm;
 use super::idp_domain::{
     IdpJobKind, IntentPurpose, IntentRules, IntentStatus, Refusal, activation_plan,
-    intent_id_from_payload, may_delete_orphan, may_send_activation, valid_combination,
+    intent_id_from_payload, may_delete_expired, may_delete_orphan, may_send_activation,
+    valid_combination,
 };
 use super::idp_repo::{self, IntentEventDetails, IntentRow, IntentStatusStore, RepoError};
 use super::idp_service::{IntentActor, IntentError, IntentRequest, record_intent};
@@ -463,9 +464,19 @@ impl IdpWorker {
         let Some(origin) = i.origin else {
             return Ok(Finish::Rejected(Refusal::OriginState));
         };
+        let expiry = i.purpose == IntentPurpose::RegistrationExpiry;
         match self.origin_status(origin).await? {
-            Some((op, Some(st))) if op == "create_user" && (st == "failed" || st == "rejected") => {
-            }
+            // Kompensasi: niat pembuatan gagal atau ditolak.
+            Some((op, Some(st)))
+                if !expiry && op == "create_user" && (st == "failed" || st == "rejected") => {}
+            // Kedaluwarsa (KEPUTUSAN-526): niat pembuatan berhasil, akun aplikasi sudah dihapus lunak oleh penyapu
+            // dan tidak pernah aktif; akun aktif atau nonaktif tidak pernah dibersihkan lewat jalur ini.
+            Some((op, Some(st)))
+                if expiry
+                    && op == "create_user"
+                    && st == "succeeded"
+                    && i.account_deleted
+                    && i.account_status == "pending_activation" => {}
             _ => return Ok(Finish::Rejected(Refusal::OriginState)),
         }
         let clock = self.clock.as_ref();
@@ -492,7 +503,12 @@ impl IdpWorker {
                 found: Some(false),
             });
         };
-        if let Err(r) = may_delete_orphan(&facts, origin) {
+        let allowed = if expiry {
+            may_delete_expired(&facts, origin)
+        } else {
+            may_delete_orphan(&facts, origin)
+        };
+        if let Err(r) = allowed {
             return Ok(Finish::Rejected(r));
         }
         self.admin

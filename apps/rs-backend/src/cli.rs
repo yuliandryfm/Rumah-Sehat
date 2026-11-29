@@ -331,6 +331,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let directory_url = config.database_url.clone();
     let idp_config = config.idp.clone();
     let notice = config.notice_email.clone();
+    let expiry = config.registration_expiry;
     let settings = PullerSettings {
         options: events.options(),
         database_url: config.database_url,
@@ -394,6 +395,19 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 }
             }
         };
+        // Pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari (KEPUTUSAN-526). Penyapu per akun memakai
+        // FOR UPDATE SKIP LOCKED, aman dijalankan semua instans worker.
+        let expiry_loop = match PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_lazy(directory_url.expose())
+        {
+            Ok(p) => crate::modules::identity::api::run_expiry_sweep(p, Arc::clone(&clock), expiry),
+            Err(_) => {
+                tracing::error!("worker_database_url_invalid");
+                return false;
+            }
+        };
         let poll = idp_config.poll_interval();
         let idp_loop = async move {
             match idp {
@@ -405,6 +419,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = run_puller(settings, client, Arc::clone(&clock), directory) => {}
             () = idp_loop => {}
             () = notice_loop => {}
+            () = expiry_loop => {}
             () = shutdown_signal() => {}
         }
         true

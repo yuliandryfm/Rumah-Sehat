@@ -36,6 +36,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 const PROFILE: &str = "/patient/v1/profile";
+const CONFIRM: &str = "/patient/v1/profile/confirmation";
 const ADDRESSES: &str = "/patient/v1/addresses";
 
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -142,6 +143,10 @@ fn profile_body(name: &str, birth: &str) -> Value {
     json!({ "full_name": name, "birth_date": birth, "sex": "female", "phone": "0812-3456-7890" })
 }
 
+fn confirm_body(name: &str, birth: &str) -> Value {
+    json!({ "full_name": name, "birth_date": birth, "sex": "female" })
+}
+
 fn address_body(name: &str) -> Value {
     json!({
         "label": "Rumah", "recipient_name": name, "recipient_phone": "081234567890",
@@ -161,6 +166,11 @@ fn endpoints(address: Uuid) -> Vec<Endpoint> {
             method: "PUT",
             path: PROFILE.to_string(),
             body: Some(profile_body("Budi Santoso", "1990-01-31")),
+        },
+        Endpoint {
+            method: "POST",
+            path: CONFIRM.to_string(),
+            body: Some(confirm_body("Budi Santoso", "1990-01-31")),
         },
         Endpoint {
             method: "GET",
@@ -1016,4 +1026,204 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
     // Sesi lain akun yang sama tetap berlaku (bukti penolakan karena sesi, bukan akun).
     let r = f.send("GET", PROFILE, &f.token(&revoked), None).await;
     assert_eq!(r.status, 200, "{}", r.body);
+}
+
+// trace: US-101 AC1d (KEPUTUSAN-524/501, `[USER]` S1): data pendaftaran belum terkonfirmasi ditandai di profil;
+// konfirmasi (dengan koreksi) hanya setelah akun aktif, sekali, teraudit tanpa nilai, dan tidak mengubah bukti persetujuan
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn registration_profile_is_flagged_unconfirmed_and_confirmed_once_with_correction_and_audit()
+{
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let t = f.token(&p);
+    let cr = p.owner_care_recipient_id;
+
+    let r = f.send("GET", PROFILE, &t, None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["confirmation_status"], "unconfirmed");
+    assert_eq!(r.json()["data"]["confirmed_at"], Value::Null);
+
+    // Konfirmasi sebelum aktivasi (akun masih menunggu): ditolak penegak kebijakan, tanpa efek.
+    sqlx::query!(
+        "UPDATE app.account SET status = 'pending_activation' WHERE id = $1",
+        p.account_id
+    )
+    .execute(f.pool())
+    .await
+    .unwrap();
+    let r = f
+        .send(
+            "POST",
+            CONFIRM,
+            &t,
+            Some(&confirm_body("Siti Dikoreksi", "1991-02-03")),
+        )
+        .await;
+    assert_eq!(
+        (r.status, code(&r).as_str()),
+        (401, "4010001"),
+        "belum aktif: {}",
+        r.body
+    );
+    let unconfirmed = sqlx::query_scalar!(
+        r#"SELECT profile_confirmed_at IS NULL AS "n!" FROM app.patient WHERE account_id = $1"#,
+        p.account_id
+    )
+    .fetch_one(f.pool())
+    .await
+    .unwrap();
+    assert!(unconfirmed);
+    sqlx::query!(
+        "UPDATE app.account SET status = 'active' WHERE id = $1",
+        p.account_id
+    )
+    .execute(f.pool())
+    .await
+    .unwrap();
+
+    // Isian tidak sah: 422 per field, tetap belum terkonfirmasi.
+    let r = f
+        .send(
+            "POST",
+            CONFIRM,
+            &t,
+            Some(&confirm_body("R2D2", "2020-01-01")),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    // Tidak menerima ID akun/penerima layanan di badan (hanya milik pemanggil).
+    let mut other = confirm_body("Siti Dikoreksi", "1991-02-03");
+    other["care_recipient_id"] = json!(Uuid::nil().to_string());
+    assert_eq!(f.send("POST", CONFIRM, &t, Some(&other)).await.status, 422);
+    let r = f.send("GET", PROFILE, &t, None).await;
+    assert_eq!(r.json()["data"]["confirmation_status"], "unconfirmed");
+
+    // Konfirmasi dengan koreksi.
+    let r = f
+        .send(
+            "POST",
+            CONFIRM,
+            &t,
+            Some(&confirm_body("Siti Dikoreksi", "1991-02-03")),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = &r.json()["data"];
+    assert_eq!(d["confirmation_status"], "confirmed");
+    assert!(d["confirmed_at"].as_str().is_some());
+    assert_eq!(d["full_name"], "Siti Dikoreksi");
+    assert_eq!(d["birth_date"], "1991-02-03");
+    let events: Vec<_> = audit_events("e_10", cr)
+        .await
+        .into_iter()
+        .filter(|e| e.event.body.action_name == "patient_profile_confirmed")
+        .collect();
+    assert_eq!(events.len(), 1);
+    let body = &events[0].event.body;
+    let mut changed = body.changed_fields.clone().unwrap();
+    changed.sort();
+    assert_eq!(changed, ["birth_date", "full_name", "profile_confirmed_at"]);
+    assert!(body.before_values.is_none() && body.after_values.is_none());
+    assert_eq!(body.actor_account_id, Some(p.account_id));
+    let dump = format!("{:?}", events[0].event.body);
+    assert!(!dump.contains("Siti") && !dump.contains("1991"));
+
+    // Sekali: konfirmasi kedua 409 dan tidak mengubah apa pun; bukti persetujuan tidak disentuh.
+    let again = f
+        .send(
+            "POST",
+            CONFIRM,
+            &t,
+            Some(&confirm_body("Nama Lain", "1980-01-01")),
+        )
+        .await;
+    assert_eq!((again.status, code(&again).as_str()), (409, "4090001"));
+    let r = f.send("GET", PROFILE, &t, None).await;
+    assert_eq!(r.json()["data"]["full_name"], "Siti Dikoreksi");
+    assert_eq!(
+        audit_events("e_10", cr)
+            .await
+            .iter()
+            .filter(|e| e.event.body.action_name == "patient_profile_confirmed")
+            .count(),
+        1
+    );
+    // Trigger satu arah: role aplikasi tidak dapat mengosongkan atau memundurkan konfirmasi.
+    for sql in [
+        "UPDATE app.patient SET profile_confirmed_at = NULL WHERE account_id = $1",
+        "UPDATE app.patient SET profile_confirmed_at = now() - interval '1 day' WHERE account_id = $1",
+    ] {
+        let e = sqlx::query(sql)
+            .bind(p.account_id)
+            .execute(f.pool())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            e.as_database_error().and_then(|d| d.code()).as_deref(),
+            Some("23514"),
+            "{sql}"
+        );
+    }
+}
+
+// trace: US-101 AC1d (konfirmasi hanya untuk akun pemanggil; identitas sudah diajukan = koreksi nama/tanggal
+// lahir ditolak)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirmation_is_per_account_and_correction_is_refused_after_identity_was_submitted() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let a = new_patient(f.pool()).await;
+    let b = new_patient(f.pool()).await;
+    let ta = f.token(&a);
+    let tb = f.token(&b);
+    // B mengonfirmasi: A tidak ikut terkonfirmasi dan datanya tidak berubah.
+    let r = f
+        .send(
+            "POST",
+            CONFIRM,
+            &tb,
+            Some(&confirm_body("Pasien B", "1985-05-05")),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = f.send("GET", PROFILE, &ta, None).await;
+    assert_eq!(r.json()["data"]["confirmation_status"], "unconfirmed");
+    assert_eq!(r.json()["data"]["full_name"], "Pasien Sintetis");
+    // Tanpa token atau token realm lain: ditolak.
+    let probe = Endpoint {
+        method: "POST",
+        path: CONFIRM.to_string(),
+        body: Some(confirm_body("X Y", "1990-01-01")),
+    };
+    assert_eq!(f.call(&probe, None).await.status, 401);
+
+    // Identitas disetujui: koreksi nama ditolak 409; menegaskan nilai yang sama berhasil.
+    let (p, t) = approved_patient(&f).await;
+    let r = f
+        .send(
+            "POST",
+            CONFIRM,
+            &t,
+            Some(&confirm_body("Nama Berubah", "1990-01-01")),
+        )
+        .await;
+    assert_eq!(
+        (r.status, code(&r).as_str()),
+        (409, "4090001"),
+        "{}",
+        r.body
+    );
+    let r = f
+        .send(
+            "POST",
+            CONFIRM,
+            &t,
+            Some(&confirm_body("Pasien Sintetis", "1990-01-01")),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["confirmation_status"], "confirmed");
+    assert_eq!(r.json()["data"]["identity_status"], "approved");
+    let _ = p;
 }

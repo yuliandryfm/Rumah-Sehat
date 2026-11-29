@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.patient SET profile_confirmed_at = $3, updated_at = $3, updated_by = $2 WHERE id = $1 AND profile_confirmed_at IS NULL AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ea3b430561d1494085db0a9a90a9173389912947cc2c70b4dd8c31a280056257"
+}

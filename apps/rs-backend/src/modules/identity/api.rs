@@ -95,6 +95,9 @@ pub use super::registration::{
     CONSENT_ITEMS_MAX, NewPatientRegistration, PatientRegistrationDeps, PatientRegistrationGuard,
     register_patient, resend_verification,
 };
+pub use super::registration_expiry::{
+    EXPIRED_REASON, ExpirySettings, SweepReport, run_expiry_sweep, sweep_once,
+};
 
 /// `client_id` bawaan klien layanan pembaca event di setiap realm (`infra/keycloak/realms/*.json`).
 pub const DEFAULT_EVENT_CLIENT_ID: &str = "rs-backend-event-reader";

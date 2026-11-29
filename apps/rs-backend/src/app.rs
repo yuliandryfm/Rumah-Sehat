@@ -380,8 +380,8 @@ mod tests {
         let router = patient_router();
         let entries: Vec<_> = router.registry().iter().collect();
         // 4 identitas (US-106) + 6 profil dan alamat (US-105) + 1 teks persetujuan tanpa login (US-104)
-        // + 2 pendaftaran dan kirim ulang verifikasi tanpa login (US-101)
-        assert_eq!(entries.len(), 13);
+        // + 2 pendaftaran dan kirim ulang verifikasi tanpa login (US-101) + 1 konfirmasi data diri (US-101 AC1d)
+        assert_eq!(entries.len(), 14);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

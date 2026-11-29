@@ -389,7 +389,7 @@ Niat penyediaan identitas di Keycloak yang dijalankan worker IdP (ADR-030 butir 
 | account_id | uuid | tidak | FK→account | — | Akun sasaran |
 | idp_realm | text | tidak | FK komposit | — | CHECK (`pasien`, `nakes`, `admin`, `korporat`). FK komposit `(account_id, idp_realm)` → `account (id, idp_realm)`: realm niat selalu realm akun (review T1 ADR-030) |
 | operation | text | tidak | | — | CHECK (`create_user`, `send_activation`, `disable_user`, `logout_user`, `delete_orphan`, `reconcile`), sama dengan daftar tertutup jenis job ADR-030 butir 3 (`idp_<operation>`) |
-| purpose | text | tidak | | — | CHECK pasangan dengan `operation`: `create_user`/`send_activation` → `hr_self_registration` atau `hr_invitation` (hanya realm `korporat`) atau `patient_self_registration` (hanya realm `pasien`, KEPUTUSAN-495); `disable_user` → `account_deactivation`; `logout_user` → `session_revocation`; `delete_orphan` → `provisioning_compensation`; `reconcile` → `reconciliation`. Susunan required action dan `lifespan` email aksi ditetapkan kode per realm dan tujuan, tidak disimpan |
+| purpose | text | tidak | | — | CHECK pasangan dengan `operation`: `create_user`/`send_activation` → `hr_self_registration` atau `hr_invitation` (hanya realm `korporat`) atau `patient_self_registration` (hanya realm `pasien`, KEPUTUSAN-495); `delete_orphan` → `provisioning_compensation`, atau `registration_expiry` (hanya realm `pasien`, KEPUTUSAN-526); `disable_user` → `account_deactivation`; `logout_user` → `session_revocation`; `reconcile` → `reconciliation`. Susunan required action dan `lifespan` email aksi ditetapkan kode per realm dan tujuan, tidak disimpan |
 | origin_intent_id | uuid | ya | FK komposit | — | Niat `create_user` yang ID-nya menjadi atribut Keycloak `rs_intent_id`; wajib tepat untuk `send_activation`, `delete_orphan`, `reconcile` (CHECK). FK komposit `(origin_intent_id, account_id)` → `(id, account_id)`: niat asal milik akun yang sama |
 | correlation_id | uuid | tidak | | — | ID korelasi permintaan pemicu; dipakai event audit hasil worker |
 
@@ -418,6 +418,7 @@ Profil pemilik akun aplikasi pasien. Nama, tanggal lahir, dan jenis kelamin ada 
 | phone | text | ya | | PII | Anonimkan |
 | processing_status | text | tidak | | — | CHECK (`normal`, `consent_withdrawn`, `restricted`): "Persetujuan ditarik" dan "Pemrosesan dibatasi" (US-1601 AC2, US-1603 AC6) |
 | processing_status_changed_at | timestamptz | ya | | — | Batas berlaku efek 3 x 24 jam diukur dari kolom ini (UP-54) |
+| profile_confirmed_at | timestamptz | ya | | — | `NULL` = data diri dan persetujuan pendaftaran belum dikonfirmasi pasien (US-101 AC1d, KEPUTUSAN-524); diisi sekali pada login pertama setelah aktivasi, trigger menolak perubahan berikutnya (KEPUTUSAN-525). Persetujuan (`consent_record`, T) berlaku efektif sejak waktu ini; barisnya tidak diubah |
 | anonymized_at | timestamptz | ya | | — | |
 
 Index: `UQp (account_id) WHERE deleted_at IS NULL`.

@@ -271,6 +271,14 @@ Story Fase 1: US-101, US-103 (jalur Layanan Pelanggan AC8 lewat US-207 AC5 di Fa
 | TC-US-101-28 | US-101 AC5, NFR-SEC-02 | G: pasien berhenti di langkah pendaftaran TOTP; W: klien mencoba menyelesaikan alur OIDC atau memanggil API backend dengan token apa pun yang diperolehnya; T: tidak ada token yang diterima backend (401), tidak ada data pasien terbaca | negatif | integrasi | T1 | F1 |
 | TC-US-101-29 | US-101 AC5 | G: kode pemulihan sudah ditampilkan sekali; W: pasien memuat ulang halaman, menekan kembali, atau masuk lagi; T: kode pemulihan tidak ditampilkan lagi; jumlah kode yang terbit tepat 12 (menunggu: mekanisme Keycloak, KEPUTUSAN-203) | batas | E2E | T1 | F1 |
 | TC-US-101-30 | US-101 AC5, KU-06 | G: pendaftaran TOTP sukses dan gagal; W: periksa audit, application log, security log; T: E-04 tercatat; rahasia TOTP, isi kode QR, kunci teks, kode TOTP, dan kode pemulihan tidak ada di mana pun (§7.3) | negatif | integrasi | T1 | F1 |
+| TC-US-101-31 | US-101 AC1d | G: pasien baru masuk pertama setelah aktivasi; W: `GET /patient/v1/profile`; T: `confirmation_status = unconfirmed`, `confirmed_at` kosong | positif | integrasi | T1 | F1 |
+| TC-US-101-32 | US-101 AC1d | G: akun masih `pending_activation`; W: kirim konfirmasi; T: ditolak 401, data tidak berubah | negatif | integrasi | T1 | F1 |
+| TC-US-101-33 | US-101 AC1d | G: pasien aktif belum terkonfirmasi; W: kirim konfirmasi dengan koreksi nama dan tanggal lahir; T: data terkoreksi, `confirmed`, E-10 `patient_profile_confirmed` berisi nama field saja, bukti persetujuan tidak berubah | positif | integrasi | T1 | F1 |
+| TC-US-101-34 | US-101 AC1d | G: sudah terkonfirmasi; W: konfirmasi lagi atau ubah `profile_confirmed_at` langsung di database; T: 409 dan trigger menolak (satu arah) | negatif | integrasi | T1 | F1 |
+| TC-US-101-35 | US-101 AC1d | G: pasien B mengonfirmasi; W: periksa pasien A; T: A tetap belum terkonfirmasi; badan permintaan tidak menerima ID akun | negatif | integrasi | T1 | F1 |
+| TC-US-101-36 | US-101 AC1d | G: akun pendaftaran berumur 8 hari, belum aktif (dengan dan tanpa pengguna Keycloak); W: pembersih berjalan; T: akun, pasien, penerima layanan dihapus lunak, niat hapus pengguna Keycloak (bila ada), E-16 per objek tanpa data pribadi, `consent_record` utuh, email dapat mendaftar lagi | positif | integrasi | T1 | F1 |
+| TC-US-101-37 | US-101 AC1d | G: akun aktif berumur 30 hari dan pendaftaran baru; W: pembersih berjalan; T: tidak ada yang berubah | negatif | integrasi | T1 | F1 |
+| TC-US-101-38 | US-101 AC1d | G: niat hapus kedaluwarsa untuk akun aktif atau untuk pengguna Keycloak beratribut niat lain; W: worker memproses; T: ditolak atau tidak menemukan, pengguna Keycloak utuh; untuk pengguna berkredensial milik pendaftaran kedaluwarsa dihapus | negatif | integrasi | T1 | F1 |
 
 ### US-103 Masuk, keluar, atur ulang dan ubah password, serta MFA (BR-001, BR-108)
 

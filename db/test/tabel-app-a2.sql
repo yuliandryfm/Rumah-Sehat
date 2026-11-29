@@ -157,7 +157,9 @@ SELECT pg_temp.uji_nol('A2 tanpa trigger non-util dan tanpa fungsi app.* baru (p
                                       'app.identity_verification_request', 'app.identity_verification_request_status_event',
                                       'app.identity_verification_request_state', 'app.account_owner_nik_registry',
                                       'app.reason_code']::regclass[]::oid[])
-           AND NOT g.tgisinternal AND g.tgfoid::regproc::text NOT LIKE 'util.%'));
+           AND NOT g.tgisinternal AND g.tgfoid::regproc::text NOT LIKE 'util.%'
+           -- F1-T50 (KEPUTUSAN-525): konfirmasi data diri pasien satu arah, terdaftar di §4.11.
+           AND g.tgname <> 'tg_patient_profile_confirmed_once'));
 
 -- 2. Negatif atas pemeriksa, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;

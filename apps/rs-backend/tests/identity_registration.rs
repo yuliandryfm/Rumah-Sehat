@@ -28,7 +28,9 @@ use common::Resp;
 use foundation::{SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
-use rs_backend::modules::identity::api::{EmailQuota, PatientRegistrationGuard, RateLimitSettings};
+use rs_backend::modules::identity::api::{
+    EmailQuota, PatientRegistrationGuard, RateLimitSettings, sweep_once,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -279,6 +281,30 @@ impl World {
             r#"SELECT payload AS "payload!" FROM app.audit_outbox
                WHERE payload ->> 'correlation_id' = $1 ORDER BY occurred_at, id"#,
             correlation,
+        )
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+
+    /// Memundurkan `created_at` akun (menggeser umur pendaftaran tanpa menunggu jam).
+    async fn backdate(&self, account: Uuid, days: i32) {
+        sqlx::query!(
+            "UPDATE app.account SET created_at = now() - make_interval(days => $2) WHERE id = $1",
+            account,
+            days,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    /// Event audit untuk satu objek (ID objek), urut waktu.
+    async fn events_for_object(&self, object: Uuid) -> Vec<Value> {
+        sqlx::query_scalar!(
+            r#"SELECT payload AS "payload!" FROM app.audit_outbox
+               WHERE payload ->> 'object_id' = $1 ORDER BY occurred_at, id"#,
+            object.hyphenated().to_string(),
         )
         .fetch_all(&self.relay)
         .await
@@ -854,4 +880,167 @@ async fn resend_with_unavailable_quota_store_queues_nothing_and_answers_the_same
     let r = w.resend(&f.email).await;
     assert_eq!(r.status, 202);
     assert!(w.activation_intents(account).await.is_empty());
+}
+
+const TTL: Duration = Duration::from_secs(7 * 24 * 3600);
+
+// trace: US-101 AC1d (`[USER]` S1, KEPUTUSAN-526; ADR-003, ADR-004, ADR-005, ADR-030): pendaftaran yang tidak
+// diaktivasi dalam 7 hari dihapus lunak bersama datanya, pengguna Keycloak dihapus lewat niat, setiap langkah
+// teraudit tanpa nilai data pribadi, bukti persetujuan tidak dihapus, dan emailnya dapat mendaftar lagi
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unactivated_registration_expires_with_data_soft_deleted_audited_and_email_reusable() {
+    let w = world(Options::quick()).await;
+    let f = Form::new();
+    assert_eq!(w.register(&f.body()).await.status, 202);
+    let account = w.account_of(&f.email).await.unwrap();
+    let origin = w.mark_provisioned(account).await; // pengguna Keycloak sudah dibuat, belum login
+    let ids = sqlx::query!(
+        r#"SELECT p.id AS "patient!", c.id AS "recipient!" FROM app.patient p
+             JOIN app.care_recipient c ON c.patient_id = p.id WHERE p.account_id = $1"#,
+        account
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+
+    // Belum 7 hari: tidak disentuh.
+    w.backdate(account, 6).await;
+    sweep_once(&w.app, &SystemClock, TTL, 1000).await.unwrap();
+    assert_eq!(w.account_of(&f.email).await, Some(account));
+
+    // Lewat 7 hari: dibersihkan.
+    w.backdate(account, 8).await;
+    sweep_once(&w.app, &SystemClock, TTL, 1000).await.unwrap();
+    assert_eq!(w.account_of(&f.email).await, None, "akun dihapus lunak");
+    let acc = sqlx::query!(
+        r#"SELECT deleted_at IS NOT NULL AS "deleted!", delete_reason, deleted_by, updated_by
+             FROM app.account WHERE id = $1"#,
+        account
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert!(acc.deleted);
+    assert_eq!(
+        acc.delete_reason.as_deref(),
+        Some("registration_not_activated")
+    );
+    assert_eq!(
+        (acc.deleted_by, acc.updated_by),
+        (None, None),
+        "pelaku sistem"
+    );
+    let soft = sqlx::query!(
+        r#"SELECT
+             (SELECT deleted_at IS NOT NULL FROM app.patient WHERE id = $1) AS "patient!",
+             (SELECT deleted_at IS NOT NULL FROM app.care_recipient WHERE id = $2) AS "recipient!",
+             (SELECT count(*) FROM app.consent_record WHERE patient_id = $1) AS "consents!""#,
+        ids.patient,
+        ids.recipient,
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert!(soft.patient && soft.recipient);
+    assert_eq!(soft.consents, 1, "bukti persetujuan (T) tidak dihapus");
+
+    // Pengguna Keycloak dihapus lewat niat delete_orphan tujuan registration_expiry berasal dari niat pembuatan.
+    let intent = sqlx::query!(
+        r#"SELECT id AS "id!", purpose AS "purpose!", origin_intent_id FROM app.idp_provisioning_intent
+            WHERE account_id = $1 AND operation = 'delete_orphan'"#,
+        account
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(intent.purpose, "registration_expiry");
+    assert_eq!(intent.origin_intent_id, Some(origin));
+    let job = sqlx::query_scalar!(
+        r#"SELECT payload AS "payload!" FROM app.job
+            WHERE job_type = 'idp_delete_orphan' AND (payload ->> 'intent_id')::uuid = $1"#,
+        intent.id
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        job,
+        json!({ "intent_id": intent.id.hyphenated().to_string() })
+    );
+
+    // Audit E-16 per akun, pasien, penerima layanan: lengkap dan tanpa data pribadi.
+    for (object, action) in [
+        (account, "registration_expired_account_deleted"),
+        (ids.patient, "registration_expired_patient_deleted"),
+        (ids.recipient, "registration_expired_recipient_deleted"),
+    ] {
+        let events = w.events_for_object(object).await;
+        let mine: Vec<Value> = events
+            .into_iter()
+            .filter(|e| e["action_name"] == action)
+            .collect();
+        assert_eq!(mine.len(), 1, "{action}");
+        audit_support::assert_corporate_events_clean(
+            &mine,
+            &["e_16"],
+            None,
+            &[&f.email, &f.full_name, &f.birth_date],
+        );
+    }
+
+    // Email yang sama dapat mendaftar lagi.
+    let again = w.register(&f.body()).await;
+    assert_eq!(again.status, 202, "{}", again.body);
+    let new_account = w.account_of(&f.email).await.unwrap();
+    assert_ne!(new_account, account);
+    assert_eq!(
+        w.counts(&f.email).await.accounts,
+        2,
+        "satu terhapus lunak, satu baru"
+    );
+}
+
+// trace: US-101 AC1d (KEPUTUSAN-526): akun aktif dan pendaftaran baru tidak tersentuh; akun yang belum sempat
+// disediakan pengguna Keycloak-nya ikut dibersihkan tanpa niat penghapusan (job pembuatan ditolak worker)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn active_and_recent_accounts_are_untouched_and_unprovisioned_ones_expire_without_idp_intent()
+{
+    let w = world(Options::quick()).await;
+    let active = Form::new();
+    let recent = Form::new();
+    let stale_pending = Form::new();
+    for f in [&active, &recent, &stale_pending] {
+        assert_eq!(w.register(&f.body()).await.status, 202);
+    }
+    let a = w.account_of(&active.email).await.unwrap();
+    w.mark_provisioned(a).await;
+    sqlx::query!("UPDATE app.account SET status = 'active' WHERE id = $1", a)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    w.backdate(a, 30).await; // lama tetapi sudah aktif
+    let r = w.account_of(&recent.email).await.unwrap();
+    let s = w.account_of(&stale_pending.email).await.unwrap();
+    w.backdate(s, 9).await; // pengguna Keycloak belum pernah dibuat
+    sweep_once(&w.app, &SystemClock, TTL, 1000).await.unwrap();
+    assert_eq!(w.account_of(&active.email).await, Some(a));
+    assert_eq!(w.account_of(&recent.email).await, Some(r));
+    assert_eq!(w.account_of(&stale_pending.email).await, None);
+    let alive = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.patient WHERE account_id = ANY($1) AND deleted_at IS NULL"#,
+        &[a, r][..]
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(alive, 2, "pasien akun aktif dan baru tidak dihapus");
+    let deletes = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.idp_provisioning_intent
+            WHERE account_id = ANY($1) AND operation = 'delete_orphan'"#,
+        &[a, r, s][..]
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(deletes, 0);
 }

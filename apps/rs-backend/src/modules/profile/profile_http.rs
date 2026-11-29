@@ -5,14 +5,14 @@
 //! ID alamat orang lain = `404` yang sama dengan ID yang tidak ada (KU-03).
 
 use super::api::{
-    self as profile, ProfileError, create_address, delete_address, get_profile, list_addresses,
-    update_address, update_profile,
+    self as profile, ProfileError, confirm_profile, create_address, delete_address, get_profile,
+    list_addresses, update_address, update_profile,
 };
 use super::http::{body_error, care_recipient_id as parse_id, fail};
 use super::policy;
 use super::profile_dto::{
-    AddressListCreatedEnvelope, AddressListDto, AddressListEnvelope, AddressRequest, ProfileDto,
-    ProfileEnvelope, UpdateProfileRequest,
+    AddressListCreatedEnvelope, AddressListDto, AddressListEnvelope, AddressRequest,
+    ConfirmProfileRequest, ProfileDto, ProfileEnvelope, UpdateProfileRequest,
 };
 use crate::app::AppState;
 use crate::http_support::ApiSuccess;
@@ -28,12 +28,14 @@ use utoipa_axum::routes;
 
 /// Pola rute untuk security log dan audit (bukan URL berisi ID).
 const PROFILE_ROUTE: &str = "/patient/v1/profile";
+const CONFIRM_ROUTE: &str = "/patient/v1/profile/confirmation";
 const ADDRESSES_ROUTE: &str = "/patient/v1/addresses";
 const ADDRESS_ROUTE: &str = "/patient/v1/addresses/{address_id}";
 
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(policy::patient(), routes!(profile_get, profile_update))
+        .routes(policy::patient(), routes!(profile_confirm))
         .routes(policy::patient(), routes!(addresses_list, address_create))
         .routes(policy::patient(), routes!(address_update, address_delete))
 }
@@ -126,6 +128,43 @@ async fn profile_update(
         Err(e) => return fail(&state, cid, body_error(&e)),
     };
     let r = update_profile(state.identity(), &principal, PROFILE_ROUTE, &req.input()).await;
+    profile_response(&state, cid, r)
+}
+
+/// Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,
+/// KEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =
+/// unconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (4090001); koreksi nama
+/// atau tanggal lahir saat identitas sudah diajukan juga `409` (ubah lewat `PUT /patient/v1/profile`, yang
+/// memicu verifikasi ulang, lalu konfirmasi).
+#[utoipa::path(
+    post,
+    path = "/patient/v1/profile/confirmation",
+    tag = "profile",
+    operation_id = "profile_confirm",
+    security(("bearer" = [])),
+    request_body(content = ConfirmProfileRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Terkonfirmasi; profil sesudahnya (`confirmation_status = confirmed`).", body = ProfileEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 409, description = "Sudah terkonfirmasi, atau koreksi nama/tanggal lahir saat identitas sudah diajukan (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 422, description = "Isian tidak valid per field (4220001).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+    )
+)]
+async fn profile_confirm(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    body: Result<Json<ConfirmProfileRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let r = confirm_profile(state.identity(), &principal, CONFIRM_ROUTE, &req.input()).await;
     profile_response(&state, cid, r)
 }
 

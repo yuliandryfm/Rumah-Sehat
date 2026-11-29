@@ -276,10 +276,11 @@ pub async fn register_patient(
     let (Some(email), Some(owner), true) = (email, owner, errors.is_empty()) else {
         return Err(RegistrationError::Validation(errors));
     };
-    // S1 (review keamanan, TD-75; KEPUTUSAN PENDING user): bukti persetujuan dan profil pemilik dicatat sebelum email
-    // terbukti milik pendaftar, sehingga pihak lain dapat mendaftarkan email korban dengan nama dan tanggal lahir
-    // karangan. Keputusan yang akan datang (mis. bukti persetujuan baru berlaku setelah verifikasi email, atau
-    // data diri diisi setelah login pertama) mendarat di sini dan di transaksi di bawah. TIDAK diubah di commit ini.
+    // S1 (review keamanan; DIPUTUSKAN `[USER]` 2026-11-28 "A", KEPUTUSAN-524 s.d. KEPUTUSAN-526): bukti persetujuan dan
+    // profil pemilik dicatat saat pendaftaran tetapi berstatus "belum terkonfirmasi" (`patient.profile_confirmed_at`
+    // NULL) sampai pasien mengonfirmasinya pada login pertama setelah aktivasi (`POST
+    // /patient/v1/profile/confirmation`); pendaftaran yang tidak diaktivasi dalam 7 hari dibersihkan penyapu
+    // (`registration_expiry.rs`). Bukti persetujuan di bawah tetap tidak diubah (ADR-004).
     let version_id = text.version_id;
     let ctx = AuditContext::new(
         deps.correlation_id,

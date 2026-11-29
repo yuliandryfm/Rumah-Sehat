@@ -453,6 +453,31 @@ pub struct ProfileView {
     pub phone: Option<String>,
     /// `not_uploaded` | `pending` | `approved` | `rejected`.
     pub identity_status: &'static str,
+    /// Waktu pasien mengonfirmasi data pendaftarannya; `None` = belum terkonfirmasi (KEPUTUSAN-524). Data
+    /// belum terkonfirmasi tidak boleh diperlakukan penerima sebagai data terverifikasi pemiliknya.
+    pub confirmed_at: Option<OffsetDateTime>,
+}
+
+/// Isian konfirmasi data pendaftaran: nilai yang tampil atau nilai yang dikoreksi pasien (KEPUTUSAN-524).
+#[derive(Debug, Clone, Copy)]
+pub struct ProfileConfirmInput<'a> {
+    /// Nama lengkap.
+    pub full_name: &'a str,
+    /// Tanggal lahir `YYYY-MM-DD`.
+    pub birth_date: &'a str,
+    /// `male` atau `female`.
+    pub sex: &'a str,
+}
+
+/// US-101 AC1d (KEPUTUSAN-524): konfirmasi sekali data diri pendaftaran pada login pertama setelah aktivasi,
+/// dengan atau tanpa koreksi. Sudah terkonfirmasi atau identitas sudah diajukan = `TransitionConflict`.
+pub async fn confirm_profile(
+    services: &IdentityServices,
+    principal: &Principal,
+    route: &str,
+    input: &ProfileConfirmInput<'_>,
+) -> Result<ProfileView, ProfileError> {
+    profile_service::confirm_profile(services, principal, route, input).await
 }
 
 impl fmt::Debug for ProfileView {

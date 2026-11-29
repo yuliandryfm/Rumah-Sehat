@@ -211,6 +211,24 @@ pub(super) async fn live_patient_account_by_email(
     .map_err(map_db)
 }
 
+/// Niat `create_user` terakhir yang berhasil untuk akun `account_id` (asal niat penghapusan kedaluwarsa dan
+/// kirim ulang; ADR-030 butir 3).
+pub(super) async fn latest_succeeded_create_intent(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT i.id AS "id!" FROM app.idp_provisioning_intent i
+             JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id
+            WHERE i.account_id = $1 AND i.operation = 'create_user' AND s.status = 'succeeded'
+            ORDER BY i.id DESC LIMIT 1"#,
+        account_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Email akun pasien belum terhapus `account_id` (tujuan email aplikasi; tidak pernah ditulis ke log).
 pub(super) async fn live_patient_email(
     pool: &sqlx::PgPool,

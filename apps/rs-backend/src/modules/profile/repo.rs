@@ -766,6 +766,8 @@ pub(super) struct OwnProfile {
     pub(super) sex: String,
     pub(super) phone: Option<String>,
     pub(super) latest_verification_request_id: Option<Uuid>,
+    /// Waktu pasien mengonfirmasi data pendaftaran (`None` = belum terkonfirmasi, KEPUTUSAN-524).
+    pub(super) profile_confirmed_at: Option<OffsetDateTime>,
     /// Status permintaan efektif (`None` = "Belum diunggah").
     pub(super) identity_status: Option<String>,
 }
@@ -778,7 +780,8 @@ pub(super) async fn own_profile(
     sqlx::query_as!(
         OwnProfile,
         r#"SELECT p.id AS patient_id, cr.id AS care_recipient_id, cr.full_name, cr.birth_date, cr.sex,
-                  p.phone, cr.latest_verification_request_id, s.status AS "identity_status?"
+                  p.phone, cr.latest_verification_request_id, p.profile_confirmed_at,
+                  s.status AS "identity_status?"
            FROM app.patient p
            JOIN app.care_recipient cr ON cr.patient_id = p.id AND cr.is_account_owner
            LEFT JOIN app.identity_verification_request_state s
@@ -799,7 +802,8 @@ pub(super) async fn lock_own_profile(
     sqlx::query_as!(
         OwnProfile,
         r#"SELECT p.id AS patient_id, cr.id AS care_recipient_id, cr.full_name, cr.birth_date, cr.sex,
-                  p.phone, cr.latest_verification_request_id, s.status AS "identity_status?"
+                  p.phone, cr.latest_verification_request_id, p.profile_confirmed_at,
+                  s.status AS "identity_status?"
            FROM app.patient p
            JOIN app.care_recipient cr ON cr.patient_id = p.id AND cr.is_account_owner
            LEFT JOIN app.identity_verification_request_state s
@@ -811,6 +815,31 @@ pub(super) async fn lock_own_profile(
     .fetch_optional(conn)
     .await
     .map_err(map_db)
+}
+
+/// Menandai data diri pasien terkonfirmasi (sekali; trigger menolak perubahan berikutnya, KEPUTUSAN-525).
+pub(super) async fn confirm_patient_profile(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    updated_by: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), RepoError> {
+    let n = sqlx::query!(
+        "UPDATE app.patient SET profile_confirmed_at = $3, updated_at = $3, updated_by = $2 \
+          WHERE id = $1 AND profile_confirmed_at IS NULL AND deleted_at IS NULL",
+        patient_id,
+        updated_by,
+        now,
+    )
+    .execute(conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected();
+    if n == 1 {
+        Ok(())
+    } else {
+        Err(RepoError::Database)
+    }
 }
 
 /// Mengubah nama, tanggal lahir, dan jenis kelamin penerima layanan pemilik akun.
