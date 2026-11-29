@@ -148,6 +148,15 @@
             }
           },
           {
+            "name": "content_type",
+            "in": "query",
+            "description": "Jenis konten (misalnya `site_text` untuk teks situs, CR-043).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ContentType"
+            }
+          },
+          {
             "name": "cursor",
             "in": "query",
             "description": "Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).",
@@ -2474,6 +2483,30 @@
               }
             ]
           },
+          "text_fields": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Isian teks polos slot (hanya `site_text`).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "text_slot": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TextSlot",
+                "description": "Slot teks situs (hanya `site_text`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "type": "string"
           },
@@ -2611,6 +2644,30 @@
               }
             ]
           },
+          "text_fields": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Isian teks polos slot (CR-043): persis kunci slot, nilai satu baris tanpa karakter kendali, karakter tak\nterlihat, atau HTML; batas panjang per kunci menurut slot (40-300 karakter). Hanya untuk `site_text`.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "text_slot": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TextSlot",
+                "description": "Slot teks situs; wajib untuk jenis `site_text`, dilarang untuk jenis lain (CR-043)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "type": "string",
             "description": "Judul (1-200 karakter).",
@@ -2627,7 +2684,8 @@
           "banner",
           "info_page",
           "article",
-          "promo"
+          "promo",
+          "site_text"
         ]
       },
       "CorporateClientCreateRequest": {
@@ -3527,6 +3585,19 @@
           "contact",
           "download_app",
           "privacy_terms"
+        ]
+      },
+      "TextSlot": {
+        "type": "string",
+        "description": "Slot teks situs (CR-043, `ck_cms_content_text_slot`). Isian per slot: [`TextSlot::fields`].",
+        "enum": [
+          "hero_cards",
+          "download_band_default",
+          "download_band_services",
+          "download_band_contact",
+          "download_band_for_business",
+          "security_banner",
+          "service_tabs"
         ]
       },
       "UploadMethodDto": {

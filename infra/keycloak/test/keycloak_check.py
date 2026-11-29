@@ -30,6 +30,7 @@ import difflib
 import email
 import email.header
 import html
+import base64
 import json
 import os
 import re
@@ -100,6 +101,9 @@ KLIEN_LAIN = {
 }
 # korporat: idle 30 menit (US-1904 AC6, NFR-SEC-04), mutlak 12 jam (F1-T85)
 SESI = {"pasien": (2592000, 7776000), "admin": (1800, 43200), "korporat": (1800, 43200)}
+# Ingat perangkat (CR-044, `[USER]` 2026-11-28: kotak ditampilkan B 16:58, batas sesi A 17:15): hanya korporat yang mengaktifkan rememberMe, dengan batas idle/mutlak
+# SAMA dengan batas biasa (NFR-SEC-04, US-1904 AC6, ADR-011 butir 7); realm lain tetap mati dan tidak memakai nilai khusus.
+INGAT_PERANGKAT = {"pasien": False, "admin": False, "korporat": True}
 
 LULUS = 0
 GAGAL = 0
@@ -326,6 +330,16 @@ def cek_konfigurasi(realm):
     periksa(d.get("accessTokenLifespan") == 300, f"[{realm}] token akses 5 menit")
     periksa((d.get("ssoSessionIdleTimeout"), d.get("ssoSessionMaxLifespan")) == SESI[realm],
             f"[{realm}] sesi idle/mutlak {SESI[realm]} detik (ADR-011 butir 7)", f"{d.get('ssoSessionIdleTimeout')}/{d.get('ssoSessionMaxLifespan')}")
+    ingat = d.get("rememberMe") is True
+    periksa(ingat == INGAT_PERANGKAT[realm], f"[{realm}] rememberMe ({'aktif' if INGAT_PERANGKAT[realm] else 'mati'}, CR-044)", str(d.get("rememberMe")))
+    idle_ingat, mutlak_ingat = d.get("ssoSessionIdleTimeoutRememberMe"), d.get("ssoSessionMaxLifespanRememberMe")
+    if INGAT_PERANGKAT[realm]:
+        # Eksplisit dan sama dengan batas biasa: nilai 0 jatuh ke batas biasa dan lebih lama TIDAK boleh (NFR-SEC-04).
+        periksa((idle_ingat, mutlak_ingat) == SESI[realm] and idle_ingat <= 1800 and mutlak_ingat <= 43200,
+                f"[{realm}] batas idle/mutlak ingat perangkat eksplisit sama dengan batas biasa {SESI[realm]} (NFR-SEC-04, AC6)",
+                f"{idle_ingat}/{mutlak_ingat}")
+    else:
+        periksa(not idle_ingat and not mutlak_ingat, f"[{realm}] tidak ada batas sesi ingat perangkat khusus", f"{idle_ingat}/{mutlak_ingat}")
     periksa(d.get("actionTokenGeneratedByUserLifespan") == 3600, f"[{realm}] tautan atur ulang password 60 menit (ADR-011 butir 4)")
     otp = (d.get("otpPolicyType"), d.get("otpPolicyAlgorithm"), d.get("otpPolicyDigits"), d.get("otpPolicyPeriod"), d.get("otpPolicyCodeReusable"))
     periksa(otp == ("totp", "HmacSHA1", 6, 30, False), f"[{realm}] kebijakan OTP TOTP SHA1 6 digit 30 detik, kode tidak dapat dipakai ulang (KEPUTUSAN-85)", str(otp))
@@ -684,6 +698,8 @@ def cek_penguncian_dan_pesan(realm):
 # ------------------------------------------------------------------------------------- tema login (F1-T35)
 
 TEMA = "ruang-sehat"
+# Tema login per realm (CR-044): hanya korporat memakai tema korporat yang memperluas ruang-sehat.
+TEMA_LOGIN = {"pasien": TEMA, "admin": TEMA, "korporat": "ruang-sehat-korporat"}
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 HOST_BASE = urllib.parse.urlsplit(BASE).netloc
 CSP_BAWAAN = "frame-src 'self'; frame-ancestors 'self'; object-src 'none';"
@@ -719,6 +735,8 @@ def cek_dom_seragam(realm, halaman):
                 and b.count("kc-feedback-text") == 1 and 'id="input-error-username"' not in b,
                 f"[{realm}] '{nama}': satu blok galat role=alert, tanpa galat isian per-kolom")
         periksa('lang="id"' in b, f"[{realm}] '{nama}': halaman berbahasa Indonesia (lang=id)")
+        if realm == "korporat":
+            periksa(b.count('aria-describedby="kc-login-error"') == 2, f"[{realm}] '{nama}': galat terhubung ke isian email dan kata sandi lewat aria-describedby")
 
 
 def url_luar(teks):
@@ -738,23 +756,35 @@ def url_luar(teks):
 
 
 def cek_tema(realm):
-    print(f"== [{realm}] tema login {TEMA} (F1-T35)")
+    tema = TEMA_LOGIN[realm]
+    print(f"== [{realm}] tema login {tema} (F1-T35, CR-044)")
     d = ADMIN.get(realm)
-    periksa(d.get("loginTheme") == TEMA, f"[{realm}] realm memakai tema login {TEMA}", str(d.get("loginTheme")))
+    periksa(d.get("loginTheme") == tema, f"[{realm}] realm memakai tema login {tema}", str(d.get("loginTheme")))
     periksa(d.get("internationalizationEnabled") is True and d.get("supportedLocales") == ["id"] and d.get("defaultLocale") == "id",
             f"[{realm}] satu bahasa: Indonesia (tanpa pemilih bahasa)")
     b, _, r = mulai(realm)
     halaman = r.body
-    periksa(r.status == 200 and f"/login/{TEMA}/" in halaman and "css/ruang-sehat.css" in halaman,
-            f"[{realm}] halaman login memuat sumber daya tema {TEMA} (bukan tema bawaan)", f"HTTP {r.status}")
-    periksa('lang="id"' in halaman and "<title>Masuk ke Ruang Sehat" in halaman and "login-select-toggle" not in halaman,
+    periksa(r.status == 200 and f"/login/{tema}/" in halaman and "css/ruang-sehat.css" in halaman,
+            f"[{realm}] halaman login memuat sumber daya tema {tema} (bukan tema bawaan)", f"HTTP {r.status}")
+    judul = "<title>Masuk HR (Member Area) \u2014 Ruang Sehat" if realm == "korporat" else "<title>Masuk ke Ruang Sehat"
+    periksa('lang="id"' in halaman and judul in halaman and "login-select-toggle" not in halaman,
             f"[{realm}] halaman login berbahasa Indonesia, tanpa pemilih bahasa")
+    if realm == "korporat":
+        periksa("css/korporat.css" in halaman and "rs-korporat--masuk" in halaman,
+                f"[{realm}] halaman login memuat css/korporat.css dan tata letak dua kolom (CR-044)")
+    else:
+        periksa("ruang-sehat-korporat" not in halaman and "korporat.css" not in halaman and "rs-masuk" not in halaman,
+                f"[{realm}] tampilan realm ini tidak berubah: tidak memuat tema korporat (CR-044)")
     periksa("Ruang Sehat" in (k.Page(halaman).text("kc-header-wrapper") or ""), f"[{realm}] kepala halaman memuat nama produk")
     periksa("pf-v5-theme-dark" not in halaman and "prefers-color-scheme" not in halaman, f"[{realm}] mode gelap tidak aktif (rilis 1)")
     # CSP Keycloak tetap ketat: tema dan realm tidak melonggarkannya.
     csp = r.headers.get("Content-Security-Policy") or ""
     periksa(csp == CSP_BAWAAN, f"[{realm}] CSP halaman login tetap bawaan Keycloak (tanpa pelonggaran)", csp)
-    luar = url_luar(halaman)
+    halaman_luar = halaman
+    if realm == "korporat":
+        # Satu-satunya tautan keluar yang sah: "Daftarkan perusahaan" (navigasi, bukan sumber daya) ke web korporat dari konfigurasi.
+        halaman_luar = re.sub(r'(<a id="kc-daftar-perusahaan" href=")[^"]*"', r'\1#"', halaman)
+    luar = url_luar(halaman_luar)
     periksa(not luar, f"[{realm}] HTML halaman login tanpa URL ke domain luar", "; ".join(luar[:5]))
     # Tidak ada permintaan ke domain luar: setiap stylesheet/skrip/modul yang ditautkan dari halaman.
     aset = set()
@@ -785,6 +815,8 @@ def cek_tema(realm):
         with open(os.path.join(RAIZ, "web", "packages", "ui", "src", "tokens.css"), encoding="utf-8") as fh:
             sumber = fh.read()
         periksa(sajian == sumber, f"[{realm}] tokens.css tema identik dengan web/packages/ui/src/tokens.css (token desain)")
+    if realm == "korporat":
+        cek_tema_korporat(realm, halaman)
     # Halaman Lupa password.
     m = re.search(r'href="([^"]*reset-credentials[^"]*)"', halaman)
     if periksa(m is not None, f"[{realm}] tautan Lupa password ada"):
@@ -792,6 +824,113 @@ def cek_tema(realm):
         periksa(rr.status == 200 and "Lupa password" in rr.body and 'lang="id"' in rr.body and "Kirim" in rr.body,
                 f"[{realm}] halaman Lupa password berbahasa Indonesia", f"HTTP {rr.status}")
         periksa(not url_luar(rr.body), f"[{realm}] halaman Lupa password tanpa URL ke domain luar", "; ".join(url_luar(rr.body)[:5]))
+
+
+TEKS_DESAIN_KORPORAT = [
+    # Teks persis dari desain user "korporat_login" (masuk_hr_member_area_ruang_sehat/code.html).
+    "Portal HR", "Masuk ke Member Area HR",
+    "Kelola program vaksinasi, medical check-up (MCU), dan pemeriksaan lab massal karyawan perusahaan Anda dalam satu portal terpadu.",
+    "Katalog paket harga tetap tanpa proses penawaran", "Undang peserta via Excel / CSV & pantau kehadiran",
+    "Privasi hasil pemeriksaan karyawan terjaga", "Masuk ke akun perusahaan",
+    "Gunakan alamat email HR atau admin perusahaan yang sudah terverifikasi oleh tim Ruang Sehat.",
+    "Email perusahaan", "Kata sandi", "Lupa kata sandi?", "Ingat perangkat ini", "Masuk ke Member Area",
+    "Perusahaan belum terdaftar?", "Siapkan NIB, NPWP badan, dan surat kuasa direksi.", "Daftarkan perusahaan",
+    "Demi keamanan, jangan pernah membagikan kata sandi atau kode OTP kepada siapa pun.",
+]
+
+
+def _luminans(hex6):
+    c = [int(hex6[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def _rasio(a, b):
+    la, lb = sorted((_luminans(a), _luminans(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+# Pasangan warna halaman masuk korporat (nama variabel --k-* di korporat.css): teks >= 4.5:1, komponen non-teks >= 3:1
+# (WCAG 1.4.3, 1.4.11). Rumus luminans relatif WCAG 2.x, sama dengan web/packages/ui/scripts/kontras.mjs.
+KONTRAS_TEKS_KORPORAT = [
+    ("on-surface", "surface-lowest"), ("on-surface-variant", "surface-lowest"), ("on-surface-variant", "surface-low"),
+    ("outline", "surface-low"), ("primary", "surface-lowest"), ("on-primary", "primary"), ("on-primary", "primary-container"),
+    ("primary-tint", "primary-container"), ("secondary", "primary-tint"), ("on-error-container", "error-container"),
+    ("primary", "surface-variant"), ("on-surface", "surface-low"),
+]
+KONTRAS_NONTEKS_KORPORAT = [("outline", "surface-low"), ("primary", "surface-lowest")]
+# Batas isian dan kotak centang pada desain user memakai outline-variant (#BDC9C7): di bawah 3:1 terhadap latarnya.
+# Desain diikuti apa adanya (aturan user); selisih dicatat sebagai TD-80 untuk keputusan user. Test ini GAGAL bila
+# nilainya berubah tanpa pembaruan catatan.
+KONTRAS_DIKETAHUI_KURANG_KORPORAT = [("outline-variant", "surface-low"), ("outline-variant", "surface-lowest")]
+
+
+def cek_kontras_korporat(realm, isi_css):
+    warna = dict(re.findall(r"--k-([a-z-]+):\s*(#[0-9a-fA-F]{6})", isi_css))
+    for a, b in KONTRAS_TEKS_KORPORAT:
+        r = _rasio(warna[a], warna[b])
+        periksa(r >= 4.5, f"[{realm}] kontras teks {a} ({warna[a]}) pada {b} ({warna[b]}) >= 4.5:1", f"{r:.2f}")
+    for a, b in KONTRAS_NONTEKS_KORPORAT:
+        r = _rasio(warna[a], warna[b])
+        periksa(r >= 3.0, f"[{realm}] kontras komponen {a} pada {b} >= 3:1", f"{r:.2f}")
+    for a, b in KONTRAS_DIKETAHUI_KURANG_KORPORAT:
+        r = _rasio(warna[a], warna[b])
+        periksa(r < 3.0 and warna[a].lower() == "#bdc9c7",
+                f"[{realm}] TD-80 tercatat: batas isian/kotak centang desain {a} pada {b} di bawah 3:1 (desain user diikuti apa adanya)", f"{r:.2f}")
+
+
+def cek_tema_korporat(realm, halaman):
+    """CR-044: halaman masuk HR mengikuti desain user: teks, isian, tautan daftar dari konfigurasi, aset lokal."""
+    teks = k.unescape(halaman)
+    for t in TEKS_DESAIN_KORPORAT:
+        periksa(t in teks, f"[{realm}] teks desain ada di halaman masuk: {t[:50]}")
+    periksa("Memeriksa akses" not in halaman and "cdn.tailwindcss.com" not in halaman and "fonts.googleapis.com" not in halaman,
+            f"[{realm}] tanpa skrip demo mockup, Tailwind CDN, atau Google Fonts")
+    p = k.Page(halaman)
+    f = p.form("kc-form-login")
+    periksa(f is not None and set(f["inputs"]) >= {"rememberMe", "credentialId"} and 'id="username"' in halaman and 'id="password"' in halaman
+            and 'autocomplete="current-password"' in halaman and 'for="username"' in halaman and 'for="password"' in halaman,
+            f"[{realm}] formulir masuk: isian email dan kata sandi berlabel, kotak 'Ingat perangkat ini' (name=rememberMe)")
+    periksa('aria-pressed="false"' in halaman and "js/rsPasswordPressed.js" in halaman,
+            f"[{realm}] tombol kata sandi punya aria-pressed (desain) dan skrip penyelaras dari origin Keycloak, bukan skrip sebaris")
+    periksa('data-password-toggle' in halaman and 'aria-controls="password"' in halaman and 'aria-label="Tampilkan kata sandi"' in halaman,
+            f"[{realm}] tombol tampil/sembunyikan kata sandi memakai modul bawaan Keycloak (tanpa skrip sendiri)")
+    periksa("aria-describedby" not in halaman, f"[{realm}] halaman bersih tanpa aria-describedby galat")
+    # Tautan Lupa kata sandi = reset credentials Keycloak.
+    periksa(any(i == "kc-forgot-password" and "reset-credentials" in (h or "") for i, h in p.links), f"[{realm}] 'Lupa kata sandi?' menuju alur reset credentials Keycloak")
+    # Tautan Daftarkan perusahaan: URL dari konfigurasi lingkungan, bukan kode.
+    asal = urllib.parse.urlsplit(KLIEN[realm]["redirect"])
+    harap = os.environ.get("RS_KC_KORPORAT_DAFTAR_URL") or f"{asal.scheme}://{asal.netloc}/daftar"
+    daftar = [h for i, h in p.links if i == "kc-daftar-perusahaan"]
+    periksa(daftar == [harap], f"[{realm}] 'Daftarkan perusahaan' menuju halaman /daftar web korporat dari konfigurasi", f"{daftar} != {harap}")
+    if daftar:
+        hp = urllib.parse.urlsplit(daftar[0])
+        periksa(hp.scheme == "https" or (hp.scheme == "http" and hp.hostname in ("127.0.0.1", "localhost")),
+                f"[{realm}] URL 'Daftarkan perusahaan' https:// (http hanya untuk loopback lokal/CI; staging/production wajib https)", daftar[0])
+    periksa('target="_blank" rel="noopener noreferrer"' in halaman, f"[{realm}] tautan daftar membuka tab baru dengan rel=noopener noreferrer (desain)")
+    isi = open(os.path.join(RAIZ, "infra", "keycloak", "themes", "ruang-sehat-korporat", "login", "login.ftl"), encoding="utf-8").read()
+    periksa(not re.search(r"https?://(?!www\.w3\.org|127\.0\.0\.1|localhost)[A-Za-z0-9]", isi),
+            f"[{realm}] login.ftl tanpa host tertulis selain loopback pada penjaga skema (URL daftar dari konfigurasi)")
+    # Aset lokal: font, foto, logo, ikon manfaat disajikan Keycloak.
+    gambar = sorted({k.unescape(m.group(1)) for m in re.finditer(r'<img\b[^>]*?\bsrc="([^"]+)"', halaman)})
+    periksa(len(gambar) >= 5, f"[{realm}] logo, foto, dan tiga ikon manfaat sebagai gambar lokal", str(gambar))
+    for g in gambar:
+        rg = k.request("GET", urllib.parse.urljoin(BASE + "/", g))
+        periksa(urllib.parse.urlsplit(urllib.parse.urljoin(BASE + "/", g)).netloc == HOST_BASE and rg.status == 200,
+                f"[{realm}] gambar {g.rsplit('/', 1)[-1]} disajikan Keycloak sendiri", f"HTTP {rg.status}")
+    css = [k.unescape(m.group(1)) for m in re.finditer(r'href="([^"]*/css/korporat\.css)"', halaman)]
+    if periksa(len(css) == 1, f"[{realm}] korporat.css dimuat"):
+        css_url = urllib.parse.urljoin(BASE + "/", css[0])
+        isi_css = k.request("GET", css_url).body
+        fonts = re.findall(r'url\(\s*["\']?(\.\./fonts/[^"\')]+)', isi_css)
+        periksa(sorted(fonts) == ["../fonts/Alata-400.woff2", "../fonts/InstrumentSans-wght.woff2"],
+                f"[{realm}] font Instrument Sans dan Alata hanya dari ../fonts (lokal)", str(fonts))
+        for ft in fonts:
+            rf = k.request("GET", urllib.parse.urljoin(css_url, ft))
+            periksa(rf.status == 200 and len(rf.body) > 10000, f"[{realm}] font {ft.rsplit('/', 1)[-1]} dapat diambil", f"HTTP {rf.status}")
+        periksa("@import" not in isi_css and "http" not in re.sub(r"http://www\.w3\.org/2000/svg", "", isi_css),
+                f"[{realm}] korporat.css tanpa @import atau URL luar")
+        cek_kontras_korporat(realm, isi_css)
 
 
 def cek_halaman_mfa_tema(realm):
@@ -1247,6 +1386,102 @@ def cek_konsol_akun(realm, user):
 
 
 BUILTIN_CLIENTS = {"account", "account-console", "admin-cli", "broker", "realm-management", "security-admin-console"}
+
+
+def _cookie_identitas(b):
+    """Baris Set-Cookie KEYCLOAK_IDENTITY terakhir yang diterima browser uji (atribut Max-Age menentukan persisten)."""
+    baris = [c for c in b.set_cookie_mentah if c.startswith("KEYCLOAK_IDENTITY=") and not c.startswith("KEYCLOAK_IDENTITY=;")]
+    return baris[-1] if baris else ""
+
+
+def _login_ingat(realm, user, ingat):
+    """Login password (+ rememberMe bila `ingat`) lalu OTP. Mengembalikan (browser, verifier, respons password, respons akhir)."""
+    b, verifier, r = mulai(realm)
+    f = k.Page(r.body).form("kc-form-login")
+    isian = {"username": user.email, "password": user.password, "credentialId": ""}
+    if ingat:
+        isian["rememberMe"] = "on"
+    time.sleep(JEDA)
+    r_pw = ikuti(b, b.open(f["action"], isian))
+    r_akhir = None
+    if k.Page(r_pw.body).form("kc-otp-login-form") is not None:
+        r_akhir = kirim_otp(b, r_pw, user.otp())
+    return b, verifier, r_pw, r_akhir
+
+
+def cek_ingat_perangkat_mati(realm):
+    """Realm tanpa rememberMe: halaman login tidak menampilkan kotak 'Ingat perangkat ini' (tampilan tidak berubah)."""
+    _, _, r = mulai(realm)
+    periksa("rememberMe" not in r.body, f"[{realm}] halaman login tanpa kotak ingat perangkat (rememberMe mati)")
+
+
+def cek_ingat_perangkat(realm, user):
+    """CR-044 (`[USER]` 2026-11-28, T1, ADR-011 butir 7): 'Ingat perangkat ini' hanya membuat cookie SSO Keycloak
+    persisten. Batas 30 menit idle / 12 jam mutlak tidak berubah (NFR-SEC-04, AC6), MFA tidak dilewati, dan Keluar
+    mengakhiri sesi yang diingat sepenuhnya."""
+    print(f"== [{realm}] ingat perangkat: batas sesi, MFA, keluar (CR-044)")
+    # 1. MFA tidak dilewati: dengan rememberMe=on password benar tetap berhenti di formulir OTP; tanpa OTP tidak ada kode.
+    b, verifier, r_pw, r_akhir = _login_ingat(realm, user, True)
+    periksa(kode_dari(r_pw, realm) is None and k.Page(r_pw.body).form("kc-otp-login-form") is not None,
+            f"[{realm}] rememberMe=on tidak melewati OTP: password benar berhenti di formulir OTP")
+    code = kode_dari(r_akhir, realm) if r_akhir is not None else None
+    if not periksa(code is not None, f"[{realm}] OTP benar menerbitkan kode otorisasi pada login ingat perangkat"):
+        return
+    ck = _cookie_identitas(b)
+    m = re.search(r"Max-Age=(\d+)", ck, flags=re.I)
+    maks = SESI[realm][1]
+    # Keycloak 26.8.2 mengisi Max-Age cookie SSO dengan batas MUTLAK (43200); batas idle 1800 ditegakkan di sisi server
+    # pada sesi yang sama (ssoSessionIdleTimeoutRememberMe, diperiksa di cek_konfigurasi).
+    periksa(m is not None and 0 < int(m.group(1)) <= maks,
+            f"[{realm}] cookie SSO persisten dengan Max-Age <= batas mutlak {maks} detik (tidak lebih lama dari ADR-011 butir 7)", ck.split(";", 1)[-1][:120])
+    t = tukar_kode(realm, code, verifier)
+    if not periksa(t.status == 200 and "refresh_token" in (t.json() or {}), f"[{realm}] penukaran kode login ingat perangkat berhasil", f"HTTP {t.status}"):
+        return
+    tok = t.json()
+    sesi = [x for x in ADMIN.get(f"{realm}/users/{user.id}/sessions") if x.get("rememberMe") is True]
+    periksa(len(sesi) == 1, f"[{realm}] sesi Keycloak tercatat rememberMe=true", str(len(sesi)))
+    if sesi:
+        durasi = (sesi[0].get("lastAccess", 0) - sesi[0].get("start", 0)) / 1000
+        periksa(durasi < 60, f"[{realm}] sesi baru dimulai (kontrol waktu uji)", str(durasi))
+    # 1b. Cookie KEYCLOAK_REMEMBER_ME (nama pengguna = email HR) ikut persisten; dibiarkan sesuai pilihan user (B, KEPUTUSAN-506)
+    # tetapi atributnya dikunci di sini: HttpOnly, Secure, terbatas ke path realm, dan lamanya tercatat.
+    rm = [c for c in b.set_cookie_mentah if c.startswith("KEYCLOAK_REMEMBER_ME=") and not c.startswith("KEYCLOAK_REMEMBER_ME=;")]
+    if periksa(len(rm) >= 1, f"[{realm}] login dengan rememberMe menetapkan cookie KEYCLOAK_REMEMBER_ME"):
+        rc = rm[-1]
+        ma = re.search(r"Max-Age=(\d+)", rc, flags=re.I)
+        periksa("HttpOnly" in rc and "Secure" in rc and f"Path=/realms/{realm}/" in rc,
+                f"[{realm}] KEYCLOAK_REMEMBER_ME: HttpOnly, Secure, Path=/realms/{realm}/", rc.split(";", 1)[-1][:140])
+        periksa(ma is not None and int(ma.group(1)) > 0,
+                f"[{realm}] KEYCLOAK_REMEMBER_ME persisten (Max-Age tercatat; mengisi ulang email HR di komputer bersama, KEPUTUSAN-506)",
+                rc.split(";", 1)[-1][:140])
+    # 2. Tanpa rememberMe: cookie SSO tetap cookie sesi (tanpa Max-Age), jadi ciri persisten memang berasal dari kotak itu.
+    b2, v2, rp2, ra2 = _login_ingat(realm, user, False)
+    c2 = kode_dari(ra2, realm) if ra2 is not None else None
+    ck2 = _cookie_identitas(b2)
+    periksa(c2 is not None and ck2 != "" and re.search(r"Max-Age=", ck2, flags=re.I) is None,
+            f"[{realm}] tanpa rememberMe cookie SSO tanpa Max-Age (cookie sesi, hilang saat peramban ditutup)", ck2.split(";", 1)[-1][:120])
+    # 3. Keluar (jalur BFF: POST end_session_endpoint dengan Basic klien + refresh_token, 204) mengakhiri sesi yang diingat.
+    kl = KLIEN[realm]
+    basic = base64.b64encode(f"{urllib.parse.quote(kl['client_id'], safe='')}:{urllib.parse.quote(kl['secret'], safe='')}".encode()).decode()
+    lo = k.request("POST", f"{BASE}/realms/{realm}/protocol/openid-connect/logout",
+                   form={"refresh_token": tok["refresh_token"]}, headers={"Authorization": "Basic " + basic})
+    periksa(lo.status == 204, f"[{realm}] Keluar (jalur BFF) berhasil 204 untuk sesi ingat perangkat", f"HTTP {lo.status}")
+    sisa = [x for x in ADMIN.get(f"{realm}/users/{user.id}/sessions") if x.get("rememberMe") is True]
+    periksa(not sisa, f"[{realm}] sesi ingat perangkat hilang dari daftar sesi user setelah Keluar", str(len(sisa)))
+    rr = segarkan(realm, tok["refresh_token"])
+    periksa(rr.status == 400 and (rr.json() or {}).get("error") == "invalid_grant",
+            f"[{realm}] token penyegar sesi yang diingat ditolak setelah Keluar", f"HTTP {rr.status}")
+    # 3b. Nasib KEYCLOAK_REMEMBER_ME setelah Keluar jalur BFF: back-channel tidak dapat menghapus cookie di peramban, jadi
+    # tidak ada Set-Cookie penghapusan dan cookie tetap di peramban (email terisi lagi di halaman masuk). Diuji apa adanya.
+    hapus = [c for c in b.set_cookie_mentah if re.match(r"KEYCLOAK_REMEMBER_ME=;|KEYCLOAK_REMEMBER_ME=[^;]*;.*Max-Age=0", c)]
+    periksa(not hapus and any(n == "KEYCLOAK_REMEMBER_ME" for (_, n) in b.cookies),
+            f"[{realm}] KEYCLOAK_REMEMBER_ME tidak dihapus oleh Keluar jalur BFF (tetap di peramban, KEPUTUSAN-506)", str(len(hapus)))
+    # 4. Cookie SSO lama di peramban yang sama tidak lagi memberi masuk: formulir login muncul, bukan kode otorisasi.
+    _, _, r_ulang = mulai(realm, browser=b)
+    periksa(kode_dari(r_ulang, realm) is None and k.Page(r_ulang.body).form("kc-form-login") is not None,
+            f"[{realm}] setelah Keluar, cookie SSO yang diingat tidak memberi masuk tanpa kredensial (SSO berakhir)")
+    # Bersihkan sesi pembanding tanpa rememberMe.
+    ADMIN.call("POST", f"{realm}/users/{user.id}/logout")
 
 
 def cek_drift(realm):
@@ -1833,6 +2068,10 @@ def main():
             if user is not None:
                 jalankan(f"[{realm}] grant password", cek_grant_password, realm, user)
                 jalankan(f"[{realm}] konsol akun", cek_konsol_akun, realm, user)
+                if INGAT_PERANGKAT[realm]:
+                    jalankan(f"[{realm}] ingat perangkat", cek_ingat_perangkat, realm, user)
+                else:
+                    jalankan(f"[{realm}] rememberMe mati", cek_ingat_perangkat_mati, realm)
                 jalankan(f"[{realm}] kode pemulihan", cek_kode_pemulihan, realm, user)
                 jalankan(f"[{realm}] atur ulang password", cek_atur_ulang_tidak_melewati_otp, realm, user)
             else:

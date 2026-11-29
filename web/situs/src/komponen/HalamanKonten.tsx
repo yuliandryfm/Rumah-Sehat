@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { gambarDiizinkan } from "../konten/aturan-aman.ts";
-import { pisahPembuka } from "../konten/struktur.ts";
+import { type GambarKartu, pisahPembuka } from "../konten/struktur.ts";
 import type { Konten } from "../konten/tipe.ts";
+import { BagianHalaman } from "./BagianHalaman.tsx";
+import { FotoStatis, fotoLayak } from "./FotoStatis.tsx";
 import { BlokMarkdown, Markdown } from "./Markdown.tsx";
 import { OrnamenHalaman } from "./Ornamen.tsx";
 import { TidakDiketahui } from "./TidakDiketahui.tsx";
@@ -47,14 +49,26 @@ export function IsiKonten({ konten }: { konten: Konten }) {
  * Pita judul halaman (CR-042, desain Stitch): lencana pil (label), judul display, kalimat pembuka; latar rata `bg.app`
  * dengan ornamen lengkung mint di kanan (tanpa varian gelap). Teks `text.primary` 14,14; label `primary.strong` di atas mint.
  */
-export function HeroHalaman({ judul, label, children }: { judul: string; label?: string; children?: ReactNode }) {
+export function HeroHalaman({ judul, label, children, aksi }: { judul: string; label?: string; children?: ReactNode; aksi?: ReactNode }) {
+  const isi = (
+    <>
+      {label === undefined ? null : <p className="situs-eyebrow">{label}</p>}
+      <h1>{judul}</h1>
+      {children}
+    </>
+  );
   return (
     <div className="situs-halhero">
       <OrnamenHalaman />
       <div className="situs-wadah situs-halhero__isi">
-        {label === undefined ? null : <p className="situs-eyebrow">{label}</p>}
-        <h1>{judul}</h1>
-        {children}
+        {aksi === undefined ? (
+          isi
+        ) : (
+          <div className="situs-halhero__baris">
+            <div className="situs-halhero__teks">{isi}</div>
+            <div className="situs-halhero__aksi">{aksi}</div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -66,7 +80,23 @@ export function HeroHalaman({ judul, label, children }: { judul: string; label?:
  * sisanya dirender di kolom baca. `draf` menampilkan penanda draf serta tanggal berlaku dan versi
  * (US-1801 AC4).
  */
-export function HalamanKonten({ konten, draf = false, label }: { konten: Konten; draf?: boolean; label?: string }) {
+export function HalamanKonten({
+  konten,
+  draf = false,
+  label,
+  susunan = "bagian",
+  foto,
+  galeri,
+}: {
+  konten: Konten;
+  draf?: boolean;
+  label?: string;
+  susunan?: "bagian" | "kartu";
+  /** Foto statis desain (`konten/foto.ts`): `atas` tepat di bawah pita judul, `bawah` di akhir isi. */
+  foto?: { atas?: GambarKartu; bawah?: GambarKartu };
+  /** Deretan foto statis di akhir halaman (Rekanan, pengganti sementara CR-046); yang tidak layak dilewati. */
+  galeri?: readonly GambarKartu[];
+}) {
   const berlaku = formatTanggal(konten.published_at);
   // Draf (Kebijakan, US-1801 AC4): paragraf pembuka tidak dipindah ke pita judul, sehingga spanduk "Draf."
   // tampil sebelum teks isi pertama.
@@ -79,7 +109,21 @@ export function HalamanKonten({ konten, draf = false, label }: { konten: Konten;
       <HeroHalaman judul={konten.title} {...(label === undefined ? {} : { label })}>
         {pembuka === null ? null : <BlokMarkdown nodes={[pembuka]} kelas="situs-md situs-lead" />}
       </HeroHalaman>
-      {draf || adaGambar(konten) || !kosongSesudahPembuka ? (
+      <FotoLebar foto={foto?.atas} prioritas />
+      {!draf && bagian !== null && bagian.sisa.length > 0 ? (
+        <>
+          {adaGambar(konten) ? (
+            <div className="situs-sec situs-sec--rapat">
+              <div className="situs-baca">
+                <div className="situs-bingkai">
+                  <GambarKonten konten={konten} />
+                </div>
+              </div>
+            </div>
+          ) : null}
+          <BagianHalaman nodes={bagian.sisa} susunan={susunan} />
+        </>
+      ) : draf || adaGambar(konten) || !kosongSesudahPembuka ? (
         <div className="situs-sec situs-sec--rapat">
           <div className="situs-baca">
             {draf ? (
@@ -101,6 +145,43 @@ export function HalamanKonten({ konten, draf = false, label }: { konten: Konten;
           </div>
         </div>
       ) : null}
+      <FotoLebar foto={foto?.bawah} />
+      <GaleriFoto foto={galeri} />
     </article>
+  );
+}
+
+/** Galeri foto statis dua kolom (satu kolom di ponsel); tidak dirender bila tidak ada foto layak. */
+function GaleriFoto({ foto }: { foto: readonly GambarKartu[] | undefined }) {
+  const layak = (foto ?? []).filter(fotoLayak);
+  if (layak.length === 0) return null;
+  return (
+    <div className="situs-sec situs-sec--rapat">
+      <div className="situs-wadah">
+        <ul className="situs-galeri situs-daftar">
+          {layak.map((f) => (
+            <li key={f.src}>
+              <figure className="situs-foto-lebar">
+                <FotoStatis foto={f} />
+              </figure>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+/** Foto lebar bersudut membulat di dalam wadah halaman; tidak dirender bila foto tidak layak. */
+function FotoLebar({ foto, prioritas = false }: { foto: GambarKartu | undefined; prioritas?: boolean }) {
+  if (!fotoLayak(foto)) return null;
+  return (
+    <div className="situs-sec situs-sec--rapat">
+      <div className="situs-wadah">
+        <figure className="situs-foto-lebar">
+          <FotoStatis foto={foto} prioritas={prioritas} />
+        </figure>
+      </div>
+    </div>
   );
 }

@@ -72,10 +72,17 @@ impl From<sqlx::Error> for ContentError {
     fn from(e: sqlx::Error) -> Self {
         // Pelanggaran unik halaman tetap (uqp_cms_content_site_page_open) = balapan penayangan (409).
         // Pesan galat database tidak pernah diteruskan (dapat memuat isi baris, TD-03).
+        // Idem uqp_cms_content_text_slot_open untuk teks situs (CR-043): schedule dan restore yang bentrok dengan
+        // versi terbuka lain = 409, bukan 500.
         let unique_page = e
             .as_database_error()
             .and_then(|d| d.constraint())
-            .is_some_and(|c| c == "uqp_cms_content_site_page_open");
+            .is_some_and(|c| {
+                matches!(
+                    c,
+                    "uqp_cms_content_site_page_open" | "uqp_cms_content_text_slot_open"
+                )
+            });
         if unique_page {
             Self::StatusConflict
         } else {

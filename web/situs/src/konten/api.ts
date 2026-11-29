@@ -1,5 +1,5 @@
 import { createPublicClient } from "@rs/api-client";
-import { KontenTidakTersedia, type HalamanSitus, type HasilDaftar, type KlienKonten, type Konten, type OpsiDaftar } from "./tipe.ts";
+import { KontenTidakTersedia, type HalamanSitus, type HasilDaftar, type KlienKonten, type Konten, type OpsiDaftar, type TeksSitusApi } from "./tipe.ts";
 
 const BATAS_WAKTU_MS = 5000;
 
@@ -67,6 +67,12 @@ export function buatKlienKontenApi(baseUrl: string, fetchFn?: typeof fetch): Kli
       );
       if (data === null || !Array.isArray(data.data)) throw new KontenTidakTersedia("bentuk respons daftar konten tidak valid");
       return { item: data.data.map(pastikanKonten), kursorBerikut: data.meta.next_cursor ?? null };
+    },
+    async teksSitus(): Promise<TeksSitusApi[]> {
+      const data = await bungkus(() => klien.GET("/v1/public/content/site-texts", { signal: sinyal() }));
+      // 404 tidak terjadi untuk endpoint ini; bentuk yang salah dianggap galat (pemanggil memakai teks bawaan).
+      if (data === null || !Array.isArray(data.data)) throw new KontenTidakTersedia("bentuk respons teks situs tidak valid");
+      return data.data;
     },
   };
 }

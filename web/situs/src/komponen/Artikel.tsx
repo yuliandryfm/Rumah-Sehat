@@ -11,8 +11,15 @@ import { TidakDiketahui } from "./TidakDiketahui.tsx";
 export function KartuArtikel({ artikel, tingkat }: { artikel: Konten; tingkat: 2 | 3 }) {
   const Judul = tingkat === 2 ? "h2" : "h3";
   const kategori = artikel.category ?? null;
+  // Gambar kartu hanya dari kolom gambar CMS artikel (jalur adaGambar: jalur gambar publik backend + alt wajib).
+  const gambar = adaGambar(artikel) ? (artikel.image ?? null) : null;
   return (
     <li className="situs-artikel">
+      {gambar === null ? null : (
+        <span className="situs-artikel__foto">
+          <img src={gambar.url} alt={gambar.alt_text} loading="lazy" decoding="async" />
+        </span>
+      )}
       <p className="situs-artikel__meta">
         {kategori === null || kategori.trim() === "" ? null : <span className="situs-chip">{kategori}</span>}
         <span className="situs-cap">{formatTanggal(artikel.published_at) ?? "[Tanggal]"}</span>

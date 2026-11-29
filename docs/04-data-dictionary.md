@@ -1950,7 +1950,7 @@ Banner, halaman info, artikel, dan promo informatif. "Tayang" dihitung dari `edi
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |
 | *STD-M* | | | | | Hapus dan pulihkan dicatat E-16 (US-1101 AC3) |
-| content_type | text | tidak | | — | CHECK (`banner`, `info_page`, `article`, `promo`) |
+| content_type | text | tidak | | — | CHECK (`banner`, `info_page`, `article`, `promo`, `site_text`) (`ck_cms_content_content_type`; `site_text` = teks pemasaran situs terstruktur, CR-043) |
 | title | text | tidak | | — | |
 | body | text | ya | | — | Markdown; tanpa data pribadi |
 | category | text | ya | | — | |
@@ -1960,8 +1960,19 @@ Banner, halaman info, artikel, dan promo informatif. "Tayang" dihitung dari `edi
 | publish_start_at | timestamptz | ya | | — | |
 | publish_end_at | timestamptz | ya | | — | CHECK `publish_end_at IS NULL OR publish_end_at > publish_start_at` |
 | editorial_status | text | tidak | | — | CHECK (`draft`, `scheduled`, `archived`) |
+| text_slot | text | ya | | — | Teks publik. Slot teks situs, wajib terisi tepat untuk `content_type = 'site_text'` (CR-043). CHECK `ck_cms_content_text_slot` (`hero_cards`, `download_band_default`, `download_band_services`, `download_band_contact`, `download_band_for_business`, `security_banner`, `service_tabs`) |
+| text_fields | jsonb | ya | | — | Teks publik (tanpa data pribadi). Objek JSON datar berisi isian slot; kunci dan batas panjang per slot divalidasi aplikasi, DB menjaga bentuknya |
 
-Index: `ix (content_type, editorial_status, publish_start_at) WHERE deleted_at IS NULL`. Promo tidak mengubah harga (US-1101 AC4).
+CHECK tambahan CR-043 (migrasi `20261128600000_content_cms_site_text.sql`), lima buah:
+1. `ck_cms_content_text_slot`: nilai `text_slot` salah satu dari tujuh slot di atas.
+2. `ck_cms_content_site_text_shape`: `(content_type = 'site_text') = (text_slot IS NOT NULL)` dan `(content_type = 'site_text') = (text_fields IS NOT NULL)`.
+3. `ck_cms_content_site_text_channel`: untuk `site_text`, `channel = 'site'` dan `body`, `category`, `image_file_id`, `link_target_type` kosong.
+4. `ck_cms_content_site_text_page`: `site_page` ditentukan slot (`hero_cards`→`home`; `download_band_default`→`download_app`; `download_band_services` dan `service_tabs`→`services`; `download_band_contact` dan `security_banner`→`contact`; `download_band_for_business`→`for_business`).
+5. `ck_cms_content_text_fields_shape`: `text_fields` berupa objek JSON, paling banyak 4000 byte, dan setiap nilainya string.
+
+Index: `ix (content_type, editorial_status, publish_start_at) WHERE deleted_at IS NULL`. Promo tidak mengubah harga (US-1101 AC4). Index CR-043: `uqp_cms_content_text_slot_open (text_slot) WHERE deleted_at IS NULL AND content_type = 'site_text' AND editorial_status = 'scheduled' AND publish_end_at IS NULL AND text_slot IS NOT NULL` (satu versi terjadwal terbuka per slot, US-1802 AC2) dan `ix_cms_content_text_slot_status_start (text_slot, editorial_status, publish_start_at) WHERE deleted_at IS NULL AND text_slot IS NOT NULL` (jalur publik).
+
+Pengecualian jejak audit (data awal): migrasi yang sama menyisipkan tujuh baris `site_text` tayang (ID `0193a3d0-0000-7000-8000-000000000001` s.d. `...0007`, teks persis dari kode situs sebelum CR-043, KEPUTUSAN-494) dengan `created_by` dan `updated_by` kosong dan tanpa event E-16 (pembuatan memang tidak E-16; hanya hapus dan pulihkan yang E-16). Baris ini adalah data awal hasil migrasi, bukan aksi pengguna; setiap perubahan sesudahnya lewat versi baru yang dibuat admin Konten dan tercatat.
 
 ### A16. Layanan pelanggan
 

@@ -1,5 +1,5 @@
 import { createBackofficeClient, type BackofficeComponents } from "@rs/api-client";
-import type { GalatIsian, HalamanSitus, Kanal, Konten, PermintaanKonten, StatusTampil } from "./model.ts";
+import type { GalatIsian, HalamanSitus, JenisKonten, Kanal, Konten, PermintaanKonten, StatusTampil } from "./model.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -50,7 +50,7 @@ export interface Halaman {
 }
 
 export interface KlienCms {
-  daftar(q: { status?: StatusTampil; channel?: Kanal; site_page?: HalamanSitus; cursor?: string }): Promise<Hasil<Halaman>>;
+  daftar(q: { status?: StatusTampil; channel?: Kanal; site_page?: HalamanSitus; content_type?: JenisKonten; cursor?: string }): Promise<Hasil<Halaman>>;
   ambil(id: string): Promise<Hasil<Konten>>;
   buat(isi: PermintaanKonten): Promise<Hasil<Konten>>;
   ubah(id: string, isi: PermintaanKonten): Promise<Hasil<Konten>>;

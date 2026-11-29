@@ -640,7 +640,69 @@ async fn super_admin_creates_admin_with_sub_roles_and_audit() {
     );
     assert!(verifier_grant["after_values"].get("staff_nik").is_none());
     let raw = serde_json::to_string(&evs).unwrap();
-    assert!(!raw.contains(STAFF_NIK) && !raw.contains(&STAFF_NIK[12..]));
+    assert!(!raw.contains(STAFF_NIK), "NIK staf lengkap bocor ke audit");
+    // Empat digit terakhir (dan bentuk tersamar) tidak boleh ada di nilai teks mana pun, kecuali nilai berformat
+    // acak di kunci yang dikenal (UUID untuk kunci id, RFC 3339 untuk waktu) yang bisa memuat "0007" kebetulan (TD-82).
+    for ev in &evs {
+        assert_no_nik_tail(ev, &STAFF_NIK[12..]);
+    }
+}
+
+/// Kunci payload event audit yang berisi UUID acak (`crates/audit/src/event.rs`, struct `Payload`).
+const UUID_KEYS: &[&str] = &[
+    "event_id",
+    "actor_account_id",
+    "actor_partner_id",
+    "object_id",
+    "subject_id",
+    "tenant_id",
+    "correlation_id",
+];
+
+/// Kunci yang berisi cap waktu RFC 3339.
+const TIMESTAMP_KEYS: &[&str] = &["occurred_at"];
+
+/// Nilai dikecualikan hanya bila kuncinya ada di daftar di atas DAN formatnya sesuai harapan: UUID untuk
+/// kunci id, RFC 3339 untuk kunci waktu. Nilai lain di kunci yang sama tetap diperiksa.
+fn is_exempt(key: Option<&str>, v: &Value) -> bool {
+    let (Some(key), Value::String(s)) = (key, v) else {
+        return false;
+    };
+    (UUID_KEYS.contains(&key) && Uuid::parse_str(s).is_ok())
+        || (TIMESTAMP_KEYS.contains(&key)
+            && time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
+                .is_ok())
+}
+
+fn assert_no_nik_tail(v: &Value, tail: &str) {
+    scan_nik_tail(None, v, tail);
+}
+
+fn scan_nik_tail(key: Option<&str>, v: &Value, tail: &str) {
+    if is_exempt(key, v) {
+        return;
+    }
+    match v {
+        Value::String(s) => assert!(
+            !s.contains(tail),
+            "4 digit akhir NIK bocor di kunci {key:?}, nilai: {s}"
+        ),
+        Value::Number(n) => assert!(
+            !n.to_string().contains(tail),
+            "4 digit akhir NIK bocor di kunci {key:?}"
+        ),
+        Value::Array(a) => a.iter().for_each(|x| scan_nik_tail(key, x, tail)),
+        Value::Object(o) => {
+            for (k, x) in o {
+                assert!(
+                    !k.contains(tail),
+                    "4 digit akhir NIK bocor di nama kolom: {k}"
+                );
+                scan_nik_tail(Some(k), x, tail);
+            }
+        }
+        _ => {}
+    }
 }
 
 // trace: US-201 AC8, KEPUTUSAN-294 (NIK staf wajib saat Verifikator diberikan, format 16 digit, dikosongkan

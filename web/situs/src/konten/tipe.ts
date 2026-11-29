@@ -8,6 +8,8 @@ import type { PublicComponents } from "@rs/api-client";
 export type Konten = PublicComponents["schemas"]["PublicContentDto"];
 export type HalamanSitus = PublicComponents["schemas"]["SitePage"];
 export type JenisKonten = PublicComponents["schemas"]["ContentType"];
+/** Satu slot teks situs yang tayang (CR-043): `slot` + isian teks polos (`fields`). */
+export type TeksSitusApi = PublicComponents["schemas"]["PublicSiteTextDto"];
 
 export interface OpsiDaftar {
   halaman?: HalamanSitus;
@@ -30,6 +32,8 @@ export interface KlienKonten {
   ambilHalaman(halaman: HalamanSitus): Promise<Konten | null>;
   ambilItem(id: string): Promise<Konten | null>;
   daftar(opsi?: OpsiDaftar): Promise<HasilDaftar>;
+  /** Teks pemasaran situs yang sedang tayang per slot (CR-043); slot tanpa versi tayang tidak ada di hasil. */
+  teksSitus(): Promise<TeksSitusApi[]>;
 }
 
 /** Konten tidak dapat diambil (sumber belum tersambung atau backend gagal): halaman menampilkan galat umum. */

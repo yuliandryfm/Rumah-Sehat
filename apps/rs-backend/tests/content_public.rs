@@ -395,3 +395,170 @@ async fn public_endpoints_are_rate_limited_per_source() {
         .await;
     assert_ne!(b.status, 429);
 }
+
+// trace: CR-043
+#[tokio::test(flavor = "multi_thread")]
+async fn site_texts_are_public_for_live_slots_only_and_never_leak_through_item_endpoints() {
+    let f = Fixture::new(ROOMY).await;
+    let r = f.public("/v1/public/content/site-texts").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("set-cookie"), None);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let data = r.json()["data"].as_array().unwrap().clone();
+    // Teks awal hasil migrasi: tujuh slot, hanya slot dan isian (tanpa kolom editorial).
+    let slots: Vec<&str> = data.iter().map(|d| d["slot"].as_str().unwrap()).collect();
+    for s in [
+        "hero_cards",
+        "download_band_default",
+        "download_band_services",
+        "download_band_contact",
+        "download_band_for_business",
+        "security_banner",
+        "service_tabs",
+    ] {
+        assert!(slots.contains(&s), "{s} tidak ada: {slots:?}");
+    }
+    let hero = data.iter().find(|d| d["slot"] == "hero_cards").unwrap();
+    assert_eq!(hero["fields"]["card2_value"], "100% Transparan");
+    assert_eq!(hero.as_object().unwrap().len(), 2);
+    // Draf versi baru tidak bocor; setelah tayang menggantikan teks awal; setelah diarsipkan slot hilang
+    // dari respons (situs memakai teks bawaannya).
+    let id = f
+        .draft(json!({"content_type": "site_text", "title": "", "channel": "site", "text_slot": "security_banner",
+                      "text_fields": {"title": "Judul rahasia draf", "text": "Isi rahasia draf"}}))
+        .await;
+    let body = f.public("/v1/public/content/site-texts").await.body;
+    assert!(!body.contains("rahasia draf"), "draf bocor: {body}");
+    f.schedule(&id, json!({})).await;
+    let r = f.public("/v1/public/content/site-texts").await.json();
+    let banner = r["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["slot"] == "security_banner")
+        .unwrap()
+        .clone();
+    assert_eq!(banner["fields"]["title"], "Judul rahasia draf");
+    let a = f
+        .admin(
+            "POST",
+            &format!("/backoffice/v1/contents/{id}/archive"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(a.status, 200, "{}", a.body);
+    let r = f.public("/v1/public/content/site-texts").await.json();
+    let slots: Vec<&str> = r["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["slot"].as_str().unwrap())
+        .collect();
+    assert!(!slots.contains(&"security_banner"), "{slots:?}");
+    assert!(slots.contains(&"hero_cards"));
+    // Jalur item dan daftar umum tidak pernah mengeluarkan teks situs, juga dengan saringan jenisnya.
+    let list = f
+        .public("/v1/public/content/items?content_type=site_text")
+        .await
+        .json();
+    assert_eq!(list["data"].as_array().unwrap().len(), 0);
+    let live = f
+        .admin(
+            "GET",
+            "/backoffice/v1/contents?content_type=site_text&status=live&limit=100",
+            &json!(null),
+        )
+        .await
+        .json();
+    let hero_id = live["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["text_slot"] == "hero_cards")
+        .map(|c| c["content_id"].as_str().unwrap().to_string())
+        .expect("teks awal hero");
+    assert_eq!(
+        f.public(&format!("/v1/public/content/items/{hero_id}"))
+            .await
+            .status,
+        404
+    );
+
+    // S2: versi terjadwal yang mulainya di masa depan tidak keluar (teks awal tetap tayang). Memakai slot
+    // lain dari pemeriksaan tujuh slot di atas, dan dalam test yang sama karena berbagi basis data.
+    let h = time::Duration::hours(1);
+    let slot_text = async |slot: &str| -> Option<Value> {
+        let r = f.public("/v1/public/content/site-texts").await.json();
+        r["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["slot"] == slot)
+            .cloned()
+    };
+    let future = f
+        .draft(json!({"content_type": "site_text", "title": "", "channel": "site", "text_slot": "download_band_default",
+                      "text_fields": {"title": "Judul masa depan", "text": "Isi masa depan"}}))
+        .await;
+    f.schedule(&future, json!({"publish_start_at": rfc(T0 + h)}))
+        .await;
+    let body = f.public("/v1/public/content/site-texts").await.body;
+    assert!(
+        !body.contains("masa depan"),
+        "versi mendatang bocor: {body}"
+    );
+    let seeded = slot_text("download_band_default").await.expect("teks awal");
+    assert_eq!(
+        seeded["fields"]["title"],
+        "Mulai hidup lebih sehat bersama Ruang Sehat"
+    );
+    // Setelah waktu mulai tiba barulah keluar.
+    f.clock.set(T0 + h);
+    let now = slot_text("download_band_default").await.unwrap();
+    assert_eq!(now["fields"]["title"], "Judul masa depan");
+    f.clock.set(T0);
+
+    // S2: baris terhapus lunak tidak keluar, walau berstatus terjadwal dan jendelanya terbuka.
+    let gone = f
+        .draft(json!({"content_type": "site_text", "title": "", "channel": "site", "text_slot": "download_band_for_business",
+                      "text_fields": {"title": "Judul terhapus", "text": "Isi terhapus"}}))
+        .await;
+    f.schedule(&gone, json!({})).await;
+    assert_eq!(
+        slot_text("download_band_for_business").await.unwrap()["fields"]["title"],
+        "Judul terhapus"
+    );
+    let r = f
+        .admin(
+            "POST",
+            &format!("/backoffice/v1/contents/{gone}/delete"),
+            &json!({"delete_reason": "Salah tayang"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let body = f.public("/v1/public/content/site-texts").await.body;
+    assert!(
+        !body.contains("Judul terhapus"),
+        "baris terhapus bocor: {body}"
+    );
+    assert!(slot_text("download_band_for_business").await.is_none());
+}
+
+// trace: CR-043 (S2), ADR-012 butir 3
+#[tokio::test(flavor = "multi_thread")]
+async fn site_texts_endpoint_is_rate_limited_and_the_429_body_carries_no_texts() {
+    let f = Fixture::new(RateBudget {
+        per_source: 2,
+        global: 1_000,
+    })
+    .await;
+    for _ in 0..2 {
+        assert_eq!(f.public("/v1/public/content/site-texts").await.status, 200);
+    }
+    let r = f.public("/v1/public/content/site-texts").await;
+    assert_eq!(r.status, 429);
+    assert_eq!(r.json()["response_code"], "4290001");
+    assert_eq!(r.header("content-type"), Some("application/problem+json"));
+    assert!(r.json().get("data").is_none(), "{}", r.body);
+    assert!(!r.body.contains("Transparan"), "{}", r.body);
+}

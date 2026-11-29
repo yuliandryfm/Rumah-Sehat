@@ -75,6 +75,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/content/site-texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Teks pemasaran situs yang sedang tayang per slot (CR-043): kartu hero, pita unduh, banner keamanan, nama tab.
+         *     Slot tanpa versi tayang tidak muncul; situs memakai teks bawaannya.
+         */
+        get: operations["public_site_texts_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/corporate-registrations": {
         parameters: {
             query?: never;
@@ -129,7 +149,7 @@ export interface components {
          * @description Jenis konten (`ck_cms_content_content_type`).
          * @enum {string}
          */
-        ContentType: "banner" | "info_page" | "article" | "promo";
+        ContentType: "banner" | "info_page" | "article" | "promo" | "site_text";
         /** @description Jawaban seragam pendaftaran. */
         CorporateRegistrationAcceptedDto: {
             /** @description Pesan seragam untuk layar "Periksa email Anda". */
@@ -152,7 +172,7 @@ export interface components {
         /** @description Isian pendaftaran perusahaan. Tanpa password: password diatur lewat tautan aktivasi email (KEPUTUSAN-303). */
         CorporateRegistrationRequest: {
             /**
-             * @description Butir persetujuan yang dicentang; butir wajib harus ada.
+             * @description Butir persetujuan yang dicentang: minimal satu; semua butir wajib dari versi teks harus ada.
              * @example [
              *       "01a2008d-7400-7000-8000-000000000b02"
              *     ]
@@ -313,6 +333,24 @@ export interface components {
              */
             url: string;
         };
+        /** @description Satu slot teks situs yang sedang tayang (CR-043). Teks polos; dirender situs sebagai teks, bukan HTML. */
+        PublicSiteTextDto: {
+            /** @description Isian teks polos slot, kunci menurut slot. */
+            fields: {
+                [key: string]: string;
+            };
+            /** @description Slot teks. */
+            slot: components["schemas"]["TextSlot"];
+        };
+        /** @description Bentuk dokumentasi respons teks situs tayang. */
+        PublicSiteTextListEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["PublicSiteTextDto"][];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
         /** @description Kontak Ruang Sehat. */
         RegistrationConsentContactDto: {
             body: string;
@@ -373,6 +411,11 @@ export interface components {
          * @enum {string}
          */
         SitePage: "home" | "about" | "services" | "for_business" | "partners" | "articles" | "contact" | "download_app" | "privacy_terms";
+        /**
+         * @description Slot teks situs (CR-043, `ck_cms_content_text_slot`). Isian per slot: [`TextSlot::fields`].
+         * @enum {string}
+         */
+        TextSlot: "hero_cards" | "download_band_default" | "download_band_services" | "download_band_contact" | "download_band_for_business" | "security_banner" | "service_tabs";
     };
     responses: never;
     parameters: never;
@@ -576,6 +619,44 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas laju terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    public_site_texts_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Teks situs yang sedang tayang (paling banyak satu per slot). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSiteTextListEnvelope"];
                 };
             };
             /** @description Batas laju terlampaui. */

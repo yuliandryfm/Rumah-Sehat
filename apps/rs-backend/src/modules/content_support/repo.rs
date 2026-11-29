@@ -26,6 +26,8 @@ pub(super) struct ContentRow {
     pub(super) editorial_status: String,
     pub(super) channel: String,
     pub(super) site_page: Option<String>,
+    pub(super) text_slot: Option<String>,
+    pub(super) text_fields: Option<serde_json::Value>,
 }
 
 /// Isian tersimpan (sudah dinormalkan service).
@@ -39,6 +41,8 @@ pub(super) struct Fields<'a> {
     pub(super) link_target_ref: Option<&'a str>,
     pub(super) channel: &'a str,
     pub(super) site_page: Option<&'a str>,
+    pub(super) text_slot: Option<&'a str>,
+    pub(super) text_fields: Option<serde_json::Value>,
 }
 
 /// Draf baru.
@@ -51,8 +55,9 @@ pub(super) async fn insert_draft(
     sqlx::query!(
         "INSERT INTO app.cms_content \
            (id, created_by, updated_by, content_type, title, body, category, image_alt_text, \
-            link_target_type, link_target_ref, editorial_status, channel, site_page) \
-         VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, 'draft', $10, $11)",
+            link_target_type, link_target_ref, editorial_status, channel, site_page, text_slot, \
+            text_fields) \
+         VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, 'draft', $10, $11, $12, $13)",
         id,
         actor,
         f.content_type,
@@ -64,6 +69,8 @@ pub(super) async fn insert_draft(
         f.link_target_ref,
         f.channel,
         f.site_page,
+        f.text_slot,
+        f.text_fields.as_ref(),
     )
     .execute(pool)
     .await?;
@@ -76,7 +83,7 @@ pub(super) async fn find(pool: &PgPool, id: Uuid) -> Result<Option<ContentRow>, 
         ContentRow,
         "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, \
                 image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, \
-                publish_end_at, editorial_status, channel, site_page \
+                publish_end_at, editorial_status, channel, site_page, text_slot, text_fields \
          FROM app.cms_content WHERE id = $1 AND deleted_at IS NULL",
         id,
     )
@@ -93,7 +100,7 @@ pub(super) async fn lock(
         ContentRow,
         "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, \
                 image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, \
-                publish_end_at, editorial_status, channel, site_page \
+                publish_end_at, editorial_status, channel, site_page, text_slot, text_fields \
          FROM app.cms_content WHERE id = $1 FOR UPDATE",
         id,
     )
@@ -111,7 +118,8 @@ pub(super) async fn update_draft(
     let r = sqlx::query!(
         "UPDATE app.cms_content SET content_type = $3, title = $4, body = $5, category = $6, \
                 image_alt_text = $7, link_target_type = $8, link_target_ref = $9, channel = $10, \
-                site_page = $11, updated_at = now(), updated_by = $2 \
+                site_page = $11, text_slot = $12, text_fields = $13, updated_at = now(), \
+                updated_by = $2 \
          WHERE id = $1 AND deleted_at IS NULL AND editorial_status = 'draft'",
         id,
         actor,
@@ -124,6 +132,8 @@ pub(super) async fn update_draft(
         f.link_target_ref,
         f.channel,
         f.site_page,
+        f.text_slot,
+        f.text_fields.as_ref(),
     )
     .execute(&mut *conn)
     .await?;
@@ -271,6 +281,7 @@ pub(super) struct ListFilter<'a> {
     pub(super) status: Option<&'a str>,
     pub(super) channel: Option<&'a str>,
     pub(super) site_page: Option<&'a str>,
+    pub(super) content_type: Option<&'a str>,
     pub(super) before_id: Option<Uuid>,
     pub(super) limit: i64,
     pub(super) now: OffsetDateTime,
@@ -285,7 +296,7 @@ pub(super) async fn list(
         ContentRow,
         "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, \
                 image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, \
-                publish_end_at, editorial_status, channel, site_page \
+                publish_end_at, editorial_status, channel, site_page, text_slot, text_fields \
          FROM app.cms_content \
          WHERE (CASE WHEN $1::text = 'deleted' THEN deleted_at IS NOT NULL \
                 ELSE deleted_at IS NULL AND ( \
@@ -300,6 +311,7 @@ pub(super) async fn list(
            AND ($3::text IS NULL OR channel = $3) \
            AND ($4::text IS NULL OR site_page = $4) \
            AND ($5::uuid IS NULL OR id < $5) \
+           AND ($7::text IS NULL OR content_type = $7) \
          ORDER BY id DESC \
          LIMIT $6",
         f.status,
@@ -308,6 +320,7 @@ pub(super) async fn list(
         f.site_page,
         f.before_id,
         f.limit,
+        f.content_type,
     )
     .fetch_all(pool)
     .await
@@ -329,7 +342,7 @@ pub(super) async fn live_site_page(
         ContentRow,
         "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, \
                 image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, \
-                publish_end_at, editorial_status, channel, site_page \
+                publish_end_at, editorial_status, channel, site_page, text_slot, text_fields \
          FROM app.cms_content \
          WHERE site_page = $1 AND content_type = 'info_page' \
            AND channel IN ('site', 'app_and_site') AND editorial_status = 'scheduled' \
@@ -354,9 +367,10 @@ pub(super) async fn live_site_item(
         ContentRow,
         "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, \
                 image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, \
-                publish_end_at, editorial_status, channel, site_page \
+                publish_end_at, editorial_status, channel, site_page, text_slot, text_fields \
          FROM app.cms_content \
          WHERE id = $1 AND channel IN ('site', 'app_and_site') AND editorial_status = 'scheduled' \
+           AND content_type <> 'site_text' \
            AND deleted_at IS NULL AND publish_start_at <= $2 \
            AND (publish_end_at IS NULL OR publish_end_at > $2)",
         id,
@@ -387,9 +401,10 @@ pub(super) async fn live_site_items(
         "SELECT c.id, c.created_at, c.updated_at, c.deleted_at, c.delete_reason, c.content_type, c.title, \
                 c.body, c.category, c.image_file_id, c.image_alt_text, c.link_target_type, \
                 c.link_target_ref, c.publish_start_at, c.publish_end_at, c.editorial_status, c.channel, \
-                c.site_page \
+                c.site_page, c.text_slot, c.text_fields \
          FROM app.cms_content c \
          WHERE c.channel IN ('site', 'app_and_site') AND c.editorial_status = 'scheduled' \
+           AND c.content_type <> 'site_text' \
            AND c.deleted_at IS NULL AND c.publish_start_at <= $1 \
            AND (c.publish_end_at IS NULL OR c.publish_end_at > $1) \
            AND ($2::text IS NULL OR c.site_page = $2) \
@@ -397,6 +412,7 @@ pub(super) async fn live_site_items(
            AND ($4::uuid IS NULL OR (c.publish_start_at, c.id) < \
                 (SELECT p.publish_start_at, p.id FROM app.cms_content p \
                   WHERE p.id = $4 AND p.channel IN ('site', 'app_and_site') \
+                    AND p.content_type <> 'site_text' \
                     AND p.editorial_status = 'scheduled' AND p.deleted_at IS NULL \
                     AND p.publish_start_at <= $1 \
                     AND (p.publish_end_at IS NULL OR p.publish_end_at > $1))) \
@@ -409,6 +425,48 @@ pub(super) async fn live_site_items(
         f.limit,
     )
     .fetch_all(pool)
+    .await
+}
+
+/// Teks situs yang sedang tayang: satu baris per slot (versi dengan waktu mulai terbaru), syarat tayang sama
+/// dengan jalur publik lain (CR-043).
+pub(super) async fn live_site_texts(
+    pool: &PgPool,
+    now: OffsetDateTime,
+) -> Result<Vec<ContentRow>, sqlx::Error> {
+    sqlx::query_as!(
+        ContentRow,
+        "SELECT DISTINCT ON (text_slot) \
+                id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, \
+                image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, \
+                publish_end_at, editorial_status, channel, site_page, text_slot, text_fields \
+         FROM app.cms_content \
+         WHERE content_type = 'site_text' AND channel = 'site' AND editorial_status = 'scheduled' \
+           AND deleted_at IS NULL AND publish_start_at <= $1 \
+           AND (publish_end_at IS NULL OR publish_end_at > $1) \
+         ORDER BY text_slot, publish_start_at DESC, id DESC",
+        now,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Versi teks situs lain yang terjadwal untuk slot yang sama (dikunci).
+pub(super) async fn scheduled_slot_versions(
+    conn: &mut PgConnection,
+    text_slot: &str,
+    exclude: Uuid,
+) -> Result<Vec<VersionRow>, sqlx::Error> {
+    sqlx::query_as!(
+        VersionRow,
+        "SELECT id, publish_start_at, publish_end_at FROM app.cms_content \
+         WHERE text_slot = $1 AND content_type = 'site_text' AND editorial_status = 'scheduled' \
+           AND deleted_at IS NULL AND id <> $2 \
+         FOR UPDATE",
+        text_slot,
+        exclude,
+    )
+    .fetch_all(&mut *conn)
     .await
 }
 

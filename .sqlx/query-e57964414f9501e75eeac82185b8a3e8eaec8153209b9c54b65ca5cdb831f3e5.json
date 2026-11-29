@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, publish_end_at, editorial_status, channel, site_page FROM app.cms_content WHERE id = $1 AND deleted_at IS NULL",
+  "query": "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, publish_end_at, editorial_status, channel, site_page, text_slot, text_fields FROM app.cms_content WHERE id = $1 AND deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -200,6 +200,28 @@
             "name": "site_page"
           }
         }
+      },
+      {
+        "ordinal": 18,
+        "name": "text_slot",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cms_content",
+            "name": "text_slot"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "text_fields",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "cms_content",
+            "name": "text_fields"
+          }
+        }
       }
     ],
     "parameters": {
@@ -225,8 +247,10 @@
       true,
       false,
       false,
+      true,
+      true,
       true
     ]
   },
-  "hash": "41b7d4e6430ec35dd7ff70fa00e941fd7faaaad51c99684e50c6626ce69f7625"
+  "hash": "e57964414f9501e75eeac82185b8a3e8eaec8153209b9c54b65ca5cdb831f3e5"
 }

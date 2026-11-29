@@ -8,7 +8,7 @@
 
 use super::domain::{
     self, Channel, ContentFields, ContentType, DisplayStatus, EditorialStatus, FixedPagePlan,
-    LinkTargetType, OtherVersion, PublishWindow, SitePage,
+    LinkTargetType, OtherVersion, PublishWindow, SitePage, TextSlot,
 };
 use super::error::ContentError;
 use super::markdown;
@@ -25,6 +25,7 @@ use authz::Principal;
 use envelope::{FieldError, Meta};
 use foundation::{Clock, Uuid, new_id};
 use sqlx::PgPool;
+use std::collections::BTreeMap;
 use time::OffsetDateTime;
 
 /// Daftar izin before/after objek `cms_content` di audit (ADR-009 butir 7): waktu hapus dicatat nilainya,
@@ -68,6 +69,8 @@ pub(super) struct ContentView {
     pub(super) image_alt_text: Option<String>,
     pub(super) link_target_type: Option<LinkTargetType>,
     pub(super) link_target_ref: Option<String>,
+    pub(super) text_slot: Option<TextSlot>,
+    pub(super) text_fields: Option<BTreeMap<String, String>>,
     pub(super) publish_start_at: Option<OffsetDateTime>,
     pub(super) publish_end_at: Option<OffsetDateTime>,
     pub(super) editorial_status: EditorialStatus,
@@ -119,6 +122,12 @@ impl ContentView {
                 "link_target_type",
             )?,
             link_target_ref: r.link_target_ref,
+            text_slot: parse_opt(r.text_slot.as_deref(), TextSlot::parse, "text_slot")?,
+            text_fields: r
+                .text_fields
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|_| ContentError::Internal("text_fields"))?,
             publish_start_at: r.publish_start_at,
             publish_end_at: r.publish_end_at,
             editorial_status,
@@ -131,8 +140,8 @@ impl ContentView {
     }
 }
 
-fn fields(f: &ContentFields) -> Fields<'_> {
-    Fields {
+fn fields(f: &ContentFields) -> Result<Fields<'_>, ContentError> {
+    Ok(Fields {
         content_type: f.content_type.as_str(),
         title: &f.title,
         body: f.body.as_deref(),
@@ -142,7 +151,14 @@ fn fields(f: &ContentFields) -> Fields<'_> {
         link_target_ref: f.link_target_ref.as_deref(),
         channel: f.channel.as_str(),
         site_page: f.site_page.map(SitePage::as_str),
-    }
+        text_slot: f.text_slot.map(TextSlot::as_str),
+        text_fields: f
+            .text_fields
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|_| ContentError::Internal("text_fields"))?,
+    })
 }
 
 /// Validasi isian draf: bentuk dan aturan kanal (domain), lalu aturan render aman isi Markdown (F1-T111,
@@ -171,7 +187,7 @@ pub(super) async fn create(
 ) -> Result<ContentView, ContentError> {
     let f = validate(input)?;
     let id = new_id();
-    repo::insert_draft(pool, id, actor.account_id(), &fields(&f)).await?;
+    repo::insert_draft(pool, id, actor.account_id(), &fields(&f)?).await?;
     tracing::info!(cms_content_id = %id, "cms_content_created");
     get(pool, clock, id).await
 }
@@ -192,6 +208,7 @@ pub(super) struct ListQuery {
     pub(super) status: Option<DisplayStatus>,
     pub(super) channel: Option<Channel>,
     pub(super) site_page: Option<SitePage>,
+    pub(super) content_type: Option<ContentType>,
     pub(super) cursor: Option<Uuid>,
     pub(super) limit: Option<i64>,
 }
@@ -209,6 +226,7 @@ pub(super) async fn list(
             status: q.status.map(DisplayStatus::as_str),
             channel: q.channel.map(Channel::as_str),
             site_page: q.site_page.map(SitePage::as_str),
+            content_type: q.content_type.map(ContentType::as_str),
             before_id: q.cursor,
             limit: limit.saturating_add(1),
             now,
@@ -256,7 +274,7 @@ pub(super) async fn update(
     if !domain::can_edit(status) {
         return Err(ContentError::StatusConflict);
     }
-    if !repo::update_draft(&mut tx, id, actor.account_id(), &fields(&f)).await? {
+    if !repo::update_draft(&mut tx, id, actor.account_id(), &fields(&f)?).await? {
         return Err(ContentError::StatusConflict);
     }
     tx.commit().await?;
@@ -287,15 +305,34 @@ pub(super) async fn schedule(
     }
     domain::publish_requirements(view.image_file_id.is_some(), view.image_alt_text.as_deref())
         .map_err(ContentError::Validation)?;
-    if let Some(page) = domain::fixed_site_page(view.content_type, view.site_page) {
-        let page_no = SitePage::ALL
-            .iter()
-            .position(|p| *p == page)
-            .and_then(|i| i32::try_from(i).ok())
-            .ok_or(ContentError::Internal("site_page"))?;
+    // Halaman tetap (`info_page`) dan slot teks situs (`site_text`) memakai aturan versi yang sama: satu versi
+    // terbuka per kunci. Nomor kunci slot dimulai di 100 supaya tidak bentrok dengan nomor halaman.
+    let fixed_key: Option<(i32, &'static str, bool)> =
+        if let Some(page) = domain::fixed_site_page(view.content_type, view.site_page) {
+            let no = SitePage::ALL
+                .iter()
+                .position(|p| *p == page)
+                .and_then(|i| i32::try_from(i).ok())
+                .ok_or(ContentError::Internal("site_page"))?;
+            Some((no, page.as_str(), false))
+        } else if let (ContentType::SiteText, Some(slot)) = (view.content_type, view.text_slot) {
+            let no = TextSlot::ALL
+                .iter()
+                .position(|p| *p == slot)
+                .and_then(|i| i32::try_from(i + 100).ok())
+                .ok_or(ContentError::Internal("text_slot"))?;
+            Some((no, slot.as_str(), true))
+        } else {
+            None
+        };
+    if let Some((page_no, key, is_slot)) = fixed_key {
         repo::lock_fixed_page(&mut tx, page_no).await?;
-        let others = repo::scheduled_fixed_versions(&mut tx, page.as_str(), id)
-            .await?
+        let versions = if is_slot {
+            repo::scheduled_slot_versions(&mut tx, key, id).await?
+        } else {
+            repo::scheduled_fixed_versions(&mut tx, key, id).await?
+        };
+        let others = versions
             .into_iter()
             .map(|v| {
                 Ok(OtherVersion {
@@ -540,6 +577,36 @@ pub(super) async fn public_item(
         .await?
         .ok_or(ContentError::NotFound)?;
     public_view(row, now)?.ok_or(ContentError::NotFound)
+}
+
+/// Satu slot teks situs yang sedang tayang (CR-043).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PublicSiteText {
+    pub(super) slot: TextSlot,
+    pub(super) fields: BTreeMap<String, String>,
+}
+
+/// Semua teks situs yang sedang tayang (paling banyak satu per slot). Slot tanpa versi tayang tidak muncul;
+/// situs memakai teks bawaannya. Pertahanan kedua di atas query: baris yang menurut aturan domain tidak tayang
+/// atau tidak lengkap tidak dikeluarkan.
+pub(super) async fn public_site_texts(
+    pool: &PgPool,
+    clock: &dyn Clock,
+) -> Result<Vec<PublicSiteText>, ContentError> {
+    let now = clock.now();
+    let rows = repo::live_site_texts(pool, now).await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let v = ContentView::from_row(row, now)?;
+        if v.display_status != DisplayStatus::Live || v.content_type != ContentType::SiteText {
+            continue;
+        }
+        let (Some(slot), Some(fields)) = (v.text_slot, v.text_fields) else {
+            return Err(ContentError::Internal("text_fields"));
+        };
+        out.push(PublicSiteText { slot, fields });
+    }
+    Ok(out)
 }
 
 /// Saringan daftar publik.

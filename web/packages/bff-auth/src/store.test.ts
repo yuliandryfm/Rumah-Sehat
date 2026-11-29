@@ -94,13 +94,30 @@ describe("ValkeyBackend menunggu koneksi siap (CR-028)", () => {
   });
 
   test("timeout berulang tidak menambah pendengar ready/end pada koneksi (tanpa kebocoran)", async () => {
-    const dengar = vi.spyOn(Redis.prototype, "once");
-    const b = buat(new URL("redis://127.0.0.1:1"), 150);
-    for (let i = 0; i < 15; i++) {
-      await expect(b.getHash("k")).rejects.toBeInstanceOf(BackendUnavailableError);
+    // Deterministik: connect() ioredis ditiru (status "connecting", tak pernah selesai) sehingga
+    // pendengar internal ioredis (ready/close milik connect() asli, hilang saat koneksi ditolak)
+    // tidak ikut terhitung; yang diuji hanya pendengar milik ValkeyBackend. Timer palsu memaksa
+    // timeout menang atas koneksi setiap putaran.
+    vi.useFakeTimers();
+    try {
+      const dengar = vi.spyOn(Redis.prototype, "once");
+      vi.spyOn(Redis.prototype, "connect").mockImplementation(function (this: Redis) {
+        (this as { status: string }).status = "connecting";
+        return new Promise<void>(() => undefined);
+      });
+      const b = buat(new URL("redis://127.0.0.1:1"), 150);
+      for (let i = 0; i < 15; i++) {
+        const hasil = expect(b.getHash("k")).rejects.toBeInstanceOf(BackendUnavailableError);
+        await vi.advanceTimersByTimeAsync(150);
+        await hasil;
+      }
+      const klien = dengar.mock.contexts[0] as Redis;
+      expect(dengar).toHaveBeenCalled();
+      expect(klien.listenerCount("ready")).toBe(0);
+      expect(klien.listenerCount("end")).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
     }
-    const klien = dengar.mock.contexts[0] as Redis;
-    expect(klien.listenerCount("ready")).toBe(0);
-    expect(klien.listenerCount("end")).toBe(0);
   });
 });

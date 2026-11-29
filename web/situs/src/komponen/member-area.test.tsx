@@ -7,6 +7,7 @@ vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: unknown }) => <a href={href}>{children as never}</a>,
 }));
 vi.mock("./NavUtama.tsx", () => ({ NavUtama: () => null }));
+vi.mock("./MenuSeluler.tsx", () => ({ MenuSeluler: () => null }));
 
 afterEach(() => vi.unstubAllEnvs());
 
