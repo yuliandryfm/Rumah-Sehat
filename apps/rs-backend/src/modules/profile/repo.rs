@@ -37,6 +37,88 @@ fn map_db(e: sqlx::Error) -> RepoError {
     }
 }
 
+/// Menyisipkan profil pasien dan penerima layanan pemilik akun di transaksi milik pemanggil (pendaftaran,
+/// F1-T50, KEPUTUSAN-496). Keduanya menunjuk akun `account_id` yang disisipkan transaksi yang sama.
+pub(super) struct NewPatientWithOwner<'a> {
+    pub(super) patient_id: Uuid,
+    pub(super) care_recipient_id: Uuid,
+    pub(super) account_id: Uuid,
+    pub(super) full_name: &'a str,
+    pub(super) birth_date: time::Date,
+    pub(super) sex: &'a str,
+    pub(super) now: OffsetDateTime,
+}
+
+pub(super) async fn insert_patient_with_owner(
+    conn: &mut PgConnection,
+    p: &NewPatientWithOwner<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.patient (id, created_at, created_by, updated_at, updated_by, account_id, processing_status) \
+         VALUES ($1, $2, $3, $2, $3, $3, 'normal')",
+        p.patient_id,
+        p.now,
+        p.account_id,
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO app.care_recipient (id, created_at, created_by, updated_at, updated_by, patient_id, \
+                                         is_account_owner, full_name, birth_date, sex) \
+         VALUES ($1, $2, $3, $2, $3, $4, true, $5, $6, $7)",
+        p.care_recipient_id,
+        p.now,
+        p.account_id,
+        p.patient_id,
+        p.full_name,
+        p.birth_date,
+        p.sex,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Pasien dan penerima layanan pemilik yang dihapus lunak.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct Abandoned {
+    pub(super) patient_id: Option<Uuid>,
+    /// Semua penerima layanan yang dihapus lunak (bukan hanya yang pertama; tiap ID diaudit, ADR-005).
+    pub(super) care_recipient_ids: Vec<Uuid>,
+}
+
+/// Hapus lunak pasien dan penerima layanannya milik akun `account_id` yang gagal disediakan (ADR-030 butir 5,
+/// ADR-003): akun tidak pernah aktif, sehingga tidak ada data layanan yang bergantung padanya. Aktor penghapusan =
+/// sistem (worker): `deleted_by` dan `updated_by` dibiarkan NULL (DD §0, review DBA D4). Bukti persetujuan (T,
+/// tidak dapat diubah) tidak disentuh. Mengembalikan ID yang dihapus untuk dicatat di audit (review D5).
+pub(super) async fn soft_delete_patient_of_account(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    reason: &str,
+) -> Result<Abandoned, sqlx::Error> {
+    let care_recipient_ids = sqlx::query_scalar!(
+        "UPDATE app.care_recipient SET deleted_at = now(), delete_reason = $2, updated_at = now(), updated_by = NULL \
+          WHERE deleted_at IS NULL AND patient_id IN (SELECT id FROM app.patient WHERE account_id = $1) \
+          RETURNING id",
+        account_id,
+        reason,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let patient_id = sqlx::query_scalar!(
+        "UPDATE app.patient SET deleted_at = now(), delete_reason = $2, updated_at = now(), updated_by = NULL \
+          WHERE account_id = $1 AND deleted_at IS NULL RETURNING id",
+        account_id,
+        reason,
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(Abandoned {
+        patient_id,
+        care_recipient_ids,
+    })
+}
+
 /// Pemilik satu penerima layanan.
 pub(super) struct OwnerRow {
     pub(super) account_id: Uuid,
@@ -685,6 +767,8 @@ pub(super) struct OwnProfile {
     pub(super) sex: String,
     pub(super) phone: Option<String>,
     pub(super) latest_verification_request_id: Option<Uuid>,
+    /// Waktu pasien mengonfirmasi data pendaftaran (`None` = belum terkonfirmasi, KEPUTUSAN-524).
+    pub(super) profile_confirmed_at: Option<OffsetDateTime>,
     /// Status permintaan efektif (`None` = "Belum diunggah").
     pub(super) identity_status: Option<String>,
 }
@@ -697,12 +781,29 @@ pub(super) async fn own_profile(
     sqlx::query_as!(
         OwnProfile,
         r#"SELECT p.id AS patient_id, cr.id AS care_recipient_id, cr.full_name, cr.birth_date, cr.sex,
-                  p.phone, cr.latest_verification_request_id, s.status AS "identity_status?"
+                  p.phone, cr.latest_verification_request_id, p.profile_confirmed_at,
+                  s.status AS "identity_status?"
            FROM app.patient p
            JOIN app.care_recipient cr ON cr.patient_id = p.id AND cr.is_account_owner
            LEFT JOIN app.identity_verification_request_state s
                   ON s.identity_verification_request_id = cr.latest_verification_request_id
            WHERE p.account_id = $1 AND p.deleted_at IS NULL AND cr.deleted_at IS NULL"#,
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Apakah data diri pendaftaran akun `account_id` sudah dikonfirmasi (US-101 AC1d). `None` bila akun belum
+/// punya `patient` aktif.
+pub(super) async fn profile_confirmed(
+    pool: &PgPool,
+    account_id: Uuid,
+) -> Result<Option<bool>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT profile_confirmed_at IS NOT NULL AS "confirmed!" FROM app.patient
+            WHERE account_id = $1 AND deleted_at IS NULL"#,
         account_id,
     )
     .fetch_optional(pool)
@@ -718,7 +819,8 @@ pub(super) async fn lock_own_profile(
     sqlx::query_as!(
         OwnProfile,
         r#"SELECT p.id AS patient_id, cr.id AS care_recipient_id, cr.full_name, cr.birth_date, cr.sex,
-                  p.phone, cr.latest_verification_request_id, s.status AS "identity_status?"
+                  p.phone, cr.latest_verification_request_id, p.profile_confirmed_at,
+                  s.status AS "identity_status?"
            FROM app.patient p
            JOIN app.care_recipient cr ON cr.patient_id = p.id AND cr.is_account_owner
            LEFT JOIN app.identity_verification_request_state s
@@ -730,6 +832,31 @@ pub(super) async fn lock_own_profile(
     .fetch_optional(conn)
     .await
     .map_err(map_db)
+}
+
+/// Menandai data diri pasien terkonfirmasi (sekali; trigger menolak perubahan berikutnya, KEPUTUSAN-525).
+pub(super) async fn confirm_patient_profile(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    updated_by: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), RepoError> {
+    let n = sqlx::query!(
+        "UPDATE app.patient SET profile_confirmed_at = $3, updated_at = $3, updated_by = $2 \
+          WHERE id = $1 AND profile_confirmed_at IS NULL AND deleted_at IS NULL",
+        patient_id,
+        updated_by,
+        now,
+    )
+    .execute(conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected();
+    if n == 1 {
+        Ok(())
+    } else {
+        Err(RepoError::Database)
+    }
 }
 
 /// Mengubah nama, tanggal lahir, dan jenis kelamin penerima layanan pemilik akun.

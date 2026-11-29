@@ -280,6 +280,8 @@ schemathesis_run() { # contract test: backend efemeral di 127.0.0.1 (port acak) 
     return 1
   fi
   # API_VALKEY_URL menunjuk loopback yang tidak melayani: resolver akun memakai cadangan PostgreSQL (RT-18).
+  # Pendaftaran pasien (F1-T50, ADR-030) tidak memanggil Keycloak dari proses api, jadi backend efemeral ini
+  # tidak butuh Keycloak; kuota email per alamat (Valkey) gagal-tertutup diam, jawaban tetap seragam.
   # Realm pasien (F1-T61) sama seperti realm admin: JWKS di loopback yang tidak melayani, jadi endpoint
   # /patient/v1 selalu dijawab 401 di sini; skenario bertoken diuji test integrasi. Realm korporat (F1-T100)
   # sama: endpoint /v1/corporate selalu 401 di sini; isolasi tenant diuji tests/corporate_isolation.rs.

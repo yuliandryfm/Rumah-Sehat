@@ -1,7 +1,9 @@
 //! Konfigurasi proses `api` (KEPUTUSAN-132): struct bertipe, gagal cepat, tanpa membaca env langsung.
 
 use crate::http_support::TrustedProxies;
-use crate::modules::identity::api::{IdpWorkerConfig, KeycloakEventConfig};
+use crate::modules::identity::api::{
+    ExpirySettings, IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings,
+};
 use crate::modules::platform::api::{
     DEFAULT_PDF_INSPECT_TIMEOUT_SECONDS, FileStorageConfig, QpdfConfig,
 };
@@ -54,6 +56,9 @@ pub struct ApiConfig {
     /// teknis; lalu lintas situs yang diharapkan `[TIDAK DIKETAHUI]`. Berlaku terpisah untuk konten, gambar, dan teks
     /// persetujuan pendaftaran (F1-T49).
     pub public_rate: RateBudget,
+    /// Batas laju pendaftaran pasien dan kirim ulang verifikasi, terdistribusi di Valkey (F1-T50, review S2):
+    /// `PATIENT_REGISTRATION_RATE_*`.
+    pub patient_rate: RateLimitSettings,
     /// `TRUSTED_PROXY_CIDRS` (KEPUTUSAN-400, TD-22): alamat atau CIDR proxy tepercaya dipisah koma (alamat Caddy di
     /// depan API, `/32`). Tidak diisi = tidak ada proxy tepercaya (alamat klien = peer TCP); di
     /// `DEPLOY_ENV=production` wajib diisi (KEPUTUSAN-403). Diisi tetapi kosong
@@ -204,6 +209,7 @@ impl ApiConfig {
             },
             files: FileStorageConfig::load(env)?,
             pdf_inspector: load_pdf_inspector(env)?,
+            patient_rate: RateLimitSettings::load(env)?,
             public_rate: RateBudget {
                 per_source: env.optional_or("PUBLIC_RATE_LIMIT_PER_SOURCE_PER_MINUTE", 300)?,
                 global: env.optional_or("PUBLIC_RATE_LIMIT_GLOBAL_PER_MINUTE", 3_000)?,
@@ -515,6 +521,124 @@ impl EmailRelayConfig {
     }
 }
 
+/// Konfigurasi email aplikasi pendaftaran yang dikirim `worker` langsung lewat adaptor SES v2 (ADR-026 butir 7;
+/// F1-T50). Nama variabel SES sama dengan `email-relay` (proses berbeda); configuration set terpisah.
+#[derive(Debug, Clone)]
+pub struct NoticeEmailConfig {
+    /// `DEPLOY_ENV`: `SES_LOCAL_ENDPOINT` hanya diterima bila `local`.
+    pub deploy_env: DeployEnv,
+    /// `NOTICE_EMAIL_FROM`: alamat pengirim terverifikasi SES (alamat saja).
+    pub from_address: String,
+    /// `NOTICE_EMAIL_FROM_NAME` (bawaan `Ruang Sehat`): nama tampilan pengirim (ASCII).
+    pub from_name: String,
+    /// `NOTICE_SES_CONFIGURATION_SET`: configuration set SES email aplikasi.
+    pub ses_configuration_set: String,
+    /// `SES_TIMEOUT_MS` (bawaan 8000).
+    pub ses_timeout_ms: u64,
+    /// `SES_CA_FILE` (bawaan `/etc/ssl/certs/ca-certificates.crt`).
+    pub ses_ca_file: PathBuf,
+    /// `SES_LOCAL_ENDPOINT` (opsional, hanya `DEPLOY_ENV=local`): tiruan SES HTTPS untuk test.
+    pub ses_local_endpoint: Option<String>,
+    /// `OPENBAO_ADDR`.
+    pub openbao_addr: String,
+    /// `OPENBAO_TOKEN`: token OpenBao proses worker (rahasia).
+    pub openbao_token: Sensitive<String>,
+    /// `NOTICE_SES_CREDENTIALS_KV_MOUNT` (bawaan `secret`).
+    pub ses_kv_mount: String,
+    /// `NOTICE_SES_CREDENTIALS_KV_PATH`: entri KV KHUSUS worker untuk email aplikasi, dengan kunci IAM SES sendiri
+    /// (review keamanan S3). Tidak boleh sama dengan entri `email-relay` (`SES_CREDENTIALS_KV_PATH`) dan hanya dapat
+    /// dibaca identitas OpenBao worker (`rs-worker.hcl`).
+    pub ses_kv_path: String,
+}
+
+/// Nama tampilan pengirim: ASCII tercetak tanpa karakter khusus header (`"`, `<`, `>`, `\`), 1-64 karakter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DisplayName(String);
+
+impl std::str::FromStr for DisplayName {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let ok = (1..=64).contains(&s.len())
+            && s.bytes()
+                .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b'<' | b'>' | b'\\'));
+        if ok { Ok(Self(s.to_string())) } else { Err(()) }
+    }
+}
+
+/// Alamat email pengirim tunggal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FromAddress(String);
+
+impl std::str::FromStr for FromAddress {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        email_relay::address::Mailbox::parse(s.trim())
+            .map(|m| Self(m.as_str().to_string()))
+            .ok_or(())
+    }
+}
+
+/// `NOTICE_SES_CREDENTIALS_KV_PATH`: wajib, dan tidak boleh sama dengan entri `email-relay`
+/// (`SES_CREDENTIALS_KV_PATH`): kunci IAM SES worker terpisah (review keamanan S3).
+fn notice_kv_path(env: &EnvSource) -> Result<String, ConfigError> {
+    let path: String = env.required("NOTICE_SES_CREDENTIALS_KV_PATH")?;
+    let relay: String = env.optional_or("SES_CREDENTIALS_KV_PATH", String::new())?;
+    if !relay.is_empty() && relay == path {
+        return Err(ConfigError::invalid("NOTICE_SES_CREDENTIALS_KV_PATH"));
+    }
+    Ok(path)
+}
+
+impl NoticeEmailConfig {
+    /// Memuat dari sumber. Opsional: tanpa `NOTICE_EMAIL_FROM` email aplikasi tidak dikirim (job "Anda sudah
+    /// punya akun" tetap antre) dan tidak ada variabel lain yang diwajibkan; bila diisi, semuanya wajib lengkap
+    /// (gagal cepat tanpa mencetak nilai).
+    pub fn load(env: &EnvSource) -> Result<Option<Self>, ConfigError> {
+        if env
+            .optional_or("NOTICE_EMAIL_FROM", String::new())?
+            .is_empty()
+        {
+            return Ok(None);
+        }
+        let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+        let ses_local_endpoint: Option<String> =
+            match env.optional_or("SES_LOCAL_ENDPOINT", String::new())? {
+                v if v.is_empty() => None,
+                _ if deploy_env != DeployEnv::Local => {
+                    return Err(ConfigError::invalid("SES_LOCAL_ENDPOINT"));
+                }
+                v => Some(v),
+            };
+        let from: FromAddress = env.required("NOTICE_EMAIL_FROM")?;
+        let name: DisplayName =
+            env.optional_or("NOTICE_EMAIL_FROM_NAME", DisplayName("Ruang Sehat".into()))?;
+        Ok(Some(Self {
+            deploy_env,
+            from_address: from.0,
+            from_name: name.0,
+            ses_configuration_set: env.required("NOTICE_SES_CONFIGURATION_SET")?,
+            ses_timeout_ms: env.optional_or("SES_TIMEOUT_MS", 8_000)?,
+            ses_ca_file: env.optional_or(
+                "SES_CA_FILE",
+                PathBuf::from("/etc/ssl/certs/ca-certificates.crt"),
+            )?,
+            ses_local_endpoint,
+            openbao_addr: env.required("OPENBAO_ADDR")?,
+            openbao_token: env.required_secret("OPENBAO_TOKEN")?,
+            ses_kv_mount: env
+                .optional_or("NOTICE_SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
+            ses_kv_path: notice_kv_path(env)?,
+        }))
+    }
+
+    /// Nilai header `From`.
+    pub fn from_header(&self) -> String {
+        format!("{} <{}>", self.from_name, self.from_address)
+    }
+}
+
 /// Konfigurasi `rs-backend worker` (F1-T34): login `rs_worker` ke `ruang_sehat` dan pengambil event Keycloak
 /// (ADR-011 butir 10). Proses ini tidak memegang kredensial relay/penulis audit (ADR-009 butir 3).
 #[derive(Debug, Clone)]
@@ -534,6 +658,11 @@ pub struct WorkerConfig {
     /// Worker IdP (ADR-030): realm `IDP_WORKER_REALMS`; rahasia klien `manage-users` dibaca dari OpenBao KV saat
     /// start, tidak dari lingkungan. `ApiConfig` tidak punya padanannya (KEPUTUSAN-305).
     pub idp: IdpWorkerConfig,
+    /// Email aplikasi "Anda sudah punya akun" lewat SES (F1-T50, US-101 AC3, ADR-026 butir 7); `None` bila
+    /// `NOTICE_EMAIL_FROM` tidak diisi.
+    pub notice_email: Option<NoticeEmailConfig>,
+    /// Pembersihan pendaftaran pasien yang tidak diaktivasi (F1-T50, `[USER]` S1): `PATIENT_REGISTRATION_EXPIRY_*`.
+    pub registration_expiry: ExpirySettings,
 }
 
 impl WorkerConfig {
@@ -547,6 +676,8 @@ impl WorkerConfig {
             valkey_op_timeout_ms: env
                 .optional_or("WORKER_VALKEY_OP_TIMEOUT_MS", valkey::DEFAULT_OP_TIMEOUT_MS)?,
             idp: IdpWorkerConfig::load(env)?,
+            notice_email: NoticeEmailConfig::load(env)?,
+            registration_expiry: ExpirySettings::load(env)?,
         })
     }
 }
@@ -1088,5 +1219,49 @@ mod tests {
         ])
         .unwrap_err();
         assert_eq!(e.name(), "PDF_INSPECTOR_TIMEOUT_SECONDS");
+    }
+
+    // trace: US-101 AC3, review keamanan S3 (kunci SES worker terpisah dari relay, opsional)
+    #[test]
+    fn notice_email_uses_its_own_ses_kv_path_and_is_optional() {
+        let base = [
+            ("DEPLOY_ENV", "local"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:18200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis-worker"),
+            ("NOTICE_EMAIL_FROM", "noreply@uji.example"),
+            ("NOTICE_SES_CONFIGURATION_SET", "notice-uji"),
+        ];
+        assert!(
+            NoticeEmailConfig::load(&EnvSource::from_pairs([("DEPLOY_ENV", "local")]))
+                .unwrap()
+                .is_none()
+        );
+        let load = |extra: &[(&str, &str)]| {
+            let mut pairs = base.to_vec();
+            pairs.extend_from_slice(extra);
+            NoticeEmailConfig::load(&EnvSource::from_pairs(pairs))
+        };
+        // Wajib punya path sendiri; path lama bersama relay tidak diterima sebagai pengganti.
+        assert!(load(&[]).is_err());
+        assert!(load(&[("SES_CREDENTIALS_KV_PATH", "ruang-sehat/ses/email-relay")]).is_err());
+        // Sama dengan entri relay ditolak.
+        assert!(
+            load(&[
+                ("SES_CREDENTIALS_KV_PATH", "ruang-sehat/ses/email-relay"),
+                (
+                    "NOTICE_SES_CREDENTIALS_KV_PATH",
+                    "ruang-sehat/ses/email-relay"
+                ),
+            ])
+            .is_err()
+        );
+        let ok = load(&[
+            ("SES_CREDENTIALS_KV_PATH", "ruang-sehat/ses/email-relay"),
+            ("NOTICE_SES_CREDENTIALS_KV_PATH", "rs/ses/notice-worker"),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(ok.ses_kv_path, "rs/ses/notice-worker");
+        assert_eq!(ok.ses_kv_mount, "secret");
     }
 }

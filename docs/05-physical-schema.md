@@ -718,6 +718,7 @@ GRANT UPDATE (wrapped_dek, kek_ref) ON app.data_key TO rs_key_rotation;
 | Pola berlaku-mulai (M) | `effective_lock` (baris, UPDATE) + `no_backdate` (baris, INSERT) | `[DOK: DD §0.8]`, `[KEPUTUSAN-159]` |
 | `consent_text_version` | Ditambah `published_lock` (baris, UPDATE) | `[KEPUTUSAN-154]` |
 | `consent_item` | `published_lock` (baris, INSERT dan UPDATE) | `[KEPUTUSAN-154]` |
+| `patient` | `profile_confirmed_once` (baris, UPDATE kolom `profile_confirmed_at`): konfirmasi data diri satu arah, tidak dapat dikosongkan atau diubah setelah terisi | `[KEPUTUSAN-525]` |
 
 ### 4.12 Tabel acuan retensi DEK sekali-isi (berlaku setelah CR-014)
 

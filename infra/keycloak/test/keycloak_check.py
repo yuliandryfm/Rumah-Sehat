@@ -1764,7 +1764,7 @@ PEKERJA_IDP = "rs-backend-idp-worker"
 
 
 def cek_pekerja_idp(realm):
-    """ADR-030 langkah 4 (CR-026): klien worker IdP realm korporat berhak minimum; atribut user profile
+    """ADR-030 langkah 4 (CR-026, F1-T50): klien worker IdP realm korporat dan pasien berhak minimum; atribut user profile
     `rs_intent_id` hanya Admin dan tidak masuk token; siklus job IdP (apps/rs-backend modul identity,
     idp_worker_client.rs) berjalan di Keycloak sungguhan: buat pengguna tanpa kredensial beratribut, cari menurut
     atribut, baca kredensial, email aksi, nonaktifkan, akhiri sesi, hapus. Admin event setiap panggilan dicatat
@@ -1772,8 +1772,8 @@ def cek_pekerja_idp(realm):
     print(f"== [{realm}] klien worker IdP rs-backend (ADR-030)")
     klien = {c["clientId"]: c for c in ADMIN.get(f"{realm}/clients")}
     c = klien.get(PEKERJA_IDP)
-    if realm != "korporat":
-        periksa(c is None, f"[{realm}] klien {PEKERJA_IDP} hanya ada di realm korporat (langkah ini)")
+    if realm not in ("korporat", "pasien"):
+        periksa(c is None, f"[{realm}] klien {PEKERJA_IDP} hanya ada di realm korporat dan pasien (langkah ini)")
         return
     if not periksa(c is not None, f"[{realm}] klien {PEKERJA_IDP} ada"):
         return
@@ -1785,7 +1785,7 @@ def cek_pekerja_idp(realm):
     cakupan = sorted(x["name"] for x in ADMIN.get(f"{realm}/clients/{c['id']}/default-client-scopes"))
     periksa(set(cakupan) - {"service_account"} == {"kc-admin-api"},
             f"[{realm}] {PEKERJA_IDP}: hanya cakupan kc-admin-api (+ service_account bawaan)", str(cakupan))
-    rahasia = os.environ.get("RS_KC_IDP_WORKER_KORPORAT_SECRET")
+    rahasia = os.environ.get(f"RS_KC_IDP_WORKER_{realm.upper()}_SECRET")
     s = ADMIN.get(f"{realm}/clients/{c['id']}/client-secret")
     periksa(rahasia and s.get("value") == rahasia, f"[{realm}] {PEKERJA_IDP}: secret berasal dari variabel lingkungan saat penerapan")
     rm = ADMIN.get(f"{realm}/clients?clientId=realm-management")
@@ -1864,7 +1864,8 @@ def cek_pekerja_idp(realm):
 
         sebelum = daftar_email()
         r = panggil("PUT", f"{realm}/users/{uid}/execute-actions-email?lifespan=86400",
-                    ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"])
+                    ["VERIFY_EMAIL", "UPDATE_PASSWORD"] if realm == "pasien"
+                    else ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"])
         periksa(r.status == 204, f"[{realm}] worker: execute-actions-email lifespan 86400 diterima (204)", f"HTTP {r.status}")
         nama, raw = baca_email(sebelum)
         periksa(raw is not None and tautan_atur_ulang(raw) is not None, f"[{realm}] email aktivasi HR terkirim dengan tautan token aksi")

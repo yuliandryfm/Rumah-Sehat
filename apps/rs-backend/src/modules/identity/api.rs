@@ -77,6 +77,28 @@ pub use super::keycloak::{
 pub use super::service::{
     AccountDirectory, DEFAULT_ACCOUNT_CACHE_TTL_SECONDS, RecordedRevocation, RevocationReason,
 };
+// F1-T50/F1-T51: pendaftaran pasien dan kirim ulang verifikasi (tanpa klien Admin REST di api, ADR-030).
+pub use super::email::{
+    EMAIL_PATTERN, matches_email_pattern, normalize_email as normalize_patient_email,
+};
+pub use super::error::{CONSENT_OUTDATED, RegistrationError};
+pub use super::notice::{
+    EXISTS_BODY, EXISTS_SUBJECT, JOB_EXISTS_NOTICE, NoticeError, NoticeFuture, NoticeJobSettings,
+    NoticeJobs, NoticeSender, SesNoticeSender, exists_message, run_notice_jobs,
+};
+pub use super::quota::{EmailQuota, NoticeKind};
+pub use super::rate::{
+    Decision as PatientRateDecision, DistributedLimiter, RateLimitSettings,
+    Scope as PatientRateScope,
+};
+pub use super::registration::{
+    CONSENT_ITEMS_MAX, NewPatientRegistration, PatientRegistrationDeps, PatientRegistrationGuard,
+    register_patient, resend_verification,
+};
+pub use super::registration_expiry::{
+    EXPIRED_REASON, ExpirySettings, SweepReport, reader_lag_ok, run_expiry_sweep,
+    sweep_if_reader_healthy, sweep_once,
+};
 
 /// `client_id` bawaan klien layanan pembaca event di setiap realm (`infra/keycloak/realms/*.json`).
 pub const DEFAULT_EVENT_CLIENT_ID: &str = "rs-backend-event-reader";

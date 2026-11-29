@@ -1192,6 +1192,84 @@ async fn first_admin_login_activates_pending_admin_account() {
     assert!(!serde_json::to_string(&rows).unwrap().contains(ADMIN_EMAIL));
 }
 
+/// F1-T50 (US-101 AC2, AC5): login pertama yang berhasil di realm `pasien` mengaktifkan akun pasien yang menunggu
+/// aktivasi ("email belum diverifikasi"), dengan E-10 `patient_account_activated` di transaksi yang sama dengan
+/// E-01. Login gagal, login kedua, akun nonaktif, dan akun admin dengan subjek yang sama di realm lain tidak
+/// berubah.
+#[tokio::test]
+async fn first_patient_login_activates_pending_patient_account() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let pending_kc = new_id().hyphenated().to_string();
+    let inactive_kc = new_id().hyphenated().to_string();
+    let email = "pasien-aktivasi@example.com";
+    let pending = insert_account(&e.app, "patient", "pasien", &pending_kc, email).await;
+    let inactive = insert_account(&e.app, "patient", "pasien", &inactive_kc, email).await;
+    for (id, st) in [(pending, "pending_activation"), (inactive, "inactive")] {
+        sqlx::query!("UPDATE app.account SET status = $2 WHERE id = $1", id, st)
+            .execute(&e.app)
+            .await
+            .unwrap();
+    }
+    let t0 = ms(NOW) - 60_000;
+    let pk = Some(pending_kc.as_str());
+    let login = |t: i64, user: Option<&str>, err: Option<&str>| {
+        let kind = if err.is_some() {
+            "LOGIN_ERROR"
+        } else {
+            "LOGIN"
+        };
+        let mut ev = kc_event(t, kind, user, err, login_details(email));
+        ev["clientId"] = json!("rs-pasien-mobile");
+        ev
+    };
+    push(
+        &e.kc,
+        "pasien",
+        login(t0, pk, Some("invalid_user_credentials")),
+    );
+    push(
+        &e.kc,
+        "pasien",
+        login(t0 + 1, Some(inactive_kc.as_str()), None),
+    );
+    push(&e.kc, "pasien", login(t0 + 2, pk, None));
+    push(&e.kc, "pasien", login(t0 + 3, pk, None));
+
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(&[IdpRealm::Pasien], 100),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    );
+    puller.round(&mut l, &e.app, &clock).await.unwrap();
+    l.release().await.unwrap();
+
+    for (id, want) in [(pending, "active"), (inactive, "inactive")] {
+        let st = sqlx::query_scalar!("SELECT status FROM app.account WHERE id = $1", id)
+            .fetch_one(&e.app)
+            .await
+            .unwrap();
+        assert_eq!(st, want);
+    }
+    let rows = outbox(&e.relay).await;
+    let mine: Vec<Value> = rows
+        .iter()
+        .filter(|r| r["object_id"] == pending.to_string() || r["object_id"] == inactive.to_string())
+        .cloned()
+        .collect();
+    audit_support::assert_events_complete(&mine, &["e_01", "e_02", "e_10"]);
+    let activated = by_action(&mine, "patient_account_activated");
+    assert_eq!(activated.len(), 1, "hanya login pertama yang berhasil");
+    let a = activated[0];
+    assert_eq!(a["event_code"], "e_10");
+    assert_eq!(a["object_id"], pending.to_string());
+    assert_eq!(a["before_values"]["status"], "pending_activation");
+    assert_eq!(a["after_values"]["status"], "active");
+    assert!(!serde_json::to_string(&mine).unwrap().contains(email));
+}
+
 /// Perusahaan sintetis; `revoked` = keanggotaan HR `account` sudah dicabut (hapus lunak).
 async fn bind_hr(app: &PgPool, account: Uuid, revoked: bool) -> Uuid {
     let company = new_id();

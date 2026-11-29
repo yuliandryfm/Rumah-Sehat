@@ -54,6 +54,7 @@
 use super::admin_service::{self, ActivationError};
 use super::domain::{IdpRealm, InvalidEvent, KcEvent, Mapped, RawEvent};
 use super::keycloak::{KeycloakClient, KeycloakError};
+use super::registration;
 use super::repo::{self, AccountRef};
 use super::service::{
     AccountDirectory, RecordedRevocation, RevocationReason, record_revocation_in_tx,
@@ -521,6 +522,30 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                     .collect::<Result<Vec<_>, _>>()?;
                 let ctx = AuditContext::new(correlation, event_source(&ev));
                 match admin_service::activate_on_first_login(conn, a.id, roles, &ctx, ev.time).await
+                {
+                    Ok(Some(e)) => events.push(e),
+                    Ok(None) => {}
+                    Err(ActivationError::Db(e)) => return Err(TxWork::Db(e)),
+                    Err(ActivationError::Audit) => {
+                        return Err(TxWork::Audit(AuditErrorKind::InvalidCode));
+                    }
+                }
+            }
+            // F1-T50 (US-101 AC2, AC5): login pertama yang berhasil di realm `pasien` (tautan aktivasi sudah
+            // dipakai: email terverifikasi, password dan TOTP ada) mengaktifkan akun pasien yang menunggu, dengan
+            // E-10 di transaksi yang sama.
+            if let Some(a) = account
+                .as_ref()
+                .filter(|a| a.account_type == "patient" && realm == IdpRealm::Pasien)
+                && mapped.code == EventCode::E01
+                && mapped.failure.is_none()
+            {
+                let ctx = AuditContext::new(correlation, event_source(&ev));
+                let actor = match Code::new("patient") {
+                    Ok(kind) => Actor::account(a.id, kind, Vec::new()),
+                    Err(e) => return Err(TxWork::Audit(e.kind())),
+                };
+                match registration::activate_on_first_login(conn, a.id, actor, &ctx, ev.time).await
                 {
                     Ok(Some(e)) => events.push(e),
                     Ok(None) => {}

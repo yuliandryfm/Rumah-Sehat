@@ -6,7 +6,7 @@ use crate::modules::content_support;
 use crate::modules::corporate;
 use crate::modules::corporate::api::CorporateDirectory;
 use crate::modules::identity;
-use crate::modules::identity::api::CorporateHrAccounts;
+use crate::modules::identity::api::{CorporateHrAccounts, PatientRegistrationGuard};
 use crate::modules::platform;
 use crate::modules::platform::api::{FileStorage, ReadinessCheck};
 use crate::modules::privacy;
@@ -90,6 +90,7 @@ pub struct AppState {
     services: Arc<AppServices>,
     consent_drafts: DraftPolicy,
     registration: Arc<RegistrationGuard>,
+    patient_registration: Arc<PatientRegistrationGuard>,
     corporate_resubmission_limit: Arc<RateLimiter<Uuid>>,
     trusted_proxies: Arc<TrustedProxies>,
 }
@@ -116,6 +117,7 @@ impl AppState {
             services: Arc::new(services),
             consent_drafts: DraftPolicy::Allow,
             registration: Arc::new(RegistrationGuard::standard()),
+            patient_registration: Arc::new(PatientRegistrationGuard::standard()),
             corporate_resubmission_limit: Arc::new(RateLimiter::new(CORPORATE_RESUBMISSION_BUDGET)),
             trusted_proxies: Arc::new(TrustedProxies::none()),
         }
@@ -132,6 +134,13 @@ impl AppState {
     #[must_use]
     pub fn with_registration_guard(mut self, guard: RegistrationGuard) -> Self {
         self.registration = Arc::new(guard);
+        self
+    }
+
+    /// Mengganti batas laju, waktu respons minimum, dan kuota email pendaftaran pasien (perakitan `serve`, test).
+    #[must_use]
+    pub fn with_patient_registration_guard(mut self, guard: PatientRegistrationGuard) -> Self {
+        self.patient_registration = Arc::new(guard);
         self
     }
 
@@ -184,6 +193,10 @@ impl AppState {
         &self.services.corporate_hr
     }
 
+    pub(crate) fn patient_registration(&self) -> &PatientRegistrationGuard {
+        &self.patient_registration
+    }
+
     pub(crate) fn registration(&self) -> &RegistrationGuard {
         &self.registration
     }
@@ -216,6 +229,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(PatientApiDoc::openapi())
         .merge(profile::patient_router())
         .merge(privacy::patient_router())
+        .merge(identity::patient_router())
 }
 
 /// Router API publik tanpa login (`openapi/public.json`, awalan `/v1/public/`: konten situs dan pendaftaran
@@ -362,23 +376,32 @@ mod tests {
 
     // trace: ADR-012 butir 1, KEPUTUSAN-120 (endpoint pasien hanya untuk akun pasien, awalan /patient/v1)
     #[test]
-    fn every_patient_route_has_patient_policy_or_public_consent_text() {
+    fn every_patient_route_has_patient_policy_or_public_registration() {
         let router = patient_router();
         let entries: Vec<_> = router.registry().iter().collect();
         // 4 identitas (US-106) + 6 profil dan alamat (US-105) + 1 teks persetujuan tanpa login (US-104)
-        assert_eq!(entries.len(), 11);
+        // + 2 pendaftaran dan kirim ulang verifikasi tanpa login (US-101) + 1 konfirmasi data diri (US-101 AC1d)
+        assert_eq!(entries.len(), 14);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
-            if path == "/patient/v1/consent-texts/current" {
-                // trace: US-104 AC1 (teks persetujuan terbuka untuk layar pendaftaran)
-                assert_eq!(method, "GET", "{path}");
-                assert_eq!(
-                    policy,
-                    &Policy::Public(PublicReason::PublicContent),
-                    "{path}"
-                );
-            } else {
-                assert_eq!(policy, &Policy::patient(), "{path}");
+            match (method.as_str(), path.as_str()) {
+                ("GET", "/patient/v1/consent-texts/current") => {
+                    // trace: US-104 AC1 (teks persetujuan terbuka untuk layar pendaftaran)
+                    assert_eq!(
+                        policy,
+                        &Policy::Public(PublicReason::PublicContent),
+                        "{path}"
+                    );
+                }
+                ("POST", "/patient/v1/registrations" | "/patient/v1/email-verifications") => {
+                    // trace: US-101 AC1, AC2b (tanpa login: akun belum ada atau belum dapat masuk)
+                    assert_eq!(
+                        policy,
+                        &Policy::Public(PublicReason::AccountRegistration),
+                        "{path}"
+                    );
+                }
+                _ => assert_eq!(policy, &Policy::patient(), "{path}"),
             }
         }
     }

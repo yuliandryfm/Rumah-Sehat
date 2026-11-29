@@ -110,17 +110,24 @@ pub enum IntentPurpose {
     ProvisioningCompensation,
     /// Rekonsiliasi.
     Reconciliation,
+    /// Pendaftaran mandiri pasien dan kirim ulang tautan verifikasi (US-101, KEPUTUSAN-303, KEPUTUSAN-495).
+    PatientSelfRegistration,
+    /// Pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari: hapus pengguna Keycloak miliknya
+    /// (KEPUTUSAN-526, `[USER]` S1).
+    RegistrationExpiry,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
         Self::SessionRevocation,
         Self::ProvisioningCompensation,
         Self::Reconciliation,
+        Self::PatientSelfRegistration,
+        Self::RegistrationExpiry,
     ];
 
     /// Nilai kolom `purpose`.
@@ -132,6 +139,8 @@ impl IntentPurpose {
             Self::SessionRevocation => "session_revocation",
             Self::ProvisioningCompensation => "provisioning_compensation",
             Self::Reconciliation => "reconciliation",
+            Self::PatientSelfRegistration => "patient_self_registration",
+            Self::RegistrationExpiry => "registration_expiry",
         }
     }
 
@@ -147,16 +156,18 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
     use IdpJobKind as K;
     use IntentPurpose as P;
     let pair = match kind {
-        K::CreateUser | K::SendActivation => {
-            matches!(purpose, P::HrSelfRegistration | P::HrInvitation)
-        }
+        K::CreateUser | K::SendActivation => matches!(
+            purpose,
+            P::HrSelfRegistration | P::HrInvitation | P::PatientSelfRegistration
+        ),
         K::DisableUser => purpose == P::AccountDeactivation,
         K::LogoutUser => purpose == P::SessionRevocation,
-        K::DeleteOrphan => purpose == P::ProvisioningCompensation,
+        K::DeleteOrphan => matches!(purpose, P::ProvisioningCompensation | P::RegistrationExpiry),
         K::Reconcile => purpose == P::Reconciliation,
     };
     let hr = matches!(purpose, P::HrSelfRegistration | P::HrInvitation);
-    pair && (!hr || realm == IdpRealm::Korporat)
+    let patient = matches!(purpose, P::PatientSelfRegistration | P::RegistrationExpiry);
+    pair && (!hr || realm == IdpRealm::Korporat) && (!patient || realm == IdpRealm::Pasien)
 }
 
 /// Susunan email aksi per realm dan tujuan (ADR-030 butir 3 dan butir 4 R1, KEPUTUSAN-303).
@@ -177,6 +188,13 @@ pub const HR_ACTIVATION_ACTIONS: &[&str] = &["VERIFY_EMAIL", "UPDATE_PASSWORD", 
 /// user 2026-11-25 (KEPUTUSAN-306).
 pub const HR_ACTIVATION_LIFESPAN_SECONDS: u32 = 86_400;
 
+/// Required action tautan aktivasi pasien: verifikasi email dan atur password (KEPUTUSAN-303 R1). TOTP tidak
+/// ikut: didaftarkan saat login pertama (US-101 AC5, KEPUTUSAN-495), berbeda dari HR.
+pub const PATIENT_ACTIVATION_ACTIONS: &[&str] = &["VERIFY_EMAIL", "UPDATE_PASSWORD"];
+
+/// Masa berlaku tautan verifikasi pasien: 24 jam (US-101 AC2, KEPUTUSAN-187).
+pub const PATIENT_ACTIVATION_LIFESPAN_SECONDS: u32 = 86_400;
+
 /// Rencana email aksi; `None` = realm/tujuan tidak punya email aktivasi (job ditolak).
 pub fn activation_plan(realm: IdpRealm, purpose: IntentPurpose) -> Option<ActivationPlan> {
     match (realm, purpose) {
@@ -186,6 +204,10 @@ pub fn activation_plan(realm: IdpRealm, purpose: IntentPurpose) -> Option<Activa
                 lifespan_seconds: HR_ACTIVATION_LIFESPAN_SECONDS,
             })
         }
+        (IdpRealm::Pasien, IntentPurpose::PatientSelfRegistration) => Some(ActivationPlan {
+            actions: PATIENT_ACTIVATION_ACTIONS,
+            lifespan_seconds: PATIENT_ACTIVATION_LIFESPAN_SECONDS,
+        }),
         _ => None,
     }
 }
@@ -262,6 +284,9 @@ pub enum Refusal {
     IntentAttributeMismatch,
     /// Pengguna Keycloak sudah punya kredensial.
     Credentialed,
+    /// Pengguna Keycloak sudah menyelesaikan login pertama (kredensial OTP ada): tidak dihapus karena kedaluwarsa,
+    /// akun aplikasi diaktivasi.
+    AlreadyLoggedIn,
     /// Pengguna Keycloak nonaktif.
     IdpUserDisabled,
     /// Email sudah dipakai pengguna Keycloak lain (409 tanpa atribut yang cocok).
@@ -284,6 +309,7 @@ impl Refusal {
             Self::IdpUserMissing => "idp_user_missing",
             Self::IntentAttributeMismatch => "intent_attribute_mismatch",
             Self::Credentialed => "idp_user_credentialed",
+            Self::AlreadyLoggedIn => "idp_user_logged_in",
             Self::IdpUserDisabled => "idp_user_disabled",
             Self::EmailTaken => "idp_email_taken",
             Self::RetriesExhausted => "retries_exhausted",
@@ -292,7 +318,10 @@ impl Refusal {
 
     /// Penolakan ini tanda penyalahgunaan (peringatan keamanan, ADR-030 butir 3 dan 9), bukan kegagalan biasa.
     pub fn is_security_relevant(self) -> bool {
-        !matches!(self, Self::RetriesExhausted | Self::EmailTaken)
+        !matches!(
+            self,
+            Self::RetriesExhausted | Self::EmailTaken | Self::AlreadyLoggedIn
+        )
     }
 }
 
@@ -349,6 +378,26 @@ pub fn may_delete_orphan(user: &KcUserFacts, origin: Uuid) -> Result<(), Refusal
     }
     if !user.credential_types.is_empty() {
         return Err(Refusal::Credentialed);
+    }
+    Ok(())
+}
+
+/// Jenis kredensial Keycloak untuk TOTP.
+pub const OTP_CREDENTIAL: &str = "otp";
+
+/// Prasyarat `idp_delete_orphan` tujuan `registration_expiry` (KEPUTUSAN-526, revisi usulan ADR-030 butir 3):
+/// pengguna dibuat oleh niat asal (atribut `rs_intent_id` sama persis). Berbeda dari [`may_delete_orphan`], pengguna
+/// BERKREDENSIAL boleh dihapus: pendaftar yang sudah memakai tautan aktivasi (password dibuat) tetapi tidak pernah
+/// masuk dalam 7 hari tetap dibersihkan, supaya emailnya dapat mendaftar lagi. Pengaman: pengguna yang sudah punya
+/// kredensial OTP sudah menyelesaikan login pertama (TOTP dibuat pada login pertama, US-101 AC5), sehingga TIDAK
+/// dihapus ([`Refusal::AlreadyLoggedIn`]; pemanggil mengaktivasi akunnya). Pengguna tanpa atribut atau beratribut
+/// niat lain tidak pernah dihapus.
+pub fn may_delete_expired(user: &KcUserFacts, origin: Uuid) -> Result<(), Refusal> {
+    if !user.created_by(origin) {
+        return Err(Refusal::IntentAttributeMismatch);
+    }
+    if user.credential_types.iter().any(|c| c == OTP_CREDENTIAL) {
+        return Err(Refusal::AlreadyLoggedIn);
     }
     Ok(())
 }
@@ -457,6 +506,48 @@ mod tests {
             P::HrInvitation,
             IdpRealm::Pasien
         ));
+        // KEPUTUSAN-495: tujuan pasien hanya di realm pasien dan hanya untuk buat pengguna dan aktivasi.
+        assert!(valid_combination(
+            K::CreateUser,
+            P::PatientSelfRegistration,
+            IdpRealm::Pasien
+        ));
+        assert!(valid_combination(
+            K::SendActivation,
+            P::PatientSelfRegistration,
+            IdpRealm::Pasien
+        ));
+        assert!(!valid_combination(
+            K::CreateUser,
+            P::PatientSelfRegistration,
+            IdpRealm::Korporat
+        ));
+        assert!(!valid_combination(
+            K::DeleteOrphan,
+            P::PatientSelfRegistration,
+            IdpRealm::Pasien
+        ));
+        // KEPUTUSAN-526: pembersihan kedaluwarsa hanya delete_orphan di realm pasien.
+        assert!(valid_combination(
+            K::DeleteOrphan,
+            P::RegistrationExpiry,
+            IdpRealm::Pasien
+        ));
+        assert!(!valid_combination(
+            K::DeleteOrphan,
+            P::RegistrationExpiry,
+            IdpRealm::Korporat
+        ));
+        assert!(!valid_combination(
+            K::DisableUser,
+            P::RegistrationExpiry,
+            IdpRealm::Pasien
+        ));
+        assert!(!valid_combination(
+            K::CreateUser,
+            P::RegistrationExpiry,
+            IdpRealm::Pasien
+        ));
         assert!(!valid_combination(
             K::DeleteOrphan,
             P::HrInvitation,
@@ -488,6 +579,13 @@ mod tests {
         );
         assert_eq!(p.lifespan_seconds, 86_400);
         assert!(activation_plan(IdpRealm::Pasien, IntentPurpose::HrInvitation).is_none());
+        let patient =
+            activation_plan(IdpRealm::Pasien, IntentPurpose::PatientSelfRegistration).unwrap();
+        assert_eq!(patient.actions, &["VERIFY_EMAIL", "UPDATE_PASSWORD"]);
+        assert_eq!(patient.lifespan_seconds, 86_400);
+        assert!(
+            activation_plan(IdpRealm::Korporat, IntentPurpose::PatientSelfRegistration).is_none()
+        );
         assert!(activation_plan(IdpRealm::Korporat, IntentPurpose::AccountDeactivation).is_none());
     }
 
@@ -574,6 +672,37 @@ mod tests {
         );
     }
 
+    // trace: KEPUTUSAN-526 (pembersihan kedaluwarsa: hanya pengguna milik niat asal, berkredensial boleh)
+    #[test]
+    fn expired_registration_deletes_only_users_created_by_the_origin_intent() {
+        let origin = new_id();
+        let id = origin.hyphenated().to_string();
+        assert_eq!(
+            may_delete_expired(&facts(&[&id], &[], true), origin),
+            Ok(())
+        );
+        assert_eq!(
+            may_delete_expired(&facts(&[&id], &["password"], true), origin),
+            Ok(())
+        );
+        // Login pertama sudah selesai (OTP dibuat): tidak dihapus.
+        assert_eq!(
+            may_delete_expired(&facts(&[&id], &["password", "otp"], true), origin),
+            Err(Refusal::AlreadyLoggedIn)
+        );
+        assert_eq!(
+            may_delete_expired(&facts(&[], &[], true), origin),
+            Err(Refusal::IntentAttributeMismatch)
+        );
+        assert_eq!(
+            may_delete_expired(
+                &facts(&[&new_id().hyphenated().to_string()], &[], true),
+                origin
+            ),
+            Err(Refusal::IntentAttributeMismatch)
+        );
+    }
+
     #[test]
     fn email_lock_key_is_per_realm_and_normalized() {
         let a = email_lock_key(IdpRealm::Korporat, "  HR@Contoh.Invalid ");
@@ -595,6 +724,7 @@ mod tests {
             Refusal::IdpUserMissing,
             Refusal::IntentAttributeMismatch,
             Refusal::Credentialed,
+            Refusal::AlreadyLoggedIn,
             Refusal::IdpUserDisabled,
             Refusal::EmailTaken,
             Refusal::RetriesExhausted,

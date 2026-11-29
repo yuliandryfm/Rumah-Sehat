@@ -2,7 +2,7 @@
 //! Inggris (coding-standards §2.5); permintaan menolak field yang tidak dikenal. DTO berisi data pribadi
 //! memakai `Debug` manual tanpa nilai (KEPUTUSAN-122, ADR-005).
 
-use super::api::{AddressInput, AddressView, ProfileInput, ProfileView};
+use super::api::{AddressInput, AddressView, ProfileConfirmInput, ProfileInput, ProfileView};
 use super::dto::{DtoError, IdentityStatusDto};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -73,6 +73,49 @@ impl UpdateProfileRequest {
     }
 }
 
+/// Status konfirmasi data diri pendaftaran (KEPUTUSAN-524).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ConfirmationStatusDto {
+    /// Nama, tanggal lahir, dan jenis kelamin berasal dari formulir pendaftaran dan belum dikonfirmasi pasien.
+    /// Klien wajib menampilkan layar konfirmasi satu kali (`POST /patient/v1/profile/confirmation`) dan tidak
+    /// boleh memperlakukan data ini sebagai data terkonfirmasi.
+    Unconfirmed,
+    /// Pasien sudah mengonfirmasi (atau mengoreksi) datanya.
+    Confirmed,
+}
+
+/// Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d). Kirim nilai yang
+/// tampil untuk menegaskan, atau nilai yang dikoreksi. Aturan field sama dengan profil.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ConfirmProfileRequest {
+    /// 1-100 karakter setelah dipangkas; huruf, spasi, titik, koma, apostrof, tanda hubung.
+    #[schema(example = "Budi Santoso", max_length = 100)]
+    pub(super) full_name: String,
+    /// Tanggal sah `TTTT-BB-HH`; usia minimum pemilik akun.
+    #[schema(example = "1990-01-31", format = Date)]
+    pub(super) birth_date: String,
+    pub(super) sex: SexDto,
+}
+
+impl fmt::Debug for ConfirmProfileRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConfirmProfileRequest")
+            .finish_non_exhaustive()
+    }
+}
+
+impl ConfirmProfileRequest {
+    pub(super) fn input(&self) -> ProfileConfirmInput<'_> {
+        ProfileConfirmInput {
+            full_name: &self.full_name,
+            birth_date: &self.birth_date,
+            sex: self.sex.as_str(),
+        }
+    }
+}
+
 /// Profil pemilik akun.
 #[derive(Serialize, ToSchema)]
 pub(super) struct ProfileDto {
@@ -88,6 +131,11 @@ pub(super) struct ProfileDto {
     /// Status identitas (AB-05). Berubah ke `pending` bila nama atau tanggal lahir diubah saat `approved`
     /// (US-105 AC3).
     pub(super) identity_status: IdentityStatusDto,
+    /// `unconfirmed` sampai pasien mengonfirmasi data pendaftarannya (KEPUTUSAN-524).
+    pub(super) confirmation_status: ConfirmationStatusDto,
+    /// Waktu konfirmasi (RFC 3339); `null` selama `unconfirmed`.
+    #[schema(format = DateTime, nullable)]
+    pub(super) confirmed_at: Option<String>,
 }
 
 impl fmt::Debug for ProfileDto {
@@ -105,6 +153,16 @@ impl ProfileDto {
             sex: SexDto::parse(&v.sex).ok_or(DtoError)?,
             phone: v.phone,
             identity_status: IdentityStatusDto::parse(v.identity_status).ok_or(DtoError)?,
+            confirmation_status: if v.confirmed_at.is_some() {
+                ConfirmationStatusDto::Confirmed
+            } else {
+                ConfirmationStatusDto::Unconfirmed
+            },
+            confirmed_at: v
+                .confirmed_at
+                .map(|t| t.format(&time::format_description::well_known::Rfc3339))
+                .transpose()
+                .map_err(|_| DtoError)?,
         })
     }
 }

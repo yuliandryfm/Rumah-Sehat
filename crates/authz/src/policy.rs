@@ -20,6 +20,10 @@ pub enum PublicReason {
     /// ADR-012 butir 3 butir tambahan; KEPUTUSAN-323). Jawaban seragam (anti-enumerasi), batas laju, dan
     /// penolakan teks persetujuan draf di production.
     CorporateRegistration,
+    /// Pendaftaran pasien dan kirim ulang tautan verifikasi email oleh calon pasien yang belum punya akun aktif
+    /// (US-101, ADR-011 butir 6, KEPUTUSAN-495): jawaban seragam (anti-enumerasi), batas laju per IP, kuota
+    /// email per alamat.
+    AccountRegistration,
 }
 
 /// Syarat akses endpoint terautentikasi. Dibangun lewat [`Policy`]; tanpa konstruktor publik supaya

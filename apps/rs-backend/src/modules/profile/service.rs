@@ -236,6 +236,22 @@ pub(super) async fn owned_recipient(
         .map_err(|_| ProfileError::NotFound)
 }
 
+/// Pagar sisi server "belum terkonfirmasi" (US-101 AC1d, KEPUTUSAN-536): selama `patient.profile_confirmed_at`
+/// kosong, aksi yang bergantung pada data diri pendaftaran (pengajuan identitas, unggah foto KTP) ditolak
+/// `ProfileNotConfirmed` tanpa efek. Akun tanpa `patient` lolos supaya jawabannya tetap `NotFound` seperti semula.
+pub(super) async fn require_profile_confirmed(
+    pool: &PgPool,
+    account_id: Uuid,
+) -> Result<(), ProfileError> {
+    match repo::profile_confirmed(pool, account_id)
+        .await
+        .map_err(|_| ProfileError::Database)?
+    {
+        Some(false) => Err(ProfileError::ProfileNotConfirmed),
+        Some(true) | None => Ok(()),
+    }
+}
+
 // ----------------------------------------------------------------------------------------------------
 // Batas NIK berlapis (US-106 AC4, KEPUTUSAN-192) di Valkey: penghitung jendela tetap sejak penolakan
 // pertama + kunci penahanan. Nilai NIK tidak pernah menjadi kunci: kunci memakai SHA-256 dari blind index
@@ -395,6 +411,7 @@ pub(super) async fn submit(
     )
     .await?;
     let account_id = principal.account_id();
+    require_profile_confirmed(&s.pool, account_id).await?;
     let current = s.blind_index.compute(&nik).map_err(crypto_error)?;
     let keys = LimitKeys::new(account_id, &current.value, ip);
     if is_held(s, &keys).await? {
@@ -725,6 +742,7 @@ pub(super) async fn create_ktp_upload_slot(
     size_bytes: u64,
 ) -> Result<UploadTicket, ProfileError> {
     let account_id = principal.account_id();
+    require_profile_confirmed(&s.pool, account_id).await?;
     let key = format!(
         "rs:profile:ktp-upload-slot:account:{}:count",
         account_id.hyphenated()
