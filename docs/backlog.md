@@ -764,6 +764,27 @@ Diajukan dan diputuskan: 2026-11-29 04:36, `[USER]` (Telegram): "foto rekanan/ar
 Pelaksanaan (KEPUTUSAN-520-522): `konten/foto.ts` (`FOTO.rekananHero`, `FOTO.tentangKamiStaf`, `FOTO_REKANAN`), `HalamanKonten` mendapat properti `galeri`, `app/rekanan/page.tsx` dan `app/tentang-kami/page.tsx` memasangnya; tetap lewat `fotoLayak` (mekanisme penjaga/fallback tidak berubah). Tidak ada berkas foto baru.
 Status: disetujui user; diimplementasikan (commit hash di laporan agen).
 
+### CR-047: Semua fitur Backoffice dan Web Korporat selesai di Fase 1
+
+Diajukan: 2026-11-29. Pernyataan user:
+- `[USER]` Telegram 2026-11-29 08:18: "belum mulai. saya mau semua fitur di BO & Web Korporat selesai semua di fase 1". "Belum mulai" berarti pekerjaan Flutter di repositori mobile terpisah (CR-019) belum dimulai.
+- `[USER]` Telegram 2026-11-29 10:12: "A", yaitu gerbang Fase 1 (semula 2026-12-11) ditunda sampai semua fitur Backoffice dan Web Korporat selesai. Tanggal baru dihitung orkestrator lalu diajukan ke user.
+
+Isi usulan: `docs/cr/CR-047-bo-korporat-fase-1.md`.
+- Total jam-task backend/web sebelum gerbang baru ±937: CR-047 ±785, ditambah sisa Fase 1 yang sudah ada ±152 (termasuk ADR-032 ±107). Porsi mobile dikeluarkan.
+- Prasyarat Fase 2/3 yang ikut maju: EN-15, EN-17 (bagian realm), EN-20, EN-24, bagian backend US-801/US-802/US-803/US-806, US-1001 + UI-04, EN-21 + US-1401, US-901, bagian backend US-1103/US-1602.
+- Kandidat gerbang: A 2026-12-31, B 2027-01-15 (rekomendasi, dengan titik pantau 2026-12-11), C 2027-02-16.
+- Dampak go-live (jalur backend/web): tetap 2027-03-01, 2027-03-17, atau 2027-05-07.
+- Koreksi atas daftar awal: K1-F2 digantikan pemulihan HR ADR-032 (CR-041, P32-7 B); US-1102 adalah layar mobile; US-1905 bergantung CR-023, bukan EN-21; sembilan butir BO yang tidak ada di daftar user ditambahkan.
+
+**Mengubah keputusan lama** (bila disetujui):
+- tanggal gerbang re-plan 2026-12-11 (UP-66, CR-022);
+- isi Fase 1–3 phase plan v0.5 (S3 `[USER] C21-P4`): K2/K3 dari Fase 3, tujuh task pindahan, dan K1-F2 di Fase 2;
+- kriteria demo F1-T70/F1-T80 dengan aplikasi pasien.
+
+Keputusan teknis: KEPUTUSAN-531–535, ASUMSI-03–05. Pertanyaan ke user: Q-1–Q-7 di dokumen CR.
+Status: **Diusulkan (menunggu persetujuan tanggal user)**. Tabel phase plan belum diubah; perubahannya di dokumen CR §12.
+
 ## Tech Debt
 
 | ID | Isi | Asal | Target |
