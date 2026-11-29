@@ -86,6 +86,7 @@ export function HalamanKonten({
   label,
   susunan = "bagian",
   foto,
+  galeri,
 }: {
   konten: Konten;
   draf?: boolean;
@@ -93,6 +94,8 @@ export function HalamanKonten({
   susunan?: "bagian" | "kartu";
   /** Foto statis desain (`konten/foto.ts`): `atas` tepat di bawah pita judul, `bawah` di akhir isi. */
   foto?: { atas?: GambarKartu; bawah?: GambarKartu };
+  /** Deretan foto statis di akhir halaman (Rekanan, pengganti sementara CR-046); yang tidak layak dilewati. */
+  galeri?: readonly GambarKartu[];
 }) {
   const berlaku = formatTanggal(konten.published_at);
   // Draf (Kebijakan, US-1801 AC4): paragraf pembuka tidak dipindah ke pita judul, sehingga spanduk "Draf."
@@ -143,7 +146,29 @@ export function HalamanKonten({
         </div>
       ) : null}
       <FotoLebar foto={foto?.bawah} />
+      <GaleriFoto foto={galeri} />
     </article>
+  );
+}
+
+/** Galeri foto statis dua kolom (satu kolom di ponsel); tidak dirender bila tidak ada foto layak. */
+function GaleriFoto({ foto }: { foto: readonly GambarKartu[] | undefined }) {
+  const layak = (foto ?? []).filter(fotoLayak);
+  if (layak.length === 0) return null;
+  return (
+    <div className="situs-sec situs-sec--rapat">
+      <div className="situs-wadah">
+        <ul className="situs-galeri situs-daftar">
+          {layak.map((f) => (
+            <li key={f.src}>
+              <figure className="situs-foto-lebar">
+                <FotoStatis foto={f} />
+              </figure>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
   );
 }
 

@@ -42,4 +42,19 @@ export const FOTO = {
   korporatHero: foto("untuk-perusahaan-program-kesehatan-karyawan", "Tim karyawan perusahaan mengikuti program kesehatan karyawan bersama Ruang Sehat", 1200, 896),
   korporatVaksinasi: foto("untuk-perusahaan-vaksinasi-mcu-massal", "Karyawan perusahaan mengikuti program vaksinasi dan MCU massal", 1200, 670),
   tentangKami: foto("tentang-kami-platform-penghubung-kesehatan", "Dokter dan pasien berkomunikasi melalui layanan kesehatan Ruang Sehat", 1200, 670),
+  // Pengganti sementara (CR-046, KEPUTUSAN-520): foto khusus Tentang Kami foto kedua dan Rekanan belum ada; memakai ulang foto yang ada.
+  tentangKamiStaf: foto("layanan-pendaftaran-klinik", "Petugas pendaftaran klinik melayani pasien yang mendaftar lewat aplikasi di meja pendaftaran", 1200, 670),
+  rekananHero: foto("layanan-informasi-biaya-mcu-lab", "Petugas klinik menunjukkan rincian layanan di tablet kepada pasien di ruang pendaftaran", 1200, 670),
 } as const satisfies Record<string, GambarKartu>;
+
+/**
+ * Galeri halaman Rekanan, urutan tampil. PENGGANTI SEMENTARA (CR-046, KEPUTUSAN-520, `[USER]` 2026-11-29 "A"):
+ * foto rekanan yang sebenarnya belum ada, jadi memakai ulang foto layanan Stitch yang paling sesuai subjeknya.
+ * Teks alternatif hanya menggambarkan isi foto, bukan menyebut rekanan tertentu. Ganti saat foto asli tiba (TD-69).
+ */
+export const FOTO_REKANAN: readonly GambarKartu[] = [
+  foto("layanan-konsultasi-dokter", "Dokter berkonsultasi lewat video dengan pasien dari ruang praktik", 1200, 670),
+  foto("layanan-pendaftaran-lab", "Perawat dan analis laboratorium memeriksa sampel diagnostik", 1200, 670),
+  foto("layanan-belanja-produk-kesehatan-beranda", "Apoteker menyerahkan paket produk kesehatan kepada pelanggan di apotek", 1200, 670),
+  foto("layanan-pendaftaran-klinik", "Petugas klinik berkoordinasi dengan pasien di meja pendaftaran", 1200, 670),
+];

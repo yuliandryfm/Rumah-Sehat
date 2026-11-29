@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { fotoLokalDiizinkan } from "../konten/aturan-aman.ts";
-import { FOTO, FOTO_BERANDA_LAYANAN, FOTO_LAYANAN } from "../konten/foto.ts";
+import { FOTO, FOTO_BERANDA_LAYANAN, FOTO_LAYANAN, FOTO_REKANAN } from "../konten/foto.ts";
 import { uraiLayanan } from "../konten/struktur.ts";
 import type { Konten } from "../konten/tipe.ts";
 import { KartuArtikel } from "./Artikel.tsx";
@@ -27,7 +27,7 @@ const konten = (isi: Partial<Konten>): Konten => ({
 });
 const TUJUH = ["Konsultasi dokter", "Konsultasi psikolog", "Pendaftaran klinik", "Pendaftaran lab", "Home visit", "Informasi biaya MCU dan lab", "Belanja produk kesehatan"];
 const MD = ["Pengantar.", ...TUJUH.flatMap((j) => ["", `## ${j}`, "", `Ringkasan ${j}.`])].join("\n");
-const SEMUA = [...Object.values(FOTO_LAYANAN), ...Object.values(FOTO_BERANDA_LAYANAN), ...Object.values(FOTO)];
+const SEMUA = [...Object.values(FOTO_LAYANAN), ...Object.values(FOTO_BERANDA_LAYANAN), ...Object.values(FOTO), ...FOTO_REKANAN];
 
 describe("katalog foto statis (TD-69, KEPUTUSAN-481)", () => {
   test("setiap foto: berkas ada di public/foto (WebP, di bawah 300 KB), jalur lokal sah, alt Indonesia bermakna, ukuran terisi", () => {
@@ -123,6 +123,21 @@ describe("penempatan foto menurut desain", () => {
     expect(gambar[0]?.getAttribute("loading")).toBe("eager");
     expect(gambar[1]?.getAttribute("loading")).toBe("lazy");
     expect(screen.getByAltText("Karyawan perusahaan mengikuti program vaksinasi dan MCU massal")).toBeDefined();
+  });
+
+  test("pengganti sementara CR-046: galeri Rekanan tanpa foto berurutan sama, alt tidak menyebut rekanan bernama; galeri tak layak dilewati", () => {
+    const hal = render(<HalamanKonten konten={konten({ body: "Pembuka.\n\n## Bagian\n\nIsi." })} foto={{ atas: FOTO.rekananHero }} galeri={FOTO_REKANAN} />);
+    const src = [...hal.container.querySelectorAll(".situs-foto-lebar img")].map((i) => i.getAttribute("src"));
+    expect(src).toHaveLength(5);
+    for (let i = 1; i < src.length; i++) expect(src[i]).not.toBe(src[i - 1]);
+    expect(new Set(src).size).toBe(5);
+    for (const f of [FOTO.rekananHero, FOTO.tentangKamiStaf, ...FOTO_REKANAN]) expect(f.alt).not.toMatch(/klinik (harapan|sehat bersama)|apotek sehat|PT\b/i);
+    cleanup();
+    const kosong = render(<HalamanKonten konten={konten({ body: "Pembuka.\n\n## Bagian\n\nIsi." })} galeri={[{ src: "https://evil.test/a.webp", alt: "Alt yang cukup" }, { src: "/foto/a.webp", alt: " " }]} />);
+    expect(kosong.container.querySelector(".situs-galeri")).toBeNull();
+    cleanup();
+    const tentang = render(<HalamanKonten konten={konten({ body: "Pembuka.\n\n## Bagian\n\nIsi." })} foto={{ atas: FOTO.tentangKami, bawah: FOTO.tentangKamiStaf }} />);
+    expect(tentang.container.querySelectorAll(".situs-foto-lebar img")).toHaveLength(2);
   });
 
   test("tidak ada jalur kode yang memetakan foto artikel lewat judul: gambar kartu hanya dari kolom gambar CMS", () => {
