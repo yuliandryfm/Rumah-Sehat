@@ -546,3 +546,10 @@ Penolakan dilakukan di kebijakan endpoint dan di use case (pertahanan berlapis).
 
 Di dalam: tabel `partner`, `margin_rule`, `service_type`, `partner_service_offer`, `partner_service_price`; modul backend `catalog` (backoffice dan `/v1/corporate/catalog`); halaman backoffice `/layanan-master` dan `/rekanan-layanan` (tanpa mengubah navigasi); halaman `/katalog` di `web/korporat`; OpenAPI; test.
 Di luar: pendaftaran dan verifikasi rekanan (US-205), endpoint margin (US-809), pemesanan (US-1906), analisis dampak CR-023 atas EP-04/06/09 (TD-90), tanggal berlaku harga mendatang (TD-92).
+
+### 18.5 Hasil implementasi (commit `6a0bce0`)
+
+- Backend: modul `catalog` (`apps/rs-backend/src/modules/catalog/`), migrasi `20261129200000_catalog_service_master_partner_price.sql`, kode respons `4030501`/`4090501`/`4090502` (docs/05-response-codes.md modul `05`), OpenAPI `backoffice.json` dan `korporat.json`.
+- Web: `/layanan-master` dan `/rekanan-layanan` di web backoffice (navigasi tidak diubah, tautan menunggu orkestrator), `/katalog` di web korporat (menu lima item keputusan user tidak diubah; tautan masuk menunggu keputusan user).
+- AC US-1905: AC1–AC4 terpenuhi di tingkat API dan web; AC5 direvisi (§18.2). AC bertahap gagal-tertutup: margin, satuan harga, peserta minimum, dan sub-peran pengelola master (§18.3).
+- Review T1 (code-reviewer, keamanan, DBA) dan konfirmasi user atas KEPUTUSAN-550 menyusul.
