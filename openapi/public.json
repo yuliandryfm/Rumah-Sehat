@@ -570,11 +570,12 @@
             "items": {
               "$ref": "#/components/schemas/ConsentItemId"
             },
-            "description": "Butir persetujuan yang dicentang; butir wajib harus ada.",
+            "description": "Butir persetujuan yang dicentang: minimal satu; semua butir wajib dari versi teks harus ada.",
             "example": [
               "01a2008d-7400-7000-8000-000000000b02"
             ],
-            "maxItems": 20
+            "maxItems": 20,
+            "minItems": 1
           },
           "consent_text_version_id": {
             "type": "string",
