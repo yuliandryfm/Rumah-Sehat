@@ -25,11 +25,12 @@ mod common;
 mod valkey_support;
 
 use common::Resp;
-use foundation::{SystemClock, Uuid, new_id};
+use foundation::{Clock, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::identity::api::{
-    EmailQuota, PatientRegistrationGuard, RateLimitSettings, sweep_once,
+    EmailQuota, ExpirySettings, PatientRegistrationGuard, RateLimitSettings,
+    sweep_if_reader_healthy, sweep_once,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -885,15 +886,15 @@ async fn resend_with_unavailable_quota_store_queues_nothing_and_answers_the_same
 const TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 
 // trace: US-101 AC1d (`[USER]` S1, KEPUTUSAN-526; ADR-003, ADR-004, ADR-005, ADR-030): pendaftaran yang tidak
-// diaktivasi dalam 7 hari dihapus lunak bersama datanya, pengguna Keycloak dihapus lewat niat, setiap langkah
-// teraudit tanpa nilai data pribadi, bukti persetujuan tidak dihapus, dan emailnya dapat mendaftar lagi
+// diaktivasi dalam 7 hari dan penggunanya belum dibuat di Keycloak (`pending_provisioning`) dihapus lunak langsung
+// bersama datanya, setiap langkah teraudit tanpa nilai data pribadi, bukti persetujuan tidak dihapus, tanpa niat
+// IdP, dan emailnya dapat mendaftar lagi
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unactivated_registration_expires_with_data_soft_deleted_audited_and_email_reusable() {
     let w = world(Options::quick()).await;
     let f = Form::new();
     assert_eq!(w.register(&f.body()).await.status, 202);
     let account = w.account_of(&f.email).await.unwrap();
-    let origin = w.mark_provisioned(account).await; // pengguna Keycloak sudah dibuat, belum login
     let ids = sqlx::query!(
         r#"SELECT p.id AS "patient!", c.id AS "recipient!" FROM app.patient p
              JOIN app.care_recipient c ON c.patient_id = p.id WHERE p.account_id = $1"#,
@@ -944,29 +945,16 @@ async fn unactivated_registration_expires_with_data_soft_deleted_audited_and_ema
     assert!(soft.patient && soft.recipient);
     assert_eq!(soft.consents, 1, "bukti persetujuan (T) tidak dihapus");
 
-    // Pengguna Keycloak dihapus lewat niat delete_orphan tujuan registration_expiry berasal dari niat pembuatan.
-    let intent = sqlx::query!(
-        r#"SELECT id AS "id!", purpose AS "purpose!", origin_intent_id FROM app.idp_provisioning_intent
+    // Pengguna Keycloak belum dibuat: tidak ada niat penghapusan pengguna.
+    let intents = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.idp_provisioning_intent
             WHERE account_id = $1 AND operation = 'delete_orphan'"#,
         account
     )
     .fetch_one(&w.app)
     .await
     .unwrap();
-    assert_eq!(intent.purpose, "registration_expiry");
-    assert_eq!(intent.origin_intent_id, Some(origin));
-    let job = sqlx::query_scalar!(
-        r#"SELECT payload AS "payload!" FROM app.job
-            WHERE job_type = 'idp_delete_orphan' AND (payload ->> 'intent_id')::uuid = $1"#,
-        intent.id
-    )
-    .fetch_one(&w.app)
-    .await
-    .unwrap();
-    assert_eq!(
-        job,
-        json!({ "intent_id": intent.id.hyphenated().to_string() })
-    );
+    assert_eq!(intents, 0);
 
     // Audit E-16 per akun, pasien, penerima layanan: lengkap dan tanpa data pribadi.
     for (object, action) in [
@@ -1043,4 +1031,151 @@ async fn active_and_recent_accounts_are_untouched_and_unprovisioned_ones_expire_
     .await
     .unwrap();
     assert_eq!(deletes, 0);
+}
+
+// trace: US-101 AC1d (KEPUTUSAN-526, review F1-T50 putaran 2; ADR-030 revisi usulan): pengguna Keycloak sudah ada
+// = penyapu HANYA mencatat niat; akun, pasien, dan penerima layanan tetap hidup sampai worker IdP menghapus
+// pengguna (email tetap terpakai: pendaftaran ulang tidak membuat akun kedua); putaran berikutnya tidak menumpuk niat
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expiry_with_an_existing_keycloak_user_only_requests_deletion_and_keeps_the_account_until_the_worker_acts()
+ {
+    let w = world(Options::quick()).await;
+    let f = Form::new();
+    assert_eq!(w.register(&f.body()).await.status, 202);
+    let account = w.account_of(&f.email).await.unwrap();
+    let origin = w.mark_provisioned(account).await;
+    w.backdate(account, 8).await;
+
+    let r = sweep_once(&w.app, &SystemClock, TTL, 1000).await.unwrap();
+    assert!(r.requested >= 1 && r.failed == 0, "{r:?}");
+    assert_eq!(
+        w.account_of(&f.email).await,
+        Some(account),
+        "akun tetap hidup"
+    );
+    let live = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.patient p JOIN app.care_recipient c ON c.patient_id = p.id
+            WHERE p.account_id = $1 AND p.deleted_at IS NULL AND c.deleted_at IS NULL"#,
+        account
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(live, 1, "pasien dan penerima layanan belum dihapus");
+    let intent = sqlx::query!(
+        r#"SELECT purpose AS "purpose!", origin_intent_id FROM app.idp_provisioning_intent
+            WHERE account_id = $1 AND operation = 'delete_orphan'"#,
+        account
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(intent.purpose, "registration_expiry");
+    assert_eq!(intent.origin_intent_id, Some(origin));
+
+    // Putaran berikutnya melewati akun yang niatnya masih menunggu: tidak ada niat kedua.
+    sweep_once(&w.app, &SystemClock, TTL, 1000).await.unwrap();
+    let intents = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.idp_provisioning_intent
+            WHERE account_id = $1 AND operation = 'delete_orphan'"#,
+        account
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(intents, 1, "tidak ada niat kedua");
+    // Pendaftaran ulang dengan email yang sama selagi niat menunggu: tidak ada akun kedua.
+    assert_eq!(w.register(&f.body()).await.status, 202);
+    assert_eq!(w.counts(&f.email).await.accounts, 1);
+    assert_eq!(w.account_of(&f.email).await, Some(account));
+    let events = w.events_for_object(account).await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["action_name"] == "registration_expiry_requested")
+            .count(),
+        1
+    );
+    audit_support::assert_corporate_events_clean(
+        &events
+            .into_iter()
+            .filter(|e| e["action_name"] == "registration_expiry_requested")
+            .collect::<Vec<_>>(),
+        &["e_16"],
+        None,
+        &[&f.email, &f.full_name, &f.birth_date],
+    );
+}
+
+// trace: US-101 AC1d (review F1-T50 putaran 2 butir 4c, KEPUTUSAN-538): penyapu berhenti sementara (tanpa menyentuh
+// akun) selama pembaca event Keycloak realm `pasien` belum pernah selesai atau tertinggal lebih dari batas, dan
+// berjalan lagi setelah pembaca menyusul
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sweeper_pauses_while_the_event_reader_is_unhealthy_and_resumes_when_it_catches_up() {
+    let w = world(Options::quick()).await;
+    let f = Form::new();
+    assert_eq!(w.register(&f.body()).await.status, 202);
+    let account = w.account_of(&f.email).await.unwrap();
+    w.backdate(account, 8).await; // pengguna Keycloak belum dibuat: akan langsung dihapus bila penyapu jalan
+    let settings = ExpirySettings {
+        ttl: TTL,
+        interval: Duration::from_secs(600),
+        batch: 1000,
+        max_event_lag: Duration::from_secs(120),
+    };
+    let saved: Option<(i64, Option<time::OffsetDateTime>)> = sqlx::query_as(
+        "SELECT position_ms, last_pulled_at FROM app.idp_event_cursor WHERE idp_realm = 'pasien'",
+    )
+    .fetch_optional(&w.app)
+    .await
+    .unwrap();
+    let set_cursor = |last: Option<time::OffsetDateTime>| {
+        let pool = w.app.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO app.idp_event_cursor (id, idp_realm, position_ms, last_pulled_at) \
+                 VALUES ($1, 'pasien', 0, $2) \
+                 ON CONFLICT (idp_realm) DO UPDATE SET last_pulled_at = EXCLUDED.last_pulled_at",
+            )
+            .bind(new_id())
+            .bind(last)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    let now = SystemClock.now();
+
+    // Pembaca belum pernah menyelesaikan putaran: berhenti.
+    set_cursor(None).await;
+    let r = sweep_if_reader_healthy(&w.app, &SystemClock, &settings)
+        .await
+        .unwrap();
+    assert!(r.is_none());
+    assert_eq!(w.account_of(&f.email).await, Some(account));
+    // Pembaca tertinggal 10 menit (batas 2 menit): berhenti.
+    set_cursor(Some(now - time::Duration::minutes(10))).await;
+    let r = sweep_if_reader_healthy(&w.app, &SystemClock, &settings)
+        .await
+        .unwrap();
+    assert!(r.is_none());
+    assert_eq!(w.account_of(&f.email).await, Some(account));
+    // Pembaca menyusul: penyapu berjalan.
+    set_cursor(Some(SystemClock.now())).await;
+    let r = sweep_if_reader_healthy(&w.app, &SystemClock, &settings)
+        .await
+        .unwrap();
+    assert!(r.is_some_and(|r| r.expired >= 1));
+    assert_eq!(w.account_of(&f.email).await, None);
+
+    // Pulihkan kursor seperti semula.
+    match saved {
+        Some((_, last)) => set_cursor(last).await,
+        None => {
+            sqlx::query("DELETE FROM app.idp_event_cursor WHERE idp_realm = 'pasien'")
+                .execute(&w.app)
+                .await
+                .unwrap();
+        }
+    }
 }

@@ -121,12 +121,12 @@ pub async fn create_patient_with_owner(
 }
 
 /// Pasien dan penerima layanan pemilik yang dihapus lunak karena penyediaan identitas gagal permanen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AbandonedPatient {
     /// `patient.id` yang dihapus lunak, bila ada.
     pub patient_id: Option<Uuid>,
-    /// `care_recipient.id` pemilik yang dihapus lunak, bila ada.
-    pub care_recipient_id: Option<Uuid>,
+    /// Semua `care_recipient.id` yang dihapus lunak (tiap ID diaudit pemanggil, ADR-005).
+    pub care_recipient_ids: Vec<Uuid>,
 }
 
 /// Menghapus lunak pasien dan penerima layanan milik akun yang penyediaan identitasnya gagal permanen (ADR-030
@@ -142,7 +142,7 @@ pub async fn abandon_patient_of_account(
         .map_err(|_| ProfileError::Database)?;
     Ok(AbandonedPatient {
         patient_id: a.patient_id,
-        care_recipient_id: a.care_recipient_id,
+        care_recipient_ids: a.care_recipient_ids,
     })
 }
 

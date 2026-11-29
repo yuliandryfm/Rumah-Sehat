@@ -93,6 +93,7 @@ fn identity_response(
         (status = 201, description = "Slot unggah diterbitkan.", body = UploadSlotEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 409, description = "4090206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 413, description = "Ukuran melebihi 5.242.880 byte.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
@@ -171,7 +172,7 @@ async fn get_identity(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 404, description = "Penerima layanan atau slot unggah tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 4090202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4).", body = ErrorEnvelope, content_type = "application/problem+json",
+        (status = 409, description = "4090201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 4090202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 4090206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d).", body = ErrorEnvelope, content_type = "application/problem+json",
             examples(
                 ("submission_locked" = (summary = "Masih menunggu verifikasi", value = json!({
                     "type": "https://problems.ruang-sehat.invalid/4090201",

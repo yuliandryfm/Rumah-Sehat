@@ -1,5 +1,5 @@
 -- db/migrations/app/20261128620000_profile_patient_confirmation_and_expiry.sql
--- F1-T50 keputusan user S1 (`[USER]` Telegram 2026-11-28 15:55 "A", KEPUTUSAN-524..502): data pendaftaran pasien (nama,
+-- F1-T50 keputusan user S1 (`[USER]` Telegram 2026-11-28 15:55 "A", KEPUTUSAN-524 s.d. KEPUTUSAN-526): data pendaftaran pasien (nama,
 -- tanggal lahir, jenis kelamin, penerima layanan pemilik) dan persetujuan berstatus "belum terkonfirmasi" sampai
 -- pasien mengonfirmasinya sekali pada login pertama setelah aktivasi; pendaftaran yang tidak diaktivasi dalam 7 hari
 -- dibersihkan otomatis, termasuk pengguna Keycloak lewat niat IdP.
@@ -34,6 +34,10 @@ SET LOCAL statement_timeout = '15min';
 -- A2.1 patient: penanda konfirmasi data diri.
 ALTER TABLE app.patient ADD COLUMN profile_confirmed_at timestamptz NULL;
 UPDATE app.patient SET profile_confirmed_at = created_at WHERE profile_confirmed_at IS NULL;
+-- Konfirmasi tidak mungkin mendahului pembuatan baris (review DBA F1-T50 putaran 2).
+ALTER TABLE app.patient
+  ADD CONSTRAINT ck_patient_profile_confirmed_after_created
+  CHECK (profile_confirmed_at IS NULL OR profile_confirmed_at >= created_at);
 
 CREATE FUNCTION app.fn_patient_profile_confirmed_once()
 RETURNS trigger

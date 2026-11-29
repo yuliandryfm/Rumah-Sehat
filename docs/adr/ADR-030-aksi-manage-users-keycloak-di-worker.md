@@ -1,6 +1,6 @@
 # ADR-030: Aksi Keycloak Admin REST yang membutuhkan `manage-users` hanya dijalankan proses `worker`, lewat niat dan job outbox dengan daftar jenis tertutup
 
-Status: **Diterima** (2026-11-22, `[USER]` Telegram "A"; `[KEPUTUSAN-302]`). Satu butir menunggu keputusan user: butir 4, jalur password pada pendaftaran mandiri (pasien US-101, HR US-1901). Lihat bagian "Butir yang menunggu keputusan user".
+Status: **Diterima** (2026-11-22, `[USER]` Telegram "A"; `[KEPUTUSAN-302]`). Satu butir menunggu keputusan user: butir 4, jalur password pada pendaftaran mandiri (pasien US-101, HR US-1901). Lihat bagian "Butir yang menunggu keputusan user". Usulan revisi butir 3 (penghapusan pengguna Keycloak berkredensial untuk pendaftaran pasien kedaluwarsa) berstatus **Diusulkan**, bukan Diterima (bagian "Usulan revisi butir 3", P30-3).
 Mengubah: ADR-011 butir 2 (klien Admin REST backend), butir 6 (pendaftaran dan pembuatan akun), dan butir 8 (penonaktifan di Keycloak); ADR-027 butir 3 (klien Admin REST realm `korporat`, pendaftaran mandiri dengan kompensasi). Juga KEPUTUSAN-201 kolom "alternatif ditolak" dan `docs/07-klarifikasi-ac-fase-1.md` §2.7 butir 4 poin 2 (pembuatan akun asinkron ditolak), dengan syarat butir 4 ADR ini.
 Tidak mengubah: ADR-019 (topologi proses `api`/`realtime`/`worker` tetap), ADR-007 (antrean job di PostgreSQL dipakai apa adanya), ADR-009 (audit lewat outbox).
 Tanggal: 2026-11-22
@@ -237,6 +237,31 @@ Realm `nakes` (US-202) belum punya klien `manage-users`. Saat dibangun, ADR ini 
 | --- | --- | --- | --- | --- |
 | P30-1 | Jalur password pendaftaran mandiri pasien dan HR (butir 4) | R1: password diatur lewat tautan aktivasi, formulir tanpa password. R2: password terenkripsi Transit di tabel berumur pendek | R1. Password tidak pernah melewati `api`, polanya sudah teruji di realm `admin` `[SRC-674]`, dan tidak ada ciphertext password di backup | User (perubahan perilaku US-101 dan US-1901) — **Diputuskan R1** `[USER]` 2026-11-22 (KEPUTUSAN-303) |
 | P30-2 | Tampilan bagi HR yang mengundang email yang sudah terdaftar di realm `korporat` (US-1904 AC2) | Tampilan sama dengan undangan baru dan pemberitahuan dikirim ke alamat itu; atau pesan "sudah terdaftar" | Tampilan sama, karena pesan "sudah terdaftar" membuka keberadaan akun HR perusahaan lain `[TIDAK DIKETAHUI]` | User / pemilik PRD — **Diputuskan: tampilan sama + pemberitahuan ke alamat itu** (usulan default; arahan user "jawab sesuai rekomendasimu", KEPUTUSAN-303) |
+| P30-3 | Penghapusan pengguna Keycloak berkredensial untuk pendaftaran pasien kedaluwarsa (usulan revisi butir 3) | Setujui dengan pengaman; atau tolak (pengguna berkredensial tidak pernah dihapus, email terblokir sampai dibersihkan manual) | Setujui. Tanpa itu pendaftar yang sudah memakai tautan tetapi tidak pernah masuk memblokir emailnya selamanya | User, sebelum gerbang fase 1 — **Menunggu keputusan** |
+
+## Usulan revisi butir 3: penghapusan pengguna Keycloak berkredensial untuk pendaftaran kedaluwarsa
+
+Status usulan: **Diusulkan** (F1-T50, review putaran 2, KEPUTUSAN-537). BELUM Diterima: butuh persetujuan user dan review keamanan T1 sebelum fase 1 ditutup (gerbang di TD-76). Isi di bawah sudah berjalan di kode (`idp_delete_orphan` tujuan `registration_expiry`), tetapi hanya untuk realm `pasien` dan hanya sesudah usulan ini disetujui boleh dianggap bagian ADR yang berlaku.
+
+**Latar.** Keputusan user `[USER]` 2026-11-28 (opsi A, KEPUTUSAN-524 s.d. KEPUTUSAN-526): pendaftaran pasien yang tidak diaktivasi dalam 7 hari dihapus otomatis. Pendaftar yang sudah memakai tautan aktivasi (password dibuat, jadi pengguna Keycloak berkredensial) tetapi tidak pernah masuk akan memblokir emailnya selamanya bila pengguna Keycloak-nya tidak dihapus. Baris `idp_delete_orphan` pada butir 3 melarang penghapusan pengguna berkredensial.
+
+**Usulan.** Tambah satu baris pada tabel butir 3:
+
+| Jenis | Panggilan Keycloak | Prasyarat yang diperiksa worker | Dampak bila `api` diretas lalu menyisipkan job jenis ini |
+| --- | --- | --- | --- |
+| `idp_delete_orphan` (kedaluwarsa, realm `pasien` saja) | `DELETE users/{id}` | `rs_intent_id` di Keycloak sama persis dengan niat `create_user` asal yang berhasil (pengguna dicari menurut atribut itu, tidak pernah menurut email atau `idp_subject`); akun aplikasi masih hidup, berstatus `pending_activation`, bukan akun aktif atau nonaktif; pengguna BELUM menyelesaikan login pertama (tidak ada kredensial OTP, TOTP dibuat pada login pertama, US-101 AC5); tidak ada akun hidup lain yang memegang pengguna itu sebagai `idp_subject` | Pengguna berkredensial milik pendaftaran tak teraktivasi dapat dihapus (penolakan layanan bagi pendaftar itu, yang tetap bisa mendaftar ulang). Akun aktif, pengguna tanpa atribut atau beratribut niat lain, dan pengguna yang sudah login tidak tersentuh |
+
+**Pengaman (keputusan teknis, review putaran 2 butir 4):**
+1. Dua tahap: penyapu hanya mencatat niat; akun, pasien, dan penerima layanan dihapus lunak di transaksi hasil worker, SESUDAH pengguna Keycloak terhapus. Email tidak pernah bebas selagi pengguna Keycloak masih ada, sehingga pendaftaran ulang tidak dapat membuat akun kedua yang kemudian ikut terhapus oleh niat lama.
+2. Sebelum menghapus, worker memeriksa kredensial OTP: bila ada, pengguna dianggap sudah login (event login belum terbaca pembaca), niat ditolak `idp_user_logged_in`, dan akun diaktivasi di transaksi yang sama (E-10). Pemeriksaan memakai keadaan Keycloak (daftar kredensial), bukan database aplikasi.
+3. Penyapu berhenti sementara dengan peringatan bila pembaca event Keycloak realm `pasien` belum pernah menyelesaikan putaran atau tertinggal lebih dari `PATIENT_REGISTRATION_EXPIRY_MAX_EVENT_LAG_SECS` (bawaan 900 detik), supaya login yang belum terbaca tidak diperlakukan sebagai "tidak pernah aktivasi".
+4. Sasaran dipagari ganda: atribut niat asal dan larangan menghapus pengguna yang dipegang akun hidup lain.
+5. Penyapu tidak menumpuk niat: akun dengan niat kedaluwarsa menunggu, atau niat yang ditolak atau gagal kurang dari satu jam, dilewati.
+
+**Risiko sisa yang diterima dalam usulan.** Jendela sempit antara pemeriksaan OTP dan `DELETE`: pendaftar yang menyelesaikan login pertama tepat di jendela itu kehilangan akunnya dan mendaftar ulang. TOTP wajib saat login pertama menjadikan "kredensial OTP ada" penanda login yang dapat diandalkan; bila kelak TOTP tidak lagi wajib saat login pertama, pemeriksaan ini harus diganti dengan pembacaan event login langsung.
+
+**Keputusan yang diminta dari user.** Setujui atau tolak penghapusan pengguna Keycloak berkredensial pada pendaftaran pasien kedaluwarsa dengan pengaman di atas. Bila ditolak, kode kembali ke "pengguna berkredensial tidak pernah dihapus" dan emailnya terblokir sampai dibersihkan manual (TD-76).
+
 
 ## Riwayat revisi
 
@@ -245,3 +270,4 @@ Realm `nakes` (US-202) belum punya klien `manage-users`. Saat dibangun, ADR ini 
 | 2026-11-22 | Diterima: aksi `manage-users` dipindah ke `worker`, niat dan job tertutup, keadaan `pending_provisioning`, idempotensi, peringatan admin event, FGAP v2 opsional. Butir 4 menunggu P30-1 | `[USER]` Telegram "A" (KEPUTUSAN-302) |
 
 | 2026-11-22 | P30-1 diputuskan R1 (formulir pendaftaran mandiri tanpa password; password diatur lewat tautan aktivasi), P30-2 tampilan seragam `[USER]` (KEPUTUSAN-303) |
+| 2026-11-29 | **Diusulkan** (belum Diterima): revisi butir 3, penghapusan pengguna Keycloak berkredensial untuk pendaftaran pasien kedaluwarsa dengan pengaman butir 1 s.d. 5 (lihat "Usulan revisi butir 3"). Butuh persetujuan user dan review keamanan T1 | F1-T50 review putaran 2 (KEPUTUSAN-537) |

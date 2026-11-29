@@ -256,6 +256,24 @@ pub(super) async fn account_email(
         .map_err(map_db)
 }
 
+/// Akun belum terhapus pada realm `realm` yang memegang pengguna Keycloak `subject` (`idp_subject`). Pagar worker:
+/// pengguna yang dipegang akun hidup lain tidak pernah dihapus lewat niat milik akun lama (pendaftaran ulang email
+/// yang sama, review F1-T50 putaran 2).
+pub(super) async fn live_account_holding_subject(
+    conn: &mut PgConnection,
+    realm: &str,
+    subject: &str,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT id FROM app.account WHERE idp_realm = $1 AND idp_subject = $2 AND deleted_at IS NULL",
+        realm,
+        subject,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Operasi dan status niat asal.
 pub(super) async fn origin_state(
     conn: &mut PgConnection,

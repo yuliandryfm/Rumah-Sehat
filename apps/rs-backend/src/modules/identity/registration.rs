@@ -516,10 +516,13 @@ static PATIENT_ACTIVATION_POLICY: ObjectPolicy =
 /// Aktivasi pertama pasien saat login berhasil pertama di realm `pasien` (US-101 AC2, AC5: email sudah
 /// diverifikasi lewat tautan aktivasi, password dan TOTP sudah ada): `pending_activation` → `active`, dengan E-10
 /// di transaksi teraudit event login itu (dipanggil pengambil event Keycloak, pola aktivasi admin F1-T65).
-/// `Ok(None)` bila akun bukan pasien yang menunggu aktivasi.
+/// `Ok(None)` bila akun bukan pasien yang menunggu aktivasi. `actor`: pasien itu sendiri bila dipicu event login
+/// (pengambil event, ada alamat IP), atau `system` bila dipicu worker IdP yang menemukan login pertama sudah selesai
+/// (tanpa alamat IP; aktor akun tanpa IP ditolak pustaka audit, PRD §7.2).
 pub(super) async fn activate_on_first_login(
     conn: &mut sqlx::PgConnection,
     account_id: Uuid,
+    actor: Actor,
     ctx: &AuditContext,
     at: time::OffsetDateTime,
 ) -> Result<Option<AuditEvent>, super::admin_service::ActivationError> {
@@ -542,7 +545,7 @@ pub(super) async fn activate_on_first_login(
         Ok(AuditEvent::new(
             EventCode::E10,
             Code::new("patient_account_activated")?,
-            Actor::account(account_id, Code::new("patient")?, Vec::new()),
+            actor,
             ObjectRef::with_uuid(&PATIENT_ACTIVATION_POLICY, account_id),
         )
         .outcome(Outcome::success())

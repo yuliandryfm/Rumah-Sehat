@@ -80,10 +80,11 @@ pub(super) async fn insert_patient_with_owner(
 }
 
 /// Pasien dan penerima layanan pemilik yang dihapus lunak.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct Abandoned {
     pub(super) patient_id: Option<Uuid>,
-    pub(super) care_recipient_id: Option<Uuid>,
+    /// Semua penerima layanan yang dihapus lunak (bukan hanya yang pertama; tiap ID diaudit, ADR-005).
+    pub(super) care_recipient_ids: Vec<Uuid>,
 }
 
 /// Hapus lunak pasien dan penerima layanannya milik akun `account_id` yang gagal disediakan (ADR-030 butir 5,
@@ -95,14 +96,14 @@ pub(super) async fn soft_delete_patient_of_account(
     account_id: Uuid,
     reason: &str,
 ) -> Result<Abandoned, sqlx::Error> {
-    let care_recipient_id = sqlx::query_scalar!(
+    let care_recipient_ids = sqlx::query_scalar!(
         "UPDATE app.care_recipient SET deleted_at = now(), delete_reason = $2, updated_at = now(), updated_by = NULL \
           WHERE deleted_at IS NULL AND patient_id IN (SELECT id FROM app.patient WHERE account_id = $1) \
           RETURNING id",
         account_id,
         reason,
     )
-    .fetch_optional(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
     let patient_id = sqlx::query_scalar!(
         "UPDATE app.patient SET deleted_at = now(), delete_reason = $2, updated_at = now(), updated_by = NULL \
@@ -114,7 +115,7 @@ pub(super) async fn soft_delete_patient_of_account(
     .await?;
     Ok(Abandoned {
         patient_id,
-        care_recipient_id,
+        care_recipient_ids,
     })
 }
 
@@ -787,6 +788,22 @@ pub(super) async fn own_profile(
            LEFT JOIN app.identity_verification_request_state s
                   ON s.identity_verification_request_id = cr.latest_verification_request_id
            WHERE p.account_id = $1 AND p.deleted_at IS NULL AND cr.deleted_at IS NULL"#,
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Apakah data diri pendaftaran akun `account_id` sudah dikonfirmasi (US-101 AC1d). `None` bila akun belum
+/// punya `patient` aktif.
+pub(super) async fn profile_confirmed(
+    pool: &PgPool,
+    account_id: Uuid,
+) -> Result<Option<bool>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT profile_confirmed_at IS NOT NULL AS "confirmed!" FROM app.patient
+            WHERE account_id = $1 AND deleted_at IS NULL"#,
         account_id,
     )
     .fetch_optional(pool)

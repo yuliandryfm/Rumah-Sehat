@@ -284,6 +284,9 @@ pub enum Refusal {
     IntentAttributeMismatch,
     /// Pengguna Keycloak sudah punya kredensial.
     Credentialed,
+    /// Pengguna Keycloak sudah menyelesaikan login pertama (kredensial OTP ada): tidak dihapus karena kedaluwarsa,
+    /// akun aplikasi diaktivasi.
+    AlreadyLoggedIn,
     /// Pengguna Keycloak nonaktif.
     IdpUserDisabled,
     /// Email sudah dipakai pengguna Keycloak lain (409 tanpa atribut yang cocok).
@@ -306,6 +309,7 @@ impl Refusal {
             Self::IdpUserMissing => "idp_user_missing",
             Self::IntentAttributeMismatch => "intent_attribute_mismatch",
             Self::Credentialed => "idp_user_credentialed",
+            Self::AlreadyLoggedIn => "idp_user_logged_in",
             Self::IdpUserDisabled => "idp_user_disabled",
             Self::EmailTaken => "idp_email_taken",
             Self::RetriesExhausted => "retries_exhausted",
@@ -314,7 +318,10 @@ impl Refusal {
 
     /// Penolakan ini tanda penyalahgunaan (peringatan keamanan, ADR-030 butir 3 dan 9), bukan kegagalan biasa.
     pub fn is_security_relevant(self) -> bool {
-        !matches!(self, Self::RetriesExhausted | Self::EmailTaken)
+        !matches!(
+            self,
+            Self::RetriesExhausted | Self::EmailTaken | Self::AlreadyLoggedIn
+        )
     }
 }
 
@@ -375,17 +382,24 @@ pub fn may_delete_orphan(user: &KcUserFacts, origin: Uuid) -> Result<(), Refusal
     Ok(())
 }
 
-/// Prasyarat `idp_delete_orphan` tujuan `registration_expiry` (KEPUTUSAN-526): pengguna dibuat oleh niat asal
-/// (atribut `rs_intent_id` sama persis). Berbeda dari [`may_delete_orphan`], pengguna BERKREDENSIAL boleh dihapus:
-/// pendaftar yang sudah memakai tautan aktivasi (password dibuat) tetapi tidak pernah masuk dalam 7 hari tetap
-/// dibersihkan, supaya emailnya dapat mendaftar lagi; tanpa itu pengguna Keycloak yatim memblokir email selamanya.
-/// Pengguna tanpa atribut atau beratribut niat lain tidak pernah dihapus.
+/// Jenis kredensial Keycloak untuk TOTP.
+pub const OTP_CREDENTIAL: &str = "otp";
+
+/// Prasyarat `idp_delete_orphan` tujuan `registration_expiry` (KEPUTUSAN-526, revisi usulan ADR-030 butir 3):
+/// pengguna dibuat oleh niat asal (atribut `rs_intent_id` sama persis). Berbeda dari [`may_delete_orphan`], pengguna
+/// BERKREDENSIAL boleh dihapus: pendaftar yang sudah memakai tautan aktivasi (password dibuat) tetapi tidak pernah
+/// masuk dalam 7 hari tetap dibersihkan, supaya emailnya dapat mendaftar lagi. Pengaman: pengguna yang sudah punya
+/// kredensial OTP sudah menyelesaikan login pertama (TOTP dibuat pada login pertama, US-101 AC5), sehingga TIDAK
+/// dihapus ([`Refusal::AlreadyLoggedIn`]; pemanggil mengaktivasi akunnya). Pengguna tanpa atribut atau beratribut
+/// niat lain tidak pernah dihapus.
 pub fn may_delete_expired(user: &KcUserFacts, origin: Uuid) -> Result<(), Refusal> {
-    if user.created_by(origin) {
-        Ok(())
-    } else {
-        Err(Refusal::IntentAttributeMismatch)
+    if !user.created_by(origin) {
+        return Err(Refusal::IntentAttributeMismatch);
     }
+    if user.credential_types.iter().any(|c| c == OTP_CREDENTIAL) {
+        return Err(Refusal::AlreadyLoggedIn);
+    }
+    Ok(())
 }
 
 /// Email ternormalisasi untuk kunci advisory dan pencarian akun per realm: tanpa spasi tepi, huruf kecil
@@ -668,8 +682,13 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            may_delete_expired(&facts(&[&id], &["password", "otp"], true), origin),
+            may_delete_expired(&facts(&[&id], &["password"], true), origin),
             Ok(())
+        );
+        // Login pertama sudah selesai (OTP dibuat): tidak dihapus.
+        assert_eq!(
+            may_delete_expired(&facts(&[&id], &["password", "otp"], true), origin),
+            Err(Refusal::AlreadyLoggedIn)
         );
         assert_eq!(
             may_delete_expired(&facts(&[], &[], true), origin),
@@ -705,6 +724,7 @@ mod tests {
             Refusal::IdpUserMissing,
             Refusal::IntentAttributeMismatch,
             Refusal::Credentialed,
+            Refusal::AlreadyLoggedIn,
             Refusal::IdpUserDisabled,
             Refusal::EmailTaken,
             Refusal::RetriesExhausted,

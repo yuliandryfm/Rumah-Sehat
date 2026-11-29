@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT last_pulled_at FROM app.idp_event_cursor WHERE idp_realm = 'pasien'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last_pulled_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "idp_event_cursor",
+            "name": "last_pulled_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8f2a567d1d84a19a0cf295b706f19b0e21b4f84700bcde074f485b80c7e5ad3a"
+}

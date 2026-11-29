@@ -24,7 +24,8 @@ use authz::DenialSink;
 use common::{ADMIN_AUD, ADMIN_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, request, request_json};
 use foundation::{SystemClock, Uuid};
 use identity_support::{
-    Env, Patient, approve_in_db, audit_events, audit_events_for_object, new_patient, synthetic_nik,
+    Env, Patient, approve_in_db, audit_events, audit_events_for_object, new_patient,
+    new_unconfirmed_patient, synthetic_nik,
 };
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState, build_router};
@@ -1028,14 +1029,14 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
     assert_eq!(r.status, 200, "{}", r.body);
 }
 
-// trace: US-101 AC1d (KEPUTUSAN-524/501, `[USER]` S1): data pendaftaran belum terkonfirmasi ditandai di profil;
+// trace: US-101 AC1d (KEPUTUSAN-524 s.d. KEPUTUSAN-526, `[USER]` S1): data pendaftaran belum terkonfirmasi ditandai di profil;
 // konfirmasi (dengan koreksi) hanya setelah akun aktif, sekali, teraudit tanpa nilai, dan tidak mengubah bukti persetujuan
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn registration_profile_is_flagged_unconfirmed_and_confirmed_once_with_correction_and_audit()
 {
     let _g = SERIAL.lock().await;
     let f = Fixture::new().await;
-    let p = new_patient(f.pool()).await;
+    let p = new_unconfirmed_patient(f.pool()).await;
     let t = f.token(&p);
     let cr = p.owner_care_recipient_id;
 
@@ -1173,8 +1174,8 @@ async fn registration_profile_is_flagged_unconfirmed_and_confirmed_once_with_cor
 async fn confirmation_is_per_account_and_correction_is_refused_after_identity_was_submitted() {
     let _g = SERIAL.lock().await;
     let f = Fixture::new().await;
-    let a = new_patient(f.pool()).await;
-    let b = new_patient(f.pool()).await;
+    let a = new_unconfirmed_patient(f.pool()).await;
+    let b = new_unconfirmed_patient(f.pool()).await;
     let ta = f.token(&a);
     let tb = f.token(&b);
     // B mengonfirmasi: A tidak ikut terkonfirmasi dan datanya tidak berubah.
@@ -1198,8 +1199,9 @@ async fn confirmation_is_per_account_and_correction_is_refused_after_identity_wa
     };
     assert_eq!(f.call(&probe, None).await.status, 401);
 
-    // Identitas disetujui: koreksi nama ditolak 409; menegaskan nilai yang sama berhasil.
-    let (p, t) = approved_patient(&f).await;
+    // Identitas hanya dapat diajukan SETELAH konfirmasi (pagar 4090206, KEPUTUSAN-536), maka pasien yang
+    // identitasnya sudah disetujui selalu sudah terkonfirmasi: konfirmasi ulang = 409 (4090001), data tidak berubah.
+    let (_p, t) = approved_patient(&f).await;
     let r = f
         .send(
             "POST",
@@ -1214,6 +1216,67 @@ async fn confirmation_is_per_account_and_correction_is_refused_after_identity_wa
         "{}",
         r.body
     );
+    let r = f.send("GET", PROFILE, &t, None).await;
+    assert_eq!(r.json()["data"]["confirmation_status"], "confirmed");
+    assert_eq!(r.json()["data"]["full_name"], "Pasien Sintetis");
+    assert_eq!(r.json()["data"]["identity_status"], "approved");
+}
+
+// trace: US-101 AC1d, US-106 (KEPUTUSAN-536; PRD AC1d "belum terkonfirmasi"): selama data diri pendaftaran belum
+// dikonfirmasi, pengajuan identitas dan slot unggah foto KTP ditolak di sisi server dengan 4090206 tanpa efek (tanpa
+// kuota terpakai, tanpa pengajuan); sesudah konfirmasi aksi yang sama lolos pagar. Penerima layanan asing tetap 404.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn identity_actions_are_refused_until_the_registration_profile_is_confirmed() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_unconfirmed_patient(f.pool()).await;
+    let other = new_unconfirmed_patient(f.pool()).await;
+    let t = f.token(&p);
+    let cr = p.owner_care_recipient_id;
+    let submit_path = format!("/patient/v1/care-recipients/{cr}/identity-submissions");
+    let slot_path = "/patient/v1/ktp-photos/upload-slots";
+    let slot_body = json!({ "content_type": "image/jpeg", "size_bytes": 1000 });
+    let nik = synthetic_nik();
+    let slot = f.env.uploaded_slot(p.account_id).await;
+    let submit_body = json!({ "nik": nik, "upload_slot_id": slot.hyphenated().to_string() });
+
+    // Belum terkonfirmasi: kedua aksi 409 / 4090206.
+    for (path, body) in [
+        (submit_path.as_str(), &submit_body),
+        (slot_path, &slot_body),
+    ] {
+        let r = f.send("POST", path, &t, Some(body)).await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (409, "4090206"),
+            "{path}: {}",
+            r.body
+        );
+    }
+    // Tanpa efek: tidak ada pengajuan, tidak ada slot baru.
+    assert_eq!(identity_support::request_count(f.pool(), cr).await, 0);
+    // Penerima layanan milik akun lain tetap 404 (pagar sesudah pemeriksaan kepemilikan, tidak membuka keberadaan).
+    let foreign = format!(
+        "/patient/v1/care-recipients/{}/identity-submissions",
+        other.owner_care_recipient_id
+    );
+    let r = f.send("POST", &foreign, &t, Some(&submit_body)).await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    // Baca profil dan koreksi tetap tersedia sebelum konfirmasi.
+    assert_eq!(f.send("GET", PROFILE, &t, None).await.status, 200);
+    assert_eq!(
+        f.send(
+            "GET",
+            &format!("/patient/v1/care-recipients/{cr}/identity"),
+            &t,
+            None
+        )
+        .await
+        .status,
+        200
+    );
+
+    // Sesudah konfirmasi: lolos pagar (pengajuan 201, slot 201).
     let r = f
         .send(
             "POST",
@@ -1223,7 +1286,8 @@ async fn confirmation_is_per_account_and_correction_is_refused_after_identity_wa
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
-    assert_eq!(r.json()["data"]["confirmation_status"], "confirmed");
-    assert_eq!(r.json()["data"]["identity_status"], "approved");
-    let _ = p;
+    let r = f.send("POST", slot_path, &t, Some(&slot_body)).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let r = f.send("POST", &submit_path, &t, Some(&submit_body)).await;
+    assert_eq!(r.status, 201, "{}", r.body);
 }

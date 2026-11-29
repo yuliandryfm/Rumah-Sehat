@@ -418,7 +418,7 @@ Profil pemilik akun aplikasi pasien. Nama, tanggal lahir, dan jenis kelamin ada 
 | phone | text | ya | | PII | Anonimkan |
 | processing_status | text | tidak | | — | CHECK (`normal`, `consent_withdrawn`, `restricted`): "Persetujuan ditarik" dan "Pemrosesan dibatasi" (US-1601 AC2, US-1603 AC6) |
 | processing_status_changed_at | timestamptz | ya | | — | Batas berlaku efek 3 x 24 jam diukur dari kolom ini (UP-54) |
-| profile_confirmed_at | timestamptz | ya | | — | `NULL` = data diri dan persetujuan pendaftaran belum dikonfirmasi pasien (US-101 AC1d, KEPUTUSAN-524); diisi sekali pada login pertama setelah aktivasi, trigger menolak perubahan berikutnya (KEPUTUSAN-525). Persetujuan (`consent_record`, T) berlaku efektif sejak waktu ini; barisnya tidak diubah |
+| profile_confirmed_at | timestamptz | ya | | — | `NULL` = data diri dan persetujuan pendaftaran belum dikonfirmasi pasien (US-101 AC1d, KEPUTUSAN-524); diisi sekali pada login pertama setelah aktivasi, trigger menolak perubahan berikutnya (KEPUTUSAN-525); CHECK `ck_patient_profile_confirmed_after_created`: tidak boleh lebih awal dari `created_at`. Persetujuan (`consent_record`, T) berlaku efektif sejak waktu ini; barisnya tidak diubah |
 | anonymized_at | timestamptz | ya | | — | |
 
 Index: `UQp (account_id) WHERE deleted_at IS NULL`.

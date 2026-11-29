@@ -335,7 +335,7 @@ pub(super) async fn update_profile(
 }
 
 /// Konfirmasi sekali data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,
-/// KEPUTUSAN-524/501). Pasien menegaskan nilai yang tampil atau mengoreksinya. Atomik dalam satu transaksi teraudit:
+/// KEPUTUSAN-524 s.d. KEPUTUSAN-526). Pasien menegaskan nilai yang tampil atau mengoreksinya. Atomik dalam satu transaksi teraudit:
 /// koreksi (bila ada), `patient.profile_confirmed_at`, dan event E-10 `patient_profile_confirmed` (nama field saja).
 /// Bukti persetujuan pendaftaran (E-13, T) tidak diubah dan tidak dicatat ulang: persetujuan "ditautkan" ke
 /// konfirmasi ini. Sudah terkonfirmasi, atau koreksi nama/tanggal lahir saat identitas sudah diajukan (butuh

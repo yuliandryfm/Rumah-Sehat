@@ -549,6 +549,15 @@ impl Env {
         id
     }
 
+    /// Menuakan akun 8 hari (melewati masa berlaku 7 hari).
+    async fn backdate(&self, account: Uuid) {
+        sqlx::query("UPDATE app.account SET created_at = now() - interval '8 days' WHERE id = $1")
+            .bind(account)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
     /// Pendaftaran yang disediakan sampai email aktivasi terkirim; mengembalikan (niat asal, ID pengguna KC).
     async fn provisioned_and_mailed(&self, mail: &str) -> (PendingAccount, String) {
         let p = self.register_patient(mail).await;
@@ -906,18 +915,18 @@ async fn expiry_deletes_the_users_own_keycloak_account_but_never_an_active_or_fo
     let _g = SERIAL.lock().await;
     let env = start().await;
 
-    // (a) Pendaftar sudah memakai tautan (password dibuat) tetapi tidak pernah masuk dalam 7 hari: dihapus.
+    // (a) Pendaftar sudah memakai tautan (password dibuat) tetapi tidak pernah masuk dalam 7 hari: penyapu hanya
+    // mencatat niat (akun tetap hidup, email tetap terpakai); worker menghapus pengguna Keycloak lalu akun, pasien,
+    // dan penerima layanan dihapus lunak di transaksi hasil yang sama.
     let (p, kc) = env.provisioned_and_mailed(&email("kedaluwarsa")).await;
     env.kc.edit(&kc, |u| u.creds = vec!["password".into()]);
-    sqlx::query("UPDATE app.account SET created_at = now() - interval '8 days' WHERE id = $1")
-        .bind(p.account_id)
-        .execute(&env.pool)
+    env.backdate(p.account_id).await;
+    let r = sweep_once(&env.pool, &SystemClock, TTL, 1000)
         .await
         .unwrap();
-    sweep_once(&env.pool, &SystemClock, TTL, 1000)
-        .await
-        .unwrap();
-    assert_eq!(env.patient_rows_deleted(p.account_id).await, (1, 1));
+    assert!(r.requested >= 1, "{r:?}");
+    assert_eq!(env.account(p.account_id).await.0, "pending_activation");
+    assert_eq!(env.patient_rows_deleted(p.account_id).await, (0, 0));
     let intent = env.follow_up(p.intent_id, "delete_orphan").await.unwrap();
     assert_eq!(
         env.run_next().await,
@@ -928,6 +937,19 @@ async fn expiry_deletes_the_users_own_keycloak_account_but_never_an_active_or_fo
         "pengguna Keycloak dihapus berdasarkan ID"
     );
     assert_eq!(env.intent_status(intent).await, "succeeded");
+    assert_eq!(env.patient_rows_deleted(p.account_id).await, (1, 1));
+    assert_eq!(
+        env.account(p.account_id).await.2.as_deref(),
+        Some("registration_not_activated")
+    );
+    let events: Vec<Value> = env
+        .audit(p.account_id)
+        .await
+        .into_iter()
+        .filter(|e| e["action_name"] == "registration_expired_account_deleted")
+        .collect();
+    assert_eq!(events.len(), 1);
+    assert_event_complete(&events[0], "e_16");
 
     // (b) Akun aplikasi aktif (login pertama sudah terjadi): niat kedaluwarsa palsu ditolak, pengguna utuh.
     let (q, kq) = env.provisioned_and_mailed(&email("aktif")).await;
@@ -965,4 +987,176 @@ async fn expiry_deletes_the_users_own_keycloak_account_but_never_an_active_or_fo
     );
     assert_eq!(env.intent_status(intent).await, "succeeded");
     assert!(env.kc.user(&kr).is_some());
+    // Pengguna Keycloak tidak ada menurut niat asal: pendaftaran tetap dibersihkan di sisi aplikasi.
+    assert_eq!(env.patient_rows_deleted(r.account_id).await, (1, 1));
+}
+
+// trace: US-101 AC1d (review F1-T50 putaran 2 butir 4a; ADR-030 revisi usulan): pengguna Keycloak yang sudah
+// menyelesaikan login pertama (kredensial OTP ada) tetapi eventnya belum terbaca TIDAK dihapus: niat ditolak
+// `idp_user_logged_in`, akun diaktivasi (E-10) dengan data utuh
+#[tokio::test]
+async fn expiry_never_deletes_a_user_who_already_completed_first_login_and_activates_the_account_instead()
+ {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let (p, kc) = env.provisioned_and_mailed(&email("sudah-masuk")).await;
+    env.kc
+        .edit(&kc, |u| u.creds = vec!["password".into(), "otp".into()]);
+    env.backdate(p.account_id).await;
+    sweep_once(&env.pool, &SystemClock, TTL, 1000)
+        .await
+        .unwrap();
+    let intent = env.follow_up(p.intent_id, "delete_orphan").await.unwrap();
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(env.kc.user(&kc).is_some(), "pengguna Keycloak utuh");
+    assert_eq!(env.kc.count("DELETE", USERS), 0);
+    assert_eq!(env.intent_status(intent).await, "rejected");
+    assert_eq!(env.account(p.account_id).await.0, "active");
+    assert_eq!(env.account(p.account_id).await.2, None);
+    assert_eq!(env.patient_rows_deleted(p.account_id).await, (0, 0));
+    let activated: Vec<Value> = env
+        .audit(p.account_id)
+        .await
+        .into_iter()
+        .filter(|e| e["action_name"] == "patient_account_activated")
+        .collect();
+    assert_eq!(activated.len(), 1);
+    // Putaran berikutnya tidak menyentuh akun aktif.
+    sweep_once(&env.pool, &SystemClock, TTL, 1000)
+        .await
+        .unwrap();
+    assert_eq!(env.account(p.account_id).await.0, "active");
+}
+
+// trace: US-101 AC1, AC1d (review F1-T50 putaran 2 butir 4b): selama penghapusan kedaluwarsa masih diulang, akun
+// tetap hidup dan email tetap terpakai, sehingga pendaftaran ulang ditolak (tidak ada akun kedua yang bisa
+// terhapus); sesudah worker berhasil, email bebas dan pendaftaran baru dengan pengguna Keycloak barunya utuh
+#[tokio::test]
+async fn re_registration_during_pending_expiry_deletion_cannot_create_a_second_account_and_afterwards_works()
+ {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let mail = email("ulang-daftar");
+    let (p, kc) = env.provisioned_and_mailed(&mail).await;
+    env.backdate(p.account_id).await;
+    sweep_once(&env.pool, &SystemClock, TTL, 1000)
+        .await
+        .unwrap();
+    let intent = env.follow_up(p.intent_id, "delete_orphan").await.unwrap();
+
+    // Keycloak mati: penghapusan diulang.
+    env.kc.down.store(true, Ordering::SeqCst);
+    let out = env.run_next().await;
+    env.kc.down.store(false, Ordering::SeqCst);
+    assert!(matches!(out, JobOutcome::Retry(_)), "{out:?}");
+    assert_eq!(env.intent_status(intent).await, "pending");
+    assert_eq!(env.account(p.account_id).await.0, "pending_activation");
+
+    // Pendaftaran ulang email yang sama ditolak: akun lama masih hidup.
+    let mut tx = env.pool.begin().await.unwrap();
+    let again = register_pending_account(
+        &mut tx,
+        &PendingAccountRequest {
+            account_type: "patient",
+            realm: IdpRealm::Pasien,
+            email: &mail,
+            full_name: Some("Pasien Sintetis"),
+            purpose: IntentPurpose::PatientSelfRegistration,
+            actor: IntentActor::SYSTEM,
+            correlation_id: CorrelationId::new(),
+        },
+        &SystemClock,
+    )
+    .await;
+    assert!(matches!(again, Err(IntentError::EmailInUse)));
+    drop(tx);
+
+    // Keycloak pulih: percobaan kedua menghapus pengguna lama, lalu akun lama dihapus lunak.
+    let later = FixedClock::new(env.claim_clock.now() + time::Duration::minutes(5));
+    sweep_expired(&env.pool, &idp_job_types().unwrap(), &later)
+        .await
+        .unwrap();
+    let job = env
+        .claim_as(&WorkerId::new("idp_worker").unwrap(), &later)
+        .await
+        .expect("job dikembalikan penyapu");
+    assert_eq!(
+        env.worker.handle(job).await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(env.kc.user(&kc).is_none());
+    assert_eq!(env.patient_rows_deleted(p.account_id).await, (1, 1));
+
+    // Sekarang email bebas: pendaftaran baru disediakan dan penggunanya tidak tersentuh niat lama.
+    let b = env.register_patient(&mail).await;
+    assert_ne!(b.account_id, p.account_id);
+    let kb = env.provision(&b).await;
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(env.kc.user(&kb).is_some());
+    assert_eq!(env.account(b.account_id).await.0, "pending_activation");
+    assert_eq!(env.patient_rows_deleted(b.account_id).await, (0, 0));
+    assert_eq!(env.intent_status(intent).await, "succeeded");
+}
+
+// trace: ADR-030 butir 5 (review F1-T50 putaran 2 butir 4b): kompensasi niat akun lama yang masih menunggu tidak
+// pernah menghapus pengguna maupun akun milik pendaftaran baru dengan email yang sama (sasaran dicari menurut
+// atribut niat asal)
+#[tokio::test]
+async fn pending_compensation_of_an_old_registration_never_touches_the_new_one_with_the_same_email()
+{
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let mail = email("kompensasi-lama");
+    let a = env.register_patient(&mail).await;
+    let orphan = match env
+        .admin
+        .create_user(IdpRealm::Pasien, &mail, a.intent_id, &SystemClock)
+        .await
+        .unwrap()
+    {
+        CreateOutcome::Created(id) => id,
+        CreateOutcome::Conflict => panic!("bentrok"),
+    };
+    sqlx::query(
+        "UPDATE app.job SET attempt_count = max_attempts - 1 \
+         WHERE job_type = 'idp_create_user' AND status = 'queued' AND payload->>'intent_id' = $1",
+    )
+    .bind(a.intent_id.hyphenated().to_string())
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    env.kc.down.store(true, Ordering::SeqCst);
+    let out = env.run_next().await;
+    env.kc.down.store(false, Ordering::SeqCst);
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "retries_exhausted"),
+        "{out:?}"
+    );
+    let comp = env.follow_up(a.intent_id, "delete_orphan").await.unwrap();
+    assert_eq!(env.intent_status(comp).await, "pending");
+    // Pengguna yatim lama sudah hilang dari Keycloak (misalnya dibersihkan manual) sebelum kompensasi berjalan.
+    env.kc.users.lock().unwrap().retain(|u| u.id != orphan);
+
+    // Pendaftaran baru dengan email yang sama (akun lama sudah terhapus lunak) disediakan penuh.
+    let b = env.register_patient(&mail).await;
+    // Tiga job: kompensasi akun lama, create_user baru, dan kirim aktivasi baru; urutan apa pun aman.
+    for _ in 0..3 {
+        let out = env.run_next().await;
+        assert!(
+            matches!(out, JobOutcome::Completed(LeaseOutcome::Applied)),
+            "{out:?}"
+        );
+    }
+    assert_eq!(env.intent_status(comp).await, "succeeded");
+    assert_eq!(env.account(b.account_id).await.0, "pending_activation");
+    assert_eq!(env.patient_rows_deleted(b.account_id).await, (0, 0));
+    let new_user = env.account(b.account_id).await.1.unwrap();
+    assert!(env.kc.user(&new_user).is_some(), "pengguna baru utuh");
+    assert_eq!(env.kc.count("DELETE", USERS), 0);
 }

@@ -541,7 +541,12 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                 && mapped.failure.is_none()
             {
                 let ctx = AuditContext::new(correlation, event_source(&ev));
-                match registration::activate_on_first_login(conn, a.id, &ctx, ev.time).await {
+                let actor = match Code::new("patient") {
+                    Ok(kind) => Actor::account(a.id, kind, Vec::new()),
+                    Err(e) => return Err(TxWork::Audit(e.kind())),
+                };
+                match registration::activate_on_first_login(conn, a.id, actor, &ctx, ev.time).await
+                {
                     Ok(Some(e)) => events.push(e),
                     Ok(None) => {}
                     Err(ActivationError::Db(e)) => return Err(TxWork::Db(e)),

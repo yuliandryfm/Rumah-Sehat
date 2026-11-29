@@ -197,8 +197,18 @@ pub struct Patient {
     pub owner_care_recipient_id: Uuid,
 }
 
-/// Akun pasien + `patient` + penerima layanan pemilik akun (data sintetis).
+/// Akun pasien + `patient` + penerima layanan pemilik akun (data sintetis); data diri SUDAH dikonfirmasi
+/// (pagar `4090206`, KEPUTUSAN-536, tidak menghalangi alur identitas).
 pub async fn new_patient(pool: &PgPool) -> Patient {
+    insert_patient(pool, true).await
+}
+
+/// Seperti [`new_patient`], tetapi data diri pendaftaran BELUM dikonfirmasi (`profile_confirmed_at` kosong).
+pub async fn new_unconfirmed_patient(pool: &PgPool) -> Patient {
+    insert_patient(pool, false).await
+}
+
+async fn insert_patient(pool: &PgPool, confirmed: bool) -> Patient {
     let account_id = files::new_account(pool).await;
     let subject: String = sqlx::query_scalar!(
         r#"SELECT idp_subject AS "idp_subject!" FROM app.account WHERE id = $1"#,
@@ -209,9 +219,11 @@ pub async fn new_patient(pool: &PgPool) -> Patient {
     .unwrap();
     let patient_id = new_id();
     sqlx::query!(
-        "INSERT INTO app.patient (id, account_id, processing_status) VALUES ($1, $2, 'normal')",
+        "INSERT INTO app.patient (id, account_id, processing_status, profile_confirmed_at) \
+         VALUES ($1, $2, 'normal', CASE WHEN $3 THEN now() END)",
         patient_id,
         account_id,
+        confirmed,
     )
     .execute(pool)
     .await

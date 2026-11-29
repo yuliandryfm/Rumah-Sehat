@@ -96,7 +96,8 @@ pub use super::registration::{
     register_patient, resend_verification,
 };
 pub use super::registration_expiry::{
-    EXPIRED_REASON, ExpirySettings, SweepReport, run_expiry_sweep, sweep_once,
+    EXPIRED_REASON, ExpirySettings, SweepReport, reader_lag_ok, run_expiry_sweep,
+    sweep_if_reader_healthy, sweep_once,
 };
 
 /// `client_id` bawaan klien layanan pembaca event di setiap realm (`infra/keycloak/realms/*.json`).
