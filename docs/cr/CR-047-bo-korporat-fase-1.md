@@ -538,6 +538,7 @@ US-1905 AC5 berbunyi "rekanan mengirim paket dan harga lewat Partner Integration
 | Peserta minimum | PT-62 | Tidak ada kolom dan tidak ditegakkan |
 | Sub-peran pengelola master jenis layanan | CR-047 §3.3 C8, CR-023 | Tidak ditebak. Pengelolaan master (tambah, ubah, hapus) hanya lolos bagi sub-peran yang tercantum di konfigurasi `SERVICE_MASTER_SUB_ROLES`, **bawaan kosong = semua ditolak `403` `4030501`** `[KEPUTUSAN-551]`. Setelah user memutuskan, cukup konfigurasi diisi |
 | Sub-peran yang mengisi pilihan layanan dan harga rekanan | tidak ada keputusan eksplisit; US-205 AC1: Verifikator mendaftarkan rekanan saat onboarding | Verifikator (sub-peran yang sudah ada dan memegang onboarding). Super Admin tidak otomatis berhak. Diberi label `[KEPUTUSAN-550]`, dibawa ke user untuk konfirmasi |
+| Syarat tampil di katalog korporat selain margin dan harga berlaku | US-205 AC2 (untuk pasien: izin, margin, integrasi Aktif); US-1905 AC3 hanya menyebut rekanan nonaktif | Rekanan tampil bila `lifecycle_status = active`; `integration_status` TIDAK disyaratkan (harga tidak lagi lewat integrasi). Diberi label `[KEPUTUSAN-552]`, **perlu konfirmasi user**, dibawa orkestrator |
 | Layanan tanpa `package_kind` | — | Tidak tampil di katalog korporat |
 
 Penolakan dilakukan di kebijakan endpoint dan di use case (pertahanan berlapis). Test negatif: perusahaan tidak Aktif ditolak, sub-peran tak berhak ditolak, rekanan nonaktif tersembunyi, margin belum diputuskan menyembunyikan rekanan, isolasi tenant.

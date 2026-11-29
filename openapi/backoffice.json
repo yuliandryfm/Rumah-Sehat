@@ -3070,6 +3070,16 @@
               }
             }
           },
+          "409": {
+            "description": "4090503: jenis layanan masih dipilih rekanan; cabut pilihan layanan lebih dulu.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Badan bukan application/json.",
             "content": {

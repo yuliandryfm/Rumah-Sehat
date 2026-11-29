@@ -3634,6 +3634,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description 4090503: jenis layanan masih dipilih rekanan; cabut pilihan layanan lebih dulu. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {

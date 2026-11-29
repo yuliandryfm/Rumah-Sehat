@@ -18,6 +18,7 @@ use audit::{
 };
 use authz::{CorporateClientStatus, CorporateScope, Principal};
 use foundation::{Clock, Idr, Uuid, new_id};
+use observability::security::{self, AccessDenial};
 use sqlx::PgPool;
 use std::net::IpAddr;
 
@@ -185,14 +186,19 @@ fn event(
 
 /// Pengelolaan master hanya untuk sub-peran yang tercantum di konfigurasi (KEPUTUSAN-551). Daftar kosong
 /// (bawaan, sub-peran belum diputuskan) menolak semua. Penolakan dicatat di log aplikasi tanpa isi permintaan.
-fn require_master_manager(deps: &Deps<'_>, principal: &Principal) -> Result<(), CatalogError> {
+fn require_master_manager(
+    deps: &Deps<'_>,
+    principal: &Principal,
+    route: &str,
+) -> Result<(), CatalogError> {
     if deps.managers.allows(|r| principal.has_sub_role(r)) {
         Ok(())
     } else {
-        tracing::warn!(
-            account_id = %principal.account_id(),
-            configured = !deps.managers.is_empty(),
-            "service_master_write_denied"
+        // Security log `access_denied` (review keamanan F2); respons tetap 4030501 yang menjelaskan sebabnya.
+        security::access_denied(
+            Some(principal.account_id()),
+            route,
+            AccessDenial::RoleNotAllowed,
         );
         Err(CatalogError::MasterNotManageable)
     }
@@ -212,7 +218,7 @@ pub(super) async fn create_service_type(
     raw_code: &str,
     input: ServiceTypeInput,
 ) -> Result<ServiceTypeRow, CatalogError> {
-    require_master_manager(deps, principal)?;
+    require_master_manager(deps, principal, "/backoffice/v1/service-types")?;
     let code = domain::service_code(raw_code).map_err(|e| CatalogError::Validation(vec![e]))?;
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
@@ -264,7 +270,11 @@ pub(super) async fn update_service_type(
     id: Uuid,
     input: ServiceTypeInput,
 ) -> Result<ServiceTypeRow, CatalogError> {
-    require_master_manager(deps, principal)?;
+    require_master_manager(
+        deps,
+        principal,
+        "/backoffice/v1/service-types/{service_type_id}",
+    )?;
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
     let actor_id = principal.account_id();
@@ -327,7 +337,11 @@ pub(super) async fn delete_service_type(
     id: Uuid,
     reason: &str,
 ) -> Result<(), CatalogError> {
-    require_master_manager(deps, principal)?;
+    require_master_manager(
+        deps,
+        principal,
+        "/backoffice/v1/service-types/{service_type_id}/delete",
+    )?;
     let reason = domain::delete_reason(reason).map_err(|e| CatalogError::Validation(vec![e]))?;
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
@@ -336,6 +350,12 @@ pub(super) async fn delete_service_type(
     audited(
         audit::in_audited_tx(deps.pool, deps.clock, move |conn| {
             Box::pin(async move {
+                repo::lock_service_type(conn, id)
+                    .await?
+                    .ok_or(CatalogError::NotFound)?;
+                if repo::service_type_has_offers(conn, id).await? {
+                    return Err(CatalogError::ServiceTypeInUse);
+                }
                 let deleted_at = repo::soft_delete_service_type(conn, id, actor_id, &reason)
                     .await?
                     .ok_or(CatalogError::NotFound)?;
@@ -449,7 +469,9 @@ pub(super) async fn set_partner_service(
                     };
                 let price_changed = current_price != Some(price);
                 if price_changed {
-                    repo::insert_price(conn, new_id(), actor_id, offer_id, price).await?;
+                    if !repo::insert_price(conn, new_id(), actor_id, offer_id, price).await? {
+                        return Err(CatalogError::PriceChangedConcurrently);
+                    }
                     changes.push(FieldChange::new(
                         "price_idr",
                         current_price.map(idr),

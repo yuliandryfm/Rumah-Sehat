@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT price_idr FROM app.partner_service_price WHERE partner_service_offer_id = $1",
+  "query": "SELECT price_idr FROM app.partner_service_price WHERE partner_service_offer_id = $1 AND deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "4b0a76d27a74e2929fda4d1e613ab957a2bc74cc071fc6c97ebcc14a6f5b9503"
+  "hash": "deca30e8e439082910f6c1ab3fd5d13130e330498e76b93f84926f47b420d282"
 }

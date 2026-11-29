@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.service_type SET name = 'Layanan A2' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d22977890d332ed7596a3884ecf690c46eb5b2e973f811a41f794bc640b5071e"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.service_type SET package_kind = 'lain' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cd9279a41fe4a2862b75c035827c2f9664154e3c70df88191a4eae6ed6530dd0"
+}

@@ -21,6 +21,12 @@ pub const PRICE_CHANGED_CONCURRENTLY: ResponseCode = ResponseCode::new(
     "Harga rekanan untuk layanan ini baru saja berubah. Muat ulang lalu ulangi",
 );
 
+/// `4090503`: jenis layanan tidak dapat dihapus selama masih dipilih rekanan (pilihan layanan belum dicabut).
+pub const SERVICE_TYPE_IN_USE: ResponseCode = ResponseCode::new(
+    "4090503",
+    "Jenis layanan masih dipilih rekanan. Cabut pilihan layanan di rekanan lebih dulu",
+);
+
 /// Galat use case katalog.
 #[derive(Debug)]
 pub enum CatalogError {
@@ -36,6 +42,8 @@ pub enum CatalogError {
     MasterNotManageable,
     /// Kode jenis layanan sudah dipakai (409, `4090501`).
     ServiceCodeTaken,
+    /// Jenis layanan masih dipilih rekanan sehingga tidak dapat dihapus (409, `4090503`).
+    ServiceTypeInUse,
     /// Perubahan harga bersamaan (409, `4090502`).
     PriceChangedConcurrently,
     /// Masukan tidak valid (422).
@@ -61,6 +69,7 @@ impl fmt::Display for CatalogError {
             }
             Self::ServiceCodeTaken => f.write_str("kode jenis layanan sudah dipakai"),
             Self::PriceChangedConcurrently => f.write_str("harga berubah bersamaan"),
+            Self::ServiceTypeInUse => f.write_str("jenis layanan masih dipilih rekanan"),
             Self::Validation(_) => f.write_str("data tidak valid"),
             Self::Unchanged => f.write_str("tidak ada perubahan"),
             Self::Database => f.write_str("database tidak tersedia"),
@@ -81,6 +90,7 @@ impl ApiError for CatalogError {
             Self::MasterNotManageable => MASTER_NOT_MANAGEABLE,
             Self::ServiceCodeTaken => SERVICE_CODE_TAKEN,
             Self::PriceChangedConcurrently => PRICE_CHANGED_CONCURRENTLY,
+            Self::ServiceTypeInUse => SERVICE_TYPE_IN_USE,
             Self::Validation(_) => codes::INVALID,
             Self::Unchanged => codes::INTERNAL,
             Self::Database => codes::UNAVAILABLE,
@@ -106,7 +116,15 @@ impl From<sqlx::Error> for CatalogError {
                 "uqp_partner_service_price_offer_id_effective_from"
                 | "uqp_partner_service_offer_partner_id_service_type_id",
             ) => Self::PriceChangedConcurrently,
-            _ => Self::Database,
+            // Pelanggaran trigger penjaga (42501: baris berlaku terkunci, tanggal mundur, kolom identitas) dan CHECK/FK
+            // (kelas 23) berarti kode melanggar aturan yang seharusnya sudah dijaga aplikasi: galat internal (500),
+            // bukan "database tidak tersedia" (review DBA N-4).
+            _ => match e.as_database_error().and_then(|d| d.code()) {
+                Some(code) if code == "42501" || code.starts_with("23") => {
+                    Self::Internal("database_rule_violation")
+                }
+                _ => Self::Database,
+            },
         }
     }
 }
@@ -125,6 +143,7 @@ mod tests {
             (CatalogError::MasterNotManageable, "4030501"),
             (CatalogError::ServiceCodeTaken, "4090501"),
             (CatalogError::PriceChangedConcurrently, "4090502"),
+            (CatalogError::ServiceTypeInUse, "4090503"),
             (CatalogError::Validation(vec![]), "4220001"),
             (CatalogError::Database, "5030001"),
             (CatalogError::Internal("x"), "5000001"),

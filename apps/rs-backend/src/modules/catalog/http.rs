@@ -228,6 +228,7 @@ async fn update_service_type(
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 403, description = "4030501: sub-peran akun belum diizinkan mengelola master.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 404, description = "Jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 409, description = "4090503: jenis layanan masih dipilih rekanan; cabut pilihan layanan lebih dulu.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Alasan tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")

@@ -809,6 +809,40 @@ async fn price_input_is_validated_and_unknown_or_deleted_objects_are_not_found()
             Some(&json!({"delete_reason": "usang"})),
         )
         .await;
+    // Masih dipilih rekanan (PUT harga batas atas di atas): hapus ditolak 409 4090503, tidak ada efek.
+    assert_eq!(
+        (r.status, code(&r).as_str()),
+        (409, "4090503"),
+        "{}",
+        r.body
+    );
+    let still = sqlx::query_scalar!(
+        "SELECT deleted_at IS NULL AS \"aktif!\" FROM app.service_type WHERE id = $1",
+        st
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert!(still);
+    assert!(w.events(st).await.is_empty());
+    // Setelah pilihan dicabut, hapus berhasil dan jenis itu tidak dapat dipilih lagi.
+    let r = w
+        .admin_call(
+            &verifier,
+            "POST",
+            &format!("{}/remove", service_path(partner, st)),
+            Some(&json!({"delete_reason": "berhenti"})),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w
+        .admin_call(
+            &manager,
+            "POST",
+            &format!("{SERVICE_TYPES}/{st}/delete"),
+            Some(&json!({"delete_reason": "usang"})),
+        )
+        .await;
     assert_eq!(r.status, 200, "{}", r.body);
     let r = w.admin_call(&verifier, "PUT", &path, Some(&ok_body)).await;
     assert_eq!(r.status, 404, "{}", r.body);
@@ -937,6 +971,20 @@ async fn every_backoffice_endpoint_rejects_missing_tokens_other_realms_inactive_
     }
 }
 
+/// Kode SQLSTATE dan pesan galat database dari hasil query (kosong bila sukses atau bukan galat database).
+fn db_failure<T>(r: &Result<T, sqlx::Error>) -> (String, String) {
+    match r {
+        Err(e) => match e.as_database_error() {
+            Some(d) => (
+                d.code().map(|c| c.to_string()).unwrap_or_default(),
+                d.message().to_string(),
+            ),
+            None => ("bukan-galat-database".into(), e.to_string()),
+        },
+        Ok(_) => (String::new(), String::new()),
+    }
+}
+
 // trace: ADR-015, DD §0.8 butir 2 (baris harga berlaku tidak dapat diubah atau dihapus lunak), ADR-004
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn effective_price_rows_cannot_be_changed_deleted_or_backdated_in_the_database() {
@@ -958,7 +1006,9 @@ async fn effective_price_rows_cannot_be_changed_deleted_or_backdated_in_the_data
     )
     .execute(&w.app)
     .await;
-    assert!(r.is_err(), "UPDATE harga berlaku harus ditolak trigger");
+    let (state, msg) = db_failure(&r);
+    assert_eq!(state, "42501", "UPDATE harga berlaku: {msg}");
+    assert!(msg.contains("effective_row_locked"), "{msg}");
     let r = sqlx::query!(
         "UPDATE app.partner_service_price SET deleted_at = now(), delete_reason = 'x' \
          WHERE partner_service_offer_id = $1",
@@ -966,18 +1016,21 @@ async fn effective_price_rows_cannot_be_changed_deleted_or_backdated_in_the_data
     )
     .execute(&w.app)
     .await;
-    assert!(
-        r.is_err(),
-        "hapus lunak harga berlaku harus ditolak trigger"
-    );
+    let (state, msg) = db_failure(&r);
+    assert_eq!(state, "42501", "hapus lunak harga berlaku: {msg}");
+    assert!(msg.contains("effective_row_locked"), "{msg}");
     let r = sqlx::query!(
         "DELETE FROM app.partner_service_price WHERE partner_service_offer_id = $1",
         offer
     )
     .execute(&w.app)
     .await;
-    assert!(r.is_err(), "DELETE tidak diberikan ke rs_app");
-    // Harga bertanggal mundur ditolak; harga mendatang boleh (belum berlaku, belum terlihat).
+    assert_eq!(
+        db_failure(&r).0,
+        "42501",
+        "DELETE tidak diberikan ke rs_app"
+    );
+    // Harga bertanggal mundur ditolak.
     let r = sqlx::query!(
         "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, effective_from) \
          VALUES ($1, $2, 2000, now() - interval '1 day')",
@@ -986,25 +1039,45 @@ async fn effective_price_rows_cannot_be_changed_deleted_or_backdated_in_the_data
     )
     .execute(&w.app)
     .await;
-    assert!(r.is_err(), "harga bertanggal mundur harus ditolak");
+    let (state, msg) = db_failure(&r);
+    assert_eq!(state, "42501", "{msg}");
+    assert!(msg.contains("effective_row_backdated"), "{msg}");
+    // Harga negatif dan di atas batas ditolak CHECK.
+    for bad in [-5_i64, 1_000_000_000_000] {
+        let r = sqlx::query!(
+            "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, effective_from) \
+             VALUES ($1, $2, $3, now())",
+            new_id(),
+            offer,
+            bad
+        )
+        .execute(&w.app)
+        .await;
+        let (state, msg) = db_failure(&r);
+        assert_eq!(state, "23514", "{bad}: {msg}");
+        assert!(msg.contains("ck_partner_service_price_price_idr"), "{msg}");
+    }
+    // Harga mendatang boleh disisip dan, selama belum berlaku, boleh dibatalkan (hapus lunak); setelah itu tetap
+    // satu-satunya harga berlaku adalah 1000.
+    insert_price(&w.app, offer, 3000, 3600).await;
     let r = sqlx::query!(
-        "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, effective_from) \
-         VALUES ($1, $2, -5, now())",
-        new_id(),
+        "UPDATE app.partner_service_price SET deleted_at = now(), delete_reason = 'batal' \
+         WHERE partner_service_offer_id = $1 AND price_idr = 3000",
         offer
     )
     .execute(&w.app)
     .await;
-    assert!(r.is_err(), "harga negatif harus ditolak CHECK");
-    let price = sqlx::query_scalar!(
-        "SELECT price_idr FROM app.partner_service_price WHERE partner_service_offer_id = $1",
+    assert!(r.is_ok(), "harga mendatang dapat dibatalkan: {r:?}");
+    let aktif = sqlx::query_scalar!(
+        "SELECT price_idr FROM app.partner_service_price \
+         WHERE partner_service_offer_id = $1 AND deleted_at IS NULL",
         offer
     )
     .fetch_all(&w.app)
     .await
     .unwrap();
-    assert_eq!(price, [1000]);
-    // Hal yang sama untuk margin (margin_rule, A6.1).
+    assert_eq!(aktif, [1000]);
+    // Hal yang sama untuk margin (margin_rule, A6.1), termasuk batas atas nominal.
     let margin = insert_margin(&w.app, partner, Some(500), None, 0).await;
     let r = sqlx::query!(
         "UPDATE app.margin_rule SET percent_bp = 9000 WHERE id = $1",
@@ -1012,7 +1085,270 @@ async fn effective_price_rows_cannot_be_changed_deleted_or_backdated_in_the_data
     )
     .execute(&w.app)
     .await;
-    assert!(r.is_err(), "margin berlaku tidak dapat diubah");
+    let (state, msg) = db_failure(&r);
+    assert_eq!(state, "42501", "{msg}");
+    assert!(msg.contains("effective_row_locked"), "{msg}");
+    let r = sqlx::query!(
+        "INSERT INTO app.margin_rule (id, partner_id, margin_type, fixed_idr, effective_from) \
+         VALUES ($1, $2, 'fixed', 1000000000000, now() + interval '1 day')",
+        new_id(),
+        partner
+    )
+    .execute(&w.app)
+    .await;
+    assert_eq!(db_failure(&r).0, "23514", "margin nominal di atas batas");
+}
+
+// trace: review keamanan F3 (KEPUTUSAN-558): kolom identitas pilihan layanan dan kode jenis layanan tidak berubah
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn identity_columns_of_offers_and_service_types_cannot_be_changed() {
+    let w = world(ServiceMasterManagers::none()).await;
+    let p1 = insert_partner(&w.app, &format!("Lab A {}", random_hex(3)), "active").await;
+    let p2 = insert_partner(&w.app, &format!("Lab B {}", random_hex(3)), "active").await;
+    let s1 = insert_service_type(&w.app, &format!("sa_{}", random_hex(3)), "Layanan A", None).await;
+    let s2 = insert_service_type(&w.app, &format!("sb_{}", random_hex(3)), "Layanan B", None).await;
+    let offer = insert_offer(&w.app, p1, s1).await;
+    for (label, r) in [
+        (
+            "pindah rekanan",
+            sqlx::query!(
+                "UPDATE app.partner_service_offer SET partner_id = $2 WHERE id = $1",
+                offer,
+                p2
+            )
+            .execute(&w.app)
+            .await,
+        ),
+        (
+            "pindah jenis layanan",
+            sqlx::query!(
+                "UPDATE app.partner_service_offer SET service_type_id = $2 WHERE id = $1",
+                offer,
+                s2
+            )
+            .execute(&w.app)
+            .await,
+        ),
+        (
+            "ganti kode jenis layanan",
+            sqlx::query!(
+                "UPDATE app.service_type SET code = 'kode_baru' WHERE id = $1",
+                s1
+            )
+            .execute(&w.app)
+            .await,
+        ),
+    ] {
+        let (state, msg) = db_failure(&r);
+        assert_eq!(state, "42501", "{label}: {msg}");
+        assert!(msg.contains("immutable_column"), "{label}: {msg}");
+    }
+    // Kolom lain tetap dapat diubah (on-site, nama) dan hapus lunak berjalan.
+    let r = sqlx::query!(
+        "UPDATE app.partner_service_offer SET onsite_available = false, updated_at = now() WHERE id = $1",
+        offer
+    )
+    .execute(&w.app)
+    .await;
+    assert!(r.is_ok(), "{r:?}");
+    let r = sqlx::query!(
+        "UPDATE app.service_type SET name = 'Layanan A2' WHERE id = $1",
+        s1
+    )
+    .execute(&w.app)
+    .await;
+    assert!(r.is_ok(), "{r:?}");
+    // Batas CHECK: package_kind tak dikenal ditolak 23514.
+    let r = sqlx::query!(
+        "UPDATE app.service_type SET package_kind = 'lain' WHERE id = $1",
+        s1
+    )
+    .execute(&w.app)
+    .await;
+    assert_eq!(db_failure(&r).0, "23514");
+}
+
+// trace: review DBA F-01 (harga bersamaan: audit sama dengan harga berlaku, tanpa riwayat tertulis ulang), KEPUTUSAN-557
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_price_changes_keep_history_and_audit_consistent_with_the_effective_price() {
+    let w = Arc::new(world(only_manager(AdminSubRole::Finance)).await);
+    let verifier = admin(&w.app, "active", &["verifier"]).await;
+    let partner = insert_partner(&w.app, &format!("Lab Uji {}", random_hex(3)), "active").await;
+    let st = insert_service_type(
+        &w.app,
+        &format!("lab_{}", random_hex(3)),
+        "Panel lab",
+        Some("mass_lab"),
+    )
+    .await;
+    let path = service_path(partner, st);
+    // Awal: pilihan layanan ada dengan harga 1000.
+    let r = w
+        .admin_call(
+            &verifier,
+            "PUT",
+            &path,
+            Some(&json!({"price_idr": 1000, "onsite_available": false})),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let offer: Uuid = r.json()["data"]["offer_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    // Dua belas perubahan bersamaan dengan harga berbeda; setiap jawaban 200 atau 409 4090502.
+    let mut tasks = Vec::new();
+    for i in 0..12_i64 {
+        let w = Arc::clone(&w);
+        let verifier = verifier.clone();
+        let path = path.clone();
+        tasks.push(tokio::spawn(async move {
+            let r = w
+                .admin_call(
+                    &verifier,
+                    "PUT",
+                    &path,
+                    Some(&json!({"price_idr": 2000 + i, "onsite_available": false})),
+                )
+                .await;
+            (r.status, code(&r), 2000 + i)
+        }));
+    }
+    let mut accepted = Vec::new();
+    for t in tasks {
+        let (status, rc, price) = t.await.unwrap();
+        match status {
+            200 => accepted.push(price),
+            409 => assert_eq!(rc, "4090502"),
+            other => panic!("status tak terduga {other}"),
+        }
+    }
+    assert!(!accepted.is_empty());
+    // Harga berlaku di database = harga di event audit terakhir; riwayat berurutan dan tanpa waktu berlaku ganda.
+    let rows = sqlx::query!(
+        "SELECT price_idr, effective_from FROM app.partner_service_price \
+         WHERE partner_service_offer_id = $1 AND deleted_at IS NULL ORDER BY effective_from",
+        offer
+    )
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    let times: Vec<_> = rows.iter().map(|r| r.effective_from).collect();
+    let mut dedup = times.clone();
+    dedup.dedup();
+    assert_eq!(times, dedup, "tidak ada waktu berlaku ganda");
+    let current: i64 = sqlx::query_scalar!(
+        "SELECT price_idr FROM app.partner_service_price \
+         WHERE partner_service_offer_id = $1 AND deleted_at IS NULL AND effective_from <= clock_timestamp() \
+         ORDER BY effective_from DESC LIMIT 1",
+        offer
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let events = w.events(offer).await;
+    assert_eq!(rows.len(), events.len(), "satu event per baris harga");
+    for e in &events {
+        audit_support::assert_event_complete(e, "e_14");
+    }
+    let last = events.last().unwrap();
+    assert_eq!(last["after_values"]["price_idr"], current);
+    // Rantai audit sambung: before event ke-n = after event ke-(n-1), urutan sama dengan riwayat harga.
+    for pair in events.windows(2) {
+        assert_eq!(
+            pair[1]["before_values"]["price_idr"], pair[0]["after_values"]["price_idr"],
+            "{pair:?}"
+        );
+    }
+    let history: Vec<i64> = rows.iter().map(|r| r.price_idr).collect();
+    let audited: Vec<i64> = events
+        .iter()
+        .map(|e| e["after_values"]["price_idr"].as_i64().unwrap())
+        .collect();
+    assert_eq!(history, audited, "riwayat harga = urutan event audit");
+}
+
+// trace: review DBA F-01: transaksi yang dimulai lebih awal tidak menulis harga bertanggal lebih lama dari harga yang
+// sudah di-commit transaksi lain (now() = awal transaksi akan menyembunyikan atau menimpa harga baru itu).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transaction_started_earlier_does_not_backdate_its_price_behind_a_committed_one() {
+    use sqlx::Connection;
+    let w = world(ServiceMasterManagers::none()).await;
+    let partner = insert_partner(&w.app, &format!("Lab Uji {}", random_hex(3)), "active").await;
+    let st = insert_service_type(
+        &w.app,
+        &format!("lab_{}", random_hex(3)),
+        "Panel lab",
+        Some("mass_lab"),
+    )
+    .await;
+    let offer = insert_offer(&w.app, partner, st).await;
+    let url = EnvSource::from_process()
+        .required_secret("RS_TEST_DB_APP_URL")
+        .unwrap();
+    let mut t1 = sqlx::PgConnection::connect(url.expose()).await.unwrap();
+    let mut tx1 = t1.begin().await.unwrap();
+    // T1 mulai (now() terkunci di sini) dan membaca harga berlaku: belum ada.
+    sqlx::query_scalar!("SELECT now() AS \"t!\"")
+        .fetch_one(&mut *tx1)
+        .await
+        .unwrap();
+    // T2 selesai lebih dulu: harga P2 di-commit.
+    sqlx::query!(
+        "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, effective_from) \
+         VALUES ($1, $2, 2222, clock_timestamp())",
+        new_id(),
+        offer
+    )
+    .execute(&w.app)
+    .await
+    .unwrap();
+    // T1 melanjutkan dengan pernyataan yang sama seperti aplikasi: harga P1 harus berlaku SESUDAH P2.
+    let inserted = sqlx::query!(
+        "INSERT INTO app.partner_service_price \
+           (id, created_by, updated_by, partner_service_offer_id, price_idr, effective_from) \
+         SELECT $1, NULL, NULL, $2, 1111, clock_timestamp() \
+          WHERE NOT EXISTS (SELECT 1 FROM app.partner_service_price x \
+                             WHERE x.partner_service_offer_id = $2 AND x.deleted_at IS NULL \
+                               AND x.effective_from >= clock_timestamp())",
+        new_id(),
+        offer
+    )
+    .execute(&mut *tx1)
+    .await
+    .unwrap();
+    assert_eq!(inserted.rows_affected(), 1);
+    tx1.commit().await.unwrap();
+    let eff = sqlx::query_scalar!(
+        "SELECT price_idr FROM app.partner_service_price \
+         WHERE partner_service_offer_id = $1 AND deleted_at IS NULL AND effective_from <= clock_timestamp() \
+         ORDER BY effective_from DESC LIMIT 1",
+        offer
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        eff, 1111,
+        "P1 ditulis terakhir dan berlaku; bukan tersembunyi di belakang P2"
+    );
+    // Bila baris yang lebih baru (mis. harga mendatang) sudah ada, penyisipan ditolak (0 baris => 409 di aplikasi).
+    insert_price(&w.app, offer, 4444, 3600).await;
+    let none = sqlx::query!(
+        "INSERT INTO app.partner_service_price \
+           (id, created_by, updated_by, partner_service_offer_id, price_idr, effective_from) \
+         SELECT $1, NULL, NULL, $2, 5555, clock_timestamp() \
+          WHERE NOT EXISTS (SELECT 1 FROM app.partner_service_price x \
+                             WHERE x.partner_service_offer_id = $2 AND x.deleted_at IS NULL \
+                               AND x.effective_from >= clock_timestamp())",
+        new_id(),
+        offer
+    )
+    .execute(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(none.rows_affected(), 0);
 }
 
 // trace: ADR-003, KU-04, E-16

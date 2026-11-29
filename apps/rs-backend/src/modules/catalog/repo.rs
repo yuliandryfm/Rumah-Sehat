@@ -1,5 +1,5 @@
 //! Satu-satunya tempat SQL modul `catalog`: tabel `partner` (A5.1), `margin_rule` (A6.1), `service_type`,
-//! `partner_service_offer`, `partner_service_price` (A7.3). Semua kelas M (S, I, U tanpa DELETE, ADR-003).
+//! `partner_service_offer`, `partner_service_price` (A7.8-A7.10). Semua kelas M (S, I, U tanpa DELETE, ADR-003).
 //! Query default memfilter `deleted_at IS NULL` (KU-04). Waktu berlaku harga dan margin memakai jam database
 //! (`now()`), yang juga dipakai trigger berlaku-mulai (DD §0.8).
 
@@ -321,14 +321,16 @@ pub(super) async fn update_offer_onsite(
     Ok(())
 }
 
-/// Harga rekanan yang berlaku untuk pilihan layanan itu (terbaru yang `effective_from <= now()`).
+/// Harga rekanan yang berlaku untuk pilihan layanan itu (terbaru yang `effective_from <= clock_timestamp()`).
+/// `clock_timestamp()`, bukan `now()`: `now()` adalah awal transaksi, sehingga transaksi yang menunggu kunci
+/// pilihan layanan akan membaca instan yang lebih lama dari baris yang baru di-commit transaksi lain (review DBA F-01).
 pub(super) async fn current_price(
     conn: &mut PgConnection,
     offer_id: Uuid,
 ) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query_scalar!(
         "SELECT price_idr FROM app.partner_service_price \
-         WHERE partner_service_offer_id = $1 AND deleted_at IS NULL AND effective_from <= now() \
+         WHERE partner_service_offer_id = $1 AND deleted_at IS NULL AND effective_from <= clock_timestamp() \
          ORDER BY effective_from DESC LIMIT 1",
         offer_id,
     )
@@ -336,18 +338,24 @@ pub(super) async fn current_price(
     .await
 }
 
-/// Harga baru berlaku segera: `effective_from = now()` (jam database; trigger larangan tanggal mundur).
+/// Harga baru berlaku segera: `effective_from = clock_timestamp()`. Dipanggil setelah `lock_offer` (baris pilihan
+/// layanan terkunci), dan hanya menyisip bila belum ada baris harga yang belum terhapus dengan waktu berlaku sama
+/// atau lebih baru dari instan ini (mis. harga bertanggal mendatang, atau perubahan lain pada instan yang sama).
+/// `false` = tidak disisip; pemanggil menjawab `409` `4090502` (review DBA F-01, KEPUTUSAN-557).
 pub(super) async fn insert_price(
     conn: &mut PgConnection,
     id: Uuid,
     actor: Uuid,
     offer_id: Uuid,
     price_idr: i64,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
+) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query!(
         "INSERT INTO app.partner_service_price \
            (id, created_by, updated_by, partner_service_offer_id, price_idr, effective_from) \
-         VALUES ($1, $2, $2, $3, $4, now())",
+         SELECT $1, $2, $2, $3, $4, clock_timestamp() \
+          WHERE NOT EXISTS (SELECT 1 FROM app.partner_service_price x \
+                             WHERE x.partner_service_offer_id = $3 AND x.deleted_at IS NULL \
+                               AND x.effective_from >= clock_timestamp())",
         id,
         actor,
         offer_id,
@@ -355,7 +363,21 @@ pub(super) async fn insert_price(
     )
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    Ok(r.rows_affected() == 1)
+}
+
+/// Apakah jenis layanan masih dipilih rekanan mana pun (pilihan belum terhapus).
+pub(super) async fn service_type_has_offers(
+    conn: &mut PgConnection,
+    service_type_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.partner_service_offer
+                           WHERE service_type_id = $1 AND deleted_at IS NULL) AS "exists!""#,
+        service_type_id,
+    )
+    .fetch_one(&mut *conn)
+    .await
 }
 
 pub(super) async fn soft_delete_offer(
