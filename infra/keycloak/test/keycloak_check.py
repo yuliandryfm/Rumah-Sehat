@@ -105,6 +105,10 @@ SESI = {"pasien": (2592000, 7776000), "admin": (1800, 43200), "korporat": (1800,
 # SAMA dengan batas biasa (NFR-SEC-04, US-1904 AC6, ADR-011 butir 7); realm lain tetap mati dan tidak memakai nilai khusus.
 INGAT_PERANGKAT = {"pasien": False, "admin": False, "korporat": True}
 
+# F1-T76 (CR-017, US-103 AC6): ubah password saat login lewat AIA kc_action=UPDATE_PASSWORD di realm ini. Realm
+# `korporat` di luar cakupan task (kebijakan password-nya tidak diubah).
+UBAH_PASSWORD_AIA = ("pasien", "admin")
+
 LULUS = 0
 GAGAL = 0
 
@@ -203,13 +207,14 @@ class UserUji:
 # ------------------------------------------------------------------------------------------ alur browser
 
 
-def mulai(realm, browser=None, pkce=True, klien=None):
+def mulai(realm, browser=None, pkce=True, klien=None, ekstra=None):
     kl = klien or KLIEN[realm]
     b = browser or k.Browser(BASE)
     verifier, challenge = k.pkce_pair()
     q = {"client_id": kl["client_id"], "response_type": "code", "scope": "openid", "redirect_uri": kl["redirect"], "state": secrets.token_hex(8)}
     if pkce:
         q.update({"code_challenge": challenge, "code_challenge_method": "S256"})
+    q.update(ekstra or {})
     r = b.open(f"{BASE}/realms/{realm}/protocol/openid-connect/auth?" + urllib.parse.urlencode(q))
     return b, verifier, r
 
@@ -313,6 +318,10 @@ def flow_exec(realm, alias):
     return ADMIN.get(f"{realm}/authentication/flows/{urllib.parse.quote(alias)}/executions")
 
 
+def ra_aktif(realm, alias):
+    return any(a.get("alias") == alias and a.get("enabled") is True for a in ADMIN.get(f"{realm}/authentication/required-actions"))
+
+
 def cek_konfigurasi(realm):
     d = ADMIN.get(realm)
     print(f"== [{realm}] konfigurasi realm (Admin REST)")
@@ -346,6 +355,16 @@ def cek_konfigurasi(realm):
     pol = d.get("passwordPolicy") or ""
     periksa(all(x in pol for x in ("length(8)", "maxLength(128)", "notEmail(", "hashAlgorithm(argon2)")),
             f"[{realm}] kebijakan password 8-128, bukan email, hash Argon2 (KEPUTUSAN-188, sebagian)", pol)
+    if realm in UBAH_PASSWORD_AIA:
+        # F1-T76 (KEPUTUSAN-585): UpdatePassword.getMaxAuthAge 26.8.2 membaca maxAuthAge kebijakan password; 0 berarti
+        # setiap kc_action=UPDATE_PASSWORD memaksa autentikasi ulang penuh, apa pun parameter permintaan klien.
+        periksa("maxAuthAge(0)" in pol and ra_aktif(realm, "UPDATE_PASSWORD"),
+                f"[{realm}] ubah password saat login selalu memaksa autentikasi ulang: maxAuthAge(0), Update Password aktif (F1-T76)", pol)
+        # Masukan keputusan F1-T75 (daftar ulang TOTP): keadaan aksi bawaan delete_credential dan CONFIGURE_TOTP di realm.
+        semua_ra = {a["alias"]: a for a in ADMIN.get(f"{realm}/authentication/required-actions")}
+        print(f"  INFO [{realm}] required action delete_credential: "
+              f"{({x: semua_ra['delete_credential'].get(x) for x in ('enabled', 'config')} if 'delete_credential' in semua_ra else 'tidak terdaftar')}; "
+              f"CONFIGURE_TOTP config: {semua_ra.get('CONFIGURE_TOTP', {}).get('config')}")
     smtp = d.get("smtpServer") or {}
     periksa(smtp.get("starttls") == "true" and smtp.get("ssl") == "false" and smtp.get("auth") == "false"
             and "debug" not in smtp and "password" not in smtp
@@ -1148,6 +1167,263 @@ def cek_atur_ulang_tidak_melewati_otp(realm, user):
                 f"[{realm}] tautan atur ulang yang sudah dipakai ditolak")
     finally:
         pulihkan_smtp(realm, asli)
+
+
+# ------------------------------------------------------------- ubah password saat login (F1-T76, US-103 AC6)
+
+PESAN_AUTENTIKASI_ULANG = "Demi keamanan akun, masukkan lagi password Anda saat ini, lalu kode dari aplikasi autentikator."
+
+
+def isian(f, **ubah):
+    """Isian formulir untuk dikirim: kotak centang tak tercentang (None) dan isian yang di-set None tidak ikut, seperti peramban."""
+    d = {n: v for n, v in f["inputs"].items() if v is not None}
+    d.update(ubah)
+    return {n: v for n, v in d.items() if v is not None}
+
+
+def sesi_peramban(realm, user):
+    """Sesi login lengkap (password + OTP) di peramban sendiri: (peramban, token) atau (peramban, None)."""
+    b, verifier, r = mulai(realm)
+    r = kirim_password(b, r, user.email, user.password)
+    r = kirim_otp(b, r, user.otp())
+    code = kode_dari(r, realm)
+    if code is None:
+        return b, None
+    t = tukar_kode(realm, code, verifier)
+    return b, (t.json() if t.status == 200 else None)
+
+
+def mulai_aksi(realm, b, aksi, prompt=None):
+    """Permintaan otorisasi ber-kc_action (AIA) di peramban yang sudah memegang sesi SSO."""
+    ekstra = {"kc_action": aksi}
+    if prompt:
+        ekstra["prompt"] = prompt
+    b, verifier, r = mulai(realm, browser=b, ekstra=ekstra)
+    return verifier, ikuti(b, r)
+
+
+def kirim_password_ulang(b, r, password, username=None):
+    """Formulir autentikasi ulang: nama pengguna sudah ditetapkan Keycloak, yang dikirim hanya password."""
+    f = k.Page(r.body).form("kc-form-login")
+    if not f:
+        raise RuntimeError("formulir autentikasi ulang tidak ditemukan")
+    data = {"password": password, "credentialId": ""}
+    if username is not None:
+        data["username"] = username
+    time.sleep(JEDA)
+    return ikuti(b, b.open(f["action"], data))
+
+
+def status_aksi(r):
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(r.location or "").query)
+    return q.get("kc_action_status", [None])[0]
+
+
+def autentikasi_ulang(realm, b, user, prompt=None):
+    """kc_action=UPDATE_PASSWORD lalu password + OTP benar. Mengembalikan (verifier, respons berikutnya)."""
+    verifier, r = mulai_aksi(realm, b, "UPDATE_PASSWORD", prompt=prompt)
+    r = kirim_password_ulang(b, r, user.password)
+    r = kirim_otp(b, r, user.otp())
+    return verifier, r
+
+
+def cek_ubah_password_saat_login(realm):
+    print(f"== [{realm}] ubah password saat login: kc_action=UPDATE_PASSWORD, autentikasi ulang password + OTP (US-103 AC6, KEPUTUSAN-585)")
+    user = user_mfa(realm, "ubahpw")
+    if user is None:
+        return
+    lain = sesi_aktif(realm, user)
+    periksa(lain is not None, f"[{realm}] sesi di perangkat lain tersedia sebelum ubah password")
+    b, kini = sesi_peramban(realm, user)
+    periksa(kini is not None, f"[{realm}] sesi yang sedang dipakai tersedia (password + OTP)")
+    if lain is None or kini is None:
+        return
+    sid_lain = klaim(lain["access_token"]).get("sid")
+    sid_kini = klaim(kini["access_token"]).get("sid")
+    time.sleep(2)  # maxAuthAge(0): autentikasi terakhir sudah lewat, cookie SSO saja tidak cukup
+    asli = smtp_ke_penangkap(realm)
+    try:
+        # Tanpa prompt=login: penegakan oleh Keycloak sendiri, bukan oleh parameter yang dikirim klien.
+        verifier, r = mulai_aksi(realm, b, "UPDATE_PASSWORD")
+        p = k.Page(r.body)
+        f = p.form("kc-form-login")
+        periksa(f is not None and "username" not in f["inputs"] and "password" in f["inputs"]
+                and p.form("kc-passwd-update-form") is None and kode_dari(r, realm) is None,
+                f"[{realm}] kc_action=UPDATE_PASSWORD pada sesi SSO aktif (tanpa prompt=login) meminta password saat ini dulu, "
+                f"nama pengguna tidak dapat diganti (maxAuthAge 0, KEPUTUSAN-585)", f"HTTP {r.status} {p.form_ids()}")
+        periksa(p.text("kc-login-notice") == PESAN_AUTENTIKASI_ULANG, f"[{realm}] halaman autentikasi ulang menjelaskan alasannya",
+                repr(p.text("kc-login-notice")))
+        if f is None:
+            return
+        # Negatif: password saat ini salah.
+        r = kirim_password_ulang(b, r, "Salah-" + secrets.token_urlsafe(10))
+        p = k.Page(r.body)
+        periksa(p.form("kc-passwd-update-form") is None and p.form("kc-otp-login-form") is None and kode_dari(r, realm) is None
+                and pesan_galat(r) == PESAN_SERAGAM,
+                f"[{realm}] autentikasi ulang dengan password saat ini salah ditolak (pesan seragam), tanpa formulir password baru")
+        # Negatif: menyisipkan akun lain di formulir autentikasi ulang tidak mengganti pengguna.
+        orang_lain = UserUji(realm, "sisip")
+        r = kirim_password_ulang(b, r, orang_lain.password, username=orang_lain.email)
+        p = k.Page(r.body)
+        periksa(p.form("kc-passwd-update-form") is None and p.form("kc-totp-settings-form") is None
+                and p.form("kc-otp-login-form") is None and kode_dari(r, realm) is None,
+                f"[{realm}] autentikasi ulang dengan email dan password akun lain tidak beralih ke akun itu", str(p.form_ids()))
+        r = kirim_password_ulang(b, r, user.password)
+        p = k.Page(r.body)
+        periksa(p.form("kc-otp-login-form") is not None and p.form("kc-passwd-update-form") is None,
+                f"[{realm}] password saat ini benar belum cukup: autentikasi ulang berlanjut ke OTP")
+        # Negatif: OTP salah.
+        r = kirim_otp(b, r, user.kode_salah())
+        p = k.Page(r.body)
+        periksa(p.form("kc-passwd-update-form") is None and p.form("kc-otp-login-form") is not None and kode_dari(r, realm) is None,
+                f"[{realm}] OTP salah saat autentikasi ulang tidak membuka formulir password baru")
+        r = kirim_otp(b, r, user.otp())
+        p = k.Page(r.body)
+        f = p.form("kc-passwd-update-form")
+        periksa(f is not None, f"[{realm}] password saat ini + OTP benar membuka formulir password baru")
+        if f is None:
+            return
+        periksa(set(isian(f)) >= {"password-new", "password-confirm"} and "password" not in f["inputs"],
+                f"[{realm}] formulir hanya meminta password baru dan ulangannya; password lama digantikan autentikasi ulang (KEPUTUSAN-585)",
+                str(sorted(f["inputs"])))
+        kotak = re.search(r'<input[^>]*name="logout-sessions"[^>]*>', r.body)
+        periksa(f["inputs"].get("logout-sessions") == "on" and kotak is not None and 'type="checkbox"' in kotak.group(0)
+                and 'id="rs-logout-info"' not in r.body and "cancel-aia" in r.body,
+                f"[{realm}] kotak 'Keluar dari perangkat lain' tampil dan tercentang bawaan, ada tombol batal (KEPUTUSAN-198 butir 2)",
+                str(f["inputs"].get("logout-sessions")))
+        mulai_ms = int(time.time() * 1000) - 5000
+        # Negatif: password baru melanggar kebijakan (NFR-SEC-03, US-101 AC1a).
+        for nilai, alasan in (("Ab-1234", "7 karakter"), (user.email, "sama dengan email"), ("A" * 129, "129 karakter"), ("", "kosong")):
+            time.sleep(JEDA)
+            r = ikuti(b, b.open(f["action"], isian(f, **{"password-new": nilai, "password-confirm": nilai})))
+            f2 = k.Page(r.body).form("kc-passwd-update-form")
+            periksa(f2 is not None and kode_dari(r, realm) is None and status_aksi(r) is None,
+                    f"[{realm}] password baru {alasan} ditolak, formulir tampil lagi")
+            f = f2 or f
+        time.sleep(JEDA)
+        r = ikuti(b, b.open(f["action"], isian(f, **{"password-new": "Beda-" + secrets.token_urlsafe(10),
+                                                     "password-confirm": "Lain-" + secrets.token_urlsafe(10)})))
+        f2 = k.Page(r.body).form("kc-passwd-update-form")
+        periksa(f2 is not None and kode_dari(r, realm) is None, f"[{realm}] ulangan password baru yang berbeda ditolak")
+        f = f2 or f
+        password_lama = user.password
+        baru = "Baru-" + secrets.token_urlsafe(12)
+        email_sebelum = daftar_email()
+        time.sleep(JEDA)
+        r = ikuti(b, b.open(f["action"], isian(f, **{"password-new": baru, "password-confirm": baru})))
+        code = kode_dari(r, realm)
+        periksa(code is not None and status_aksi(r) == "success",
+                f"[{realm}] password baru tersimpan, kembali ke aplikasi dengan kc_action_status=success", (r.location or "")[:120])
+        if code is None:
+            return
+        user.password = baru
+        t = tukar_kode(realm, code, verifier)
+        periksa(t.status == 200, f"[{realm}] kode otorisasi setelah ubah password dapat ditukar", f"HTTP {t.status}")
+        rs = segarkan(realm, lain["refresh_token"])
+        periksa(rs.status == 400 and (rs.json() or {}).get("error") == "invalid_grant",
+                f"[{realm}] opsi tercentang: token penyegar perangkat lain ditolak seketika (sesi Keycloak lain berakhir)", f"HTTP {rs.status}")
+        rk = segarkan(realm, kini["refresh_token"])
+        periksa(rk.status == 200, f"[{realm}] sesi yang sedang dipakai tetap berjalan setelah ubah password (KEPUTUSAN-198 butir 2)",
+                f"HTTP {rk.status}")
+        ev = ADMIN.get(f"{realm}/events?user={user.id}&dateFrom={mulai_ms}&max=100")
+        jenis = sorted({e.get("type") for e in ev})
+        print(f"  INFO [{realm}] event Keycloak saat ubah password: {jenis}")
+        ganti = [e for e in ev if e.get("type") == "UPDATE_CREDENTIAL" and (e.get("details") or {}).get("credential_type") == "password"
+                 and not e.get("error")]
+        tolak = [e for e in ev if e.get("type") == "UPDATE_CREDENTIAL_ERROR"]
+        # Tepat lima penolakan di atas: 7/129 karakter dan sama dengan email (password_rejected), kosong (password_missing),
+        # ulangan berbeda (password_confirm_error); kode galat dari UpdatePassword 26.8.2 (SRC-1008).
+        galat_tolak = sorted(e.get("error") or "" for e in tolak)
+        periksa(len(ganti) == 1 and galat_tolak == ["password_confirm_error", "password_missing", "password_rejected",
+                                                     "password_rejected", "password_rejected"],
+                f"[{realm}] UPDATE_CREDENTIAL password tercatat sekali dan tepat lima penolakan sebagai UPDATE_CREDENTIAL_ERROR "
+                f"dengan kode galatnya (E-04 lewat pengambil event)", f"{len(ganti)}/{galat_tolak}")
+        periksa(not any(baru in json.dumps(e) or password_lama in json.dumps(e) for e in ev),
+                f"[{realm}] event Keycloak tidak memuat nilai password lama atau baru")
+        keluar = [e for e in ev if e.get("type") == "LOGOUT"
+                  and (e.get("details") or {}).get("logout_triggered_by_required_action") == "UPDATE_PASSWORD"]
+        sid_keluar = {e.get("sessionId") for e in keluar}
+        periksa(sid_lain in sid_keluar and sid_kini not in sid_keluar,
+                f"[{realm}] event LOGOUT hanya untuk sesi perangkat lain (dasar session_revocation oleh rs-backend worker)",
+                str(len(keluar)))
+        nama, raw = baca_email(email_sebelum)
+        subjek, isi = teks_email(raw) if raw else ("", "")
+        periksa(subjek == SUBJEK_PASSWORD_DIUBAH and baru not in (raw or "") and password_lama not in (raw or ""),
+                f"[{realm}] email pemberitahuan 'password diubah' terkirim tanpa password", subjek)
+        b3, _, r3 = mulai(realm)
+        r3 = kirim_password(b3, r3, user.email, password_lama)
+        periksa(k.Page(r3.body).form("kc-otp-login-form") is None and pesan_galat(r3) == PESAN_SERAGAM,
+                f"[{realm}] password lama tidak dapat dipakai setelah diubah (pesan seragam)")
+        b4, _, r4 = mulai(realm)
+        r4 = kirim_password(b4, r4, user.email, baru)
+        periksa(k.Page(r4.body).form("kc-otp-login-form") is not None and kode_dari(r4, realm) is None,
+                f"[{realm}] password baru dipakai masuk dan tetap meminta OTP")
+    finally:
+        pulihkan_smtp(realm, asli)
+
+
+def cek_ubah_password_pilihan(realm):
+    print(f"== [{realm}] ubah password saat login: prompt=none, batal, kotak tidak dicentang, aksi yang dimatikan")
+    user = user_mfa(realm, "ubahpw2")
+    if user is None:
+        return
+    lain = sesi_aktif(realm, user)
+    b, kini = sesi_peramban(realm, user)
+    if lain is None or kini is None:
+        periksa(False, f"[{realm}] dua sesi tersedia untuk uji pilihan ubah password")
+        return
+    time.sleep(2)
+    # prompt=none tidak boleh mengubah password diam-diam: autentikasi ulang butuh interaksi.
+    _, r = mulai_aksi(realm, b, "UPDATE_PASSWORD", prompt="none")
+    galat_none = urllib.parse.parse_qs(urllib.parse.urlsplit(r.location or "").query).get("error", [None])[0]
+    periksa(k.Page(r.body).form("kc-passwd-update-form") is None and kode_dari(r, realm) is None
+            and (r.location or "").startswith(KLIEN[realm]["redirect"]) and galat_none in ("login_required", "interaction_required"),
+            f"[{realm}] kc_action=UPDATE_PASSWORD dengan prompt=none kembali ke klien dengan error login_required/interaction_required, "
+            f"tanpa formulir password baru atau kode", (r.location or "")[:160])
+    asli = smtp_ke_penangkap(realm)
+    try:
+        # Batal: password tidak berubah.
+        _, r = autentikasi_ulang(realm, b, user, prompt="login")
+        f = k.Page(r.body).form("kc-passwd-update-form")
+        periksa(f is not None, f"[{realm}] prompt=login + kc_action: password + OTP membuka formulir password baru")
+        if f is None:
+            return
+        time.sleep(JEDA)
+        r = ikuti(b, b.open(f["action"], isian(f, **{"password-new": None, "password-confirm": None, "logout-sessions": None,
+                                                     "cancel-aia": "true"})))
+        periksa(status_aksi(r) == "cancelled", f"[{realm}] tombol batal kembali ke aplikasi dengan kc_action_status=cancelled",
+                (r.location or "")[:120])
+        b2, _, r2 = mulai(realm)
+        r2 = kirim_password(b2, r2, user.email, user.password)
+        periksa(k.Page(r2.body).form("kc-otp-login-form") is not None, f"[{realm}] setelah batal, password lama tetap berlaku")
+        # Kotak tidak dicentang: sesi lain tetap hidup (pilihan pengguna).
+        time.sleep(2)
+        _, r = autentikasi_ulang(realm, b, user, prompt="login")
+        f = k.Page(r.body).form("kc-passwd-update-form")
+        if f is None:
+            periksa(False, f"[{realm}] formulir password baru tersedia untuk uji kotak tidak dicentang")
+            return
+        baru = "Baru-" + secrets.token_urlsafe(12)
+        time.sleep(JEDA)
+        r = ikuti(b, b.open(f["action"], isian(f, **{"password-new": baru, "password-confirm": baru, "logout-sessions": None})))
+        periksa(kode_dari(r, realm) is not None and status_aksi(r) == "success", f"[{realm}] password baru tersimpan tanpa mencentang kotak")
+        user.password = baru
+        rs = segarkan(realm, lain["refresh_token"])
+        periksa(rs.status == 200, f"[{realm}] kotak tidak dicentang: sesi perangkat lain tetap berjalan", f"HTTP {rs.status}")
+    finally:
+        pulihkan_smtp(realm, asli)
+    # Aksi yang dimatikan di realm tidak dijalankan walau diminta lewat kc_action.
+    for aksi in ("UPDATE_EMAIL", "delete_account"):
+        time.sleep(1)
+        _, r = mulai_aksi(realm, b, aksi, prompt="login")
+        if k.Page(r.body).form("kc-form-login") is not None:
+            r = kirim_password_ulang(b, r, user.password)
+            if k.Page(r.body).form("kc-otp-login-form") is not None:
+                r = kirim_otp(b, r, user.otp())
+        p = k.Page(r.body)
+        periksa(kode_dari(r, realm) is not None and status_aksi(r) == "error"
+                and not any(x in p.form_ids() for x in ("kc-update-email-form", "kc-delete-account-form")),
+                f"[{realm}] kc_action={aksi} (dimatikan di realm) tidak dijalankan: kc_action_status=error", (r.location or "")[:120])
 
 
 def cek_grant_password(realm, user):
@@ -2078,6 +2354,9 @@ def main():
                     jalankan(f"[{realm}] rememberMe mati", cek_ingat_perangkat_mati, realm)
                 jalankan(f"[{realm}] kode pemulihan", cek_kode_pemulihan, realm, user)
                 jalankan(f"[{realm}] atur ulang password", cek_atur_ulang_tidak_melewati_otp, realm, user)
+                if realm in UBAH_PASSWORD_AIA:
+                    jalankan(f"[{realm}] ubah password saat login", cek_ubah_password_saat_login, realm)
+                    jalankan(f"[{realm}] pilihan ubah password", cek_ubah_password_pilihan, realm)
             else:
                 periksa(False, f"[{realm}] skenario kode pemulihan dan atur ulang password dijalankan",
                         "butuh user MFA dari skenario sebelumnya")
