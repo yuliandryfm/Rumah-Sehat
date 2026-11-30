@@ -1116,7 +1116,9 @@ def cek_atur_ulang_tidak_melewati_otp(realm, user):
             periksa(len(ganti) == 1, f"[{realm}] event UPDATE_CREDENTIAL password tercatat sekali (E-04 lewat pengambil event)", str(jenis))
             nama, raw = baca_email(email_sebelum_simpan)
             subjek, isi = teks_email(raw) if raw else ("", "")
-            periksa(subjek == SUBJEK_PASSWORD_DIUBAH and "Layanan Pelanggan" in isi,
+            # Frasa khas tema: korporat "Member Area HR", pasien/admin "aplikasi Ruang Sehat"; jatuh ke tema lain membuat gagal (TD-81).
+            khas = ("Member Area HR" in isi) if realm == "korporat" else ("halaman masuk aplikasi Ruang Sehat" in isi and "Member Area HR" not in isi)
+            periksa(subjek == SUBJEK_PASSWORD_DIUBAH and "Layanan Pelanggan" in isi and khas,
                     f"[{realm}] email pemberitahuan 'password diubah' terkirim ke email akun lewat SMTP realm (US-103 AC4d, KEPUTUSAN-200)",
                     subjek)
             if raw:
@@ -1856,7 +1858,7 @@ def cek_pekerja_idp(realm):
             "peta-manage-realm": panggil("POST", f"{realm}/users/{uid}/role-mappings/clients/{rm[0]['id']}", manage_realm).status,
             "impersonasi": panggil("POST", f"{realm}/users/{uid}/impersonation").status,
             # Realm lain = setiap realm selain realm worker sendiri (realm sendiri sah 200 untuk manage-users); TD-81.
-            **{f"realm-{lain}": panggil("GET", f"{lain}/users").status for lain in ("admin", "pasien", "korporat") if lain != realm},
+            **{f"realm-{lain}": panggil("GET", f"{lain}/users").status for lain in ("master", "admin", "pasien", "korporat") if lain != realm},
             "baca-event": panggil("GET", f"{realm}/events").status,
             "baca-admin-event": panggil("GET", f"{realm}/admin-events").status,
         }
