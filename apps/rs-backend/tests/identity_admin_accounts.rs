@@ -659,8 +659,9 @@ const UUID_KEYS: &[&str] = &[
     "correlation_id",
 ];
 
-/// Kunci yang berisi cap waktu RFC 3339.
-const TIMESTAMP_KEYS: &[&str] = &["occurred_at"];
+/// Kunci yang berisi cap waktu RFC 3339: `occurred_at` (struct `Payload`) dan `invite_expires_at` (before/after
+/// akun admin; nilai waktu nyata bisa memuat 4 digit NIK kebetulan, CI 46321731993, TD-82).
+const TIMESTAMP_KEYS: &[&str] = &["occurred_at", "invite_expires_at"];
 
 /// Nilai dikecualikan hanya bila kuncinya ada di daftar di atas DAN formatnya sesuai harapan: UUID untuk
 /// kunci id, RFC 3339 untuk kunci waktu. Nilai lain di kunci yang sama tetap diperiksa.
