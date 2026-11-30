@@ -2,7 +2,15 @@
 import { describe, expect, test } from "vitest";
 import { ITEM_NAV, SUB_PERAN, menuUntuk } from "./navigasi.ts";
 import { LABEL_SUB_PERAN, profilDariRespons } from "./profil.ts";
-import { PATH_PROFIL, ambilProfilAdmin, type DepsProfil } from "./server/profil.ts";
+import {
+  PATH_PROFIL,
+  PATH_SESI_BERAKHIR,
+  ambilProfilAdmin,
+  terapkanProfil,
+  type AksiSesi,
+  type DepsProfil,
+  type HasilProfil,
+} from "./server/profil.ts";
 
 const KODE = Object.keys(LABEL_SUB_PERAN) as (keyof typeof LABEL_SUB_PERAN)[];
 const API = new URL("http://api.internal:8080/");
@@ -92,11 +100,14 @@ describe("profil admin dari GET /backoffice/v1/me", () => {
   });
 });
 
+const GAGAL: HasilProfil = { jenis: "gagal" };
+const DITOLAK_401: HasilProfil = { jenis: "ditolak", alasan: "upstream_401" };
+
 describe("ambilProfilAdmin (server BFF)", () => {
   test("memanggil API Rust dengan token sesi, ID korelasi, tanpa cache; profil terisi", async () => {
     const f = fetchPalsu(() => Promise.resolve(Response.json(amplop("admin@contoh.id", ["auditor"]))));
-    const profil = await ambilProfilAdmin(deps({ fetch: f.fetch }));
-    expect(profil).toEqual({ email: "admin@contoh.id", subPeran: ["Auditor"] });
+    const hasil = await ambilProfilAdmin(deps({ fetch: f.fetch }));
+    expect(hasil).toEqual({ jenis: "ada", profil: { email: "admin@contoh.id", subPeran: ["Auditor"] } });
     expect(f.panggilan).toHaveLength(1);
     const p = f.panggilan[0];
     expect(p?.url).toBe(`http://api.internal:8080/${PATH_PROFIL}`);
@@ -114,39 +125,134 @@ describe("ambilProfilAdmin (server BFF)", () => {
     expect(f.panggilan[0]?.url).toBe("http://api.internal/api/backoffice/v1/me");
   });
 
-  test("endpoint galat (401, 403, 404, 500, 503) → null", async () => {
-    for (const status of [401, 403, 404, 500, 503]) {
+  test("401 dibedakan dari galat lain: ditolak (upstream_401); 403, 404, 500, 503 → gagal", async () => {
+    const f401 = fetchPalsu(() => Promise.resolve(Response.json({ response_code: "4010001" }, { status: 401 })));
+    expect(await ambilProfilAdmin(deps({ fetch: f401.fetch }))).toEqual(DITOLAK_401);
+    for (const status of [403, 404, 500, 503]) {
       const f = fetchPalsu(() => Promise.resolve(Response.json({ response_code: `${String(status)}0001` }, { status })));
-      expect(await ambilProfilAdmin(deps({ fetch: f.fetch }))).toBeNull();
+      expect(await ambilProfilAdmin(deps({ fetch: f.fetch }))).toEqual(GAGAL);
     }
   });
 
-  test("galat jaringan, JSON rusak, token tidak ada, atau token gagal → null", async () => {
+  test("token sesi tidak dapat disegarkan (dicabut) → ditolak tanpa memanggil API", async () => {
+    const f = fetchPalsu(() => Promise.resolve(Response.json(amplop("a@contoh.id", ["content"]))));
+    expect(await ambilProfilAdmin(deps({ token: () => Promise.resolve(null), fetch: f.fetch }))).toEqual({
+      jenis: "ditolak",
+      alasan: "refresh_rejected",
+    });
+    expect(f.panggilan).toHaveLength(0);
+  });
+
+  test("galat jaringan, JSON rusak, badan salah bentuk, atau token tidak tersedia → gagal", async () => {
     const putus = fetchPalsu(() => Promise.reject(new TypeError("fetch failed")));
-    expect(await ambilProfilAdmin(deps({ fetch: putus.fetch }))).toBeNull();
+    expect(await ambilProfilAdmin(deps({ fetch: putus.fetch }))).toEqual(GAGAL);
     const rusak = fetchPalsu(() =>
       Promise.resolve(new Response("{bukan json", { status: 200, headers: { "content-type": "application/json" } })),
     );
-    expect(await ambilProfilAdmin(deps({ fetch: rusak.fetch }))).toBeNull();
-    const tanpaToken = fetchPalsu(() => Promise.resolve(Response.json(amplop("a@contoh.id", ["content"]))));
-    expect(await ambilProfilAdmin(deps({ token: () => Promise.resolve(null), fetch: tanpaToken.fetch }))).toBeNull();
-    expect(tanpaToken.panggilan).toHaveLength(0);
+    expect(await ambilProfilAdmin(deps({ fetch: rusak.fetch }))).toEqual(GAGAL);
+    const salah = fetchPalsu(() => Promise.resolve(Response.json({ data: { email: "" } })));
+    expect(await ambilProfilAdmin(deps({ fetch: salah.fetch }))).toEqual(GAGAL);
     const tokenGagal = fetchPalsu(() => Promise.resolve(Response.json(amplop("a@contoh.id", ["content"]))));
     expect(
       await ambilProfilAdmin(deps({ token: () => Promise.reject(new Error("valkey tidak tersedia")), fetch: tokenGagal.fetch })),
-    ).toBeNull();
+    ).toEqual(GAGAL);
     expect(tokenGagal.panggilan).toHaveLength(0);
   });
 
-  test("batas waktu habis → null", async () => {
+  test("tenggat tunggal mencakup panggilan API: API menggantung → gagal dan panggilan dibatalkan", async () => {
+    let dibatalkan = false;
     const lambat = fetchPalsu(
       (init) =>
         new Promise<Response>((_, tolak) => {
           init?.signal?.addEventListener("abort", () => {
+            dibatalkan = true;
             tolak(new Error("dibatalkan"));
           });
         }),
     );
-    expect(await ambilProfilAdmin(deps({ fetch: lambat.fetch, timeoutMs: 20 }))).toBeNull();
+    expect(await ambilProfilAdmin(deps({ fetch: lambat.fetch, timeoutMs: 20 }))).toEqual(GAGAL);
+    expect(dibatalkan).toBe(true);
+  });
+
+  test("tenggat tunggal mencakup penyegaran token: token menggantung → gagal tanpa memanggil API", async () => {
+    const f = fetchPalsu(() => Promise.resolve(Response.json(amplop("a@contoh.id", ["content"]))));
+    const mulai = Date.now();
+    const hasil = await ambilProfilAdmin(
+      deps({ token: () => new Promise<string | null>(() => undefined), fetch: f.fetch, timeoutMs: 30 }),
+    );
+    expect(hasil).toEqual(GAGAL);
+    expect(Date.now() - mulai).toBeLessThan(2_000);
+    expect(f.panggilan).toHaveLength(0);
+  });
+});
+
+class Dialihkan extends Error {
+  constructor(readonly path: string) {
+    super(`dialihkan ke ${path}`);
+  }
+}
+
+interface Catatan {
+  readonly dihancurkan: string[];
+  readonly keamanan: { event: string; fields: Readonly<Record<string, string>> }[];
+  readonly galat: string[];
+}
+
+function aksiUji(hancurkanGagal = false): { aksi: AksiSesi; catatan: Catatan } {
+  const catatan: Catatan = { dihancurkan: [], keamanan: [], galat: [] };
+  const aksi: AksiSesi = {
+    hancurkan: (id) => {
+      if (hancurkanGagal) return Promise.reject(new Error("valkey tidak tersedia"));
+      catatan.dihancurkan.push(id);
+      return Promise.resolve();
+    },
+    logger: {
+      security: (event, fields) => {
+        catatan.keamanan.push({ event, fields });
+      },
+      error: (event) => {
+        catatan.galat.push(event);
+      },
+    },
+    alihkan: (path) => {
+      throw new Dialihkan(path);
+    },
+    correlationId: CID,
+  };
+  return { aksi, catatan };
+}
+
+describe("terapkanProfil: 401 mengakhiri sesi BFF (review keamanan N-1)", () => {
+  test("ada → profil; gagal → null (menu semua); sesi tidak disentuh", async () => {
+    const { aksi, catatan } = aksiUji();
+    const profil = { email: "a@contoh.id", subPeran: ["Konten"] as const };
+    expect(await terapkanProfil({ jenis: "ada", profil }, "sid-uji", aksi)).toBe(profil);
+    expect(await terapkanProfil(GAGAL, "sid-uji", aksi)).toBeNull();
+    expect(catatan.dihancurkan).toHaveLength(0);
+    expect(catatan.keamanan).toHaveLength(0);
+  });
+
+  test("401 → sesi BFF dihapus, bff_session_revoked upstream_401 dicatat tanpa ID sesi, dialihkan ke halaman sesi berakhir", async () => {
+    const { aksi, catatan } = aksiUji();
+    await expect(terapkanProfil(DITOLAK_401, "sid-uji", aksi)).rejects.toEqual(new Dialihkan(PATH_SESI_BERAKHIR));
+    expect(catatan.dihancurkan).toEqual(["sid-uji"]);
+    expect(catatan.keamanan).toEqual([{ event: "bff_session_revoked", fields: { reason: "upstream_401", correlation_id: CID } }]);
+    expect(JSON.stringify(catatan.keamanan)).not.toContain("sid-uji");
+    // Tujuan di luar grup terautentikasi dan bukan rute login (tanpa putaran pengalihan).
+    expect(PATH_SESI_BERAKHIR).toBe("/sesi-berakhir");
+    expect(PATH_SESI_BERAKHIR.startsWith("/auth")).toBe(false);
+  });
+
+  test("token dicabut → sesi dihapus dengan alasan refresh_rejected", async () => {
+    const { aksi, catatan } = aksiUji();
+    await expect(terapkanProfil({ jenis: "ditolak", alasan: "refresh_rejected" }, "sid-uji", aksi)).rejects.toBeInstanceOf(Dialihkan);
+    expect(catatan.keamanan[0]?.fields["reason"]).toBe("refresh_rejected");
+  });
+
+  test("penghapusan sesi gagal → dicatat, pengguna tetap dialihkan", async () => {
+    const { aksi, catatan } = aksiUji(true);
+    await expect(terapkanProfil(DITOLAK_401, "sid-uji", aksi)).rejects.toEqual(new Dialihkan(PATH_SESI_BERAKHIR));
+    expect(catatan.galat).toEqual(["bff_session_destroy_failed"]);
+    expect(catatan.keamanan[0]?.event).toBe("bff_session_revoked");
   });
 });

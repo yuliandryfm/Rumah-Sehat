@@ -121,6 +121,12 @@ try {
   periksaHeader("/akun-nonaktif", nonaktif);
   periksa((await nonaktif.text()).includes("Hubungi admin Ruang Sehat"), "/akun-nonaktif: teks tidak tampil");
 
+  // TD-89(a): tujuan 401 dari /me; halaman publik statis (tanpa sesi, tanpa pengalihan ke login).
+  const berakhir = await fetch(`${dasar}/sesi-berakhir`, { redirect: "manual" });
+  periksa(berakhir.status === 200, `/sesi-berakhir: status ${berakhir.status}`);
+  periksaHeader("/sesi-berakhir", berakhir);
+  periksa((await berakhir.text()).includes("Sesi Anda berakhir"), "/sesi-berakhir: teks tidak tampil");
+
   const gagalMasuk = await fetch(`${dasar}/masuk-gagal?auth_error=expired`);
   periksa(gagalMasuk.status === 200, `/masuk-gagal: status ${gagalMasuk.status}`);
   periksaHeader("/masuk-gagal", gagalMasuk);

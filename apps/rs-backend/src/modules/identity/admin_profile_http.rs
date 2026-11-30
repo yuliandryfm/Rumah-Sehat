@@ -6,7 +6,9 @@
 //! ([`AdminSubRole::ALL`]); token realm lain, tanpa token, sesi dicabut, atau akun nonaktif ditolak `401` oleh
 //! middleware `authz`, admin tanpa sub-peran `403`. Sub-peran dibaca ulang dari PostgreSQL tanpa cache (M-13,
 //! ADR-011 butir 8: database sumber kebenaran, bukan klaim token maupun cache Valkey), sehingga pencabutan
-//! sub-peran langsung tercermin. Respons `Cache-Control: no-store`.
+//! sub-peran langsung tercermin di isi respons setelah permintaan lolos middleware. Gerbang kebijakan itu sendiri
+//! mengikuti cache resolver akun (TTL 30 detik bila penyegaran oleh penulis status gagal; TD-110 butir 3).
+//! Respons `Cache-Control: no-store`.
 
 use super::repo;
 use crate::app::AppState;

@@ -177,6 +177,13 @@ async fn deactivated_account_is_rejected_401() {
 #[tokio::test]
 async fn revoked_sub_role_is_reflected_immediately() {
     // trace: TD-89(a), M-13 (database sumber kebenaran sub-peran, bukan klaim token), ADR-011 butir 8
+    //
+    // Cara test ini menghindari cache akun 30 detik: fixture memakai `common::account_directory`, yang Valkey-nya
+    // menunjuk alamat tak terjangkau, sehingga resolver middleware selalu memakai jalur cadangan PostgreSQL (RT-18)
+    // dan tidak ada entri cache yang dapat basi. Dua lapis yang diuji berbeda: (1) isi respons `sub_roles` selalu
+    // bacaan segar handler (`repo::admin_profile`), langsung tercermin juga di production; (2) gerbang kebijakan
+    // (403 setelah sub-peran terakhir dicabut) di production mengikuti cache resolver: langsung bila penulis status
+    // menyegarkan cache (`refresh_account`), paling lambat TTL 30 detik bila penyegaran gagal (TD-110 butir 3).
     let f = Fixture::new().await;
     let (id, sub) = new_admin(&f.pool, &[AdminSubRole::Auditor, AdminSubRole::SuperAdmin]).await;
     let t = f.token(&sub);
