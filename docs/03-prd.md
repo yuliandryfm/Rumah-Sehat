@@ -559,7 +559,7 @@ Rujukan: BR-001, BR-108, ADR-011 butir 4, 5, 8, 9 · Audit: E-01, E-02, E-03, E-
 - AC5. Given pasien memilih keluar, When proses keluar selesai, Then sesi di server diakhiri, dan setiap permintaan API berikutnya yang memakai token akses atau token penyegar sesi itu ditolak dengan `4010001`, walaupun token belum kedaluwarsa (ADR-011 butir 8). "Berikutnya" mengikuti definisi KU-10 `[KEPUTUSAN-193]` (T-09).
 - AC6. **Ubah password saat login (CR-017).** Given pasien sudah login, When ia mengubah password, Then:
   - password lama dan password baru wajib diisi (ASVS 6.2.3 L1) `[SRC-276]`. **Revisi 2026-11-30** `[USER]` (Telegram 10:53, "A"; `[KEPUTUSAN-585]`): isian password lama digantikan autentikasi ulang wajib, yaitu password saat ini ditambah kode TOTP (atau satu kode pemulihan), sebelum formulir password baru tampil, karena required action Update Password Keycloak 26.8.2 hanya membaca password baru dan ulangannya `[SRC-1008]`;
-  - autentikasi ulang berlaku (ADR-011 butir 9, jendela 5 menit `[KEPUTUSAN-195]`);
+  - autentikasi ulang berlaku (ADR-011 butir 9, jendela 5 menit `[KEPUTUSAN-195]`). **Revisi 2026-11-30** (F1-T76, usulan `[KEPUTUSAN-630]`, menunggu konfirmasi user): untuk ubah password di realm `pasien` dan `admin` jendelanya 0, yaitu autentikasi ulang diminta setiap kali, karena autentikasi ulang menggantikan isian password lama (`[KEPUTUSAN-585]`); jendela 5 menit tetap berlaku untuk aksi berisiko lain;
   - password baru mengikuti NFR-SEC-03, dan pelanggaran ditolak seperti US-101 AC1a;
   - opsi "keluar dari perangkat lain" tampil dan tercentang secara bawaan; sesi yang sedang dipakai tetap berjalan `[KEPUTUSAN-198]`;
   - event E-04 tercatat tanpa nilai kredensial.

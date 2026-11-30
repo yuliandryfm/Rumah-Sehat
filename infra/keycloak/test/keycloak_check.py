@@ -1293,7 +1293,7 @@ def cek_ubah_password_saat_login(realm):
                 str(f["inputs"].get("logout-sessions")))
         mulai_ms = int(time.time() * 1000) - 5000
         # Negatif: password baru melanggar kebijakan (NFR-SEC-03, US-101 AC1a).
-        for nilai, alasan in (("Ab-1234", "7 karakter"), (user.email, "sama dengan email"), ("A" * 129, "129 karakter")):
+        for nilai, alasan in (("Ab-1234", "7 karakter"), (user.email, "sama dengan email"), ("A" * 129, "129 karakter"), ("", "kosong")):
             time.sleep(JEDA)
             r = ikuti(b, b.open(f["action"], isian(f, **{"password-new": nilai, "password-confirm": nilai})))
             f2 = k.Page(r.body).form("kc-passwd-update-form")
@@ -1331,8 +1331,13 @@ def cek_ubah_password_saat_login(realm):
         ganti = [e for e in ev if e.get("type") == "UPDATE_CREDENTIAL" and (e.get("details") or {}).get("credential_type") == "password"
                  and not e.get("error")]
         tolak = [e for e in ev if e.get("type") == "UPDATE_CREDENTIAL_ERROR"]
-        periksa(len(ganti) == 1 and len(tolak) >= 4, f"[{realm}] UPDATE_CREDENTIAL password tercatat sekali dan penolakan sebagai "
-                f"UPDATE_CREDENTIAL_ERROR (E-04 lewat pengambil event)", f"{len(ganti)}/{len(tolak)}")
+        # Tepat lima penolakan di atas: 7/129 karakter dan sama dengan email (password_rejected), kosong (password_missing),
+        # ulangan berbeda (password_confirm_error); kode galat dari UpdatePassword 26.8.2 (SRC-1008).
+        galat_tolak = sorted(e.get("error") or "" for e in tolak)
+        periksa(len(ganti) == 1 and galat_tolak == ["password_confirm_error", "password_missing", "password_rejected",
+                                                     "password_rejected", "password_rejected"],
+                f"[{realm}] UPDATE_CREDENTIAL password tercatat sekali dan tepat lima penolakan sebagai UPDATE_CREDENTIAL_ERROR "
+                f"dengan kode galatnya (E-04 lewat pengambil event)", f"{len(ganti)}/{galat_tolak}")
         periksa(not any(baru in json.dumps(e) or password_lama in json.dumps(e) for e in ev),
                 f"[{realm}] event Keycloak tidak memuat nilai password lama atau baru")
         keluar = [e for e in ev if e.get("type") == "LOGOUT"
@@ -1370,8 +1375,11 @@ def cek_ubah_password_pilihan(realm):
     time.sleep(2)
     # prompt=none tidak boleh mengubah password diam-diam: autentikasi ulang butuh interaksi.
     _, r = mulai_aksi(realm, b, "UPDATE_PASSWORD", prompt="none")
-    periksa(k.Page(r.body).form("kc-passwd-update-form") is None and kode_dari(r, realm) is None,
-            f"[{realm}] kc_action=UPDATE_PASSWORD dengan prompt=none tidak menampilkan formulir password baru atau kode", (r.location or "")[:120])
+    galat_none = urllib.parse.parse_qs(urllib.parse.urlsplit(r.location or "").query).get("error", [None])[0]
+    periksa(k.Page(r.body).form("kc-passwd-update-form") is None and kode_dari(r, realm) is None
+            and (r.location or "").startswith(KLIEN[realm]["redirect"]) and galat_none in ("login_required", "interaction_required"),
+            f"[{realm}] kc_action=UPDATE_PASSWORD dengan prompt=none kembali ke klien dengan error login_required/interaction_required, "
+            f"tanpa formulir password baru atau kode", (r.location or "")[:160])
     asli = smtp_ke_penangkap(realm)
     try:
         # Batal: password tidak berubah.
