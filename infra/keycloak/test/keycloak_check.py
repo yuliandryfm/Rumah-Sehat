@@ -355,8 +355,8 @@ def cek_konfigurasi(realm):
     periksa(d.get("eventsEnabled") is True and d.get("eventsExpiration") == 604800 and d.get("adminEventsEnabled") is True
             and d.get("adminEventsDetailsEnabled") is False,
             f"[{realm}] event login dan admin disimpan 7 hari, tanpa detail representasi (ADR-011 butir 10)")
-    periksa(d.get("eventsListeners") == ["jboss-logging", "email"] and d.get("emailTheme") == TEMA,
-            f"[{realm}] listener event email aktif dengan tema email {TEMA} (pemberitahuan password diubah, TD-27)",
+    periksa(d.get("eventsListeners") == ["jboss-logging", "email"] and d.get("emailTheme") == TEMA_EMAIL[realm],
+            f"[{realm}] listener event email aktif dengan tema email {TEMA_EMAIL[realm]} (pemberitahuan password diubah, TD-27)",
             str((d.get("eventsListeners"), d.get("emailTheme"))))
     periksa((d.get("browserFlow"), d.get("resetCredentialsFlow"), d.get("directGrantFlow")) == ("rs-browser-mfa", "rs-reset-credentials-mfa", "rs-direct-grant-mfa"),
             f"[{realm}] alur browser, atur ulang, dan direct grant memakai alur MFA kustom")
@@ -700,6 +700,8 @@ def cek_penguncian_dan_pesan(realm):
 TEMA = "ruang-sehat"
 # Tema login per realm (CR-044): hanya korporat memakai tema korporat yang memperluas ruang-sehat.
 TEMA_LOGIN = {"pasien": TEMA, "admin": TEMA, "korporat": "ruang-sehat-korporat"}
+# Tema email per realm (TD-81): korporat memakai tema email korporat (parent ruang-sehat) dengan teks HR.
+TEMA_EMAIL = dict(TEMA_LOGIN)
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 HOST_BASE = urllib.parse.urlsplit(BASE).netloc
 CSP_BAWAAN = "frame-src 'self'; frame-ancestors 'self'; object-src 'none';"
@@ -1853,8 +1855,8 @@ def cek_pekerja_idp(realm):
             "baca-klien": panggil("GET", f"{realm}/clients").status,
             "peta-manage-realm": panggil("POST", f"{realm}/users/{uid}/role-mappings/clients/{rm[0]['id']}", manage_realm).status,
             "impersonasi": panggil("POST", f"{realm}/users/{uid}/impersonation").status,
-            "realm-admin": panggil("GET", "admin/users").status,
-            "realm-pasien": panggil("GET", "pasien/users").status,
+            # Realm lain = setiap realm selain realm worker sendiri (realm sendiri sah 200 untuk manage-users); TD-81.
+            **{f"realm-{lain}": panggil("GET", f"{lain}/users").status for lain in ("admin", "pasien", "korporat") if lain != realm},
             "baca-event": panggil("GET", f"{realm}/events").status,
             "baca-admin-event": panggil("GET", f"{realm}/admin-events").status,
         }
