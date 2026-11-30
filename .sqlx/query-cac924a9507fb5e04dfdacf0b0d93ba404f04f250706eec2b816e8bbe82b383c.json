@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_service_offer (id, created_by, updated_by, partner_id, service_type_id, onsite_available) VALUES ($1, $2, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cac924a9507fb5e04dfdacf0b0d93ba404f04f250706eec2b816e8bbe82b383c"
+}

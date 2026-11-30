@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM app.partner_service_price WHERE partner_service_offer_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "65f9fc75c24e9a43fea74a0792eeb43e709623023f091fcc946d22240e1d5ef1"
+}

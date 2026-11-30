@@ -26,6 +26,26 @@ pub const AUDIT_LOG_BUDGET: RateBudget = RateBudget {
 /// seluruh 5 koneksi pool pembaca.
 pub const MAX_CONCURRENT_PER_ACCOUNT: usize = 2;
 
+/// Jumlah baris maksimum satu ekspor CSV (US-1503, KEPUTUSAN-600). Nilai sementara, menunggu konfirmasi user:
+/// PRD tidak menetapkan batas. Hasil yang lebih banyak ditolak (`422`), tidak dipotong diam-diam, supaya berkas yang
+/// diserahkan ke auditor eksternal tidak pernah tampak lengkap padahal terpotong.
+pub const EXPORT_MAX_ROWS: usize = 10_000;
+
+/// Baris per query saat ekspor membaca hasil bertahap.
+pub const EXPORT_PAGE_ROWS: usize = 1000;
+
+/// Batas waktu membaca seluruh halaman satu ekspor.
+pub const EXPORT_READ_DEADLINE: Duration = Duration::from_secs(8);
+
+/// Batas waktu menulis event E-12 (satu INSERT). Pembacaan + penulisan + pembentukan berkas (di memori,
+/// milidetik) tetap di bawah batas waktu proxy BFF (15 dtk): 8 + 3 = 11 dtk.
+pub const EXPORT_RECORD_DEADLINE: Duration = Duration::from_secs(3);
+
+/// Paling banyak ekspor berjalan bersamaan di seluruh akun, terpisah dari jalur daftar (KEPUTUSAN-604): ekspor
+/// membaca banyak halaman berturut-turut, jadi tanpa batas ini beberapa Auditor dapat menguras 5 koneksi pool
+/// pembaca dan membuat halaman Audit Log menjawab 503.
+pub const MAX_CONCURRENT_EXPORTS: usize = 2;
+
 /// Batas waktu pernyataan per sesi pembaca. Role `rs_audit_reader_login` juga membawa `statement_timeout = 30s`
 /// (`db/roles/audit.sql`); nilai aplikasi ini lebih ketat dan HARUS tetap lebih kecil atau sama dengan nilai role
 /// (KEPUTUSAN-557).
@@ -66,6 +86,9 @@ pub struct AuditLogReader {
     pool: PgPool,
     limit: Arc<RateLimiter<Uuid>>,
     inflight: Arc<Mutex<HashMap<Uuid, Arc<Semaphore>>>>,
+    export_max_rows: usize,
+    export_page_rows: usize,
+    export_slots: Arc<Semaphore>,
 }
 
 impl AuditLogReader {
@@ -81,7 +104,37 @@ impl AuditLogReader {
             pool,
             limit: Arc::new(RateLimiter::new(budget)),
             inflight: Arc::new(Mutex::new(HashMap::new())),
+            export_max_rows: EXPORT_MAX_ROWS,
+            export_page_rows: EXPORT_PAGE_ROWS,
+            export_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_EXPORTS)),
         }
+    }
+
+    /// Mengganti batas baris ekspor (bawaan [`EXPORT_MAX_ROWS`]); untuk test.
+    #[must_use]
+    pub fn with_export_max_rows(mut self, rows: usize) -> Self {
+        self.export_max_rows = rows;
+        self
+    }
+
+    /// Mengganti jumlah baris per query ekspor (bawaan [`EXPORT_PAGE_ROWS`]); untuk test lintas halaman.
+    #[must_use]
+    pub fn with_export_page_rows(mut self, rows: usize) -> Self {
+        self.export_page_rows = rows.max(1);
+        self
+    }
+
+    pub(super) fn export_max_rows(&self) -> usize {
+        self.export_max_rows
+    }
+
+    pub(super) fn export_page_rows(&self) -> usize {
+        self.export_page_rows
+    }
+
+    /// Izin ekspor global ([`MAX_CONCURRENT_EXPORTS`]); `None` bila penuh (jawaban `429`).
+    pub(super) fn acquire_export(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.export_slots).try_acquire_owned().ok()
     }
 
     pub(super) fn pool(&self) -> &PgPool {
@@ -121,6 +174,20 @@ impl fmt::Debug for AuditLogReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // trace: US-1503 (review keamanan L-1: ekspor global dibatasi, terpisah dari jalur daftar)
+    #[tokio::test]
+    async fn at_most_two_exports_run_at_once_across_accounts() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://uji:uji@127.0.0.1:9/uji")
+            .expect("lazy pool");
+        let r = AuditLogReader::new(pool);
+        let (a, b) = (r.acquire_export(), r.acquire_export());
+        assert!(a.is_some() && b.is_some());
+        assert!(r.acquire_export().is_none(), "izin ketiga ditolak");
+        drop(a);
+        assert!(r.acquire_export().is_some(), "izin kembali setelah dilepas");
+    }
 
     // trace: US-1502 (review keamanan L-1: paling banyak 2 query bersamaan per akun)
     #[tokio::test]

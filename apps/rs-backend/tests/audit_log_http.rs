@@ -10,7 +10,9 @@
 //! berbentuk injeksi ditolak 422; detail memuat semua field PRD §7.2 dengan nilai termasking §7.3 (data terlarang
 //! yang lolos ke penyimpanan tetap tidak tampil); hanya Auditor dan Super Admin (sub-peran lain 403, tanpa
 //! token atau realm lain 401); tidak ada rute ubah atau hapus; pembaca database audit tidak dikonfigurasi = 503;
-//! dan role pembaca tidak dapat menulis. Tanpa variabel database, test GAGAL.
+//! dan role pembaca tidak dapat menulis. Ekspor CSV (US-1503): hanya Auditor (Super Admin dan sub-peran lain 403,
+//! tanpa event), isi CSV termasking dan formula dinetralkan, event E-12 tercatat sebelum berkas dikirim (gagal
+//! tulis = tanpa berkas), batas baris, dan batas laju bersama. Tanpa variabel database, test GAGAL.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -50,6 +52,8 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const LIST: &str = "/backoffice/v1/audit-events";
 const SYNC: &str = "/backoffice/v1/audit-sync-status";
+const EXPORT: &str = "/backoffice/v1/audit-export";
+const EXPORT_ACCESS: &str = "/backoffice/v1/audit-export/access";
 
 fn secret_url(var: &str) -> String {
     EnvSource::from_process()
@@ -67,6 +71,15 @@ async fn pool_from(var: &str, max: u32) -> PgPool {
         .unwrap()
 }
 
+/// Pilihan fixture di luar bawaan.
+#[derive(Default)]
+struct Opts {
+    budget: Option<RateBudget>,
+    export_cap: Option<usize>,
+    export_page: Option<usize>,
+    broken_event_write: bool,
+}
+
 struct Fixture {
     addr: SocketAddr,
     keys: TestKeys,
@@ -80,14 +93,32 @@ impl Fixture {
     }
 
     async fn build(with_reader: bool, budget: Option<RateBudget>) -> Self {
+        Self::build_with(
+            with_reader,
+            Opts {
+                budget,
+                ..Opts::default()
+            },
+        )
+        .await
+    }
+
+    async fn build_with(with_reader: bool, opts: Opts) -> Self {
         let pool = pool_from("RS_TEST_DB_APP_URL", 10).await;
+        // Pool `AppState` (penulis event ekspor) dapat sengaja dirusak: pool ke database audit tidak punya
+        // `app.audit_outbox`, jadi E-12 gagal ditulis.
+        let state_pool = if opts.broken_event_write {
+            pool_from("RS_TEST_DB_AUDIT_READER_URL", 2).await
+        } else {
+            pool.clone()
+        };
         let keys = TestKeys::generate();
         let files = Arc::new(common::unused_file_storage());
         let mut state = AppState::new(
             common::TYPE_BASE,
             Vec::new(),
             AppServices {
-                pool: pool.clone(),
+                pool: state_pool,
                 clock: Arc::new(SystemClock),
                 identity: common::unused_identity_services(pool.clone(), Arc::clone(&files)),
                 files,
@@ -99,10 +130,17 @@ impl Fixture {
         );
         if with_reader {
             let pool = reader_pool(&secret_url("RS_TEST_DB_AUDIT_READER_URL")).unwrap();
-            state = state.with_audit_log(match budget {
+            let mut reader = match opts.budget {
                 None => AuditLogReader::new(pool),
                 Some(b) => AuditLogReader::with_budget(pool, b),
-            });
+            };
+            if let Some(n) = opts.export_cap {
+                reader = reader.with_export_max_rows(n);
+            }
+            if let Some(n) = opts.export_page {
+                reader = reader.with_export_page_rows(n);
+            }
+            state = state.with_audit_log(reader);
         }
         let auth = common::auth_state(&keys, Arc::new(SystemClock));
         let directory = common::account_directory(pool.clone());
@@ -761,7 +799,13 @@ async fn there_is_no_way_to_change_or_delete_audit_events() {
     let id = seed(vec![body_of(actor, &Spec::base())]).await.remove(0);
     let before = f.get(&format!("{LIST}/{id}"), &t).await.json()["data"].clone();
     let auth = format!("Authorization: Bearer {t}");
-    for path in [LIST.to_string(), format!("{LIST}/{id}"), SYNC.to_string()] {
+    for path in [
+        LIST.to_string(),
+        format!("{LIST}/{id}"),
+        SYNC.to_string(),
+        EXPORT.to_string(),
+        EXPORT_ACCESS.to_string(),
+    ] {
         for method in ["POST", "PUT", "PATCH", "DELETE"] {
             let r = request(f.addr, method, &path, &[&auth]).await;
             assert_eq!(r.status, 404, "{method} {path}");
@@ -784,7 +828,10 @@ async fn there_is_no_way_to_change_or_delete_audit_events() {
             assert_eq!(methods, vec!["get"], "{path}");
         }
     }
-    assert_eq!(audit_paths, 3);
+    assert_eq!(
+        audit_paths, 5,
+        "daftar, detail, status sinkron, ekspor, hak ekspor"
+    );
 }
 
 #[tokio::test]
@@ -937,4 +984,420 @@ async fn audit_routes_are_rate_limited_per_account() {
     assert_eq!(f.get(SYNC, &a).await.status, 429);
     assert_eq!(f.get(&format!("{LIST}/{}", new_id()), &a).await.status, 429);
     assert_eq!(f.get(LIST, &b).await.status, 200);
+}
+
+// ----- Ekspor CSV (US-1503) -----
+
+/// Payload E-12 dari `audit_outbox` milik `actor` (dibaca dengan login relay, sebelum relay memindahkannya).
+async fn e12_payloads(actor: Uuid) -> Vec<Value> {
+    let mut c = PgConnection::connect(&secret_url("RS_TEST_DB_RELAY_URL"))
+        .await
+        .unwrap();
+    let all: Vec<Value> =
+        sqlx::query_scalar("SELECT payload FROM app.audit_outbox ORDER BY occurred_at, id")
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+    let actor = actor.hyphenated().to_string();
+    all.into_iter()
+        .filter(|p| {
+            p["event_code"] == "e_12" && p["actor_account_id"].as_str() == Some(actor.as_str())
+        })
+        .collect()
+}
+
+/// Mengurai CSV RFC 4180 sederhana (sel berkutip, kutip digandakan, CRLF).
+fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut cell = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    cell.push('"');
+                    chars.next();
+                } else {
+                    quoted = false;
+                }
+            } else {
+                cell.push(c);
+            }
+        } else {
+            match c {
+                '"' => quoted = true,
+                ',' => row.push(std::mem::take(&mut cell)),
+                '\r' => {}
+                '\n' => {
+                    row.push(std::mem::take(&mut cell));
+                    rows.push(std::mem::take(&mut row));
+                }
+                other => cell.push(other),
+            }
+        }
+    }
+    assert!(
+        !quoted && cell.is_empty() && row.is_empty(),
+        "CSV terpotong"
+    );
+    rows
+}
+
+/// Jenis objek unik per test (huruf saja) supaya filter hanya menjangkau event milik test itu.
+fn unique_object_type() -> &'static str {
+    let letters: String = new_id()
+        .simple()
+        .to_string()
+        .chars()
+        .take(16)
+        .map(|c| match c.to_digit(10) {
+            Some(d) => char::from(b'g' + u8::try_from(d).unwrap()),
+            None => c,
+        })
+        .collect();
+    Box::leak(format!("exp_{letters}").into_boxed_str())
+}
+
+#[tokio::test]
+async fn export_is_for_the_auditor_only_and_refusals_leave_no_event() {
+    // trace: US-1503 AC2 (Super Admin tidak mendapat ekspor), TC-US-1503-2, KU-03
+    let _s = SERIAL.lock().await;
+    let f = Fixture::new(true).await;
+    let id = seed(vec![body_of(new_id(), &Spec::base())]).await.remove(0);
+
+    for denied in [
+        AdminSubRole::SuperAdmin,
+        AdminSubRole::Verifier,
+        AdminSubRole::CustomerService,
+        AdminSubRole::Finance,
+        AdminSubRole::Content,
+        AdminSubRole::PrivacyOfficer,
+    ] {
+        let (account, sub) = new_admin(&f.pool, &[denied]).await;
+        let t = common::token(&f.keys.admin, ADMIN_ISS, ADMIN_AUD, &sub);
+        for p in [EXPORT, EXPORT_ACCESS] {
+            let r = f.get(p, &t).await;
+            assert_eq!(r.status, 403, "{denied:?} {p}");
+            assert!(
+                !r.body.contains(&id)
+                    && !r.body.contains("event_id")
+                    && !r.body.contains("uji_aksi"),
+                "tidak ada data pada penolakan"
+            );
+        }
+        assert!(
+            e12_payloads(account).await.is_empty(),
+            "{denied:?}: penolakan tidak mencatat E-12"
+        );
+    }
+    // Super Admin tetap boleh membuka daftar (hanya ekspor yang khusus Auditor).
+    let sa = f.admin(AdminSubRole::SuperAdmin).await;
+    assert_eq!(f.get(LIST, &sa).await.status, 200);
+
+    // Tanpa token, token rusak, dan token realm lain: 401.
+    let pasien = common::token(&f.keys.pasien, PASIEN_ISS, PASIEN_AUD, "uji-pasien");
+    for p in [EXPORT, EXPORT_ACCESS] {
+        assert_eq!(request(f.addr, "GET", p, &[]).await.status, 401, "{p}");
+        for bearer in ["bukan.token.sah", pasien.as_str()] {
+            assert_eq!(f.get(p, bearer).await.status, 401, "{p}");
+        }
+    }
+    // Auditor: hak ekspor ada.
+    let a = f.auditor().await;
+    let r = f.get(EXPORT_ACCESS, &a).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["allowed"], true);
+}
+
+#[tokio::test]
+async fn auditor_exports_the_filtered_rows_as_masked_csv_with_neutralised_formulas() {
+    // trace: US-1503 AC1 (CSV hasil filter dengan masking §7.3), SRC-407 (penetralan formula), TC-US-1503-1, TC-US-1503-3
+    let _s = SERIAL.lock().await;
+    let f = Fixture::new(true).await;
+    let (auditor, sub) = new_admin(&f.pool, &[AdminSubRole::Auditor]).await;
+    let t = common::token(&f.keys.admin, ADMIN_ISS, ADMIN_AUD, &sub);
+    let actor = new_id();
+    let ot = unique_object_type();
+    let spec = Spec {
+        code: "e_09",
+        object_type: ot,
+        ..Spec::base()
+    };
+    let mut plain = body_of(actor, &spec);
+    plain.action_name = "status_diubah".into();
+    let mut formula = body_of(actor, &spec);
+    formula.action_name = "=HYPERLINK(\"http://contoh.invalid\",\"klik\")".into();
+    formula.object_id = Some("@evil".into());
+    let mut fullwidth = body_of(actor, &spec);
+    fullwidth.action_name = "\u{FF1D}1+1".into();
+    let mut leaky = body_of(actor, &spec);
+    leaky.action_name = "login Bearer abcdef0123456789abcdef0123456789 oleh 081234567890".into();
+    let other = body_of(
+        actor,
+        &Spec {
+            code: "e_09",
+            object_type: "objek_lain",
+            ..Spec::base()
+        },
+    );
+    let (id_plain, id_other) = (
+        plain.event_id.hyphenated().to_string(),
+        other.event_id.hyphenated().to_string(),
+    );
+    seed(vec![plain, formula, fullwidth, leaky, other]).await;
+
+    let r = f
+        .get(&format!("{EXPORT}?object_type={ot}&event_code=e_09"), &t)
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("content-type"), Some("text/csv; charset=utf-8"));
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    assert_eq!(r.header("x-content-type-options"), Some("nosniff"));
+    let disposition = r.header("content-disposition").unwrap();
+    assert!(
+        disposition.starts_with("attachment; filename=\"audit-log-")
+            && disposition.ends_with(".csv\""),
+        "{disposition}"
+    );
+
+    let rows = parse_csv(&r.body);
+    assert_eq!(rows.len(), 1 + 4, "judul + 4 event yang cocok filter");
+    assert!(rows.iter().all(|r| r.len() == rows[0].len()));
+    let col = |name: &str| rows[0].iter().position(|h| h == name).unwrap();
+    assert!(
+        !r.body.contains(&id_other),
+        "event di luar filter tidak ikut"
+    );
+    assert!(r.body.contains(&id_plain));
+    // Terbaru lebih dulu: event terakhir yang disemai (leaky) paling atas, yang pertama (plain) paling bawah.
+    let actions: Vec<&str> = rows[1..]
+        .iter()
+        .map(|r| r[col("action_name")].as_str())
+        .collect();
+    assert!(actions[0].starts_with("login Bearer"), "{actions:?}");
+    assert_eq!(actions[3], "status_diubah");
+
+    // Masking §7.3: token dan nomor HP tidak ada di berkas.
+    assert!(
+        !r.body.contains("abcdef0123456789abcdef0123456789"),
+        "token bocor"
+    );
+    assert!(!r.body.contains("081234567890"), "nomor HP bocor");
+    // Penetralan formula: tidak ada sel yang diawali karakter rumus (termasuk varian lebar penuh).
+    for c in rows.iter().flatten() {
+        assert!(
+            !c.starts_with([
+                '=', '+', '-', '@', '\t', '\r', '\n', '\u{FF1D}', '\u{FF0B}', '\u{FF0D}',
+                '\u{FF20}'
+            ]),
+            "sel rumus tidak dinetralkan: {c:?}"
+        );
+    }
+    assert!(
+        actions.contains(&"'=HYPERLINK(\"http://contoh.invalid\",\"klik\")"),
+        "{actions:?}"
+    );
+    assert!(actions.contains(&"'\u{FF1D}1+1"), "{actions:?}");
+    let object_ids: Vec<&str> = rows[1..]
+        .iter()
+        .map(|r| r[col("object_id")].as_str())
+        .collect();
+    assert!(object_ids.contains(&"'@evil"), "{object_ids:?}");
+
+    // E-12: siapa, kapan, filter, jumlah baris; tanpa isi baris.
+    let events = e12_payloads(auditor).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    let e = &events[0];
+    audit_support::assert_event_complete(e, "e_12");
+    assert_eq!(e["action_name"], "audit_log_exported");
+    assert_eq!(e["actor_roles"], json!(["auditor"]));
+    assert_eq!(e["outcome"], "success");
+    assert!(e["source_ip"].is_string() && e["occurred_at"].is_string());
+    assert_eq!(e["after_values"]["row_count"], 4);
+    assert_eq!(e["after_values"]["event_code"], "e_09");
+    assert_eq!(e["after_values"]["object_type"], ot);
+    let dump = e.to_string();
+    for forbidden in [
+        "HYPERLINK",
+        "contoh.invalid",
+        "evil",
+        "status_diubah",
+        id_plain.as_str(),
+        "081234567890",
+    ] {
+        assert!(
+            !dump.contains(forbidden),
+            "{forbidden} ada di event E-12: {dump}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn export_event_is_recorded_before_any_file_and_a_failed_write_yields_no_file() {
+    // trace: US-1503 AC1 (event export tercatat), ADR-009 butir 2 (gagal tulis event = aksi batal)
+    let _s = SERIAL.lock().await;
+    let f = Fixture::build_with(
+        true,
+        Opts {
+            broken_event_write: true,
+            ..Opts::default()
+        },
+    )
+    .await;
+    let (auditor, sub) = new_admin(&f.pool, &[AdminSubRole::Auditor]).await;
+    let t = common::token(&f.keys.admin, ADMIN_ISS, ADMIN_AUD, &sub);
+    let ot = unique_object_type();
+    seed(vec![body_of(
+        new_id(),
+        &Spec {
+            object_type: ot,
+            ..Spec::base()
+        },
+    )])
+    .await;
+    let r = f.get(&format!("{EXPORT}?object_type={ot}"), &t).await;
+    assert_eq!(r.status, 500, "{}", r.body);
+    assert_eq!(code(&r), "5000001");
+    assert!(
+        !r.body.contains("event_id")
+            && !r.body.contains("uji_aksi")
+            && r.header("content-disposition").is_none(),
+        "tidak ada berkas bila event gagal dicatat"
+    );
+    assert!(e12_payloads(auditor).await.is_empty());
+}
+
+#[tokio::test]
+async fn export_over_the_row_limit_is_refused_instead_of_truncated() {
+    // trace: US-1503 (batas baris per ekspor; nilai sementara, menunggu konfirmasi user)
+    let _s = SERIAL.lock().await;
+    let f = Fixture::build_with(
+        true,
+        Opts {
+            export_cap: Some(3),
+            ..Opts::default()
+        },
+    )
+    .await;
+    let (auditor, sub) = new_admin(&f.pool, &[AdminSubRole::Auditor]).await;
+    let t = common::token(&f.keys.admin, ADMIN_ISS, ADMIN_AUD, &sub);
+    let ot = unique_object_type();
+    let actor = new_id();
+    let ok_spec = Spec {
+        object_type: ot,
+        ..Spec::base()
+    };
+    let failed_spec = Spec {
+        object_type: ot,
+        outcome: "failure",
+        ..Spec::base()
+    };
+    seed(vec![
+        body_of(actor, &ok_spec),
+        body_of(actor, &ok_spec),
+        body_of(actor, &ok_spec),
+        body_of(actor, &failed_spec),
+    ])
+    .await;
+
+    let over = f.get(&format!("{EXPORT}?object_type={ot}"), &t).await;
+    assert_eq!(over.status, 422, "{}", over.body);
+    assert_eq!(code(&over), "4220001");
+    assert!(
+        !over.body.contains("occurred_at") && over.header("content-disposition").is_none(),
+        "tidak ada berkas terpotong"
+    );
+    assert!(
+        e12_payloads(auditor).await.is_empty(),
+        "ekspor ditolak tidak mencatat E-12"
+    );
+
+    // Tepat di batas (3 baris) lolos dan jumlah baris tercatat.
+    let ok = f
+        .get(&format!("{EXPORT}?object_type={ot}&outcome=success"), &t)
+        .await;
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    assert_eq!(parse_csv(&ok.body).len(), 1 + 3);
+    let events = e12_payloads(auditor).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["after_values"]["row_count"], 3);
+}
+
+#[tokio::test]
+async fn export_rejects_bad_filters_and_paging_parameters_and_shares_the_rate_limit() {
+    // trace: US-1503 (filter sama dengan daftar), KEPUTUSAN-556 (batas laju dan konkurensi dipakai ulang)
+    let _s = SERIAL.lock().await;
+    let f = Fixture::build(
+        true,
+        Some(RateBudget {
+            per_source: 3,
+            global: 1000,
+        }),
+    )
+    .await;
+    let (auditor, sub) = new_admin(&f.pool, &[AdminSubRole::Auditor]).await;
+    let t = common::token(&f.keys.admin, ADMIN_ISS, ADMIN_AUD, &sub);
+    // Parameter yang tidak dikenal (termasuk `cursor` dan `limit`, bukan bagian ekspor) ditolak sebelum
+    // menyentuh anggaran laju.
+    for bad in [
+        "cursor=1.0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+        "limit=5",
+        "tak_dikenal=1",
+    ] {
+        let r = f.get(&format!("{EXPORT}?{bad}"), &t).await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+        assert_eq!(code(&r), "4220001");
+    }
+    // Nilai filter salah ditolak seperti di daftar; tiap percobaan memakai anggaran akun (3).
+    for bad in [
+        "event_code=e_99",
+        "subject_id=bukan-uuid",
+        "occurred_from=kemarin",
+    ] {
+        let r = f.get(&format!("{EXPORT}?{bad}"), &t).await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+        assert_eq!(code(&r), "4220001");
+    }
+    assert!(e12_payloads(auditor).await.is_empty());
+    // Ekspor, daftar, dan hak ekspor berbagi satu anggaran per akun.
+    for p in [EXPORT, LIST, EXPORT_ACCESS] {
+        let r = f.get(p, &t).await;
+        assert_eq!(r.status, 429, "{p}");
+        assert_eq!(code(&r), "4290001");
+    }
+}
+
+#[tokio::test]
+async fn export_reads_across_pages_without_duplicates_or_missing_rows() {
+    // trace: US-1503 (pembacaan bertahap keyset: tanpa duplikat dan tanpa baris hilang), TC-US-1503-1
+    let _s = SERIAL.lock().await;
+    // 7 baris dibaca 3 per query: halaman 3 + 3 + 1, dengan satu halaman pas batas.
+    let f = Fixture::build_with(
+        true,
+        Opts {
+            export_page: Some(3),
+            ..Opts::default()
+        },
+    )
+    .await;
+    let t = f.auditor().await;
+    let ot = unique_object_type();
+    let spec = Spec {
+        object_type: ot,
+        ..Spec::base()
+    };
+    let actor = new_id();
+    let ids = seed((0..7).map(|_| body_of(actor, &spec)).collect()).await;
+    let r = f.get(&format!("{EXPORT}?object_type={ot}"), &t).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rows = parse_csv(&r.body);
+    let id_col = rows[0].iter().position(|h| h == "event_id").unwrap();
+    let got: Vec<String> = rows[1..].iter().map(|r| r[id_col].clone()).collect();
+    assert_eq!(
+        got,
+        rev(ids),
+        "urutan terbaru dulu, tanpa duplikat atau celah"
+    );
 }

@@ -22,6 +22,20 @@ export interface PanelAuditLogProps {
   readonly csrfToken: string;
   /** Hanya untuk test. */
   readonly klien?: KlienAudit;
+  /** Hanya untuk test: menyimpan berkas hasil ekspor (bawaan: unduhan peramban lewat tautan sementara). */
+  readonly simpanBerkas?: (nama: string, isi: Blob) => void;
+}
+
+/** Unduhan peramban: tautan objek sementara, dilepas segera setelah klik. */
+function simpanKePeramban(nama: string, isi: Blob): void {
+  const url = URL.createObjectURL(isi);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nama;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 function Isian({
@@ -188,7 +202,7 @@ function PanelDetail({ d, onTutup }: { d: DetailAudit; onTutup: () => void }) {
 }
 
 /** Layar Audit Log (D-C10, US-1502): filter, tabel berhalaman urut terbaru, dan panel detail. Tanpa ubah atau hapus. */
-export function PanelAuditLog({ csrfToken, klien }: PanelAuditLogProps) {
+export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramban }: PanelAuditLogProps) {
   const api = useMemo(() => klien ?? buatKlienAudit(csrfToken), [klien, csrfToken]);
   const [isian, setIsian] = useState<FilterAudit>(FILTER_KOSONG);
   const [terapan, setTerapan] = useState<FilterAudit>(FILTER_KOSONG);
@@ -198,6 +212,11 @@ export function PanelAuditLog({ csrfToken, klien }: PanelAuditLogProps) {
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [sibuk, setSibuk] = useState(false);
   const [sinkron, setSinkron] = useState<string | null>(null);
+  // Tombol ekspor hanya untuk Auditor (US-1503 AC2): tampil hanya bila API mengonfirmasi hak ekspor akun ini.
+  const [bolehEkspor, setBolehEkspor] = useState(false);
+  const [mengekspor, setMengekspor] = useState(false);
+  const [galatEkspor, setGalatEkspor] = useState<Gagal | null>(null);
+  const [berhasilEkspor, setBerhasilEkspor] = useState(false);
   const [bukaId, setBukaId] = useState<string | null>(null);
   const [detail, setDetail] = useState<DetailAudit | null>(null);
   const [galatPanel, setGalatPanel] = useState<Gagal | null>(null);
@@ -234,6 +253,9 @@ export function PanelAuditLog({ csrfToken, klien }: PanelAuditLogProps) {
     void api.sinkron().then((h) => {
       if (h.ok) setSinkron(h.data.last_recorded_at ?? null);
     });
+    void api.bolehEkspor().then((h) => {
+      setBolehEkspor(h.ok);
+    });
   }, [api, muat]);
 
   if (galat?.status === 403 && galat.kode !== KODE_CSRF_DITOLAK) return <LayarTanpaAksesAudit />;
@@ -265,6 +287,21 @@ export function PanelAuditLog({ csrfToken, klien }: PanelAuditLogProps) {
     setDetail(null);
     setGalatPanel(null);
     void muat(FILTER_KOSONG);
+  };
+
+  const ekspor = async () => {
+    setMengekspor(true);
+    setGalatEkspor(null);
+    setBerhasilEkspor(false);
+    // Yang diekspor adalah filter yang sedang diterapkan pada tabel, bukan isian yang belum dicari.
+    const h = await api.ekspor(terapan);
+    setMengekspor(false);
+    if (!h.ok) {
+      setGalatEkspor(h);
+      return;
+    }
+    simpanBerkas(h.data.nama, h.data.isi);
+    setBerhasilEkspor(true);
   };
 
   const tutupPanel = () => {
@@ -332,8 +369,28 @@ export function PanelAuditLog({ csrfToken, klien }: PanelAuditLogProps) {
           <Button type="button" variant="secondary" onClick={aturUlang}>
             Atur ulang
           </Button>
+          {bolehEkspor ? (
+            <Button type="button" variant="secondary" loading={mengekspor} onClick={() => void ekspor()}>
+              Ekspor CSV
+            </Button>
+          ) : null}
         </div>
       </form>
+      {bolehEkspor ? (
+        <p className="bo-bantu">
+          Ekspor CSV memuat hasil filter yang sedang diterapkan, dengan nilai sensitif termasking. Setiap ekspor tercatat di audit log.
+        </p>
+      ) : null}
+      {galatEkspor === null ? null : (
+        <Alert variant="danger" title="Ekspor gagal">
+          {galatEkspor.pesan}
+        </Alert>
+      )}
+      {berhasilEkspor ? (
+        <Alert variant="success" title="Ekspor selesai">
+          Berkas CSV diunduh. Peristiwa ekspor sudah tercatat.
+        </Alert>
+      ) : null}
       {galat === null ? null : (
         <Alert variant="danger" title="Audit log gagal dimuat">
           {galat.pesan}

@@ -63,3 +63,14 @@ Catatan orkestrator selama Fase 1 (bahan `docs/fase-1-laporan.md` di F1-T71). St
 - Dokumen yang perlu dihitung ulang: phase plan §6.2a dengan 7 hari/minggu (arahan user), urutan CR-022.
 - Tech debt baru: TD-07–TD-10 (review F1-T18).
 - Tindakan user: branch protection `main` di GitHub; bersihkan folder scratchpad lama bila masih ada.
+
+## 2026-11-30: mobile developer mulai 1 Desember
+
+- `[USER]` Telegram 2026-11-30 13:24: "per tgl 1 Des kita mengerjakan mobile Apps dengan bantuan Mobile developer. apa yg bisa mulai dia kerjakan perbesok? buatkan task harian untuk 20 hari kerja". Rencana: `docs/rencana-mobile-20-hari.md` (fact-check LULUS, 5 catatan non-blokir diperbaiki). Pertanyaan Q-01 sampai Q-08 ditanyakan ke user satu per satu.
+
+## 2026-11-30: OTP WhatsApp untuk semua pengguna (CR-048)
+
+- `[USER]` Telegram 2026-11-30 15:10: "kita menggunakan WhatsApp sebagai OTP, tidak menggunakan authenticator apliaksi lain" (KEPUTUSAN-650).
+- `[USER]` Telegram 2026-11-30 15:22: "A" (KEPUTUSAN-651). Ini jawaban atas pertanyaan orkestrator siapa yang memakai OTP WhatsApp. Opsi A: semua pengguna (pasien, tenaga kesehatan, admin backoffice, rekanan, HR), memakai komponen OTP WhatsApp HR (`rs-wa-otp-form`, ADR-032), dengan pengecualian CR-007 diperluas khusus kode masuk. Catatan orkestrator dalam pertanyaan: pemulihan nomor hilang atau berganti mengikuti pola HR (tiket support, KEPUTUSAN-470) kecuali user menghendaki lain.
+- Dampak: change request CR-048 di `docs/backlog.md` (KEPUTUSAN-652–KEPUTUSAN-661, SRC-1050–SRC-1053). Komponen ADR-032 belum dibangun; ADR-032 masih Diusulkan. Pertanyaan Q48-1–Q48-8 ditanyakan ke user satu per satu, mulai dari Q48-1 (tempat mengisi nomor, dibutuhkan sebelum 9 Des untuk formulir mobile Hari 10).
+- Pekerjaan berjalan: F1-T76 tidak terblokir (KEPUTUSAN-655); F1-T75 tidak dimulai (dibatalkan bila CR disetujui, KEPUTUSAN-656); rencana mobile 20 hari tidak berubah di kode, hanya teks DoD Hari 7, 12, 18 setelah CR disetujui (KEPUTUSAN-657).

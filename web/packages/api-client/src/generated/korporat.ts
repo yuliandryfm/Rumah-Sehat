@@ -4,6 +4,28 @@
  */
 
 export interface paths {
+    "/v1/corporate/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Katalog paket korporat untuk HR perusahaan Aktif (US-1905). Paket per jenis dan rekanan pelaksana dengan isi
+         *     paket, lokasi, dan harga satu angka per satuan yang dihitung server (AB-80); margin dan harga rekanan tidak
+         *     ada di respons (AB-13). Paket yang dihapus dan rekanan yang tidak aktif atau belum bermargin tidak tampil
+         *     (AC3, KU-04).
+         */
+        get: operations["corporate_catalog_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/company-corrections": {
         parameters: {
             query?: never;
@@ -174,6 +196,48 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Respons katalog korporat. */
+        CatalogEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["CatalogItemDto"][];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /**
+         * @description Satu paket di katalog korporat. Harga satu angka per satuan, dihitung server (AB-80); margin dan harga
+         *     rekanan tidak pernah ada di respons (AB-13). Pajak tampil terpisah di ringkasan pesanan.
+         */
+        CatalogItemDto: {
+            /** @description ID butir katalog (dipakai saat memesan, US-1906). */
+            catalog_item_id: string;
+            /**
+             * Format: int32
+             * @description Peserta maksimum per paket.
+             */
+            max_participants: number;
+            /**
+             * Format: int32
+             * @description Peserta minimum per paket.
+             */
+            min_participants: number;
+            /** @description Apakah rekanan dapat melayani di lokasi perusahaan (on-site); lokasi lain adalah tempat rekanan. */
+            onsite_available: boolean;
+            package_kind: components["schemas"]["PackageKind"];
+            partner_city: string;
+            partner_name: string;
+            partner_province: string;
+            /** @description Isi paket. */
+            service_description?: string | null;
+            service_name: string;
+            /**
+             * Format: int64
+             * @description Harga per paket dalam Rupiah (satu angka; satu harga untuk satu kegiatan, KEPUTUSAN-575).
+             * @example 275000
+             */
+            unit_price_idr: number;
+        };
         /**
          * @description Koreksi data perusahaan saat Ditolak (CR-036). Hanya field yang dikirim yang dikoreksi; tanpa ID perusahaan
          *     (perusahaan selalu dari keanggotaan sesi, isian lain ditolak `deny_unknown_fields`). NPWP Terbatas (DD A20):
@@ -500,6 +564,12 @@ export interface components {
          */
         HrStatusDto: "pending_activation" | "invitation_processing" | "active" | "inactive";
         /**
+         * @description Jenis paket korporat (DD A20 `corporate_package.package_kind`; kode sama dengan CHECK
+         *     `ck_service_type_package_kind`).
+         * @enum {string}
+         */
+        PackageKind: "mass_vaccination" | "mass_mcu" | "mass_lab";
+        /**
          * @description Status verifikasi perusahaan yang dapat mengelola dokumen.
          * @enum {string}
          */
@@ -513,6 +583,53 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    corporate_catalog_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Katalog paket korporat. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_company_correct_and_resubmit: {
         parameters: {
             query?: never;

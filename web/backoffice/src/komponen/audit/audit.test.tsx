@@ -80,6 +80,9 @@ function klienUji(o: Partial<KlienAudit> = {}): KlienAudit {
     daftar: () => ok({ items: [item()], hasMore: false, nextCursor: null }),
     detail: () => ok(detail()),
     sinkron: () => ok({ last_recorded_at: "2027-03-01T01:01:06Z" }),
+    // Bawaan: bukan Auditor (mis. Super Admin): hak ekspor ditolak API.
+    bolehEkspor: () => gagal(403),
+    ekspor: () => ok({ nama: "audit-log-uji.csv", isi: new Blob(["x"]) }),
     ...o,
   };
 }
@@ -243,8 +246,8 @@ describe("panel detail", () => {
     expect(screen.getByTestId("detail-event-id").textContent).toBe(B);
   });
 
-  // trace: US-1504 AC1 (tidak ada tombol ubah/hapus di mana pun)
-  test("tidak ada tombol ubah, hapus, atau ekspor di daftar maupun detail", async () => {
+  // trace: US-1504 AC1 (tidak ada tombol ubah/hapus di mana pun), US-1503 AC2 (Super Admin tanpa tombol ekspor)
+  test("tanpa hak ekspor (Super Admin): tidak ada tombol ubah, hapus, atau ekspor di daftar maupun detail", async () => {
     render(<PanelAuditLog csrfToken="csrf" klien={klienUji()} />);
     fireEvent.click(await screen.findByRole("button", { name: /Lihat/ }));
     await screen.findByTestId("detail-event-id");
@@ -269,6 +272,75 @@ describe("panel detail", () => {
     render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ detail: () => gagal(404) })} />);
     fireEvent.click(await screen.findByRole("button", { name: /Lihat/ }));
     expect(await screen.findByText("Event tidak ditemukan.")).toBeTruthy();
+  });
+});
+
+describe("ekspor CSV (US-1503)", () => {
+  const berkas = () => ok({ nama: "audit-log-20270301T010000Z.csv", isi: new Blob(["event_id\r\n"]) });
+
+  // trace: US-1503 AC2 (Super Admin tidak mendapat tombol ekspor), TC-US-1503-2
+  test("tombol ekspor tidak tampil bila API menolak hak ekspor", async () => {
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ bolehEkspor: () => gagal(403) })} />);
+    await screen.findByText("E-07 Verifikasi identitas");
+    await waitFor(() => { expect(screen.queryByRole("button", { name: "Ekspor CSV" })).toBeNull(); });
+  });
+
+  // trace: US-1503 AC1 (Auditor mengekspor hasil filter yang sedang diterapkan), TC-US-1503-1
+  test("Auditor melihat tombol, mengekspor filter yang diterapkan, dan berkas disimpan", async () => {
+    const ekspor = vi.fn(berkas);
+    const simpan = vi.fn();
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ bolehEkspor: () => ok(true), ekspor })} simpanBerkas={simpan} />);
+    await screen.findByText("E-07 Verifikasi identitas");
+    fireEvent.change(screen.getByLabelText("Jenis event"), { target: { value: "e_07" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cari" }));
+    await waitFor(() => { expect(screen.getByRole("button", { name: "Ekspor CSV" })).toBeTruthy(); });
+    // Isian yang belum dicari tidak ikut diekspor.
+    fireEvent.change(screen.getByLabelText("Hasil"), { target: { value: "failure" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ekspor CSV" }));
+    expect(await screen.findByText("Berkas CSV diunduh. Peristiwa ekspor sudah tercatat.")).toBeTruthy();
+    expect(ekspor).toHaveBeenCalledWith({ ...FILTER_KOSONG, jenisEvent: "e_07" });
+    expect(simpan).toHaveBeenCalledTimes(1);
+    expect(simpan.mock.calls[0]?.[0]).toBe("audit-log-20270301T010000Z.csv");
+  });
+
+  test("ekspor ditolak (terlalu banyak baris) tampil sebagai pesan dan tidak menyimpan berkas", async () => {
+    const simpan = vi.fn();
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ bolehEkspor: () => ok(true), ekspor: () => gagal(422, "4220001") })} simpanBerkas={simpan} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ekspor CSV" }));
+    expect(await screen.findByText("Ekspor gagal")).toBeTruthy();
+    expect(simpan).not.toHaveBeenCalled();
+  });
+
+  test("klien: GET /audit-export dengan filter yang sama, nama berkas dari Content-Disposition, dan 422 dipetakan", async () => {
+    const dipanggil: Request[] = [];
+    let status = 200;
+    const fetchUji = ((r: Request) => {
+      dipanggil.push(r);
+      return Promise.resolve(
+        status === 200
+          ? new Response("event_id\r\n", {
+              status,
+              headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="audit-log-20270301T010000Z.csv"' },
+            })
+          : new Response(JSON.stringify({ response_code: "4220001" }), { status, headers: { "content-type": "application/problem+json" } }),
+      );
+    }) as unknown as typeof fetch;
+    const klien = buatKlienAudit("csrf-uji", { basis: "http://bff.test/bff", fetch: fetchUji });
+    const h = await klien.ekspor({ ...FILTER_KOSONG, jenisEvent: "e_12", dari: "2027-03-01T08:00" });
+    expect(h.ok && h.data.nama).toBe("audit-log-20270301T010000Z.csv");
+    const u = new URL(dipanggil[0]?.url ?? "");
+    expect(u.pathname).toBe("/bff/backoffice/v1/audit-export");
+    expect(u.searchParams.get("event_code")).toBe("e_12");
+    expect(u.searchParams.get("occurred_from")).toBe("2027-03-01T08:00:00+07:00");
+    expect(u.searchParams.has("limit") || u.searchParams.has("cursor")).toBe(false);
+    expect(dipanggil[0]?.method).toBe("GET");
+    status = 422;
+    const g = await klien.ekspor(FILTER_KOSONG);
+    expect(!g.ok && g.status).toBe(422);
+    expect(!g.ok && g.pesan).toMatch(/hasilnya terlalu banyak untuk satu berkas/);
+    status = 403;
+    const t = await klien.bolehEkspor();
+    expect(!t.ok && t.status).toBe(403);
   });
 });
 
@@ -342,7 +414,7 @@ describe("klien dan model", () => {
     expect(u.searchParams.get("limit")).toBe("20");
     expect(new URL(dua.url).pathname).toBe(`/bff/backoffice/v1/audit-events/${ID}`);
     expect(satu.headers.get("x-csrf-token")).toBe("csrf-uji");
-    expect(Object.keys(klien).sort()).toEqual(["daftar", "detail", "sinkron"]);
+    expect(Object.keys(klien).sort()).toEqual(["bolehEkspor", "daftar", "detail", "ekspor", "sinkron"]);
   });
 
   test("query hanya memuat isian yang terisi dan memangkas spasi", () => {

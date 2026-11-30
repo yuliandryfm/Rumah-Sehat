@@ -6,6 +6,62 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/v1/corporate/catalog": {
+      "get": {
+        "tags": [
+          "corporate-catalog"
+        ],
+        "summary": "Katalog paket korporat untuk HR perusahaan Aktif (US-1905). Paket per jenis dan rekanan pelaksana dengan isi\npaket, lokasi, dan harga satu angka per satuan yang dihitung server (AB-80); margin dan harga rekanan tidak\nada di respons (AB-13). Paket yang dihapus dan rekanan yang tidak aktif atau belum bermargin tidak tampil\n(AC3, KU-04).",
+        "operationId": "corporate_catalog_list",
+        "responses": {
+          "200": {
+            "description": "Katalog paket korporat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/company-corrections": {
       "post": {
         "tags": [
@@ -872,6 +928,98 @@
   },
   "components": {
     "schemas": {
+      "CatalogEnvelope": {
+        "type": "object",
+        "description": "Respons katalog korporat.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogItemDto"
+            }
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "CatalogItemDto": {
+        "type": "object",
+        "description": "Satu paket di katalog korporat. Harga satu angka per satuan, dihitung server (AB-80); margin dan harga\nrekanan tidak pernah ada di respons (AB-13). Pajak tampil terpisah di ringkasan pesanan.",
+        "required": [
+          "catalog_item_id",
+          "package_kind",
+          "service_name",
+          "partner_name",
+          "partner_city",
+          "partner_province",
+          "onsite_available",
+          "unit_price_idr",
+          "min_participants",
+          "max_participants"
+        ],
+        "properties": {
+          "catalog_item_id": {
+            "type": "string",
+            "description": "ID butir katalog (dipakai saat memesan, US-1906)."
+          },
+          "max_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Peserta maksimum per paket."
+          },
+          "min_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Peserta minimum per paket."
+          },
+          "onsite_available": {
+            "type": "boolean",
+            "description": "Apakah rekanan dapat melayani di lokasi perusahaan (on-site); lokasi lain adalah tempat rekanan."
+          },
+          "package_kind": {
+            "$ref": "#/components/schemas/PackageKind"
+          },
+          "partner_city": {
+            "type": "string"
+          },
+          "partner_name": {
+            "type": "string"
+          },
+          "partner_province": {
+            "type": "string"
+          },
+          "service_description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Isi paket."
+          },
+          "service_name": {
+            "type": "string"
+          },
+          "unit_price_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Harga per paket dalam Rupiah (satu angka; satu harga untuk satu kegiatan, KEPUTUSAN-575).",
+            "example": 275000
+          }
+        }
+      },
       "CompanyCorrectionRequest": {
         "type": "object",
         "description": "Koreksi data perusahaan saat Ditolak (CR-036). Hanya field yang dikirim yang dikoreksi; tanpa ID perusahaan\n(perusahaan selalu dari keanggotaan sesi, isian lain ditolak `deny_unknown_fields`). NPWP Terbatas (DD A20):\n`Debug` manual tanpa isian.",
@@ -1558,6 +1706,15 @@
           "inactive"
         ]
       },
+      "PackageKind": {
+        "type": "string",
+        "description": "Jenis paket korporat (DD A20 `corporate_package.package_kind`; kode sama dengan CHECK\n`ck_service_type_package_kind`).",
+        "enum": [
+          "mass_vaccination",
+          "mass_mcu",
+          "mass_lab"
+        ]
+      },
       "VerificationStatusDto": {
         "type": "string",
         "description": "Status verifikasi perusahaan yang dapat mengelola dokumen.",
@@ -1583,6 +1740,10 @@
     {
       "name": "corporate-documents",
       "description": "Dokumen NIB, NPWP, dan bukti kewenangan perusahaan (US-1901 AC2)"
+    },
+    {
+      "name": "corporate-catalog",
+      "description": "Katalog paket korporat (US-1905)"
     }
   ]
 }
