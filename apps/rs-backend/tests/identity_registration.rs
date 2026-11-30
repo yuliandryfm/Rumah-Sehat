@@ -885,12 +885,21 @@ async fn resend_with_unavailable_quota_store_queues_nothing_and_answers_the_same
 
 const TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 
+/// Penyapu menyisir SEMUA akun pasien yang kedaluwarsa di database test bersama, dan kursor event hanya satu baris.
+/// Test yang memundurkan umur akun atau menjalankan penyapu harus berjalan bergantian; kalau tidak, penyapu test
+/// lain bisa menghapus akun test ini lebih dulu (laporan `expired` jadi 0) atau mengubah kursor di tengah jalan.
+async fn sweep_serial() -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    LOCK.lock().await
+}
+
 // trace: US-101 AC1d (`[USER]` S1, KEPUTUSAN-526; ADR-003, ADR-004, ADR-005, ADR-030): pendaftaran yang tidak
 // diaktivasi dalam 7 hari dan penggunanya belum dibuat di Keycloak (`pending_provisioning`) dihapus lunak langsung
 // bersama datanya, setiap langkah teraudit tanpa nilai data pribadi, bukti persetujuan tidak dihapus, tanpa niat
 // IdP, dan emailnya dapat mendaftar lagi
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unactivated_registration_expires_with_data_soft_deleted_audited_and_email_reusable() {
+    let _sweep = sweep_serial().await;
     let w = world(Options::quick()).await;
     let f = Form::new();
     assert_eq!(w.register(&f.body()).await.status, 202);
@@ -993,6 +1002,7 @@ async fn unactivated_registration_expires_with_data_soft_deleted_audited_and_ema
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn active_and_recent_accounts_are_untouched_and_unprovisioned_ones_expire_without_idp_intent()
 {
+    let _sweep = sweep_serial().await;
     let w = world(Options::quick()).await;
     let active = Form::new();
     let recent = Form::new();
@@ -1039,6 +1049,7 @@ async fn active_and_recent_accounts_are_untouched_and_unprovisioned_ones_expire_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expiry_with_an_existing_keycloak_user_only_requests_deletion_and_keeps_the_account_until_the_worker_acts()
  {
+    let _sweep = sweep_serial().await;
     let w = world(Options::quick()).await;
     let f = Form::new();
     assert_eq!(w.register(&f.body()).await.status, 202);
@@ -1112,6 +1123,7 @@ async fn expiry_with_an_existing_keycloak_user_only_requests_deletion_and_keeps_
 // berjalan lagi setelah pembaca menyusul
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sweeper_pauses_while_the_event_reader_is_unhealthy_and_resumes_when_it_catches_up() {
+    let _sweep = sweep_serial().await;
     let w = world(Options::quick()).await;
     let f = Form::new();
     assert_eq!(w.register(&f.body()).await.status, 202);
