@@ -295,6 +295,252 @@
         ]
       }
     },
+    "/backoffice/v1/audit-export": {
+      "get": {
+        "tags": [
+          "audit-log"
+        ],
+        "summary": "Ekspor CSV hasil filter, khusus Auditor (US-1503 AC1, AC2). Event E-12 dicatat sebelum berkas dikirim.",
+        "operationId": "audit_export_csv",
+        "parameters": [
+          {
+            "name": "occurred_from",
+            "in": "query",
+            "description": "Awal rentang waktu aksi (RFC 3339 dengan offset; `+` ditulis `%2B`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "2027-03-01T00:00:00Z"
+          },
+          {
+            "name": "occurred_to",
+            "in": "query",
+            "description": "Akhir rentang waktu aksi (RFC 3339 dengan offset), inklusif.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "2027-03-31T16:59:59Z"
+          },
+          {
+            "name": "actor_account_id",
+            "in": "query",
+            "description": "ID akun aktor (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor_role",
+            "in": "query",
+            "description": "Peran aktor (kode, misalnya `verifier`).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          {
+            "name": "event_code",
+            "in": "query",
+            "description": "Jenis event PRD §7.1 (`e_01` sampai `e_18`).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^e_(0[1-9]|1[0-8])$"
+            }
+          },
+          {
+            "name": "object_type",
+            "in": "query",
+            "description": "Jenis objek (kode).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          {
+            "name": "object_id",
+            "in": "query",
+            "description": "ID objek (sama persis).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "query",
+            "description": "ID subjek data (UUID): pasien atau anggota keluarga yang datanya terkena.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Hasil aksi.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Hasil aksi (PRD §7.2 \"Hasil\").",
+              "enum": [
+                "success",
+                "failure"
+              ]
+            }
+          },
+          {
+            "name": "source_ip",
+            "in": "query",
+            "description": "Alamat IP sumber (IPv4 atau IPv6, sama persis).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "203.0.113.7"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berkas CSV hasil filter dengan masking PRD §7.3 (lampiran, tanpa cache).",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Auditor (termasuk Super Admin).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid, atau hasil melebihi batas baris ekspor (persempit filter).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan dari akun ini.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database audit tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/audit-export/access": {
+      "get": {
+        "tags": [
+          "audit-log"
+        ],
+        "summary": "Apakah akun pemanggil boleh mengekspor (hanya Auditor; selain itu `403` dari kebijakan). Untuk UI.",
+        "operationId": "audit_export_access",
+        "responses": {
+          "200": {
+            "description": "Akun boleh mengekspor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditExportAccessEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Auditor (termasuk Super Admin).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan dari akun ini.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database audit tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/audit-sync-status": {
       "get": {
         "tags": [
@@ -3047,6 +3293,44 @@
               "null"
             ],
             "description": "Subjek data pertama, bila ada."
+          }
+        }
+      },
+      "AuditExportAccessDto": {
+        "type": "object",
+        "description": "Hak ekspor akun pemanggil: hanya Auditor yang mendapat jawaban ini (sub-peran lain `403`). Dipakai UI untuk\nmenampilkan tombol ekspor; bukan kontrol akses (rute ekspor menegakkan sendiri).",
+        "required": [
+          "allowed"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "Selalu `true`."
+          }
+        }
+      },
+      "AuditExportAccessEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons hak ekspor.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AuditExportAccessDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
           }
         }
       },

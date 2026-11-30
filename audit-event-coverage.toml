@@ -218,3 +218,12 @@ codes = ["E13"]
 tests = [
   "apps/rs-backend/tests/privacy_consent_text.rs::other_modules_read_active_text_check_selection_and_record_consent_with_e13",
 ]
+
+# E-12 ekspor CSV Audit Log oleh Auditor (US-1503 AC1): filter dan jumlah baris, tanpa isi baris; ditulis sebelum
+# berkas dikirim.
+[[emitter]]
+file = "apps/rs-backend/src/modules/audit_log/export.rs"
+codes = ["E12"]
+tests = [
+  "apps/rs-backend/tests/audit_log_http.rs::auditor_exports_the_filtered_rows_as_masked_csv_with_neutralised_formulas",
+]

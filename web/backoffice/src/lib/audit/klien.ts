@@ -30,14 +30,32 @@ export function galatAudit(status: number, badan: unknown): Gagal {
   return { ok: false, status, kode, pesan };
 }
 
+/** Berkas CSV hasil ekspor (US-1503): nama dari `Content-Disposition` server, isi apa adanya. */
+export interface BerkasEkspor {
+  readonly nama: string;
+  readonly isi: Blob;
+}
+
+const NAMA_BERKAS = /filename="([A-Za-z0-9._-]{1,100})"/;
+const NAMA_BAWAAN = "audit-log.csv";
+/** 422 pada ekspor: filter salah, atau hasil melebihi batas baris satu ekspor (server tidak memotong diam-diam). */
+const PESAN_EKSPOR_TERLALU_BANYAK = "Ekspor ditolak: filter tidak valid atau hasilnya terlalu banyak untuk satu berkas. Persempit filter (misalnya rentang waktu) lalu coba lagi.";
+
 export interface HalamanAudit {
   readonly items: readonly ItemAudit[];
   readonly hasMore: boolean;
   readonly nextCursor: string | null;
 }
 
-/** Klien hanya-baca: tidak ada metode ubah atau hapus audit log (US-1504 AC1). */
+/**
+ * Klien hanya-baca: tidak ada metode ubah atau hapus audit log (US-1504 AC1). `bolehEkspor` dan `ekspor` khusus
+ * Auditor (US-1503): akun lain mendapat 403 dari API dan tombol ekspor tidak tampil.
+ */
 export interface KlienAudit {
+  /** Hak ekspor akun ini (`200` hanya untuk Auditor; Super Admin dan sub-peran lain `403`). */
+  bolehEkspor(): Promise<Hasil<boolean>>;
+  /** CSV hasil filter (event E-12 dicatat server sebelum berkas dikirim). */
+  ekspor(filter: FilterAudit): Promise<Hasil<BerkasEkspor>>;
   daftar(filter: FilterAudit, cursor?: string): Promise<Hasil<HalamanAudit>>;
   detail(id: string): Promise<Hasil<DetailAudit>>;
   sinkron(): Promise<Hasil<StatusSinkron>>;
@@ -69,6 +87,22 @@ export function buatKlienAudit(csrfToken: string, opsi: OpsiKlien = {}): KlienAu
     return { ok: true, data: ambil(amplop.data, r) };
   };
   return {
+    bolehEkspor: () => kerjakan(c.GET("/backoffice/v1/audit-export/access"), () => true),
+    ekspor: async (filter) => {
+      let r: Respons;
+      try {
+        r = await c.GET("/backoffice/v1/audit-export", { params: { query: queryDariFilter(filter) }, parseAs: "blob" });
+      } catch {
+        return galatAudit(503, null);
+      }
+      if (!r.response.ok) {
+        // Pada galat, badan envelope JSON (bukan blob) dibaca hanya untuk kodenya.
+        const g = galatAudit(r.response.status, r.error);
+        return r.response.status === 422 ? { ...g, pesan: PESAN_EKSPOR_TERLALU_BANYAK } : g;
+      }
+      const nama = NAMA_BERKAS.exec(r.response.headers.get("content-disposition") ?? "")?.[1] ?? NAMA_BAWAAN;
+      return { ok: true, data: { nama, isi: r.data as Blob } };
+    },
     daftar: (filter, cursor) =>
       kerjakan(
         c.GET("/backoffice/v1/audit-events", {

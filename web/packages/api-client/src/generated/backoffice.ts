@@ -38,6 +38,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/audit-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ekspor CSV hasil filter, khusus Auditor (US-1503 AC1, AC2). Event E-12 dicatat sebelum berkas dikirim. */
+        get: operations["audit_export_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/audit-export/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Apakah akun pemanggil boleh mengekspor (hanya Auditor; selain itu `403` dari kebijakan). Untuk UI. */
+        get: operations["audit_export_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/audit-sync-status": {
         parameters: {
             query?: never;
@@ -569,6 +603,23 @@ export interface components {
             subject_count: number;
             /** @description Subjek data pertama, bila ada. */
             subject_id?: string | null;
+        };
+        /**
+         * @description Hak ekspor akun pemanggil: hanya Auditor yang mendapat jawaban ini (sub-peran lain `403`). Dipakai UI untuk
+         *     menampilkan tombol ekspor; bukan kontrol akses (rute ekspor menegakkan sendiri).
+         */
+        AuditExportAccessDto: {
+            /** @description Selalu `true`. */
+            allowed: boolean;
+        };
+        /** @description Bentuk dokumentasi respons hak ekspor. */
+        AuditExportAccessEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["AuditExportAccessDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
         };
         /**
          * @description Waktu event terakhir yang sudah tersinkron ke database audit (ADR-009, Konsekuensi): event dari aksi yang baru
@@ -1360,6 +1411,157 @@ export interface operations {
             };
             /** @description Event tidak ada. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak permintaan dari akun ini. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database audit tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    audit_export_csv: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Awal rentang waktu aksi (RFC 3339 dengan offset; `+` ditulis `%2B`).
+                 * @example 2027-03-01T00:00:00Z
+                 */
+                occurred_from?: string;
+                /**
+                 * @description Akhir rentang waktu aksi (RFC 3339 dengan offset), inklusif.
+                 * @example 2027-03-31T16:59:59Z
+                 */
+                occurred_to?: string;
+                /** @description ID akun aktor (UUID). */
+                actor_account_id?: string;
+                /** @description Peran aktor (kode, misalnya `verifier`). */
+                actor_role?: string;
+                /** @description Jenis event PRD §7.1 (`e_01` sampai `e_18`). */
+                event_code?: string;
+                /** @description Jenis objek (kode). */
+                object_type?: string;
+                /** @description ID objek (sama persis). */
+                object_id?: string;
+                /** @description ID subjek data (UUID): pasien atau anggota keluarga yang datanya terkena. */
+                subject_id?: string;
+                /** @description Hasil aksi. */
+                outcome?: "success" | "failure";
+                /**
+                 * @description Alamat IP sumber (IPv4 atau IPv6, sama persis).
+                 * @example 203.0.113.7
+                 */
+                source_ip?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Berkas CSV hasil filter dengan masking PRD §7.3 (lampiran, tanpa cache). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Auditor (termasuk Super Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid, atau hasil melebihi batas baris ekspor (persempit filter). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak permintaan dari akun ini. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database audit tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    audit_export_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Akun boleh mengekspor. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditExportAccessEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Auditor (termasuk Super Admin). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

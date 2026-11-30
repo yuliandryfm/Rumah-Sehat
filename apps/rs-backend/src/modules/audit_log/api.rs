@@ -26,6 +26,17 @@ pub const AUDIT_LOG_BUDGET: RateBudget = RateBudget {
 /// seluruh 5 koneksi pool pembaca.
 pub const MAX_CONCURRENT_PER_ACCOUNT: usize = 2;
 
+/// Jumlah baris maksimum satu ekspor CSV (US-1503, KEPUTUSAN-600). Nilai sementara, menunggu konfirmasi user:
+/// PRD tidak menetapkan batas. Hasil yang lebih banyak ditolak (`422`), tidak dipotong diam-diam, supaya berkas yang
+/// diserahkan ke auditor eksternal tidak pernah tampak lengkap padahal terpotong.
+pub const EXPORT_MAX_ROWS: usize = 10_000;
+
+/// Baris per query saat ekspor membaca hasil bertahap.
+pub(super) const EXPORT_PAGE_ROWS: usize = 1000;
+
+/// Batas waktu total satu ekspor (baca semua halaman); lebih kecil dari batas waktu proxy BFF (15 dtk).
+pub const EXPORT_DEADLINE: Duration = Duration::from_secs(12);
+
 /// Batas waktu pernyataan per sesi pembaca. Role `rs_audit_reader_login` juga membawa `statement_timeout = 30s`
 /// (`db/roles/audit.sql`); nilai aplikasi ini lebih ketat dan HARUS tetap lebih kecil atau sama dengan nilai role
 /// (KEPUTUSAN-557).
@@ -66,6 +77,7 @@ pub struct AuditLogReader {
     pool: PgPool,
     limit: Arc<RateLimiter<Uuid>>,
     inflight: Arc<Mutex<HashMap<Uuid, Arc<Semaphore>>>>,
+    export_max_rows: usize,
 }
 
 impl AuditLogReader {
@@ -81,7 +93,19 @@ impl AuditLogReader {
             pool,
             limit: Arc::new(RateLimiter::new(budget)),
             inflight: Arc::new(Mutex::new(HashMap::new())),
+            export_max_rows: EXPORT_MAX_ROWS,
         }
+    }
+
+    /// Mengganti batas baris ekspor (bawaan [`EXPORT_MAX_ROWS`]); untuk test.
+    #[must_use]
+    pub fn with_export_max_rows(mut self, rows: usize) -> Self {
+        self.export_max_rows = rows;
+        self
+    }
+
+    pub(super) fn export_max_rows(&self) -> usize {
+        self.export_max_rows
     }
 
     pub(super) fn pool(&self) -> &PgPool {

@@ -3,13 +3,14 @@
 //! sensitif"). Otorisasi (Auditor atau Super Admin) ditegakkan middleware kebijakan sebelum handler (`policy.rs`).
 
 use super::api::AuditLogReader;
+use super::api::EXPORT_PAGE_ROWS;
 use super::domain::{
     DEFAULT_LIMIT, MAX_LIMIT, RawFilter, encode_cursor, parse_cursor, parse_filter,
 };
 use super::error::AuditLogError;
 use super::repo;
 use audit_store::ChainEvent;
-use audit_store::query::{DescCursor, EventListItem};
+use audit_store::query::{DescCursor, EventFilter, EventListItem};
 use envelope::{FieldError, Meta};
 use foundation::Uuid;
 use time::OffsetDateTime;
@@ -84,4 +85,43 @@ pub(super) async fn last_recorded_at(
     reader: &AuditLogReader,
 ) -> Result<Option<OffsetDateTime>, AuditLogError> {
     repo::last_recorded_at(reader.pool()).await
+}
+
+/// Seluruh baris yang cocok dengan `filter` untuk ekspor (US-1503), terbaru lebih dulu, dibaca per halaman lewat
+/// jalur daftar yang sama (batas waktu pernyataan, pool baca-saja). Lebih dari `export_max_rows` baris = `422`:
+/// berkas tidak pernah dipotong diam-diam.
+pub(super) async fn export_rows(
+    reader: &AuditLogReader,
+    filter: &EventFilter,
+) -> Result<Vec<EventListItem>, AuditLogError> {
+    let cap = reader.export_max_rows();
+    let mut rows: Vec<EventListItem> = Vec::new();
+    let mut after: Option<DescCursor> = None;
+    while rows.len() <= cap {
+        let want = (cap + 1 - rows.len()).min(EXPORT_PAGE_ROWS);
+        let page = repo::list(
+            reader.pool(),
+            filter,
+            after,
+            i64::try_from(want).map_err(|_| AuditLogError::Internal("export_page"))?,
+        )
+        .await?;
+        let got = page.len();
+        after = page.last().map(|r| DescCursor {
+            seq: r.seq,
+            event_id: r.event_id,
+        });
+        rows.extend(page);
+        if got < want {
+            break;
+        }
+    }
+    if rows.len() > cap {
+        return Err(AuditLogError::Validation(vec![FieldError::new(
+            "$query",
+            "out_of_range",
+            format!("Hasil melebihi {cap} baris; persempit filter lalu ekspor lagi"),
+        )]));
+    }
+    Ok(rows)
 }
