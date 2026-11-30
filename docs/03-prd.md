@@ -1394,7 +1394,7 @@ Rujukan: BR-061 `[UP-21]` · Audit: tidak ada aksi sensitif
 #### US-1103 Ajukan keluhan
 
 Sebagai pasien, saya ingin mengajukan keluhan dan memantau penanganannya, agar masalah saya diselesaikan.
-Rujukan: BR-062 `[UP-30]` · Audit: tidak ada aksi sensitif
+Rujukan: BR-062 `[UP-30]` · Audit: pasien membuka tiket pasien lain = E-05 akses gagal (KEPUTUSAN-580)
 
 - AC1. Given pasien mengisi kategori (layanan, pembayaran, akun, lainnya), pesanan terkait (opsional), deskripsi, dan lampiran foto (opsional), When ia mengirim, Then tiket berstatus "Baru" dan nomor tiket tampil.
 - AC2. Given admin membalas, When balasan tersimpan, Then pasien diberi tahu dan dapat membalas di tiket yang sama.
@@ -1403,7 +1403,7 @@ Rujukan: BR-062 `[UP-30]` · Audit: tidak ada aksi sensitif
 #### US-1104 Kelola keluhan
 
 Sebagai Layanan Pelanggan, saya ingin mengelola tiket keluhan, agar setiap keluhan ditanggapi.
-Rujukan: BR-062, BR-064, BR-065 `[UP-30]` · Audit: tidak ada aksi sensitif
+Rujukan: BR-062, BR-064, BR-065 `[UP-30]` · Audit: E-05 saat Layanan Pelanggan membuka isi tiket, tanpa teks pesan (KEPUTUSAN-580)
 
 - AC1. Given tiket baru, When Layanan Pelanggan membuka antrean, Then tiket tampil urut dari yang terlama dan dapat diubah statusnya: Baru, Diproses, Menunggu pasien, Selesai.
 - AC2. Given tiket terkait pesanan rekanan, When Layanan Pelanggan meneruskannya ke rekanan, Then admin rekanan itu dapat melihat tiket di portal (US-1203) tanpa data klinis pasien. Tanggapan rekanan yang diterima di luar portal dicatat Layanan Pelanggan di tiket.

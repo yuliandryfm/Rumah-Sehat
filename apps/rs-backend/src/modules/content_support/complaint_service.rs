@@ -91,6 +91,33 @@ async fn count_within(
     Ok(())
 }
 
+/// Pra-periksa murah kuota harian: membaca penghitung TANPA menaikkannya, supaya pasien yang kuotanya sudah habis
+/// ditolak sebelum memanggil OpenBao Transit (membuka DEK). Penghitungan sebenarnya tetap di [`count_within`]
+/// setelah jendela 7 hari dan batas pesan lolos. Gagal-tertutup: Valkey tidak tersedia = `503`.
+async fn peek_within(
+    ctx: &Ctx<'_>,
+    kind: &str,
+    patient_id: Uuid,
+    limit: i64,
+) -> Result<(), ContentError> {
+    let key = format!("complaint:{kind}:{}", patient_id.hyphenated());
+    let raw = ctx
+        .valkey
+        .get(&key)
+        .await
+        .map_err(|_| ContentError::Unavailable)?;
+    let used = raw
+        .as_deref()
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .and_then(|t| t.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    if used >= limit {
+        tracing::warn!(kind, "complaint_rate_limited");
+        return Err(ContentError::RateLimited);
+    }
+    Ok(())
+}
+
 /// Batas pesan per tiket (teknis) untuk satu sisi, dibaca setelah proyeksi dikunci. Sisi pasien dan sisi staf
 /// dihitung terpisah (tiket yang dipenuhi pasien tetap dapat dibalas dan diteruskan staf).
 async fn ensure_room(
@@ -737,6 +764,7 @@ pub(super) async fn patient_reply(
     let (account_id, patient_id) = require_patient(ctx, principal).await?;
     let body = normalize_body("body", body).map_err(validation)?;
     let header = owned_or_audit(ctx, principal, ticket_id, patient_id).await?;
+    peek_within(ctx, "reply", patient_id, ctx.limits.replies_per_day).await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
     let message_id = new_id();
     let body_enc = seal_body(key.as_ref(), message_id, &body)?;

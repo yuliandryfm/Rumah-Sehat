@@ -76,6 +76,8 @@ struct Options {
     forwarding: bool,
     /// `false` = Valkey tidak terjangkau (uji gagal-tertutup).
     valkey: bool,
+    /// `false` = server dilayani tanpa alamat peer TCP, sehingga `ClientIp` tidak ada (uji gagal-tertutup).
+    peer: bool,
 }
 
 impl Options {
@@ -85,6 +87,7 @@ impl Options {
             limits: ROOMY,
             forwarding: true,
             valkey: true,
+            peer: true,
         }
     }
 }
@@ -163,10 +166,15 @@ impl Fixture {
         let app = build_router(state, auth, directory.clone(), directory, denials).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let peer = o.peer;
         tokio::spawn(async move {
-            app.serve_with_peer_addr(listener, std::future::pending())
-                .await
-                .unwrap();
+            if peer {
+                app.serve_with_peer_addr(listener, std::future::pending())
+                    .await
+                    .unwrap();
+            } else {
+                app.serve(listener, std::future::pending()).await.unwrap();
+            }
         });
         Self {
             pool,
@@ -1541,4 +1549,95 @@ async fn staff_is_not_blocked_by_a_patient_filled_cap_and_rejected_replies_use_n
         (429, "4290001"),
         "kuota 3 sudah terpakai"
     );
+}
+
+// trace: KEPUTUSAN-580, R-1 (T1 negatif): tanpa IP klien, E-05 tidak dapat ditulis, jadi isi tidak boleh keluar
+#[tokio::test]
+async fn staff_open_without_client_ip_fails_closed_and_leaks_no_text() {
+    let f = Fixture::with(Options {
+        peer: false,
+        ..Options::standard()
+    })
+    .await;
+    let staff = f.staff().await;
+    let p = new_patient(&f.pool).await;
+    let text = "Riwayat penyakit jantung RAHASIA-IP (sintetis)";
+    let (id, _) = f.create(&p, text).await;
+    let r = f.get(&format!("{STAFF}/{id}"), &staff).await;
+    assert_eq!(
+        (r.status, code(&r).as_str()),
+        (500, "5000001"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("RAHASIA-IP") && !r.body.contains("jantung"));
+    assert!(e05_payloads(id, "complaint_ticket_opened").await.is_empty());
+    // Antrean (tanpa isi) tidak memerlukan audit dan tetap berjalan.
+    assert_eq!(f.get(STAFF, &staff).await.status, 200);
+}
+
+// trace: KEPUTUSAN-580, R-1 (T1 negatif): penulisan outbox audit gagal = isi tidak keluar (gagal-tertutup)
+#[tokio::test]
+async fn staff_open_fails_closed_when_the_audit_write_fails() {
+    let f = Fixture::new().await;
+    let staff = f.staff().await;
+    let p = new_patient(&f.pool).await;
+    let text = "Hasil lab positif RAHASIA-OUTBOX (sintetis)";
+    let (id, _) = f.create(&p, text).await;
+    // Penyuntikan galat paling sempit: trigger di audit_outbox yang menolak HANYA event pembukaan tiket INI
+    // (test lain di database yang sama tidak terpengaruh), dipasang lewat role pemilik skema dan dilepas sesudahnya.
+    let url = observability::EnvSource::from_process()
+        .required_secret("RS_TEST_DB_OWNER_URL")
+        .unwrap_or_else(|_| panic!("RS_TEST_DB_OWNER_URL tidak diset"));
+    let owner = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(url.expose())
+        .await
+        .unwrap();
+    let suffix = id.simple().to_string();
+    let func = format!("app.fn_uji_tolak_outbox_{suffix}");
+    let trig = format!("tg_uji_tolak_outbox_{suffix}");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION {func}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN \
+           IF NEW.payload ->> 'object_id' = '{id}' AND NEW.payload ->> 'action_name' = 'complaint_ticket_opened' THEN \
+             RAISE EXCEPTION 'uji: outbox ditolak'; END IF; RETURN NEW; END $f$"
+    )))
+    .execute(&owner)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER {trig} BEFORE INSERT ON app.audit_outbox FOR EACH ROW EXECUTE FUNCTION {func}()"
+    )))
+    .execute(&owner)
+    .await
+    .unwrap();
+
+    let r = f.get(&format!("{STAFF}/{id}"), &staff).await;
+    let blocked = (r.status, r.body.clone());
+    // Lepas penyuntikan sebelum menegaskan, supaya kegagalan test tidak meninggalkan trigger.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP TRIGGER {trig} ON app.audit_outbox"
+    )))
+    .execute(&owner)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP FUNCTION {func}()")))
+        .execute(&owner)
+        .await
+        .unwrap();
+    assert!(
+        blocked.0 == 503 || blocked.0 == 500,
+        "{}: {}",
+        blocked.0,
+        blocked.1
+    );
+    assert!(
+        !blocked.1.contains("RAHASIA-OUTBOX") && !blocked.1.contains("Hasil lab"),
+        "isi tidak boleh keluar bila E-05 gagal ditulis"
+    );
+    assert!(e05_payloads(id, "complaint_ticket_opened").await.is_empty());
+    // Kontrol positif: tanpa penyuntikan, pembukaan berhasil dan tercatat.
+    let r = f.get(&format!("{STAFF}/{id}"), &staff).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(e05_payloads(id, "complaint_ticket_opened").await.len(), 1);
 }
