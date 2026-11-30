@@ -2,9 +2,10 @@
 //! berkas F1-T29), `identity` (kode modul 01; pengambil event Keycloak F1-T34, resolver akun dan
 //! pencabutan sesi F1-T33), `profile` (kode modul 02; pemilik penerima layanan untuk relasi
 //! kepemilikan F1-T38), `privacy` (kode modul 15; teks persetujuan F1-T49), `content_support` (kode modul 11; CMS dan konten publik
-//! F1-T92-T94, F1-T111), dan `corporate` (modul Korporat; cakupan tenant perusahaan F1-T100).
+//! F1-T92-T94, F1-T111), `audit_log` (kode modul 14; halaman Audit Log US-1502), dan `corporate` (modul Korporat; cakupan tenant perusahaan F1-T100).
 //! Modul bisnis lain menyusul di task masing-masing.
 
+pub mod audit_log;
 pub mod content_support;
 pub mod corporate;
 pub mod identity;

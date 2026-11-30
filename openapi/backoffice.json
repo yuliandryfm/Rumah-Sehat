@@ -6,6 +6,361 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/backoffice/v1/audit-events": {
+      "get": {
+        "tags": [
+          "audit-log"
+        ],
+        "summary": "Daftar event audit, terbaru lebih dulu, berhalaman, dengan filter (US-1502 AC1).",
+        "operationId": "audit_events_list",
+        "parameters": [
+          {
+            "name": "occurred_from",
+            "in": "query",
+            "description": "Awal rentang waktu aksi (RFC 3339 dengan offset; `+` ditulis `%2B`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "2027-03-01T00:00:00Z"
+          },
+          {
+            "name": "occurred_to",
+            "in": "query",
+            "description": "Akhir rentang waktu aksi (RFC 3339 dengan offset), inklusif.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "2027-03-31T16:59:59Z"
+          },
+          {
+            "name": "actor_account_id",
+            "in": "query",
+            "description": "ID akun aktor (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor_role",
+            "in": "query",
+            "description": "Peran aktor (kode, misalnya `verifier`).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          {
+            "name": "event_code",
+            "in": "query",
+            "description": "Jenis event PRD §7.1 (`e_01` sampai `e_18`).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^e_(0[1-9]|1[0-8])$"
+            }
+          },
+          {
+            "name": "object_type",
+            "in": "query",
+            "description": "Jenis objek (kode).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          {
+            "name": "object_id",
+            "in": "query",
+            "description": "ID objek (sama persis).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "query",
+            "description": "ID subjek data (UUID): pasien atau anggota keluarga yang datanya terkena.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Hasil aksi.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Hasil aksi (PRD §7.2 \"Hasil\").",
+              "enum": [
+                "success",
+                "failure"
+              ]
+            }
+          },
+          {
+            "name": "source_ip",
+            "in": "query",
+            "description": "Alamat IP sumber (IPv4 atau IPv6, sama persis).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "203.0.113.7"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `meta.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,19}\\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar event, terbaru lebih dulu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEventListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Auditor atau Super Admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan dari akun ini.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database audit tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/audit-events/{event_id}": {
+      "get": {
+        "tags": [
+          "audit-log"
+        ],
+        "summary": "Detail satu event: semua field PRD §7.2 dengan nilai termasking sesuai §7.3 (US-1502 AC2).",
+        "operationId": "audit_events_get",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "description": "ID event (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEventDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Auditor atau Super Admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Event tidak ada.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan dari akun ini.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database audit tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/audit-sync-status": {
+      "get": {
+        "tags": [
+          "audit-log"
+        ],
+        "summary": "Waktu event terakhir yang sudah tersinkron ke database audit (ADR-009, Konsekuensi).",
+        "operationId": "audit_sync_status",
+        "responses": {
+          "200": {
+            "description": "Waktu tersimpan event terakhir.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditSyncStatusEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Auditor atau Super Admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan dari akun ini.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database audit tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/content-images/upload-slots": {
       "post": {
         "tags": [
@@ -2359,6 +2714,381 @@
         },
         "additionalProperties": false
       },
+      "AuditEventDetailDto": {
+        "type": "object",
+        "description": "Detail satu event: semua field PRD §7.2 dengan nilai termasking sesuai §7.3 (US-1502 AC2).",
+        "required": [
+          "event_id",
+          "seq",
+          "occurred_at",
+          "recorded_at",
+          "event_code",
+          "action_name",
+          "actor_type",
+          "actor_roles",
+          "object_type",
+          "subject_ids",
+          "subject_count",
+          "source_component",
+          "changed_fields",
+          "disclosure_data_categories",
+          "outcome",
+          "correlation_id"
+        ],
+        "properties": {
+          "action_name": {
+            "type": "string"
+          },
+          "actor_account_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_account_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_partner_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rekanan aktor, untuk aksi dari sistem rekanan."
+          },
+          "actor_roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "actor_type": {
+            "type": "string"
+          },
+          "after_values": {
+            "description": "Nilai sesudah, termasking sesuai PRD §7.3."
+          },
+          "app_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "before_values": {
+            "description": "Nilai sebelum, termasking sesuai PRD §7.3."
+          },
+          "changed_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Nama field yang berubah (tanpa nilai)."
+          },
+          "correlation_id": {
+            "type": "string"
+          },
+          "disclosure_data_categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Kategori data yang dikirim (E-17), tanpa isi."
+          },
+          "disclosure_recipient": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Penerima data pada pengiriman ke pihak luar (E-17), bila ada."
+          },
+          "event_code": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "ID event."
+          },
+          "object_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object_type": {
+            "type": "string"
+          },
+          "object_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu aksi (waktu server aplikasi)."
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "outcome_reason_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu tersimpan di database audit."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nomor urut rantai (`seq`).",
+            "minimum": 1
+          },
+          "source_component": {
+            "type": "string"
+          },
+          "source_ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "subject_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Seluruh subjek data yang terkena (kosong bila tanpa data pribadi)."
+          },
+          "tenant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Perusahaan (tenant) atau fasyankes, bila ada."
+          },
+          "user_agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AuditEventDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AuditEventDetailDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "AuditEventListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEventSummaryDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/MetaSchema"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "AuditEventSummaryDto": {
+        "type": "object",
+        "description": "Satu baris daftar event.",
+        "required": [
+          "event_id",
+          "occurred_at",
+          "event_code",
+          "action_name",
+          "actor_type",
+          "actor_roles",
+          "object_type",
+          "subject_count",
+          "source_component",
+          "outcome",
+          "correlation_id"
+        ],
+        "properties": {
+          "action_name": {
+            "type": "string",
+            "description": "Nama aksi.",
+            "example": "identity_verification_approved"
+          },
+          "actor_account_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_account_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "actor_type": {
+            "type": "string",
+            "description": "Jenis aktor: akun, sistem, sistem rekanan, atau sistem Ruang Sehat.",
+            "example": "account"
+          },
+          "correlation_id": {
+            "type": "string"
+          },
+          "event_code": {
+            "type": "string",
+            "description": "Kode event PRD §7.1.",
+            "example": "e_07"
+          },
+          "event_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "object_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object_type": {
+            "type": "string",
+            "example": "identity_verification_request"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu aksi (waktu server aplikasi)."
+          },
+          "outcome": {
+            "type": "string",
+            "example": "success"
+          },
+          "outcome_reason_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_component": {
+            "type": "string",
+            "example": "backoffice"
+          },
+          "source_ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "subject_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subjek data pertama, bila ada."
+          }
+        }
+      },
+      "AuditSyncStatusDto": {
+        "type": "object",
+        "description": "Waktu event terakhir yang sudah tersinkron ke database audit (ADR-009, Konsekuensi): event dari aksi yang baru\nterjadi dapat belum muncul sampai relay memindahkannya.",
+        "properties": {
+          "last_recorded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`recorded_at` event terakhir; `null` bila belum ada event."
+          }
+        }
+      },
+      "AuditSyncStatusEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons status sinkronisasi.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AuditSyncStatusDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
       "Channel": {
         "type": "string",
         "description": "Kanal tayang (`ck_cms_content_channel`).",
@@ -3805,6 +4535,10 @@
     {
       "name": "corporate-verification",
       "description": "Verifikasi perusahaan oleh Verifikator (US-1902)"
+    },
+    {
+      "name": "audit-log",
+      "description": "Halaman Audit Log, hanya baca, untuk Auditor dan Super Admin (US-1502)"
     }
   ]
 }
