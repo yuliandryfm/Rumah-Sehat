@@ -92,7 +92,11 @@ CONTAINER="rs-db-ephemeral-$$-$RANDOM"
 # RS_TEST_DB_AUDIT_TAMPER_URL (test manipulasi audit F1-T25); penyiapan lain lewat soket trust.
 SU_PW="sekali-pakai-$(acak)"
 (umask 077 && printf 'POSTGRES_PASSWORD=%s\n' "$SU_PW" >"$KERJA/pg.env")
-docker run -d --rm --name "$CONTAINER" -p 127.0.0.1::5432 --env-file "$KERJA/pg.env" "$IMAGE" >/dev/null
+# Data klaster di tmpfs (RAM), bukan volume anonim dari VOLUME /var/lib/postgresql di image: setiap run
+# sebelumnya meninggalkan satu volume Docker di disk (puluhan GB per hari bila banyak verify, KEPUTUSAN-584).
+# Perilaku PostgreSQL sama (fsync tetap aktif); hanya media penyimpanan sementara yang berubah.
+docker run -d --rm --name "$CONTAINER" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql:rw,size=2g \
+  --env-file "$KERJA/pg.env" "$IMAGE" >/dev/null
 rm -f "$KERJA/pg.env"
 siap=""
 for _ in $(seq 1 90); do
