@@ -813,7 +813,7 @@ Margin per rekanan (PB-11). Margin = persentase dari harga rekanan (bukan dari h
 | partner_id | uuid | tidak | FK→partner | — | |
 | margin_type | text | tidak | | — | CHECK (`percent`, `fixed`) |
 | percent_bp | integer | ya | | — | CHECK `percent_bp BETWEEN 0 AND 10000` (0–100%, US-809 AC1) |
-| fixed_idr | bigint | ya | | — | CHECK `fixed_idr BETWEEN 0 AND 999999999999` (batas atas = batas nilai Rupiah di pustaka audit; KEPUTUSAN-558) |
+| fixed_idr | bigint | ya | | — | CHECK `fixed_idr BETWEEN 0 AND 999999999999` (batas atas = batas nilai Rupiah di pustaka audit; KEPUTUSAN-571) |
 | effective_from | timestamptz | tidak | | — | Segera atau tanggal mendatang |
 
 CHECK: `(margin_type = 'percent' AND percent_bp IS NOT NULL AND fixed_idr IS NULL) OR (margin_type = 'fixed' AND fixed_idr IS NOT NULL AND percent_bp IS NULL)`. Index: `UQp (partner_id, effective_from) WHERE deleted_at IS NULL`. Apakah persen boleh pecahan desimal tidak dinyatakan PRD; basis poin menampung sampai dua desimal, dan UI dapat membatasi ke bilangan bulat.
@@ -1033,7 +1033,7 @@ Master jenis layanan Ruang Sehat (CR-023): rekanan memilih dari daftar ini, buka
 | description | text | ya | | — | Isi paket; 1–2000 karakter |
 | package_kind | text | ya | | — | CHECK (`mass_vaccination`, `mass_mcu`, `mass_lab`), nilai dari A20. NULL = bukan paket korporat (tidak tampil di katalog korporat) |
 
-Index: `UQp (code) WHERE deleted_at IS NULL`. Trigger `tg_service_type_immutable_code` menolak UPDATE kode (`42501`, `immutable_column`, `[KEPUTUSAN-558]`). Jenis layanan yang masih dipilih rekanan tidak dapat dihapus lunak (`409` `4090503`, `[KEPUTUSAN-559]`).
+Index: `UQp (code) WHERE deleted_at IS NULL`. Trigger `tg_service_type_immutable_code` menolak UPDATE kode (`42501`, `immutable_column`, `[KEPUTUSAN-571]`). Jenis layanan yang masih dipilih rekanan tidak dapat dihapus lunak (`409` `4090503`, `[KEPUTUSAN-572]`).
 
 #### A7.9 `partner_service_offer` (M), jenis layanan yang dipilih rekanan
 
@@ -1046,11 +1046,11 @@ Pilihan satu rekanan atas satu jenis layanan master, diisi staf Ruang Sehat saat
 | service_type_id | uuid | tidak | FK→service_type | — | |
 | onsite_available | boolean | tidak | | — | Rekanan dapat melayani di lokasi perusahaan. Bawaan `false` |
 
-Index: `UQp (partner_id, service_type_id) WHERE deleted_at IS NULL`; `ix (service_type_id) WHERE deleted_at IS NULL`. Trigger `tg_partner_service_offer_immutable_ids` menolak UPDATE `partner_id` dan `service_type_id` (`42501`, `immutable_column`, `[KEPUTUSAN-558]`): perubahan = hapus lunak lalu baris baru.
+Index: `UQp (partner_id, service_type_id) WHERE deleted_at IS NULL`; `ix (service_type_id) WHERE deleted_at IS NULL`. Trigger `tg_partner_service_offer_immutable_ids` menolak UPDATE `partner_id` dan `service_type_id` (`42501`, `immutable_column`, `[KEPUTUSAN-571]`): perubahan = hapus lunak lalu baris baru.
 
 #### A7.10 `partner_service_price` (M, berlaku-mulai), harga rekanan per satuan
 
-Harga rekanan untuk satu pilihan layanan. Pola §0.8: setiap perubahan baris baru; baris yang `effective_from`-nya sudah lewat tidak dapat diubah atau dihapus lunak (trigger `util.fn_effective_row_lock`); tanggal mundur ditolak (`util.fn_effective_row_no_backdate`). Harga berlaku = baris `deleted_at IS NULL` dengan `effective_from <= now()` terbesar. API hanya membuat harga yang berlaku segera, dengan `effective_from = clock_timestamp()` (bukan `now()`, yang adalah awal transaksi dan membuat transaksi yang menunggu kunci menulis harga bertanggal lebih lama dari harga yang baru di-commit transaksi lain; review DBA F-01, `[KEPUTUSAN-557]`). Urutan di satu transaksi: kunci baris `partner_service_offer` (`FOR UPDATE`), baca harga berlaku dengan `clock_timestamp()`, sisip baris baru hanya bila tidak ada baris belum terhapus dengan `effective_from >= clock_timestamp()`; 0 baris disisip = `409` `4090502`. Permintaan dengan harga yang sama dengan harga berlaku tidak menyisip baris dan tidak menulis event audit. Tanggal mendatang lewat API: TD-92. Satuan harga dan peserta minimum `[TIDAK DIKETAHUI]` (PT-62) sengaja tanpa kolom. Harga ke HR = harga ini + margin berlaku (A6.1), dihitung server saat dibaca (AB-80); harga terkunci pesanan korporat memakai tabel A20 (US-1906). Sumber: `[KEPUTUSAN-547]`, `[KEPUTUSAN-548]`, AB-10, AB-11a, AB-80.
+Harga rekanan untuk satu pilihan layanan. Pola §0.8: setiap perubahan baris baru; baris yang `effective_from`-nya sudah lewat tidak dapat diubah atau dihapus lunak (trigger `util.fn_effective_row_lock`); tanggal mundur ditolak (`util.fn_effective_row_no_backdate`). Harga berlaku = baris `deleted_at IS NULL` dengan `effective_from <= now()` terbesar. API hanya membuat harga yang berlaku segera, dengan `effective_from = clock_timestamp()` (bukan `now()`, yang adalah awal transaksi dan membuat transaksi yang menunggu kunci menulis harga bertanggal lebih lama dari harga yang baru di-commit transaksi lain; review DBA F-01, `[KEPUTUSAN-570]`). Urutan di satu transaksi: kunci baris `partner_service_offer` (`FOR UPDATE`), baca harga berlaku dengan `clock_timestamp()`, sisip baris baru hanya bila tidak ada baris belum terhapus dengan `effective_from >= clock_timestamp()`; 0 baris disisip = `409` `4090502`. Permintaan dengan harga yang sama dengan harga berlaku tidak menyisip baris dan tidak menulis event audit. Tanggal mendatang lewat API: TD-92. Satuan harga dan peserta minimum `[TIDAK DIKETAHUI]` (PT-62) sengaja tanpa kolom. Harga ke HR = harga ini + margin berlaku (A6.1), dihitung server saat dibaca (AB-80); harga terkunci pesanan korporat memakai tabel A20 (US-1906). Sumber: `[KEPUTUSAN-547]`, `[KEPUTUSAN-548]`, AB-10, AB-11a, AB-80.
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |

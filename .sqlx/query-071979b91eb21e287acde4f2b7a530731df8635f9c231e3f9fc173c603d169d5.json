@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR KEY SHARE",
+  "query": "SELECT id FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "f4d52c511a3023edbb3ec2d936f0b1fdaa3176af59f5061c5de8faf6f8d4494d"
+  "hash": "071979b91eb21e287acde4f2b7a530731df8635f9c231e3f9fc173c603d169d5"
 }

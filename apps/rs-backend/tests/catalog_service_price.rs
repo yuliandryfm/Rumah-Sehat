@@ -1099,7 +1099,7 @@ async fn effective_price_rows_cannot_be_changed_deleted_or_backdated_in_the_data
     assert_eq!(db_failure(&r).0, "23514", "margin nominal di atas batas");
 }
 
-// trace: review keamanan F3 (KEPUTUSAN-558): kolom identitas pilihan layanan dan kode jenis layanan tidak berubah
+// trace: review keamanan F3 (KEPUTUSAN-571): kolom identitas pilihan layanan dan kode jenis layanan tidak berubah
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn identity_columns_of_offers_and_service_types_cannot_be_changed() {
     let w = world(ServiceMasterManagers::none()).await;
@@ -1168,7 +1168,7 @@ async fn identity_columns_of_offers_and_service_types_cannot_be_changed() {
     assert_eq!(db_failure(&r).0, "23514");
 }
 
-// trace: review DBA F-01 (harga bersamaan: audit sama dengan harga berlaku, tanpa riwayat tertulis ulang), KEPUTUSAN-557
+// trace: review DBA F-01 (harga bersamaan: audit sama dengan harga berlaku, tanpa riwayat tertulis ulang), KEPUTUSAN-570
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_price_changes_keep_history_and_audit_consistent_with_the_effective_price() {
     let w = Arc::new(world(only_manager(AdminSubRole::Finance)).await);

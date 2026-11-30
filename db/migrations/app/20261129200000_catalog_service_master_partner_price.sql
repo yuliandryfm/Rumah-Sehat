@@ -269,7 +269,7 @@ CREATE TRIGGER tg_partner_service_price_no_backdate
   BEFORE INSERT ON app.partner_service_price
   FOR EACH ROW EXECUTE FUNCTION util.fn_effective_row_no_backdate('rs_migration');
 
--- Kolom identitas tidak dapat diubah setelah baris dibuat (review keamanan F3, KEPUTUSAN-558): pilihan layanan tidak
+-- Kolom identitas tidak dapat diubah setelah baris dibuat (review keamanan F3, KEPUTUSAN-571): pilihan layanan tidak
 -- boleh dipindah ke rekanan atau jenis layanan lain lewat UPDATE (harga dan audit merujuk pasangan itu), dan kode
 -- jenis layanan tetap (dirujuk konfigurasi dan sistem lain). Perubahan = hapus lunak lalu baris baru.
 CREATE FUNCTION app.fn_catalog_immutable_columns()
@@ -281,6 +281,11 @@ DECLARE
   c text;
 BEGIN
   FOREACH c IN ARRAY TG_ARGV LOOP
+    -- Argumen yang bukan nama kolom (salah ketik, kolom diganti nama) menggagalkan UPDATE, bukan diam-diam tanpa jaga.
+    IF NOT (to_jsonb(NEW) ? c) THEN
+      RAISE EXCEPTION 'immutable_column_unknown: %.%', TG_TABLE_NAME, c
+        USING ERRCODE = 'invalid_parameter_value';
+    END IF;
     IF to_jsonb(NEW) -> c IS DISTINCT FROM to_jsonb(OLD) -> c THEN
       RAISE EXCEPTION 'immutable_column: %.% id=%', TG_TABLE_NAME, c, OLD.id
         USING ERRCODE = 'insufficient_privilege';
@@ -291,7 +296,7 @@ END;
 $$;
 REVOKE ALL ON FUNCTION app.fn_catalog_immutable_columns() FROM PUBLIC;
 COMMENT ON FUNCTION app.fn_catalog_immutable_columns() IS
-  'Menolak UPDATE kolom yang tercantum di argumen trigger (C8, KEPUTUSAN-558)';
+  'Menolak UPDATE kolom yang tercantum di argumen trigger (C8, KEPUTUSAN-571)';
 
 CREATE TRIGGER tg_partner_service_offer_immutable_ids
   BEFORE UPDATE ON app.partner_service_offer

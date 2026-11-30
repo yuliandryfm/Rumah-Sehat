@@ -1,7 +1,8 @@
 //! Satu-satunya tempat SQL modul `catalog`: tabel `partner` (A5.1), `margin_rule` (A6.1), `service_type`,
 //! `partner_service_offer`, `partner_service_price` (A7.8-A7.10). Semua kelas M (S, I, U tanpa DELETE, ADR-003).
-//! Query default memfilter `deleted_at IS NULL` (KU-04). Waktu berlaku harga dan margin memakai jam database
-//! (`now()`), yang juga dipakai trigger berlaku-mulai (DD §0.8).
+//! Query default memfilter `deleted_at IS NULL` (KU-04). Penulisan harga rekanan memakai `clock_timestamp()` setelah
+//! kunci pilihan layanan (bukan `now()` = awal transaksi; review DBA F-01, KEPUTUSAN-570); pembacaan di luar
+//! transaksi tulis memakai `now()`, yang juga dipakai trigger berlaku-mulai (DD §0.8).
 
 use foundation::Uuid;
 use sqlx::{PgConnection, PgPool};
@@ -194,10 +195,12 @@ pub(super) async fn partner_exists(pool: &PgPool, id: Uuid) -> Result<bool, sqlx
     .await
 }
 
-/// Mengunci rekanan yang belum terhapus (FOR KEY SHARE) selama transaksi pengisian layanan.
+/// Mengunci rekanan yang belum terhapus (FOR SHARE, bukan KEY SHARE) selama transaksi pengisian layanan: hapus lunak
+/// rekanan oleh US-205 kelak hanya mengubah kolom non-kunci, dan FOR KEY SHARE tidak bentrok dengan UPDATE itu
+/// (review DBA C-1); FOR SHARE bentrok, sehingga pilihan layanan tidak ditulis ke rekanan yang sedang dihapus.
 pub(super) async fn lock_partner(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
     let r = sqlx::query_scalar!(
-        "SELECT id FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR KEY SHARE",
+        "SELECT id FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
         id,
     )
     .fetch_optional(&mut *conn)
@@ -341,7 +344,7 @@ pub(super) async fn current_price(
 /// Harga baru berlaku segera: `effective_from = clock_timestamp()`. Dipanggil setelah `lock_offer` (baris pilihan
 /// layanan terkunci), dan hanya menyisip bila belum ada baris harga yang belum terhapus dengan waktu berlaku sama
 /// atau lebih baru dari instan ini (mis. harga bertanggal mendatang, atau perubahan lain pada instan yang sama).
-/// `false` = tidak disisip; pemanggil menjawab `409` `4090502` (review DBA F-01, KEPUTUSAN-557).
+/// `false` = tidak disisip; pemanggil menjawab `409` `4090502` (review DBA F-01, KEPUTUSAN-570).
 pub(super) async fn insert_price(
     conn: &mut PgConnection,
     id: Uuid,

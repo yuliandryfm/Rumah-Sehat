@@ -5,7 +5,7 @@
 -- (komentar kelas, hak tabel persis tanpa DELETE, kolom anonymize, trigger, CHECK) dan perilaku dengan role sungguhan
 -- (positif dan negatif, SQLSTATE dan pesan). Satu transaksi yang di-ROLLBACK. Data sintetis.
 -- Dasar: docs/04-data-dictionary.md §0.3, §0.6 A, §0.8, A5.1, A6.1, A7.8-A7.10; docs/05-physical-schema.md §1, §4.1,
--- §4.11, §12 (T-06, T-07, T-08); ADR-003, ADR-015; review DBA dan keamanan C8 (KEPUTUSAN-557, KEPUTUSAN-558).
+-- §4.11, §12 (T-06, T-07, T-08); ADR-003, ADR-015; review DBA dan keamanan C8 (KEPUTUSAN-570, KEPUTUSAN-571).
 
 -- 1. Struktur.
 SELECT pg_temp.uji_nol('C8 komentar kelas: lima tabel kelas M modul katalog',
@@ -145,14 +145,14 @@ SELECT pg_temp.uji_tolak('C8 NEG kode jenis layanan ganda yang belum dihapus', '
   'INSERT INTO app.service_type (id, code, name) VALUES (''00000000-0000-7000-8000-0000000a5022'', ''mcu_uji'', ''x'')', '23505', 'uqp_service_type_code');
 SELECT pg_temp.uji_tolak('C8 NEG package_kind di luar daftar', 'rs_api',
   'UPDATE app.service_type SET package_kind = ''lain'' WHERE id = ''00000000-0000-7000-8000-0000000a5021''', '23514', 'ck_service_type_package_kind');
-SELECT pg_temp.uji_tolak('C8 NEG kode jenis layanan tidak dapat diubah (KEPUTUSAN-558)', 'rs_api',
+SELECT pg_temp.uji_tolak('C8 NEG kode jenis layanan tidak dapat diubah (KEPUTUSAN-571)', 'rs_api',
   'UPDATE app.service_type SET code = ''kode_baru'' WHERE id = ''00000000-0000-7000-8000-0000000a5021''', '42501', 'immutable_column');
 SELECT pg_temp.uji_tolak('C8 NEG pilihan layanan ganda untuk rekanan dan jenis yang sama', 'rs_api',
   'INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES (''00000000-0000-7000-8000-0000000a5032'', ''00000000-0000-7000-8000-0000000a5001'', ''00000000-0000-7000-8000-0000000a5021'')',
   '23505', 'uqp_partner_service_offer_partner_id_service_type_id');
-SELECT pg_temp.uji_tolak('C8 NEG pilihan layanan tidak dapat dipindah ke rekanan lain (KEPUTUSAN-558)', 'rs_api',
+SELECT pg_temp.uji_tolak('C8 NEG pilihan layanan tidak dapat dipindah ke rekanan lain (KEPUTUSAN-571)', 'rs_api',
   'UPDATE app.partner_service_offer SET partner_id = ''00000000-0000-7000-8000-0000000a5002'' WHERE id = ''00000000-0000-7000-8000-0000000a5031''', '42501', 'immutable_column');
-SELECT pg_temp.uji_tolak('C8 NEG pilihan layanan tidak dapat dipindah ke jenis layanan lain (KEPUTUSAN-558)', 'rs_api',
+SELECT pg_temp.uji_tolak('C8 NEG pilihan layanan tidak dapat dipindah ke jenis layanan lain (KEPUTUSAN-571)', 'rs_api',
   'INSERT INTO app.service_type (id, code, name) VALUES (''00000000-0000-7000-8000-0000000a5023'', ''lain_uji'', ''x''); '
   || 'UPDATE app.partner_service_offer SET service_type_id = ''00000000-0000-7000-8000-0000000a5023'' WHERE id = ''00000000-0000-7000-8000-0000000a5031''', '42501', 'immutable_column');
 SELECT pg_temp.uji_tolak('C8 NEG harga negatif', 'rs_api',
