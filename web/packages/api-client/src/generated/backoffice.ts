@@ -4,6 +4,44 @@
  */
 
 export interface paths {
+    "/backoffice/v1/admin-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar akun admin Ruang Sehat beserta status dan sub-perannya (US-208). */
+        get: operations["admin_account_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/admin-accounts/{account_id}/sub-roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mengganti sub-peran akun admin lain (US-208 AC1–AC3, AC6, AC7). Aturan: tidak untuk akun sendiri, tidak
+         *     mencabut Super Admin atau Auditor aktif terakhir, Auditor tidak digabung sub-peran lain, akun nonaktif
+         *     ditolak. Verifikator baru butuh `staff_nik`.
+         */
+        put: operations["admin_account_change_sub_roles"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/audit-events": {
         parameters: {
             query?: never;
@@ -433,6 +471,34 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Satu akun admin Ruang Sehat. */
+        AdminAccountDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            account_id: string;
+            /** @example staf.sintetis@ruangsehat.example */
+            email: string;
+            /** @example Staf Sintetis */
+            full_name: string;
+            /** @description Akun ini adalah pemanggil (sub-perannya tidak dapat diubah sendiri, AC3). */
+            is_self: boolean;
+            status: components["schemas"]["AdminStatusDto"];
+            /** @description Sub-peran aktif, urut menurut urutan sub-peran PRD §3.1 (Super Admin lebih dulu). */
+            sub_roles: components["schemas"]["SubRoleDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar akun admin. */
+        AdminAccountsEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["AdminAccountDto"][];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /**
+         * @description Status akun admin.
+         * @enum {string}
+         */
+        AdminStatusDto: "pending_activation" | "active" | "inactive";
         /** @description Persetujuan (US-1902 AC2), terikat versi dokumen yang dilihat. */
         ApproveRequest: {
             /**
@@ -589,6 +655,20 @@ export interface components {
             response_code: string;
             /** @example Berhasil */
             response_description: string;
+        };
+        /** @description Permintaan ganti sub-peran: daftar sub-peran yang diinginkan menggantikan yang dipegang sekarang. */
+        ChangeSubRolesRequest: {
+            /**
+             * @description NIK staf 16 digit; wajib hanya bila Verifikator baru diberikan (US-201 AC8). Hanya blind index yang
+             *     disimpan; nilainya tidak pernah dicatat.
+             * @example 3201010101010001
+             */
+            staff_nik?: string | null;
+            /**
+             * @description Seluruh sub-peran yang diinginkan (minimal satu). Auditor tidak boleh digabung dengan sub-peran lain
+             *     (pemisahan tugas, AC6).
+             */
+            sub_roles: components["schemas"]["SubRoleDto"][];
         };
         /**
          * @description Kanal tayang (`ck_cms_content_channel`).
@@ -1130,6 +1210,28 @@ export interface components {
          */
         SitePage: "home" | "about" | "services" | "for_business" | "partners" | "articles" | "contact" | "download_app" | "privacy_terms";
         /**
+         * @description Sub-peran admin Ruang Sehat (PRD §3.1).
+         * @enum {string}
+         */
+        SubRoleDto: "super_admin" | "verifier" | "customer_service" | "finance" | "content" | "auditor" | "privacy_officer";
+        /** @description Hasil ganti sub-peran. */
+        SubRolesChangedDto: {
+            account_id: string;
+            /** @description Sub-peran yang baru diberikan. */
+            granted: components["schemas"]["SubRoleDto"][];
+            /** @description Sub-peran yang dicabut. */
+            revoked: components["schemas"]["SubRoleDto"][];
+        };
+        /** @description Bentuk dokumentasi respons ganti sub-peran. */
+        SubRolesChangedEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["SubRolesChangedDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /**
          * @description Slot teks situs (CR-043, `ck_cms_content_text_slot`). Isian per slot: [`TextSlot::fields`].
          * @enum {string}
          */
@@ -1220,6 +1322,161 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    admin_account_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Semua akun admin yang belum dihapus. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAccountsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_account_change_sub_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID akun admin (UUID). */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeSubRolesRequest"];
+            };
+        };
+        responses: {
+            /** @description Sub-peran diganti. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubRolesChangedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun admin tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4090101: mengubah sub-peran akun sendiri. 4090102: Super Admin aktif terakhir. 4090103: Auditor aktif terakhir. 4090001: akun nonaktif. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sub-peran kosong, tidak berubah, Auditor digabung sub-peran lain, atau NIK staf tidak valid atau kurang. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     audit_events_list: {
         parameters: {
             query?: {

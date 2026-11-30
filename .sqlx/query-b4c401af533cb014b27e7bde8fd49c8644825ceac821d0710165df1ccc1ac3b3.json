@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT staff_nik_bidx FROM app.account WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "staff_nik_bidx",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "staff_nik_bidx"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "b4c401af533cb014b27e7bde8fd49c8644825ceac821d0710165df1ccc1ac3b3"
+}

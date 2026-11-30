@@ -238,3 +238,55 @@ pub async fn activate_pending_admin(
     .await?;
     Ok(done.rows_affected() == 1)
 }
+
+/// Satu baris daftar akun admin untuk layar kelola admin (US-208).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminListRow {
+    /// `account.id`.
+    pub id: Uuid,
+    /// Email (salinan di aplikasi).
+    pub email: String,
+    /// Nama lengkap (wajib untuk akun admin).
+    pub full_name: String,
+    /// Status akun.
+    pub status: AccountStatus,
+    /// Sub-peran aktif.
+    pub sub_roles: std::collections::BTreeSet<AdminSubRole>,
+}
+
+/// Semua akun admin Ruang Sehat yang belum dihapus beserta sub-peran aktifnya, urut nama lalu ID. `None` bila
+/// ada status yang tidak dikenal (gagal-tertutup, sama dengan [`load_census`]).
+pub async fn list_admins(
+    conn: &mut PgConnection,
+) -> Result<Option<Vec<AdminListRow>>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"SELECT a.id, a.email, a.full_name AS "full_name?", a.status,
+                  COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)
+                           FILTER (WHERE r.id IS NOT NULL), '{}') AS "sub_roles!"
+           FROM app.account a
+           LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL
+           WHERE a.account_type = 'rs_admin' AND a.deleted_at IS NULL
+           GROUP BY a.id, a.email, a.full_name, a.status
+           ORDER BY lower(a.full_name), a.id"#
+    )
+    .fetch_all(conn)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let Some(status) = AccountStatus::parse(&r.status) else {
+            return Ok(None);
+        };
+        out.push(AdminListRow {
+            id: r.id,
+            email: r.email,
+            full_name: r.full_name.unwrap_or_default(),
+            status,
+            sub_roles: r
+                .sub_roles
+                .iter()
+                .filter_map(|s| AdminSubRole::parse(s))
+                .collect(),
+        });
+    }
+    Ok(Some(out))
+}

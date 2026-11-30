@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "05e8bd32580ef284cef0329e3dd8a89114d96d680168657ed1f687aa931e6f8c"
+}

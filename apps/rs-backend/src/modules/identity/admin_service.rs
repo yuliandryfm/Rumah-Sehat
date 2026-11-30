@@ -31,6 +31,7 @@
 use super::admin_domain::{
     self, ACTIVATION_INVITE_LIFESPAN_SECONDS, AdminCensus, AdminRuleViolation, RoleDiff,
 };
+pub use super::admin_repo::AdminListRow;
 use super::admin_repo::{self, NewAdmin};
 use super::domain::IdpRealm;
 use super::error::IdentityError;
@@ -156,6 +157,34 @@ impl AccountChangeListener for AccountDirectory {
         subject: &'a str,
     ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
         Box::pin(async move { self.refresh_account(Realm::Admin, subject).await.is_ok() })
+    }
+}
+
+/// Penyedia identitas realm `admin` untuk proses `api` (ADR-030 butir 1, TD-26): `api` tidak memegang klien
+/// `rs-backend-admin-manager`, sehingga semua operasi Keycloak gagal-tertutup (`Unavailable`). Rute `api` hanya
+/// memakai use case yang tidak menyentuh Keycloak (daftar dan ubah sub-peran); pembuatan akun dan penonaktifan
+/// menunggu langkah 5 ADR-030 (niat dan job worker untuk realm `admin`).
+pub struct IdpNotConfigured;
+
+impl AdminIdentityProvider for IdpNotConfigured {
+    fn create_user<'a>(&'a self, _email: &'a str) -> IdpFuture<'a, String> {
+        Box::pin(async { Err(IdpFailure::Unavailable) })
+    }
+
+    fn send_activation<'a>(
+        &'a self,
+        _subject: &'a str,
+        _lifespan_seconds: u32,
+    ) -> IdpFuture<'a, ()> {
+        Box::pin(async { Err(IdpFailure::Unavailable) })
+    }
+
+    fn disable_user<'a>(&'a self, _subject: &'a str) -> IdpFuture<'a, ()> {
+        Box::pin(async { Err(IdpFailure::Unavailable) })
+    }
+
+    fn delete_user<'a>(&'a self, _subject: &'a str) -> IdpFuture<'a, ()> {
+        Box::pin(async { Err(IdpFailure::Unavailable) })
     }
 }
 
@@ -518,6 +547,31 @@ impl AdminAccounts {
             .await
             .map_err(|_| IdentityError::Database)?
             .ok_or(IdentityError::Database)
+    }
+
+    /// US-208: daftar akun admin untuk layar kelola admin. Hanya Super Admin aktif (dibaca ulang dari database,
+    /// bukan dari token); aksi hanya membaca, tanpa audit (tidak ada perubahan; pembacaan data staf dibatasi
+    /// kebijakan rute dan pemeriksaan ini).
+    pub async fn list_admins(&self, actor: Uuid) -> Result<Vec<AdminListRow>, IdentityError> {
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|_| IdentityError::Database)?;
+        let rows = admin_repo::list_admins(&mut conn)
+            .await
+            .map_err(|_| IdentityError::Database)?
+            .ok_or(IdentityError::Database)?;
+        let allowed = rows.iter().any(|r| {
+            r.id == actor
+                && r.status == AccountStatus::Active
+                && r.sub_roles.contains(&AdminSubRole::SuperAdmin)
+        });
+        if allowed {
+            Ok(rows)
+        } else {
+            Err(AdminRuleViolation::ActorNotSuperAdmin.into())
+        }
     }
 
     /// US-208 AC1: Super Admin membuat akun admin dengan satu atau lebih sub-peran; akun menunggu aktivasi

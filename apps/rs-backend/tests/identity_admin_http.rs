@@ -1,0 +1,543 @@
+//! Layar kelola admin backoffice `/backoffice/v1/admin-accounts` (F1-T67, US-208 AC1–AC3, AC6, AC7) lewat HTTP
+//! sungguhan: router lengkap proses `api` (`build_router`: penegak kebijakan, validator token realm `admin`,
+//! `pasien`, dan `korporat`, resolver akun di atas PostgreSQL) dan `AdminAccounts` terpasang seperti di `serve`
+//! (tanpa klien Keycloak, ADR-030).
+//!
+//! Skenario: daftar akun (isi, `is_self`, tanpa cache); hanya Super Admin (enam sub-peran lain 403, tanpa token
+//! atau token realm lain 401, use case tidak terpasang 503); ganti sub-peran sukses dengan audit E-11 lengkap
+//! dan bersih dari NIK/email; negatif: akun sendiri (AC3), Auditor terakhir (AC7), Auditor digabung (AC6),
+//! sub-peran kosong/tidak dikenal/tidak berubah, Verifikator tanpa atau dengan NIK salah, akun nonaktif,
+//! akun tidak ada, ID bukan UUID, badan rusak. Tanpa variabel database, test GAGAL.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)] // berkas test
+
+mod audit_support;
+mod common;
+mod files;
+mod identity_support;
+mod valkey_support;
+
+use authz::{AdminSubRole, DenialSink};
+use common::{
+    ADMIN_AUD, ADMIN_ISS, KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys,
+    request, request_json, request_with_body,
+};
+use foundation::{SystemClock, Uuid, new_id};
+use identity_support::new_admin;
+use observability::EnvSource;
+use rs_backend::access_audit::AuditDenialRecorder;
+use rs_backend::app::{AppServices, AppState, build_router};
+use rs_backend::modules::identity::api::{AccountChangeListener, AdminAccounts, IdpNotConfigured};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+
+/// Test yang menyentuh Auditor (aturan "Auditor aktif terakhir") berjalan bergantian.
+static AUDITORS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const LIST: &str = "/backoffice/v1/admin-accounts";
+/// NIK staf sintetis berawalan `99` (bukan kode wilayah nyata).
+const STAFF_NIK: &str = "9900000000000007";
+
+fn secret_url(var: &str) -> String {
+    EnvSource::from_process()
+        .required_secret(var)
+        .unwrap_or_else(|_| panic!("{var} tidak diset: jalankan lewat scripts/db-ephemeral.sh"))
+        .expose()
+        .clone()
+}
+
+struct Fixture {
+    addr: SocketAddr,
+    keys: TestKeys,
+    pool: PgPool,
+    /// Pembaca `audit_outbox` (login relay).
+    relay: PgPool,
+}
+
+impl Fixture {
+    async fn new(configured: bool) -> Self {
+        let pool = PgPoolOptions::new()
+            .max_connections(10)
+            .connect(&secret_url("RS_TEST_DB_APP_URL"))
+            .await
+            .unwrap();
+        let keys = TestKeys::generate();
+        let files = Arc::new(common::unused_file_storage());
+        let mut state = AppState::new(
+            common::TYPE_BASE,
+            Vec::new(),
+            AppServices {
+                pool: pool.clone(),
+                clock: Arc::new(SystemClock),
+                identity: common::unused_identity_services(pool.clone(), Arc::clone(&files)),
+                files,
+                public_content_limit: common::roomy_limiter(),
+                public_image_limit: common::roomy_limiter(),
+                consent_text_limit: common::roomy_limiter(),
+                corporate_hr: common::corporate_hr(common::unreachable_pool()),
+            },
+        );
+        let directory = common::account_directory(pool.clone());
+        if configured {
+            let keyring = crypto::NikBlindIndexKeyring::new(vec![(
+                1,
+                crypto::secret_bytes(vec![7u8; crypto::BLIND_INDEX_KEY_LEN]),
+            )])
+            .unwrap();
+            state = state.with_admin_accounts(
+                AdminAccounts::new(
+                    pool.clone(),
+                    Arc::new(IdpNotConfigured),
+                    Arc::clone(&directory) as Arc<dyn AccountChangeListener>,
+                    Arc::new(SystemClock),
+                )
+                .with_staff_nik_index(Arc::new(keyring)),
+            );
+        }
+        let auth = common::auth_state(&keys, Arc::new(SystemClock));
+        let denials = DenialSink::start(
+            64,
+            2,
+            Some(Arc::new(AuditDenialRecorder::new(
+                pool.clone(),
+                Arc::new(SystemClock),
+            ))),
+        )
+        .unwrap();
+        let app = build_router(state, auth, directory.clone(), directory, denials).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            app.serve_with_peer_addr(listener, std::future::pending())
+                .await
+                .unwrap();
+        });
+        let relay = PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&secret_url("RS_TEST_DB_RELAY_URL"))
+            .await
+            .unwrap();
+        Self {
+            addr,
+            keys,
+            pool,
+            relay,
+        }
+    }
+
+    /// Akun admin aktif dengan sub-peran `roles`; mengembalikan (ID akun, token).
+    async fn admin(&self, roles: &[AdminSubRole]) -> (Uuid, String) {
+        let (id, sub) = new_admin(&self.pool, roles).await;
+        (
+            id,
+            common::token(&self.keys.admin, ADMIN_ISS, ADMIN_AUD, &sub),
+        )
+    }
+
+    async fn get(&self, token: &str) -> Resp {
+        request(
+            self.addr,
+            "GET",
+            LIST,
+            &[&format!("Authorization: Bearer {token}")],
+        )
+        .await
+    }
+
+    async fn put(&self, target: &str, token: &str, body: &Value) -> Resp {
+        request_json(
+            self.addr,
+            "PUT",
+            &format!("{LIST}/{target}/sub-roles"),
+            &[&format!("Authorization: Bearer {token}")],
+            body,
+        )
+        .await
+    }
+}
+
+fn code(r: &Resp) -> String {
+    r.json()["response_code"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+async fn active_roles(pool: &PgPool, id: Uuid) -> Vec<String> {
+    sqlx::query_scalar!(
+        "SELECT sub_role FROM app.rs_admin_role WHERE account_id = $1 AND deleted_at IS NULL \
+         ORDER BY sub_role",
+        id
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn events(pool: &PgPool, id: Uuid) -> Vec<Value> {
+    let all: Vec<Value> =
+        sqlx::query_scalar!("SELECT payload FROM app.audit_outbox ORDER BY occurred_at, id")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    let id = id.to_string();
+    all.into_iter()
+        .filter(|p| p["object_id"].as_str() == Some(id.as_str()))
+        .collect()
+}
+
+fn field_codes(r: &Resp) -> Vec<String> {
+    r.json()["errors"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|e| e["code"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn super_admin_lists_accounts_with_roles_and_is_self() {
+    let f = Fixture::new(true).await;
+    let (sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    let (other, _) = f
+        .admin(&[AdminSubRole::Finance, AdminSubRole::Content])
+        .await;
+    let r = f.get(&token).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let data = r.json()["data"].as_array().unwrap().clone();
+    let find = |id: Uuid| {
+        data.iter()
+            .find(|a| a["account_id"] == id.hyphenated().to_string())
+            .unwrap_or_else(|| panic!("akun {id} tidak ada di daftar"))
+            .clone()
+    };
+    let me = find(sa);
+    assert_eq!(me["is_self"], true);
+    assert_eq!(me["status"], "active");
+    assert_eq!(me["sub_roles"], json!(["super_admin"]));
+    let o = find(other);
+    assert_eq!(o["is_self"], false);
+    assert_eq!(
+        o["sub_roles"],
+        json!(["finance", "content"]),
+        "urutan sub-peran PRD"
+    );
+    assert!(o["email"].as_str().unwrap().contains('@'));
+    assert_eq!(o["full_name"], "Admin Sintetis");
+}
+
+#[tokio::test]
+async fn only_super_admin_can_list_or_change_and_misconfiguration_fails_closed() {
+    let _serial = AUDITORS.lock().await;
+    let f = Fixture::new(true).await;
+    let (target, _) = f.admin(&[AdminSubRole::Content]).await;
+    let target = target.hyphenated().to_string();
+    let body = json!({"sub_roles": ["finance"]});
+    for role in AdminSubRole::ALL
+        .into_iter()
+        .filter(|r| *r != AdminSubRole::SuperAdmin)
+    {
+        let (_, token) = f.admin(&[role]).await;
+        assert_eq!(f.get(&token).await.status, 403, "{role}");
+        let r = f.put(&target, &token, &body).await;
+        assert_eq!(r.status, 403, "{role}");
+        assert_eq!(code(&r), "4030001");
+    }
+    // Tanpa token dan token realm lain: 401.
+    assert_eq!(request(f.addr, "GET", LIST, &[]).await.status, 401);
+    let (_, sub) = new_admin(&f.pool, &[AdminSubRole::SuperAdmin]).await;
+    for (key, iss, aud) in [
+        (&f.keys.pasien, PASIEN_ISS, PASIEN_AUD),
+        (&f.keys.korporat, KORPORAT_ISS, KORPORAT_AUD),
+    ] {
+        let token = common::token(key, iss, aud, &sub);
+        assert_eq!(f.get(&token).await.status, 401);
+        assert_eq!(f.put(&target, &token, &body).await.status, 401);
+    }
+    assert_eq!(
+        active_roles(&f.pool, target.parse().unwrap()).await,
+        ["content"],
+        "penolakan tanpa perubahan"
+    );
+    // Use case tidak terpasang: 503 (gagal tertutup), juga untuk Super Admin.
+    let off = Fixture::new(false).await;
+    let (_, token) = off.admin(&[AdminSubRole::SuperAdmin]).await;
+    assert_eq!(off.get(&token).await.status, 503);
+    assert_eq!(off.put(&target, &token, &body).await.status, 503);
+}
+
+#[tokio::test]
+async fn super_admin_changes_sub_roles_with_clean_audit() {
+    let f = Fixture::new(true).await;
+    let (_sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    let (target, _) = f.admin(&[AdminSubRole::Content]).await;
+    let r = f
+        .put(
+            &target.hyphenated().to_string(),
+            &token,
+            &json!({"sub_roles": ["finance", "customer_service"]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = &r.json()["data"];
+    assert_eq!(d["granted"], json!(["customer_service", "finance"]));
+    assert_eq!(d["revoked"], json!(["content"]));
+    assert_eq!(
+        active_roles(&f.pool, target).await,
+        ["customer_service", "finance"]
+    );
+    let evs = events(&f.relay, target).await;
+    audit_support::assert_events_complete(&evs, &["e_11"]);
+    assert_eq!(evs.len(), 3);
+    let text = serde_json::to_string(&evs).unwrap();
+    assert!(!text.contains("@example.com"), "email tidak boleh di audit");
+    for e in &evs {
+        assert_eq!(e["source_component"], "backoffice");
+        assert!(e["source_ip"].is_string(), "IP klien tercatat");
+    }
+}
+
+#[tokio::test]
+async fn verifier_requires_staff_nik_and_nik_never_reaches_audit_or_response() {
+    let f = Fixture::new(true).await;
+    let (_sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    let (target, _) = f.admin(&[AdminSubRole::Content]).await;
+    let t = target.hyphenated().to_string();
+    // Tanpa NIK dan NIK salah bentuk: 422 per isian, tanpa perubahan.
+    let r = f.put(&t, &token, &json!({"sub_roles": ["verifier"]})).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(field_codes(&r), ["required"]);
+    let r = f
+        .put(
+            &t,
+            &token,
+            &json!({"sub_roles": ["verifier"], "staff_nik": "12345"}),
+        )
+        .await;
+    assert_eq!(r.status, 422);
+    assert_eq!(field_codes(&r), ["invalid_format"]);
+    assert!(
+        !r.body.contains("12345"),
+        "nilai NIK tidak dipantulkan: {}",
+        r.body
+    );
+    assert_eq!(active_roles(&f.pool, target).await, ["content"]);
+    // NIK sah: sukses; hanya blind index tersimpan.
+    let r = f
+        .put(
+            &t,
+            &token,
+            &json!({"sub_roles": ["verifier"], "staff_nik": STAFF_NIK}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(!r.body.contains(STAFF_NIK));
+    assert_eq!(active_roles(&f.pool, target).await, ["verifier"]);
+    let stored = sqlx::query_scalar!(
+        "SELECT staff_nik_bidx FROM app.account WHERE id = $1",
+        target
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert!(stored.is_some());
+    let evs = events(&f.relay, target).await;
+    audit_support::assert_events_complete(&evs, &["e_11"]);
+    assert!(!serde_json::to_string(&evs).unwrap().contains(STAFF_NIK));
+    // Mencabut Verifikator mengosongkan blind index.
+    let r = f.put(&t, &token, &json!({"sub_roles": ["content"]})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let stored = sqlx::query_scalar!(
+        "SELECT staff_nik_bidx FROM app.account WHERE id = $1",
+        target
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert!(stored.is_none());
+}
+
+#[tokio::test]
+async fn business_rules_are_enforced_with_registered_codes() {
+    let _serial = AUDITORS.lock().await;
+    let f = Fixture::new(true).await;
+    let (sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    // AC3: tidak mengubah sub-peran akun sendiri.
+    let r = f
+        .put(
+            &sa.hyphenated().to_string(),
+            &token,
+            &json!({"sub_roles": ["super_admin", "content"]}),
+        )
+        .await;
+    assert_eq!(
+        (r.status, code(&r).as_str()),
+        (409, "4090101"),
+        "{}",
+        r.body
+    );
+    assert_eq!(active_roles(&f.pool, sa).await, ["super_admin"]);
+
+    // AC7: Auditor aktif terakhir. Pastikan hanya satu Auditor aktif dengan menonaktifkan sisa.
+    sqlx::query!(
+        "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() \
+         WHERE id IN (SELECT account_id FROM app.rs_admin_role \
+                      WHERE sub_role = 'auditor' AND deleted_at IS NULL)"
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let (auditor, _) = f.admin(&[AdminSubRole::Auditor]).await;
+    let r = f
+        .put(
+            &auditor.hyphenated().to_string(),
+            &token,
+            &json!({"sub_roles": ["content"]}),
+        )
+        .await;
+    assert_eq!(
+        (r.status, code(&r).as_str()),
+        (409, "4090103"),
+        "{}",
+        r.body
+    );
+    assert_eq!(active_roles(&f.pool, auditor).await, ["auditor"]);
+
+    // AC6: Auditor tidak digabung sub-peran lain (pemisahan tugas).
+    let (staff, _) = f.admin(&[AdminSubRole::Content]).await;
+    let s = staff.hyphenated().to_string();
+    let r = f
+        .put(&s, &token, &json!({"sub_roles": ["auditor", "content"]}))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(field_codes(&r), ["auditor_exclusive"]);
+    assert!(r.body.contains("Pemisahan tugas"));
+
+    // Kosong, tidak dikenal, tidak berubah, isian asing.
+    let r = f.put(&s, &token, &json!({"sub_roles": []})).await;
+    assert_eq!((r.status, field_codes(&r)), (422, vec!["required".into()]));
+    for bad in [
+        json!({"sub_roles": ["root"]}),
+        json!({"sub_roles": "content"}),
+        json!({}),
+        json!({"sub_roles": ["content"], "status": "active"}),
+    ] {
+        let r = f.put(&s, &token, &bad).await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+        assert_eq!(field_codes(&r), ["invalid_format"], "{bad}");
+    }
+    let r = f.put(&s, &token, &json!({"sub_roles": ["content"]})).await;
+    assert_eq!(r.status, 422);
+    assert_eq!(field_codes(&r), ["no_change"]);
+
+    // Akun nonaktif ditolak; akun tidak ada dan ID bukan UUID = 404.
+    let (gone, _) = f.admin(&[AdminSubRole::Content]).await;
+    sqlx::query!(
+        "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() \
+         WHERE id = $1",
+        gone
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let r = f
+        .put(
+            &gone.hyphenated().to_string(),
+            &token,
+            &json!({"sub_roles": ["finance"]}),
+        )
+        .await;
+    assert_eq!(
+        (r.status, code(&r).as_str()),
+        (409, "4090001"),
+        "{}",
+        r.body
+    );
+    let r = f
+        .put(
+            &new_id().hyphenated().to_string(),
+            &token,
+            &json!({"sub_roles": ["finance"]}),
+        )
+        .await;
+    assert_eq!(r.status, 404);
+    let r = f
+        .put("bukan-uuid", &token, &json!({"sub_roles": ["finance"]}))
+        .await;
+    assert_eq!(r.status, 404);
+    assert_eq!(active_roles(&f.pool, staff).await, ["content"]);
+    assert!(
+        events(&f.relay, staff).await.is_empty(),
+        "penolakan tidak menulis audit perubahan"
+    );
+}
+
+#[tokio::test]
+async fn malformed_bodies_are_rejected_before_any_change() {
+    let f = Fixture::new(true).await;
+    let (_, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    let (target, _) = f.admin(&[AdminSubRole::Content]).await;
+    let path = format!("{LIST}/{}/sub-roles", target.hyphenated());
+    let auth = format!("Authorization: Bearer {token}");
+    let r = request_with_body(
+        f.addr,
+        "PUT",
+        &path,
+        &[&auth, "Content-Type: application/json"],
+        Some(b"{bukan json"),
+    )
+    .await;
+    assert_eq!(r.status, 400, "{}", r.body);
+    let r = request_with_body(
+        f.addr,
+        "PUT",
+        &path,
+        &[&auth, "Content-Type: text/plain"],
+        Some(br#"{"sub_roles":["finance"]}"#),
+    )
+    .await;
+    assert_eq!(r.status, 415);
+    assert_eq!(active_roles(&f.pool, target).await, ["content"]);
+}
+
+#[tokio::test]
+async fn demoted_super_admin_is_rejected_even_with_a_still_valid_token() {
+    let f = Fixture::new(true).await;
+    let (sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    // Sub-perannya dicabut di database sesudah token terbit (token tetap berlaku sampai kedaluwarsa).
+    sqlx::query!(
+        "UPDATE app.rs_admin_role SET deleted_at = now(), deleted_by = $1, delete_reason = 'uji' \
+         WHERE account_id = $1",
+        sa
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let (target, _) = f.admin(&[AdminSubRole::Content]).await;
+    let r = f
+        .put(
+            &target.hyphenated().to_string(),
+            &token,
+            &json!({"sub_roles": ["finance"]}),
+        )
+        .await;
+    assert!(
+        matches!(r.status, 401 | 403),
+        "status {}: {}",
+        r.status,
+        r.body
+    );
+    assert_eq!(active_roles(&f.pool, target).await, ["content"]);
+}

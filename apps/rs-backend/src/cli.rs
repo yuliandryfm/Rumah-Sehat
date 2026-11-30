@@ -12,8 +12,8 @@ use crate::config::{
 use crate::http_support::EnvelopeRenderer;
 use crate::modules::audit_log::api::{AuditLogReader, reader_pool};
 use crate::modules::identity::api::{
-    AccountDirectory, CorporateHrAccounts, EmailQuota, PatientRegistrationGuard,
-    ProvisionerNotConfigured,
+    AccountChangeListener, AccountDirectory, AdminAccounts, CorporateHrAccounts, EmailQuota,
+    IdpNotConfigured, PatientRegistrationGuard, ProvisionerNotConfigured,
 };
 use crate::modules::platform::api::{
     DatabaseReadiness, FileStorage, QpdfInspector, ReadinessCheck,
@@ -684,6 +684,7 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     )
     .await
     .map_err(setup_failed)?;
+    let staff_nik_index = identity.blind_index();
     // Resolver akun + penjaga sesi yang dicabut (F1-T33): Valkey dengan cadangan PostgreSQL (RT-18).
     let directory = Arc::new(AccountDirectory::new(
         pool.clone(),
@@ -709,6 +710,15 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         Arc::clone(&directory),
         Arc::new(ProvisionerNotConfigured),
     ));
+    // Kelola akun admin (F1-T67, US-208): daftar dan ganti sub-peran. `api` tanpa klien Keycloak
+    // `manage-users` (ADR-030, TD-26): pembuatan dan penonaktifan lewat HTTP belum dipasang.
+    let admin_accounts = AdminAccounts::new(
+        pool.clone(),
+        Arc::new(IdpNotConfigured),
+        Arc::clone(&directory) as Arc<dyn AccountChangeListener>,
+        Arc::clone(&clock),
+    )
+    .with_staff_nik_index(staff_nik_index);
     let production =
         config.files.object_storage.deployment == object_storage::Deployment::Production;
     let mut readiness: Vec<Arc<dyn ReadinessCheck>> =
@@ -746,6 +756,7 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         Some(rate_valkey),
         Some(email_quota),
     ));
+    let state = state.with_admin_accounts(admin_accounts);
     let state = match audit_reader {
         Some(reader) => state.with_audit_log(reader),
         None => state,

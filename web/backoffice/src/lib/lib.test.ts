@@ -78,6 +78,6 @@ describe("navigasi menurut sub-peran", () => {
   });
 
   test("daftar menu bawaan hanya memuat tautan ke halaman yang ada (Beranda, Konten F1-T95, Verifikasi F1-T64, Audit log US-1502)", () => {
-    expect(ITEM_NAV.map((i) => i.href)).toEqual(["/", "/konten", "/verifikasi", "/verifikasi-perusahaan", "/audit-log"]);
+    expect(ITEM_NAV.map((i) => i.href)).toEqual(["/", "/konten", "/verifikasi", "/verifikasi-perusahaan", "/audit-log", "/kelola-admin"]);
   });
 });

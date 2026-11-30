@@ -106,7 +106,8 @@ pub struct OpsApiDoc;
         (name = "cms", description = "Konten (CMS) aplikasi dan situs"),
         (name = "identity-verification", description = "Verifikasi identitas oleh Verifikator (US-201)"),
         (name = "corporate-verification", description = "Verifikasi perusahaan oleh Verifikator (US-1902)"),
-        (name = "audit-log", description = "Halaman Audit Log, hanya baca, untuk Auditor dan Super Admin (US-1502)")
+        (name = "audit-log", description = "Halaman Audit Log, hanya baca, untuk Auditor dan Super Admin (US-1502)"),
+        (name = "admin-accounts", description = "Kelola akun admin dan sub-peran, hanya Super Admin (US-208)")
     ),
     modifiers(&BearerAuth)
 )]

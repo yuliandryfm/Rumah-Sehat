@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.rs_admin_role SET deleted_at = now(), deleted_by = $1, delete_reason = 'uji' WHERE account_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bcf607c4ff2149cc2dae90194e7a1476973405b5bf337eb8ea05f771f3441b62"
+}
