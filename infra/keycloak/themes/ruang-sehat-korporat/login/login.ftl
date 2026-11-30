@@ -93,7 +93,8 @@
                     <span class="rs-daftar__judul">${msg("rsBelumTerdaftar")}</span>
                     <span class="rs-daftar__isi">${msg("rsSiapkanDokumen")}</span>
                 </div>
-                <#if rsDaftarUrl?starts_with("https://") || rsDaftarUrl?starts_with("http://127.0.0.1") || rsDaftarUrl?starts_with("http://localhost")>
+                <#-- Loopback harus host persis (TD-81): awalan saja menerima http://127.0.0.1.contoh.com atau http://localhost.contoh.com. -->
+                <#if rsDaftarUrl?starts_with("https://") || rsDaftarUrl?matches("^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?([/?#].*)?$")>
                     <a id="kc-daftar-perusahaan" href="${rsDaftarUrl}" target="_blank" rel="noopener noreferrer" class="rs-tombol rs-tombol--sekunder">${msg("rsDaftarkan")}</a>
                 </#if>
             </div>

@@ -9,6 +9,19 @@ pub(super) fn manage_content() -> Policy {
     Policy::rs_admin(&[AdminSubRole::Content])
 }
 
+/// Tiket keluhan sisi pasien (`/patient/v1/complaints`, US-1103): hanya akun berjenis pasien. Kepemilikan tiket
+/// diperiksa per objek di service (KU-03: milik orang lain = 404), bukan di kebijakan ini.
+pub(super) fn complaint_patient() -> Policy {
+    Policy::patient()
+}
+
+/// Tiket keluhan sisi Layanan Pelanggan (`/backoffice/v1/complaints`, US-1104): hanya admin Ruang Sehat bersub-peran
+/// Layanan Pelanggan. Sub-peran lain, termasuk Super Admin, tidak otomatis berhak; penolakan dijawab `403` dan
+/// dicatat di security log oleh middleware kebijakan (default deny).
+pub(super) fn complaint_staff() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::CustomerService])
+}
+
 /// Konten situs yang sedang tayang: tanpa login, alasan sah "konten yang memang publik" (ADR-012 butir 3,
 /// UP-21); hanya baca, dengan batas laju (ADR-027 butir 5).
 pub(super) fn public_content() -> Policy {

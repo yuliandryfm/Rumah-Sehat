@@ -31,8 +31,16 @@ tables = [
 tables = ["consent_text_version", "consent_item", "consent_record"]
 
 # A15.4 konten CMS (F1-T91): modul "Konten dan layanan pelanggan" (docs/04-arsitektur.md §3; kode modul 11).
+# A16 layanan pelanggan (US-1103/US-1104, CR-047): tiket keluhan, riwayat dan proyeksi status, pesan, penerusan rekanan.
 [modules.content_support]
-tables = ["cms_content"]
+tables = [
+  "cms_content",
+  "complaint_ticket",
+  "complaint_ticket_status_event",
+  "complaint_ticket_state",
+  "complaint_ticket_message",
+  "complaint_ticket_forward",
+]
 
 # A20 layanan korporat K1 (F1-T98, F1-T99): modul Korporat (ADR-028 butir 1; belum ada baris di
 # docs/04-arsitektur.md §3, komentar kelas memakai module:korporat).

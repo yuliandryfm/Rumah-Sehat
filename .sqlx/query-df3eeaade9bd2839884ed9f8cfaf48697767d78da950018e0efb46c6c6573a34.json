@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM app.complaint_ticket t\n           JOIN app.complaint_ticket_state s ON s.complaint_ticket_id = t.id\n           WHERE t.patient_id = $1 AND s.status <> 'closed'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "df3eeaade9bd2839884ed9f8cfaf48697767d78da950018e0efb46c6c6573a34"
+}

@@ -116,10 +116,18 @@ impl EncryptionContext {
         container_type: ContainerType::StatusNote,
     };
 
+    /// `complaint_ticket_message.body_enc`: teks pesan tiket keluhan (dapat memuat data kesehatan yang
+    /// ditulis pasien), wadah `complaint_ticket` (DD §0.7, A16.4; KEPUTUSAN-43; migrasi US-1103).
+    pub const COMPLAINT_TICKET_MESSAGE_BODY: Self = Self {
+        id: "complaint_ticket_message.body_enc",
+        container_type: ContainerType::ComplaintTicket,
+    };
+
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
         Self::IDENTITY_VERIFICATION_REQUEST_STATUS_EVENT_NOTE,
+        Self::COMPLAINT_TICKET_MESSAGE_BODY,
     ];
 
     /// Pengenal logis kolom.
