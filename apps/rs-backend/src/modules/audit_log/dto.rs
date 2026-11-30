@@ -62,6 +62,42 @@ pub(super) struct AuditListParams {
     pub(super) limit: Option<i64>,
 }
 
+/// Parameter ekspor CSV (US-1503 AC1): filter yang sama dengan daftar event (US-1502), tanpa `cursor` dan `limit`
+/// (berkas memuat seluruh hasil filter, paling banyak batas baris ekspor).
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub(super) struct AuditExportParams {
+    /// Awal rentang waktu aksi (RFC 3339 dengan offset; `+` ditulis `%2B`).
+    #[param(example = "2027-03-01T00:00:00Z")]
+    pub(super) occurred_from: Option<String>,
+    /// Akhir rentang waktu aksi (RFC 3339 dengan offset), inklusif.
+    #[param(example = "2027-03-31T16:59:59Z")]
+    pub(super) occurred_to: Option<String>,
+    /// ID akun aktor (UUID).
+    pub(super) actor_account_id: Option<String>,
+    /// Peran aktor (kode, misalnya `verifier`).
+    #[param(pattern = "^[a-z][a-z0-9_]{0,63}$")]
+    pub(super) actor_role: Option<String>,
+    /// Jenis event PRD §7.1 (`e_01` sampai `e_18`).
+    #[param(pattern = "^e_(0[1-9]|1[0-8])$")]
+    pub(super) event_code: Option<String>,
+    /// Jenis objek (kode).
+    #[param(pattern = "^[a-z][a-z0-9_]{0,63}$")]
+    pub(super) object_type: Option<String>,
+    /// ID objek (sama persis).
+    #[param(pattern = "^[A-Za-z0-9._:-]{1,128}$")]
+    pub(super) object_id: Option<String>,
+    /// ID subjek data (UUID): pasien atau anggota keluarga yang datanya terkena.
+    pub(super) subject_id: Option<String>,
+    /// Hasil aksi.
+    #[param(inline)]
+    pub(super) outcome: Option<AuditOutcomeParam>,
+    /// Alamat IP sumber (IPv4 atau IPv6, sama persis).
+    #[param(example = "203.0.113.7")]
+    pub(super) source_ip: Option<String>,
+}
+
 /// Hasil aksi (PRD §7.2 "Hasil").
 #[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -305,6 +341,27 @@ pub(super) struct AuditSyncStatusEnvelope {
     #[schema(example = "Berhasil")]
     response_description: String,
     data: AuditSyncStatusDto,
+    #[schema(nullable = false)]
+    correlation_id: Option<String>,
+}
+
+/// Hak ekspor akun pemanggil: hanya Auditor yang mendapat jawaban ini (sub-peran lain `403`). Dipakai UI untuk
+/// menampilkan tombol ekspor; bukan kontrol akses (rute ekspor menegakkan sendiri).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct AuditExportAccessDto {
+    /// Selalu `true`.
+    pub(super) allowed: bool,
+}
+
+/// Bentuk dokumentasi respons hak ekspor.
+#[derive(ToSchema)]
+#[allow(dead_code)] // hanya untuk pembangkitan skema
+pub(super) struct AuditExportAccessEnvelope {
+    #[schema(example = "2000000")]
+    response_code: String,
+    #[schema(example = "Berhasil")]
+    response_description: String,
+    data: AuditExportAccessDto,
     #[schema(nullable = false)]
     correlation_id: Option<String>,
 }

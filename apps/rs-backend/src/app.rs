@@ -392,11 +392,22 @@ mod tests {
     fn every_backoffice_route_requires_exactly_one_sub_role() {
         let router = backoffice_router();
         let entries: Vec<_> = router.registry().iter().collect();
+        // + 2 ekspor Audit Log khusus Auditor (US-1503: CSV dan hak ekspor)
         // + 6 tiket keluhan (US-1104: antrean, detail, status, balasan, penerusan, catatan tanggapan rekanan)
         // + 3 Audit Log (US-1502)
-        assert_eq!(entries.len(), 32);
+        assert_eq!(entries.len(), 34);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
+            if path.starts_with("/backoffice/v1/audit-export") {
+                // trace: US-1503 AC2 (ekspor Audit Log hanya Auditor, Super Admin ditolak), US-1504 AC1 (hanya baca)
+                assert_eq!(method, "GET", "{path}");
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::Auditor]),
+                    "{path}"
+                );
+                continue;
+            }
             if path.starts_with("/backoffice/v1/audit-") {
                 // trace: US-1502 AC3 (Audit Log hanya Auditor dan Super Admin), US-1504 AC1 (hanya baca)
                 assert_eq!(method, "GET", "{path}");

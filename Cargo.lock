@@ -424,6 +424,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "csv-safe"
+version = "0.1.0"
+
+[[package]]
 name = "ctutils"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1451,6 +1455,7 @@ dependencies = [
  "axum",
  "bytes",
  "crypto",
+ "csv-safe",
  "email-relay",
  "envelope",
  "foundation",
