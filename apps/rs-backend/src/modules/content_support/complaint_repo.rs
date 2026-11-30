@@ -202,14 +202,19 @@ pub(super) async fn open_ticket_count(pool: &PgPool, patient_id: Uuid) -> Result
     .map_err(map_db)
 }
 
-/// Jumlah pesan satu tiket (batas teknis pesan per tiket); dibaca di transaksi yang sudah mengunci proyeksi.
+/// Jumlah pesan satu tiket di satu sisi (batas teknis pesan per tiket): `patient_side` = pesan pasien, selain itu
+/// pesan staf (balasan, catatan penerusan, catatan tanggapan rekanan). Dibaca di transaksi yang sudah mengunci
+/// proyeksi. Dua sisi dihitung terpisah supaya pasien yang memenuhi batasnya tidak menghalangi staf.
 pub(super) async fn message_count(
     conn: &mut PgConnection,
     ticket_id: Uuid,
+    patient_side: bool,
 ) -> Result<i64, RepoError> {
     sqlx::query_scalar!(
-        r#"SELECT count(*) AS "n!" FROM app.complaint_ticket_message WHERE complaint_ticket_id = $1"#,
+        r#"SELECT count(*) AS "n!" FROM app.complaint_ticket_message
+           WHERE complaint_ticket_id = $1 AND (author_type = 'patient') = $2"#,
         ticket_id,
+        patient_side,
     )
     .fetch_one(conn)
     .await

@@ -23,7 +23,8 @@ pub struct ComplaintLimits {
     pub replies_per_day: i64,
     /// Tiket yang belum Selesai per pasien (dihitung dari database).
     pub open_tickets: i64,
-    /// Pesan per tiket (batas teknis; sekaligus batas ukuran respons detail).
+    /// Pesan per tiket per sisi (pasien, dan staf termasuk catatan rekanan; dihitung terpisah, batas teknis
+    /// sekaligus batas ukuran respons detail).
     pub messages_per_ticket: i64,
 }
 

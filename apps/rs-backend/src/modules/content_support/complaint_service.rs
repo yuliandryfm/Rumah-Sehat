@@ -33,6 +33,10 @@ use super::complaint_repo::{
 };
 use super::error::ContentError;
 use crate::modules::profile::api::{self as profile, ProfileError};
+use audit::{
+    Actor as AuditActor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, ObjectPolicy,
+    ObjectRef, Outcome, Source, SourceComponent, Subject, in_audited_tx,
+};
 use authz::{AccountType, AdminSubRole, Principal};
 use crypto::{
     Container, ContainerType, CryptoError, DataKey, DataKeyring, EncryptionContext, fill_random,
@@ -42,7 +46,9 @@ use envelope::{FieldError, Meta};
 use foundation::{Clock, CorrelationId, Uuid, new_id};
 use sqlx::{PgConnection, PgPool};
 use status_flow::TransitionError;
+use std::convert::Infallible;
 use std::fmt;
+use std::net::IpAddr;
 use std::time::Duration;
 use time::OffsetDateTime;
 use valkey::Valkey;
@@ -85,16 +91,164 @@ async fn count_within(
     Ok(())
 }
 
-/// Batas pesan per tiket (teknis), dibaca setelah proyeksi dikunci.
+/// Batas pesan per tiket (teknis) untuk satu sisi, dibaca setelah proyeksi dikunci. Sisi pasien dan sisi staf
+/// dihitung terpisah (tiket yang dipenuhi pasien tetap dapat dibalas dan diteruskan staf).
 async fn ensure_room(
     conn: &mut PgConnection,
     ctx: &Ctx<'_>,
     ticket_id: Uuid,
+    patient_side: bool,
 ) -> Result<(), ContentError> {
-    if repo::message_count(conn, ticket_id).await? >= ctx.limits.messages_per_ticket {
+    if repo::message_count(conn, ticket_id, patient_side).await? >= ctx.limits.messages_per_ticket {
         return Err(ContentError::RateLimited);
     }
     Ok(())
+}
+
+/// Objek tiket pada event akses (tanpa nilai field: E-05 hanya mencatat akses, bukan isi pesan).
+static COMPLAINT_ACCESS: ObjectPolicy = ObjectPolicy::non_clinical("complaint_ticket", &[]);
+
+const OPENED_ACTION: &str = "complaint_ticket_opened";
+const DENIED_ACTION: &str = "complaint_ticket_open_denied";
+const FAILED_AUDIT_ATTEMPTS: usize = 3;
+
+/// Subjek data tiket = penerima layanan pemilik akun milik pasien pengaju (PRD §7.2: subjek adalah orang;
+/// `subject_kind` hanya `care_recipient`/`rme_patient`). Tanpa pemilik = galat internal (gagal-tertutup).
+async fn owner_subject(ctx: &Ctx<'_>, patient_id: Uuid) -> Result<Subject, ContentError> {
+    let owner = profile::owner_care_recipient_of_patient(ctx.pool, patient_id)
+        .await
+        .map_err(|_| ContentError::Unavailable)?
+        .ok_or(ContentError::Internal("audit_subject_missing"))?;
+    Ok(Subject::care_recipient(owner))
+}
+
+/// Event E-05 atas satu tiket: pelaku, ID tiket, ID subjek data, sumber (komponen dan IP); tanpa teks pesan.
+fn access_event(
+    principal: &Principal,
+    ip: IpAddr,
+    ticket_id: Uuid,
+    subject: Subject,
+    action: &str,
+    outcome: Outcome,
+) -> Result<AuditEvent, ContentError> {
+    let code = |v: &str| Code::new(v).map_err(|_| ContentError::Internal("audit_code"));
+    let roles = principal
+        .sub_roles()
+        .iter()
+        .map(|r| code(r.as_str()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let actor = AuditActor::account(
+        principal.account_id(),
+        code(principal.account_type().as_str())?,
+        roles,
+    );
+    let component = match principal.account_type() {
+        AccountType::Patient => SourceComponent::PatientApp,
+        AccountType::HealthWorker => SourceComponent::PractitionerApp,
+        AccountType::RsAdmin => SourceComponent::Backoffice,
+        AccountType::PartnerAdmin => SourceComponent::PartnerPortal,
+        AccountType::CorporateAdmin => SourceComponent::CorporatePortal,
+    };
+    let context = AuditContext::new(
+        principal.correlation_id(),
+        Source::component(component).ip(ip),
+    );
+    Ok(AuditEvent::new(
+        EventCode::E05,
+        code(action)?,
+        actor,
+        ObjectRef::with_uuid(&COMPLAINT_ACCESS, ticket_id),
+    )
+    .subject(subject)
+    .outcome(outcome)
+    .context(&context))
+}
+
+async fn write_event(ctx: &Ctx<'_>, event: AuditEvent) -> Result<(), ContentError> {
+    in_audited_tx(ctx.pool, ctx.clock, move |_conn| {
+        Box::pin(async move { Ok::<_, Infallible>(((), vec![event])) })
+    })
+    .await
+    .map_err(|e| match e {
+        AuditedTxError::Work(never) => match never {},
+        AuditedTxError::Audit(_) => ContentError::Internal("audit"),
+        AuditedTxError::Database { .. } => ContentError::Unavailable,
+    })
+}
+
+/// KEPUTUSAN-580 (menyelesaikan TD-95): staf membuka isi tiket = E-05 berhasil yang SUDAH di-commit ke outbox sebelum
+/// isi pesan didekripsi (pola `document_photo_url`): gagal mencatat = tanpa data. IP klien wajib (fail-closed).
+async fn audit_staff_open(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    header: &TicketHeader,
+) -> Result<(), ContentError> {
+    let ip = principal
+        .client_ip()
+        .ok_or(ContentError::Internal("client_ip_missing"))?;
+    let subject = owner_subject(ctx, header.patient_id).await?;
+    let event = access_event(
+        principal,
+        ip,
+        header.id,
+        subject,
+        OPENED_ACTION,
+        Outcome::success(),
+    )?;
+    write_event(ctx, event).await
+}
+
+/// Tiket milik pasien pemanggil. Bila bukan miliknya, jawaban `NotFound` identik untuk tiket tidak ada dan tiket
+/// pasien lain (KU-03); khusus tiket pasien lain yang benar-benar ada dicatat E-05 hasil gagal (`access_denied`)
+/// atas subjek pemiliknya, tanpa mengubah jawaban.
+async fn owned_or_audit(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    ticket_id: Uuid,
+    patient_id: Uuid,
+) -> Result<TicketHeader, ContentError> {
+    if let Some(h) = repo::owned_ticket(ctx.pool, ticket_id, patient_id).await? {
+        return Ok(h);
+    }
+    if audit_foreign_attempt(ctx, principal, ticket_id)
+        .await
+        .is_err()
+    {
+        // Jawaban tetap 404; hanya kegagalan mencatat yang dilaporkan di log (tanpa ID).
+        tracing::error!("complaint_denied_access_audit_not_written");
+    }
+    Err(ContentError::NotFound)
+}
+
+async fn audit_foreign_attempt(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    ticket_id: Uuid,
+) -> Result<(), ContentError> {
+    let Some(foreign) = repo::any_ticket(ctx.pool, ticket_id).await? else {
+        return Ok(());
+    };
+    let ip = principal
+        .client_ip()
+        .ok_or(ContentError::Internal("client_ip_missing"))?;
+    let subject = owner_subject(ctx, foreign.patient_id).await?;
+    let reason = Code::new("access_denied").map_err(|_| ContentError::Internal("audit_code"))?;
+    let event = access_event(
+        principal,
+        ip,
+        ticket_id,
+        subject,
+        DENIED_ACTION,
+        Outcome::failure(reason),
+    )?;
+    let mut last = Ok(());
+    for _ in 0..FAILED_AUDIT_ATTEMPTS {
+        last = write_event(ctx, event.clone()).await;
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
 }
 
 /// Cursor antrean staf: `<mikrodetik unix>.<UUID>` dari baris terakhir halaman (nilai, bukan baca ulang ID).
@@ -533,11 +687,15 @@ pub(super) async fn own_ticket(
     ticket_id: Uuid,
 ) -> Result<PatientTicketView, ContentError> {
     let (_, patient_id) = require_patient(ctx, principal).await?;
-    let header = repo::owned_ticket(ctx.pool, ticket_id, patient_id)
-        .await?
-        .ok_or(ContentError::NotFound)?;
+    let header = owned_or_audit(ctx, principal, ticket_id, patient_id).await?;
     let summary = summary(&header)?;
-    let rows = repo::messages(ctx.pool, ticket_id, true, ctx.limits.messages_per_ticket).await?;
+    let rows = repo::messages(
+        ctx.pool,
+        ticket_id,
+        true,
+        ctx.limits.messages_per_ticket.saturating_mul(2),
+    )
+    .await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
     let can_reply =
         summary.status != TicketStatus::Closed || may_reopen(summary.status_since, ctx.clock.now());
@@ -578,10 +736,7 @@ pub(super) async fn patient_reply(
 ) -> Result<ReplyAccepted, ContentError> {
     let (account_id, patient_id) = require_patient(ctx, principal).await?;
     let body = normalize_body("body", body).map_err(validation)?;
-    let header = repo::owned_ticket(ctx.pool, ticket_id, patient_id)
-        .await?
-        .ok_or(ContentError::NotFound)?;
-    count_within(ctx, "reply", patient_id, ctx.limits.replies_per_day).await?;
+    let header = owned_or_audit(ctx, principal, ticket_id, patient_id).await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
     let message_id = new_id();
     let body_enc = seal_body(key.as_ref(), message_id, &body)?;
@@ -591,7 +746,6 @@ pub(super) async fn patient_reply(
     let locked = repo::lock_state(&mut tx, ticket_id)
         .await?
         .ok_or(ContentError::NotFound)?;
-    ensure_room(&mut tx, ctx, ticket_id).await?;
     let status = status_of(&locked.status)?;
     let back_to_queue = match status {
         TicketStatus::New | TicketStatus::InProgress => false,
@@ -603,6 +757,9 @@ pub(super) async fn patient_reply(
             true
         }
     };
+    ensure_room(&mut tx, ctx, ticket_id, true).await?;
+    // Kuota harian dipakai SETELAH jendela 7 hari dan batas pesan lolos: balasan yang ditolak tidak memakai kuota.
+    count_within(ctx, "reply", patient_id, ctx.limits.replies_per_day).await?;
     repo::insert_message(
         &mut tx,
         &NewMessage {
@@ -708,8 +865,16 @@ pub(super) async fn staff_ticket(
     let header = repo::any_ticket(ctx.pool, ticket_id)
         .await?
         .ok_or(ContentError::NotFound)?;
+    // E-05 di-commit SEBELUM isi pesan dibaca dan didekripsi (KEPUTUSAN-580).
+    audit_staff_open(ctx, principal, &header).await?;
     let summary = summary(&header)?;
-    let rows = repo::messages(ctx.pool, ticket_id, false, ctx.limits.messages_per_ticket).await?;
+    let rows = repo::messages(
+        ctx.pool,
+        ticket_id,
+        false,
+        ctx.limits.messages_per_ticket.saturating_mul(2),
+    )
+    .await?;
     let forwards = repo::forwards(ctx.pool, ticket_id).await?;
     let events = repo::status_events(ctx.pool, ticket_id).await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
@@ -800,7 +965,7 @@ pub(super) async fn staff_reply(
     if status_of(&locked.status)? == TicketStatus::Closed {
         return Err(ContentError::StatusConflict);
     }
-    ensure_room(&mut tx, ctx, ticket_id).await?;
+    ensure_room(&mut tx, ctx, ticket_id, false).await?;
     repo::insert_message(
         &mut tx,
         &NewMessage {
@@ -847,7 +1012,7 @@ pub(super) async fn forward_to_partner(
     if status_of(&locked.status)? == TicketStatus::Closed {
         return Err(ContentError::StatusConflict);
     }
-    ensure_room(&mut tx, ctx, ticket_id).await?;
+    ensure_room(&mut tx, ctx, ticket_id, false).await?;
     repo::insert_forward(&mut tx, new_id(), now, account_id, ticket_id, partner_id).await?;
     repo::insert_message(
         &mut tx,
@@ -888,7 +1053,7 @@ pub(super) async fn record_partner_response(
     if status_of(&locked.status)? == TicketStatus::Closed {
         return Err(ContentError::StatusConflict);
     }
-    ensure_room(&mut tx, ctx, ticket_id).await?;
+    ensure_room(&mut tx, ctx, ticket_id, false).await?;
     if !repo::has_forward(&mut tx, ticket_id).await? {
         return Err(validation(FieldError::new(
             "ticket",

@@ -19,11 +19,13 @@
     clippy::indexing_slicing
 )] // berkas test
 
+mod audit_support;
 mod common;
 mod files;
 mod identity_support;
 mod valkey_support;
 
+use audit_support::assert_event_complete;
 use authz::{AdminSubRole, DenialSink};
 use common::{ADMIN_AUD, ADMIN_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, request, request_json};
 use crypto::{Keyring, KeyringConfig, System};
@@ -189,6 +191,12 @@ impl Fixture {
         self.admin_token(&sub)
     }
 
+    /// Akun Layanan Pelanggan: (ID akun, token).
+    async fn staff_with_id(&self) -> (Uuid, String) {
+        let (id, sub) = new_admin(&self.pool, &[AdminSubRole::CustomerService]).await;
+        (id, self.admin_token(&sub))
+    }
+
     async fn staff(&self) -> String {
         self.staff_with(&[AdminSubRole::CustomerService]).await
     }
@@ -268,6 +276,27 @@ impl Fixture {
         .await
         .unwrap()
     }
+}
+
+/// Payload E-05 di `audit_outbox` (dibaca role relay) atas tiket `ticket` dengan aksi `action`.
+async fn e05_payloads(ticket: Uuid, action: &str) -> Vec<Value> {
+    let url = observability::EnvSource::from_process()
+        .required_secret("RS_TEST_DB_RELAY_URL")
+        .unwrap_or_else(|_| panic!("RS_TEST_DB_RELAY_URL tidak diset"));
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(url.expose())
+        .await
+        .unwrap();
+    sqlx::query_scalar::<_, Value>(
+        "SELECT payload FROM app.audit_outbox WHERE payload ->> 'event_code' = 'e_05' \
+         AND payload ->> 'object_id' = $1 AND payload ->> 'action_name' = $2 ORDER BY occurred_at, id",
+    )
+    .bind(ticket.hyphenated().to_string())
+    .bind(action)
+    .fetch_all(&pool)
+    .await
+    .unwrap()
 }
 
 fn code(r: &Resp) -> String {
@@ -466,6 +495,12 @@ async fn patient_cannot_see_or_reply_to_another_patients_ticket() {
     let f = Fixture::new().await;
     let a = new_patient(&f.pool).await;
     let b = new_patient(&f.pool).await;
+    // Tiket pasien B dibuat LEBIH DULU, lalu tiket A (terbaru): cursor tiket A untuk B harus kosong, bukan
+    // "tiket B yang lebih lama" (uji L-3: filter pasien pada subquery cursor).
+    let (own_b, _) = f.create(&b, "Keluhan pasien B (sintetis)").await;
+    f.clock.advance(Duration::minutes(1));
+    let (own_b2, _) = f.create(&b, "Keluhan kedua pasien B (sintetis)").await;
+    f.clock.advance(Duration::minutes(1));
     let (ticket, _) = f.create(&a, "Keluhan pasien A (sintetis)").await;
     let missing = new_id();
 
@@ -495,13 +530,32 @@ async fn patient_cannot_see_or_reply_to_another_patients_ticket() {
     assert_eq!(f.message_count(ticket).await, before);
     assert_eq!(f.db_status(ticket).await, "new");
 
-    // Daftar B kosong. Setelah B punya tiket sendiri, cursor berisi ID tiket A tetap menghasilkan halaman kosong
-    // (tidak membocorkan urutan tiket A), sedangkan tanpa cursor tiket B tampil.
-    let r = f.get(OWN, &f.patient_token(&b)).await;
-    assert_eq!(r.json()["data"].as_array().unwrap().len(), 0);
-    let (own_b, _) = f.create(&b, "Keluhan pasien B (sintetis)").await;
-    f.clock.advance(Duration::minutes(1));
-    let (own_b2, _) = f.create(&b, "Keluhan kedua pasien B (sintetis)").await;
+    // KEPUTUSAN-580: percobaan membuka dan membalas tiket pasien lain tercatat E-05 hasil gagal atas subjek
+    // pemilik tiket; tiket yang tidak ada tidak menghasilkan event. Jawaban tetap 404 yang sama (di atas).
+    let denied = e05_payloads(ticket, "complaint_ticket_open_denied").await;
+    assert_eq!(denied.len(), 2, "satu untuk detail, satu untuk balasan");
+    for p in &denied {
+        assert_event_complete(p, "e_05");
+        assert_eq!(p["outcome_reason_code"], "access_denied");
+        assert_eq!(
+            p["subjects"][0]["subject_id"],
+            a.owner_care_recipient_id.hyphenated().to_string()
+        );
+        let text = p.to_string();
+        assert!(!text.contains("pasien A") && !text.contains("bukan pemilik"));
+        assert!(
+            text.contains(&b.account_id.hyphenated().to_string()),
+            "pelaku = pasien B"
+        );
+    }
+    assert!(
+        e05_payloads(missing, "complaint_ticket_open_denied")
+            .await
+            .is_empty()
+    );
+
+    // Daftar B hanya tiket B. Cursor berisi ID tiket A (lebih baru dari semua tiket B) menghasilkan halaman kosong,
+    // tidak membocorkan urutan tiket A.
     let r = f.get(OWN, &f.patient_token(&b)).await;
     assert_eq!(
         ids(&r),
@@ -514,8 +568,24 @@ async fn patient_cannot_see_or_reply_to_another_patients_ticket() {
         .get(&format!("{OWN}?cursor={ticket}"), &f.patient_token(&b))
         .await;
     assert_eq!(r.status, 200);
-    assert_eq!(r.json()["data"].as_array().unwrap().len(), 0);
+    assert_eq!(r.json()["data"], json!([]));
     assert_eq!(r.json()["meta"]["has_more"], false);
+    // Bukti bahwa data uji membedakan: tanpa filter pasien pada subquery cursor (mutasi), query yang sama
+    // mengembalikan tiket B. Jadi test di atas GAGAL bila filter itu dibuang.
+    let leaked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.complaint_ticket t WHERE t.patient_id = \
+             (SELECT id FROM app.patient WHERE account_id = $1) \
+           AND (t.created_at, t.id) < (SELECT c.created_at, c.id FROM app.complaint_ticket c WHERE c.id = $2)",
+    )
+    .bind(b.account_id)
+    .bind(ticket)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        leaked, 2,
+        "tanpa filter pasien cursor A akan membocorkan tiket B"
+    );
     // Cursor milik B sendiri bekerja (kontrol positif).
     let r = f
         .get(&format!("{OWN}?cursor={own_b2}"), &f.patient_token(&b))
@@ -1193,19 +1263,18 @@ async fn ticket_limits_are_enforced_per_patient_and_per_day() {
     assert_eq!(n, 3);
 }
 
-// trace: security M-1 (balasan per hari dan pesan per tiket)
+// trace: security M-1 (kuota balasan per hari; batas pesan per sisi diuji di test berikutnya)
 #[tokio::test]
-async fn reply_limits_and_message_cap_are_enforced() {
+async fn daily_reply_quota_is_enforced() {
     let f = Fixture::with(Options {
         limits: ComplaintLimits {
             replies_per_day: 2,
-            messages_per_ticket: 4,
+            messages_per_ticket: 200,
             ..ROOMY
         },
         ..Options::standard()
     })
     .await;
-    let staff = f.staff().await;
     let p = new_patient(&f.pool).await;
     let (id, _) = f.create(&p, "keluhan").await;
     assert_eq!(f.patient_reply(&p, id, "satu").await.status, 201);
@@ -1214,20 +1283,6 @@ async fn reply_limits_and_message_cap_are_enforced() {
     let r = f.patient_reply(&p, id, "tiga").await;
     assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
     assert_eq!(f.message_count(id).await, 3);
-    // Batas pesan per tiket (4) berlaku juga untuk staf: pesan keempat boleh, kelima tidak.
-    let reply = |body: &str| json!({ "body": body });
-    let r = f
-        .post(&format!("{STAFF}/{id}/replies"), &staff, &reply("ok"))
-        .await;
-    assert_eq!(r.status, 201, "{}", r.body);
-    let r = f
-        .post(&format!("{STAFF}/{id}/replies"), &staff, &reply("penuh"))
-        .await;
-    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
-    assert_eq!(f.message_count(id).await, 4);
-    // Detail tetap terbatas dan utuh.
-    let r = f.get(&format!("{STAFF}/{id}"), &staff).await;
-    assert_eq!(r.json()["data"]["messages"].as_array().unwrap().len(), 4);
 }
 
 // trace: security M-1 (gagal-tertutup seperti batas NIK): Valkey mati = 503, tanpa efek
@@ -1359,4 +1414,131 @@ async fn queue_cursor_survives_a_status_change_of_the_last_row_of_a_page() {
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(ids(&r), [mine[1].clone()]);
+}
+
+// trace: KEPUTUSAN-580 (menyelesaikan TD-95), KEPUTUSAN-07: staf membuka isi tiket = E-05 tanpa teks pesan
+#[tokio::test]
+async fn staff_opening_a_ticket_records_e05_without_text_and_patient_own_view_is_not_audited() {
+    let f = Fixture::new().await;
+    let (staff_id, staff) = f.staff_with_id().await;
+    let p = new_patient(&f.pool).await;
+    let text = "Saya diabetes, minta dicek RAHASIA-KLINIS (sintetis)";
+    let (id, _) = f.create(&p, text).await;
+    assert!(e05_payloads(id, "complaint_ticket_opened").await.is_empty());
+
+    // Antrean (daftar tanpa isi) tidak diaudit.
+    assert_eq!(f.get(STAFF, &staff).await.status, 200);
+    assert!(e05_payloads(id, "complaint_ticket_opened").await.is_empty());
+
+    // Pasien membuka tiketnya sendiri: subjeknya dirinya sendiri, tanpa E-05.
+    assert_eq!(
+        f.get(&format!("{OWN}/{id}"), &f.patient_token(&p))
+            .await
+            .status,
+        200
+    );
+    assert!(e05_payloads(id, "complaint_ticket_opened").await.is_empty());
+
+    // Staf membuka isi: isi tampil dan tepat satu E-05 tercatat; dua kali membuka = dua event.
+    let r = f.get(&format!("{STAFF}/{id}"), &staff).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["messages"][0]["body"], text);
+    let events = e05_payloads(id, "complaint_ticket_opened").await;
+    assert_eq!(events.len(), 1);
+    let ev = &events[0];
+    assert_event_complete(ev, "e_05");
+    let dump = ev.to_string();
+    assert!(
+        !dump.contains("RAHASIA-KLINIS") && !dump.contains("diabetes"),
+        "tanpa teks pesan: {dump}"
+    );
+    assert!(
+        dump.contains(&staff_id.hyphenated().to_string()),
+        "pelaku = staf"
+    );
+    assert_eq!(
+        ev["subjects"][0]["subject_id"],
+        p.owner_care_recipient_id.hyphenated().to_string()
+    );
+    assert!(ev.get("outcome_reason_code").is_none_or(Value::is_null));
+    assert_eq!(f.get(&format!("{STAFF}/{id}"), &staff).await.status, 200);
+    assert_eq!(e05_payloads(id, "complaint_ticket_opened").await.len(), 2);
+
+    // Tiket yang tidak ada: 404 tanpa event; peran lain 403 tanpa event.
+    let ghost = new_id();
+    assert_eq!(f.get(&format!("{STAFF}/{ghost}"), &staff).await.status, 404);
+    let other = f.staff_with(&[AdminSubRole::Auditor]).await;
+    assert_eq!(f.get(&format!("{STAFF}/{id}"), &other).await.status, 403);
+    assert_eq!(
+        e05_payloads(ghost, "complaint_ticket_opened").await.len(),
+        0
+    );
+    assert_eq!(e05_payloads(id, "complaint_ticket_opened").await.len(), 2);
+}
+
+// trace: security L-3/N-2 dan code 1, KEPUTUSAN-568: batas pesan per sisi, kuota hanya dipakai balasan yang diterima
+#[tokio::test]
+async fn staff_is_not_blocked_by_a_patient_filled_cap_and_rejected_replies_use_no_quota() {
+    let f = Fixture::with(Options {
+        limits: ComplaintLimits {
+            replies_per_day: 3,
+            messages_per_ticket: 3,
+            ..ROOMY
+        },
+        ..Options::standard()
+    })
+    .await;
+    let staff = f.staff().await;
+    let p = new_patient(&f.pool).await;
+    // Batas pasien 3: pesan awal + dua balasan; balasan berikutnya ditolak oleh batas pesan (bukan kuota).
+    let (id, _) = f.create(&p, "keluhan").await;
+    assert_eq!(f.patient_reply(&p, id, "satu").await.status, 201);
+    assert_eq!(f.patient_reply(&p, id, "dua").await.status, 201);
+    let r = f.patient_reply(&p, id, "penuh").await;
+    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    // Sisi pasien penuh, tetapi staf tetap dapat membalas, meneruskan, dan mencatat tanggapan (batas sisi staf 3).
+    let reply = |t: &str| json!({ "body": t });
+    assert_eq!(
+        f.post(&format!("{STAFF}/{id}/replies"), &staff, &reply("a"))
+            .await
+            .status,
+        201
+    );
+    for t in ["b", "c"] {
+        assert_eq!(
+            f.post(&format!("{STAFF}/{id}/replies"), &staff, &reply(t))
+                .await
+                .status,
+            201
+        );
+    }
+    let r = f
+        .post(&format!("{STAFF}/{id}/replies"), &staff, &reply("d"))
+        .await;
+    assert_eq!(
+        (r.status, code(&r).as_str()),
+        (429, "4290001"),
+        "sisi staf punya batas sendiri"
+    );
+    let r = f.get(&format!("{STAFF}/{id}"), &staff).await;
+    assert_eq!(r.json()["data"]["messages"].as_array().unwrap().len(), 6);
+
+    // Kuota harian (3) sudah terpakai 2 oleh balasan sah di atas; balasan yang ditolak (batas pesan, jendela 7 hari)
+    // tidak memakainya, sehingga satu balasan sah lagi masih diterima dan sesudahnya ditolak kuota.
+    let (old, _) = f.create(&p, "tiket lama").await;
+    f.clock.set(T0 + Duration::hours(1));
+    assert_eq!(f.set_status(&staff, old, "closed").await.status, 200);
+    let (fresh, _) = f.create(&p, "tiket baru").await;
+    f.clock.set(T0 + Duration::days(9));
+    for _ in 0..3 {
+        let r = f.patient_reply(&p, old, "terlambat").await;
+        assert_eq!((r.status, code(&r).as_str()), (409, WINDOW_ELAPSED));
+    }
+    assert_eq!(f.patient_reply(&p, fresh, "sah 1").await.status, 201);
+    let r = f.patient_reply(&p, fresh, "sah 2").await;
+    assert_eq!(
+        (r.status, code(&r).as_str()),
+        (429, "4290001"),
+        "kuota 3 sudah terpakai"
+    );
 }

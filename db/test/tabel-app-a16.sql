@@ -52,6 +52,11 @@ SELECT pg_temp.uji_nol('A16 trigger penolak UPDATE/DELETE dan TRUNCATE pada T da
           LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
                               WHERE tgrelid = v.t::regclass AND NOT tgisinternal) g ON true
          WHERE g.k IS DISTINCT FROM v.harap));
+SELECT pg_temp.uji_nol('A16.3 index proyeksi persis: pk, antrean satu status, antrean bawaan parsial (belum Selesai), urutan (updated_at, id)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.complaint_ticket_state', ARRAY[
+    'CREATE UNIQUE INDEX pk_complaint_ticket_state ON app.complaint_ticket_state USING btree (complaint_ticket_id)',
+    'CREATE INDEX ix_ct_state_status_updated_at_id ON app.complaint_ticket_state USING btree (status, updated_at, complaint_ticket_id)',
+    'CREATE INDEX ix_ct_state_open_updated_at_id ON app.complaint_ticket_state USING btree (updated_at, complaint_ticket_id) WHERE (status <> ''closed''::text)'])));
 SELECT pg_temp.uji_nol('A16 kolom persis: tiket tanpa data pribadi selain FK pasien; pesan memuat body_enc dan visible_to_partner',
   ARRAY(SELECT format('%s kolom %s', v.t, x) FROM (VALUES
           ('app.complaint_ticket',
