@@ -361,6 +361,7 @@ Deskripsi: Keputusan "data wajib di Indonesia" (brief P5.5, BR-113) berlaku untu
 Alasan: keputusan user T4-Q1 ("Semua di Indonesia") dan persetujuan CR T4-Q2 ("Setujui CR-007 apa adanya").
 Dampak ke scope / waktu / arsitektur: BRD naik ke v1.3 (P-01, S-14, BR-001, BR-050, BR-071, BR-113, §7.3, PT-22); PRD naik ke v1.1 (§2.2, AB-73, US-101, US-102, US-306, US-311, US-405, matriks EP-10, US-1001, US-1003, US-1406, US-1602, NFR-PRIV-02, E-04). Scope berkurang (login sosial, push, WhatsApp), bertambah sedikit (kotak notifikasi di dalam aplikasi). Risiko produk: pasien atau tenaga kesehatan melewatkan jadwal karena tidak ada notifikasi di layar ponsel (dicatat di `docs/04-risk-register.md`). Arsitektur: penyedia video, email, pemantauan, dan pelaporan crash wajib di Indonesia; SDK pihak ketiga yang mengirim data ke luar Indonesia tidak boleh dipakai di aplikasi.
 Keputusan: Diterima user 2026-11-18 (T4-Q2). Teks revisi BRD v1.3 dan PRD v1.1 diperiksa di gate Tahap 4
+Pembaruan 2026-11-30: dipengaruhi CR-048. Pengecualian WhatsApp diperluas untuk kode masuk di semua realm `[USER]` KEPUTUSAN-651; notifikasi lewat WhatsApp tetap tidak dipakai.
 
 ### CR-008: Verifikasi keaslian resep digital oleh apotek non-rekanan
 
@@ -500,6 +501,7 @@ Dampak ke scope / waktu / arsitektur:
 - **Checklist ASVS:** 6.3.3 dirancang memenuhi untuk realm `pasien`; 6.4.3 dan 6.4.4 dirancang (`docs/05-asvs-checklist.md` V6).
 - **Pertanyaan terbuka:** bukti identitas pengganti untuk kasus RT-37 `[TIDAK DIKETAHUI]`.
 Keputusan: Diterima user 2026-11-18 `[USER] C2-Q9` (perubahan ADR yang sudah diterima, diputuskan langsung oleh user). Review keamanan atas revisi ADR-011, pembaruan test case oleh QA, dan fact-check dijalankan sebelum Tahap 8 (`docs/checkpoint-2.md` tindak lanjut 4)
+Pembaruan 2026-11-30: dipengaruhi CR-048. MFA pasien tetap wajib, tetapi faktor keduanya berganti dari TOTP ke kode WhatsApp `[USER]` KEPUTUSAN-650, KEPUTUSAN-651. Kode pemulihan dan jalur pemulihan menunggu Q48-2 dan Q48-3.
 
 ### CR-019: Aplikasi mobile di repositori GitHub terpisah
 
@@ -725,6 +727,7 @@ Koreksi butir NIST di atas: kewajiban "alternative authenticator types" (§3.1.3
 **Jawaban user P32-5 `[USER]` 2026-11-28 (terminal):** "A" = hanya nomor +62 di Fase 1.
 **Jawaban user P32-6 `[USER]` 2026-11-28 (terminal):** "P32-6 A" = kode tetap hanya di `local` dan `staging` (data sintetis); production selalu WhatsApp.
 Status: disetujui user; ADR-032 diusulkan 2026-11-28 dan direvisi sesuai P32-1–P32-7 (2026-11-28), menunggu review T1 dan persetujuan user. Estimasi awal user "sekitar 1–2 task" untuk P32-7 ternyata terlalu rendah: revisi menghitung ±59 jam-task tambahan (5 task baru dan perluasan task lama, termasuk pengerasan hasil review) untuk nomor di formulir dan pemulihan lewat tiket; total ADR ±107 jam-task. Gerbang production adaptor `whatsapp`: butir 10 ADR-032 (Pasal 56, teks persetujuan HR, BSP, templat Meta).
+Pembaruan 2026-11-30: cakupan "only korporat realm, others stay TOTP" digantikan CR-048 (OTP WhatsApp untuk semua pengguna) `[USER]` KEPUTUSAN-651. Jawaban P32-1–P32-7 dan P32-18 tetap berlaku untuk HR.
 
 ### CR-042: Tampilan situs publik mengikuti desain Stitch yang diunggah user
 
@@ -788,6 +791,184 @@ Keputusan teknis: KEPUTUSAN-531–535, ASUMSI-03–05. Pertanyaan ke user: Q-1�
 - `[USER]` Telegram 2026-11-29 13:03: "A", yaitu target antara 2026-12-15 untuk set prioritas (alur korporat inti: katalog, pesan, peserta, invoice, catat transfer, kehadiran; ditambah BO kelola admin, keluhan, audit log), sedangkan sisanya mengejar gerbang Fase 1 2027-01-15 (KEPUTUSAN-540, dokumen CR §17).
 
 Status: **Tanggal disetujui** (gerbang 2027-01-15, target antara 2026-12-15). Q-1–Q-5 dan Q-7 ditanyakan satu per satu; phase plan v0.6 diterapkan setelah itu (dokumen CR §12).
+
+### CR-048: Kode masuk lewat WhatsApp untuk semua pengguna; aplikasi authenticator (TOTP) tidak dipakai
+
+Diajukan: 2026-11-30 (Telegram, diteruskan orkestrator). Tingkat ketelitian: T1 (autentikasi, sesi, MFA; mengubah ADR-011 yang sudah Diterima).
+
+Pernyataan user:
+- `[USER]` Telegram 2026-11-30 15:10: "kita menggunakan WhatsApp sebagai OTP, tidak menggunakan authenticator apliaksi lain" (KEPUTUSAN-650).
+- `[USER]` Telegram 2026-11-30 15:22: "A" (KEPUTUSAN-651). Ini jawaban atas pertanyaan orkestrator "siapa yang memakai OTP WhatsApp?". Opsi A: semua pengguna (pasien, tenaga kesehatan, admin backoffice, rekanan, HR), memakai komponen OTP WhatsApp HR (`rs-wa-otp-form`, ADR-032), dengan pengecualian CR-007 diperluas khusus kode masuk. Catatan orkestrator dalam pertanyaan: pemulihan saat nomor WhatsApp hilang atau berganti mengikuti pola HR (tiket support, KEPUTUSAN-470) kecuali user menghendaki lain.
+
+#### 1. Deskripsi
+
+- Faktor kedua di semua realm pengguna (`pasien`, `nakes`, `admin`, `korporat` `[USER]`; `rme` `[KEPUTUSAN-652]`, menunggu Q48-9) menjadi kode sekali pakai yang dikirim lewat WhatsApp. TOTP dan aplikasi authenticator dihapus dari semua realm aplikasi. Password tetap faktor pertama `[USER]` KEPUTUSAN-650, KEPUTUSAN-651.
+- Tafsiran cakupan `[KEPUTUSAN-652]`: semua akun manusia di lima realm, termasuk pengguna RME. Tidak termasuk MFA operator infrastruktur (OpenBao dan bastion, ADR-025 `[USER] T5-Q8`) dan admin realm master Keycloak. MFA infrastruktur dikonfirmasi lewat Q48-8; pengguna RME lewat Q48-9.
+- Komponen: rancangan ADR-032, yaitu autentikator Keycloak tipis `rs-wa-otp-form`, required action `rs-wa-enroll`, `otp-relay` Rust dengan port pengirim `static`/`whatsapp`, dan penjaga kode tetap tiga lapis. Parameter kode tetap seperti ADR-032 butir 5: 6 karakter, 5 menit, sekali pakai, maksimal 5 salah per kode, jeda kirim ulang 60 detik.
+- **Koreksi fakta untuk user:** komponen OTP WhatsApp HR **belum ada di kode**. ADR-032 masih berstatus Diusulkan, menunggu review T1 dan persetujuan user `[DOK: adr/ADR-032-mfa-otp-whatsapp-korporat.md]` baris Status. Pencarian 2026-11-30 tidak menemukan `rs-wa-otp-form`, `rs-wa-enroll`, `OTP_SENDER`, atau `otp-relay` di `infra/` maupun `apps/`. Yang sudah berjalan adalah TOTP + kode pemulihan di realm `pasien`, `admin`, dan `korporat` (F1-T72–F1-T74, F1-T85, F1-T87, F1-T88) `[DOK: 07-phase-plan.md]` §7.3.
+
+Alasan: keputusan bisnis user. Untuk HR, user sebelumnya menyebut "its cheapest and easy to handle" `[USER]` CR-041.
+
+#### 2. Keputusan dan dokumen yang terdampak
+
+| Keputusan / dokumen | Sekarang | Sesudah CR-048 (usulan, berlaku setelah disetujui) | Dasar |
+| --- | --- | --- | --- |
+| CR-007, T4-Q1, BRD BR-050, PRD §2.2, ADR-016 | WhatsApp dihapus. Pengecualian P32-1 A hanya untuk kode masuk HR | Pengecualian berlaku untuk kode masuk dan kode verifikasi nomor di **semua realm**. Tetap bukan notifikasi atau pemasaran (P32-11 tetap terbuka) | `[USER]` KEPUTUSAN-651 |
+| ADR-011 (Diterima) | Butir 3: MFA TOTP di semua realm. Butir 5: TOTP (KEPUTUSAN-25, -85, -202, -203, -204), kalimat "SMS dan OTP email tidak dipakai… WebAuthn". Butir 6: undangan "password dan TOTP". Butir 9: "mendaftarkan ulang TOTP" | Butir 3 dan 5: kode WhatsApp wajib di semua realm; kode pemulihan mengikuti Q48-2; KEPUTUSAN-85 tidak berlaku lagi untuk realm aplikasi; tambahan "TOTP tidak dipakai sejak CR-048". Butir 6: undangan untuk password, lalu nomor diverifikasi saat login pertama. Butir 9: "mengubah nomor WhatsApp". Konsekuensi: semua login bergantung pada BSP | Perubahan ADR yang sudah diterima: diputuskan user langsung (pola CR-018) `[KEPUTUSAN-653]` |
+| ADR-032 (Diusulkan) | Butir 9 "hanya realm `korporat`"; `keycloak-check` menguji realm lain **tidak** merujuk provider | Menjadi ADR umum (lihat draf §5). Butir 9 dibalik. Butir 6 dan 7 dibagi per realm. Butir 10: gerbang production kini memblokir login **semua** pengguna production, bukan hanya HR | `[KEPUTUSAN-653]` |
+| KEPUTUSAN-460–474 | Khusus `korporat` | Berlaku umum: 460–463 (autentikator, relay, kode tetap, parameter), 466–469 (alur, audit, toolchain, gerbang), 472, 474. Tetap khusus `korporat`: 464 dan 471 (nomor di `/daftar` dan Undang HR), 470 (tiket HR J1–J3), 473 (tabel `corporate_*`). 465 (kode pemulihan opsional) mengikuti Q48-2 | `[DOK: adr/ADR-032-mfa-otp-whatsapp-korporat.md]` |
+| CR-041 | "only korporat realm, others stay TOTP" | Cakupan digantikan KEPUTUSAN-651. Jawaban P32-1–P32-7 dan P32-18 tetap berlaku untuk HR | `[USER]` KEPUTUSAN-651 |
+| ADR-030 | Job `idp_reset_wa_factor` dan `idp_send_wa_reenroll` khusus `korporat`; `idp_create_user` membawa nomor HR | Kedua job dipakai juga untuk reset faktor pasien oleh Layanan Pelanggan (US-207 AC5) dan staf (prosedur H-05). `idp_create_user` membawa nomor pasien/nakes bila Q48-1 = B (KEPUTUSAN-659) | ADR-032 butir 7.3 (amandemen ADR-030) |
+| ADR-024, ADR-025 | Java/Maven dan image Keycloak kustom untuk `korporat` | Dipakai semua realm. Risiko "provider gagal dimuat, semua realm gagal start" sudah tercatat di ADR-032; kini dampaknya juga ke login pasien | ADR-032 risiko sisa |
+| ADR-027 butir 3 | MFA TOTP HR | Sudah dicakup ADR-032, tidak ada tambahan | — |
+| PRD | NFR-SEC-02; §2.2 baris "Faktor kedua selain TOTP…"; US-101 AC5 (QR dan kunci TOTP); US-103 AC1, AC1b, AC4d, AC4e, AC6, AC7, AC8; US-104 AC1; US-202; US-206 AC1; US-207 AC5; US-208 AC1 dan undangan; US-1302 AC1; US-1903 AC1; US-1904 | NFR-SEC-02: kode WhatsApp semua realm, kode pemulihan sesuai Q48-2, tetap tanpa SMS, OTP email, WebAuthn. US-101 AC5: verifikasi nomor WhatsApp di login pertama, ditambah isian nomor di AC1 bila Q48-1 = B. US-103 AC1/AC1b/AC4d/AC4e: kode WhatsApp atau kode pemulihan. **AC6 (F1-T76): autentikasi ulang = password + kode WhatsApp**, `maxAuthAge(0)` tetap (KEPUTUSAN-655). AC7 "daftar ulang TOTP" → "ubah nomor WhatsApp": autentikasi ulang, kode ke nomor baru, nomor lama berlaku sampai nomor baru terverifikasi, email pemberitahuan, opsi keluar dari perangkat lain, E-04 (ADR-032 butir 6). AC8: nomor atau WhatsApp hilang, jalur Q48-3. US-104 AC1: butir (c)/(e) teks persetujuan menyebut nomor WhatsApp dan penyedianya (Pasal 21 `[SRC-15]`, teks menunggu L-08). US-202/206/208/1302: nomor diisi sesuai Q48-1. US-207 AC5: "rahasia TOTP" → "nomor WhatsApp", "TOTP lama tetap berlaku" → "nomor lama tetap berlaku". US-1903/1904: sesuai daftar dampak ADR-032. US-1501 tidak berubah selain detail faktor `wa_otp` di E-01/E-02 | `[DOK: 03-prd.md]` |
+| `docs/05-asvs-checklist.md` V6 | Baris MFA 6.3.3, 6.4.3, 6.4.4, reset MFA menyebut TOTP. Celah N-20 (TOTP SHA1) | Baris out-of-band 6.5.1, 6.5.3–6.5.5, 6.6.2, 6.6.3 berlaku untuk semua realm (tabel dampak ADR-032 diperluas). 6.6.1 tetap tidak berlaku selama tanpa SMS. N-20 tidak berlaku lagi untuk realm aplikasi (OpenBao tetap TOTP, Q48-8). Catatan ASVS: pengantar V6.6 hanya melarang "e-mail and VOIP" dan menyebut PSTN/SMS restricted; WhatsApp tidak disebut `[SRC-1050]`. NIST 800-63B-4 menyebut "encrypted instant messaging service" terpisah dari PSTN `[SRC-990]` `[SRC-1051]`. Klasifikasi `[KEPUTUSAN-654]` wajib dikonfirmasi review keamanan | `[SRC-992]` `[SRC-1050]` |
+| Threat model | KC-01, KC-02, KC-10, APP-04, API-15, KOR-01, KOR-02 menyebut TOTP | Lihat §3 | `[DOK: 04-threat-model.md]` |
+| Lokasi data | — | Nomor telepon dan kode semua pengguna diproses Meta. Isi pesan dapat diproses di pusat data Meta di luar Indonesia hingga 60 menit walaupun *local storage* Indonesia dipakai `[SRC-54]` `[SRC-997]`. Cloud API mengenkripsi pesan ke pengguna dengan protokol Signal dan mengelola kuncinya atas nama bisnis, pesan disimpan paling lama 30 hari, dan Meta berperan sebagai pemroses data `[SRC-1052]`. On-Premises API sudah kedaluwarsa, jadi tidak ada opsi hosting sendiri di Indonesia `[SRC-55]`. Bahan tinjauan Petugas PDP (Pasal 56 `[SRC-15]`), bukan keputusan penyusun: nama pengirim akun bisnis menunjukkan bahwa nomor itu pengguna aplikasi kesehatan | Gerbang ADR-032 butir 10, kini untuk semua realm |
+| Biaya per pesan | — | Meta menagih per pesan sejak 1 Juli 2025, termasuk templat autentikasi `[SRC-1053]`. Tarif Indonesia (IDR) `[TIDAK DIKETAHUI]` (ada di berkas tarif terpisah yang belum dibuka), biaya mitra BSP `[TIDAK DIKETAHUI]`, jumlah login per bulan `[TIDAK DIKETAHUI]`. Setiap login, verifikasi atau ubah nomor, reset, dan kirim ulang = 1 pesan | `[SRC-1053]` |
+| Risk register | RT-35 (adopsi MFA pasien), RT-36, RT-37 | RT-35 diganti: pasien tanpa WhatsApp atau dengan nomor luar negeri (Q48-5, Q48-6). Baru: seluruh login baru bergantung pada BSP/Meta; biaya pesan tanpa batas atas yang diketahui; go-live bergantung pada kontrak BSP | — |
+| Design guideline dan wireframe | A01 dan D-A15 (langkah TOTP), layar login backoffice | Layar nomor, kode, kirim ulang, dan kode pemulihan (pola A32-T8) di tema `ruang-sehat` | `[DOK: 06-design-guideline.md]` §10.1 |
+| `infra/keycloak/README.md`, realm JSON `pasien`/`admin`/`korporat`, `keycloak-check` | Alur TOTP | Diubah di B48-T3 (tidak disentuh di CR ini) | — |
+| `docs/05-stack.md` §7, `CLAUDE.md` modul kritis | Provider khusus `korporat` | Provider dan `otp-relay` untuk semua realm | — |
+| Rencana mobile 20 hari | Hari 7: login "sampai halaman pendaftaran TOTP". Hari 12: "TOTP dan kode pemulihan didaftarkan di halaman Keycloak". Hari 18: alur "aktivasi → TOTP". §5.1: aplikasi authenticator di HP uji. §6: "WhatsApp tidak ada di rilis 1" | Kode Flutter tidak berubah, karena faktor kedua ada di halaman Keycloak di browser sistem. Teks DoD Hari 7, 12, 18, §2.2, §5.1, §6 diperbarui setelah CR disetujui. Sampai realm `pasien` beralih (B48-T3), uji tetap TOTP `[KEPUTUSAN-657]`. Bila Q48-1 = B, formulir daftar Hari 10 mendapat isian nomor (±0,5 hari) | `[DOK: rencana-mobile-20-hari.md]` |
+| Phase plan dan TD | F1-T75, F1-T76, F1-T77, F1-T78, F1-T79, F1-T70, F1-T80; TD-111, TD-112, TD-113 (di branch F1-T76), TD-27 | Lihat §4. TD-111 ditutup sebagai tidak relevan, TD-113 diselesaikan di B48-T3 (KEPUTUSAN-656), TD-112 tetap (milik A32-T6), bagian kontrol kompensasi `amr` di TD-27 ditutup bila pemeriksaan `amr` terverifikasi (KEPUTUSAN-660); butir AC4d TD-27 tetap terbuka | — |
+
+#### 3. Ancaman: ambil alih SIM atau akun WhatsApp, terutama admin backoffice
+
+Penguasaan nomor WhatsApp kini setara dengan memegang faktor kedua di semua realm. Paling berat dampaknya pada admin backoffice yang dapat membuka data banyak pasien (KC-01).
+
+**Mitigasi yang sudah ada di ADR-032 dan ADR-011, berlaku untuk semua realm:**
+- password tetap wajib (NFR-SEC-03);
+- penguncian 5 kali gagal selama 15 menit, mencakup kode, dan `maxTemporaryLockouts`;
+- kode 5 menit, sekali pakai, terikat sesi autentikasi asal;
+- batas laju per akun, per nomor, dan global di relay;
+- ubah nomor butuh autentikasi ulang dan verifikasi nomor baru, nomor lama berlaku sampai nomor baru terbukti, lalu email pemberitahuan;
+- nomor hanya bisa diikat di sesi tautan email; pemulihan butuh verifikasi manusia dan masa tunggu (HR);
+- agen WhatsApp hanya menerima `to` dan `code`;
+- kode tidak pernah dicatat di log;
+- penonaktifan seketika (ADR-011 butir 8);
+- autentikasi ulang untuk aksi berisiko (KEPUTUSAN-195);
+- E-05 untuk akses data sensitif;
+- sub-peran dengan hak minimum;
+- ekspor CSV audit hanya oleh Auditor, paling banyak 10.000 baris (US-1503).
+
+**Celah yang perlu ditambah:**
+
+| # | Ancaman | Kenapa mitigasi ADR-032 belum cukup | Usulan |
+| --- | --- | --- | --- |
+| T48-1 | Ganti SIM atau porting nomor, lalu WhatsApp didaftarkan di perangkat penyerang | Nomor di sisi Ruang Sehat tidak berubah, jadi email "nomor diubah" **tidak terkirim**. NIST mengaitkan pertimbangan ganti SIM hanya dengan PSTN `[SRC-1051]`, tetapi akibatnya sama. Indikator ganti SIM dari operator atau BSP `[TIDAK DIKETAHUI]` | Email pemberitahuan setiap login dari perangkat atau browser baru, minimal untuk realm `admin` (H-04, kini belum dibangun). Termasuk Q48-4 |
+| T48-2 | Pemilik membagikan kode pendaftaran WhatsApp-nya ke penipu, sehingga akun WhatsApp diambil alih | Sama dengan T48-1 | Sama dengan T48-1. Pernyataan keamanan opsional di templat autentikasi `[SRC-999]` dan teks layar kode "jangan berikan kode kepada siapa pun, termasuk petugas Ruang Sehat" |
+| T48-3 | Admin yang nomornya diambil alih mengubah nomor ke milik penyerang | Ubah nomor hanya butuh password + kode ke nomor lama, yang keduanya dikuasai penyerang | Ubah nomor admin butuh persetujuan admin berwenang lain + masa tunggu 24 jam + email ke pemilik (Q48-4, B48-T8) |
+| T48-4 | Phishing seketika (proxy) atas password dan kode | Sama dengan TOTP. Faktor tahan phishing baru wajib di ASVS L3 `[SRC-1050]`. NIST 800-63B-4 mewajibkan verifier **menawarkan** minimal satu opsi tahan phishing di AAL2 `[SRC-1051]`, tetapi target proyek adalah ASVS L2 (ADR-011), bukan AAL NIST | Risiko sisa dicatat. Passkey atau kunci perangkat keras untuk Super Admin/Auditor hanya bila user memilih (Q48-4) |
+| T48-5 | WhatsApp Web atau perangkat tertaut di komputer yang disusupi membaca kode | Keamanan perangkat tertaut di Cloud API aktif bawaan, sehingga kode dikirim hanya ke perangkat utama `[SRC-999]` (kutipan dipastikan ulang saat A32-T10) | Diuji di lingkungan uji BSP (A32-T10) |
+| T48-6 | Penyalahgunaan biaya lewat pendaftaran pasien yang terbuka untuk publik, dengan memicu kode ke nomor sembarang | Skala lebih besar daripada `/daftar` HR | Kode baru dikirim setelah tautan email diaktifkan (invarian ADR-032 butir 6); batas dan anggaran per realm serta peringatan (B48-T10) |
+| T48-7 | BSP, Meta, atau relay mati sehingga tidak ada yang bisa login | Dulu hanya HR yang terdampak, kini semua realm. Sesi yang sudah berjalan tidak terdampak sampai batas idle dan mutlaknya (ADR-011 butir 7) | Kode pemulihan sesuai Q48-2; runbook gangguan BSP; peringatan laju galat agen |
+
+#### 4. Dampak scope, waktu, dan arsitektur; task baru dan berubah
+
+**Scope.**
+- Bertambah: nomor WhatsApp untuk pasien, tenaga kesehatan, admin, dan RME; pemulihan faktor per realm; tema kode di `ruang-sehat`; pemeriksaan `amr` di semua realm.
+- Berkurang: daftar ulang TOTP (F1-T75), layar QR dan kunci TOTP, pembangkit TOTP di test (diganti kode tetap demo).
+
+**Arsitektur.**
+- Login baru di semua realm bergantung pada `otp-relay`, agen WhatsApp, BSP, dan Meta.
+- **Login production untuk semua pengguna terblokir sampai gerbang ADR-032 butir 10 terpenuhi:**
+  1. tinjauan Petugas PDP atas Pasal 56;
+  2. teks persetujuan pasien (US-104, L-08) dan pemberitahuan staf/HR;
+  3. BSP dipilih dan dikontrak;
+  4. templat autentikasi disetujui Meta;
+  5. A32-T10 selesai.
+
+  Go-live 2027-03-01 kini bergantung pada kontrak BSP, yang jadwalnya `[TIDAK DIKETAHUI]`.
+- Demo (`local`/`staging`) tidak terblokir bila kode tetap diperluas ke semua realm (Q48-7).
+
+**Waktu.**
+- Tambahan bersih di atas ADR-032 (±107 jam-task, sudah masuk CR-047): ±38–43 jam-task bila Q48-1 = B, atau ±32–37 bila Q48-1 = A. Perkiraan penyusun ±25% `[KEPUTUSAN-658]`.
+- Dampak ke gerbang Fase 1 2027-01-15 dihitung orkestrator dengan kecepatan terukur (CR-047 §10).
+
+| Task (nomor sementara) | Isi | Jam-task | Tingkat | Bergantung |
+| --- | --- | --- | --- | --- |
+| B48-T1 | Dokumen gerbang setelah CR disetujui: revisi ADR-011 dan ADR-032 (§5); catatan pengecualian di CR-007, ADR-016, BRD BR-050, PRD §2.2; PRD (daftar §2); ASVS V6; threat model (§3); risk register; DG dan wireframe A01/D-A15; `05-stack.md` §7; `CLAUDE.md`; phase plan; traceability; rencana mobile | 6 | T1 | Persetujuan CR; fact-checker, security-architect |
+| B48-T2 | Provider `rs-wa-otp-form`/`rs-wa-enroll` untuk banyak realm: konfigurasi per realm (mode kode pemulihan Q48-2, batas); `keycloak-check` dibalik dari "realm lain tidak merujuk provider" menjadi "semua realm aplikasi merujuk provider dan tanpa TOTP" | 4 | T1 | A32-T4, A32-T5 |
+| B48-T3 | Realm `pasien` dan `admin` sebagai kode: alur TOTP diganti (`rs-browser-mfa`, Reset Credentials, `CONFIGURE_TOTP` mati), atribut `rs_wa_phone*`, nilai referensi `amr`, `maxAuthAge(0)` tetap (F1-T76), `delete_credential` dimatikan (TD-113), AIA ubah nomor menggantikan daftar ulang TOTP; regresi F1-T72/F1-T74/F1-T76 dengan kode tetap | 6 | T1 | B48-T2, A32-T6 |
+| B48-T4 | Realm `nakes` (bagian EN-17) dan `rme` (EN-22, Fase 3): faktor WhatsApp sejak realm dibuat | +2 (di dalam task realm masing-masing) | T1 | B48-T2 |
+| B48-T5 | Bila Q48-1 = B: isian nomor di `registration_create` (`openapi/pasien.json`) dan pendaftaran nakes (US-202), validasi +62 bersama (A32-T12), tabel penyangga umum (KEPUTUSAN-659, DBA), `idp_create_user` menulis `rs_wa_phone_pending`, test negatif ADR-032 butir 6. Bila Q48-1 = A: hanya jalur enrol di login pertama | 8 (A: 2) | T1 | A32-T12, DBA |
+| B48-T6 | Tema `ruang-sehat` (pasien/admin): layar nomor, kode, kirim ulang, kode pemulihan; petunjuk Layanan Pelanggan (US-103 AC8); kontras dan target sentuh | 4 | T1 | B48-T3 |
+| B48-T7 | Reset faktor pasien oleh Layanan Pelanggan (US-207 AC5) memakai `idp_reset_wa_factor`/`idp_send_wa_reenroll` untuk realm `pasien`, sesuai Q48-3 | +3 (perluasan US-207 AC5, 12 jam-task di CR-047) | T1 | A32-T14 |
+| B48-T8 | Staf: ubah nomor dan reset faktor admin/nakes/RME lewat H-05; perlindungan tambahan admin sesuai Q48-4 | 3–8 | T1 | A32-T5, A32-T14 |
+| B48-T9 | Backend: pemeriksaan `amr` semua realm (KEPUTUSAN-660), pemetaan E-01/E-02/E-04 dengan detail faktor, peringatan per realm | 3 | T1 | A32-T7 |
+| B48-T10 | `otp-relay`: batas laju, anggaran, dan metrik per realm (T48-6) | 2 | T1 | A32-T3 |
+| A32-T9 | Konfigurasi kode tetap demo untuk semua realm (Q48-7) | +1 | T1 | A32-T3 |
+| F1-T75 | **Dibatalkan** (daftar ulang TOTP), diganti AIA ubah nomor di B48-T3 | −4 | — | — |
+| F1-T76 | Tetap, boleh di-merge apa adanya; test diubah di B48-T3 (KEPUTUSAN-655) | 0 | T1 | — |
+| F1-T77 | Mobile, definisi ulang: layar pengantar sebelum browser untuk verifikasi nomor pertama; "Keamanan akun" berisi ubah nomor WhatsApp (`kc_action` `rs-wa-enroll` di browser sistem), ubah password (F1-T78), dan kode pemulihan bila Q48-2 menyediakannya; tanpa daftar ulang TOTP | 4 (tetap) | T1 | B48-T3 (pengganti F1-T75) |
+| F1-T78 | Tetap | 3 | T1 | F1-T76 |
+| F1-T79 | Web backoffice: menu ubah password dan ubah nomor WhatsApp (pengganti daftar ulang TOTP) | 4 (tetap) | T1 | F1-T76, B48-T3 |
+| F1-T70, F1-T80 | Uji ujung ke ujung: langkah TOTP diganti nomor + kode tetap demo | 0 (teks dan data uji) | T2/T1 | B48-T3 |
+
+#### 5. Draf revisi ADR (usulan; berkas ADR belum diubah selain catatan status)
+
+**ADR-032, judul baru:** "MFA semua realm pengguna memakai kode sekali pakai lewat WhatsApp: autentikator Keycloak kustom yang tipis, `otp-relay` Rust dengan port pengirim, dan kode tetap khusus demo".
+- **Butir 9 baru:** ruang lingkup semua realm pengguna `[USER]` KEPUTUSAN-651. `keycloak-check` menguji semua realm aplikasi memakai `rs-wa-otp-form` dan tidak punya alur atau required action TOTP.
+- **Butir 2:** alur yang sama di setiap realm. Sesi tetap per realm sesuai ADR-011. `CONFIGURE_TOTP` mati di semua realm aplikasi.
+- **Butir 6:**
+  - 6a: `korporat` tidak berubah;
+  - 6b: pasien dan nakes, nomor diisi sesuai Q48-1;
+  - 6c: admin dan RME, nomor diisi sesuai Q48-1.
+
+  Invarian nomor belum terverifikasi berlaku di semua realm.
+- **Butir 7:**
+  - 7.1: kode pemulihan per realm sesuai Q48-2;
+  - 7.3: tiket HR tidak berubah;
+  - 7.4 baru: pasien sesuai Q48-3 (usulan: jalur US-207 AC5/KEPUTUSAN-204 dengan job ADR-030 dari butir 7.3);
+  - 7.5 baru: staf lewat prosedur H-05, ditambah perlindungan admin sesuai Q48-4.
+- **Butir 10:** gerbang production memblokir login semua realm. Tinjauan Petugas PDP mencakup nomor pasien dan staf. Teks persetujuan US-104 (L-08) dan pemberitahuan staf menyebut WhatsApp dan penyedianya.
+- **Butir 12:** tabel penyangga umum (KEPUTUSAN-659).
+- **Risiko sisa:** tambah T48-1–T48-7.
+- **Dampak ASVS:** tabel diperluas ke semua realm (KEPUTUSAN-654).
+- **Rencana task:** tambah B48-T2–B48-T10.
+
+**ADR-011:**
+- **Butir 3:** setiap realm "MFA kode WhatsApp wajib (ADR-032)".
+- **Butir 5**, judul "MFA dengan kode sekali pakai lewat WhatsApp":
+  - pendaftaran nomor di login pertama;
+  - kode pemulihan sesuai Q48-2;
+  - atur ulang password tetap tidak melewati MFA (KEPUTUSAN-199);
+  - pemulihan per realm (butir 7 ADR-032);
+  - "SMS, OTP email, dan TOTP tidak dipakai; WebAuthn tidak dipakai di rilis 1".
+- **Butir 6:** undangan untuk password, nomor diverifikasi saat login pertama.
+- **Butir 9:** "mengubah nomor WhatsApp" menggantikan "mendaftarkan ulang TOTP".
+- **Konsekuensi:** ketergantungan pada BSP dan Meta untuk semua login baru; phishing seketika tetap risiko sisa; pengecualian lokasi data.
+- **Riwayat revisi:** CR-048 `[USER]` 2026-11-30.
+
+#### 6. Pertanyaan terbuka untuk user (urut dari yang paling mendesak)
+
+| No | Pertanyaan `[TIDAK DIKETAHUI]` | Pilihan | Rekomendasi dari sudut pengguna akhir | Dibutuhkan paling lambat |
+| --- | --- | --- | --- | --- |
+| Q48-1 | Di mana pasien, tenaga kesehatan, admin, dan pengguna RME mengisi nomor WhatsApp? (HR sudah diputuskan: di formulir, P32-4 B) | A: saat login pertama di halaman masuk, setelah membuat password. B: di formulir daftar atau undangan, lalu dibuktikan dengan kode saat login pertama | **Pasien dan tenaga kesehatan: B.** Nomor diketik sekali bersama data diri di formulir aplikasi; saat login pertama tinggal menerima kode. **Admin dan RME (diundang orang lain): A.** Pengundang tidak perlu tahu atau mengetik nomor pribadi rekannya | Sebelum 9 Des (kontrak `registration_create` untuk formulir mobile Hari 10, 14 Des) |
+| Q48-7 | Kode tetap demo ("A1B2C3", P32-6 A) berlaku untuk semua realm di `local`/`staging`? | Ya / hanya `korporat` | **Ya.** Developer mobile dan penguji dapat mencoba alur lengkap tanpa WhatsApp sungguhan dan tanpa biaya pesan | Sebelum B48-T3 |
+| Q48-2 | Kode pemulihan (12 kode cadangan) | A: opsional untuk semua, seperti HR (P32-3 B). B: wajib untuk staf (admin, tenaga kesehatan, RME), opsional untuk pasien dan HR. C: wajib untuk semua. D: tidak ada sama sekali | **B.** Pasien tidak dibebani menyimpan kode. Staf tetap bisa bekerja, termasuk menjalankan konsultasi terjadwal, saat WhatsApp terganggu atau ponsel hilang | Sebelum B48-T2 |
+| Q48-3 | Pasien kehilangan atau mengganti nomor WhatsApp (tanpa kode pemulihan) | A: jalur yang sudah disetujui US-207 AC5/KEPUTUSAN-204: hubungi Layanan Pelanggan, petugas memulai reset, pasien membuka tautan di email akun dan memasukkan password, lalu mendaftarkan nomor baru; tanpa masa tunggu. B: pola tiket HR dengan masa tunggu 24 jam. Pola HR bertumpu pada konfirmasi HR rekan atau telepon kantor, yang tidak dimiliki pasien | **A.** Pasien bisa segera kembali memakai layanan kesehatan. Email pemberitahuan dikirim, nomor lama berlaku sampai nomor baru terbukti, dan petugas tidak pernah menetapkan nomor. Staf mengikuti prosedur H-05 | Sebelum B48-T7 (US-207 AC5 di CR-047) |
+| Q48-5 | Pasien yang tidak punya WhatsApp | A: wajib punya WhatsApp; formulir daftar menyebutnya sejak awal. B: TOTP tetap tersedia sebagai cadangan khusus untuk mereka (bertentangan dengan "tidak menggunakan authenticator aplikasi lain") | **A**, sesuai keputusan user, dengan pesan yang jelas sebelum pasien mengisi formulir. Jumlah calon pasien tanpa WhatsApp `[TIDAK DIKETAHUI]` | Sebelum B48-T1 |
+| Q48-4 | Perlindungan tambahan untuk admin backoffice, yang dapat membuka data banyak pasien (T48-1, T48-3, T48-4) | (1) email setiap kali admin masuk dari perangkat baru; (2) ubah nomor WhatsApp admin butuh persetujuan admin berwenang lain dan masa tunggu 24 jam; (3) backoffice hanya dari jaringan kantor atau VPN (ketersediaan jaringan `[TIDAK DIKETAHUI]`); (4) kunci perangkat keras atau passkey untuk Super Admin/Auditor; (5) tidak ada tambahan | **(1) + (2).** Tanpa langkah tambahan harian bagi admin. (3) dan (4) menambah perangkat atau prosedur dan tidak disarankan sekarang | Sebelum B48-T8 |
+| Q48-6 | Nomor di luar +62 untuk pasien dan tenaga kesehatan | A: hanya +62, seperti HR (P32-5 A). B: semua negara | **A.** Formulir sederhana dan tarif pesan dalam negeri. Pasien dengan nomor luar negeri `[TIDAK DIKETAHUI]` | Sebelum B48-T5 |
+| Q48-8 | MFA operator infrastruktur (OpenBao, bastion) dan admin realm master Keycloak tetap TOTP? | Ya / ikut WhatsApp | **Ya, tetap TOTP.** Ini bukan login aplikasi dan hanya dipakai tim teknis (ADR-025 `[USER] T5-Q8`) | Sebelum B48-T1 |
+| Q48-9 | Pengguna RME minimalis fasyankes rekanan (realm `rme`, Fase 3) ikut memakai OTP WhatsApp? Jawaban A user hanya menyebut pasien, nakes, admin backoffice, rekanan, HR | Ya / tetap TOTP | **Ya**, satu cara untuk semua pengguna aplikasi; tenaga fasyankes juga sudah memakai WhatsApp sehari-hari | Sebelum B48-T1 |
+
+Butir lama yang kini lebih mendesak, karena memblokir login production **semua** pengguna:
+- pemilihan dan kontrak BSP (P32-2 A: nama mitra, biaya, kontrak `[TIDAK DIKETAHUI]`);
+- tinjauan Petugas PDP atas Pasal 56;
+- teks persetujuan pasien (L-08) dan HR (L-20).
+
+P32-8–P32-16, P32-19, dan P32-20 tetap terbuka untuk HR.
+
+#### 7. Dampak ke pekerjaan yang sedang berjalan
+
+- **F1-T76 (ubah password, commit `2e32de2`, belum di-merge):** tidak terblokir. `maxAuthAge(0)` tetap berlaku dan boleh di-merge dengan TOTP. Saat realm beralih, faktor kedua di autentikasi ulang menjadi kode WhatsApp tanpa mengubah mekanismenya (KEPUTUSAN-655). Jangan memulai F1-T75. Menu daftar ulang TOTP di F1-T79 diganti ubah nomor.
+- **Rencana mobile Hari 7–12:** tidak terblokir di kode (KEPUTUSAN-657). Satu-satunya titik waktu adalah Q48-1: bila B, isian nomor dan kontraknya harus ada sebelum Hari 10 (14 Des). Kalau belum, isian ditambahkan kemudian (±0,5 hari).
+- Uji yang ditambahkan saat alur WhatsApp sungguhan aktif: berpindah ke aplikasi WhatsApp lalu kembali ke halaman Keycloak di browser sistem (Android dan iOS) tidak menghilangkan sesi autentikasi.
+
+Keputusan: **Diajukan, menunggu persetujuan user** atas isi §2–§5 dan jawaban Q48-1–Q48-8. Arah (WhatsApp untuk semua pengguna, tanpa TOTP) sudah diputuskan user `[USER]` KEPUTUSAN-650, KEPUTUSAN-651. KEPUTUSAN-652–KEPUTUSAN-661.
 
 ## Tech Debt
 

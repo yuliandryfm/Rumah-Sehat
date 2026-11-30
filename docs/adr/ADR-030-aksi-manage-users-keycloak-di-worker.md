@@ -1,6 +1,7 @@
 # ADR-030: Aksi Keycloak Admin REST yang membutuhkan `manage-users` hanya dijalankan proses `worker`, lewat niat dan job outbox dengan daftar jenis tertutup
 
 Status: **Diterima** (2026-11-22, `[USER]` Telegram "A"; `[KEPUTUSAN-302]`). Satu butir menunggu keputusan user: butir 4, jalur password pada pendaftaran mandiri (pasien US-101, HR US-1901). Lihat bagian "Butir yang menunggu keputusan user". Usulan revisi butir 3 (penghapusan pengguna Keycloak berkredensial untuk pendaftaran pasien kedaluwarsa) berstatus **Diusulkan**, bukan Diterima (bagian "Usulan revisi butir 3", P30-3).
+Catatan 2026-11-30: **dipengaruhi CR-048** (`docs/backlog.md`). Amandemen ADR-032 untuk ADR ini (job `idp_reset_wa_factor`, `idp_send_wa_reenroll`, dan nomor belum terverifikasi di `idp_create_user`) akan berlaku juga untuk realm selain `korporat` bila CR-048 disetujui; isi ADR ini belum diubah.
 Mengubah: ADR-011 butir 2 (klien Admin REST backend), butir 6 (pendaftaran dan pembuatan akun), dan butir 8 (penonaktifan di Keycloak); ADR-027 butir 3 (klien Admin REST realm `korporat`, pendaftaran mandiri dengan kompensasi). Juga KEPUTUSAN-201 kolom "alternatif ditolak" dan `docs/07-klarifikasi-ac-fase-1.md` §2.7 butir 4 poin 2 (pembuatan akun asinkron ditolak), dengan syarat butir 4 ADR ini.
 Tidak mengubah: ADR-019 (topologi proses `api`/`realtime`/`worker` tetap), ADR-007 (antrean job di PostgreSQL dipakai apa adanya), ADR-009 (audit lewat outbox).
 Tanggal: 2026-11-22

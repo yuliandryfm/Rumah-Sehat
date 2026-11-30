@@ -1,6 +1,7 @@
 # ADR-011: Target ASVS Level 2, dengan Keycloak sebagai identity provider dan pencabutan sesi seketika di aplikasi
 
 Status: Diterima (gate Tahap 4, 2026-11-18 `[USER] T4-G5`; revisi 2026-11-18 sesuai `[USER] T4-Q4`: autentikasi memakai Keycloak, menggantikan rancangan autentikasi buatan sendiri; revisi Checkpoint 2, 2026-11-18, disetujui user `[USER] C2-Q9, C2-Q10, C2-Q11`: MFA wajib untuk pasien, pemulihan perangkat hilang, manajemen sesi oleh pengguna; rincian di bagian "Riwayat revisi")
+Catatan 2026-11-30: **dipengaruhi CR-048** (`docs/backlog.md`). User memutuskan faktor kedua semua realm pengguna memakai kode WhatsApp, tanpa aplikasi authenticator `[USER]` KEPUTUSAN-650, KEPUTUSAN-651. Butir 3, 5, 6, dan 9 akan direvisi setelah isi CR-048 disetujui; isi ADR ini belum diubah.
 Perubahan: butir 3 dan butir 5 direvisi CR-021 (2026-11-19, `[USER] C21-P4`; realm `korporat` dan jalur pemulihan MFA HR, ADR-027). Butir 7 (BFF) ditafsirkan oleh ADR-024 — BFF dijalankan di server Next.js ([USER] T5-Q1), diterima di gate Tahap 5 (2026-11-18). Butir 2 (klien Admin REST backend), butir 6 (pembuatan akun dan kompensasi), dan butir 8 (penonaktifan dan logout di Keycloak) diubah ADR-030 (2026-11-22, `[USER]` KEPUTUSAN-302): aksi yang butuh `manage-users` hanya dijalankan proses `worker` dari niat dan job outbox dengan daftar jenis tertutup; `api` tidak memegang rahasia klien itu. Teks butir di bawah tidak ditulis ulang.
 Tanggal: 2026-11-18
 
