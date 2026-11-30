@@ -186,6 +186,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/email-verifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Kirim ulang tautan verifikasi email (US-101 AC2b). Respons sama untuk email terdaftar atau tidak; email hanya
+         *     dikirim bila akun ada dan belum terverifikasi, paling banyak 1 kali per 60 detik dan 5 kali per 60 menit per
+         *     alamat. Tautan berlaku 24 jam (AC2).
+         */
+        post: operations["email_verification_resend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/ktp-photos/upload-slots": {
         parameters: {
             query?: never;
@@ -222,6 +243,53 @@ export interface paths {
          */
         put: operations["profile_update"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/profile/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,
+         *     KEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =
+         *     unconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (4090001); koreksi nama
+         *     atau tanggal lahir saat identitas sudah diajukan juga `409` sebagai pengaman, tetapi keadaan itu tidak dapat terjadi
+         *     lewat API karena pengajuan identitas menunggu konfirmasi (`4090206`).
+         */
+        post: operations["profile_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/registrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pendaftaran pasien dengan email, nama, tanggal lahir, dan jenis kelamin (US-101 AC1–AC4, US-104 AC2, AC5).
+         *     Password tidak diminta: diatur pasien lewat tautan aktivasi di email (KEPUTUSAN-303). Respons sukses sama untuk
+         *     email baru dan email yang sudah terdaftar, dan ditahan sampai 900 ms sejak permintaan diterima (UP-73).
+         * @description **Perubahan yang melanggar kompatibilitas klien (KEPUTUSAN-498, CR-019):** field `password` dihapus dan
+         *     ditolak (422); `full_name`, `birth_date`, dan `sex` wajib. Klien mobile yang masih mengirim `password` harus
+         *     diperbarui.
+         */
+        post: operations["registration_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -337,6 +405,29 @@ export interface components {
          * @enum {string}
          */
         Category: "service" | "payment" | "account" | "other";
+        /**
+         * @description Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d). Kirim nilai yang
+         *     tampil untuk menegaskan, atau nilai yang dikoreksi. Aturan field sama dengan profil.
+         */
+        ConfirmProfileRequest: {
+            /**
+             * Format: date
+             * @description Tanggal sah `TTTT-BB-HH`; usia minimum pemilik akun.
+             * @example 1990-01-31
+             */
+            birth_date: string;
+            /**
+             * @description 1-100 karakter setelah dipangkas; huruf, spasi, titik, koma, apostrof, tanda hubung.
+             * @example Budi Santoso
+             */
+            full_name: string;
+            sex: components["schemas"]["SexDto"];
+        };
+        /**
+         * @description Status konfirmasi data diri pendaftaran (KEPUTUSAN-524).
+         * @enum {string}
+         */
+        ConfirmationStatusDto: "unconfirmed" | "confirmed";
         /** @description Kontak Ruang Sehat. */
         ConsentContactDto: {
             body: string;
@@ -357,6 +448,11 @@ export interface components {
             /** Format: int32 */
             sort_order: number;
         };
+        /**
+         * @description ID butir persetujuan (UUID bertanda hubung); skema memuat pola yang sama dengan penguraian server.
+         * @example 01a2008d-7400-7000-8000-0000000000e2
+         */
+        ConsentItemId: string;
         /** @description Satu bagian teks persetujuan. */
         ConsentSectionDto: {
             /** @description Isi bagian, teks biasa (bukan HTML). */
@@ -587,6 +683,13 @@ export interface components {
             birth_date: string;
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
             care_recipient_id: string;
+            /** @description `unconfirmed` sampai pasien mengonfirmasi data pendaftarannya (KEPUTUSAN-524). */
+            confirmation_status: components["schemas"]["ConfirmationStatusDto"];
+            /**
+             * Format: date-time
+             * @description Waktu konfirmasi (RFC 3339); `null` selama `unconfirmed`.
+             */
+            confirmed_at?: string | null;
             /** @example Budi Santoso */
             full_name: string;
             /**
@@ -607,6 +710,60 @@ export interface components {
             /** @example Berhasil */
             response_description: string;
         };
+        /** @description Hasil pendaftaran: sama untuk email baru dan email terdaftar (US-101 AC3). */
+        RegistrationAcceptedDto: {
+            /**
+             * @description Langkah berikutnya: periksa email (tautan verifikasi atau petunjuk masuk).
+             * @example check_email
+             */
+            next_step: string;
+        };
+        /** @description Bentuk dokumentasi respons pendaftaran diterima (ADR-023 butir 1). */
+        RegistrationAcceptedEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["RegistrationAcceptedDto"];
+            /** @example 2020000 */
+            response_code: string;
+            /** @example Diterima untuk diproses */
+            response_description: string;
+        };
+        /**
+         * @description Isian pendaftaran (US-101 AC1, US-104 AC2). Tanpa password: password dibuat lewat tautan aktivasi email
+         *     (KEPUTUSAN-303). Nama, tanggal lahir, dan jenis kelamin dibutuhkan untuk penerima layanan pemilik akun
+         *     (KEPUTUSAN-496).
+         */
+        RegistrationRequest: {
+            /**
+             * @description Butir persetujuan yang dicentang; butir wajib harus ada (US-101 AC4).
+             * @example [
+             *       "01a2008d-7400-7000-8000-0000000000e2"
+             *     ]
+             */
+            accepted_consent_item_ids: components["schemas"]["ConsentItemId"][];
+            /**
+             * Format: date
+             * @description Tanggal lahir `YYYY-MM-DD`; usia minimum pemilik akun berlaku (US-105 AC1b).
+             * @example 1990-05-17
+             */
+            birth_date: string;
+            /**
+             * @description Versi teks persetujuan yang ditampilkan (`GET /patient/v1/consent-texts/current`).
+             * @example 01a2008d-7400-7000-8000-000000000a49
+             */
+            consent_text_version_id: string;
+            /**
+             * @description Email (menjadi username). Huruf besar/kecil tidak dibedakan.
+             * @example pasien.contoh@example.com
+             */
+            email: string;
+            /**
+             * @description Nama lengkap, 1-100 karakter (huruf, spasi, titik, koma, apostrof, tanda hubung; US-105 AC1a).
+             * @example Siti Contoh
+             */
+            full_name: string;
+            /** @description Jenis kelamin. */
+            sex: components["schemas"]["SexDto"];
+        };
         /** @description Hasil balasan pasien. */
         ReplyDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -624,6 +781,14 @@ export interface components {
             response_code: string;
             /** @example Berhasil dibuat */
             response_description: string;
+        };
+        /** @description Permintaan kirim ulang tautan verifikasi email (US-101 AC2b). */
+        ResendVerificationRequest: {
+            /**
+             * @description Email akun. Huruf besar/kecil tidak dibedakan.
+             * @example pasien.contoh@example.com
+             */
+            email: string;
         };
         /**
          * @description Jenis kelamin (CHECK `ck_care_recipient_sex`).
@@ -1124,7 +1289,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 4090201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 4090202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). */
+            /** @description 4090201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 4090202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 4090206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1565,6 +1730,84 @@ export interface operations {
             };
         };
     };
+    email_verification_resend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Diterima: periksa email (sama untuk email terdaftar atau tidak). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationAcceptedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Format email tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Lebih dari batas per alamat IP (4290001). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia; coba lagi. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     identity_ktp_upload_slot_create: {
         parameters: {
             query?: never;
@@ -1598,6 +1841,15 @@ export interface operations {
             };
             /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4090206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1776,6 +2028,180 @@ export interface operations {
                 };
             };
             /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    profile_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Terkonfirmasi; profil sesudahnya (`confirmation_status = confirmed`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki profil. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sudah terkonfirmasi (4090001). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 4090001 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (4090206). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid per field (4220001). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    registration_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Diterima: periksa email (email baru maupun terdaftar, tidak dibedakan). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationAcceptedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Versi teks persetujuan sudah berganti; muat ulang teks (4090104). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid atau persetujuan wajib tidak dipilih. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas laju per alamat IP terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia; coba lagi. */
             503: {
                 headers: {
                     [name: string]: unknown;

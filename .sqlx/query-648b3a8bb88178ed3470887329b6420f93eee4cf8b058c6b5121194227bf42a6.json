@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id AS \"id!\" FROM app.idp_provisioning_intent i\n             JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id\n            WHERE i.account_id = $1 AND i.operation = 'create_user' AND s.status = 'succeeded'\n            ORDER BY i.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "idp_provisioning_intent",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "648b3a8bb88178ed3470887329b6420f93eee4cf8b058c6b5121194227bf42a6"
+}

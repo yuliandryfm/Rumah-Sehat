@@ -123,3 +123,52 @@ async fn only_the_worker_identity_can_read_the_manage_users_secret() {
         Some(IdpSecretError::MissingField)
     );
 }
+
+// trace: review keamanan S3 (F1-T50): kunci SES email aplikasi hanya di entri khusus worker, terpisah dari relay
+#[tokio::test]
+async fn notice_ses_key_is_readable_by_the_worker_only_and_never_shares_the_relay_entry() {
+    const NOTICE: &str = "rs/ses/notice-worker";
+    const RELAY: &str = "ruang-sehat/ses/email-relay";
+    let b = bao::OpenBao::start();
+    b.bao_stdin(&["policy", "write", "rs-api", "-"], &policy("rs-api"));
+    b.bao_stdin(&["policy", "write", "rs-worker", "-"], &policy("rs-worker"));
+    for path in [NOTICE, RELAY] {
+        b.bao_ok(&[
+            "kv",
+            "put",
+            "-mount=secret",
+            path,
+            "access_key_id=AKIASINTETIS",
+            "secret_access_key=rahasia-sintetis-ses",
+        ]);
+    }
+    let worker = token_for(&b, "rs-worker");
+    let api = token_for(&b, "rs-api");
+    // Worker: entri khusus terbaca; entri relay tidak.
+    assert!(
+        crypto::read_kv_secret(&b.config_with_token(&worker), "secret", NOTICE)
+            .await
+            .is_ok()
+    );
+    assert!(
+        crypto::read_kv_secret(&b.config_with_token(&worker), "secret", RELAY)
+            .await
+            .is_err(),
+        "worker tidak boleh membaca kunci relay"
+    );
+    // Api: tidak membaca keduanya.
+    for path in [NOTICE, RELAY] {
+        assert!(
+            crypto::read_kv_secret(&b.config_with_token(&api), "secret", path)
+                .await
+                .is_err(),
+            "{path}"
+        );
+    }
+    // Worker hanya baca: tulis ditolak.
+    let out = b.bao_as(
+        &worker,
+        &["kv", "put", "-mount=secret", NOTICE, "access_key_id=x"],
+    );
+    assert!(!out.status.success());
+}

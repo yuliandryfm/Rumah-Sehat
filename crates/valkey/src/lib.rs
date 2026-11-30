@@ -307,6 +307,39 @@ impl Valkey {
             .await
     }
 
+    /// Kuota kirim berlapis, atomik di server lewat skrip Lua (`EVAL`): diizinkan hanya bila `cooldown_key`
+    /// tidak ada **dan** penghitung `window_key` masih di bawah `limit`; bila diizinkan, `cooldown_key` dipasang
+    /// dengan TTL `cooldown` dan penghitung dinaikkan (TTL `window` dipasang saat penghitung baru). `true` =
+    /// diizinkan dan sudah dihitung. Dipakai batas email per alamat tujuan (F1-T50, F1-T51).
+    pub async fn take_send_quota(
+        &self,
+        cooldown_key: &str,
+        cooldown: Duration,
+        window_key: &str,
+        limit: u32,
+        window: Duration,
+    ) -> Result<bool, ValkeyError> {
+        const SCRIPT: &str = "if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end \
+            local n = tonumber(redis.call('GET', KEYS[2]) or '0') \
+            if n >= tonumber(ARGV[2]) then return 0 end \
+            redis.call('SET', KEYS[1], '1', 'PX', ARGV[1]) \
+            if redis.call('INCR', KEYS[2]) == 1 then redis.call('PEXPIRE', KEYS[2], ARGV[3]) end \
+            return 1";
+        let mut c = self.conn.clone();
+        let mut cmd = redis::cmd("EVAL");
+        cmd.arg(SCRIPT)
+            .arg(2)
+            .arg(cooldown_key)
+            .arg(window_key)
+            .arg(ttl_ms(cooldown))
+            .arg(limit)
+            .arg(ttl_ms(window));
+        let allowed: i64 = self
+            .bounded(async move { cmd.query_async(&mut c).await })
+            .await?;
+        Ok(allowed == 1)
+    }
+
     /// `INCR key` atomik bersama `PEXPIRE key ttl` saat kunci baru dibuat (nilai 1), lewat skrip Lua
     /// (`EVAL`): penghitung jendela tetap yang selalu berumur (F1-T60, batas NIK berlapis US-106 AC4).
     /// Mengembalikan nilai setelah dinaikkan.

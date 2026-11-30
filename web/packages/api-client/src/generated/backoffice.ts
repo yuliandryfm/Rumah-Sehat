@@ -4,6 +4,57 @@
  */
 
 export interface paths {
+    "/backoffice/v1/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar event audit, terbaru lebih dulu, berhalaman, dengan filter (US-1502 AC1). */
+        get: operations["audit_events_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/audit-events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail satu event: semua field PRD §7.2 dengan nilai termasking sesuai §7.3 (US-1502 AC2). */
+        get: operations["audit_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/audit-sync-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Waktu event terakhir yang sudah tersinkron ke database audit (ADR-009, Konsekuensi). */
+        get: operations["audit_sync_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/complaints": {
         parameters: {
             query?: never;
@@ -511,6 +562,142 @@ export interface components {
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
              */
             upload_slot_id: string;
+        };
+        /** @description Detail satu event: semua field PRD §7.2 dengan nilai termasking sesuai §7.3 (US-1502 AC2). */
+        AuditEventDetailDto: {
+            action_name: string;
+            actor_account_id?: string | null;
+            actor_account_type?: string | null;
+            /** @description Rekanan aktor, untuk aksi dari sistem rekanan. */
+            actor_partner_id?: string | null;
+            actor_roles: string[];
+            actor_type: string;
+            /** @description Nilai sesudah, termasking sesuai PRD §7.3. */
+            after_values?: unknown;
+            app_version?: string | null;
+            /** @description Nilai sebelum, termasking sesuai PRD §7.3. */
+            before_values?: unknown;
+            /** @description Nama field yang berubah (tanpa nilai). */
+            changed_fields: string[];
+            correlation_id: string;
+            /** @description Kategori data yang dikirim (E-17), tanpa isi. */
+            disclosure_data_categories: string[];
+            /** @description Penerima data pada pengiriman ke pihak luar (E-17), bila ada. */
+            disclosure_recipient?: string | null;
+            event_code: string;
+            /** @description ID event. */
+            event_id: string;
+            object_id?: string | null;
+            object_type: string;
+            /** Format: int32 */
+            object_version?: number | null;
+            /**
+             * Format: date-time
+             * @description Waktu aksi (waktu server aplikasi).
+             */
+            occurred_at: string;
+            outcome: string;
+            outcome_reason_code?: string | null;
+            /**
+             * Format: date-time
+             * @description Waktu tersimpan di database audit.
+             */
+            recorded_at: string;
+            /**
+             * Format: int64
+             * @description Nomor urut rantai (`seq`).
+             */
+            seq: number;
+            source_component: string;
+            source_ip?: string | null;
+            /** Format: int32 */
+            subject_count: number;
+            /** @description Seluruh subjek data yang terkena (kosong bila tanpa data pribadi). */
+            subject_ids: string[];
+            /** @description Perusahaan (tenant) atau fasyankes, bila ada. */
+            tenant_id?: string | null;
+            user_agent?: string | null;
+        };
+        /** @description Bentuk dokumentasi respons detail. */
+        AuditEventDetailEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["AuditEventDetailDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /** @description Bentuk dokumentasi respons daftar. */
+        AuditEventListEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["AuditEventSummaryDto"][];
+            meta: components["schemas"]["MetaSchema"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /** @description Satu baris daftar event. */
+        AuditEventSummaryDto: {
+            /**
+             * @description Nama aksi.
+             * @example identity_verification_approved
+             */
+            action_name: string;
+            actor_account_id?: string | null;
+            actor_account_type?: string | null;
+            actor_roles: string[];
+            /**
+             * @description Jenis aktor: akun, sistem, sistem rekanan, atau sistem Ruang Sehat.
+             * @example account
+             */
+            actor_type: string;
+            correlation_id: string;
+            /**
+             * @description Kode event PRD §7.1.
+             * @example e_07
+             */
+            event_code: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            event_id: string;
+            object_id?: string | null;
+            /** @example identity_verification_request */
+            object_type: string;
+            /**
+             * Format: date-time
+             * @description Waktu aksi (waktu server aplikasi).
+             */
+            occurred_at: string;
+            /** @example success */
+            outcome: string;
+            outcome_reason_code?: string | null;
+            /** @example backoffice */
+            source_component: string;
+            source_ip?: string | null;
+            /** Format: int32 */
+            subject_count: number;
+            /** @description Subjek data pertama, bila ada. */
+            subject_id?: string | null;
+        };
+        /**
+         * @description Waktu event terakhir yang sudah tersinkron ke database audit (ADR-009, Konsekuensi): event dari aksi yang baru
+         *     terjadi dapat belum muncul sampai relay memindahkannya.
+         */
+        AuditSyncStatusDto: {
+            /**
+             * Format: date-time
+             * @description `recorded_at` event terakhir; `null` bila belum ada event.
+             */
+            last_recorded_at?: string | null;
+        };
+        /** @description Bentuk dokumentasi respons status sinkronisasi. */
+        AuditSyncStatusEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["AuditSyncStatusDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
         };
         /** @description Teks balasan (pasien, Layanan Pelanggan, atau catatan tanggapan rekanan). */
         BodyRequest: {
@@ -1288,6 +1475,229 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    audit_events_list: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Awal rentang waktu aksi (RFC 3339 dengan offset; `+` ditulis `%2B`).
+                 * @example 2027-03-01T00:00:00Z
+                 */
+                occurred_from?: string;
+                /**
+                 * @description Akhir rentang waktu aksi (RFC 3339 dengan offset), inklusif.
+                 * @example 2027-03-31T16:59:59Z
+                 */
+                occurred_to?: string;
+                /** @description ID akun aktor (UUID). */
+                actor_account_id?: string;
+                /** @description Peran aktor (kode, misalnya `verifier`). */
+                actor_role?: string;
+                /** @description Jenis event PRD §7.1 (`e_01` sampai `e_18`). */
+                event_code?: string;
+                /** @description Jenis objek (kode). */
+                object_type?: string;
+                /** @description ID objek (sama persis). */
+                object_id?: string;
+                /** @description ID subjek data (UUID): pasien atau anggota keluarga yang datanya terkena. */
+                subject_id?: string;
+                /** @description Hasil aksi. */
+                outcome?: "success" | "failure";
+                /**
+                 * @description Alamat IP sumber (IPv4 atau IPv6, sama persis).
+                 * @example 203.0.113.7
+                 */
+                source_ip?: string;
+                /** @description Cursor dari `meta.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar event, terbaru lebih dulu. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Auditor atau Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak permintaan dari akun ini. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database audit tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    audit_events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID event (UUID). */
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail event. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Auditor atau Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Event tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak permintaan dari akun ini. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database audit tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    audit_sync_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Waktu tersimpan event terakhir. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditSyncStatusEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Auditor atau Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak permintaan dari akun ini. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database audit tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     complaint_queue: {
         parameters: {
             query?: {

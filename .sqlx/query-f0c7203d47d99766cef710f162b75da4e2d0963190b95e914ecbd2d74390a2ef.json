@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.idp_provisioning_intent_state SET status = 'succeeded', version = 2 WHERE idp_provisioning_intent_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f0c7203d47d99766cef710f162b75da4e2d0963190b95e914ecbd2d74390a2ef"
+}

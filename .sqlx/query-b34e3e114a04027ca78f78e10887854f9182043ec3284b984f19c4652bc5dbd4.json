@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM app.patient p JOIN app.care_recipient c ON c.patient_id = p.id\n            WHERE p.account_id = $1 AND p.deleted_at IS NULL AND c.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b34e3e114a04027ca78f78e10887854f9182043ec3284b984f19c4652bc5dbd4"
+}

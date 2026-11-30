@@ -89,6 +89,13 @@ pub fn rate_limited(account_id: Option<Uuid>, route: &str) {
     warn!(target: SECURITY_TARGET, event_type = "rate_limited", account_id = %opt(account_id), route = route, "security_event");
 }
 
+/// Anggaran batas laju GLOBAL sebuah rute publik terlampaui (seluruh sumber): endpoint menolak semua orang sampai
+/// jendela berganti. Dicatat sekali per jendela; tanda kemungkinan serangan terdistribusi atau anggaran terlalu kecil
+/// (review keamanan S2 F1-T50).
+pub fn rate_limit_global_exceeded(route: &str) {
+    warn!(target: SECURITY_TARGET, event_type = "rate_limit_global_exceeded", route = route, "security_event");
+}
+
 /// Tanda tangan webhook rekanan tidak valid.
 pub fn webhook_signature_invalid(partner_id: Option<Uuid>, route: &str) {
     warn!(target: SECURITY_TARGET, event_type = "webhook_signature_invalid", partner_id = %opt(partner_id), route = route, "security_event");

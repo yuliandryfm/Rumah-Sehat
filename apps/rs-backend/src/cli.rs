@@ -10,9 +10,11 @@ use crate::config::{
     ApiConfig, AuditRelayConfig, AuditVerifyConfig, EmailRelayConfig, WorkerConfig,
 };
 use crate::http_support::EnvelopeRenderer;
+use crate::modules::audit_log::api::{AuditLogReader, reader_pool};
 use crate::modules::content_support::api::ComplaintServices;
 use crate::modules::identity::api::{
-    AccountDirectory, CorporateHrAccounts, ProvisionerNotConfigured,
+    AccountDirectory, CorporateHrAccounts, EmailQuota, PatientRegistrationGuard,
+    ProvisionerNotConfigured,
 };
 use crate::modules::platform::api::{
     DatabaseReadiness, FileStorage, QpdfInspector, ReadinessCheck,
@@ -330,6 +332,8 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     };
     let directory_url = config.database_url.clone();
     let idp_config = config.idp.clone();
+    let notice = config.notice_email.clone();
+    let expiry = config.registration_expiry;
     let settings = PullerSettings {
         options: events.options(),
         database_url: config.database_url,
@@ -368,6 +372,44 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 return false;
             }
         };
+        // Email aplikasi "Anda sudah punya akun" (F1-T50, US-101 AC3): hanya bila NOTICE_EMAIL_FROM diisi. Gagal
+        // memuat kunci SES (OpenBao, entri KV khusus worker) TIDAK menghentikan worker IdP (review S3): pekerja
+        // email mencoba lagi tiap 60 detik, job email tetap antre.
+        let notice_pool_url = directory_url.clone();
+        let notice_clock = Arc::clone(&clock);
+        let notice_loop = async move {
+            let Some(cfg) = notice else {
+                tracing::info!("notice_worker_disabled");
+                std::future::pending::<()>().await;
+                return;
+            };
+            loop {
+                match notice_worker(Some(&cfg), &notice_pool_url, Arc::clone(&notice_clock)).await {
+                    Ok(Some((jobs, settings))) => {
+                        crate::modules::identity::api::run_notice_jobs(jobs, settings).await;
+                        return;
+                    }
+                    Ok(None) => return,
+                    Err(stage) => {
+                        tracing::error!(stage, "notice_worker_start_failed_retrying");
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                    }
+                }
+            }
+        };
+        // Pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari (KEPUTUSAN-526). Penyapu per akun memakai
+        // FOR UPDATE SKIP LOCKED, aman dijalankan semua instans worker.
+        let expiry_loop = match PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_lazy(directory_url.expose())
+        {
+            Ok(p) => crate::modules::identity::api::run_expiry_sweep(p, Arc::clone(&clock), expiry),
+            Err(_) => {
+                tracing::error!("worker_database_url_invalid");
+                return false;
+            }
+        };
         let poll = idp_config.poll_interval();
         let idp_loop = async move {
             match idp {
@@ -378,6 +420,8 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         tokio::select! {
             () = run_puller(settings, client, Arc::clone(&clock), directory) => {}
             () = idp_loop => {}
+            () = notice_loop => {}
+            () = expiry_loop => {}
             () = shutdown_signal() => {}
         }
         true
@@ -387,6 +431,63 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     }
     tracing::info!("worker_stopped");
     ExitCode::SUCCESS
+}
+
+/// Merakit pekerja email aplikasi (F1-T50): kunci SES dari OpenBao saat start (rotasi = restart), adaptor SES v2
+/// langsung (ADR-026 butir 7). `Ok(None)` = `NOTICE_EMAIL_FROM` tidak diisi. Galat = tahap (tanpa nilai rahasia).
+async fn notice_worker(
+    notice: Option<&crate::config::NoticeEmailConfig>,
+    database_url: &Sensitive<String>,
+    clock: Arc<dyn Clock>,
+) -> Result<
+    Option<(
+        Arc<crate::modules::identity::api::NoticeJobs>,
+        crate::modules::identity::api::NoticeJobSettings,
+    )>,
+    &'static str,
+> {
+    use crate::modules::identity::api::{
+        NoticeJobSettings, NoticeJobs, NoticeSender, SesNoticeSender,
+    };
+    let Some(notice) = notice else {
+        tracing::info!("notice_worker_disabled");
+        return Ok(None);
+    };
+    let openbao = crypto::OpenBaoConfig {
+        address: notice.openbao_addr.clone(),
+        token: notice.openbao_token.clone(),
+        timeout: OPENBAO_TIMEOUT,
+    };
+    let credentials = ses::load_from_openbao(&openbao, &notice.ses_kv_mount, &notice.ses_kv_path)
+        .await
+        .map_err(|_| "notice_ses_credentials")?;
+    let ses_client = ses::SesClient::new(&ses::SesConfig {
+        local_endpoint: notice.ses_local_endpoint.clone(),
+        ca_file: notice.ses_ca_file.clone(),
+        timeout: Duration::from_millis(notice.ses_timeout_ms),
+        configuration_set: notice.ses_configuration_set.clone(),
+        credentials,
+    })
+    .map_err(|_| "notice_ses_setup")?;
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_lazy(database_url.expose())
+        .map_err(|_| "notice_database_url")?;
+    let sender: Arc<dyn NoticeSender> = Arc::new(SesNoticeSender::new(
+        ses_client,
+        notice.from_address.clone(),
+        notice.from_header(),
+        Arc::clone(&clock),
+    ));
+    let jobs = Arc::new(NoticeJobs::new(pool, sender, clock));
+    let settings = NoticeJobSettings {
+        poll_interval: Duration::from_secs(2),
+        lease: time::Duration::seconds(60),
+        backoff: (time::Duration::seconds(30), time::Duration::minutes(30)),
+    };
+    tracing::info!("notice_worker_starting");
+    Ok(Some((jobs, settings)))
 }
 
 /// Merakit worker IdP (ADR-030) bila `IDP_WORKER_REALMS` diisi; `Ok(None)` = tidak dikonfigurasi. Galat = tahap
@@ -499,6 +600,17 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         .max_lifetime(Duration::from_secs(1800))
         .connect_lazy(config.database_url.expose())
         .map_err(|_| setup_failed("api_database_url"))?;
+    // Pembaca database audit untuk halaman Audit Log (US-1502): login `rs_audit_reader_login` (hanya SELECT).
+    // Pool dibangun `reader_pool` (baca-saja, batas waktu 10 dtk, rencana kustom; KEPUTUSAN-557).
+    let audit_reader = match &config.audit_reader_database_url {
+        None => {
+            tracing::warn!("audit_log_reader_not_configured");
+            None
+        }
+        Some(url) => Some(AuditLogReader::new(
+            reader_pool(url.expose()).map_err(|_| setup_failed("api_audit_reader_database_url"))?,
+        )),
+    };
     let mut file_storage =
         FileStorage::new(&config.files).map_err(|_| setup_failed("object_storage"))?;
     // F1-T102: pemeriksa PDF (qpdf, KEPUTUSAN-86) hanya bila dikonfigurasi; tanpa itu PDF ditolak.
@@ -561,6 +673,9 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         op_timeout: Duration::from_millis(config.valkey_op_timeout_ms),
     })
     .map_err(|_| setup_failed("api_valkey_url"))?;
+    // Kuota email per alamat tujuan untuk pendaftaran pasien dan kirim ulang verifikasi (F1-T50/F1-T51).
+    let email_quota = EmailQuota::new(valkey.clone());
+    let rate_valkey = valkey.clone();
     // Penghitung batas tiket keluhan (US-1103, KEPUTUSAN-568), gagal-tertutup.
     let complaint_valkey = valkey.clone();
     let (identity, dek_keyring) = identity_services(
@@ -636,6 +751,15 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         config.complaint_limits,
         config.complaint_partner_forwarding,
     ));
+    let state = state.with_patient_registration_guard(PatientRegistrationGuard::with_settings(
+        config.patient_rate,
+        Some(rate_valkey),
+        Some(email_quota),
+    ));
+    let state = match audit_reader {
+        Some(reader) => state.with_audit_log(reader),
+        None => state,
+    };
     // KEPUTUSAN-289: production juga menolak teks draf di jalur layanan, bukan hanya di probe kesiapan.
     let state = if production {
         state.reject_consent_drafts()

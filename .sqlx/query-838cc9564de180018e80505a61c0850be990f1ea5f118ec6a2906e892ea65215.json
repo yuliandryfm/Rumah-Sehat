@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id!\" FROM app.account\n            WHERE account_type = 'patient' AND idp_realm = 'pasien'\n              AND status IN ('pending_provisioning', 'pending_activation')\n              AND deleted_at IS NULL AND created_at < $1\n            ORDER BY created_at LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "838cc9564de180018e80505a61c0850be990f1ea5f118ec6a2906e892ea65215"
+}

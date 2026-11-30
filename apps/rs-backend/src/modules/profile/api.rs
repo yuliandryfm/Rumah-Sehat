@@ -12,8 +12,8 @@
 use super::{profile_service, repo, service, verification};
 use authz::{CareRecipientOwner, Principal};
 use crypto::{DataKeyring, NikBlindIndexKeyring};
-use foundation::{Clock, Uuid};
-use sqlx::PgPool;
+use foundation::{Clock, Uuid, new_id};
+use sqlx::{PgConnection, PgPool};
 use std::fmt;
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -21,6 +21,130 @@ use valkey::Valkey;
 
 pub use super::error::ProfileError;
 use crate::modules::platform::api::{DownloadTicket, FileStorage, UploadTicket};
+
+/// Isian data diri pemilik akun saat pendaftaran (US-101 AC1 sesudah KEPUTUSAN-496): teks apa adanya dari klien.
+#[derive(Debug, Clone, Copy)]
+pub struct OwnerProfileInput<'a> {
+    /// Nama lengkap.
+    pub full_name: &'a str,
+    /// Tanggal lahir `YYYY-MM-DD`.
+    pub birth_date: &'a str,
+    /// `male` atau `female`.
+    pub sex: &'a str,
+}
+
+/// Data diri pemilik akun yang lolos aturan profil (US-105 AC1a, AC1b: nama, tanggal lahir, usia minimum).
+#[derive(Clone)]
+pub struct ValidOwnerProfile {
+    full_name: String,
+    birth_date: time::Date,
+    sex: &'static str,
+}
+
+impl fmt::Debug for ValidOwnerProfile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ValidOwnerProfile").finish_non_exhaustive()
+    }
+}
+
+impl ValidOwnerProfile {
+    /// Nama lengkap tervalidasi (dipangkas); dipakai pemanggil untuk salinan nama akun.
+    pub fn full_name(&self) -> &str {
+        &self.full_name
+    }
+}
+
+/// Memeriksa data diri pemilik akun dengan aturan yang sama dengan profil (US-105 AC1a, AC1b), tanggal acuan
+/// hari ini menurut WIB. Satu galat per field (US-101 AC1a, KU-01). Tidak bergantung pada status email.
+pub fn validate_owner_profile(
+    input: &OwnerProfileInput<'_>,
+    now: OffsetDateTime,
+) -> Result<ValidOwnerProfile, Vec<envelope::FieldError>> {
+    let wib = time::UtcOffset::from_hms(7, 0, 0)
+        .map_err(|_| vec![envelope::FieldError::new("$", "internal", "Galat internal")])?;
+    let today_wib = now.to_offset(wib).date();
+    let mut errors = Vec::new();
+    let name = super::profile_rules::normalize_name("full_name", input.full_name, "Nama lengkap");
+    let birth = super::profile_rules::parse_birth_date(input.birth_date, today_wib);
+    let sex = super::profile_rules::parse_sex(input.sex);
+    let name = name.map_err(|e| errors.push(e)).ok();
+    let birth = birth.map_err(|e| errors.push(e)).ok();
+    let sex = sex.map_err(|e| errors.push(e)).ok();
+    match (name, birth, sex) {
+        (Some(full_name), Some(birth_date), Some(sex)) if errors.is_empty() => {
+            Ok(ValidOwnerProfile {
+                full_name,
+                birth_date,
+                sex,
+            })
+        }
+        _ => Err(errors),
+    }
+}
+
+/// Pasien beserta penerima layanan pemiliknya yang dibuat saat pendaftaran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CreatedPatient {
+    /// `patient.id`.
+    pub patient_id: Uuid,
+    /// `care_recipient.id` pemilik akun (subjek data event E-13).
+    pub care_recipient_id: Uuid,
+}
+
+/// Membuat `patient` (status pemrosesan `normal`) dan penerima layanan pemilik akun dengan data diri nyata
+/// untuk akun `account_id` di transaksi milik pemanggil (pendaftaran F1-T50, KEPUTUSAN-114, KEPUTUSAN-496).
+pub async fn create_patient_with_owner(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    profile: &ValidOwnerProfile,
+    now: OffsetDateTime,
+) -> Result<CreatedPatient, ProfileError> {
+    let created = CreatedPatient {
+        patient_id: new_id(),
+        care_recipient_id: new_id(),
+    };
+    repo::insert_patient_with_owner(
+        conn,
+        &repo::NewPatientWithOwner {
+            patient_id: created.patient_id,
+            care_recipient_id: created.care_recipient_id,
+            account_id,
+            full_name: &profile.full_name,
+            birth_date: profile.birth_date,
+            sex: profile.sex,
+            now,
+        },
+    )
+    .await
+    .map_err(|_| ProfileError::Database)?;
+    Ok(created)
+}
+
+/// Pasien dan penerima layanan pemilik yang dihapus lunak karena penyediaan identitas gagal permanen.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AbandonedPatient {
+    /// `patient.id` yang dihapus lunak, bila ada.
+    pub patient_id: Option<Uuid>,
+    /// Semua `care_recipient.id` yang dihapus lunak (tiap ID diaudit pemanggil, ADR-005).
+    pub care_recipient_ids: Vec<Uuid>,
+}
+
+/// Menghapus lunak pasien dan penerima layanan milik akun yang penyediaan identitasnya gagal permanen (ADR-030
+/// butir 5), di transaksi milik pemanggil (worker IdP). Akun itu tidak pernah aktif; aktor = sistem (`deleted_by`
+/// dan `updated_by` NULL). Mengembalikan ID yang dihapus supaya pemanggil mencatatnya di audit (ADR-005).
+pub async fn abandon_patient_of_account(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    reason: &str,
+) -> Result<AbandonedPatient, ProfileError> {
+    let a = repo::soft_delete_patient_of_account(conn, account_id, reason)
+        .await
+        .map_err(|_| ProfileError::Database)?;
+    Ok(AbandonedPatient {
+        patient_id: a.patient_id,
+        care_recipient_ids: a.care_recipient_ids,
+    })
+}
 
 /// Pemilik penerima layanan `care_recipient_id` (`patient.account_id`, `is_account_owner`). `None` bila
 /// penerima layanan atau pasiennya tidak ada atau terhapus (ADR-003).
@@ -351,6 +475,31 @@ pub struct ProfileView {
     pub phone: Option<String>,
     /// `not_uploaded` | `pending` | `approved` | `rejected`.
     pub identity_status: &'static str,
+    /// Waktu pasien mengonfirmasi data pendaftarannya; `None` = belum terkonfirmasi (KEPUTUSAN-524). Data
+    /// belum terkonfirmasi tidak boleh diperlakukan penerima sebagai data terverifikasi pemiliknya.
+    pub confirmed_at: Option<OffsetDateTime>,
+}
+
+/// Isian konfirmasi data pendaftaran: nilai yang tampil atau nilai yang dikoreksi pasien (KEPUTUSAN-524).
+#[derive(Debug, Clone, Copy)]
+pub struct ProfileConfirmInput<'a> {
+    /// Nama lengkap.
+    pub full_name: &'a str,
+    /// Tanggal lahir `YYYY-MM-DD`.
+    pub birth_date: &'a str,
+    /// `male` atau `female`.
+    pub sex: &'a str,
+}
+
+/// US-101 AC1d (KEPUTUSAN-524): konfirmasi sekali data diri pendaftaran pada login pertama setelah aktivasi,
+/// dengan atau tanpa koreksi. Sudah terkonfirmasi atau identitas sudah diajukan = `TransitionConflict`.
+pub async fn confirm_profile(
+    services: &IdentityServices,
+    principal: &Principal,
+    route: &str,
+    input: &ProfileConfirmInput<'_>,
+) -> Result<ProfileView, ProfileError> {
+    profile_service::confirm_profile(services, principal, route, input).await
 }
 
 impl fmt::Debug for ProfileView {

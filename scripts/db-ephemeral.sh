@@ -18,6 +18,7 @@
 # db/migrations/audit sebagai role dinamis tiruan dengan SET role = rs_audit_migration):
 #   RS_TEST_DB_AUDIT_WRITER_URL    login rs_audit_writer_login (relay: INSERT + audit.fn_chain_head)
 #   RS_TEST_DB_AUDIT_VERIFIER_URL  login rs_audit_verifier_login (audit-verify)
+#   RS_TEST_DB_AUDIT_READER_URL    login rs_audit_reader_login (api backoffice: halaman Audit Log, hanya SELECT; US-1502)
 #   RS_TEST_DB_AUDIT_TAMPER_URL    superuser kontainer di ruang_sehat_audit: HANYA untuk test manipulasi
 #                                  event (trigger penolak dilewati, klarifikasi T-22), bukan hak runtime
 #   AUDIT_DATABASE_URL             role dinamis pemilik skema audit: metadata makro sqlx crate audit-store
@@ -166,6 +167,7 @@ APP_PW="$(acak)"
 RELAY_PW="$(acak)"
 WRITER_PW="$(acak)"
 VERIFIER_PW="$(acak)"
+READER_PW="$(acak)"
 # Nilai lewat stdin (bukan argumen proses yang terlihat di daftar proses); hanya karakter heksadesimal.
 if ! out="$(
   {
@@ -174,6 +176,7 @@ if ! out="$(
     echo "SELECT format('ALTER ROLE rs_audit_relay_login PASSWORD %L', '$RELAY_PW') \\gexec"
     echo "SELECT format('ALTER ROLE rs_audit_writer_login PASSWORD %L', '$WRITER_PW') \\gexec"
     echo "SELECT format('ALTER ROLE rs_audit_verifier_login PASSWORD %L', '$VERIFIER_PW') \\gexec"
+    echo "SELECT format('ALTER ROLE rs_audit_reader_login PASSWORD %L', '$READER_PW') \\gexec"
   } | psql_su postgres 2>&1
 )"; then
   echo "db-ephemeral: pengaturan password role login gagal: $out" >&2
@@ -185,6 +188,7 @@ export RS_TEST_DB_RELAY_URL="postgres://rs_audit_relay_login:$RELAY_PW@127.0.0.1
 export RS_TEST_DB_OWNER_URL="$OWNER_URL"
 export RS_TEST_DB_AUDIT_WRITER_URL="postgres://rs_audit_writer_login:$WRITER_PW@127.0.0.1:$PORT/ruang_sehat_audit?sslmode=disable"
 export RS_TEST_DB_AUDIT_VERIFIER_URL="postgres://rs_audit_verifier_login:$VERIFIER_PW@127.0.0.1:$PORT/ruang_sehat_audit?sslmode=disable"
+export RS_TEST_DB_AUDIT_READER_URL="postgres://rs_audit_reader_login:$READER_PW@127.0.0.1:$PORT/ruang_sehat_audit?sslmode=disable"
 export RS_TEST_DB_AUDIT_TAMPER_URL="postgres://postgres:$SU_PW@127.0.0.1:$PORT/ruang_sehat_audit?sslmode=disable"
 export AUDIT_DATABASE_URL="$AUDIT_OWNER_URL"
 echo "db-ephemeral: $IMAGE di 127.0.0.1:$PORT, migrasi db/migrations/app dan db/migrations/audit diterapkan" >&2

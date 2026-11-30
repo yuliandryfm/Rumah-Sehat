@@ -35,6 +35,13 @@ const SEPARATION_OF_DUTIES: ResponseCode = ResponseCode::new(
     "Pengajuan ini tidak dapat Anda putuskan (pemisahan tugas). Pengajuan diputuskan Verifikator lain.",
 );
 
+/// US-101 AC1d (KEPUTUSAN-536): aksi pasien yang bergantung pada data diri pendaftaran ditolak sampai pasien
+/// mengonfirmasinya (`POST /patient/v1/profile/confirmation`).
+const PROFILE_NOT_CONFIRMED: ResponseCode = ResponseCode::new(
+    "4090206",
+    "Konfirmasi data diri Anda terlebih dahulu sebelum melanjutkan",
+);
+
 /// Galat use case profil dan verifikasi identitas.
 #[derive(Debug)]
 pub enum ProfileError {
@@ -63,6 +70,9 @@ pub enum ProfileError {
     OwnerNikTaken,
     /// Pemisahan tugas Verifikator (US-201 AC8, KEPUTUSAN-294).
     SeparationOfDuties,
+    /// Data diri pendaftaran belum dikonfirmasi pasien (US-101 AC1d, KEPUTUSAN-536): aksi yang bergantung pada
+    /// data itu (pengajuan identitas, unggah foto KTP) ditolak tanpa efek.
+    ProfileNotConfirmed,
     /// Proyeksi status menyimpang dari riwayat (ADR-008 butir 4); transaksi dibatalkan (500).
     ProjectionMismatch,
     /// Galat berkas dari modul `platform` (404/413/415/422/503).
@@ -89,6 +99,7 @@ impl fmt::Display for ProfileError {
             Self::AlreadyDecided => f.write_str("pengajuan sudah diputuskan"),
             Self::OwnerNikTaken => f.write_str("NIK sudah dipegang pemilik akun lain"),
             Self::SeparationOfDuties => f.write_str("pemisahan tugas Verifikator"),
+            Self::ProfileNotConfirmed => f.write_str("data diri belum dikonfirmasi"),
             Self::ProjectionMismatch => f.write_str("proyeksi status menyimpang"),
             Self::File(e) => write!(f, "berkas: {e}"),
             Self::RateLimited => f.write_str("terlalu banyak permintaan"),
@@ -114,6 +125,7 @@ impl ApiError for ProfileError {
             Self::AlreadyDecided => ALREADY_DECIDED,
             Self::OwnerNikTaken => OWNER_NIK_TAKEN,
             Self::SeparationOfDuties => SEPARATION_OF_DUTIES,
+            Self::ProfileNotConfirmed => PROFILE_NOT_CONFIRMED,
             Self::ProjectionMismatch | Self::Internal(_) => codes::INTERNAL,
             Self::File(e) => e.response_code(),
             Self::RateLimited => codes::RATE_LIMITED,
@@ -148,6 +160,7 @@ mod tests {
             (ProfileError::OwnerNikTaken, "4090203"),
             (ProfileError::AlreadyDecided, "4090204"),
             (ProfileError::SeparationOfDuties, "4090205"),
+            (ProfileError::ProfileNotConfirmed, "4090206"),
             (ProfileError::ProjectionMismatch, "5000001"),
             (ProfileError::File(FileError::TooLarge), "4130001"),
             (ProfileError::File(FileError::UnsupportedType), "4150001"),

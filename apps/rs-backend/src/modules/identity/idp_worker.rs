@@ -27,13 +27,17 @@
 use super::domain::IdpRealm;
 use super::idp_domain::{
     IdpJobKind, IntentPurpose, IntentRules, IntentStatus, Refusal, activation_plan,
-    intent_id_from_payload, may_delete_orphan, may_send_activation, valid_combination,
+    intent_id_from_payload, may_delete_expired, may_delete_orphan, may_send_activation,
+    valid_combination,
 };
 use super::idp_repo::{self, IntentEventDetails, IntentRow, IntentStatusStore, RepoError};
 use super::idp_service::{IntentActor, IntentError, IntentRequest, record_intent};
 use super::idp_worker_client::{CreateOutcome, IdpUserAdmin};
 use super::keycloak::KeycloakError;
+use super::registration;
+use super::registration_expiry::{FinalizeError, finalize_expired};
 use crate::modules::corporate::api as corporate;
+use crate::modules::profile::api as profile;
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
@@ -65,6 +69,9 @@ static IDP_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("idp_user"),
         FieldRule::value("idp_user_found"),
         FieldRule::name_only("delete_reason"),
+        FieldRule::name_only("expiry_account_unchanged"),
+        FieldRule::value("patient_id"),
+        FieldRule::value("care_recipient_id"),
     ],
 );
 
@@ -112,6 +119,9 @@ enum Finish {
     },
     /// Prasyarat ditolak.
     Rejected(Refusal),
+    /// Penghapusan kedaluwarsa dibatalkan karena pengguna sudah menyelesaikan login pertama: niat ditolak, akun
+    /// aplikasi diaktivasi (balapan dengan pembaca event login).
+    LoggedIn,
     /// Gagal permanen.
     Failed(Refusal),
 }
@@ -460,9 +470,20 @@ impl IdpWorker {
         let Some(origin) = i.origin else {
             return Ok(Finish::Rejected(Refusal::OriginState));
         };
+        let expiry = i.purpose == IntentPurpose::RegistrationExpiry;
         match self.origin_status(origin).await? {
-            Some((op, Some(st))) if op == "create_user" && (st == "failed" || st == "rejected") => {
-            }
+            // Kompensasi: niat pembuatan gagal atau ditolak.
+            Some((op, Some(st)))
+                if !expiry && op == "create_user" && (st == "failed" || st == "rejected") => {}
+            // Kedaluwarsa (KEPUTUSAN-526): niat pembuatan berhasil, akun aplikasi masih hidup dan menunggu aktivasi
+            // (penyapu hanya mencatat niat; akun dihapus lunak di transaksi hasil sesudah pengguna Keycloak
+            // terhapus). Akun aktif, nonaktif, atau sudah terhapus tidak pernah dibersihkan lewat jalur ini.
+            Some((op, Some(st)))
+                if expiry
+                    && op == "create_user"
+                    && st == "succeeded"
+                    && !i.account_deleted
+                    && i.account_status == "pending_activation" => {}
             _ => return Ok(Finish::Rejected(Refusal::OriginState)),
         }
         let clock = self.clock.as_ref();
@@ -489,8 +510,26 @@ impl IdpWorker {
                 found: Some(false),
             });
         };
-        if let Err(r) = may_delete_orphan(&facts, origin) {
-            return Ok(Finish::Rejected(r));
+        let allowed = if expiry {
+            may_delete_expired(&facts, origin)
+        } else {
+            may_delete_orphan(&facts, origin)
+        };
+        match allowed {
+            Ok(()) => {}
+            Err(Refusal::AlreadyLoggedIn) => return Ok(Finish::LoggedIn),
+            Err(r) => return Ok(Finish::Rejected(r)),
+        }
+        // Pagar pendaftaran ulang: pengguna yang dipegang akun hidup lain (email yang sama didaftarkan lagi)
+        // tidak pernah dihapus lewat niat akun lama; untuk kedaluwarsa, pemegangnya hanya boleh akun niat ini.
+        let holder = {
+            let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+            idp_repo::live_account_holding_subject(&mut conn, i.realm.as_str(), &user)
+                .await
+                .map_err(|_| "database")?
+        };
+        if holder.is_some_and(|h| !expiry || h != i.account_id) {
+            return Ok(Finish::Rejected(Refusal::AccountState));
         }
         self.admin
             .delete(i.realm, &user, clock)
@@ -548,7 +587,7 @@ impl IdpWorker {
                 intent_id = %i.id,
                 job_type = i.kind.job_type(),
                 reason_code = r.code(),
-                security_relevant = r.is_security_relevant(),
+                security_relevant = r.is_security_relevant() && !account_already_active(i, *r),
                 "idp_intent_refused"
             );
         }
@@ -570,6 +609,14 @@ impl IdpWorker {
             Err(_) => JobOutcome::Retry(code("result_write")),
         }
     }
+}
+
+/// Penolakan `origin_state` atas niat kedaluwarsa untuk akun yang sudah aktif bukan penyalahgunaan: login pertama
+/// selesai sesudah niat dicatat (balapan yang wajar), jadi tidak memicu peringatan keamanan.
+fn account_already_active(i: &Intent, r: Refusal) -> bool {
+    r == Refusal::OriginState
+        && i.purpose == IntentPurpose::RegistrationExpiry
+        && i.account_status == "active"
 }
 
 fn refuse_job(r: Refusal) -> JobOutcome {
@@ -725,7 +772,9 @@ async fn write_result(
                     .change(FieldChange::changed("idp_subject"));
                 if matches!(
                     i.purpose,
-                    IntentPurpose::HrSelfRegistration | IntentPurpose::HrInvitation
+                    IntentPurpose::HrSelfRegistration
+                        | IntentPurpose::HrInvitation
+                        | IntentPurpose::PatientSelfRegistration
                 ) {
                     record_intent(
                         conn,
@@ -742,6 +791,29 @@ async fn write_result(
                     )
                     .await?;
                 }
+            }
+            // Kedaluwarsa: pengguna Keycloak sudah tiada (atau memang tidak ada), baru sekarang akun, pasien, dan
+            // penerima layanannya dihapus lunak, di transaksi yang sama dengan hasil ini.
+            if i.kind == IdpJobKind::DeleteOrphan && i.purpose == IntentPurpose::RegistrationExpiry
+            {
+                let gone = finalize_expired(conn, i.account_id, clock.now())
+                    .await
+                    .map_err(|e| match e {
+                        FinalizeError::Db => Work::Db,
+                        FinalizeError::Audit => Work::Audit,
+                    })?;
+                if gone.is_empty() && found == Some(true) {
+                    // Jendela antara "belum ada OTP" dan DELETE: pengguna Keycloak sudah terhapus, tetapi akun
+                    // aplikasi sudah tidak menunggu (mis. diaktivasi pembaca event login pada saat itu), sehingga
+                    // tidak ada yang dihapus lunak. Tanpa data pribadi; ditandai di audit dan log untuk rekonsiliasi.
+                    tracing::warn!(
+                        intent_id = %i.id,
+                        account_id = %i.account_id,
+                        "idp_expiry_keycloak_user_deleted_account_not_pending"
+                    );
+                    e = e.change(FieldChange::changed("expiry_account_unchanged"));
+                }
+                events.extend(gone);
             }
             e = match i.kind {
                 IdpJobKind::SendActivation => e.change(FieldChange::changed("activation_email")),
@@ -770,6 +842,31 @@ async fn write_result(
             events.push(e);
             None
         }
+        Finish::LoggedIn => {
+            let reason = Refusal::AlreadyLoggedIn.code();
+            transition(conn, i, IntentStatus::Rejected, Some(reason)).await?;
+            events.push(base_event(
+                i,
+                tenant,
+                failure_action(i.kind),
+                Outcome::failure(audit_code(reason)?),
+            )?);
+            let ctx = AuditContext::new(i.correlation, Source::component(SourceComponent::Worker));
+            match registration::activate_on_first_login(
+                conn,
+                i.account_id,
+                Actor::system(),
+                &ctx,
+                clock.now(),
+            )
+            .await
+            {
+                Ok(Some(ev)) => events.push(ev),
+                Ok(None) => {}
+                Err(_) => return Err(Work::Db),
+            }
+            None
+        }
         Finish::Rejected(r) | Finish::Failed(r) => {
             let to = if rejected {
                 IntentStatus::Rejected
@@ -783,12 +880,56 @@ async fn write_result(
                 failure_action(i.kind),
                 Outcome::failure(audit_code(r.code())?),
             )?;
+            let mut extra: Vec<AuditEvent> = Vec::new();
             if i.kind == IdpJobKind::CreateUser {
                 // ADR-030 butir 5: akun tidak pernah tertinggal `pending_provisioning`; email bebas lagi.
                 if idp_repo::abandon_pending_account(conn, i.account_id, PROVISIONING_FAILED_REASON)
                     .await?
                 {
                     e = e.change(FieldChange::changed("delete_reason"));
+                    if i.realm == IdpRealm::Pasien {
+                        // Pasien dan penerima layanan pemilik yang dibuat saat pendaftaran ikut dihapus lunak.
+                        let gone = profile::abandon_patient_of_account(
+                            conn,
+                            i.account_id,
+                            PROVISIONING_FAILED_REASON,
+                        )
+                        .await
+                        .map_err(|_| Work::Db)?;
+                        // ADR-005: event merujuk pasien dan penerima layanan yang ikut dihapus lunak.
+                        if let Some(id) = gone.patient_id {
+                            e = e.change(FieldChange::new(
+                                "patient_id",
+                                None,
+                                Some(Value::Uuid(id)),
+                            ));
+                        }
+                        // Perubahan dengan nama sama tidak boleh ganda: penerima layanan pertama pada event
+                        // utama, sisanya masing-masing satu event tambahan, sehingga SEMUA ID tercatat.
+                        let mut ids = gone.care_recipient_ids.iter();
+                        if let Some(id) = ids.next() {
+                            e = e.change(FieldChange::new(
+                                "care_recipient_id",
+                                None,
+                                Some(Value::Uuid(*id)),
+                            ));
+                        }
+                        for id in ids {
+                            extra.push(
+                                base_event(
+                                    i,
+                                    tenant,
+                                    failure_action(i.kind),
+                                    Outcome::failure(audit_code(r.code())?),
+                                )?
+                                .change(FieldChange::new(
+                                    "care_recipient_id",
+                                    None,
+                                    Some(Value::Uuid(*id)),
+                                )),
+                            );
+                        }
+                    }
                 }
                 if r != Refusal::EmailTaken {
                     record_intent(
@@ -808,6 +949,7 @@ async fn write_result(
                 }
             }
             events.push(e);
+            events.extend(extra);
             Some(code(r.code()))
         }
     };

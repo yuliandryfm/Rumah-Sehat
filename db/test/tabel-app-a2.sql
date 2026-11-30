@@ -158,7 +158,9 @@ SELECT pg_temp.uji_nol('A2 tanpa trigger non-util dan tanpa fungsi app.* baru (p
                                       'app.identity_verification_request', 'app.identity_verification_request_status_event',
                                       'app.identity_verification_request_state', 'app.account_owner_nik_registry',
                                       'app.reason_code']::regclass[]::oid[])
-           AND NOT g.tgisinternal AND g.tgfoid::regproc::text NOT LIKE 'util.%'));
+           AND NOT g.tgisinternal AND g.tgfoid::regproc::text NOT LIKE 'util.%'
+           -- F1-T50 (KEPUTUSAN-525): konfirmasi data diri pasien satu arah, terdaftar di §4.11.
+           AND g.tgname <> 'tg_patient_profile_confirmed_once'));
 
 -- 2. Negatif atas pemeriksa, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;
@@ -233,6 +235,8 @@ SELECT pg_temp.uji_tolak('A2.1 NEG dua profil aktif untuk satu akun', 'rs_api',
   '23505', 'uqp_patient_account_id');
 SELECT pg_temp.uji_tolak('A2.1 NEG processing_status di luar daftar', 'rs_api',
   'UPDATE app.patient SET processing_status = ''frozen'' WHERE id = ''00000000-0000-7000-8000-0000000a2101''', '23514', 'ck_patient_processing_status');
+SELECT pg_temp.uji_tolak('A2.1 NEG konfirmasi data diri mendahului pembuatan baris (F1-T50)', 'rs_api',
+  'UPDATE app.patient SET profile_confirmed_at = created_at - interval ''1 second'' WHERE id = ''00000000-0000-7000-8000-0000000a2101''', '23514', 'ck_patient_profile_confirmed_after_created');
 SELECT pg_temp.uji_boleh('A2.1 pembatasan pemrosesan (US-1603 AC6) dengan waktu perubahan', 'rs_api',
   'UPDATE app.patient SET processing_status = ''restricted'', processing_status_changed_at = now(), updated_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a2102''', 1);
 SELECT pg_temp.uji_tolak('A2.1 NEG pekerja privasi mengubah processing_status', 'rs_privacy_worker_login',

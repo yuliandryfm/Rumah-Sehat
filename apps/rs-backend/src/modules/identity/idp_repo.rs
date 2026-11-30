@@ -180,6 +180,70 @@ pub(super) async fn load_intent(
     .map_err(map_db)
 }
 
+/// Akun pasien belum terhapus dengan email tertentu: bahan kirim ulang verifikasi (F1-T51) dan email
+/// "sudah punya akun" (US-101 AC3).
+#[derive(Debug, Clone)]
+pub(super) struct PatientAccountRow {
+    pub(super) account_id: Uuid,
+    pub(super) status: String,
+    /// Niat `create_user` terakhir yang berhasil (asal niat `send_activation`, ADR-030 butir 3).
+    pub(super) origin_intent_id: Option<Uuid>,
+}
+
+pub(super) async fn live_patient_account_by_email(
+    pool: &sqlx::PgPool,
+    email: &str,
+) -> Result<Option<PatientAccountRow>, RepoError> {
+    sqlx::query_as!(
+        PatientAccountRow,
+        r#"SELECT a.id AS account_id, a.status,
+                  (SELECT i.id FROM app.idp_provisioning_intent i
+                     JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id
+                    WHERE i.account_id = a.id AND i.operation = 'create_user' AND s.status = 'succeeded'
+                    ORDER BY i.id DESC LIMIT 1) AS "origin_intent_id?"
+             FROM app.account a
+            WHERE a.idp_realm = 'pasien' AND a.account_type = 'patient'
+              AND lower(a.email) = $1 AND a.deleted_at IS NULL"#,
+        normalize_email(email),
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Niat `create_user` terakhir yang berhasil untuk akun `account_id` (asal niat penghapusan kedaluwarsa dan
+/// kirim ulang; ADR-030 butir 3).
+pub(super) async fn latest_succeeded_create_intent(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT i.id AS "id!" FROM app.idp_provisioning_intent i
+             JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id
+            WHERE i.account_id = $1 AND i.operation = 'create_user' AND s.status = 'succeeded'
+            ORDER BY i.id DESC LIMIT 1"#,
+        account_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Email akun pasien belum terhapus `account_id` (tujuan email aplikasi; tidak pernah ditulis ke log).
+pub(super) async fn live_patient_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<String>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT email FROM app.account \
+          WHERE id = $1 AND idp_realm = 'pasien' AND account_type = 'patient' AND deleted_at IS NULL",
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Email akun (salinan, KEPUTUSAN-45) untuk `POST users`/pencarian; dibaca saat dibutuhkan, tidak disalin ke niat
 /// atau job.
 pub(super) async fn account_email(
@@ -190,6 +254,24 @@ pub(super) async fn account_email(
         .fetch_optional(&mut *conn)
         .await
         .map_err(map_db)
+}
+
+/// Akun belum terhapus pada realm `realm` yang memegang pengguna Keycloak `subject` (`idp_subject`). Pagar worker:
+/// pengguna yang dipegang akun hidup lain tidak pernah dihapus lewat niat milik akun lama (pendaftaran ulang email
+/// yang sama, review F1-T50 putaran 2).
+pub(super) async fn live_account_holding_subject(
+    conn: &mut PgConnection,
+    realm: &str,
+    subject: &str,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT id FROM app.account WHERE idp_realm = $1 AND idp_subject = $2 AND deleted_at IS NULL",
+        realm,
+        subject,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
 }
 
 /// Operasi dan status niat asal.
