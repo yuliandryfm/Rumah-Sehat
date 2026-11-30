@@ -3,6 +3,7 @@
   "enabled": true,
   "displayName": "Ruang Sehat Korporat",
   "loginTheme": "ruang-sehat-korporat",
+  "emailTheme": "ruang-sehat-korporat",
   "internationalizationEnabled": true,
   "supportedLocales": [
     "id"
@@ -46,6 +47,7 @@
   "eventsExpiration": 604800,
   "adminEventsEnabled": true,
   "adminEventsDetailsEnabled": false,
+  "eventsListeners": ["jboss-logging", "email"],
   "smtpServer": {
     "host": "$(env:RS_KC_SMTP_HOST)",
     "port": "$(env:RS_KC_SMTP_PORT)",

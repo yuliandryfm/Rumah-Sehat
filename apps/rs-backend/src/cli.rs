@@ -11,6 +11,7 @@ use crate::config::{
 };
 use crate::http_support::EnvelopeRenderer;
 use crate::modules::audit_log::api::{AuditLogReader, reader_pool};
+use crate::modules::content_support::api::ComplaintServices;
 use crate::modules::identity::api::{
     AccountDirectory, CorporateHrAccounts, EmailQuota, PatientRegistrationGuard,
     ProvisionerNotConfigured,
@@ -675,7 +676,9 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     // Kuota email per alamat tujuan untuk pendaftaran pasien dan kirim ulang verifikasi (F1-T50/F1-T51).
     let email_quota = EmailQuota::new(valkey.clone());
     let rate_valkey = valkey.clone();
-    let identity = identity_services(
+    // Penghitung batas tiket keluhan (US-1103, KEPUTUSAN-568), gagal-tertutup.
+    let complaint_valkey = valkey.clone();
+    let (identity, dek_keyring) = identity_services(
         &config,
         pool.clone(),
         Arc::clone(&clock),
@@ -741,6 +744,13 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         "trusted_proxies_loaded"
     );
     let state = state.with_trusted_proxies(config.trusted_proxies.clone());
+    // US-1103/US-1104: tiket keluhan memakai keyring DEK yang sama dengan use case identitas.
+    let state = state.with_complaints(ComplaintServices::new(
+        dek_keyring,
+        complaint_valkey,
+        config.complaint_limits,
+        config.complaint_partner_forwarding,
+    ));
     let state = state.with_patient_registration_guard(PatientRegistrationGuard::with_settings(
         config.patient_rate,
         Some(rate_valkey),
@@ -794,7 +804,7 @@ async fn identity_services(
     clock: Arc<dyn Clock>,
     files: &Arc<FileStorage>,
     valkey: Valkey,
-) -> Result<IdentityServices, &'static str> {
+) -> Result<(IdentityServices, Arc<dyn DataKeyring>), &'static str> {
     let keys = &config.identity_keys;
     let openbao = crypto::OpenBaoConfig {
         address: keys.openbao_addr.clone(),
@@ -830,13 +840,17 @@ async fn identity_services(
     .await
     .map_err(|_| "nik_blind_index_keys")?;
     let keyring: Arc<dyn DataKeyring> = Arc::new(keyring);
-    Ok(IdentityServices::new(
-        pool,
-        clock,
-        Arc::clone(files),
+    // Keyring yang sama dipakai tiket keluhan (wadah `complaint_ticket`, US-1103).
+    Ok((
+        IdentityServices::new(
+            pool,
+            clock,
+            Arc::clone(files),
+            Arc::clone(&keyring),
+            Arc::new(blind_index),
+            valkey,
+        ),
         keyring,
-        Arc::new(blind_index),
-        valkey,
     ))
 }
 

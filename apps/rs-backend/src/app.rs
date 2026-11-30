@@ -6,6 +6,7 @@ use crate::modules::audit_log;
 use crate::modules::audit_log::api::AuditLogReader;
 use crate::modules::catalog;
 use crate::modules::content_support;
+use crate::modules::content_support::api::ComplaintServices;
 use crate::modules::corporate;
 use crate::modules::corporate::api::CorporateDirectory;
 use crate::modules::identity;
@@ -96,6 +97,7 @@ pub struct AppState {
     patient_registration: Arc<PatientRegistrationGuard>,
     corporate_resubmission_limit: Arc<RateLimiter<Uuid>>,
     trusted_proxies: Arc<TrustedProxies>,
+    complaints: Option<Arc<ComplaintServices>>,
     audit_log: Option<Arc<AuditLogReader>>,
 }
 
@@ -124,8 +126,17 @@ impl AppState {
             patient_registration: Arc::new(PatientRegistrationGuard::standard()),
             corporate_resubmission_limit: Arc::new(RateLimiter::new(CORPORATE_RESUBMISSION_BUDGET)),
             trusted_proxies: Arc::new(TrustedProxies::none()),
+            complaints: None,
             audit_log: None,
         }
+    }
+
+    /// Memasang dependensi tiket keluhan (US-1103/US-1104: keyring DEK). Tanpa pemasangan, endpoint tiket
+    /// menjawab `503`, bukan berjalan tanpa enkripsi.
+    #[must_use]
+    pub fn with_complaints(mut self, complaints: ComplaintServices) -> Self {
+        self.complaints = Some(Arc::new(complaints));
+        self
     }
 
     /// Memasang pembaca database audit untuk halaman Audit Log (US-1502; login `rs_audit_reader_login`, hanya
@@ -198,6 +209,10 @@ impl AppState {
         &self.services.identity
     }
 
+    pub(crate) fn complaints(&self) -> Option<&ComplaintServices> {
+        self.complaints.as_deref()
+    }
+
     pub(crate) fn public_content_limit(&self) -> &RateLimiter {
         &self.services.public_content_limit
     }
@@ -248,6 +263,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(PatientApiDoc::openapi())
         .merge(profile::patient_router())
         .merge(privacy::patient_router())
+        .merge(content_support::patient_router())
         .merge(identity::patient_router())
 }
 
@@ -379,7 +395,9 @@ mod tests {
     fn every_backoffice_route_requires_exactly_one_sub_role() {
         let router = backoffice_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 34);
+        // + 6 tiket keluhan (US-1104: antrean, detail, status, balasan, penerusan, catatan tanggapan rekanan)
+        // + 3 Audit Log (US-1502) + 8 katalog layanan dan harga rekanan (CR-047 C8)
+        assert_eq!(entries.len(), 40);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path.starts_with("/backoffice/v1/audit-") {
@@ -415,7 +433,10 @@ mod tests {
                 );
                 continue;
             }
-            let role = if path.starts_with("/backoffice/v1/identity-verification")
+            let role = if path.starts_with("/backoffice/v1/complaints") {
+                // trace: US-1104 (tiket keluhan hanya Layanan Pelanggan, default deny)
+                authz::AdminSubRole::CustomerService
+            } else if path.starts_with("/backoffice/v1/identity-verification")
                 || path.starts_with("/backoffice/v1/corporate-verification")
                 || path.starts_with("/backoffice/v1/corporate-clients")
             {
@@ -434,7 +455,8 @@ mod tests {
         let entries: Vec<_> = router.registry().iter().collect();
         // 4 identitas (US-106) + 6 profil dan alamat (US-105) + 1 teks persetujuan tanpa login (US-104)
         // + 2 pendaftaran dan kirim ulang verifikasi tanpa login (US-101) + 1 konfirmasi data diri (US-101 AC1d)
-        assert_eq!(entries.len(), 14);
+        // + 4 tiket keluhan (US-1103: buat, daftar, detail, balas)
+        assert_eq!(entries.len(), 18);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

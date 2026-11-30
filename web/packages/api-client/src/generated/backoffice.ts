@@ -55,6 +55,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/complaints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Antrean tiket keluhan, terlama lebih dulu (US-1104 AC1). Tanpa filter = semua yang belum Selesai. */
+        get: operations["complaint_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/complaints/{ticket_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail tiket untuk Layanan Pelanggan: percakapan, penerusan, dan riwayat status. */
+        get: operations["complaint_staff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/complaints/{ticket_id}/forwards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Meneruskan tiket ke rekanan (US-1104 AC2): menulis penanda penerusan dan satu catatan untuk rekanan. Pesan
+         *     pasien tidak pernah ikut diteruskan (tanpa data klinis, KEPUTUSAN-53). Halaman portal rekanan (US-1203) di luar
+         *     cakupan rilis ini; penanda ini yang kelak dibaca portal.
+         */
+        post: operations["complaint_forward"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/complaints/{ticket_id}/partner-responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mencatat tanggapan rekanan yang diterima di luar portal (US-1104 AC2). Hanya untuk tiket yang sudah diteruskan. */
+        post: operations["complaint_partner_response_record"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/complaints/{ticket_id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Balasan Layanan Pelanggan ke pasien (tidak terlihat rekanan). Tiket Selesai tidak menerima balasan. */
+        post: operations["complaint_staff_reply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/complaints/{ticket_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mengubah status tiket: Diproses, Menunggu pasien, atau Selesai (US-1104 AC1). Transisi tidak sah (ke status
+         *     yang sama, ke Baru, atau membuka tiket Selesai) dijawab 409; tiket Selesai dibuka kembali hanya oleh balasan pasien.
+         */
+        post: operations["complaint_status_change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/content-images/upload-slots": {
         parameters: {
             query?: never;
@@ -720,6 +829,21 @@ export interface components {
             /** @example Berhasil */
             response_description: string;
         };
+        /** @description Teks balasan (pasien, Layanan Pelanggan, atau catatan tanggapan rekanan). */
+        BodyRequest: {
+            /** @description Teks (1-2000 karakter). */
+            body: string;
+        };
+        /**
+         * @description Kategori keluhan (US-1103 AC1; CHECK `ck_complaint_ticket_category`).
+         * @enum {string}
+         */
+        Category: "service" | "payment" | "account" | "other";
+        /** @description Perubahan status oleh Layanan Pelanggan. */
+        ChangeStatusRequest: {
+            /** @description Status tujuan: `in_progress`, `awaiting_patient`, atau `closed`. */
+            to_status: components["schemas"]["TicketStatusDto"];
+        };
         /**
          * @description Kanal tayang (`ck_cms_content_channel`).
          * @enum {string}
@@ -1122,6 +1246,40 @@ export interface components {
              */
             message: string;
         };
+        /** @description Satu penerusan ke rekanan. */
+        ForwardDto: {
+            /** Format: date-time */
+            forwarded_at: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            partner_id: string;
+        };
+        /** @description Penerusan tiket ke rekanan (US-1104 AC2). */
+        ForwardRequest: {
+            /**
+             * @description ID rekanan tujuan (UUID).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            partner_id: string;
+            /**
+             * @description Catatan untuk rekanan, ditulis Layanan Pelanggan tanpa data klinis pasien (1-2000 karakter). Satu-satunya
+             *     teks yang menyertai penerusan; pesan pasien tidak ikut.
+             */
+            partner_note: string;
+        };
+        /** @description Satu baris riwayat status. */
+        HistoryDto: {
+            /**
+             * @description `patient` atau `rs_admin`.
+             * @example rs_admin
+             */
+            actor_type: string;
+            /** Format: date-time */
+            created_at: string;
+            from_status?: components["schemas"]["TicketStatusDto"] | null;
+            to_status: components["schemas"]["TicketStatusDto"];
+            /** Format: int32 */
+            version: number;
+        };
         /** @description Permintaan slot unggah gambar konten. */
         ImageSlotRequest: {
             /**
@@ -1141,6 +1299,20 @@ export interface components {
          * @enum {string}
          */
         LinkTargetType: "article" | "service" | "partner" | "product";
+        /** @description Pesan yang baru dicatat (balasan staf, catatan penerusan, atau catatan tanggapan rekanan). */
+        MessageCreatedDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            message_id: string;
+        };
+        /** @description Bentuk dokumentasi respons pencatatan pesan staf. */
+        MessageCreatedEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["MessageCreatedDto"];
+            /** @example 2010000 */
+            response_code: string;
+            /** @example Berhasil dibuat */
+            response_description: string;
+        };
         /** @description Pagination cursor `meta` (ADR-023 butir 1), sama dengan `envelope::Meta`. */
         MetaSchema: {
             /** @description Apakah masih ada data setelah halaman ini. */
@@ -1421,10 +1593,93 @@ export interface components {
          */
         SitePage: "home" | "about" | "services" | "for_business" | "partners" | "articles" | "contact" | "download_app" | "privacy_terms";
         /**
+         * @description Pengirim pesan menurut Layanan Pelanggan.
+         * @enum {string}
+         */
+        StaffAuthorDto: "patient" | "rs_admin" | "partner_response_record";
+        /** @description Satu pesan di tiket menurut Layanan Pelanggan. */
+        StaffMessageDto: {
+            author_type: components["schemas"]["StaffAuthorDto"];
+            /** @description Teks pesan; `null` bila datanya sudah dimusnahkan sesuai retensi. */
+            body?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            message_id: string;
+            /** @description Pesan ini terlihat admin rekanan di portal (US-1203). Pesan pasien tidak pernah `true`. */
+            visible_to_partner: boolean;
+        };
+        /** @description Detail tiket untuk Layanan Pelanggan (US-1104). */
+        StaffTicketDto: components["schemas"]["TicketSummaryDto"] & {
+            forwards: components["schemas"]["ForwardDto"][];
+            messages: components["schemas"]["StaffMessageDto"][];
+            /**
+             * @description ID pasien pengaju (tanpa nama atau kontak).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            patient_id: string;
+            status_history: components["schemas"]["HistoryDto"][];
+        };
+        /** @description Bentuk dokumentasi respons detail tiket untuk Layanan Pelanggan. */
+        StaffTicketEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["StaffTicketDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /** @description Hasil perubahan status. */
+        StatusChangedDto: {
+            status: components["schemas"]["TicketStatusDto"];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            ticket_id: string;
+        };
+        /** @description Bentuk dokumentasi respons perubahan status. */
+        StatusChangedEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["StatusChangedDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /**
          * @description Slot teks situs (CR-043, `ck_cms_content_text_slot`). Isian per slot: [`TextSlot::fields`].
          * @enum {string}
          */
         TextSlot: "hero_cards" | "download_band_default" | "download_band_services" | "download_band_contact" | "download_band_for_business" | "security_banner" | "service_tabs";
+        /** @description Bentuk dokumentasi respons daftar ringkasan tiket. */
+        TicketListEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["TicketSummaryDto"][];
+            meta: components["schemas"]["MetaSchema"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /**
+         * @description Status tiket di kontrak: Baru, Diproses, Menunggu pasien, Selesai (US-1104 AC1).
+         * @enum {string}
+         */
+        TicketStatusDto: "new" | "in_progress" | "awaiting_patient" | "closed";
+        /** @description Ringkasan tiket (daftar pasien dan antrean). Tanpa teks pesan dan tanpa data pasien. */
+        TicketSummaryDto: {
+            category: components["schemas"]["Category"];
+            /** Format: date-time */
+            created_at: string;
+            status: components["schemas"]["TicketStatusDto"];
+            /**
+             * Format: date-time
+             * @description Waktu masuk ke status terkini (untuk `closed`: waktu penutupan).
+             */
+            status_changed_at: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            ticket_id: string;
+            /** @example TK-270301-2HQ8WN */
+            ticket_number: string;
+        };
         /**
          * @description Cara unggah langsung ke object storage (rahasia berumur pendek; tidak boleh dicatat di log).
          * @enum {string}
@@ -1724,6 +1979,551 @@ export interface operations {
                 };
             };
             /** @description Database audit tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    complaint_queue: {
+        parameters: {
+            query?: {
+                /** @description Filter status; tanpa filter = semua tiket yang belum Selesai. */
+                status?: components["schemas"]["TicketStatusDto"];
+                /** @description Cursor dari `meta.next_cursor` halaman sebelumnya (opaque; berisi nilai baris terakhir halaman itu). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Antrean tiket. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    complaint_staff_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tiket (UUID). */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail tiket. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffTicketEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    complaint_forward: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tiket (UUID). */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForwardRequest"];
+            };
+        };
+        responses: {
+            /** @description Tiket diteruskan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Layanan Pelanggan, atau penerusan ke rekanan belum diaktifkan di konfigurasi (4031101, bawaan mati; KEPUTUSAN-567). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket sudah Selesai atau sudah diteruskan ke rekanan itu (4090001). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ID rekanan bukan UUID, atau catatan kosong atau lebih dari 2000 karakter. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    complaint_partner_response_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tiket (UUID). */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BodyRequest"];
+            };
+        };
+        responses: {
+            /** @description Tanggapan rekanan tercatat. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket sudah Selesai (4090001). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket belum diteruskan ke rekanan (galat isian ticket), atau teks kosong atau lebih dari 2000 karakter. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    complaint_staff_reply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tiket (UUID). */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BodyRequest"];
+            };
+        };
+        responses: {
+            /** @description Balasan tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket sudah Selesai (4090001). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Teks kosong atau lebih dari 2000 karakter. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    complaint_status_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tiket (UUID). */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Status berubah. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusChangedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Transisi status tidak sah dari status saat ini (4090001). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Status tujuan tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;
