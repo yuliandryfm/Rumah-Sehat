@@ -31,3 +31,8 @@ export function teksLokasi(b: ButirKatalog): string {
   const tempat = `${b.partner_name}, ${b.partner_city}, ${b.partner_province}`;
   return b.onsite_available ? `${tempat}; dapat juga di kantor perusahaan` : tempat;
 }
+
+/** Kapasitas paket untuk HR, misalnya `peserta 10–50 orang` (KEPUTUSAN-576). */
+export function teksPeserta(b: ButirKatalog): string {
+  return `peserta ${String(b.min_participants)}–${String(b.max_participants)} orang`;
+}

@@ -423,7 +423,7 @@ export interface paths {
         /**
          * Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per satuan saat onboarding (KEPUTUSAN-547).
          *     Harga berbeda dari yang berlaku menambah riwayat harga baru yang berlaku segera; permintaan identik tidak
-         *     mengubah apa pun. Hanya Verifikator (KEPUTUSAN-550). Dicatat E-14.
+         *     mengubah apa pun. Hanya Super Admin (KEPUTUSAN-578). Dicatat E-14.
          */
         put: operations["partner_service_set"];
         post?: never;
@@ -463,10 +463,7 @@ export interface paths {
         /** Daftar jenis layanan di master (belum terhapus). */
         get: operations["service_type_list"];
         put?: never;
-        /**
-         * Menambah jenis layanan ke master. Hanya sub-peran pengelola yang dikonfigurasi; selama belum diputuskan
-         *     semua ditolak `4030501` (KEPUTUSAN-551). Dicatat E-14.
-         */
+        /** Menambah jenis layanan ke master. Hanya Super Admin (KEPUTUSAN-577). Dicatat E-14. */
         post: operations["service_type_create"];
         delete?: never;
         options?: never;
@@ -1002,6 +999,16 @@ export interface components {
         /** @description Satu layanan yang dipilih rekanan beserta harga rekanan yang berlaku (hanya untuk staf). */
         PartnerServiceDto: {
             code: string;
+            /**
+             * Format: int32
+             * @description Peserta maksimum per paket yang berlaku; kosong bila belum ada harga berlaku.
+             */
+            max_participants?: number | null;
+            /**
+             * Format: int32
+             * @description Peserta minimum per paket yang berlaku; kosong bila belum ada harga berlaku.
+             */
+            min_participants?: number | null;
             name: string;
             offer_id: string;
             onsite_available: boolean;
@@ -1035,6 +1042,18 @@ export interface components {
         };
         /** @description Pilih jenis layanan untuk rekanan dan isi harga rekanan per satuan. */
         PartnerServiceRequest: {
+            /**
+             * Format: int32
+             * @description Peserta maksimum per paket (>= peserta minimum, paling banyak 100.000).
+             * @example 50
+             */
+            max_participants: number;
+            /**
+             * Format: int32
+             * @description Peserta minimum per paket (>= 1), `[KEPUTUSAN-576]`.
+             * @example 10
+             */
+            min_participants: number;
             /** @description Apakah rekanan dapat melayani di lokasi perusahaan (on-site). */
             onsite_available: boolean;
             /**
@@ -1154,7 +1173,7 @@ export interface components {
              */
             publish_start_at?: string | null;
         };
-        /** @description Tambah jenis layanan ke master (hanya sub-peran pengelola yang dikonfigurasi, KEPUTUSAN-551). */
+        /** @description Tambah jenis layanan ke master (hanya Super Admin, KEPUTUSAN-577). */
         ServiceTypeCreateRequest: {
             /**
              * @description Kode unik, huruf kecil, angka, dan garis bawah, diawali huruf (paling banyak 64 karakter dan 4 angka).
@@ -3077,7 +3096,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Akun tanpa sub-peran Verifikator. */
+            /** @description Akun bukan Super Admin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3127,7 +3146,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Akun tanpa sub-peran Verifikator. */
+            /** @description Akun bukan Super Admin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3201,7 +3220,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Akun tanpa sub-peran Verifikator. */
+            /** @description Akun bukan Super Admin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3302,7 +3321,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Akun tanpa sub-peran Verifikator. */
+            /** @description Akun bukan Super Admin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3436,7 +3455,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 4030501: sub-peran akun belum diizinkan mengelola master (bawaan: tidak ada yang diizinkan). */
+            /** @description Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3526,7 +3545,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 4030501: sub-peran akun belum diizinkan mengelola master. */
+            /** @description Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3616,7 +3635,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 4030501: sub-peran akun belum diizinkan mengelola master. */
+            /** @description Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577). */
             403: {
                 headers: {
                     [name: string]: unknown;

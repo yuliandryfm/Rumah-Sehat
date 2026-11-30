@@ -1,7 +1,6 @@
 //! Konfigurasi proses `api` (KEPUTUSAN-132): struct bertipe, gagal cepat, tanpa membaca env langsung.
 
 use crate::http_support::TrustedProxies;
-use crate::modules::catalog::api::ServiceMasterManagers;
 use crate::modules::identity::api::{IdpWorkerConfig, KeycloakEventConfig};
 use crate::modules::platform::api::{
     DEFAULT_PDF_INSPECT_TIMEOUT_SECONDS, FileStorageConfig, QpdfConfig,
@@ -61,10 +60,6 @@ pub struct ApiConfig {
     /// atau tidak valid (prefiks 0, bit host, nama host, port, zona, lebih dari 64 entri) = start gagal tanpa
     /// mencetak nilainya.
     pub trusted_proxies: TrustedProxies,
-    /// `SERVICE_MASTER_SUB_ROLES` (KEPUTUSAN-551, CR-047 §18.3): kode sub-peran admin yang boleh mengelola master
-    /// jenis layanan, dipisah koma. Sub-peran pengelolanya `[TIDAK DIKETAHUI]`, jadi tidak diisi = tidak ada yang
-    /// boleh (gagal-tertutup, `403` `4030501`). Diisi dengan kode yang tidak dikenal atau entri kosong = start gagal.
-    pub service_master_sub_roles: ServiceMasterManagers,
 }
 
 /// Konfigurasi validasi token satu realm. Alamat JWKS dikonfigurasi terpisah dari issuer dan tidak
@@ -214,8 +209,6 @@ impl ApiConfig {
                 global: env.optional_or("PUBLIC_RATE_LIMIT_GLOBAL_PER_MINUTE", 3_000)?,
             },
             trusted_proxies: env.optional_or("TRUSTED_PROXY_CIDRS", TrustedProxies::none())?,
-            service_master_sub_roles: env
-                .optional_or("SERVICE_MASTER_SUB_ROLES", ServiceMasterManagers::none())?,
         };
         // KEPUTUSAN-403: production selalu di balik Caddy; tanpa proxy tepercaya batas laju per sumber menjadi
         // global (ADR-031), jadi `TRUSTED_PROXY_CIDRS` wajib diisi (start gagal bila tidak).
@@ -892,28 +885,6 @@ mod tests {
                 !shown.contains("198.51.100.77") && !shown.contains("caddy"),
                 "{shown}"
             );
-        }
-    }
-
-    // trace: KEPUTUSAN-551 (sub-peran pengelola master jenis layanan [TIDAK DIKETAHUI]: bawaan kosong = tidak ada
-    // yang boleh; kode tidak dikenal = start gagal, bukan diam-diam kosong atau semua)
-    #[test]
-    fn service_master_sub_roles_default_to_nobody_and_reject_typos() {
-        let c = ApiConfig::load(&api_env(&[])).unwrap();
-        assert!(
-            c.service_master_sub_roles.is_empty(),
-            "bawaan: tidak ada pengelola"
-        );
-        let c = ApiConfig::load(&api_env(&[(
-            "SERVICE_MASTER_SUB_ROLES",
-            "verifier, finance",
-        )]))
-        .unwrap();
-        assert_eq!(c.service_master_sub_roles.len(), 2);
-        for bad in ["", "verifer", "verifier,", "Verifier", "semua"] {
-            let e = ApiConfig::load(&api_env(&[("SERVICE_MASTER_SUB_ROLES", bad)])).unwrap_err();
-            assert_eq!(e.name(), "SERVICE_MASTER_SUB_ROLES", "{bad:?}");
-            assert!(!e.to_string().contains("verifer"), "nilai tidak dicetak");
         }
     }
 

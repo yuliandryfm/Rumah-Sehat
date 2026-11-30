@@ -38,7 +38,17 @@ pub(super) struct OfferRow {
     pub(super) package_kind: Option<String>,
     pub(super) onsite_available: bool,
     pub(super) price_idr: Option<i64>,
+    pub(super) min_participants: Option<i32>,
+    pub(super) max_participants: Option<i32>,
     pub(super) price_effective_from: Option<OffsetDateTime>,
+}
+
+/// Harga berlaku beserta kapasitas paket (satu baris riwayat berlaku-mulai).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PriceTerms {
+    pub(super) price_idr: i64,
+    pub(super) min_participants: i32,
+    pub(super) max_participants: i32,
 }
 
 /// Pilihan layanan terkunci untuk diubah.
@@ -58,6 +68,8 @@ pub(super) struct CatalogRow {
     pub(super) partner_province: String,
     pub(super) onsite_available: bool,
     pub(super) partner_price_idr: i64,
+    pub(super) min_participants: i32,
+    pub(super) max_participants: i32,
     pub(super) margin_type: String,
     pub(super) margin_percent_bp: Option<i32>,
     pub(super) margin_fixed_idr: Option<i64>,
@@ -229,11 +241,12 @@ pub(super) async fn list_offers(
     sqlx::query_as!(
         OfferRow,
         r#"SELECT o.id AS offer_id, st.id AS service_type_id, st.code, st.name, st.package_kind,
-                  o.onsite_available, pr.price_idr AS "price_idr?", pr.effective_from AS "price_effective_from?"
+                  o.onsite_available, pr.price_idr AS "price_idr?", pr.min_participants AS "min_participants?",
+                  pr.max_participants AS "max_participants?", pr.effective_from AS "price_effective_from?"
            FROM app.partner_service_offer o
            JOIN app.service_type st ON st.id = o.service_type_id AND st.deleted_at IS NULL
            LEFT JOIN LATERAL (
-                SELECT x.price_idr, x.effective_from FROM app.partner_service_price x
+                SELECT x.price_idr, x.min_participants, x.max_participants, x.effective_from FROM app.partner_service_price x
                  WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= now()
                  ORDER BY x.effective_from DESC LIMIT 1) pr ON true
            WHERE o.partner_id = $1 AND o.deleted_at IS NULL
@@ -252,11 +265,12 @@ pub(super) async fn find_offer(
     sqlx::query_as!(
         OfferRow,
         r#"SELECT o.id AS offer_id, st.id AS service_type_id, st.code, st.name, st.package_kind,
-                  o.onsite_available, pr.price_idr AS "price_idr?", pr.effective_from AS "price_effective_from?"
+                  o.onsite_available, pr.price_idr AS "price_idr?", pr.min_participants AS "min_participants?",
+                  pr.max_participants AS "max_participants?", pr.effective_from AS "price_effective_from?"
            FROM app.partner_service_offer o
            JOIN app.service_type st ON st.id = o.service_type_id AND st.deleted_at IS NULL
            LEFT JOIN LATERAL (
-                SELECT x.price_idr, x.effective_from FROM app.partner_service_price x
+                SELECT x.price_idr, x.min_participants, x.max_participants, x.effective_from FROM app.partner_service_price x
                  WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= now()
                  ORDER BY x.effective_from DESC LIMIT 1) pr ON true
            WHERE o.partner_id = $1 AND o.service_type_id = $2 AND o.deleted_at IS NULL"#,
@@ -330,9 +344,10 @@ pub(super) async fn update_offer_onsite(
 pub(super) async fn current_price(
     conn: &mut PgConnection,
     offer_id: Uuid,
-) -> Result<Option<i64>, sqlx::Error> {
-    sqlx::query_scalar!(
-        "SELECT price_idr FROM app.partner_service_price \
+) -> Result<Option<PriceTerms>, sqlx::Error> {
+    sqlx::query_as!(
+        PriceTerms,
+        "SELECT price_idr, min_participants, max_participants FROM app.partner_service_price \
          WHERE partner_service_offer_id = $1 AND deleted_at IS NULL AND effective_from <= clock_timestamp() \
          ORDER BY effective_from DESC LIMIT 1",
         offer_id,
@@ -350,19 +365,22 @@ pub(super) async fn insert_price(
     id: Uuid,
     actor: Uuid,
     offer_id: Uuid,
-    price_idr: i64,
+    terms: PriceTerms,
 ) -> Result<bool, sqlx::Error> {
     let r = sqlx::query!(
         "INSERT INTO app.partner_service_price \
-           (id, created_by, updated_by, partner_service_offer_id, price_idr, effective_from) \
-         SELECT $1, $2, $2, $3, $4, clock_timestamp() \
+           (id, created_by, updated_by, partner_service_offer_id, price_idr, min_participants, max_participants, \
+            effective_from) \
+         SELECT $1, $2, $2, $3, $4, $5, $6, clock_timestamp() \
           WHERE NOT EXISTS (SELECT 1 FROM app.partner_service_price x \
                              WHERE x.partner_service_offer_id = $3 AND x.deleted_at IS NULL \
                                AND x.effective_from >= clock_timestamp())",
         id,
         actor,
         offer_id,
-        price_idr,
+        terms.price_idr,
+        terms.min_participants,
+        terms.max_participants,
     )
     .execute(&mut *conn)
     .await?;
@@ -420,6 +438,8 @@ pub(super) async fn catalog_rows(pool: &PgPool) -> Result<Vec<CatalogRow>, sqlx:
                   p.province_name AS partner_province,
                   o.onsite_available,
                   pr.price_idr AS "partner_price_idr!",
+                  pr.min_participants AS "min_participants!",
+                  pr.max_participants AS "max_participants!",
                   mr.margin_type AS "margin_type!",
                   mr.percent_bp AS margin_percent_bp,
                   mr.fixed_idr AS margin_fixed_idr
@@ -428,7 +448,7 @@ pub(super) async fn catalog_rows(pool: &PgPool) -> Result<Vec<CatalogRow>, sqlx:
            JOIN app.service_type st
                 ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NOT NULL
            JOIN LATERAL (
-                SELECT x.price_idr FROM app.partner_service_price x
+                SELECT x.price_idr, x.min_participants, x.max_participants FROM app.partner_service_price x
                  WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= now()
                  ORDER BY x.effective_from DESC LIMIT 1) pr ON true
            JOIN LATERAL (

@@ -24,6 +24,8 @@ export function labelJenisPaket(k: JenisPaket | null | undefined): string {
 
 /** Batas harga rekanan (Rupiah), sama dengan CHECK di database dan validasi server. */
 export const HARGA_MAKS = 999_999_999_999;
+/** Batas atas peserta per paket, sama dengan CHECK di database dan validasi server (KEPUTUSAN-576). */
+export const PESERTA_MAKS = 100_000;
 export const KODE_MAKS = 64;
 export const NAMA_MAKS = 200;
 export const DESKRIPSI_MAKS = 2000;
@@ -50,4 +52,17 @@ export function uraiHarga(teks: string): number | null {
 /** Kode jenis layanan: huruf kecil, angka, garis bawah; diawali huruf; paling banyak 4 angka (sama dengan server). */
 export function kodeTampakValid(kode: string): boolean {
   return /^[a-z][a-z0-9_]{0,63}$/.test(kode) && (kode.match(/\d/g)?.length ?? 0) <= 4;
+}
+
+/** Mengurai isian jumlah peserta: bilangan bulat 1..100.000 (titik ribuan dan spasi boleh); selebihnya `null`. */
+export function uraiPeserta(teks: string): number | null {
+  const bersih = teks.trim().replace(/[.\s]/g, "");
+  if (!/^\d{1,6}$/.test(bersih)) return null;
+  const n = Number(bersih);
+  return n >= 1 && n <= PESERTA_MAKS ? n : null;
+}
+
+/** Teks kapasitas paket, misalnya `10–50 orang`; kosong bila belum ada harga berlaku. */
+export function teksKapasitas(min: number | null | undefined, max: number | null | undefined): string {
+  return min === null || min === undefined || max === null || max === undefined ? "-" : `${String(min)}–${String(max)} orang`;
 }

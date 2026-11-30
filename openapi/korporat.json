@@ -967,12 +967,24 @@
           "partner_city",
           "partner_province",
           "onsite_available",
-          "unit_price_idr"
+          "unit_price_idr",
+          "min_participants",
+          "max_participants"
         ],
         "properties": {
           "catalog_item_id": {
             "type": "string",
             "description": "ID butir katalog (dipakai saat memesan, US-1906)."
+          },
+          "max_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Peserta maksimum per paket."
+          },
+          "min_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Peserta minimum per paket."
           },
           "onsite_available": {
             "type": "boolean",
@@ -1003,7 +1015,7 @@
           "unit_price_idr": {
             "type": "integer",
             "format": "int64",
-            "description": "Harga per satuan dalam Rupiah (satu angka). Satuan harga belum ditetapkan (PT-62).",
+            "description": "Harga per paket dalam Rupiah (satu angka; satu harga untuk satu kegiatan, KEPUTUSAN-575).",
             "example": 275000
           }
         }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id AS offer_id,\n                  st.package_kind AS \"package_kind!\",\n                  st.name AS service_name,\n                  st.description AS service_description,\n                  p.display_name AS partner_name,\n                  p.city_name AS partner_city,\n                  p.province_name AS partner_province,\n                  o.onsite_available,\n                  pr.price_idr AS \"partner_price_idr!\",\n                  mr.margin_type AS \"margin_type!\",\n                  mr.percent_bp AS margin_percent_bp,\n                  mr.fixed_idr AS margin_fixed_idr\n           FROM app.partner p\n           JOIN app.partner_service_offer o ON o.partner_id = p.id AND o.deleted_at IS NULL\n           JOIN app.service_type st\n                ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NOT NULL\n           JOIN LATERAL (\n                SELECT x.price_idr FROM app.partner_service_price x\n                 WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= now()\n                 ORDER BY x.effective_from DESC LIMIT 1) pr ON true\n           JOIN LATERAL (\n                SELECT m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m\n                 WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now()\n                 ORDER BY m.effective_from DESC LIMIT 1) mr ON true\n           WHERE p.deleted_at IS NULL AND p.lifecycle_status = 'active'\n           ORDER BY st.package_kind, st.name, p.display_name, o.id",
+  "query": "SELECT o.id AS offer_id,\n                  st.package_kind AS \"package_kind!\",\n                  st.name AS service_name,\n                  st.description AS service_description,\n                  p.display_name AS partner_name,\n                  p.city_name AS partner_city,\n                  p.province_name AS partner_province,\n                  o.onsite_available,\n                  pr.price_idr AS \"partner_price_idr!\",\n                  pr.min_participants AS \"min_participants!\",\n                  pr.max_participants AS \"max_participants!\",\n                  mr.margin_type AS \"margin_type!\",\n                  mr.percent_bp AS margin_percent_bp,\n                  mr.fixed_idr AS margin_fixed_idr\n           FROM app.partner p\n           JOIN app.partner_service_offer o ON o.partner_id = p.id AND o.deleted_at IS NULL\n           JOIN app.service_type st\n                ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NOT NULL\n           JOIN LATERAL (\n                SELECT x.price_idr, x.min_participants, x.max_participants FROM app.partner_service_price x\n                 WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= now()\n                 ORDER BY x.effective_from DESC LIMIT 1) pr ON true\n           JOIN LATERAL (\n                SELECT m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m\n                 WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now()\n                 ORDER BY m.effective_from DESC LIMIT 1) mr ON true\n           WHERE p.deleted_at IS NULL AND p.lifecycle_status = 'active'\n           ORDER BY st.package_kind, st.name, p.display_name, o.id",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,28 @@
       },
       {
         "ordinal": 9,
+        "name": "min_participants!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "min_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "max_participants!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "max_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
         "name": "margin_type!",
         "type_info": "Text",
         "origin": {
@@ -114,7 +136,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 12,
         "name": "margin_percent_bp",
         "type_info": "Int4",
         "origin": {
@@ -125,7 +147,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "margin_fixed_idr",
         "type_info": "Int8",
         "origin": {
@@ -150,9 +172,11 @@
       false,
       false,
       false,
+      false,
+      false,
       true,
       true
     ]
   },
-  "hash": "39dcb9ba841f921284dc51544d711e66b33b4001749fdb7285700826535c2023"
+  "hash": "33c6555c04b5148b346898b8fd6e7f0994e0948aad12fccceb94b52a2cdc89d3"
 }

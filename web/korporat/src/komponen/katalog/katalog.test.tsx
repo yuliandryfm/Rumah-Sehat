@@ -17,6 +17,8 @@ const butir = (o: Partial<ButirKatalog> = {}): ButirKatalog => ({
   partner_province: "DKI Jakarta",
   onsite_available: false,
   unit_price_idr: 110000,
+  min_participants: 10,
+  max_participants: 50,
   ...o,
 });
 
@@ -66,7 +68,7 @@ describe("klien katalog", () => {
 });
 
 describe("KatalogKorporat", () => {
-  test("menampilkan paket per jenis dengan satu harga per satuan, tanpa margin", async () => {
+  test("menampilkan paket per jenis dengan satu harga per paket, tanpa margin", async () => {
     render(
       <KatalogKorporat
         csrfToken="c"
@@ -78,13 +80,14 @@ describe("KatalogKorporat", () => {
     const mcu = await screen.findByRole("table", { name: "Medical check-up (MCU)" });
     expect(within(mcu).getByText("Paket MCU dasar")).toBeTruthy();
     expect(within(mcu).getByText("Rp110.000")).toBeTruthy();
+    expect(within(mcu).getByText("peserta 10–50 orang")).toBeTruthy();
     expect(within(mcu).getByText("Lab Uji, Jakarta Selatan, DKI Jakarta")).toBeTruthy();
     const vaksin = screen.getByRole("table", { name: "Vaksinasi" });
     expect(within(vaksin).getByText("Rp57.500")).toBeTruthy();
     expect(within(vaksin).getByText(/dapat juga di kantor perusahaan/)).toBeTruthy();
     expect(screen.queryByRole("table", { name: "Pemeriksaan lab" })).toBeNull();
     expect(document.body.textContent).not.toMatch(/margin/i);
-    expect(screen.getAllByText("Harga per satuan").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Harga per paket").length).toBeGreaterThan(0);
   });
   test("katalog kosong menjelaskan keadaannya", async () => {
     render(<KatalogKorporat csrfToken="c" klien={klien(() => ok([]))} />);

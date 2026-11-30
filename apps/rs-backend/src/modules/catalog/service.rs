@@ -9,16 +9,15 @@
 //! - Harga ke HR dihitung server dari harga rekanan dan margin berlaku (AB-80); margin dan harga rekanan tidak
 //!   keluar dari modul ini ke respons korporat (AB-13).
 
-use super::domain::{self, Margin, PackageKind, ServiceMasterManagers};
+use super::domain::{self, Margin, PackageKind};
 use super::error::CatalogError;
-use super::repo::{self, CatalogRow, OfferRow, PartnerRow, ServiceTypeRow};
+use super::repo::{self, CatalogRow, OfferRow, PartnerRow, PriceTerms, ServiceTypeRow};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value,
 };
 use authz::{CorporateClientStatus, CorporateScope, Principal};
 use foundation::{Clock, Idr, Uuid, new_id};
-use observability::security::{self, AccessDenial};
 use sqlx::PgPool;
 use std::net::IpAddr;
 
@@ -44,6 +43,8 @@ static OFFER_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("partner_id"),
         FieldRule::value("service_type_id"),
         FieldRule::value("price_idr"),
+        FieldRule::value("min_participants"),
+        FieldRule::value("max_participants"),
         FieldRule::value("onsite_available"),
         FieldRule::value("deleted_at"),
         FieldRule::name_only("delete_reason"),
@@ -54,8 +55,6 @@ static OFFER_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
 pub(super) struct Deps<'a> {
     pub(super) pool: &'a PgPool,
     pub(super) clock: &'a dyn Clock,
-    /// Sub-peran pengelola master jenis layanan (kosong = tidak ada, KEPUTUSAN-551).
-    pub(super) managers: &'a ServiceMasterManagers,
 }
 
 /// Masukan tambah atau ubah jenis layanan (sudah dinormalkan oleh [`ServiceTypeInput::new`]).
@@ -88,6 +87,16 @@ impl ServiceTypeInput {
     }
 }
 
+/// Masukan memilih layanan rekanan (belum divalidasi): harga per paket, peserta minimum dan maksimum per paket,
+/// dan ketersediaan on-site.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PartnerServiceInput {
+    pub(super) price_idr: i64,
+    pub(super) min_participants: i32,
+    pub(super) max_participants: i32,
+    pub(super) onsite_available: bool,
+}
+
 /// Satu baris katalog korporat untuk HR: harga satu angka, tanpa margin dan tanpa harga rekanan (AB-13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CatalogItem {
@@ -100,6 +109,8 @@ pub(super) struct CatalogItem {
     pub(super) partner_province: String,
     pub(super) onsite_available: bool,
     pub(super) unit_price_idr: i64,
+    pub(super) min_participants: i32,
+    pub(super) max_participants: i32,
 }
 
 fn audited<T>(r: Result<T, AuditedTxError<CatalogError>>) -> Result<T, CatalogError> {
@@ -184,26 +195,6 @@ fn event(
     Ok(e)
 }
 
-/// Pengelolaan master hanya untuk sub-peran yang tercantum di konfigurasi (KEPUTUSAN-551). Daftar kosong
-/// (bawaan, sub-peran belum diputuskan) menolak semua. Penolakan dicatat di log aplikasi tanpa isi permintaan.
-fn require_master_manager(
-    deps: &Deps<'_>,
-    principal: &Principal,
-    route: &str,
-) -> Result<(), CatalogError> {
-    if deps.managers.allows(|r| principal.has_sub_role(r)) {
-        Ok(())
-    } else {
-        // Security log `access_denied` (review keamanan F2); respons tetap 4030501 yang menjelaskan sebabnya.
-        security::access_denied(
-            Some(principal.account_id()),
-            route,
-            AccessDenial::RoleNotAllowed,
-        );
-        Err(CatalogError::MasterNotManageable)
-    }
-}
-
 // ---------------------------------------------------------------- master jenis layanan
 
 pub(super) async fn list_service_types(
@@ -218,7 +209,6 @@ pub(super) async fn create_service_type(
     raw_code: &str,
     input: ServiceTypeInput,
 ) -> Result<ServiceTypeRow, CatalogError> {
-    require_master_manager(deps, principal, "/backoffice/v1/service-types")?;
     let code = domain::service_code(raw_code).map_err(|e| CatalogError::Validation(vec![e]))?;
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
@@ -270,11 +260,6 @@ pub(super) async fn update_service_type(
     id: Uuid,
     input: ServiceTypeInput,
 ) -> Result<ServiceTypeRow, CatalogError> {
-    require_master_manager(
-        deps,
-        principal,
-        "/backoffice/v1/service-types/{service_type_id}",
-    )?;
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
     let actor_id = principal.account_id();
@@ -337,11 +322,6 @@ pub(super) async fn delete_service_type(
     id: Uuid,
     reason: &str,
 ) -> Result<(), CatalogError> {
-    require_master_manager(
-        deps,
-        principal,
-        "/backoffice/v1/service-types/{service_type_id}/delete",
-    )?;
     let reason = domain::delete_reason(reason).map_err(|e| CatalogError::Validation(vec![e]))?;
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
@@ -396,7 +376,7 @@ pub(super) async fn list_partner_services(
     Ok(repo::list_offers(deps.pool, partner_id).await?)
 }
 
-/// Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per satuan (KEPUTUSAN-547, KEPUTUSAN-550).
+/// Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per paket beserta peserta minimum dan maksimum (KEPUTUSAN-547, KEPUTUSAN-575, KEPUTUSAN-576, KEPUTUSAN-578).
 /// Idempoten: bila pilihan dan harga sama dengan yang berlaku, tidak ada baris baru dan tidak ada event. Harga
 /// berbeda menambah baris harga baru yang berlaku segera (DD §0.8); riwayat tetap.
 pub(super) async fn set_partner_service(
@@ -404,10 +384,27 @@ pub(super) async fn set_partner_service(
     principal: &Principal,
     partner_id: Uuid,
     service_type_id: Uuid,
-    price: i64,
-    onsite_available: bool,
+    input: PartnerServiceInput,
 ) -> Result<OfferRow, CatalogError> {
-    let price = domain::price_idr(price).map_err(|e| CatalogError::Validation(vec![e]))?;
+    let PartnerServiceInput {
+        price_idr: price,
+        min_participants,
+        max_participants,
+        onsite_available,
+    } = input;
+    let mut errors = Vec::new();
+    let price = domain::price_idr(price).map_err(|e| errors.push(e)).ok();
+    let range = domain::participant_range(min_participants, max_participants)
+        .map_err(|e| errors.extend(e))
+        .ok();
+    let (Some(price), Some((min_participants, max_participants))) = (price, range) else {
+        return Err(CatalogError::Validation(errors));
+    };
+    let terms = PriceTerms {
+        price_idr: price,
+        min_participants,
+        max_participants,
+    };
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
     let actor_id = principal.account_id();
@@ -467,16 +464,37 @@ pub(super) async fn set_partner_service(
                             (o.id, cur)
                         }
                     };
-                let price_changed = current_price != Some(price);
+                let price_changed = current_price != Some(terms);
                 if price_changed {
-                    if !repo::insert_price(conn, new_id(), actor_id, offer_id, price).await? {
+                    if !repo::insert_price(conn, new_id(), actor_id, offer_id, terms).await? {
                         return Err(CatalogError::PriceChangedConcurrently);
                     }
-                    changes.push(FieldChange::new(
-                        "price_idr",
-                        current_price.map(idr),
-                        Some(idr(price)),
-                    ));
+                    for (field, before, after) in [
+                        (
+                            "price_idr",
+                            current_price.map(|c| idr(c.price_idr)),
+                            idr(terms.price_idr),
+                        ),
+                        (
+                            "min_participants",
+                            current_price.map(|c| Value::Int(i64::from(c.min_participants))),
+                            Value::Int(i64::from(terms.min_participants)),
+                        ),
+                        (
+                            "max_participants",
+                            current_price.map(|c| Value::Int(i64::from(c.max_participants))),
+                            Value::Int(i64::from(terms.max_participants)),
+                        ),
+                    ] {
+                        let same = match (&before, &after) {
+                            (Some(Value::Idr(b)), Value::Idr(a)) => b.get() == a.get(),
+                            (Some(Value::Int(b)), Value::Int(a)) => b == a,
+                            _ => false,
+                        };
+                        if !same {
+                            changes.push(FieldChange::new(field, before, Some(after)));
+                        }
+                    }
                 }
                 if changes.is_empty() {
                     return Err(CatalogError::Unchanged);
@@ -586,6 +604,8 @@ fn to_item(row: CatalogRow) -> Option<CatalogItem> {
         partner_province: row.partner_province,
         onsite_available: row.onsite_available,
         unit_price_idr,
+        min_participants: row.min_participants,
+        max_participants: row.max_participants,
     })
 }
 

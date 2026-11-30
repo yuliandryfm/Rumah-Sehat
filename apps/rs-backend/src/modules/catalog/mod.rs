@@ -6,7 +6,7 @@
 //! Tabel milik modul: `partner` (A5.1), `margin_rule` (A6.1), `service_type`, `partner_service_offer`,
 //! `partner_service_price` (A7.8-A7.10). Pendaftaran rekanan (US-205) dan pengaturan margin (US-809) menulis `partner`
 //! dan `margin_rule` di task masing-masing; modul ini hanya membacanya.
-//! Rancangan dan butir yang belum diputuskan (sub-peran pengelola master, margin, satuan harga, peserta minimum):
+//! Rancangan: master hanya ditulis Super Admin (KEPUTUSAN-577); besaran margin masih belum diputuskan (gagal-tertutup):
 //! `docs/cr/CR-047-bo-korporat-fase-1.md` §18. Submodul privat; hanya `api` yang terlihat dari luar.
 
 pub mod api;

@@ -5,9 +5,12 @@ import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "
 import { buatKlienKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
 import {
   HARGA_MAKS,
+  PESERTA_MAKS,
   formatRupiah,
   labelJenisPaket,
+  teksKapasitas,
   uraiHarga,
+  uraiPeserta,
   type JenisLayanan,
   type LayananRekanan,
   type RekananPilihan,
@@ -21,10 +24,10 @@ export interface PanelLayananRekananProps {
 }
 
 /**
- * Layanan dan harga rekanan saat onboarding (KEPUTUSAN-547): staf Verifikator memilih jenis layanan dari master
- * untuk satu rekanan dan mengisi harga rekanan per satuan. Harga berlaku segera; perubahan harga menambah riwayat.
+ * Layanan dan harga rekanan saat onboarding (KEPUTUSAN-547): Super Admin memilih jenis layanan dari master
+ * untuk satu rekanan dan mengisi harga rekanan per paket serta peserta minimum dan maksimum. Harga berlaku segera; perubahan harga menambah riwayat.
  * Harga ke HR dihitung server (harga rekanan + margin); margin bukan urusan layar ini dan tidak ditampilkan.
- * Satuan harga belum ditetapkan (PT-62), jadi layar tidak menyebut satuannya. Otorisasi tetap di API.
+ * Harga per paket (KEPUTUSAN-575); peserta minimum dan maksimum per paket (KEPUTUSAN-576). Otorisasi tetap di API.
  */
 export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananProps) {
   const api = useMemo(() => klien ?? buatKlienKatalog(csrfToken), [klien, csrfToken]);
@@ -37,6 +40,9 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
   const [layanan, setLayanan] = useState<readonly LayananRekanan[] | null>(null);
   const [jenisId, setJenisId] = useState("");
   const [harga, setHarga] = useState("");
+  const [pesertaMin, setPesertaMin] = useState("");
+  const [pesertaMaks, setPesertaMaks] = useState("");
+  const [galatPeserta, setGalatPeserta] = useState<string | null>(null);
   const [onsite, setOnsite] = useState(false);
   const [galatHarga, setGalatHarga] = useState<string | null>(null);
   const [galatJenis, setGalatJenis] = useState<string | null>(null);
@@ -78,6 +84,9 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
     setLayanan(null);
     setJenisId("");
     setHarga("");
+    setPesertaMin("");
+    setPesertaMaks("");
+    setGalatPeserta(null);
     setOnsite(false);
     setGalatHarga(null);
     setGalatJenis(null);
@@ -89,6 +98,9 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
   const mulaiUbah = (l: LayananRekanan) => {
     setJenisId(l.service_type_id);
     setHarga(l.price_idr === null || l.price_idr === undefined ? "" : String(l.price_idr));
+    setPesertaMin(l.min_participants === null || l.min_participants === undefined ? "" : String(l.min_participants));
+    setPesertaMaks(l.max_participants === null || l.max_participants === undefined ? "" : String(l.max_participants));
+    setGalatPeserta(null);
     setOnsite(l.onsite_available);
     setGalatHarga(null);
     setGalatJenis(null);
@@ -105,11 +117,20 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
         ? `Harga harus bilangan bulat Rupiah antara 0 dan ${formatRupiah(HARGA_MAKS)}, misalnya 250000.`
         : null,
     );
-    if (jenisId === "" || nilai === null) return;
+    const min = uraiPeserta(pesertaMin);
+    const maks = uraiPeserta(pesertaMaks);
+    setGalatPeserta(
+      min === null || maks === null
+        ? `Isi peserta minimum dan maksimum berupa bilangan bulat 1 sampai ${formatPeserta(PESERTA_MAKS)}.`
+        : maks < min
+          ? "Peserta maksimum tidak boleh lebih kecil dari peserta minimum."
+          : null,
+    );
+    if (jenisId === "" || nilai === null || min === null || maks === null || maks < min) return;
     setSibuk(true);
     setGalatAksi(null);
     setInfo(null);
-    const h = await api.isiLayanan(partnerId, jenisId, nilai, onsite);
+    const h = await api.isiLayanan(partnerId, jenisId, nilai, min, maks, onsite);
     setSibuk(false);
     if (!h.ok) {
       setGalatAksi(h);
@@ -118,6 +139,8 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
     setInfo(`Layanan tersimpan dengan harga rekanan ${formatRupiah(nilai)}.`);
     setJenisId("");
     setHarga("");
+    setPesertaMin("");
+    setPesertaMaks("");
     setOnsite(false);
     await muatLayanan(partnerId);
   };
@@ -215,20 +238,49 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
               {galatJenis === null ? null : <p className="rs-field__error">{galatJenis}</p>}
             </div>
             <TextField
-              label="Harga rekanan (Rupiah)"
+              label="Harga rekanan per paket (Rupiah)"
               name="harga"
               inputMode="numeric"
               autoComplete="off"
               maxLength={16}
               required
               value={harga}
-              hint="Bilangan bulat tanpa desimal, misalnya 250000. Berlaku segera setelah disimpan."
+              hint="Satu harga untuk satu paket (satu kegiatan), bilangan bulat tanpa desimal, misalnya 250000. Berlaku segera setelah disimpan."
               {...(galatHarga === null ? {} : { error: galatHarga })}
               onChange={(e) => {
                 setHarga(e.target.value);
                 setGalatHarga(null);
               }}
             />
+            <div className="bo-filter-baris">
+              <TextField
+                label="Peserta minimum per paket"
+                name="peserta-min"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={7}
+                required
+                value={pesertaMin}
+                onChange={(e) => {
+                  setPesertaMin(e.target.value);
+                  setGalatPeserta(null);
+                }}
+              />
+              <TextField
+                label="Peserta maksimum per paket"
+                name="peserta-maks"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={7}
+                required
+                value={pesertaMaks}
+                {...(galatPeserta === null ? {} : { error: galatPeserta })}
+                onChange={(e) => {
+                  setPesertaMaks(e.target.value);
+                  setGalatPeserta(null);
+                }}
+              />
+            </div>
             <Checkbox
               label="Dapat melayani di lokasi perusahaan (on-site)"
               checked={onsite}
@@ -257,7 +309,8 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
                     <th scope="col">Layanan</th>
                     <th scope="col">Jenis paket korporat</th>
                     <th scope="col">On-site</th>
-                    <th scope="col">Harga rekanan</th>
+                    <th scope="col">Harga rekanan per paket</th>
+                    <th scope="col">Peserta</th>
                     <th scope="col">Aksi</th>
                   </tr>
                 </thead>
@@ -274,6 +327,7 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
                           formatRupiah(l.price_idr)
                         )}
                       </td>
+                      <td>{teksKapasitas(l.min_participants, l.max_participants)}</td>
                       <td>
                         <div className="bo-aksi">
                           <Button
@@ -321,4 +375,8 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
       )}
     </>
   );
+}
+
+function formatPeserta(n: number): string {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }

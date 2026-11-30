@@ -6,24 +6,26 @@ export type { Gagal, Hasil };
 
 /** Kode 403 BFF untuk penolakan CSRF/Origin (`web/packages/bff-auth/src/http.ts`): bukan soal sub-peran. */
 export const KODE_CSRF_DITOLAK = "4030101";
-/** 403: sub-peran akun belum diizinkan mengelola master jenis layanan (KEPUTUSAN-551). */
-export const KODE_MASTER_BELUM_DIIZINKAN = "4030501";
+/** 403 dari middleware: hanya Super Admin yang menulis master (KEPUTUSAN-577). */
+export const PESAN_MASTER_HANYA_SUPER_ADMIN =
+  "Hanya Super Admin yang dapat menambah, mengubah, atau menghapus jenis layanan.";
 /** 409: kode jenis layanan sudah dipakai. */
 export const KODE_KODE_DIPAKAI = "4090501";
 /** 409: harga berubah bersamaan dengan permintaan lain. */
 export const KODE_HARGA_BERUBAH = "4090502";
+/** 409: jenis layanan masih dipilih rekanan, tidak dapat dihapus. */
+export const KODE_JENIS_MASIH_DIPILIH = "4090503";
 
 const PESAN_KODE: Record<string, string> = {
   [KODE_CSRF_DITOLAK]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
-  [KODE_MASTER_BELUM_DIIZINKAN]:
-    "Akun Anda belum diizinkan mengelola daftar jenis layanan. Peran yang berhak mengelolanya belum ditetapkan, jadi belum ada yang dapat menambah, mengubah, atau menghapus jenis layanan.",
   [KODE_KODE_DIPAKAI]: "Kode jenis layanan sudah dipakai jenis layanan lain. Pakai kode yang berbeda.",
   [KODE_HARGA_BERUBAH]: "Harga untuk layanan ini baru saja berubah oleh permintaan lain. Muat ulang lalu ulangi.",
+  [KODE_JENIS_MASIH_DIPILIH]: "Jenis layanan ini masih dipilih rekanan. Cabut pilihan layanan di rekanan lebih dulu, lalu hapus.",
 };
 
 const PESAN_STATUS: Record<number, string> = {
   401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
-  403: "Akun Anda tidak memiliki sub-peran Verifikator.",
+  403: "Hanya Super Admin yang dapat mengelola layanan dan harga rekanan.",
   404: "Rekanan atau jenis layanan tidak ditemukan. Muat ulang halaman.",
   422: "Isian tidak valid. Periksa isian lalu coba lagi.",
   429: "Terlalu banyak permintaan. Coba lagi sebentar lagi.",
@@ -50,8 +52,15 @@ export interface KlienKatalog {
   hapusJenis(id: string, alasan: string): Promise<Hasil<{ removed: boolean }>>;
   daftarRekanan(): Promise<Hasil<readonly RekananPilihan[]>>;
   layananRekanan(partnerId: string): Promise<Hasil<readonly LayananRekanan[]>>;
-  /** Memilih jenis layanan dan mengisi harga rekanan per satuan (Rupiah bulat); berlaku segera. */
-  isiLayanan(partnerId: string, jenisId: string, hargaIdr: number, onsite: boolean): Promise<Hasil<LayananRekanan>>;
+  /** Memilih jenis layanan dan mengisi harga rekanan per paket (Rupiah bulat) beserta peserta minimum dan maksimum; berlaku segera. */
+  isiLayanan(
+    partnerId: string,
+    jenisId: string,
+    hargaIdr: number,
+    pesertaMin: number,
+    pesertaMaks: number,
+    onsite: boolean,
+  ): Promise<Hasil<LayananRekanan>>;
   cabutLayanan(partnerId: string, jenisId: string, alasan: string): Promise<Hasil<{ removed: boolean }>>;
 }
 
@@ -112,11 +121,11 @@ export function buatKlienKatalog(csrfToken: string, opsi: OpsiKlien = {}): Klien
         c.GET("/backoffice/v1/partners/{partner_id}/services", { params: { path: { partner_id: partnerId } } }),
         (d) => daftar(d) as readonly LayananRekanan[],
       ),
-    isiLayanan: (partnerId, jenisId, hargaIdr, onsite) =>
+    isiLayanan: (partnerId, jenisId, hargaIdr, pesertaMin, pesertaMaks, onsite) =>
       kerjakan(
         c.PUT("/backoffice/v1/partners/{partner_id}/services/{service_type_id}", {
           ...jalur(partnerId, jenisId),
-          body: { price_idr: hargaIdr, onsite_available: onsite },
+          body: { price_idr: hargaIdr, min_participants: pesertaMin, max_participants: pesertaMaks, onsite_available: onsite },
         }),
         (d) => d as LayananRekanan,
       ),

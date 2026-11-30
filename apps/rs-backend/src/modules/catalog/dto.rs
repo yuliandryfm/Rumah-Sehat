@@ -20,7 +20,7 @@ fn kind(code: Option<&str>) -> Option<PackageKind> {
 
 // ---------------------------------------------------------------- master jenis layanan
 
-/// Tambah jenis layanan ke master (hanya sub-peran pengelola yang dikonfigurasi, KEPUTUSAN-551).
+/// Tambah jenis layanan ke master (hanya Super Admin, KEPUTUSAN-577).
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ServiceTypeCreateRequest {
@@ -104,6 +104,12 @@ pub(super) struct PartnerServiceRequest {
     /// (PT-62). Harga ke HR dihitung server dari harga ini ditambah margin.
     #[schema(example = 250000, minimum = 0, maximum = 999_999_999_999_i64)]
     pub(super) price_idr: i64,
+    /// Peserta minimum per paket (>= 1), `[KEPUTUSAN-576]`.
+    #[schema(example = 10, minimum = 1, maximum = 100_000)]
+    pub(super) min_participants: i32,
+    /// Peserta maksimum per paket (>= peserta minimum, paling banyak 100.000).
+    #[schema(example = 50, minimum = 1, maximum = 100_000)]
+    pub(super) max_participants: i32,
     /// Apakah rekanan dapat melayani di lokasi perusahaan (on-site).
     pub(super) onsite_available: bool,
 }
@@ -119,6 +125,10 @@ pub(super) struct PartnerServiceDto {
     pub(super) onsite_available: bool,
     /// Harga rekanan per satuan yang berlaku; kosong bila belum ada harga berlaku.
     pub(super) price_idr: Option<i64>,
+    /// Peserta minimum per paket yang berlaku; kosong bila belum ada harga berlaku.
+    pub(super) min_participants: Option<i32>,
+    /// Peserta maksimum per paket yang berlaku; kosong bila belum ada harga berlaku.
+    pub(super) max_participants: Option<i32>,
     #[schema(format = DateTime)]
     pub(super) price_effective_from: Option<String>,
 }
@@ -133,6 +143,8 @@ impl PartnerServiceDto {
             package_kind: kind(r.package_kind.as_deref()),
             onsite_available: r.onsite_available,
             price_idr: r.price_idr,
+            min_participants: r.min_participants,
+            max_participants: r.max_participants,
             price_effective_from: r.price_effective_from.map(ts).transpose()?,
         })
     }
@@ -186,9 +198,13 @@ pub(super) struct CatalogItemDto {
     pub(super) partner_province: String,
     /// Apakah rekanan dapat melayani di lokasi perusahaan (on-site); lokasi lain adalah tempat rekanan.
     pub(super) onsite_available: bool,
-    /// Harga per satuan dalam Rupiah (satu angka). Satuan harga belum ditetapkan (PT-62).
+    /// Harga per paket dalam Rupiah (satu angka; satu harga untuk satu kegiatan, KEPUTUSAN-575).
     #[schema(example = 275000)]
     pub(super) unit_price_idr: i64,
+    /// Peserta minimum per paket.
+    pub(super) min_participants: i32,
+    /// Peserta maksimum per paket.
+    pub(super) max_participants: i32,
 }
 
 impl From<CatalogItem> for CatalogItemDto {
@@ -203,6 +219,8 @@ impl From<CatalogItem> for CatalogItemDto {
             partner_province: i.partner_province,
             onsite_available: i.onsite_available,
             unit_price_idr: i.unit_price_idr,
+            min_participants: i.min_participants,
+            max_participants: i.max_participants,
         }
     }
 }

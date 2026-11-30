@@ -3,7 +3,6 @@
 
 use crate::http_support::{FORWARDED_FOR_HEADER, TrustedProxies};
 use crate::modules::catalog;
-use crate::modules::catalog::api::ServiceMasterManagers;
 use crate::modules::content_support;
 use crate::modules::corporate;
 use crate::modules::corporate::api::CorporateDirectory;
@@ -94,7 +93,6 @@ pub struct AppState {
     registration: Arc<RegistrationGuard>,
     corporate_resubmission_limit: Arc<RateLimiter<Uuid>>,
     trusted_proxies: Arc<TrustedProxies>,
-    service_master_managers: Arc<ServiceMasterManagers>,
 }
 
 /// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
@@ -121,7 +119,6 @@ impl AppState {
             registration: Arc::new(RegistrationGuard::standard()),
             corporate_resubmission_limit: Arc::new(RateLimiter::new(CORPORATE_RESUBMISSION_BUDGET)),
             trusted_proxies: Arc::new(TrustedProxies::none()),
-            service_master_managers: Arc::new(ServiceMasterManagers::none()),
         }
     }
 
@@ -130,18 +127,6 @@ impl AppState {
     pub fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Self {
         self.trusted_proxies = Arc::new(proxies);
         self
-    }
-
-    /// Sub-peran pengelola master jenis layanan (`SERVICE_MASTER_SUB_ROLES`, KEPUTUSAN-551). Bawaan kosong:
-    /// tidak ada yang boleh menulis master sampai user memutuskan sub-perannya (gagal-tertutup).
-    #[must_use]
-    pub fn with_service_master_managers(mut self, managers: ServiceMasterManagers) -> Self {
-        self.service_master_managers = Arc::new(managers);
-        self
-    }
-
-    pub(crate) fn service_master_managers(&self) -> &ServiceMasterManagers {
-        &self.service_master_managers
     }
 
     /// Mengganti batas laju dan waktu respons minimum pendaftaran perusahaan (test dan konfigurasi).
@@ -364,21 +349,29 @@ mod tests {
         let router = backoffice_router();
         let entries: Vec<_> = router.registry().iter().collect();
         assert_eq!(entries.len(), 31);
-        for ((_method, path), policy) in entries {
+        for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
-            // CR-047 C8: master jenis layanan. Sub-peran pengelolanya `[TIDAK DIKETAHUI]` (KEPUTUSAN-551, TD-91):
-            // middleware menerima admin dengan sub-peran apa pun dan use case menyempitkannya ke konfigurasi
-            // `SERVICE_MASTER_SUB_ROLES` (bawaan kosong = semua ditolak `4030501`).
+            // CR-047 C8: master jenis layanan. Baca: admin dengan sub-peran apa pun; tulis (POST, PUT): hanya Super Admin
+            // (KEPUTUSAN-577, menutup TD-91).
             if path.starts_with("/backoffice/v1/service-types") {
+                let expected = if method == "GET" {
+                    Policy::rs_admin(&authz::AdminSubRole::ALL)
+                } else {
+                    Policy::rs_admin(&[authz::AdminSubRole::SuperAdmin])
+                };
+                assert_eq!(policy, &expected, "{method} {path}");
+                continue;
+            }
+            // KEPUTUSAN-578: pilihan layanan, harga, dan kapasitas paket rekanan hanya Super Admin.
+            if path.starts_with("/backoffice/v1/partners") {
                 assert_eq!(
                     policy,
-                    &Policy::rs_admin(&authz::AdminSubRole::ALL),
-                    "{path}"
+                    &Policy::rs_admin(&[authz::AdminSubRole::SuperAdmin]),
+                    "{method} {path}"
                 );
                 continue;
             }
             let role = if path.starts_with("/backoffice/v1/identity-verification")
-                || path.starts_with("/backoffice/v1/partners")
                 || path.starts_with("/backoffice/v1/corporate-verification")
                 || path.starts_with("/backoffice/v1/corporate-clients")
             {

@@ -2,7 +2,7 @@
 
 import { Alert, Badge, Button, Skeleton, TextField } from "@rs/ui";
 import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
-import { KODE_MASTER_BELUM_DIIZINKAN, buatKlienKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
+import { KODE_CSRF_DITOLAK, PESAN_MASTER_HANYA_SUPER_ADMIN, buatKlienKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
 import {
   DESKRIPSI_MAKS,
   KODE_MAKS,
@@ -34,9 +34,8 @@ const KOSONG: Isian = { kode: "", nama: "", deskripsi: "", jenis: "" };
 
 /**
  * Master jenis layanan Ruang Sehat (CR-023, CR-047 C8): daftar, tambah, ubah, dan hapus dengan alasan. Jenis
- * layanan bertanda paket korporat tampil di katalog HR. Sub-peran pengelola master belum ditetapkan
- * (`[TIDAK DIKETAHUI]`, KEPUTUSAN-551), sehingga server menolak penulisan dengan `4030501`; layar menampilkan
- * penolakan itu apa adanya dan tidak menebak siapa yang berhak. Otorisasi tetap di API.
+ * layanan bertanda paket korporat tampil di katalog HR. Hanya Super Admin yang menulis master (KEPUTUSAN-577); admin
+ * lain dapat melihat daftar, dan penolakan server (403) ditampilkan sebagai pesan jelas. Otorisasi tetap di API.
  */
 export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps) {
   const api = useMemo(() => klien ?? buatKlienKatalog(csrfToken), [klien, csrfToken]);
@@ -120,7 +119,7 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
     await muat();
   };
 
-  const belumDiizinkan = galatAksi?.kode === KODE_MASTER_BELUM_DIIZINKAN;
+  const belumDiizinkan = galatAksi?.status === 403 && galatAksi.kode !== KODE_CSRF_DITOLAK;
 
   return (
     <>
@@ -136,7 +135,7 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
       {galatMuat === null ? null : <Alert variant="danger" title="Daftar tidak dapat dimuat">{galatMuat.pesan}</Alert>}
       {galatAksi === null ? null : (
         <Alert variant={belumDiizinkan ? "warning" : "danger"} title={belumDiizinkan ? "Belum diizinkan" : "Tidak dapat disimpan"}>
-          {galatAksi.pesan}
+          {belumDiizinkan ? PESAN_MASTER_HANYA_SUPER_ADMIN : galatAksi.pesan}
         </Alert>
       )}
 

@@ -240,6 +240,8 @@ CREATE TABLE app.partner_service_price (
   delete_reason             text        NULL,
   partner_service_offer_id  uuid        NOT NULL,
   price_idr                 bigint      NOT NULL,
+  min_participants          integer     NOT NULL,
+  max_participants          integer     NOT NULL,
   effective_from            timestamptz NOT NULL,
   CONSTRAINT pk_partner_service_price PRIMARY KEY (id),
   CONSTRAINT fk_partner_service_price_created_by FOREIGN KEY (created_by) REFERENCES app.account (id),
@@ -251,7 +253,11 @@ CREATE TABLE app.partner_service_price (
     (deleted_at IS NULL AND deleted_by IS NULL AND delete_reason IS NULL)
     OR (deleted_at IS NOT NULL AND delete_reason IS NOT NULL)),
   CONSTRAINT ck_partner_service_price_reason_length CHECK (delete_reason IS NULL OR char_length(delete_reason) <= 500),
-  CONSTRAINT ck_partner_service_price_price_idr CHECK (price_idr BETWEEN 0 AND 999999999999)
+  CONSTRAINT ck_partner_service_price_price_idr CHECK (price_idr BETWEEN 0 AND 999999999999),
+  -- Kapasitas paket (KEPUTUSAN-576): harga per paket, peserta minimum dan maksimum per paket; berubah bersama harga
+  -- sehingga ikut riwayat berlaku-mulai. Batas atas 100000 = batas wajar, bukan angka bisnis.
+  CONSTRAINT ck_partner_service_price_min_participants CHECK (min_participants >= 1),
+  CONSTRAINT ck_partner_service_price_max_participants CHECK (max_participants >= min_participants AND max_participants <= 100000)
 );
 -- Satu harga per waktu berlaku per pilihan layanan; index ini juga melayani FK dan pencarian harga berlaku.
 CREATE UNIQUE INDEX uqp_partner_service_price_offer_id_effective_from

@@ -4,13 +4,6 @@
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
 
-/// `4030501`: akun admin tidak berhak mengelola master jenis layanan. Selama sub-peran pengelolanya belum
-/// diputuskan (`[TIDAK DIKETAHUI]`, CR-047 §18.3) konfigurasi `SERVICE_MASTER_SUB_ROLES` kosong dan semua
-/// penulisan master ditolak dengan kode ini (gagal-tertutup, KEPUTUSAN-551).
-pub const MASTER_NOT_MANAGEABLE: ResponseCode = ResponseCode::new(
-    "4030501",
-    "Akun ini belum diizinkan mengelola master jenis layanan",
-);
 /// `4090501`: kode jenis layanan sudah dipakai jenis layanan lain yang belum dihapus.
 pub const SERVICE_CODE_TAKEN: ResponseCode =
     ResponseCode::new("4090501", "Kode jenis layanan sudah dipakai");
@@ -38,8 +31,6 @@ pub enum CatalogError {
     NotFound,
     /// Pemanggil tidak berhak atas use case ini walau lolos middleware (403, `4030001`; pertahanan berlapis).
     Forbidden,
-    /// Sub-peran pemanggil bukan pengelola master (403, `4030501`).
-    MasterNotManageable,
     /// Kode jenis layanan sudah dipakai (409, `4090501`).
     ServiceCodeTaken,
     /// Jenis layanan masih dipilih rekanan sehingga tidak dapat dihapus (409, `4090503`).
@@ -64,9 +55,6 @@ impl fmt::Display for CatalogError {
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
             Self::NotFound => f.write_str("data tidak ditemukan"),
             Self::Forbidden => f.write_str("tidak diizinkan"),
-            Self::MasterNotManageable => {
-                f.write_str("master jenis layanan tidak dapat dikelola akun ini")
-            }
             Self::ServiceCodeTaken => f.write_str("kode jenis layanan sudah dipakai"),
             Self::PriceChangedConcurrently => f.write_str("harga berubah bersamaan"),
             Self::ServiceTypeInUse => f.write_str("jenis layanan masih dipilih rekanan"),
@@ -87,7 +75,6 @@ impl ApiError for CatalogError {
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::NotFound => codes::NOT_FOUND,
             Self::Forbidden => codes::FORBIDDEN,
-            Self::MasterNotManageable => MASTER_NOT_MANAGEABLE,
             Self::ServiceCodeTaken => SERVICE_CODE_TAKEN,
             Self::PriceChangedConcurrently => PRICE_CHANGED_CONCURRENTLY,
             Self::ServiceTypeInUse => SERVICE_TYPE_IN_USE,
@@ -140,7 +127,6 @@ mod tests {
             (CatalogError::UnsupportedMediaType, "4150001"),
             (CatalogError::NotFound, "4040001"),
             (CatalogError::Forbidden, "4030001"),
-            (CatalogError::MasterNotManageable, "4030501"),
             (CatalogError::ServiceCodeTaken, "4090501"),
             (CatalogError::PriceChangedConcurrently, "4090502"),
             (CatalogError::ServiceTypeInUse, "4090503"),

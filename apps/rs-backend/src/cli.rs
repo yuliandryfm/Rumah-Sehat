@@ -626,13 +626,6 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         "trusted_proxies_loaded"
     );
     let state = state.with_trusted_proxies(config.trusted_proxies.clone());
-    // KEPUTUSAN-551: sub-peran pengelola master jenis layanan belum diputuskan; kosong = semua penulisan master ditolak.
-    // Hanya jumlahnya yang dicatat, bukan nama sub-peran.
-    tracing::info!(
-        roles = config.service_master_sub_roles.len(),
-        "service_master_managers_loaded"
-    );
-    let state = state.with_service_master_managers(config.service_master_sub_roles.clone());
     // KEPUTUSAN-289: production juga menolak teks draf di jalur layanan, bukan hanya di probe kesiapan.
     let state = if production {
         state.reject_consent_drafts()

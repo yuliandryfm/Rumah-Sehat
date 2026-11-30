@@ -4,7 +4,7 @@ import { Alert, Skeleton } from "@rs/ui";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienKatalog, type ButirKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
-import { formatRupiah, kelompokkan, teksLokasi } from "../../lib/katalog/model.ts";
+import { formatRupiah, kelompokkan, teksLokasi, teksPeserta } from "../../lib/katalog/model.ts";
 
 export interface KatalogKorporatProps {
   readonly csrfToken: string;
@@ -15,7 +15,7 @@ export interface KatalogKorporatProps {
 
 /**
  * Katalog layanan korporat (US-1905, wireframe K01): paket per jenis dan rekanan pelaksana dengan isi paket,
- * lokasi, dan harga satu angka per satuan. Harga dihitung server (AB-80) dan tidak pernah dihitung ulang di
+ * lokasi, dan harga satu angka per paket (KEPUTUSAN-575). Harga dihitung server (AB-80) dan tidak pernah dihitung ulang di
  * layar; margin dan harga rekanan tidak ada di data (AB-13). Pajak tampil terpisah di ringkasan pesanan
  * (US-1906), bukan di sini. Paket yang dihapus dan rekanan yang tidak aktif tidak dikirim server, jadi tidak
  * ada di layar (AC3). Perusahaan yang belum Aktif dijawab server 403 dan ditampilkan sebagai layar akses.
@@ -41,7 +41,7 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
       <div className="kp-baris">
         <h1>Katalog layanan</h1>
       </div>
-      <p className="kp-kecil">Harga per satuan dalam Rupiah. Pajak ditampilkan terpisah di ringkasan pesanan.</p>
+      <p className="kp-kecil">Harga per paket dalam Rupiah (satu harga untuk satu kegiatan). Pajak ditampilkan terpisah di ringkasan pesanan.</p>
       {galat === null ? null : <Alert variant="danger" title="Katalog tidak dapat dimuat">{galat.pesan}</Alert>}
       {butir === null && galat === null ? <Skeleton lines={4} /> : null}
       {butir !== null && kelompok.length === 0 ? (
@@ -58,7 +58,8 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
                 <th scope="col">Paket</th>
                 <th scope="col">Isi paket</th>
                 <th scope="col">Rekanan dan lokasi</th>
-                <th scope="col">Harga per satuan</th>
+                <th scope="col">Harga per paket</th>
+                <th scope="col">Kapasitas</th>
               </tr>
             </thead>
             <tbody>
@@ -68,6 +69,7 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
                   <td>{b.service_description ?? "-"}</td>
                   <td>{teksLokasi(b)}</td>
                   <td>{formatRupiah(b.unit_price_idr)}</td>
+                  <td>{teksPeserta(b)}</td>
                 </tr>
               ))}
             </tbody>

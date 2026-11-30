@@ -212,6 +212,16 @@ export interface components {
         CatalogItemDto: {
             /** @description ID butir katalog (dipakai saat memesan, US-1906). */
             catalog_item_id: string;
+            /**
+             * Format: int32
+             * @description Peserta maksimum per paket.
+             */
+            max_participants: number;
+            /**
+             * Format: int32
+             * @description Peserta minimum per paket.
+             */
+            min_participants: number;
             /** @description Apakah rekanan dapat melayani di lokasi perusahaan (on-site); lokasi lain adalah tempat rekanan. */
             onsite_available: boolean;
             package_kind: components["schemas"]["PackageKind"];
@@ -223,7 +233,7 @@ export interface components {
             service_name: string;
             /**
              * Format: int64
-             * @description Harga per satuan dalam Rupiah (satu angka). Satuan harga belum ditetapkan (PT-62).
+             * @description Harga per paket dalam Rupiah (satu angka; satu harga untuk satu kegiatan, KEPUTUSAN-575).
              * @example 275000
              */
             unit_price_idr: number;

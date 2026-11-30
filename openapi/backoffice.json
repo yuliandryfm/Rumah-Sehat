@@ -2348,7 +2348,7 @@
             }
           },
           "403": {
-            "description": "Akun tanpa sub-peran Verifikator.",
+            "description": "Akun bukan Super Admin.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2415,7 +2415,7 @@
             }
           },
           "403": {
-            "description": "Akun tanpa sub-peran Verifikator.",
+            "description": "Akun bukan Super Admin.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2457,7 +2457,7 @@
         "tags": [
           "service-catalog"
         ],
-        "summary": "Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per satuan saat onboarding (KEPUTUSAN-547).\nHarga berbeda dari yang berlaku menambah riwayat harga baru yang berlaku segera; permintaan identik tidak\nmengubah apa pun. Hanya Verifikator (KEPUTUSAN-550). Dicatat E-14.",
+        "summary": "Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per satuan saat onboarding (KEPUTUSAN-547).\nHarga berbeda dari yang berlaku menambah riwayat harga baru yang berlaku segera; permintaan identik tidak\nmengubah apa pun. Hanya Super Admin (KEPUTUSAN-578). Dicatat E-14.",
         "operationId": "partner_service_set",
         "parameters": [
           {
@@ -2521,7 +2521,7 @@
             }
           },
           "403": {
-            "description": "Akun tanpa sub-peran Verifikator.",
+            "description": "Akun bukan Super Admin.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2657,7 +2657,7 @@
             }
           },
           "403": {
-            "description": "Akun tanpa sub-peran Verifikator.",
+            "description": "Akun bukan Super Admin.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2773,7 +2773,7 @@
         "tags": [
           "service-catalog"
         ],
-        "summary": "Menambah jenis layanan ke master. Hanya sub-peran pengelola yang dikonfigurasi; selama belum diputuskan\nsemua ditolak `4030501` (KEPUTUSAN-551). Dicatat E-14.",
+        "summary": "Menambah jenis layanan ke master. Hanya Super Admin (KEPUTUSAN-577). Dicatat E-14.",
         "operationId": "service_type_create",
         "requestBody": {
           "content": {
@@ -2817,7 +2817,7 @@
             }
           },
           "403": {
-            "description": "4030501: sub-peran akun belum diizinkan mengelola master (bawaan: tidak ada yang diizinkan).",
+            "description": "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2934,7 +2934,7 @@
             }
           },
           "403": {
-            "description": "4030501: sub-peran akun belum diizinkan mengelola master.",
+            "description": "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3051,7 +3051,7 @@
             }
           },
           "403": {
-            "description": "4030501: sub-peran akun belum diizinkan mengelola master.",
+            "description": "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4256,6 +4256,22 @@
           "code": {
             "type": "string"
           },
+          "max_participants": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Peserta maksimum per paket yang berlaku; kosong bila belum ada harga berlaku."
+          },
+          "min_participants": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Peserta minimum per paket yang berlaku; kosong bila belum ada harga berlaku."
+          },
           "name": {
             "type": "string"
           },
@@ -4353,9 +4369,27 @@
         "description": "Pilih jenis layanan untuk rekanan dan isi harga rekanan per satuan.",
         "required": [
           "price_idr",
+          "min_participants",
+          "max_participants",
           "onsite_available"
         ],
         "properties": {
+          "max_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Peserta maksimum per paket (>= peserta minimum, paling banyak 100.000).",
+            "example": 50,
+            "maximum": 100000,
+            "minimum": 1
+          },
+          "min_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Peserta minimum per paket (>= 1), `[KEPUTUSAN-576]`.",
+            "example": 10,
+            "maximum": 100000,
+            "minimum": 1
+          },
           "onsite_available": {
             "type": "boolean",
             "description": "Apakah rekanan dapat melayani di lokasi perusahaan (on-site)."
@@ -4609,7 +4643,7 @@
       },
       "ServiceTypeCreateRequest": {
         "type": "object",
-        "description": "Tambah jenis layanan ke master (hanya sub-peran pengelola yang dikonfigurasi, KEPUTUSAN-551).",
+        "description": "Tambah jenis layanan ke master (hanya Super Admin, KEPUTUSAN-577).",
         "required": [
           "code",
           "name"

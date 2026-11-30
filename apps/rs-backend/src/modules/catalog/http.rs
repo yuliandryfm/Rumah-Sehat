@@ -12,7 +12,7 @@ use super::dto::{
 };
 use super::error::CatalogError;
 use super::policy;
-use super::service::{self, Deps, ServiceTypeInput};
+use super::service::{self, Deps, PartnerServiceInput, ServiceTypeInput};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::openapi::ErrorEnvelope;
@@ -48,7 +48,6 @@ fn deps(state: &AppState) -> Deps<'_> {
     Deps {
         pool: state.pool(),
         clock: state.clock(),
-        managers: state.service_master_managers(),
     }
 }
 
@@ -126,8 +125,7 @@ async fn list_service_types(
     }
 }
 
-/// Menambah jenis layanan ke master. Hanya sub-peran pengelola yang dikonfigurasi; selama belum diputuskan
-/// semua ditolak `4030501` (KEPUTUSAN-551). Dicatat E-14.
+/// Menambah jenis layanan ke master. Hanya Super Admin (KEPUTUSAN-577). Dicatat E-14.
 #[utoipa::path(
     post,
     path = "/backoffice/v1/service-types",
@@ -139,7 +137,7 @@ async fn list_service_types(
         (status = 201, description = "Jenis layanan dibuat.", body = ServiceTypeEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "4030501: sub-peran akun belum diizinkan mengelola master (bawaan: tidak ada yang diizinkan).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 409, description = "4090501: kode jenis layanan sudah dipakai.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/problem+json"),
@@ -181,7 +179,7 @@ async fn create_service_type(
         (status = 200, description = "Jenis layanan diperbarui.", body = ServiceTypeEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "4030501: sub-peran akun belum diizinkan mengelola master.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 404, description = "Jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/problem+json"),
@@ -226,7 +224,7 @@ async fn update_service_type(
         (status = 200, description = "Jenis layanan dihapus.", body = RemovedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "4030501: sub-peran akun belum diizinkan mengelola master.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 404, description = "Jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 409, description = "4090503: jenis layanan masih dipilih rekanan; cabut pilihan layanan lebih dulu.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
@@ -268,7 +266,7 @@ async fn delete_service_type(
     responses(
         (status = 200, description = "Daftar rekanan.", body = PartnerListEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
 )]
@@ -297,7 +295,7 @@ async fn list_partners(
     responses(
         (status = 200, description = "Daftar layanan rekanan.", body = PartnerServiceListEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 404, description = "Rekanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
@@ -324,7 +322,7 @@ async fn list_partner_services(
 
 /// Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per satuan saat onboarding (KEPUTUSAN-547).
 /// Harga berbeda dari yang berlaku menambah riwayat harga baru yang berlaku segera; permintaan identik tidak
-/// mengubah apa pun. Hanya Verifikator (KEPUTUSAN-550). Dicatat E-14.
+/// mengubah apa pun. Hanya Super Admin (KEPUTUSAN-578). Dicatat E-14.
 #[utoipa::path(
     put,
     path = "/backoffice/v1/partners/{partner_id}/services/{service_type_id}",
@@ -340,7 +338,7 @@ async fn list_partner_services(
         (status = 200, description = "Pilihan layanan dan harga tersimpan.", body = PartnerServiceEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 404, description = "Rekanan atau jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 409, description = "4090502: harga berubah bersamaan dengan permintaan lain; muat ulang lalu ulangi.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
@@ -367,8 +365,12 @@ async fn set_partner_service(
             &principal,
             partner_id,
             service_type_id,
-            req.price_idr,
-            req.onsite_available,
+            PartnerServiceInput {
+                price_idr: req.price_idr,
+                min_participants: req.min_participants,
+                max_participants: req.max_participants,
+                onsite_available: req.onsite_available,
+            },
         )
         .await?;
         PartnerServiceDto::from_row(row).map_err(format_error)
@@ -397,7 +399,7 @@ async fn set_partner_service(
         (status = 200, description = "Pilihan layanan dicabut.", body = RemovedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 404, description = "Rekanan atau pilihan layanan tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Alasan tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),

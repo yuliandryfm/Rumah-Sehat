@@ -117,7 +117,7 @@ tests = [
 file = "apps/rs-backend/src/modules/catalog/service.rs"
 codes = ["E14", "E16"]
 tests = [
-  "apps/rs-backend/tests/catalog_service_price.rs::configured_manager_manages_master_with_audit_and_soft_delete",
+  "apps/rs-backend/tests/catalog_service_price.rs::super_admin_manages_master_with_audit_and_soft_delete",
   "apps/rs-backend/tests/catalog_service_price.rs::verifier_selects_service_and_prices_with_history_and_audit",
   "apps/rs-backend/tests/catalog_service_price.rs::removing_a_partner_service_hides_it_from_the_catalogue_and_is_audited",
 ]

@@ -1,11 +1,8 @@
 //! Aturan murni modul `catalog` tanpa I/O (CR-047 C8, US-1905): validasi master jenis layanan dan harga
-//! rekanan, penghitungan harga ke HR (AB-10, AB-11a, AB-80), dan pembacaan konfigurasi sub-peran pengelola
-//! master (KEPUTUSAN-551).
+//! rekanan, penghitungan harga ke HR (AB-10, AB-11a, AB-80), dan kapasitas paket (KEPUTUSAN-575, KEPUTUSAN-576).
 
-use authz::AdminSubRole;
 use envelope::FieldError;
 use serde::{Deserialize, Serialize};
-use std::str::FromStr;
 use utoipa::ToSchema;
 
 /// Harga rekanan paling tinggi (Rupiah); batas yang sama dengan CHECK di database dan nilai Rupiah di audit.
@@ -168,6 +165,39 @@ pub(super) fn price_idr(raw: i64) -> Result<i64, FieldError> {
     }
 }
 
+/// Kapasitas paket (KEPUTUSAN-576): peserta minimum >= 1, maksimum >= minimum, keduanya paling banyak 100000
+/// (sama dengan CHECK di database; batas atas wajar, bukan angka bisnis).
+pub(super) const PARTICIPANTS_MAX: i32 = 100_000;
+
+pub(super) fn participant_range(min: i32, max: i32) -> Result<(i32, i32), Vec<FieldError>> {
+    let mut errors = Vec::new();
+    if !(1..=PARTICIPANTS_MAX).contains(&min) {
+        errors.push(invalid(
+            "min_participants",
+            "out_of_range",
+            "Peserta minimum harus bilangan bulat 1 sampai 100.000",
+        ));
+    }
+    if !(1..=PARTICIPANTS_MAX).contains(&max) {
+        errors.push(invalid(
+            "max_participants",
+            "out_of_range",
+            "Peserta maksimum harus bilangan bulat 1 sampai 100.000",
+        ));
+    } else if errors.is_empty() && max < min {
+        errors.push(invalid(
+            "max_participants",
+            "less_than_min",
+            "Peserta maksimum tidak boleh lebih kecil dari peserta minimum",
+        ));
+    }
+    if errors.is_empty() {
+        Ok((min, max))
+    } else {
+        Err(errors)
+    }
+}
+
 /// Alasan hapus lunak: 1-500 karakter setelah dipangkas (ADR-003).
 pub(super) fn delete_reason(raw: &str) -> Result<String, FieldError> {
     let v = raw.trim();
@@ -180,78 +210,6 @@ pub(super) fn delete_reason(raw: &str) -> Result<String, FieldError> {
             "length",
             "Alasan harus 1 sampai 500 karakter",
         ))
-    }
-}
-
-/// Sub-peran yang boleh mengelola master jenis layanan, dari konfigurasi `SERVICE_MASTER_SUB_ROLES`
-/// (KEPUTUSAN-551). Bawaan kosong: tidak ada yang boleh (gagal-tertutup) sampai user memutuskan sub-perannya
-/// (CR-047 §18.3). Daftar tidak mencetak isinya di `Debug` karena konfigurasi akses.
-#[derive(Clone, PartialEq, Eq, Default)]
-pub struct ServiceMasterManagers(Vec<AdminSubRole>);
-
-impl ServiceMasterManagers {
-    /// Tidak ada pengelola (bawaan, gagal-tertutup).
-    pub fn none() -> Self {
-        Self(Vec::new())
-    }
-
-    /// Hanya sub-peran `roles` (untuk test dan penyambungan konfigurasi).
-    pub fn of(roles: &[AdminSubRole]) -> Self {
-        let mut v = roles.to_vec();
-        v.sort();
-        v.dedup();
-        Self(v)
-    }
-
-    /// Apakah salah satu sub-peran pemanggil tercantum. Daftar kosong selalu `false`.
-    pub(super) fn allows(&self, held: impl Fn(AdminSubRole) -> bool) -> bool {
-        self.0.iter().any(|r| held(*r))
-    }
-
-    /// Jumlah sub-peran terdaftar (untuk log start; tanpa nama peran).
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// Kosong = tidak ada pengelola.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl std::fmt::Debug for ServiceMasterManagers {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "ServiceMasterManagers(n={})", self.0.len())
-    }
-}
-
-/// Galat pembacaan konfigurasi pengelola master (tanpa nilai masukan).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ServiceMasterManagersError;
-
-impl std::fmt::Display for ServiceMasterManagersError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("daftar sub-peran pengelola master jenis layanan tidak valid")
-    }
-}
-
-impl std::error::Error for ServiceMasterManagersError {}
-
-impl FromStr for ServiceMasterManagers {
-    type Err = ServiceMasterManagersError;
-
-    /// Kode sub-peran dipisah koma (`super_admin`, `verifier`, ...). Kosong = tidak ada pengelola. Kode tidak
-    /// dikenal atau entri kosong di antara koma = galat (start gagal), bukan diabaikan: salah ketik tidak boleh
-    /// diam-diam menjadi "tidak ada" atau "semua".
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if s.trim().is_empty() {
-            return Ok(Self::none());
-        }
-        let mut roles = Vec::new();
-        for part in s.split(',') {
-            roles.push(AdminSubRole::parse(part.trim()).ok_or(ServiceMasterManagersError)?);
-        }
-        Ok(Self::of(&roles))
     }
 }
 
@@ -372,6 +330,30 @@ mod tests {
     }
 
     #[test]
+    fn participant_range_requires_min_one_and_max_not_below_min() {
+        assert_eq!(participant_range(1, 1), Ok((1, 1)));
+        assert_eq!(participant_range(10, 50), Ok((10, 50)));
+        assert_eq!(
+            participant_range(1, PARTICIPANTS_MAX),
+            Ok((1, PARTICIPANTS_MAX))
+        );
+        for (min, max, field) in [
+            (0, 10, "min_participants"),
+            (-1, 10, "min_participants"),
+            (10, 9, "max_participants"),
+            (5, PARTICIPANTS_MAX + 1, "max_participants"),
+            (
+                PARTICIPANTS_MAX + 1,
+                PARTICIPANTS_MAX + 1,
+                "min_participants",
+            ),
+        ] {
+            let e = participant_range(min, max).unwrap_err();
+            assert!(e.iter().any(|f| f.field == field), "{min}-{max}: {e:?}");
+        }
+    }
+
+    #[test]
     fn price_is_bounded() {
         assert_eq!(price_idr(0), Ok(0));
         assert_eq!(price_idr(PRICE_MAX_IDR), Ok(PRICE_MAX_IDR));
@@ -390,35 +372,5 @@ mod tests {
         }
         assert_eq!(PackageKind::parse("Mass_Lab"), None);
         assert_eq!(PackageKind::parse(""), None);
-    }
-
-    #[test]
-    fn manager_config_is_fail_closed_by_default() {
-        let none = ServiceMasterManagers::none();
-        assert!(none.is_empty());
-        assert!(
-            !none.allows(|_| true),
-            "daftar kosong menolak semua sub-peran"
-        );
-        assert_eq!("".parse::<ServiceMasterManagers>(), Ok(none.clone()));
-        assert_eq!("  ".parse::<ServiceMasterManagers>(), Ok(none));
-    }
-
-    #[test]
-    fn manager_config_parses_known_roles_and_rejects_typos() {
-        let m: ServiceMasterManagers = "verifier, super_admin".parse().unwrap();
-        assert_eq!(m.len(), 2);
-        assert!(m.allows(|r| r == AdminSubRole::Verifier));
-        assert!(!m.allows(|r| r == AdminSubRole::Finance));
-        for bad in [
-            "verifer",
-            "verifier,",
-            ",verifier",
-            "verifier,,finance",
-            "Verifier",
-        ] {
-            assert!(bad.parse::<ServiceMasterManagers>().is_err(), "{bad}");
-        }
-        assert_eq!(format!("{m:?}"), "ServiceMasterManagers(n=2)");
     }
 }

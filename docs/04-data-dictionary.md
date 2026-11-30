@@ -1027,7 +1027,7 @@ Master jenis layanan Ruang Sehat (CR-023): rekanan memilih dari daftar ini, buka
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |
-| *STD-M* | | | | | `created_by` = pengelola master (sub-peran `[TIDAK DIKETAHUI]`, `[KEPUTUSAN-551]`) |
+| *STD-M* | | | | | `created_by` = Super Admin (`[KEPUTUSAN-577]`) |
 | code | text | tidak | | — | CHECK `^[a-z][a-z0-9_]{0,63}$`; aplikasi membatasi paling banyak 4 angka (agar dapat dicatat di audit). Tidak dapat diubah lewat API |
 | name | text | tidak | | — | 1–200 karakter |
 | description | text | ya | | — | Isi paket; 1–2000 karakter |
@@ -1037,11 +1037,11 @@ Index: `UQp (code) WHERE deleted_at IS NULL`. Trigger `tg_service_type_immutable
 
 #### A7.9 `partner_service_offer` (M), jenis layanan yang dipilih rekanan
 
-Pilihan satu rekanan atas satu jenis layanan master, diisi staf Ruang Sehat saat onboarding (`[KEPUTUSAN-547]`, sub-peran Verifikator `[KEPUTUSAN-550]`). Sumber: CR-023, CR-047 §18.
+Pilihan satu rekanan atas satu jenis layanan master, diisi staf Ruang Sehat saat onboarding (`[KEPUTUSAN-547]`, Super Admin `[KEPUTUSAN-578]`). Sumber: CR-023, CR-047 §18.
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |
-| *STD-M* | | | | | `created_by` = Verifikator |
+| *STD-M* | | | | | `created_by` = Super Admin |
 | partner_id | uuid | tidak | FK→partner | — | |
 | service_type_id | uuid | tidak | FK→service_type | — | |
 | onsite_available | boolean | tidak | | — | Rekanan dapat melayani di lokasi perusahaan. Bawaan `false` |
@@ -1050,13 +1050,15 @@ Index: `UQp (partner_id, service_type_id) WHERE deleted_at IS NULL`; `ix (servic
 
 #### A7.10 `partner_service_price` (M, berlaku-mulai), harga rekanan per satuan
 
-Harga rekanan untuk satu pilihan layanan. Pola §0.8: setiap perubahan baris baru; baris yang `effective_from`-nya sudah lewat tidak dapat diubah atau dihapus lunak (trigger `util.fn_effective_row_lock`); tanggal mundur ditolak (`util.fn_effective_row_no_backdate`). Harga berlaku = baris `deleted_at IS NULL` dengan `effective_from <= now()` terbesar. API hanya membuat harga yang berlaku segera, dengan `effective_from = clock_timestamp()` (bukan `now()`, yang adalah awal transaksi dan membuat transaksi yang menunggu kunci menulis harga bertanggal lebih lama dari harga yang baru di-commit transaksi lain; review DBA F-01, `[KEPUTUSAN-570]`). Urutan di satu transaksi: kunci baris `partner_service_offer` (`FOR UPDATE`), baca harga berlaku dengan `clock_timestamp()`, sisip baris baru hanya bila tidak ada baris belum terhapus dengan `effective_from >= clock_timestamp()`; 0 baris disisip = `409` `4090502`. Permintaan dengan harga yang sama dengan harga berlaku tidak menyisip baris dan tidak menulis event audit. Tanggal mendatang lewat API: TD-92. Satuan harga dan peserta minimum `[TIDAK DIKETAHUI]` (PT-62) sengaja tanpa kolom. Harga ke HR = harga ini + margin berlaku (A6.1), dihitung server saat dibaca (AB-80); harga terkunci pesanan korporat memakai tabel A20 (US-1906). Sumber: `[KEPUTUSAN-547]`, `[KEPUTUSAN-548]`, AB-10, AB-11a, AB-80.
+Harga rekanan untuk satu pilihan layanan. Pola §0.8: setiap perubahan baris baru; baris yang `effective_from`-nya sudah lewat tidak dapat diubah atau dihapus lunak (trigger `util.fn_effective_row_lock`); tanggal mundur ditolak (`util.fn_effective_row_no_backdate`). Harga berlaku = baris `deleted_at IS NULL` dengan `effective_from <= now()` terbesar. API hanya membuat harga yang berlaku segera, dengan `effective_from = clock_timestamp()` (bukan `now()`, yang adalah awal transaksi dan membuat transaksi yang menunggu kunci menulis harga bertanggal lebih lama dari harga yang baru di-commit transaksi lain; review DBA F-01, `[KEPUTUSAN-570]`). Urutan di satu transaksi: kunci baris `partner_service_offer` (`FOR UPDATE`), baca harga berlaku dengan `clock_timestamp()`, sisip baris baru hanya bila tidak ada baris belum terhapus dengan `effective_from >= clock_timestamp()`; 0 baris disisip = `409` `4090502`. Permintaan dengan harga yang sama dengan harga berlaku tidak menyisip baris dan tidak menulis event audit. Tanggal mendatang lewat API: TD-92. Satuan harga = per paket `[KEPUTUSAN-575]`; peserta minimum dan maksimum per paket ada di baris yang sama dengan harga (`[KEPUTUSAN-576]`), karena kapasitas dan harga ditetapkan bersama dan berubah bersama. Perubahan salah satu dari ketiganya menambah baris riwayat; permintaan identik tidak menambah baris dan tidak menulis event. Harga ke HR = harga ini + margin berlaku (A6.1), dihitung server saat dibaca (AB-80); harga terkunci pesanan korporat memakai tabel A20 (US-1906). Sumber: `[KEPUTUSAN-547]`, `[KEPUTUSAN-548]`, AB-10, AB-11a, AB-80.
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |
-| *STD-M* | | | | | `created_by` = Verifikator |
+| *STD-M* | | | | | `created_by` = Super Admin |
 | partner_service_offer_id | uuid | tidak | FK→partner_service_offer | — | |
-| price_idr | bigint | tidak | | — | CHECK `BETWEEN 0 AND 999999999999` (batas nilai Rupiah di pustaka audit) |
+| price_idr | bigint | tidak | | — | Harga rekanan **per paket** (satu harga untuk satu kegiatan, `[KEPUTUSAN-575]`). CHECK `BETWEEN 0 AND 999999999999` (batas nilai Rupiah di pustaka audit) |
+| min_participants | integer | tidak | | — | Peserta minimum per paket (`[KEPUTUSAN-576]`). CHECK `>= 1`. Berubah bersama harga, jadi ikut riwayat berlaku-mulai |
+| max_participants | integer | tidak | | — | Peserta maksimum per paket. CHECK `max_participants >= min_participants AND max_participants <= 100000` (batas atas wajar, bukan angka bisnis) |
 | effective_from | timestamptz | tidak | | — | |
 
 Index: `UQp (partner_service_offer_id, effective_from) WHERE deleted_at IS NULL` (juga melayani FK).

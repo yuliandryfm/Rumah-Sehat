@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   KODE_HARGA_BERUBAH,
   KODE_KODE_DIPAKAI,
-  KODE_MASTER_BELUM_DIIZINKAN,
+  PESAN_MASTER_HANYA_SUPER_ADMIN,
   buatKlienKatalog,
   galatKatalog,
   type KlienKatalog,
@@ -14,6 +14,8 @@ import {
   kodeTampakValid,
   labelJenisPaket,
   uraiHarga,
+  uraiPeserta,
+  teksKapasitas,
   type JenisLayanan,
   type LayananRekanan,
   type RekananPilihan,
@@ -54,6 +56,8 @@ const layanan = (o: Partial<LayananRekanan> = {}): LayananRekanan => ({
   package_kind: "mass_mcu",
   onsite_available: true,
   price_idr: 250000,
+  min_participants: 10,
+  max_participants: 50,
   price_effective_from: "2030-03-01T01:00:00Z",
   ...o,
 });
@@ -85,6 +89,13 @@ describe("model", () => {
       expect(uraiHarga(salah)).toBeNull();
     }
   });
+  test("peserta: bilangan bulat 1 sampai 100.000, selebihnya ditolak; kapasitas tampil 10–50 orang", () => {
+    expect(uraiPeserta("1")).toBe(1);
+    expect(uraiPeserta("100.000")).toBe(100000);
+    for (const salah of ["", "0", "-1", "2,5", "100001", "abc"]) expect(uraiPeserta(salah)).toBeNull();
+    expect(teksKapasitas(10, 50)).toBe("10–50 orang");
+    expect(teksKapasitas(null, null)).toBe("-");
+  });
   test("Rupiah tampil dengan titik pemisah ribuan", () => {
     expect(formatRupiah(0)).toBe("Rp0");
     expect(formatRupiah(110000)).toBe("Rp110.000");
@@ -99,10 +110,10 @@ describe("model", () => {
     expect(labelJenisPaket("mass_lab")).toBe("Lab massal");
   });
   test("pesan galat dipilih dari kode, bukan dari isi respons", () => {
-    expect(galatKatalog(403, { response_code: KODE_MASTER_BELUM_DIIZINKAN, detail: "rahasia" }).pesan).toContain("belum diizinkan mengelola");
+    expect(PESAN_MASTER_HANYA_SUPER_ADMIN).toContain("Super Admin");
     expect(galatKatalog(409, { response_code: KODE_KODE_DIPAKAI }).pesan).toContain("Kode jenis layanan sudah dipakai");
     expect(galatKatalog(409, { response_code: KODE_HARGA_BERUBAH }).pesan).toContain("Muat ulang");
-    expect(galatKatalog(403, { response_code: "4030001" }).pesan).toContain("Verifikator");
+    expect(galatKatalog(403, { response_code: "4030001" }).pesan).toContain("Super Admin");
     expect(galatKatalog(500, null).pesan).toBe("Permintaan gagal. Coba lagi.");
   });
 });
@@ -118,14 +129,14 @@ describe("klien", () => {
       });
     });
     const k = buatKlienKatalog("csrf-uji", { fetch: fetchTiruan as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
-    const h = await k.isiLayanan(ID_P, ID_J, 250000, true);
+    const h = await k.isiLayanan(ID_P, ID_J, 250000, 10, 50, true);
     expect(h.ok).toBe(true);
     expect(dipanggil[0]).toMatchObject({
       url: `/bff/backoffice/v1/partners/${ID_P}/services/${ID_J}`,
       metode: "PUT",
       csrf: "csrf-uji",
     });
-    expect(JSON.parse(dipanggil[0]?.badan ?? "{}")).toEqual({ price_idr: 250000, onsite_available: true });
+    expect(JSON.parse(dipanggil[0]?.badan ?? "{}")).toEqual({ price_idr: 250000, min_participants: 10, max_participants: 50, onsite_available: true });
   });
   test("galat jaringan menjadi 503 terkendali", async () => {
     const k = buatKlienKatalog("csrf", { fetch: () => Promise.reject(new Error("mati")), basis: "http://bff.invalid/bff" });
@@ -160,14 +171,14 @@ describe("PanelMasterLayanan", () => {
     expect(screen.getByText("Nama wajib diisi.")).toBeTruthy();
     expect(buat).not.toHaveBeenCalled();
   });
-  test("penolakan 4030501 (pengelola belum ditetapkan) ditampilkan jelas, bukan galat umum", async () => {
-    render(<PanelMasterLayanan csrfToken="c" klien={klien({ buatJenis: () => gagal(403, KODE_MASTER_BELUM_DIIZINKAN) })} />);
+  test("penolakan 403 oleh server ditampilkan jelas: hanya Super Admin yang menulis master", async () => {
+    render(<PanelMasterLayanan csrfToken="c" klien={klien({ buatJenis: () => gagal(403, "4030001") })} />);
     await screen.findByRole("table");
     fireEvent.change(screen.getByLabelText(/^Kode/), { target: { value: "lab_dasar" } });
     fireEvent.change(screen.getByLabelText(/^Nama/), { target: { value: "Panel lab" } });
     fireEvent.click(screen.getByRole("button", { name: "Tambah jenis layanan" }));
     expect(await screen.findByText("Belum diizinkan")).toBeTruthy();
-    expect(screen.getByText(/Peran yang berhak mengelolanya belum ditetapkan/)).toBeTruthy();
+    expect(screen.getByText(PESAN_MASTER_HANYA_SUPER_ADMIN)).toBeTruthy();
   });
   test("kode ganda 4090501 dan daftar kosong", async () => {
     const { unmount } = render(<PanelMasterLayanan csrfToken="c" klien={klien({ daftarJenis: () => ok([]) })} />);
@@ -204,11 +215,13 @@ describe("PanelLayananRekanan", () => {
     fireEvent.change(await screen.findByLabelText("Rekanan"), { target: { value: ID_P } });
     await screen.findByRole("table", { name: "Layanan Lab Uji" });
     fireEvent.change(screen.getByLabelText("Jenis layanan"), { target: { value: ID_J } });
-    fireEvent.change(screen.getByLabelText(/Harga rekanan \(Rupiah\)/), { target: { value: "275.000" } });
+    fireEvent.change(screen.getByLabelText(/Harga rekanan per paket \(Rupiah\)/), { target: { value: "275.000" } });
+    fireEvent.change(screen.getByLabelText("Peserta minimum per paket"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Peserta maksimum per paket"), { target: { value: "40" } });
     fireEvent.click(screen.getByLabelText(/on-site/));
     fireEvent.click(screen.getByRole("button", { name: "Simpan layanan" }));
     await waitFor(() => {
-      expect(isi).toHaveBeenCalledWith(ID_P, ID_J, 275000, true);
+      expect(isi).toHaveBeenCalledWith(ID_P, ID_J, 275000, 5, 40, true);
     });
     expect(await screen.findByText("Layanan tersimpan dengan harga rekanan Rp275.000.")).toBeTruthy();
   });
@@ -218,13 +231,34 @@ describe("PanelLayananRekanan", () => {
     fireEvent.change(await screen.findByLabelText("Rekanan"), { target: { value: ID_P } });
     await screen.findByRole("table");
     fireEvent.change(screen.getByLabelText("Jenis layanan"), { target: { value: ID_J } });
-    fireEvent.change(screen.getByLabelText(/Harga rekanan \(Rupiah\)/), { target: { value: "-5" } });
+    fireEvent.change(screen.getByLabelText(/Harga rekanan per paket \(Rupiah\)/), { target: { value: "-5" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan layanan" }));
     expect(await screen.findByText(/Harga harus bilangan bulat Rupiah/)).toBeTruthy();
     expect(isi).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Jenis layanan"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan layanan" }));
     expect(await screen.findByText("Pilih jenis layanan.")).toBeTruthy();
+  });
+  test("peserta minimum 0, maksimum di bawah minimum, dan isian kosong ditolak di layar", async () => {
+    const isi = vi.fn(() => ok(layanan()));
+    render(<PanelLayananRekanan csrfToken="c" klien={klien({ isiLayanan: isi })} />);
+    fireEvent.change(await screen.findByLabelText("Rekanan"), { target: { value: ID_P } });
+    await screen.findByRole("table");
+    fireEvent.change(screen.getByLabelText("Jenis layanan"), { target: { value: ID_J } });
+    fireEvent.change(screen.getByLabelText(/Harga rekanan per paket \(Rupiah\)/), { target: { value: "1000" } });
+    const kirim = () => fireEvent.click(screen.getByRole("button", { name: "Simpan layanan" }));
+    for (const [min, maks, pesan] of [
+      ["0", "10", /bilangan bulat 1 sampai 100\.000/],
+      ["", "10", /bilangan bulat 1 sampai 100\.000/],
+      ["10", "9", /tidak boleh lebih kecil/],
+      ["10", "100001", /bilangan bulat 1 sampai 100\.000/],
+    ] as const) {
+      fireEvent.change(screen.getByLabelText("Peserta minimum per paket"), { target: { value: min } });
+      fireEvent.change(screen.getByLabelText("Peserta maksimum per paket"), { target: { value: maks } });
+      kirim();
+      expect(await screen.findByText(pesan)).toBeTruthy();
+    }
+    expect(isi).not.toHaveBeenCalled();
   });
   test("rekanan tanpa margin diberi tahu belum tampil di katalog; margin tidak pernah ditampilkan", async () => {
     render(<PanelLayananRekanan csrfToken="c" klien={klien({ daftarRekanan: () => ok([rekanan({ margin_configured: false })]) })} />);
@@ -235,7 +269,7 @@ describe("PanelLayananRekanan", () => {
   test("403 dari server ditampilkan sebagai galat tanpa mengubah tampilan data", async () => {
     render(<PanelLayananRekanan csrfToken="c" klien={klien({ layananRekanan: () => gagal(403, "4030001") })} />);
     fireEvent.change(await screen.findByLabelText("Rekanan"), { target: { value: ID_P } });
-    expect(await screen.findByText(/tidak memiliki sub-peran Verifikator/)).toBeTruthy();
+    expect(await screen.findByText(/Hanya Super Admin yang dapat mengelola layanan dan harga rekanan/)).toBeTruthy();
   });
   test("mencabut layanan wajib beralasan; belum ada rekanan = pesan kosong", async () => {
     const cabut = vi.fn(() => ok({ removed: true }));

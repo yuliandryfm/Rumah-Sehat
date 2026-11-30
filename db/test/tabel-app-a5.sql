@@ -101,9 +101,9 @@ SELECT pg_temp.uji_boleh('C8 rs_api mengisi margin persen dan margin nominal rek
 SELECT pg_temp.uji_boleh('C8 rs_api membuat jenis layanan, pilihan layanan, dan harga (segera dan mendatang)', 'rs_api',
   'WITH st AS (INSERT INTO app.service_type (id, code, name, package_kind) VALUES (''00000000-0000-7000-8000-0000000a5021'', ''mcu_uji'', ''MCU uji'', ''mass_mcu'') RETURNING id), '
   || 'o AS (INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available) SELECT ''00000000-0000-7000-8000-0000000a5031'', ''00000000-0000-7000-8000-0000000a5001'', id, true FROM st RETURNING id) '
-  || 'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, effective_from) VALUES '
-  || '(''00000000-0000-7000-8000-0000000a5041'', ''00000000-0000-7000-8000-0000000a5031'', 100000, now()), '
-  || '(''00000000-0000-7000-8000-0000000a5042'', ''00000000-0000-7000-8000-0000000a5031'', 120000, now() + interval ''1 day'')', 2);
+  || 'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a5041'', ''00000000-0000-7000-8000-0000000a5031'', 100000, 10, 50, now()), '
+  || '(''00000000-0000-7000-8000-0000000a5042'', ''00000000-0000-7000-8000-0000000a5031'', 120000, 10, 50, now() + interval ''1 day'')', 2);
 SELECT pg_temp.uji_boleh('C8 harga mendatang boleh dibatalkan (hapus lunak) selama belum berlaku', 'rs_api',
   'UPDATE app.partner_service_price SET deleted_at = now(), delete_reason = ''batal'' WHERE id = ''00000000-0000-7000-8000-0000000a5042''', 1);
 SELECT pg_temp.uji_boleh('C8 on-site, nama, dan hapus lunak pilihan layanan serta jenis layanan boleh diubah', 'rs_api',
@@ -156,20 +156,32 @@ SELECT pg_temp.uji_tolak('C8 NEG pilihan layanan tidak dapat dipindah ke jenis l
   'INSERT INTO app.service_type (id, code, name) VALUES (''00000000-0000-7000-8000-0000000a5023'', ''lain_uji'', ''x''); '
   || 'UPDATE app.partner_service_offer SET service_type_id = ''00000000-0000-7000-8000-0000000a5023'' WHERE id = ''00000000-0000-7000-8000-0000000a5031''', '42501', 'immutable_column');
 SELECT pg_temp.uji_tolak('C8 NEG harga negatif', 'rs_api',
-  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', -1, now() + interval ''2 days'')',
+  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', -1, 10, 50, now() + interval ''2 days'')',
   '23514', 'ck_partner_service_price_price_idr');
 SELECT pg_temp.uji_tolak('C8 NEG harga di atas batas Rupiah', 'rs_api',
-  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', 1000000000000, now() + interval ''2 days'')',
+  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', 1000000000000, 10, 50, now() + interval ''2 days'')',
   '23514', 'ck_partner_service_price_price_idr');
+SELECT pg_temp.uji_tolak('C8 NEG peserta minimum 0 (KEPUTUSAN-576)', 'rs_api',
+  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', 1, 0, 10, now() + interval ''2 days'')',
+  '23514', 'ck_partner_service_price_min_participants');
+SELECT pg_temp.uji_tolak('C8 NEG peserta maksimum lebih kecil dari minimum (KEPUTUSAN-576)', 'rs_api',
+  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', 1, 10, 9, now() + interval ''2 days'')',
+  '23514', 'ck_partner_service_price_max_participants');
+SELECT pg_temp.uji_tolak('C8 NEG peserta maksimum di atas batas 100000 (KEPUTUSAN-576)', 'rs_api',
+  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', 1, 1, 100001, now() + interval ''2 days'')',
+  '23514', 'ck_partner_service_price_max_participants');
+SELECT pg_temp.uji_tolak('C8 NEG peserta minimum kosong (NOT NULL)', 'rs_api',
+  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, max_participants, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', 1, 10, now() + interval ''2 days'')',
+  '23502', 'min_participants');
 SELECT pg_temp.uji_tolak('C8 NEG harga dengan waktu berlaku ganda untuk pilihan layanan sama', 'rs_api',
-  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', 1, now())',
+  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', 1, 10, 50, now())',
   '23505', 'uqp_partner_service_price_offer_id_effective_from');
 SELECT pg_temp.uji_tolak('C8 NEG harga berlaku tidak dapat diubah', 'rs_api',
   'UPDATE app.partner_service_price SET price_idr = 1 WHERE id = ''00000000-0000-7000-8000-0000000a5041''', '42501', 'effective_row_locked');
 SELECT pg_temp.uji_tolak('C8 NEG harga berlaku tidak dapat dihapus lunak', 'rs_api',
   'UPDATE app.partner_service_price SET deleted_at = now(), delete_reason = ''x'' WHERE id = ''00000000-0000-7000-8000-0000000a5041''', '42501', 'effective_row_locked');
 SELECT pg_temp.uji_tolak('C8 NEG harga bertanggal mundur', 'rs_api',
-  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', 1, now() - interval ''1 day'')',
+  'INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) VALUES (''00000000-0000-7000-8000-0000000a5043'', ''00000000-0000-7000-8000-0000000a5031'', 1, 10, 50, now() - interval ''1 day'')',
   '42501', 'effective_row_backdated');
 SELECT pg_temp.uji_tolak('C8 NEG DELETE harga untuk rs_api', 'rs_api',
   'DELETE FROM app.partner_service_price WHERE id = ''00000000-0000-7000-8000-0000000a5041''', '42501', 'permission denied for table partner_service_price');
