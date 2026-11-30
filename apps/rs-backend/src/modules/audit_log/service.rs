@@ -3,7 +3,6 @@
 //! sensitif"). Otorisasi (Auditor atau Super Admin) ditegakkan middleware kebijakan sebelum handler (`policy.rs`).
 
 use super::api::AuditLogReader;
-use super::api::EXPORT_PAGE_ROWS;
 use super::domain::{
     DEFAULT_LIMIT, MAX_LIMIT, RawFilter, encode_cursor, parse_cursor, parse_filter,
 };
@@ -98,7 +97,7 @@ pub(super) async fn export_rows(
     let mut rows: Vec<EventListItem> = Vec::new();
     let mut after: Option<DescCursor> = None;
     while rows.len() <= cap {
-        let want = (cap + 1 - rows.len()).min(EXPORT_PAGE_ROWS);
+        let want = (cap + 1 - rows.len()).min(reader.export_page_rows());
         let page = repo::list(
             reader.pool(),
             filter,

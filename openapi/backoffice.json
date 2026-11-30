@@ -448,7 +448,17 @@
             }
           },
           "429": {
-            "description": "Terlalu banyak permintaan dari akun ini.",
+            "description": "Terlalu banyak permintaan dari akun ini, atau batas ekspor bersamaan terlampaui.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk event E-12 gagal dicatat (tidak ada berkas).",
             "content": {
               "application/problem+json": {
                 "schema": {

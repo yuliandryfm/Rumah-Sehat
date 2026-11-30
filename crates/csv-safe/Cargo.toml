@@ -1,0 +1,13 @@
+[package]
+name = "csv-safe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Sel CSV aman untuk spreadsheet (penetralan formula SRC-407, kutip RFC 4180), dipakai semua ekspor CSV
+# (US-1503, kelak US-1907 dan ekspor lain; ADR-028 butir 6). Tanpa dependensi.
+[dependencies]
+
+# Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
+[lints]
+workspace = true

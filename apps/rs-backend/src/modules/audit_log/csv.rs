@@ -1,13 +1,11 @@
-//! Pembentuk CSV ekspor Audit Log (US-1503 AC1). Murni, tanpa I/O.
+//! Pembentuk CSV ekspor Audit Log (US-1503 AC1): kolom dan baris khusus audit. Murni, tanpa I/O.
 //!
 //! Isi baris berasal dari [`AuditEventSummaryDto`], yang nilainya sudah melewati masking PRD §7.3 (`domain::scrub`).
-//! Modul ini menambah dua lapis untuk berkas yang dibuka di spreadsheet:
-//! - penetralan formula (OWASP CSV Injection, SRC-407): sel yang diawali `=`, `+`, `-`, `@`, tab, CR, atau LF
-//!   (juga varian lebar penuh `＝ ＋ － ＠`, dicatat di SRC-407) diberi awalan `'` supaya dibaca sebagai teks;
-//! - kutip RFC 4180: setiap sel dibungkus tanda kutip ganda dan tanda kutip di dalamnya digandakan, baris
-//!   diakhiri CRLF.
+//! Penetralan formula (SRC-407) dan kutip RFC 4180 ada di crate bersama `csv-safe` supaya ekspor lain memakai
+//! aturan yang sama.
 
 use super::dto::AuditEventSummaryDto;
+use csv_safe::{cell, line};
 
 /// Kolom berkas, urut. Sama dengan kolom daftar event (US-1502), tanpa nilai before/after.
 pub(super) const HEADER: [&str; 17] = [
@@ -29,46 +27,6 @@ pub(super) const HEADER: [&str; 17] = [
     "outcome_reason_code",
     "correlation_id",
 ];
-
-/// Karakter awal sel yang dapat dijalankan spreadsheet sebagai rumus.
-fn is_formula_lead(c: char) -> bool {
-    matches!(
-        c,
-        '=' | '+'
-            | '-'
-            | '@'
-            | '\t'
-            | '\r'
-            | '\n'
-            | '\u{FF1D}'
-            | '\u{FF0B}'
-            | '\u{FF0D}'
-            | '\u{FF20}'
-    )
-}
-
-/// Satu sel CSV: formula dinetralkan, dibungkus kutip, kutip digandakan.
-pub(super) fn cell(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + 3);
-    out.push('"');
-    if raw.chars().next().is_some_and(is_formula_lead) {
-        out.push('\'');
-    }
-    for c in raw.chars() {
-        if c == '"' {
-            out.push('"');
-        }
-        out.push(c);
-    }
-    out.push('"');
-    out
-}
-
-fn line(cells: &[String]) -> String {
-    let mut s = cells.join(",");
-    s.push_str("\r\n");
-    s
-}
 
 fn opt(v: Option<&str>) -> String {
     cell(v.unwrap_or(""))
@@ -104,35 +62,6 @@ pub(super) fn render(items: &[AuditEventSummaryDto]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // trace: US-1503 AC1, SRC-407
-    #[test]
-    fn formula_leads_are_neutralised_including_full_width_and_control_characters() {
-        for lead in [
-            "=1+1",
-            "+1",
-            "-1",
-            "@SUM(A1)",
-            "\tx",
-            "\rx",
-            "\nx",
-            "\u{FF1D}1",
-            "\u{FF0B}1",
-            "\u{FF0D}1",
-            "\u{FF20}x",
-        ] {
-            let c = cell(lead);
-            assert!(c.starts_with("\"'"), "{lead:?} -> {c}");
-        }
-        assert_eq!(cell("aman=1"), "\"aman=1\"");
-        assert_eq!(cell(""), "\"\"");
-    }
-
-    #[test]
-    fn quotes_are_doubled_and_separators_stay_inside_the_cell() {
-        assert_eq!(cell("a\"b,c\r\nd"), "\"a\"\"b,c\r\nd\"");
-        assert_eq!(cell("=\"x\""), "\"'=\"\"x\"\"\"");
-    }
 
     #[test]
     fn header_has_one_name_per_rendered_column() {

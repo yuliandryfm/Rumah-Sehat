@@ -1513,8 +1513,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Terlalu banyak permintaan dari akun ini. */
+            /** @description Terlalu banyak permintaan dari akun ini, atau batas ekspor bersamaan terlampaui. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk event E-12 gagal dicatat (tidak ada berkas). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -6,7 +6,7 @@
 //! tidak pernah isi baris. Nilai filter dicatat lewat daftar izin [`EXPORT_POLICY`]; alamat IP dan ID objek
 //! hanya dicatat sebagai "dipakai" (pustaka audit membatasi angka di teks, TD-103).
 
-use super::api::{AuditLogReader, EXPORT_DEADLINE};
+use super::api::{AuditLogReader, EXPORT_READ_DEADLINE, EXPORT_RECORD_DEADLINE};
 use super::csv;
 use super::dto::AuditEventSummaryDto;
 use super::error::AuditLogError;
@@ -184,33 +184,38 @@ pub(super) async fn run(
         tracing::error!("audit_log_export_client_ip_missing");
         internal("client_ip_missing")
     })?;
-    let rows = tokio::time::timeout(EXPORT_DEADLINE, service::export_rows(reader, &filter))
+    let rows = tokio::time::timeout(EXPORT_READ_DEADLINE, service::export_rows(reader, &filter))
         .await
         .map_err(|_| {
             tracing::warn!("audit_log_export_deadline");
             AuditLogError::Unavailable
         })??;
 
-    let context = AuditContext::new(
-        principal.correlation_id(),
-        Source::component(SourceComponent::Backoffice).ip(ip),
-    );
-    // E-12 ditulis dan di-commit SEBELUM berkas dibentuk; gagal = tidak ada berkas.
-    record(
-        pool,
-        clock,
-        export_event(principal, &context, &filter, rows.len())?,
-    )
-    .await?;
-
+    // Konversi dan render sebelum E-12: galat data rusak terjadi sebelum ada yang di-commit.
+    let count = rows.len();
     let dtos = rows
         .into_iter()
         .map(AuditEventSummaryDto::from_item)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| internal("audit_log_dto"))?;
+    let body = csv::render(&dtos);
+
+    let context = AuditContext::new(
+        principal.correlation_id(),
+        Source::component(SourceComponent::Backoffice).ip(ip),
+    );
+    // E-12 ditulis dan di-commit SEBELUM berkas dikirim; gagal atau lewat batas waktu = tidak ada berkas.
+    let event = export_event(principal, &context, &filter, count)?;
+    tokio::time::timeout(EXPORT_RECORD_DEADLINE, record(pool, clock, event))
+        .await
+        .map_err(|_| {
+            tracing::error!("audit_log_export_event_deadline");
+            internal("export_audit")
+        })??;
+
     Ok(CsvFile {
         filename: filename(clock.now()),
-        body: csv::render(&dtos),
+        body,
     })
 }
 

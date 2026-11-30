@@ -265,7 +265,8 @@ fn raw_of(p: AuditExportParams) -> RawFilter {
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 403, description = "Akun bukan Auditor (termasuk Super Admin).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Parameter tidak valid, atau hasil melebihi batas baris ekspor (persempit filter).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Terlalu banyak permintaan dari akun ini.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Terlalu banyak permintaan dari akun ini, atau batas ekspor bersamaan terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 500, description = "Galat internal, termasuk event E-12 gagal dicatat (tidak ada berkas).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Database audit tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
 )]
@@ -298,6 +299,10 @@ async fn export_csv(
         Ok(p) => p,
         Err(e) => return fail(&state, cid, e),
     };
+    // Batas ekspor global, terpisah dari jalur daftar: penuh = 429.
+    let Some(_export_slot) = r.acquire_export() else {
+        return fail(&state, cid, AuditLogError::RateLimited);
+    };
     match export::run(r, state.pool(), state.clock(), &principal, &raw).await {
         Ok(file) => {
             let mut resp = Response::new(axum::body::Body::from(file.body));
@@ -306,11 +311,13 @@ async fn export_csv(
                 CONTENT_TYPE,
                 HeaderValue::from_static("text/csv; charset=utf-8"),
             );
-            if let Ok(v) =
+            // Nama berkas hanya digit dan huruf dari jam server; gagal membentuk header = galat, bukan berkas tanpa nama.
+            let Ok(disposition) =
                 HeaderValue::from_str(&format!("attachment; filename=\"{}\"", file.filename))
-            {
-                h.insert(CONTENT_DISPOSITION, v);
-            }
+            else {
+                return fail(&state, cid, AuditLogError::Internal("export_header"));
+            };
+            h.insert(CONTENT_DISPOSITION, disposition);
             h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
             no_store(resp)
         }

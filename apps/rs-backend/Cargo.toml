@@ -17,6 +17,7 @@ observability = { path = "../../crates/observability" }
 # audit-relay (F1-T24): relay di crate audit, kunci registri di platform-jobs, batas batch dari audit-store.
 audit = { path = "../../crates/audit" }
 audit-store = { path = "../../crates/audit-store" }
+csv-safe = { path = "../../crates/csv-safe" }
 platform-jobs = { path = "../../crates/platform-jobs" }
 authn = { path = "../../crates/authn" }
 authz = { path = "../../crates/authz" }

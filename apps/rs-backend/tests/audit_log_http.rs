@@ -76,6 +76,7 @@ async fn pool_from(var: &str, max: u32) -> PgPool {
 struct Opts {
     budget: Option<RateBudget>,
     export_cap: Option<usize>,
+    export_page: Option<usize>,
     broken_event_write: bool,
 }
 
@@ -135,6 +136,9 @@ impl Fixture {
             };
             if let Some(n) = opts.export_cap {
                 reader = reader.with_export_max_rows(n);
+            }
+            if let Some(n) = opts.export_page {
+                reader = reader.with_export_page_rows(n);
             }
             state = state.with_audit_log(reader);
         }
@@ -1363,4 +1367,37 @@ async fn export_rejects_bad_filters_and_paging_parameters_and_shares_the_rate_li
         assert_eq!(r.status, 429, "{p}");
         assert_eq!(code(&r), "4290001");
     }
+}
+
+#[tokio::test]
+async fn export_reads_across_pages_without_duplicates_or_missing_rows() {
+    // trace: US-1503 (pembacaan bertahap keyset: tanpa duplikat dan tanpa baris hilang), TC-US-1503-1
+    let _s = SERIAL.lock().await;
+    // 7 baris dibaca 3 per query: halaman 3 + 3 + 1, dengan satu halaman pas batas.
+    let f = Fixture::build_with(
+        true,
+        Opts {
+            export_page: Some(3),
+            ..Opts::default()
+        },
+    )
+    .await;
+    let t = f.auditor().await;
+    let ot = unique_object_type();
+    let spec = Spec {
+        object_type: ot,
+        ..Spec::base()
+    };
+    let actor = new_id();
+    let ids = seed((0..7).map(|_| body_of(actor, &spec)).collect()).await;
+    let r = f.get(&format!("{EXPORT}?object_type={ot}"), &t).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rows = parse_csv(&r.body);
+    let id_col = rows[0].iter().position(|h| h == "event_id").unwrap();
+    let got: Vec<String> = rows[1..].iter().map(|r| r[id_col].clone()).collect();
+    assert_eq!(
+        got,
+        rev(ids),
+        "urutan terbaru dulu, tanpa duplikat atau celah"
+    );
 }
