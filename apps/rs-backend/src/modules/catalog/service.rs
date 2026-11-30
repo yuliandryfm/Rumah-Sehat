@@ -16,7 +16,7 @@ use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value,
 };
-use authz::{CorporateClientStatus, CorporateScope, Principal};
+use authz::{AdminSubRole, CorporateClientStatus, CorporateScope, Principal};
 use foundation::{Clock, Idr, Uuid, new_id};
 use sqlx::PgPool;
 use std::net::IpAddr;
@@ -130,6 +130,27 @@ fn unchanged_is_ok(r: Result<(), CatalogError>) -> Result<(), CatalogError> {
     }
 }
 
+/// Pertahanan berlapis (T1): penulisan master, pilihan layanan, dan harga rekanan hanya Super Admin
+/// (KEPUTUSAN-577, KEPUTUSAN-578). Kebijakan statis di middleware sudah menolak yang lain; pemeriksaan ini menjaga
+/// bila use case kelak dipanggil dari rute lain. Gagal = `403` `4030001` yang sama, tanpa menyebut alasan.
+fn super_admin_gate(held: impl Fn(AdminSubRole) -> bool) -> Result<(), CatalogError> {
+    if held(AdminSubRole::SuperAdmin) {
+        Ok(())
+    } else {
+        Err(CatalogError::Forbidden)
+    }
+}
+
+fn require_super_admin(principal: &Principal) -> Result<(), CatalogError> {
+    super_admin_gate(|r| principal.has_sub_role(r)).inspect_err(|_| {
+        observability::security::access_denied(
+            Some(principal.account_id()),
+            "catalog_use_case",
+            observability::security::AccessDenial::RoleNotAllowed,
+        );
+    })
+}
+
 /// IP klien wajib (gagal-tertutup): tanpa IP event audit aksi pengguna tidak dapat ditulis (PRD §7.2).
 fn client_ip(principal: &Principal) -> Result<IpAddr, CatalogError> {
     principal.client_ip().ok_or_else(|| {
@@ -209,6 +230,7 @@ pub(super) async fn create_service_type(
     raw_code: &str,
     input: ServiceTypeInput,
 ) -> Result<ServiceTypeRow, CatalogError> {
+    require_super_admin(principal)?;
     let code = domain::service_code(raw_code).map_err(|e| CatalogError::Validation(vec![e]))?;
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
@@ -260,6 +282,7 @@ pub(super) async fn update_service_type(
     id: Uuid,
     input: ServiceTypeInput,
 ) -> Result<ServiceTypeRow, CatalogError> {
+    require_super_admin(principal)?;
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
     let actor_id = principal.account_id();
@@ -322,6 +345,7 @@ pub(super) async fn delete_service_type(
     id: Uuid,
     reason: &str,
 ) -> Result<(), CatalogError> {
+    require_super_admin(principal)?;
     let reason = domain::delete_reason(reason).map_err(|e| CatalogError::Validation(vec![e]))?;
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
@@ -386,6 +410,7 @@ pub(super) async fn set_partner_service(
     service_type_id: Uuid,
     input: PartnerServiceInput,
 ) -> Result<OfferRow, CatalogError> {
+    require_super_admin(principal)?;
     let PartnerServiceInput {
         price_idr: price,
         min_participants,
@@ -534,6 +559,7 @@ pub(super) async fn remove_partner_service(
     service_type_id: Uuid,
     reason: &str,
 ) -> Result<(), CatalogError> {
+    require_super_admin(principal)?;
     let reason = domain::delete_reason(reason).map_err(|e| CatalogError::Validation(vec![e]))?;
     let ip = client_ip(principal)?;
     let ctx = audit_context(principal, ip);
@@ -621,4 +647,27 @@ pub(super) async fn corporate_catalog(
     }
     let rows = repo::catalog_rows(deps.pool).await?;
     Ok(rows.into_iter().filter_map(to_item).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // trace: KEPUTUSAN-577, KEPUTUSAN-578 (pertahanan berlapis: gerbang use case, tanpa middleware)
+    #[test]
+    fn only_super_admin_passes_the_use_case_gate() {
+        for role in AdminSubRole::ALL {
+            let r = super_admin_gate(|held| held == role);
+            if role == AdminSubRole::SuperAdmin {
+                assert!(r.is_ok());
+            } else {
+                assert!(matches!(r, Err(CatalogError::Forbidden)), "{role}");
+            }
+        }
+        // Tanpa sub-peran sama sekali (bukan admin Ruang Sehat) ditolak.
+        assert!(matches!(
+            super_admin_gate(|_| false),
+            Err(CatalogError::Forbidden)
+        ));
+    }
 }

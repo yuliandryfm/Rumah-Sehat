@@ -18,8 +18,8 @@
 --   Tidak ada nilai awal: besaran margin [TIDAK DIKETAHUI] (PT-17, PT-62); tanpa baris = rekanan tidak tampil
 --   di katalog (US-809 AC3, gagal-tertutup). Endpoint tulis milik US-809.
 -- - partner_service_price memakai pola §0.8: perubahan harga = baris baru; baris yang sudah berlaku tidak dapat
---   diubah atau dihapus lunak (trigger); riwayat tersedia tanpa membaca audit. Harga rekanan per satuan; satuan dan
---   peserta minimum [TIDAK DIKETAHUI] (PT-62) sengaja tanpa kolom.
+--   diubah atau dihapus lunak (trigger); riwayat tersedia tanpa membaca audit. Harga rekanan per paket (KEPUTUSAN-575);
+--   peserta minimum dan maksimum per paket ada di baris yang sama (KEPUTUSAN-576), berubah bersama harga.
 -- - Harga dibatasi 0 .. 999999999999 (batas nilai Rupiah di pustaka audit, supaya E-14 dapat mencatat nilainya).
 -- - package_kind NULL = bukan paket korporat; nilai non-NULL dari DD A20 corporate_package.package_kind.
 -- - Expand murni (§11.3): hanya tabel baru.
@@ -228,7 +228,7 @@ REVOKE ALL ON app.partner_service_offer FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON app.partner_service_offer TO rs_app;    -- tanpa DELETE [DOK: ADR-003]
 GRANT SELECT ON app.partner_service_offer TO rs_privacy_worker;
 
--- A7.10 partner_service_price (M, berlaku-mulai): harga rekanan per satuan untuk satu pilihan layanan.
+-- A7.10 partner_service_price (M, berlaku-mulai): harga rekanan per paket, peserta minimum dan maksimum untuk satu pilihan layanan.
 CREATE TABLE app.partner_service_price (
   id                        uuid        NOT NULL,
   created_at                timestamptz NOT NULL DEFAULT now(),

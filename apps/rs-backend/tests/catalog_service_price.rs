@@ -583,9 +583,9 @@ fn service_path(partner: Uuid, st: Uuid) -> String {
 
 // trace: KEPUTUSAN-547 (harga diisi staf lewat Backoffice), KEPUTUSAN-578 (Super Admin), DD §0.8, E-14, ADR-015
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn verifier_selects_service_and_prices_with_history_and_audit() {
+async fn super_admin_selects_service_and_prices_with_history_and_audit() {
     let w = world().await;
-    let verifier = admin(&w.app, "active", &["super_admin"]).await;
+    let super_admin = admin(&w.app, "active", &["super_admin"]).await;
     let partner = insert_partner(
         &w.app,
         &format!("Klinik Uji {}", random_hex(3)),
@@ -603,7 +603,7 @@ async fn verifier_selects_service_and_prices_with_history_and_audit() {
 
     let list = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "GET",
             &format!("{PARTNERS}/{partner}/services"),
             None,
@@ -615,7 +615,7 @@ async fn verifier_selects_service_and_prices_with_history_and_audit() {
     // Pilih layanan dan isi harga (rekanan masih menunggu verifikasi: onboarding).
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "PUT",
             &path,
             Some(&json!({"price_idr": 250_000, "min_participants": 10, "max_participants": 50, "onsite_available": true})),
@@ -631,7 +631,7 @@ async fn verifier_selects_service_and_prices_with_history_and_audit() {
     // Permintaan identik tidak mengubah apa pun (tanpa baris harga baru, tanpa event baru).
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "PUT",
             &path,
             Some(&json!({"price_idr": 250_000, "min_participants": 10, "max_participants": 50, "onsite_available": true})),
@@ -643,7 +643,7 @@ async fn verifier_selects_service_and_prices_with_history_and_audit() {
     // Harga berubah = baris baru; riwayat tetap (2 baris), harga berlaku yang terbaru.
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "PUT",
             &path,
             Some(&json!({"price_idr": 300_000, "min_participants": 10, "max_participants": 50, "onsite_available": true})),
@@ -654,7 +654,7 @@ async fn verifier_selects_service_and_prices_with_history_and_audit() {
     // Hanya on-site berubah: event tanpa field harga.
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "PUT",
             &path,
             Some(&json!({"price_idr": 300_000, "min_participants": 10, "max_participants": 50, "onsite_available": false})),
@@ -705,7 +705,7 @@ async fn verifier_selects_service_and_prices_with_history_and_audit() {
     );
 
     // Daftar rekanan dan layanan rekanan mencerminkan data; margin belum ada: tidak tampil ke korporat.
-    let partners = w.admin_call(&verifier, "GET", PARTNERS, None).await;
+    let partners = w.admin_call(&super_admin, "GET", PARTNERS, None).await;
     let me = items(&partners)
         .into_iter()
         .find(|p| p["partner_id"] == partner.hyphenated().to_string())
@@ -714,7 +714,7 @@ async fn verifier_selects_service_and_prices_with_history_and_audit() {
     assert!(!partners.body.contains("percent"));
     let list = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "GET",
             &format!("{PARTNERS}/{partner}/services"),
             None,
@@ -729,7 +729,7 @@ async fn verifier_selects_service_and_prices_with_history_and_audit() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn price_input_is_validated_and_unknown_or_deleted_objects_are_not_found() {
     let w = world().await;
-    let verifier = admin(&w.app, "active", &["super_admin"]).await;
+    let super_admin = admin(&w.app, "active", &["super_admin"]).await;
     let partner = insert_partner(&w.app, &format!("Lab Uji {}", random_hex(3)), "active").await;
     let st = insert_service_type(
         &w.app,
@@ -755,8 +755,10 @@ async fn price_input_is_validated_and_unknown_or_deleted_objects_are_not_found()
         json!({"price_idr": 1000, "min_participants": 10, "max_participants": 100_001, "onsite_available": false}),
         json!({"price_idr": 1000, "min_participants": 10, "onsite_available": false}),
         json!({"price_idr": 1000, "min_participants": 10.5, "max_participants": 50, "onsite_available": false}),
+        json!({"price_idr": 1000, "min_participants": 2147483648_i64, "max_participants": 2147483648_i64, "onsite_available": false}),
+        json!({"price_idr": 1000, "min_participants": 10, "max_participants": 4294967306_i64, "onsite_available": false}),
     ] {
-        let r = w.admin_call(&verifier, "PUT", &path, Some(&bad)).await;
+        let r = w.admin_call(&super_admin, "PUT", &path, Some(&bad)).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
             (422, "4220001"),
@@ -780,7 +782,7 @@ async fn price_input_is_validated_and_unknown_or_deleted_objects_are_not_found()
     for price in [0_i64, 999_999_999_999] {
         let r = w
             .admin_call(
-                &verifier,
+                &super_admin,
                 "PUT",
                 &path,
                 Some(&json!({"price_idr": price, "min_participants": 10, "max_participants": 50, "onsite_available": false})),
@@ -796,12 +798,12 @@ async fn price_input_is_validated_and_unknown_or_deleted_objects_are_not_found()
         format!("{PARTNERS}/bukan-uuid/services/{st}"),
         format!("{PARTNERS}/{partner}/services/bukan-uuid"),
     ] {
-        let r = w.admin_call(&verifier, "PUT", &p, Some(&ok_body)).await;
+        let r = w.admin_call(&super_admin, "PUT", &p, Some(&ok_body)).await;
         assert_eq!((r.status, code(&r).as_str()), (404, "4040001"), "{p}");
     }
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "GET",
             &format!("{PARTNERS}/{missing}/services"),
             None,
@@ -838,7 +840,7 @@ async fn price_input_is_validated_and_unknown_or_deleted_objects_are_not_found()
     // Setelah pilihan dicabut, hapus berhasil dan jenis itu tidak dapat dipilih lagi.
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "POST",
             &format!("{}/remove", service_path(partner, st)),
             Some(&json!({"delete_reason": "berhenti"})),
@@ -854,11 +856,13 @@ async fn price_input_is_validated_and_unknown_or_deleted_objects_are_not_found()
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
-    let r = w.admin_call(&verifier, "PUT", &path, Some(&ok_body)).await;
+    let r = w
+        .admin_call(&super_admin, "PUT", &path, Some(&ok_body))
+        .await;
     assert_eq!(r.status, 404, "{}", r.body);
 
     // Badan bukan JSON = 415.
-    let bearer = w.admin_bearer(&verifier);
+    let bearer = w.admin_bearer(&super_admin);
     let r = common::request_with_body(
         w.addr,
         "PUT",
@@ -879,6 +883,8 @@ async fn every_backoffice_endpoint_rejects_missing_tokens_other_realms_inactive_
     let finance = admin(&w.app, "active", &["finance"]).await;
     let content = admin(&w.app, "active", &["content"]).await;
     let service_desk = admin(&w.app, "active", &["customer_service"]).await;
+    let auditor = admin(&w.app, "active", &["auditor"]).await;
+    let pdp = admin(&w.app, "active", &["privacy_officer"]).await;
     let inactive = admin(&w.app, "inactive", &["verifier"]).await;
     let partner = insert_partner(&w.app, &format!("Lab Uji {}", random_hex(3)), "active").await;
     let st = insert_service_type(
@@ -953,6 +959,8 @@ async fn every_backoffice_endpoint_rejects_missing_tokens_other_realms_inactive_
             (&finance, "Keuangan"),
             (&content, "Konten"),
             (&service_desk, "Layanan Pelanggan"),
+            (&auditor, "Auditor"),
+            (&pdp, "Petugas PDP"),
         ] {
             let r = w.admin_call(sub, m, p, body).await;
             assert_eq!(r.status, 403, "{m} {p} {label}: {}", r.body);
@@ -974,6 +982,8 @@ async fn every_backoffice_endpoint_rejects_missing_tokens_other_realms_inactive_
             (&finance, "Keuangan"),
             (&content, "Konten"),
             (&service_desk, "Layanan Pelanggan"),
+            (&auditor, "Auditor"),
+            (&pdp, "Petugas PDP"),
         ] {
             let r = w.admin_call(sub, m, p, Some(b)).await;
             assert_eq!(
@@ -1186,7 +1196,7 @@ async fn identity_columns_of_offers_and_service_types_cannot_be_changed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn participant_range_is_part_of_the_price_history_and_checked_in_the_database() {
     let w = world().await;
-    let verifier = admin(&w.app, "active", &["super_admin"]).await;
+    let super_admin = admin(&w.app, "active", &["super_admin"]).await;
     let partner = insert_partner(&w.app, &format!("Lab Uji {}", random_hex(3)), "active").await;
     let st = insert_service_type(
         &w.app,
@@ -1198,7 +1208,7 @@ async fn participant_range_is_part_of_the_price_history_and_checked_in_the_datab
     let path = service_path(partner, st);
     let put = |min: i64, max: i64| json!({"price_idr": 5000, "min_participants": min, "max_participants": max, "onsite_available": false});
     let r = w
-        .admin_call(&verifier, "PUT", &path, Some(&put(10, 50)))
+        .admin_call(&super_admin, "PUT", &path, Some(&put(10, 50)))
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["data"]["min_participants"], 10);
@@ -1210,13 +1220,13 @@ async fn participant_range_is_part_of_the_price_history_and_checked_in_the_datab
         .unwrap();
     // Harga sama, kapasitas berubah: baris riwayat baru dan event hanya memuat field kapasitas yang berubah.
     let r = w
-        .admin_call(&verifier, "PUT", &path, Some(&put(10, 80)))
+        .admin_call(&super_admin, "PUT", &path, Some(&put(10, 80)))
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["data"]["max_participants"], 80);
     // Permintaan identik: tanpa baris dan tanpa event.
     let r = w
-        .admin_call(&verifier, "PUT", &path, Some(&put(10, 80)))
+        .admin_call(&super_admin, "PUT", &path, Some(&put(10, 80)))
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
     let rows = sqlx::query!(
@@ -1248,7 +1258,7 @@ async fn participant_range_is_part_of_the_price_history_and_checked_in_the_datab
     // Server menolak kapasitas tidak sah dan tidak menulis apa pun.
     for (min, max) in [(0, 10), (10, 9), (5, 100_001), (-1, 5)] {
         let r = w
-            .admin_call(&verifier, "PUT", &path, Some(&put(min, max)))
+            .admin_call(&super_admin, "PUT", &path, Some(&put(min, max)))
             .await;
         assert_eq!(
             (r.status, code(&r).as_str()),
@@ -1285,7 +1295,7 @@ async fn participant_range_is_part_of_the_price_history_and_checked_in_the_datab
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_price_changes_keep_history_and_audit_consistent_with_the_effective_price() {
     let w = Arc::new(world().await);
-    let verifier = admin(&w.app, "active", &["super_admin"]).await;
+    let super_admin = admin(&w.app, "active", &["super_admin"]).await;
     let partner = insert_partner(&w.app, &format!("Lab Uji {}", random_hex(3)), "active").await;
     let st = insert_service_type(
         &w.app,
@@ -1298,7 +1308,7 @@ async fn concurrent_price_changes_keep_history_and_audit_consistent_with_the_eff
     // Awal: pilihan layanan ada dengan harga 1000.
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "PUT",
             &path,
             Some(&json!({"price_idr": 1000, "min_participants": 10, "max_participants": 50, "onsite_available": false})),
@@ -1314,12 +1324,12 @@ async fn concurrent_price_changes_keep_history_and_audit_consistent_with_the_eff
     let mut tasks = Vec::new();
     for i in 0..12_i64 {
         let w = Arc::clone(&w);
-        let verifier = verifier.clone();
+        let super_admin = super_admin.clone();
         let path = path.clone();
         tasks.push(tokio::spawn(async move {
             let r = w
                 .admin_call(
-                    &verifier,
+                    &super_admin,
                     "PUT",
                     &path,
                     Some(&json!({"price_idr": 2000 + i, "min_participants": 10, "max_participants": 50, "onsite_available": false})),
@@ -1468,14 +1478,14 @@ async fn transaction_started_earlier_does_not_backdate_its_price_behind_a_commit
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removing_a_partner_service_hides_it_from_the_catalogue_and_is_audited() {
     let w = world().await;
-    let verifier = admin(&w.app, "active", &["super_admin"]).await;
+    let super_admin = admin(&w.app, "active", &["super_admin"]).await;
     let (hr, partner, st, offer) = w.priced_package(1000, 100_000).await;
     assert!(find_item(&items(&w.catalog(&hr).await), offer).is_some());
 
     let remove = format!("{}/remove", service_path(partner, st));
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "POST",
             &remove,
             Some(&json!({"delete_reason": " "})),
@@ -1484,7 +1494,7 @@ async fn removing_a_partner_service_hides_it_from_the_catalogue_and_is_audited()
     assert_eq!(r.status, 422, "{}", r.body);
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "POST",
             &remove,
             Some(&json!({"delete_reason": "Rekanan berhenti melayani"})),
@@ -1494,7 +1504,7 @@ async fn removing_a_partner_service_hides_it_from_the_catalogue_and_is_audited()
     assert!(find_item(&items(&w.catalog(&hr).await), offer).is_none());
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "POST",
             &remove,
             Some(&json!({"delete_reason": "lagi"})),
@@ -1512,7 +1522,7 @@ async fn removing_a_partner_service_hides_it_from_the_catalogue_and_is_audited()
     // Dipilih lagi menghasilkan pilihan baru (harga baru) dan muncul kembali.
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "PUT",
             &service_path(partner, st),
             Some(&json!({"price_idr": 120_000, "min_participants": 10, "max_participants": 50, "onsite_available": true})),
@@ -1643,7 +1653,7 @@ async fn company_that_is_not_active_cannot_open_the_catalogue() {
     let client = insert_client(&w.app, "active", &format!("PT Aktif {}", random_hex(3))).await;
     let inactive_hr = insert_hr(&w.app, client, "inactive").await;
     assert_eq!(w.catalog(&inactive_hr).await.status, 401);
-    let admin_sub = admin(&w.app, "active", &["verifier", "finance"]).await;
+    let admin_sub = admin(&w.app, "active", &["super_admin", "finance"]).await;
     let r = w
         .call("GET", CATALOG, &w.admin_bearer(&admin_sub), None)
         .await;
@@ -1829,7 +1839,7 @@ async fn partner_without_a_decided_margin_or_price_is_hidden_fail_closed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn price_change_by_staff_changes_the_catalogue_price_for_the_next_read() {
     let w = world().await;
-    let verifier = admin(&w.app, "active", &["super_admin"]).await;
+    let super_admin = admin(&w.app, "active", &["super_admin"]).await;
     let (hr, partner, st, offer) = w.priced_package(1000, 100_000).await;
     assert_eq!(
         find_item(&items(&w.catalog(&hr).await), offer).unwrap()["unit_price_idr"],
@@ -1837,7 +1847,7 @@ async fn price_change_by_staff_changes_the_catalogue_price_for_the_next_read() {
     );
     let r = w
         .admin_call(
-            &verifier,
+            &super_admin,
             "PUT",
             &service_path(partner, st),
             Some(&json!({"price_idr": 200_000, "min_participants": 10, "max_participants": 50, "onsite_available": true})),
