@@ -355,8 +355,8 @@ def cek_konfigurasi(realm):
     periksa(d.get("eventsEnabled") is True and d.get("eventsExpiration") == 604800 and d.get("adminEventsEnabled") is True
             and d.get("adminEventsDetailsEnabled") is False,
             f"[{realm}] event login dan admin disimpan 7 hari, tanpa detail representasi (ADR-011 butir 10)")
-    periksa(d.get("eventsListeners") == ["jboss-logging", "email"] and d.get("emailTheme") == TEMA,
-            f"[{realm}] listener event email aktif dengan tema email {TEMA} (pemberitahuan password diubah, TD-27)",
+    periksa(d.get("eventsListeners") == ["jboss-logging", "email"] and d.get("emailTheme") == TEMA_EMAIL[realm],
+            f"[{realm}] listener event email aktif dengan tema email {TEMA_EMAIL[realm]} (pemberitahuan password diubah, TD-27)",
             str((d.get("eventsListeners"), d.get("emailTheme"))))
     periksa((d.get("browserFlow"), d.get("resetCredentialsFlow"), d.get("directGrantFlow")) == ("rs-browser-mfa", "rs-reset-credentials-mfa", "rs-direct-grant-mfa"),
             f"[{realm}] alur browser, atur ulang, dan direct grant memakai alur MFA kustom")
@@ -700,6 +700,8 @@ def cek_penguncian_dan_pesan(realm):
 TEMA = "ruang-sehat"
 # Tema login per realm (CR-044): hanya korporat memakai tema korporat yang memperluas ruang-sehat.
 TEMA_LOGIN = {"pasien": TEMA, "admin": TEMA, "korporat": "ruang-sehat-korporat"}
+# Tema email per realm (TD-81): korporat memakai tema email korporat (parent ruang-sehat) dengan teks HR.
+TEMA_EMAIL = dict(TEMA_LOGIN)
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 HOST_BASE = urllib.parse.urlsplit(BASE).netloc
 CSP_BAWAAN = "frame-src 'self'; frame-ancestors 'self'; object-src 'none';"
@@ -1114,7 +1116,9 @@ def cek_atur_ulang_tidak_melewati_otp(realm, user):
             periksa(len(ganti) == 1, f"[{realm}] event UPDATE_CREDENTIAL password tercatat sekali (E-04 lewat pengambil event)", str(jenis))
             nama, raw = baca_email(email_sebelum_simpan)
             subjek, isi = teks_email(raw) if raw else ("", "")
-            periksa(subjek == SUBJEK_PASSWORD_DIUBAH and "Layanan Pelanggan" in isi,
+            # Frasa khas tema: korporat "Member Area HR", pasien/admin "aplikasi Ruang Sehat"; jatuh ke tema lain membuat gagal (TD-81).
+            khas = ("Member Area HR" in isi) if realm == "korporat" else ("halaman masuk aplikasi Ruang Sehat" in isi and "Member Area HR" not in isi)
+            periksa(subjek == SUBJEK_PASSWORD_DIUBAH and "Layanan Pelanggan" in isi and khas,
                     f"[{realm}] email pemberitahuan 'password diubah' terkirim ke email akun lewat SMTP realm (US-103 AC4d, KEPUTUSAN-200)",
                     subjek)
             if raw:
@@ -1853,8 +1857,8 @@ def cek_pekerja_idp(realm):
             "baca-klien": panggil("GET", f"{realm}/clients").status,
             "peta-manage-realm": panggil("POST", f"{realm}/users/{uid}/role-mappings/clients/{rm[0]['id']}", manage_realm).status,
             "impersonasi": panggil("POST", f"{realm}/users/{uid}/impersonation").status,
-            "realm-admin": panggil("GET", "admin/users").status,
-            "realm-pasien": panggil("GET", "pasien/users").status,
+            # Realm lain = setiap realm selain realm worker sendiri (realm sendiri sah 200 untuk manage-users); TD-81.
+            **{f"realm-{lain}": panggil("GET", f"{lain}/users").status for lain in ("master", "admin", "pasien", "korporat") if lain != realm},
             "baca-event": panggil("GET", f"{realm}/events").status,
             "baca-admin-event": panggil("GET", f"{realm}/admin-events").status,
         }
