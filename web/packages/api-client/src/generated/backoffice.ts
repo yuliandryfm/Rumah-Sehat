@@ -1293,7 +1293,7 @@ export interface operations {
             query?: {
                 /** @description Filter status; tanpa filter = semua tiket yang belum Selesai. */
                 status?: components["schemas"]["TicketStatusDto"];
-                /** @description Cursor dari `meta.next_cursor` halaman sebelumnya (UUID). */
+                /** @description Cursor dari `meta.next_cursor` halaman sebelumnya (opaque; berisi nilai baris terakhir halaman itu). */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */
                 limit?: number;
@@ -1453,7 +1453,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Akun tanpa sub-peran Layanan Pelanggan. */
+            /** @description Akun tanpa sub-peran Layanan Pelanggan, atau penerusan ke rekanan belum diaktifkan di konfigurasi (4031101, bawaan mati; KEPUTUSAN-567). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1491,6 +1491,15 @@ export interface operations {
             };
             /** @description ID rekanan bukan UUID, atau catatan kosong atau lebih dari 2000 karakter. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1597,6 +1606,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
@@ -1689,6 +1707,15 @@ export interface operations {
             };
             /** @description Teks kosong atau lebih dari 2000 karakter. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

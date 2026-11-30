@@ -99,6 +99,25 @@ describe("antrean", () => {
     expect(antrean).toHaveBeenLastCalledWith(undefined, "c1");
   });
 
+  test("jawaban yang datang terlambat tidak menimpa daftar (penjaga urutan)", async () => {
+    let selesaiLama: (v: Awaited<ReturnType<KlienKeluhan["antrean"]>>) => void = () => undefined;
+    const lama = new Promise<Awaited<ReturnType<KlienKeluhan["antrean"]>>>((r) => { selesaiLama = r; });
+    const antrean = vi
+      .fn()
+      .mockImplementationOnce(() => lama)
+      .mockImplementation(() => ok({ items: [item({ ticket_number: "TK-270301-BARUUU", status: "awaiting_patient" })], hasMore: false, nextCursor: null }));
+    render(<AntreanKeluhan csrfToken="csrf" klien={klienUji({ antrean })} />);
+    // Filter berganti sebelum jawaban pertama (filter bawaan) tiba.
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "awaiting_patient" } });
+    expect(await screen.findByText("TK-270301-BARUUU")).toBeTruthy();
+    // Jawaban lama tiba terakhir: harus dibuang.
+    selesaiLama({ ok: true, data: { items: [item({ ticket_number: "TK-270301-LAMAAA" })], hasMore: false, nextCursor: null } });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByText("TK-270301-LAMAAA")).toBeNull();
+    expect(screen.getByText("TK-270301-BARUUU")).toBeTruthy();
+  });
+
   test("403 menampilkan layar tanpa akses tanpa data; galat lain menampilkan pesan dari kode", async () => {
     const t = render(<AntreanKeluhan csrfToken="csrf" klien={klienUji({ antrean: () => gagal(403) })} />);
     expect(await screen.findByText("Tidak ada akses")).toBeTruthy();
@@ -195,6 +214,21 @@ describe("detail tiket", () => {
     fireEvent.click(screen.getByRole("button", { name: "Teruskan" }));
     expect(await screen.findByText("Tiket diteruskan ke rekanan.")).toBeTruthy();
     expect(teruskan).toHaveBeenCalledWith(ID, PARTNER, "Mohon konfirmasi transaksi.");
+  });
+
+  test("formulir penerusan memperingatkan agar catatan tanpa data klinis; penerusan nonaktif dijelaskan", async () => {
+    render(
+      <DetailKeluhan
+        csrfToken="csrf"
+        ticketId={ID}
+        klien={klienUji({ teruskan: () => gagal(403, { response_code: "4031101" }) })}
+      />,
+    );
+    expect(await screen.findByText("Jangan menulis data klinis pasien")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("ID rekanan"), { target: { value: PARTNER } });
+    fireEvent.change(screen.getByLabelText("Catatan untuk rekanan"), { target: { value: "Ringkasan." } });
+    fireEvent.click(screen.getByRole("button", { name: "Teruskan" }));
+    expect(await screen.findByText(/Penerusan tiket ke rekanan belum diaktifkan/)).toBeTruthy();
   });
 
   test("catatan tanggapan rekanan hanya muncul setelah tiket diteruskan", async () => {

@@ -777,6 +777,16 @@
               }
             }
           },
+          "429": {
+            "description": "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
@@ -953,6 +963,16 @@
           },
           "422": {
             "description": "Teks kosong atau lebih dari 2000 karakter.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).",
             "content": {
               "application/problem+json": {
                 "schema": {

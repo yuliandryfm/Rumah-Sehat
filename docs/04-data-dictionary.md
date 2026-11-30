@@ -1993,11 +1993,11 @@ Index: `ix (patient_id, created_at DESC)`.
 
 #### A16.2 `complaint_ticket_status_event` (R)
 
-*STD-R* dengan `complaint_ticket_id`. `to_status` CHECK (`new`, `in_progress`, `awaiting_patient`, `closed`). Pembukaan kembali dalam 7 hari (US-1104 AC3) = `closed → in_progress` `[KEPUTUSAN-54]`.
+*STD-R* dengan `complaint_ticket_id`. `to_status` CHECK (`new`, `in_progress`, `awaiting_patient`, `closed`) dan CHECK `(version = 1) = (to_status = 'new')`. Pembukaan kembali dalam 7 hari (US-1104 AC3) = `closed → in_progress` `[KEPUTUSAN-54]`.
 
 #### A16.3 `complaint_ticket_state` (P)
 
-*STD-P* dengan `complaint_ticket_id`. Index `ix (status, updated_at)` (antrean urut terlama, US-1104 AC1).
+*STD-P* dengan `complaint_ticket_id`. Index `ix (status, updated_at, complaint_ticket_id)` (antrean satu status) dan index parsial `ix (updated_at, complaint_ticket_id) WHERE status <> 'closed'` (antrean bawaan belum Selesai), urutan terlama dengan cursor nilai `(updated_at, complaint_ticket_id)` (US-1104 AC1, KEPUTUSAN-569).
 
 #### A16.4 `complaint_ticket_message` (T)
 

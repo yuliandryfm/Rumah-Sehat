@@ -22,13 +22,14 @@
 //! PRD menyatakan US-1103/US-1104 tanpa aksi sensitif (audit: tidak ada), sehingga tidak ada event audit
 //! (TD-95 mencatat pertanyaan E-05 untuk pembacaan isi oleh staf).
 
+use super::api::ComplaintLimits;
 use super::complaint_domain::{
     Actor, Category, ComplaintRules, TICKET_NUMBER_ATTEMPTS, TicketStatus, may_reopen,
     normalize_body, ticket_number,
 };
 use super::complaint_repo::{
-    self as repo, ComplaintStatusStore, EventDetails, MessageRow, NewMessage, NewTicket, RepoError,
-    TicketHeader,
+    self as repo, ComplaintStatusStore, EventDetails, MessageRow, NewMessage, NewTicket,
+    QueuePosition, RepoError, TicketHeader,
 };
 use super::error::ContentError;
 use crate::modules::profile::api::{self as profile, ProfileError};
@@ -41,7 +42,10 @@ use envelope::{FieldError, Meta};
 use foundation::{Clock, CorrelationId, Uuid, new_id};
 use sqlx::{PgConnection, PgPool};
 use status_flow::TransitionError;
+use std::fmt;
+use std::time::Duration;
 use time::OffsetDateTime;
+use valkey::Valkey;
 
 const DEFAULT_PAGE_SIZE: i64 = 20;
 const MAX_PAGE_SIZE: i64 = 100;
@@ -51,6 +55,75 @@ pub(super) struct Ctx<'a> {
     pub(super) pool: &'a PgPool,
     pub(super) clock: &'a dyn Clock,
     pub(super) keyring: &'a dyn DataKeyring,
+    pub(super) valkey: &'a Valkey,
+    pub(super) limits: ComplaintLimits,
+    pub(super) partner_forwarding: bool,
+}
+
+/// Jendela penghitung batas harian (jendela tetap, dimulai pada penambahan pertama).
+const LIMIT_WINDOW: Duration = Duration::from_secs(86_400);
+
+/// Penghitung harian per pasien di Valkey (pola batas NIK, `incr_with_ttl`), GAGAL-TERTUTUP: Valkey tidak
+/// tersedia = `503`, bukan dilewati. Nilai melewati `limit` = `429`. Kunci hanya memuat jenis dan ID pasien
+/// (UUID), tanpa teks atau nomor tiket. Log hanya nama peristiwa.
+async fn count_within(
+    ctx: &Ctx<'_>,
+    kind: &str,
+    patient_id: Uuid,
+    limit: i64,
+) -> Result<(), ContentError> {
+    let key = format!("complaint:{kind}:{}", patient_id.hyphenated());
+    let n = ctx
+        .valkey
+        .incr_with_ttl(&key, LIMIT_WINDOW)
+        .await
+        .map_err(|_| ContentError::Unavailable)?;
+    if n > limit {
+        tracing::warn!(kind, "complaint_rate_limited");
+        return Err(ContentError::RateLimited);
+    }
+    Ok(())
+}
+
+/// Batas pesan per tiket (teknis), dibaca setelah proyeksi dikunci.
+async fn ensure_room(
+    conn: &mut PgConnection,
+    ctx: &Ctx<'_>,
+    ticket_id: Uuid,
+) -> Result<(), ContentError> {
+    if repo::message_count(conn, ticket_id).await? >= ctx.limits.messages_per_ticket {
+        return Err(ContentError::RateLimited);
+    }
+    Ok(())
+}
+
+/// Cursor antrean staf: `<mikrodetik unix>.<UUID>` dari baris terakhir halaman (nilai, bukan baca ulang ID).
+fn queue_cursor(h: &TicketHeader) -> String {
+    format!(
+        "{}.{}",
+        h.status_since.unix_timestamp_nanos() / 1000,
+        h.id.hyphenated()
+    )
+}
+
+fn parse_queue_cursor(raw: &str) -> Result<QueuePosition, ContentError> {
+    let bad = || {
+        validation(FieldError::new(
+            "cursor",
+            "invalid_format",
+            "Cursor tidak valid",
+        ))
+    };
+    let (micros, id) = raw.split_once('.').ok_or_else(bad)?;
+    let micros: i128 = micros.parse().map_err(|_| bad())?;
+    let nanos = micros.checked_mul(1000).ok_or_else(bad)?;
+    let at = OffsetDateTime::from_unix_timestamp_nanos(nanos).map_err(|_| bad())?;
+    let id = Uuid::parse_str(id).map_err(|_| bad())?;
+    Ok((at, id))
+}
+
+fn id_cursor(h: &TicketHeader) -> String {
+    h.id.hyphenated().to_string()
 }
 
 fn repo_error(e: RepoError) -> ContentError {
@@ -134,12 +207,13 @@ fn page_size(limit: Option<i64>) -> Result<i64, ContentError> {
 fn paginate(
     mut rows: Vec<TicketHeader>,
     limit: i64,
+    cursor_of: fn(&TicketHeader) -> String,
 ) -> Result<(Vec<TicketHeader>, Meta), ContentError> {
     let keep = usize::try_from(limit).map_err(|_| ContentError::Internal("limit"))?;
     let has_more = rows.len() > keep;
     rows.truncate(keep);
     let next_cursor = if has_more {
-        rows.last().map(|r| r.id.hyphenated().to_string())
+        rows.last().map(cursor_of)
     } else {
         None
     };
@@ -177,20 +251,32 @@ fn summary(h: &TicketHeader) -> Result<TicketSummary, ContentError> {
 fn summaries(
     rows: Vec<TicketHeader>,
     limit: i64,
+    cursor_of: fn(&TicketHeader) -> String,
 ) -> Result<(Vec<TicketSummary>, Meta), ContentError> {
-    let (rows, meta) = paginate(rows, limit)?;
+    let (rows, meta) = paginate(rows, limit, cursor_of)?;
     let items = rows.iter().map(summary).collect::<Result<Vec<_>, _>>()?;
     Ok((items, meta))
 }
 
-/// Satu pesan untuk tampilan. `body` kosong bila DEK tiket sudah dimusnahkan.
-#[derive(Debug, Clone)]
+/// Satu pesan untuk tampilan. `body` kosong bila DEK tiket sudah dimusnahkan. `Debug` manual: isi pesan (dapat
+/// memuat data kesehatan) tidak pernah tercetak.
+#[derive(Clone)]
 pub(super) struct MessageView {
     pub(super) id: Uuid,
     pub(super) created_at: OffsetDateTime,
     pub(super) author_type: &'static str,
     pub(super) visible_to_partner: bool,
     pub(super) body: Option<String>,
+}
+
+impl fmt::Debug for MessageView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MessageView")
+            .field("id", &self.id)
+            .field("author_type", &self.author_type)
+            .field("body", &"[REDACTED]")
+            .finish_non_exhaustive()
+    }
 }
 
 /// DEK wadah tiket (`None` bila sudah dimusnahkan). Dipanggil sebelum transaksi (KEPUTUSAN-125).
@@ -338,6 +424,11 @@ pub(super) async fn create_ticket(
 ) -> Result<TicketCreated, ContentError> {
     let (account_id, patient_id) = require_patient(ctx, principal).await?;
     let body = normalize_body("body", body).map_err(validation)?;
+    // Batas penggunaan (KEPUTUSAN-568): tiket terbuka dari database, lalu penghitung harian di Valkey (gagal-tertutup).
+    if repo::open_ticket_count(ctx.pool, patient_id).await? >= ctx.limits.open_tickets {
+        return Err(ContentError::RateLimited);
+    }
+    count_within(ctx, "ticket", patient_id, ctx.limits.tickets_per_day).await?;
 
     let ticket_id = new_id();
     let message_id = new_id();
@@ -422,11 +513,11 @@ pub(super) async fn list_own(
     let (_, patient_id) = require_patient(ctx, principal).await?;
     let limit = page_size(limit)?;
     let rows = repo::owned_tickets(ctx.pool, patient_id, cursor, limit.saturating_add(1)).await?;
-    summaries(rows, limit)
+    summaries(rows, limit, id_cursor)
 }
 
 /// Detail tiket untuk pasien.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct PatientTicketView {
     pub(super) summary: TicketSummary,
     /// Pasien masih dapat membalas: tiket belum Selesai, atau Selesai dalam jendela 7 hari (US-1104 AC3).
@@ -446,7 +537,7 @@ pub(super) async fn own_ticket(
         .await?
         .ok_or(ContentError::NotFound)?;
     let summary = summary(&header)?;
-    let rows = repo::messages(ctx.pool, ticket_id, true).await?;
+    let rows = repo::messages(ctx.pool, ticket_id, true, ctx.limits.messages_per_ticket).await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
     let can_reply =
         summary.status != TicketStatus::Closed || may_reopen(summary.status_since, ctx.clock.now());
@@ -455,6 +546,15 @@ pub(super) async fn own_ticket(
         can_reply,
         messages: open_messages(key.as_ref(), rows)?,
     })
+}
+
+impl fmt::Debug for PatientTicketView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PatientTicketView")
+            .field("ticket_id", &self.summary.id)
+            .field("messages", &self.messages.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Hasil balasan.
@@ -481,6 +581,7 @@ pub(super) async fn patient_reply(
     let header = repo::owned_ticket(ctx.pool, ticket_id, patient_id)
         .await?
         .ok_or(ContentError::NotFound)?;
+    count_within(ctx, "reply", patient_id, ctx.limits.replies_per_day).await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
     let message_id = new_id();
     let body_enc = seal_body(key.as_ref(), message_id, &body)?;
@@ -490,6 +591,7 @@ pub(super) async fn patient_reply(
     let locked = repo::lock_state(&mut tx, ticket_id)
         .await?
         .ok_or(ContentError::NotFound)?;
+    ensure_room(&mut tx, ctx, ticket_id).await?;
     let status = status_of(&locked.status)?;
     let back_to_queue = match status {
         TicketStatus::New | TicketStatus::InProgress => false,
@@ -540,24 +642,24 @@ pub(super) async fn patient_reply(
 // ----- sisi Layanan Pelanggan (US-1104) -----
 
 /// US-1104 AC1: antrean tiket, terlama lebih dulu (menurut waktu masuk status terkini). Tanpa `status` =
-/// semua yang belum Selesai.
+/// semua yang belum Selesai. Cursor berisi nilai `(updated_at, id)` baris terakhir halaman (KEPUTUSAN-569).
 pub(super) async fn queue(
     ctx: &Ctx<'_>,
     principal: &Principal,
     status: Option<TicketStatus>,
-    cursor: Option<Uuid>,
+    cursor: Option<&str>,
     limit: Option<i64>,
 ) -> Result<(Vec<TicketSummary>, Meta), ContentError> {
     require_staff(principal)?;
     let limit = page_size(limit)?;
-    let rows = repo::staff_queue(
-        ctx.pool,
-        status.map(TicketStatus::as_str),
-        cursor,
-        limit.saturating_add(1),
-    )
-    .await?;
-    summaries(rows, limit)
+    let after = cursor.map(parse_queue_cursor).transpose()?;
+    let fetch = limit.saturating_add(1);
+    // Dua query statis (tanpa `OR` pada parameter): antrean bawaan dan antrean satu status.
+    let rows = match status {
+        None => repo::staff_queue_open(ctx.pool, after, fetch).await?,
+        Some(s) => repo::staff_queue_by_status(ctx.pool, s.as_str(), after, fetch).await?,
+    };
+    summaries(rows, limit, queue_cursor)
 }
 
 /// Satu baris riwayat status untuk staf.
@@ -579,13 +681,22 @@ pub(super) struct ForwardView {
 
 /// Detail tiket untuk Layanan Pelanggan: semua pesan, penerusan, dan riwayat status. `patient_id` hanya ID
 /// (tanpa nama atau kontak: minimasi data pribadi, KEPUTUSAN-565).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct StaffTicketView {
     pub(super) summary: TicketSummary,
     pub(super) patient_id: Uuid,
     pub(super) messages: Vec<MessageView>,
     pub(super) forwards: Vec<ForwardView>,
     pub(super) history: Vec<HistoryView>,
+}
+
+impl fmt::Debug for StaffTicketView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StaffTicketView")
+            .field("ticket_id", &self.summary.id)
+            .field("messages", &self.messages.len())
+            .finish_non_exhaustive()
+    }
 }
 
 pub(super) async fn staff_ticket(
@@ -598,7 +709,7 @@ pub(super) async fn staff_ticket(
         .await?
         .ok_or(ContentError::NotFound)?;
     let summary = summary(&header)?;
-    let rows = repo::messages(ctx.pool, ticket_id, false).await?;
+    let rows = repo::messages(ctx.pool, ticket_id, false, ctx.limits.messages_per_ticket).await?;
     let forwards = repo::forwards(ctx.pool, ticket_id).await?;
     let events = repo::status_events(ctx.pool, ticket_id).await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
@@ -689,6 +800,7 @@ pub(super) async fn staff_reply(
     if status_of(&locked.status)? == TicketStatus::Closed {
         return Err(ContentError::StatusConflict);
     }
+    ensure_room(&mut tx, ctx, ticket_id).await?;
     repo::insert_message(
         &mut tx,
         &NewMessage {
@@ -718,6 +830,11 @@ pub(super) async fn forward_to_partner(
     partner_note: &str,
 ) -> Result<Uuid, ContentError> {
     let account_id = require_staff(principal)?;
+    // Dimatikan lewat konfigurasi sampai tabel partner dan FK ada (KEPUTUSAN-567, TD-94): rekanan tidak divalidasi
+    // dan baris penerusan tidak dapat dibersihkan (tabel transaksi).
+    if !ctx.partner_forwarding {
+        return Err(ContentError::ComplaintForwardingDisabled);
+    }
     let note = normalize_body("partner_note", partner_note).map_err(validation)?;
     let (header, key) = staff_write_prep(ctx, ticket_id).await?;
     let message_id = new_id();
@@ -730,6 +847,7 @@ pub(super) async fn forward_to_partner(
     if status_of(&locked.status)? == TicketStatus::Closed {
         return Err(ContentError::StatusConflict);
     }
+    ensure_room(&mut tx, ctx, ticket_id).await?;
     repo::insert_forward(&mut tx, new_id(), now, account_id, ticket_id, partner_id).await?;
     repo::insert_message(
         &mut tx,
@@ -770,6 +888,7 @@ pub(super) async fn record_partner_response(
     if status_of(&locked.status)? == TicketStatus::Closed {
         return Err(ContentError::StatusConflict);
     }
+    ensure_room(&mut tx, ctx, ticket_id).await?;
     if !repo::has_forward(&mut tx, ticket_id).await? {
         return Err(validation(FieldError::new(
             "ticket",
@@ -793,4 +912,77 @@ pub(super) async fn record_partner_response(
     .await?;
     commit(tx).await?;
     Ok(message_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::macros::datetime;
+
+    // trace: KEPUTUSAN-569 (cursor antrean = nilai baris terakhir, bulat-balik tanpa kehilangan mikrodetik)
+    #[test]
+    fn queue_cursor_round_trips_the_last_row_values() {
+        let h = TicketHeader {
+            id: new_id(),
+            ticket_number: "TK-270110-AAAAAA".into(),
+            category: "service".into(),
+            patient_id: new_id(),
+            created_at: datetime!(2027-01-10 03:00:00 UTC),
+            data_key_id: new_id(),
+            status: "new".into(),
+            status_since: datetime!(2027-01-10 03:00:00.123456 UTC),
+        };
+        let raw = queue_cursor(&h);
+        let (at, id) = parse_queue_cursor(&raw).unwrap();
+        assert_eq!((at, id), (h.status_since, h.id));
+        let nil = "00000000-0000-0000-0000-000000000000";
+        for bad in [
+            "".to_string(),
+            "x".to_string(),
+            "1.x".to_string(),
+            format!("x.{nil}"),
+            "1.2.3".to_string(),
+            format!("{}.{nil}", "9".repeat(40)),
+        ] {
+            assert!(
+                matches!(parse_queue_cursor(&bad), Err(ContentError::Validation(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    // trace: security L-1 (isi pesan tidak pernah tercetak)
+    #[test]
+    fn debug_of_views_never_prints_message_text() {
+        let m = MessageView {
+            id: new_id(),
+            created_at: datetime!(2027-01-10 03:00:00 UTC),
+            author_type: "patient",
+            visible_to_partner: false,
+            body: Some("RAHASIA-KESEHATAN".into()),
+        };
+        let s = TicketSummary {
+            id: new_id(),
+            ticket_number: "TK-270110-AAAAAA".into(),
+            category: Category::Service,
+            status: TicketStatus::New,
+            created_at: m.created_at,
+            status_since: m.created_at,
+        };
+        let p = PatientTicketView {
+            summary: s.clone(),
+            can_reply: true,
+            messages: vec![m.clone()],
+        };
+        let st = StaffTicketView {
+            summary: s,
+            patient_id: new_id(),
+            messages: vec![m.clone()],
+            forwards: vec![],
+            history: vec![],
+        };
+        for text in [format!("{m:?}"), format!("{p:?}"), format!("{st:?}")] {
+            assert!(!text.contains("RAHASIA"), "{text}");
+        }
+    }
 }

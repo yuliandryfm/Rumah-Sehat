@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, s.status, s.updated_at AS status_since FROM app.complaint_ticket_state s JOIN app.complaint_ticket t ON t.id = s.complaint_ticket_id WHERE (($1::text IS NULL AND s.status <> 'closed') OR s.status = $1) AND ($2::uuid IS NULL OR (s.updated_at, t.id) > (SELECT s2.updated_at, s2.complaint_ticket_id FROM app.complaint_ticket_state s2 WHERE s2.complaint_ticket_id = $2)) ORDER BY s.updated_at, t.id LIMIT $3",
+  "query": "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, s.status, s.updated_at AS status_since FROM app.complaint_ticket_state s JOIN app.complaint_ticket t ON t.id = s.complaint_ticket_id WHERE s.status <> 'closed' AND (s.updated_at, s.complaint_ticket_id) > ($1, $2) ORDER BY s.updated_at, s.complaint_ticket_id LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -94,7 +94,7 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
+        "Timestamptz",
         "Uuid",
         "Int8"
       ]
@@ -110,5 +110,5 @@
       false
     ]
   },
-  "hash": "b02f43851f99fea26d9543ec3a182bda6d4da2fc82d04e2544619dff45364bfe"
+  "hash": "ed9377d937acb6ba9ca56aa786675d825e93e5ab35178b843c566f751d4d36cb"
 }

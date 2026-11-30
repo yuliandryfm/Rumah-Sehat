@@ -561,6 +561,8 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         op_timeout: Duration::from_millis(config.valkey_op_timeout_ms),
     })
     .map_err(|_| setup_failed("api_valkey_url"))?;
+    // Penghitung batas tiket keluhan (US-1103, KEPUTUSAN-568), gagal-tertutup.
+    let complaint_valkey = valkey.clone();
     let (identity, dek_keyring) = identity_services(
         &config,
         pool.clone(),
@@ -628,7 +630,12 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     );
     let state = state.with_trusted_proxies(config.trusted_proxies.clone());
     // US-1103/US-1104: tiket keluhan memakai keyring DEK yang sama dengan use case identitas.
-    let state = state.with_complaints(ComplaintServices::new(dek_keyring));
+    let state = state.with_complaints(ComplaintServices::new(
+        dek_keyring,
+        complaint_valkey,
+        config.complaint_limits,
+        config.complaint_partner_forwarding,
+    ));
     // KEPUTUSAN-289: production juga menolak teks draf di jalur layanan, bukan hanya di probe kesiapan.
     let state = if production {
         state.reject_consent_drafts()

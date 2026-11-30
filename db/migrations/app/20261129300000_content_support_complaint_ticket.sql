@@ -104,6 +104,8 @@ CREATE TABLE app.complaint_ticket_status_event (
     UNIQUE (complaint_ticket_id, version, to_status),                         -- sasaran FK proyeksi (§4.7)
   CONSTRAINT ck_ct_status_event_version CHECK (version >= 1),
   CONSTRAINT ck_ct_status_event_from_status CHECK ((version = 1) = (from_status IS NULL)),
+  -- Setiap tiket dimulai dari Baru dan tidak pernah kembali ke Baru (KEPUTUSAN-561): versi 1 = new, selain itu bukan new.
+  CONSTRAINT ck_ct_status_event_version_new CHECK ((version = 1) = (to_status = 'new')),
   CONSTRAINT ck_ct_status_event_to_status CHECK (to_status IN ('new','in_progress','awaiting_patient','closed')),
   CONSTRAINT ck_ct_status_event_from_status_value CHECK (from_status IS NULL
     OR from_status IN ('new','in_progress','awaiting_patient','closed')),
@@ -141,7 +143,11 @@ CREATE TABLE app.complaint_ticket_state (
   CONSTRAINT ck_ct_state_status CHECK (status IN ('new','in_progress','awaiting_patient','closed')),
   CONSTRAINT ck_ct_state_version CHECK (version >= 1)
 );
-CREATE INDEX ix_ct_state_status_updated_at ON app.complaint_ticket_state (status, updated_at);   -- US-1104 AC1
+-- Antrean Layanan Pelanggan (US-1104 AC1), urutan (updated_at, complaint_ticket_id) dengan cursor nilai:
+-- filter satu status memakai index pertama; antrean bawaan (semua yang belum Selesai) memakai index parsial.
+CREATE INDEX ix_ct_state_status_updated_at_id ON app.complaint_ticket_state (status, updated_at, complaint_ticket_id);
+CREATE INDEX ix_ct_state_open_updated_at_id ON app.complaint_ticket_state (updated_at, complaint_ticket_id)
+  WHERE status <> 'closed';
 COMMENT ON TABLE app.complaint_ticket_state IS 'class:P module:konten alias:ct_state';
 
 REVOKE ALL ON app.complaint_ticket_state FROM PUBLIC;

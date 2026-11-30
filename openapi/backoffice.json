@@ -26,11 +26,10 @@
           {
             "name": "cursor",
             "in": "query",
-            "description": "Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).",
+            "description": "Cursor dari `meta.next_cursor` halaman sebelumnya (opaque; berisi nilai baris terakhir halaman itu).",
             "required": false,
             "schema": {
-              "type": "string",
-              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              "type": "string"
             }
           },
           {
@@ -242,7 +241,7 @@
             }
           },
           "403": {
-            "description": "Akun tanpa sub-peran Layanan Pelanggan.",
+            "description": "Akun tanpa sub-peran Layanan Pelanggan, atau penerusan ke rekanan belum diaktifkan di konfigurasi (4031101, bawaan mati; KEPUTUSAN-567).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -283,6 +282,16 @@
           },
           "422": {
             "description": "ID rekanan bukan UUID, atau catatan kosong atau lebih dari 2000 karakter.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -418,6 +427,16 @@
               }
             }
           },
+          "429": {
+            "description": "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
@@ -537,6 +556,16 @@
           },
           "422": {
             "description": "Teks kosong atau lebih dari 2000 karakter.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).",
             "content": {
               "application/problem+json": {
                 "schema": {

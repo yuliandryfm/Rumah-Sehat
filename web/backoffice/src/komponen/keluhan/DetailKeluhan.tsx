@@ -271,6 +271,10 @@ export function DetailKeluhan({ csrfToken, ticketId, klien }: DetailKeluhanProps
           <>
             <div className="bo-form">
               <h3>Teruskan ke rekanan</h3>
+              <Alert variant="warning" title="Jangan menulis data klinis pasien">
+                Catatan untuk rekanan tidak boleh memuat diagnosis, obat, hasil pemeriksaan, atau keluhan kesehatan pasien. Tulis
+                hanya ringkasan masalah layanan atau transaksi. Penerusan tidak dapat ditarik kembali.
+              </Alert>
               <div className="rs-field">
                 <label className="rs-field__label" htmlFor={idPartner}>
                   ID rekanan

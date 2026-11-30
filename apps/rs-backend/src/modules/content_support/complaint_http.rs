@@ -80,6 +80,9 @@ fn ctx(state: &AppState) -> Result<Ctx<'_>, ContentError> {
         pool: state.pool(),
         clock: state.clock(),
         keyring: c.keyring.as_ref(),
+        valkey: &c.valkey,
+        limits: c.limits,
+        partner_forwarding: c.partner_forwarding,
     })
 }
 
@@ -161,6 +164,7 @@ macro_rules! tri {
         (status = 404, description = "Akun belum memiliki data pasien.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
 )]
@@ -263,6 +267,7 @@ async fn patient_detail(
         (status = 409, description = "4091101: tiket sudah selesai lebih dari 7 hari; ajukan tiket baru (US-1104 AC3). 4090001: status berubah bersamaan.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Teks kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
 )]
@@ -309,9 +314,15 @@ async fn staff_queue(
     params: Result<Query<QueueParams>, QueryRejection>,
 ) -> Response {
     let Query(p) = tri!(&state, cid, params.map_err(|_| query_error()));
-    let after = tri!(&state, cid, cursor(p.cursor.as_deref()));
     let c = tri!(&state, cid, ctx(&state));
-    let r = svc::queue(&c, &principal, p.status.map(Into::into), after, p.limit).await;
+    let r = svc::queue(
+        &c,
+        &principal,
+        p.status.map(Into::into),
+        p.cursor.as_deref(),
+        p.limit,
+    )
+    .await;
     tri!(&state, cid, list_response(cid, r))
 }
 
@@ -408,6 +419,7 @@ async fn staff_change_status(
         (status = 409, description = "Tiket sudah Selesai (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Teks kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
 )]
@@ -449,11 +461,12 @@ async fn staff_reply(
         (status = 201, description = "Tiket diteruskan.", body = MessageCreatedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan, atau penerusan ke rekanan belum diaktifkan di konfigurasi (4031101, bawaan mati; KEPUTUSAN-567).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 409, description = "Tiket sudah Selesai atau sudah diteruskan ke rekanan itu (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "ID rekanan bukan UUID, atau catatan kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
 )]
@@ -505,6 +518,7 @@ async fn staff_forward(
         (status = 409, description = "Tiket sudah Selesai (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 422, description = "Tiket belum diteruskan ke rekanan (galat isian ticket), atau teks kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/problem+json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
     )
 )]

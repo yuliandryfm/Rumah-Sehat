@@ -2,7 +2,7 @@
 
 import { Alert, Badge, Button, Card } from "@rs/ui";
 import Link from "next/link";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buatKlienKeluhan, type Gagal, type KlienKeluhan } from "../../lib/keluhan/klien.ts";
 import {
   LABEL_KATEGORI,
@@ -29,10 +29,15 @@ export function AntreanKeluhan({ csrfToken, klien }: AntreanKeluhanProps) {
   const [berikut, setBerikut] = useState<string | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
   const idStatus = useId();
+  /** Nomor permintaan terakhir: jawaban yang datang terlambat (filter sudah berganti) dibuang, bukan menimpa daftar. */
+  const urutan = useRef(0);
 
   const muat = useCallback(
     async (filter: StatusTiket | "", cursor?: string) => {
+      // Permintaan tanpa cursor (filter baru) membuka urutan baru; "muat lebih banyak" memakai urutan yang sedang berjalan.
+      const nomor = cursor === undefined ? ++urutan.current : urutan.current;
       const h = await api.antrean(filter === "" ? undefined : filter, cursor);
+      if (nomor !== urutan.current) return;
       if (!h.ok) {
         setGalat(h);
         if (cursor === undefined) setItem(null);

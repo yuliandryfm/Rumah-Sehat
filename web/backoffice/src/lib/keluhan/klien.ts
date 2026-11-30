@@ -16,6 +16,8 @@ export const BASIS_BFF = "/bff";
 /** Teks per `response_code` (docs/05-response-codes.md). Isi galat mentah tidak pernah ditampilkan. */
 const PESAN_KODE: Record<string, string> = {
   "4090001": "Tiket sudah Selesai, atau statusnya baru saja berubah. Muat ulang tiket lalu coba lagi.",
+  "4031101": "Penerusan tiket ke rekanan belum diaktifkan. Hubungi tim teknis bila penerusan diperlukan.",
+  "4290001": "Batas jumlah pesan pada tiket ini tercapai. Hubungi tim teknis bila perlu menambah pesan.",
 };
 
 const PESAN_STATUS: Record<number, string> = {

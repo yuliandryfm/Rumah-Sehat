@@ -118,10 +118,7 @@ pub(super) struct PageParams {
 pub(super) struct QueueParams {
     /// Filter status; tanpa filter = semua tiket yang belum Selesai.
     pub(super) status: Option<TicketStatusDto>,
-    /// Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).
-    #[param(
-        pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-    )]
+    /// Cursor dari `meta.next_cursor` halaman sebelumnya (opaque; berisi nilai baris terakhir halaman itu).
     pub(super) cursor: Option<String>,
     /// Jumlah item (1-100, bawaan 20).
     #[param(minimum = 1, maximum = 100)]

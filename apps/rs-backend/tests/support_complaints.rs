@@ -31,7 +31,7 @@ use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
 use identity_support::{Patient, TestKek, new_admin, new_patient};
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState, build_router};
-use rs_backend::modules::content_support::api::ComplaintServices;
+use rs_backend::modules::content_support::api::{ComplaintLimits, ComplaintServices};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -39,6 +39,8 @@ use std::sync::Arc;
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
+use valkey::{Valkey, ValkeyConfig};
+use valkey_support::ValkeyContainer;
 
 const T0: OffsetDateTime = datetime!(2027-01-10 03:00:00 UTC);
 const STAFF: &str = "/backoffice/v1/complaints";
@@ -53,18 +55,66 @@ struct Fixture {
     addr: SocketAddr,
     keys: TestKeys,
     clock: Arc<FixedClock>,
+    /// Valkey efemeral penghitung batas (dibuang saat Fixture dibuang).
+    _valkey: Option<ValkeyContainer>,
+}
+
+/// Batas longgar untuk test yang bukan tentang batas.
+const ROOMY: ComplaintLimits = ComplaintLimits {
+    tickets_per_day: 10_000,
+    replies_per_day: 10_000,
+    open_tickets: 10_000,
+    messages_per_ticket: 200,
+};
+
+/// Pilihan perakitan Fixture.
+struct Options {
+    keyring: bool,
+    limits: ComplaintLimits,
+    forwarding: bool,
+    /// `false` = Valkey tidak terjangkau (uji gagal-tertutup).
+    valkey: bool,
+}
+
+impl Options {
+    fn standard() -> Self {
+        Self {
+            keyring: true,
+            limits: ROOMY,
+            forwarding: true,
+            valkey: true,
+        }
+    }
 }
 
 impl Fixture {
     async fn new() -> Self {
-        Self::with_keyring(true).await
+        Self::with(Options::standard()).await
     }
 
     async fn with_keyring(with_complaints: bool) -> Self {
+        Self::with(Options {
+            keyring: with_complaints,
+            ..Options::standard()
+        })
+        .await
+    }
+
+    async fn with(o: Options) -> Self {
+        let with_complaints = o.keyring;
         let pool = files::app_pool().await;
         let keys = TestKeys::generate();
         let clock = Arc::new(FixedClock::new(T0));
         let storage = Arc::new(common::unused_file_storage());
+        let container = o.valkey.then(ValkeyContainer::start);
+        let valkey_client = match &container {
+            Some(c) => c.client(std::time::Duration::from_millis(500)),
+            None => Valkey::connect_lazy(&ValkeyConfig {
+                url: foundation::Sensitive::new("redis://127.0.0.1:9".to_string()),
+                op_timeout: std::time::Duration::from_millis(50),
+            })
+            .unwrap(),
+        };
         let mut state = AppState::new(
             common::TYPE_BASE,
             Vec::new(),
@@ -90,7 +140,12 @@ impl Fixture {
                 Arc::new(SystemClock) as Arc<dyn Clock>,
             )
             .unwrap();
-            state = state.with_complaints(ComplaintServices::new(Arc::new(keyring)));
+            state = state.with_complaints(ComplaintServices::new(
+                Arc::new(keyring),
+                valkey_client.clone(),
+                o.limits,
+                o.forwarding,
+            ));
         }
         let auth = common::auth_state(&keys, Arc::new(SystemClock));
         let directory = common::account_directory(pool.clone());
@@ -116,6 +171,7 @@ impl Fixture {
             addr,
             keys,
             clock,
+            _valkey: container,
         }
     }
 
@@ -439,14 +495,32 @@ async fn patient_cannot_see_or_reply_to_another_patients_ticket() {
     assert_eq!(f.message_count(ticket).await, before);
     assert_eq!(f.db_status(ticket).await, "new");
 
-    // Daftar B kosong dan cursor berisi ID tiket A tidak membocorkan apa pun.
+    // Daftar B kosong. Setelah B punya tiket sendiri, cursor berisi ID tiket A tetap menghasilkan halaman kosong
+    // (tidak membocorkan urutan tiket A), sedangkan tanpa cursor tiket B tampil.
     let r = f.get(OWN, &f.patient_token(&b)).await;
     assert_eq!(r.json()["data"].as_array().unwrap().len(), 0);
+    let (own_b, _) = f.create(&b, "Keluhan pasien B (sintetis)").await;
+    f.clock.advance(Duration::minutes(1));
+    let (own_b2, _) = f.create(&b, "Keluhan kedua pasien B (sintetis)").await;
+    let r = f.get(OWN, &f.patient_token(&b)).await;
+    assert_eq!(
+        ids(&r),
+        [
+            own_b2.hyphenated().to_string(),
+            own_b.hyphenated().to_string()
+        ]
+    );
     let r = f
         .get(&format!("{OWN}?cursor={ticket}"), &f.patient_token(&b))
         .await;
     assert_eq!(r.status, 200);
     assert_eq!(r.json()["data"].as_array().unwrap().len(), 0);
+    assert_eq!(r.json()["meta"]["has_more"], false);
+    // Cursor milik B sendiri bekerja (kontrol positif).
+    let r = f
+        .get(&format!("{OWN}?cursor={own_b2}"), &f.patient_token(&b))
+        .await;
+    assert_eq!(ids(&r), [own_b.hyphenated().to_string()]);
     // ID bukan UUID = 404 yang sama.
     let r = f
         .get(&format!("{OWN}/bukan-uuid"), &f.patient_token(&a))
@@ -1077,4 +1151,212 @@ async fn endpoints_answer_503_when_the_keyring_is_not_installed() {
     .await
     .unwrap();
     assert_eq!(n, 0);
+}
+
+// trace: security M-1, KEPUTUSAN-568 (batas tiket per hari dan tiket terbuka; Valkey, nilai sementara)
+#[tokio::test]
+async fn ticket_limits_are_enforced_per_patient_and_per_day() {
+    let f = Fixture::with(Options {
+        limits: ComplaintLimits {
+            tickets_per_day: 3,
+            open_tickets: 2,
+            ..ROOMY
+        },
+        ..Options::standard()
+    })
+    .await;
+    let staff = f.staff().await;
+    let p = new_patient(&f.pool).await;
+    let other = new_patient(&f.pool).await;
+    let body = json!({ "category": "service", "body": "x" });
+    let (a, _) = f.create(&p, "satu").await;
+    let (b, _) = f.create(&p, "dua").await;
+    // Tiket terbuka sudah 2: ditolak tanpa efek dan tanpa menaikkan penghitung harian.
+    let r = f.post(OWN, &f.patient_token(&p), &body).await;
+    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    // Pasien lain tidak terpengaruh.
+    f.create(&other, "lain").await;
+    // Menutup satu tiket membuka ruang; penghitung harian (3) kini habis sesudah tiket ketiga.
+    assert_eq!(f.set_status(&staff, a, "closed").await.status, 200);
+    f.create(&p, "tiga").await;
+    assert_eq!(f.set_status(&staff, b, "closed").await.status, 200);
+    let r = f.post(OWN, &f.patient_token(&p), &body).await;
+    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.complaint_ticket WHERE patient_id = \
+         (SELECT id FROM app.patient WHERE account_id = $1)",
+    )
+    .bind(p.account_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 3);
+}
+
+// trace: security M-1 (balasan per hari dan pesan per tiket)
+#[tokio::test]
+async fn reply_limits_and_message_cap_are_enforced() {
+    let f = Fixture::with(Options {
+        limits: ComplaintLimits {
+            replies_per_day: 2,
+            messages_per_ticket: 4,
+            ..ROOMY
+        },
+        ..Options::standard()
+    })
+    .await;
+    let staff = f.staff().await;
+    let p = new_patient(&f.pool).await;
+    let (id, _) = f.create(&p, "keluhan").await;
+    assert_eq!(f.patient_reply(&p, id, "satu").await.status, 201);
+    assert_eq!(f.patient_reply(&p, id, "dua").await.status, 201);
+    // Balasan harian ketiga ditolak tanpa efek.
+    let r = f.patient_reply(&p, id, "tiga").await;
+    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!(f.message_count(id).await, 3);
+    // Batas pesan per tiket (4) berlaku juga untuk staf: pesan keempat boleh, kelima tidak.
+    let reply = |body: &str| json!({ "body": body });
+    let r = f
+        .post(&format!("{STAFF}/{id}/replies"), &staff, &reply("ok"))
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let r = f
+        .post(&format!("{STAFF}/{id}/replies"), &staff, &reply("penuh"))
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!(f.message_count(id).await, 4);
+    // Detail tetap terbatas dan utuh.
+    let r = f.get(&format!("{STAFF}/{id}"), &staff).await;
+    assert_eq!(r.json()["data"]["messages"].as_array().unwrap().len(), 4);
+}
+
+// trace: security M-1 (gagal-tertutup seperti batas NIK): Valkey mati = 503, tanpa efek
+#[tokio::test]
+async fn limits_fail_closed_when_valkey_is_unavailable() {
+    let f = Fixture::with(Options {
+        valkey: false,
+        ..Options::standard()
+    })
+    .await;
+    let staff = f.staff().await;
+    let p = new_patient(&f.pool).await;
+    let r = f
+        .post(
+            OWN,
+            &f.patient_token(&p),
+            &json!({ "category": "service", "body": "x" }),
+        )
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (503, "5030001"));
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.complaint_ticket t JOIN app.patient p ON p.id = t.patient_id \
+         WHERE p.account_id = $1",
+    )
+    .bind(p.account_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 0);
+    // Balasan pasien juga gagal-tertutup; jalur staf tanpa penghitung tetap berjalan.
+    let ok = Fixture::new().await;
+    let q = new_patient(&ok.pool).await;
+    let (id, _) = ok.create(&q, "keluhan").await;
+    let r = f.patient_reply(&q, id, "x").await;
+    assert_eq!((r.status, code(&r).as_str()), (503, "5030001"));
+    assert_eq!(ok.message_count(id).await, 1);
+    let r = f.get(STAFF, &staff).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
+// trace: KEPUTUSAN-567 (penerusan rekanan mati bawaan; jawaban jelas, tanpa efek)
+#[tokio::test]
+async fn forwarding_is_refused_when_disabled_by_configuration() {
+    let f = Fixture::with(Options {
+        forwarding: false,
+        ..Options::standard()
+    })
+    .await;
+    let staff = f.staff().await;
+    let p = new_patient(&f.pool).await;
+    let (id, _) = f.create(&p, "keluhan").await;
+    let r = f
+        .post(
+            &format!("{STAFF}/{id}/forwards"),
+            &staff,
+            &json!({ "partner_id": new_id().to_string(), "partner_note": "catatan" }),
+        )
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (403, "4031101"));
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.complaint_ticket_forward WHERE complaint_ticket_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 0);
+    assert_eq!(f.message_count(id).await, 1, "tidak ada catatan tertulis");
+    // Peran lain tetap 403 dengan kode berbeda (tidak membocorkan konfigurasi).
+    let other = f.staff_with(&[AdminSubRole::Content]).await;
+    let r = f
+        .post(
+            &format!("{STAFF}/{id}/forwards"),
+            &other,
+            &json!({ "partner_id": new_id().to_string(), "partner_note": "x" }),
+        )
+        .await;
+    assert_eq!(r.status, 403);
+    assert_ne!(code(&r), "4031101");
+}
+
+// trace: DBA C-3, KEPUTUSAN-569 (cursor antrean = nilai baris terakhir; status baris terakhir berubah tidak melompati)
+#[tokio::test]
+async fn queue_cursor_survives_a_status_change_of_the_last_row_of_a_page() {
+    let f = Fixture::new().await;
+    let staff = f.staff().await;
+    let p = new_patient(&f.pool).await;
+    // Jam jauh di depan tiket test lain supaya tiket ini berada di ujung antrean.
+    let base = T0 + Duration::days(365);
+    let mut mine = Vec::new();
+    for i in 0..3 {
+        f.clock.set(base + Duration::minutes(i));
+        mine.push(
+            f.create(&p, &format!("keluhan {i}"))
+                .await
+                .0
+                .hyphenated()
+                .to_string(),
+        );
+    }
+    // Telusuri halaman satu per satu sampai halaman yang memuat tiket pertama kita.
+    let mut cursor: Option<String> = None;
+    let next_cursor = loop {
+        let path = match &cursor {
+            Some(c) => format!("{STAFF}?limit=1&cursor={c}"),
+            None => format!("{STAFF}?limit=1"),
+        };
+        let r = f.get(&path, &staff).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let j = r.json();
+        let first = j["data"][0]["ticket_id"].as_str().unwrap().to_string();
+        let next = j["meta"]["next_cursor"].as_str().map(str::to_string);
+        if first == mine[0] {
+            break next.expect("masih ada halaman berikutnya");
+        }
+        cursor = Some(next.expect("tiket kita ada di antrean"));
+    };
+    // Status baris terakhir halaman itu berubah (waktu masuk status bergeser ke belakang antrean).
+    f.clock.set(base + Duration::hours(1));
+    assert_eq!(
+        f.set_status(&staff, mine[0].parse().unwrap(), "in_progress")
+            .await
+            .status,
+        200
+    );
+    // Halaman berikutnya tetap dimulai dari tiket kedua; tidak ada yang terlompati.
+    let r = f
+        .get(&format!("{STAFF}?limit=1&cursor={next_cursor}"), &staff)
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(ids(&r), [mine[1].clone()]);
 }

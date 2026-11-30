@@ -126,32 +126,92 @@ pub(super) async fn owned_tickets(
     .map_err(map_db)
 }
 
-/// Antrean Layanan Pelanggan (US-1104 AC1): tiket berstatus `status` (bawaan semua yang belum Selesai), urut
-/// dari yang terlama menurut waktu masuk status terkini (`ix_ct_state_status_updated_at`), lalu ID. `after` =
-/// ID tiket terakhir halaman sebelumnya.
-pub(super) async fn staff_queue(
+/// Posisi cursor antrean: nilai `(updated_at, complaint_ticket_id)` baris terakhir halaman sebelumnya, bukan ID
+/// yang dibaca ulang (status baris itu dapat berubah di antara dua permintaan, KEPUTUSAN-569).
+pub(super) type QueuePosition = (OffsetDateTime, Uuid);
+
+/// Awal antrean: lebih awal dari baris mana pun (jam server tidak mungkin sebelum 1970) dan UUID nol, sehingga
+/// perbandingan baris tidak memerlukan `OR` pada parameter (dapat memakai index).
+fn queue_start() -> QueuePosition {
+    (OffsetDateTime::UNIX_EPOCH, Uuid::nil())
+}
+
+/// Antrean bawaan Layanan Pelanggan (US-1104 AC1): semua tiket yang belum Selesai, urut dari yang terlama menurut
+/// waktu masuk status terkini (`ix_ct_state_open_updated_at_id`), lalu ID, setelah posisi `after`.
+pub(super) async fn staff_queue_open(
     pool: &PgPool,
-    status: Option<&str>,
-    after: Option<Uuid>,
+    after: Option<QueuePosition>,
     limit: i64,
 ) -> Result<Vec<TicketHeader>, RepoError> {
+    let (at, id) = after.unwrap_or_else(queue_start);
     sqlx::query_as!(
         TicketHeader,
         "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, \
                 s.status, s.updated_at AS status_since \
          FROM app.complaint_ticket_state s \
          JOIN app.complaint_ticket t ON t.id = s.complaint_ticket_id \
-         WHERE (($1::text IS NULL AND s.status <> 'closed') OR s.status = $1) \
-           AND ($2::uuid IS NULL OR (s.updated_at, t.id) > \
-                (SELECT s2.updated_at, s2.complaint_ticket_id FROM app.complaint_ticket_state s2 \
-                 WHERE s2.complaint_ticket_id = $2)) \
-         ORDER BY s.updated_at, t.id \
+         WHERE s.status <> 'closed' AND (s.updated_at, s.complaint_ticket_id) > ($1, $2) \
+         ORDER BY s.updated_at, s.complaint_ticket_id \
          LIMIT $3",
-        status,
-        after,
+        at,
+        id,
         limit,
     )
     .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Antrean satu status (`ix_ct_state_status_updated_at_id`), urutan dan cursor sama dengan [`staff_queue_open`].
+pub(super) async fn staff_queue_by_status(
+    pool: &PgPool,
+    status: &str,
+    after: Option<QueuePosition>,
+    limit: i64,
+) -> Result<Vec<TicketHeader>, RepoError> {
+    let (at, id) = after.unwrap_or_else(queue_start);
+    sqlx::query_as!(
+        TicketHeader,
+        "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, \
+                s.status, s.updated_at AS status_since \
+         FROM app.complaint_ticket_state s \
+         JOIN app.complaint_ticket t ON t.id = s.complaint_ticket_id \
+         WHERE s.status = $1 AND (s.updated_at, s.complaint_ticket_id) > ($2, $3) \
+         ORDER BY s.updated_at, s.complaint_ticket_id \
+         LIMIT $4",
+        status,
+        at,
+        id,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Jumlah tiket pasien yang belum Selesai (batas tiket terbuka per pasien).
+pub(super) async fn open_ticket_count(pool: &PgPool, patient_id: Uuid) -> Result<i64, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.complaint_ticket t
+           JOIN app.complaint_ticket_state s ON s.complaint_ticket_id = t.id
+           WHERE t.patient_id = $1 AND s.status <> 'closed'"#,
+        patient_id,
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Jumlah pesan satu tiket (batas teknis pesan per tiket); dibaca di transaksi yang sudah mengunci proyeksi.
+pub(super) async fn message_count(
+    conn: &mut PgConnection,
+    ticket_id: Uuid,
+) -> Result<i64, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.complaint_ticket_message WHERE complaint_ticket_id = $1"#,
+        ticket_id,
+    )
+    .fetch_one(conn)
     .await
     .map_err(map_db)
 }
@@ -233,11 +293,13 @@ pub(super) struct MessageRow {
 }
 
 /// Pesan tiket urut waktu. Untuk pasien (`for_patient`): pesannya sendiri dan balasan Layanan Pelanggan yang
-/// bukan catatan untuk rekanan; catatan penerusan dan catatan tanggapan rekanan tidak tampil ke pasien.
+/// bukan catatan untuk rekanan; catatan penerusan dan catatan tanggapan rekanan tidak tampil ke pasien. `cap` =
+/// batas teknis pesan per tiket (penulisan menolak melewatinya, jadi respons terbatas).
 pub(super) async fn messages(
     pool: &PgPool,
     ticket_id: Uuid,
     for_patient: bool,
+    cap: i64,
 ) -> Result<Vec<MessageRow>, RepoError> {
     sqlx::query_as!(
         MessageRow,
@@ -246,9 +308,11 @@ pub(super) async fn messages(
          WHERE complaint_ticket_id = $1 \
            AND (NOT $2::bool OR author_type = 'patient' \
                 OR (author_type = 'rs_admin' AND NOT visible_to_partner)) \
-         ORDER BY created_at, id",
+         ORDER BY created_at, id \
+         LIMIT $3",
         ticket_id,
         for_patient,
+        cap,
     )
     .fetch_all(pool)
     .await

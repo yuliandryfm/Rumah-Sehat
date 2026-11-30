@@ -11,6 +11,10 @@ const COMPLAINT_REOPEN_WINDOW_ELAPSED: ResponseCode = ResponseCode::new(
     "Tiket sudah selesai lebih dari 7 hari dan tidak dapat dibuka kembali. Ajukan tiket baru",
 );
 
+/// US-1104 AC2: penerusan tiket ke rekanan dimatikan lewat konfigurasi (KEPUTUSAN-567) sampai tabel partner dan FK ada.
+const COMPLAINT_FORWARDING_DISABLED: ResponseCode =
+    ResponseCode::new("4031101", "Penerusan tiket ke rekanan belum diaktifkan");
+
 /// Galat use case konten.
 #[derive(Debug)]
 pub enum ContentError {
@@ -22,6 +26,8 @@ pub enum ContentError {
     StatusConflict,
     /// Pasien membalas tiket Selesai setelah jendela 7 hari (409, US-1104 AC3, `4091101`).
     ComplaintReopenWindowElapsed,
+    /// Penerusan tiket ke rekanan tidak aktif (403, `4031101`, KEPUTUSAN-567).
+    ComplaintForwardingDisabled,
     /// Berkas gambar terlalu besar (413).
     PayloadTooLarge,
     /// Jenis media tidak didukung (415): badan bukan JSON, atau jenis gambar menurut isi bukan JPG/PNG.
@@ -43,6 +49,7 @@ impl fmt::Display for ContentError {
             Self::NotFound => f.write_str("konten tidak ditemukan"),
             Self::StatusConflict => f.write_str("konflik status konten"),
             Self::ComplaintReopenWindowElapsed => f.write_str("jendela pembukaan kembali terlewat"),
+            Self::ComplaintForwardingDisabled => f.write_str("penerusan ke rekanan tidak aktif"),
             Self::PayloadTooLarge => f.write_str("berkas terlalu besar"),
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
             Self::Validation(_) => f.write_str("data tidak valid"),
@@ -62,6 +69,7 @@ impl ApiError for ContentError {
             Self::NotFound => codes::NOT_FOUND,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::ComplaintReopenWindowElapsed => COMPLAINT_REOPEN_WINDOW_ELAPSED,
+            Self::ComplaintForwardingDisabled => COMPLAINT_FORWARDING_DISABLED,
             Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::Validation(_) => codes::INVALID,
@@ -113,6 +121,7 @@ mod tests {
             (ContentError::NotFound, "4040001"),
             (ContentError::StatusConflict, "4090001"),
             (ContentError::ComplaintReopenWindowElapsed, "4091101"),
+            (ContentError::ComplaintForwardingDisabled, "4031101"),
             (ContentError::UnsupportedMediaType, "4150001"),
             (ContentError::Validation(vec![]), "4220001"),
             (ContentError::RateLimited, "4290001"),

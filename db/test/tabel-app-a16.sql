@@ -126,8 +126,16 @@ SELECT pg_temp.uji_tolak('A16 NEG riwayat dengan status di luar daftar (tidak ad
   '23514', 'ck_ct_status_event_to_status');
 SELECT pg_temp.uji_tolak('A16 NEG riwayat versi ganda (transisi pertama menang, AB-36)', 'rs_api',
   $q$INSERT INTO app.complaint_ticket_status_event (id, complaint_ticket_id, version, from_status, to_status, actor_type, correlation_id)
-       VALUES ('00000000-0000-7000-8000-0000000a1642', '00000000-0000-7000-8000-0000000a1631', 1, NULL, 'closed', 'rs_admin', '00000000-0000-7000-8000-0000000a16c1')$q$,
+       VALUES ('00000000-0000-7000-8000-0000000a1642', '00000000-0000-7000-8000-0000000a1631', 1, NULL, 'new', 'patient', '00000000-0000-7000-8000-0000000a16c1')$q$,
   '23505', 'uq_ct_status_event_complaint_ticket_id_version');
+SELECT pg_temp.uji_tolak('A16 NEG versi 1 bukan Baru', 'rs_api',
+  $q$INSERT INTO app.complaint_ticket_status_event (id, complaint_ticket_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1642', '00000000-0000-7000-8000-0000000a1632', 1, NULL, 'closed', 'rs_admin', '00000000-0000-7000-8000-0000000a16c1')$q$,
+  '23514', 'ck_ct_status_event_version_new');
+SELECT pg_temp.uji_tolak('A16 NEG kembali ke Baru pada versi lanjut', 'rs_api',
+  $q$INSERT INTO app.complaint_ticket_status_event (id, complaint_ticket_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1642', '00000000-0000-7000-8000-0000000a1631', 2, 'closed', 'new', 'rs_admin', '00000000-0000-7000-8000-0000000a16c1')$q$,
+  '23514', 'ck_ct_status_event_version_new');
 SELECT pg_temp.uji_tolak('A16 NEG proyeksi menyimpang dari riwayat (FK komposit versi dan status)', 'rs_api',
   $q$UPDATE app.complaint_ticket_state SET status = 'closed' WHERE complaint_ticket_id = '00000000-0000-7000-8000-0000000a1631'$q$,
   '23503', 'fk_ct_state_complaint_ticket_id_version_status');
