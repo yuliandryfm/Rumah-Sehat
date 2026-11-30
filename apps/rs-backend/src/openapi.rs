@@ -106,6 +106,7 @@ pub struct OpsApiDoc;
         (name = "cms", description = "Konten (CMS) aplikasi dan situs"),
         (name = "identity-verification", description = "Verifikasi identitas oleh Verifikator (US-201)"),
         (name = "corporate-verification", description = "Verifikasi perusahaan oleh Verifikator (US-1902)"),
+        (name = "complaint", description = "Tiket keluhan oleh Layanan Pelanggan (US-1104)"),
         (name = "audit-log", description = "Halaman Audit Log, hanya baca, untuk Auditor dan Super Admin (US-1502)")
     ),
     modifiers(&BearerAuth)
@@ -123,7 +124,8 @@ pub struct BackofficeApiDoc;
     tags(
         (name = "identity", description = "NIK dan foto KTP (US-106)"),
         (name = "profile", description = "Profil data diri dan alamat (US-105)"),
-        (name = "consent", description = "Teks persetujuan pemrosesan data tanpa login (US-104)")
+        (name = "consent", description = "Teks persetujuan pemrosesan data tanpa login (US-104)"),
+        (name = "complaint", description = "Tiket keluhan pasien (US-1103)")
     ),
     modifiers(&BearerAuth)
 )]

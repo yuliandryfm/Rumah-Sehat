@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, created_at, author_type, visible_to_partner, body_enc FROM app.complaint_ticket_message WHERE complaint_ticket_id = $1 AND (NOT $2::bool OR author_type = 'patient' OR (author_type = 'rs_admin' AND NOT visible_to_partner)) ORDER BY created_at, id LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket_message",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket_message",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "author_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket_message",
+            "name": "author_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "visible_to_partner",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket_message",
+            "name": "visible_to_partner"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "body_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket_message",
+            "name": "body_enc"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "16341155adb82cb7b30f0457928785c1550db6579c83db159690cd389be3a7cf"
+}
