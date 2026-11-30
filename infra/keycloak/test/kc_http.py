@@ -122,6 +122,9 @@ class _FormParser(HTMLParser):
                 typ = (a.get("type") or "text").lower()
                 if typ in ("checkbox", "radio") and "checked" not in a:
                     self._cur["inputs"].setdefault(name, None)
+                elif typ in ("checkbox", "radio"):
+                    # Seperti peramban: kotak tercentang tanpa atribut value dikirim sebagai "on" (HTML Living Standard).
+                    self._cur["inputs"][name] = a["value"] if "value" in a else "on"
                 else:
                     self._cur["inputs"][name] = a.get("value", "")
         elif tag == "a" and a.get("href"):

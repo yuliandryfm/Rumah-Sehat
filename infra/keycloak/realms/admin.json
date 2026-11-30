@@ -26,7 +26,7 @@
   "maxDeltaTimeSeconds": 43200,
   "quickLoginCheckMilliSeconds": 1000,
   "minimumQuickLoginWaitSeconds": 60,
-  "passwordPolicy": "length(8) and maxLength(128) and notEmail(undefined) and hashAlgorithm(argon2)",
+  "passwordPolicy": "length(8) and maxLength(128) and notEmail(undefined) and hashAlgorithm(argon2) and maxAuthAge(0)",
   "otpPolicyType": "totp",
   "otpPolicyAlgorithm": "HmacSHA1",
   "otpPolicyDigits": 6,
