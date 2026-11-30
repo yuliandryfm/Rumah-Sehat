@@ -807,8 +807,14 @@ async fn corporate_registration_registered_nib_is_processed_exactly_like_a_new_o
 }
 
 // trace: US-1901 AC4, KEPUTUSAN-326 (waktu respons disamakan, ADR-030 butir 7)
+//
+// Setiap sampel kedua jalur ditahan >= batas; selisih waktu INTRINSIK kedua jalur < 250 ms. Waktu intrinsik
+// diperkirakan dengan MINIMUM beberapa sampel berselang-seling setelah satu permintaan pemanasan (TD-115): beban
+// mesin hanya menambah waktu, sehingga minimum tahan beban, sedangkan selisih tetap antarjalur muncul di setiap
+// sampel dan tetap tertangkap. Satu sampel tanpa pemanasan gagal palsu di mesin sibuk ("selisih 1.42s").
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn corporate_registration_new_and_duplicate_take_at_least_the_minimum_time() {
+    const SAMPLES: usize = 3;
     let hold = Duration::from_millis(500);
     let w = world(Options {
         guard: RegistrationGuard {
@@ -819,23 +825,36 @@ async fn corporate_registration_new_and_duplicate_take_at_least_the_minimum_time
         reject_drafts: false,
     })
     .await;
-    let f = Form::new();
-    let t = Instant::now();
-    let first = w.post(&f.body()).await;
-    let new_took = t.elapsed();
-    assert_eq!(first.status, 202);
-    let mut dup = Form::new();
-    dup.nib = f.nib.clone();
-    let t = Instant::now();
-    let second = w.post(&dup.body()).await;
-    let dup_took = t.elapsed();
-    assert_eq!(answer(&first), answer(&second));
+    // Pemanasan: biaya awal tidak dibebankan ke sampel mana pun.
+    assert_eq!(w.post(&Form::new().body()).await.status, 202);
     let slack = Duration::from_millis(20);
-    assert!(new_took + slack >= hold, "baru: {new_took:?}");
-    assert!(dup_took + slack >= hold, "terdaftar: {dup_took:?}");
+    let mut new_samples = Vec::with_capacity(SAMPLES);
+    let mut dup_samples = Vec::with_capacity(SAMPLES);
+    for _ in 0..SAMPLES {
+        let f = Form::new();
+        let t = Instant::now();
+        let first = w.post(&f.body()).await;
+        let new_took = t.elapsed();
+        assert_eq!(first.status, 202);
+        let mut dup = Form::new();
+        dup.nib = f.nib.clone();
+        let t = Instant::now();
+        let second = w.post(&dup.body()).await;
+        let dup_took = t.elapsed();
+        assert_eq!(answer(&first), answer(&second));
+        assert!(new_took + slack >= hold, "baru: {new_took:?}");
+        assert!(dup_took + slack >= hold, "terdaftar: {dup_took:?}");
+        new_samples.push(new_took);
+        dup_samples.push(dup_took);
+    }
     // Selisih kedua jalur kecil (kedua ditahan pada batas bawah yang sama).
-    let diff = new_took.abs_diff(dup_took);
-    assert!(diff < Duration::from_millis(250), "selisih {diff:?}");
+    let new_min = new_samples.iter().min().copied().unwrap();
+    let dup_min = dup_samples.iter().min().copied().unwrap();
+    let diff = new_min.abs_diff(dup_min);
+    assert!(
+        diff < Duration::from_millis(250),
+        "selisih {diff:?} (baru {new_samples:?}, terdaftar {dup_samples:?})"
+    );
 }
 
 // trace: US-1901 AC1, US-104 AC5 (persetujuan wajib), US-104 AC3 (versi basi)
