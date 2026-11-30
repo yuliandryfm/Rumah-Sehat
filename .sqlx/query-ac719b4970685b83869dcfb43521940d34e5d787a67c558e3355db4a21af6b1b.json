@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.account SET deleted_at = $2, delete_reason = $3, updated_at = $2, updated_by = NULL WHERE id = $1 AND account_type = 'patient' AND idp_realm = 'pasien' AND status IN ('pending_provisioning', 'pending_activation') AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ac719b4970685b83869dcfb43521940d34e5d787a67c558e3355db4a21af6b1b"
+}

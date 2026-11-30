@@ -58,6 +58,11 @@ tables = [
   "partner_service_price",
 ]
 
+# Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login
+# rs_audit_reader_login), tanpa tabel database aplikasi.
+[modules.audit_log]
+tables = []
+
 # reason_code (A6.7): data rujukan lintas modul tanpa pemetaan eksplisit di docs/04-arsitektur.md §3;
 # dimiliki platform (F1-T18), modul lain membacanya lewat api platform.
 [modules.platform]

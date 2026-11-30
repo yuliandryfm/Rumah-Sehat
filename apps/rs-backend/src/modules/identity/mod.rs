@@ -8,6 +8,9 @@
 //!   `authz::SessionGuard`, dengan cache Valkey dan cadangan PostgreSQL (ADR-011 butir 8, KU-10,
 //!   US-103 AC5, RT-18).
 //!
+//! - F1-T50/F1-T51: pendaftaran pasien `POST /patient/v1/registrations` dan kirim ulang verifikasi `POST
+//!   /patient/v1/email-verifications` (`registration`, `http`): niat dan job ke worker IdP (ADR-030), tanpa
+//!   klien Admin REST di `api`; kuota email per alamat `quota`; email "sudah punya akun" `notice`.
 //! - F1-T65: akun dan sub-peran admin Ruang Sehat (US-208): aturan murni `admin_domain`, query
 //!   `admin_repo`, use case `admin_service` (bootstrap Super Admin pertama dengan persetujuan orang kedua,
 //!   buat akun + undangan, ubah sub-peran, nonaktifkan), dan aktivasi pertama di pengambil event.
@@ -37,7 +40,9 @@ mod corporate_hr_invite;
 mod corporate_hr_repo;
 mod corporate_hr_service;
 mod domain;
+mod email;
 mod error;
+mod http;
 mod idp_config;
 mod idp_domain;
 mod idp_repo;
@@ -46,6 +51,12 @@ mod idp_worker;
 mod idp_worker_client;
 mod jobs;
 mod keycloak;
+mod notice;
+mod policy;
+mod quota;
+mod rate;
+mod registration;
+mod registration_expiry;
 mod repo;
 mod service;
 
@@ -56,4 +67,10 @@ use authz::PolicyRouter;
 /// dengan kebijakannya (KEPUTUSAN-127).
 pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
     corporate_hr_http::router()
+}
+
+/// Rute API pasien tanpa login modul ini (`openapi/pasien.json`): pendaftaran dan kirim ulang verifikasi,
+/// masing-masing dengan kebijakannya (KEPUTUSAN-127).
+pub(crate) fn patient_router() -> PolicyRouter<AppState> {
+    http::router()
 }

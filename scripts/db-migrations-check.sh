@@ -899,7 +899,9 @@ CONTAINER="rs-db-migrations-check-$$-$RANDOM"
 # Port hanya di loopback; password superuser acak sekali pakai (tidak dipakai: soket trust).
 # Password lewat --env-file (mode 600 di direktori kerja), tidak terlihat di daftar proses.
 ( umask 077 && printf 'POSTGRES_PASSWORD=sekali-pakai-%s\n' "$(acak)" >"$KERJA/pg.env" )
-docker run -d --rm --name "$CONTAINER" -p 127.0.0.1::5432 --env-file "$KERJA/pg.env" "$IMAGE" >/dev/null
+# Data klaster di tmpfs, bukan volume anonim di disk (KEPUTUSAN-584, sama dengan scripts/db-ephemeral.sh).
+docker run -d --rm --name "$CONTAINER" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql:rw,size=2g \
+  --env-file "$KERJA/pg.env" "$IMAGE" >/dev/null
 rm -f "$KERJA/pg.env"
 tunggu_siap
 PORT="$(docker port "$CONTAINER" 5432/tcp | sed -n 's/^127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p' | sed -n '1p')"

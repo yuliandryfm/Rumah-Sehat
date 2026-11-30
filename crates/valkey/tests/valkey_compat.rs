@@ -27,6 +27,33 @@ async fn server_is_valkey_9_1_3() {
     );
 }
 
+// trace: US-101 AC2b, AC3 (1 email/60 detik dan 5/60 menit per alamat; F1-T50)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn send_quota_enforces_cooldown_and_window_atomically() {
+    let c = ValkeyContainer::start();
+    let v = c.client(OP);
+    let window = Duration::from_secs(3600);
+    let take = |cd: &'static str| {
+        let v = v.clone();
+        async move {
+            v.take_send_quota(cd, Duration::from_millis(300), "q:jam", 2, window)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(take("q:cd").await, "pertama diizinkan");
+    assert!(!take("q:cd").await, "dalam jeda ditolak");
+    // Penolakan tidak menambah hitungan jam.
+    assert_eq!(v.get("q:jam").await.unwrap(), Some(b"1".to_vec()));
+    let ttl = v.ttl("q:jam").await.unwrap().unwrap();
+    assert!(ttl > Duration::from_secs(3500) && ttl <= window, "{ttl:?}");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(take("q:cd").await, "setelah jeda diizinkan");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!take("q:cd").await, "batas jendela (2) tercapai");
+    assert_eq!(v.get("q:jam").await.unwrap(), Some(b"2".to_vec()));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn commands_used_by_identity_behave_as_expected() {
     let c = ValkeyContainer::start();

@@ -21,7 +21,7 @@
 //!   berubah (`FieldRule::name_only`), minimisasi data pribadi; nilai bertipe (status, `is_default`)
 //!   dicatat apa adanya.
 
-use super::api::{AddressInput, AddressView, ProfileInput, ProfileView};
+use super::api::{AddressInput, AddressView, ProfileConfirmInput, ProfileInput, ProfileView};
 use super::domain::{
     IdentityStatus, TriggerType, VerificationActor, VerificationRules, VerificationStatus,
 };
@@ -59,6 +59,7 @@ pub(super) static PROFILE_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("birth_date"),
         FieldRule::name_only("sex"),
         FieldRule::name_only("phone"),
+        FieldRule::name_only("profile_confirmed_at"),
     ],
 );
 
@@ -126,6 +127,7 @@ fn view(p: OwnProfile) -> Result<ProfileView, ProfileError> {
         sex: p.sex,
         phone: p.phone,
         identity_status: status.as_str(),
+        confirmed_at: p.profile_confirmed_at,
     })
 }
 
@@ -328,6 +330,106 @@ pub(super) async fn update_profile(
                 security::status_projection_mismatch("identity_verification_request", account_id);
             }
         }
+    }
+    get_profile(s, principal).await
+}
+
+/// Pengaman berlapis (defence in depth): koreksi nama atau tanggal lahir saat konfirmasi ditolak
+/// (`TransitionConflict`) bila identitas sudah pernah diajukan, karena mengubahnya harus memicu verifikasi ulang
+/// lewat `PUT /profile`.
+///
+/// Catatan jujur: sejak pagar `4090206` (KEPUTUSAN-536) pengajuan identitas hanya bisa terjadi SESUDAH konfirmasi,
+/// sehingga lewat HTTP cabang ini tidak dapat dicapai (status identitas selalu `NotUploaded` selama belum
+/// terkonfirmasi, dan yang sudah terkonfirmasi ditolak lebih dulu). Dipertahankan untuk data yang masuk lewat jalur
+/// lain (migrasi, perbaikan data, pagar yang kelak dilonggarkan); dijaga test unit.
+fn confirm_correction_allowed(
+    identity_fields_changed: bool,
+    status: IdentityStatus,
+) -> Result<(), ProfileError> {
+    if identity_fields_changed && status != IdentityStatus::NotUploaded {
+        Err(ProfileError::TransitionConflict)
+    } else {
+        Ok(())
+    }
+}
+
+/// Konfirmasi sekali data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,
+/// KEPUTUSAN-524 s.d. KEPUTUSAN-526). Pasien menegaskan nilai yang tampil atau mengoreksinya. Atomik dalam satu transaksi teraudit:
+/// koreksi (bila ada), `patient.profile_confirmed_at`, dan event E-10 `patient_profile_confirmed` (nama field saja).
+/// Bukti persetujuan pendaftaran (E-13, T) tidak diubah dan tidak dicatat ulang: persetujuan "ditautkan" ke
+/// konfirmasi ini. Sudah terkonfirmasi, atau koreksi nama/tanggal lahir saat identitas sudah diajukan (butuh
+/// verifikasi ulang lewat `PUT /profile`) = `TransitionConflict` (409 `4090001`).
+pub(super) async fn confirm_profile(
+    s: &super::api::IdentityServices,
+    principal: &Principal,
+    route: &str,
+    input: &ProfileConfirmInput<'_>,
+) -> Result<ProfileView, ProfileError> {
+    let wib = UtcOffset::from_hms(7, 0, 0).map_err(|_| ProfileError::Internal("offset"))?;
+    let now = s.clock.now();
+    let today_wib = now.to_offset(wib).date();
+    let mut errors = Errors::default();
+    let full_name = errors.take(normalize_name("full_name", input.full_name, "Nama lengkap"));
+    let birth_date = errors.take(parse_birth_date(input.birth_date, today_wib));
+    let sex = errors.take(parse_sex(input.sex));
+    errors.into_result().map_err(ProfileError::Validation)?;
+    let (Some(full_name), Some(birth_date), Some(sex)) = (full_name, birth_date, sex) else {
+        return Err(ProfileError::Internal("validation"));
+    };
+    let ip = client_ip(principal, route)?;
+    let account_id = principal.account_id();
+    let context = audit_context(principal, ip);
+    let event_actor = principal.clone();
+    let result = in_audited_tx(&s.pool, s.clock.as_ref(), move |conn| {
+        Box::pin(async move {
+            let before = repo::lock_own_profile(conn, account_id)
+                .await?
+                .ok_or(ProfileError::NotFound)?;
+            if before.profile_confirmed_at.is_some() {
+                return Err(Abort::Error(ProfileError::TransitionConflict));
+            }
+            let name_changed = before.full_name != full_name;
+            let birth_changed = before.birth_date != birth_date;
+            let sex_changed = before.sex != sex;
+            confirm_correction_allowed(name_changed || birth_changed, identity_status(&before)?)
+                .map_err(Abort::Error)?;
+            if name_changed || birth_changed || sex_changed {
+                repo::update_owner_profile(
+                    conn,
+                    before.care_recipient_id,
+                    &full_name,
+                    birth_date,
+                    sex,
+                    account_id,
+                )
+                .await?;
+            }
+            repo::confirm_patient_profile(conn, before.patient_id, account_id, now).await?;
+            let mut event = AuditEvent::new(
+                EventCode::E10,
+                code("patient_profile_confirmed")?,
+                super::service::actor(&event_actor)?,
+                ObjectRef::with_uuid(&PROFILE_POLICY, before.care_recipient_id),
+            )
+            .subject(Subject::care_recipient(before.care_recipient_id))
+            .outcome(Outcome::success())
+            .context(&context)
+            .change(FieldChange::changed("profile_confirmed_at"));
+            for (changed, name) in [
+                (name_changed, "full_name"),
+                (birth_changed, "birth_date"),
+                (sex_changed, "sex"),
+            ] {
+                if changed {
+                    event = event.change(FieldChange::changed(name));
+                }
+            }
+            Ok(((), vec![event]))
+        })
+    })
+    .await;
+    if let Err(e) = result {
+        audited(e)?;
     }
     get_profile(s, principal).await
 }
@@ -761,6 +863,26 @@ pub(super) async fn delete_address(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // trace: US-101 AC1d (KEPUTUSAN-536): cabang pengaman koreksi saat identitas sudah diajukan; tidak terjangkau
+    // lewat HTTP karena pagar 4090206, maka dijaga di sini
+    #[test]
+    fn correction_of_name_or_birth_date_is_refused_once_identity_was_submitted() {
+        for status in [
+            IdentityStatus::Pending,
+            IdentityStatus::Approved,
+            IdentityStatus::Rejected,
+        ] {
+            assert!(matches!(
+                confirm_correction_allowed(true, status),
+                Err(ProfileError::TransitionConflict)
+            ));
+            // Hanya menegaskan nilai yang sama (atau mengubah jenis kelamin saja) tetap boleh.
+            assert!(confirm_correction_allowed(false, status).is_ok());
+        }
+        assert!(confirm_correction_allowed(true, IdentityStatus::NotUploaded).is_ok());
+        assert!(confirm_correction_allowed(false, IdentityStatus::NotUploaded).is_ok());
+    }
 
     // trace: ADR-009 butir 7 (daftar izin before/after sah); PRD §7.3 (tanpa data terlarang)
     #[test]

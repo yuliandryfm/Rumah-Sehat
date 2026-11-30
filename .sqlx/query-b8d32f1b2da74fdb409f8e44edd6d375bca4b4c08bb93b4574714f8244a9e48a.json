@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.patient (id, account_id, processing_status, profile_confirmed_at) VALUES ($1, $2, 'normal', CASE WHEN $3 THEN now() END)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b8d32f1b2da74fdb409f8e44edd6d375bca4b4c08bb93b4574714f8244a9e48a"
+}

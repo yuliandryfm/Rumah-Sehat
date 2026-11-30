@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n                 (SELECT count(*) FROM app.account a\n                   WHERE a.idp_realm = 'pasien' AND lower(a.email) = lower($1)) AS \"accounts!\",\n                 (SELECT count(*) FROM app.patient p\n                   WHERE p.account_id IN (SELECT a.id FROM app.account a\n                                           WHERE a.idp_realm = 'pasien' AND lower(a.email) = lower($1))) AS \"patients!\",\n                 (SELECT count(*) FROM app.care_recipient c\n                   WHERE c.patient_id IN (SELECT p.id FROM app.patient p\n                                           WHERE p.account_id IN (SELECT a.id FROM app.account a\n                                                                   WHERE a.idp_realm = 'pasien'\n                                                                     AND lower(a.email) = lower($1)))) AS \"recipients!\",\n                 (SELECT count(*) FROM app.idp_provisioning_intent i\n                   WHERE i.account_id IN (SELECT a.id FROM app.account a\n                                           WHERE a.idp_realm = 'pasien' AND lower(a.email) = lower($1))) AS \"intents!\",\n                 (SELECT count(*) FROM app.job j\n                   WHERE j.job_type LIKE 'idp\\_%'\n                     AND (j.payload ->> 'intent_id')::uuid IN (\n                           SELECT i.id FROM app.idp_provisioning_intent i\n                            WHERE i.account_id IN (SELECT a.id FROM app.account a\n                                                    WHERE a.idp_realm = 'pasien'\n                                                      AND lower(a.email) = lower($1)))) AS \"jobs!\",\n                 (SELECT count(*) FROM app.consent_record r\n                   WHERE r.patient_id IN (SELECT p.id FROM app.patient p\n                                           WHERE p.account_id IN (SELECT a.id FROM app.account a\n                                                                   WHERE a.idp_realm = 'pasien'\n                                                                     AND lower(a.email) = lower($1)))) AS \"consents!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "accounts!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "patients!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "recipients!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "intents!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "jobs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "consents!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "52d7fb3a85e47e65049dd4fd95e6294c229bcb0268b5e739ac222e880d1d1d1e"
+}

@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT purpose AS \"purpose!\", origin_intent_id FROM app.idp_provisioning_intent\n            WHERE account_id = $1 AND operation = 'delete_orphan'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "purpose!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "idp_provisioning_intent",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "origin_intent_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "idp_provisioning_intent",
+            "name": "origin_intent_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "84ec3b2bc7cb786be03e34ec1ff677217c1c91ff4cb180664fd895745391a100"
+}

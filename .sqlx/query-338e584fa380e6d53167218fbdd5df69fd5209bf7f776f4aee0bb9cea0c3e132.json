@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id) VALUES ($1, $2, 2, 'pending', 'succeeded', 'system', $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "338e584fa380e6d53167218fbdd5df69fd5209bf7f776f4aee0bb9cea0c3e132"
+}

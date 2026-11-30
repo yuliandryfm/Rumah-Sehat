@@ -5,13 +5,25 @@
 # `client_secret`; path = IDP_WORKER_KV_PATH_<REALM>). Tidak ada hak tulis, daftar, hapus, atau metadata:
 # rotasi rahasia dilakukan operator lewat skrip deploy, bukan proses ini.
 #
-# Langkah ini hanya realm `korporat` (CR-026). Realm `pasien` dan `admin` ditambahkan saat alurnya dipindahkan ke
-# worker (ADR-030 "Perubahan implementasi" langkah 5-6), dengan path yang sama polanya.
+# Realm `korporat` (CR-026) dan `pasien` (F1-T50/F1-T51, KEPUTUSAN-495). Realm `admin` ditambahkan saat alurnya
+# dipindahkan ke worker (ADR-030 "Perubahan implementasi" langkah 5), dengan path yang sama polanya.
 #
 # Policy `rs-api.hcl` TIDAK boleh memuat path ini (diuji apps/rs-backend/tests/identity_idp_openbao_policy.rs).
 # Penerapan ke OpenBao staging/production lewat skrip deploy bastion (ADR-021, ADR-025); belum diotomatiskan di
 # repo ini `[TIDAK DIKETAHUI]` nama metode auth identitas proses (AppRole/token per host, KEPUTUSAN-79).
 
 path "secret/data/rs/keycloak/korporat/idp-worker" {
+  capabilities = ["read"]
+}
+
+path "secret/data/rs/keycloak/pasien/idp-worker" {
+  capabilities = ["read"]
+}
+
+# Kunci IAM SES KHUSUS worker untuk email aplikasi "Anda sudah punya akun" (F1-T50, review keamanan S3;
+# `NOTICE_SES_CREDENTIALS_KV_PATH`, field `access_key_id` dan `secret_access_key`). Entri sengaja terpisah dari
+# `ruang-sehat/ses/email-relay` (relay email Keycloak): kompromi worker tidak membuka kunci relay, dan sebaliknya.
+# Hanya baca; rotasi lewat skrip deploy.
+path "secret/data/rs/ses/notice-worker" {
   capabilities = ["read"]
 }

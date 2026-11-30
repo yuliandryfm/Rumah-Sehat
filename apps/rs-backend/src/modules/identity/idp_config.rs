@@ -24,9 +24,9 @@ pub const DEFAULT_IDP_WORKER_CLIENT_ID: &str = "rs-backend-idp-worker";
 /// Nama field rahasia di entri KV.
 pub const IDP_WORKER_KV_FIELD: &str = "client_secret";
 
-/// Realm yang boleh disediakan worker pada langkah ini (ADR-030 fokus realm `korporat`, CR-026; realm `pasien`
-/// dan `admin` tetap memakai alur F1-T50/T51/T65 sampai dipindahkan).
-pub const IDP_WORKER_ALLOWED_REALMS: &[IdpRealm] = &[IdpRealm::Korporat];
+/// Realm yang boleh disediakan worker pada langkah ini: `korporat` (CR-026) dan `pasien` (F1-T50/F1-T51,
+/// KEPUTUSAN-495). Realm `admin` tetap memakai alur F1-T65 sampai dipindahkan (TD-26).
+pub const IDP_WORKER_ALLOWED_REALMS: &[IdpRealm] = &[IdpRealm::Korporat, IdpRealm::Pasien];
 
 /// Daftar realm worker IdP (boleh kosong).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -349,10 +349,32 @@ mod tests {
 
     #[test]
     fn only_allowed_realms_are_accepted() {
-        for bad in ["pasien", "admin", "korporat,korporat", "rme", "Korporat"] {
+        for bad in ["admin", "korporat,korporat", "rme", "Korporat", "nakes"] {
             assert!(bad.parse::<IdpRealms>().is_err(), "{bad}");
         }
+        let both = "korporat, pasien".parse::<IdpRealms>().unwrap();
+        assert_eq!(both.realms(), &[IdpRealm::Korporat, IdpRealm::Pasien]);
         assert!("".parse::<IdpRealms>().unwrap().realms().is_empty());
+    }
+
+    // trace: ADR-030 langkah 3, KEPUTUSAN-495 (realm pasien wajib punya path KV sendiri, gagal-tertutup)
+    #[test]
+    fn patient_realm_requires_its_own_kv_path() {
+        let base = [
+            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18080"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:18200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis-worker"),
+            (
+                "IDP_WORKER_KV_PATH_KORPORAT",
+                "rs/keycloak/korporat/idp-worker",
+            ),
+        ];
+        let mut both = base.to_vec();
+        both.push(("IDP_WORKER_REALMS", "korporat,pasien"));
+        assert!(IdpWorkerConfig::load(&EnvSource::from_pairs(both.clone())).is_err());
+        both.push(("IDP_WORKER_KV_PATH_PASIEN", "rs/keycloak/pasien/idp-worker"));
+        let c = IdpWorkerConfig::load(&EnvSource::from_pairs(both)).unwrap();
+        assert_eq!(c.realms.realms(), &[IdpRealm::Korporat, IdpRealm::Pasien]);
     }
 
     #[tokio::test]

@@ -95,7 +95,8 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('consent_item', 'tg_consent_item_published_lock'),                   -- F1-T19, §4.2 (3d)
                                              ('partner_service_offer', 'tg_partner_service_offer_immutable_ids'),  -- C8, KEPUTUSAN-571
                                              ('service_type', 'tg_service_type_immutable_code'),                   -- C8, KEPUTUSAN-571
-                                             ('consent_record', 'tg_consent_record_server_time'))));               -- F1-T19, jam server
+                                             ('consent_record', 'tg_consent_record_server_time'),                -- F1-T19, jam server
+                                             ('patient', 'tg_patient_profile_confirmed_once'))));               -- F1-T50, konfirmasi satu arah (KEPUTUSAN-525)
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;

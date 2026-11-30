@@ -18,6 +18,7 @@
 # db/migrations/audit sebagai role dinamis tiruan dengan SET role = rs_audit_migration):
 #   RS_TEST_DB_AUDIT_WRITER_URL    login rs_audit_writer_login (relay: INSERT + audit.fn_chain_head)
 #   RS_TEST_DB_AUDIT_VERIFIER_URL  login rs_audit_verifier_login (audit-verify)
+#   RS_TEST_DB_AUDIT_READER_URL    login rs_audit_reader_login (api backoffice: halaman Audit Log, hanya SELECT; US-1502)
 #   RS_TEST_DB_AUDIT_TAMPER_URL    superuser kontainer di ruang_sehat_audit: HANYA untuk test manipulasi
 #                                  event (trigger penolak dilewati, klarifikasi T-22), bukan hak runtime
 #   AUDIT_DATABASE_URL             role dinamis pemilik skema audit: metadata makro sqlx crate audit-store
@@ -91,7 +92,11 @@ CONTAINER="rs-db-ephemeral-$$-$RANDOM"
 # RS_TEST_DB_AUDIT_TAMPER_URL (test manipulasi audit F1-T25); penyiapan lain lewat soket trust.
 SU_PW="sekali-pakai-$(acak)"
 (umask 077 && printf 'POSTGRES_PASSWORD=%s\n' "$SU_PW" >"$KERJA/pg.env")
-docker run -d --rm --name "$CONTAINER" -p 127.0.0.1::5432 --env-file "$KERJA/pg.env" "$IMAGE" >/dev/null
+# Data klaster di tmpfs (RAM), bukan volume anonim dari VOLUME /var/lib/postgresql di image: setiap run
+# sebelumnya meninggalkan satu volume Docker di disk (puluhan GB per hari bila banyak verify, KEPUTUSAN-584).
+# Perilaku PostgreSQL sama (fsync tetap aktif); hanya media penyimpanan sementara yang berubah.
+docker run -d --rm --name "$CONTAINER" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql:rw,size=2g \
+  --env-file "$KERJA/pg.env" "$IMAGE" >/dev/null
 rm -f "$KERJA/pg.env"
 siap=""
 for _ in $(seq 1 90); do
@@ -166,6 +171,7 @@ APP_PW="$(acak)"
 RELAY_PW="$(acak)"
 WRITER_PW="$(acak)"
 VERIFIER_PW="$(acak)"
+READER_PW="$(acak)"
 # Nilai lewat stdin (bukan argumen proses yang terlihat di daftar proses); hanya karakter heksadesimal.
 if ! out="$(
   {
@@ -174,6 +180,7 @@ if ! out="$(
     echo "SELECT format('ALTER ROLE rs_audit_relay_login PASSWORD %L', '$RELAY_PW') \\gexec"
     echo "SELECT format('ALTER ROLE rs_audit_writer_login PASSWORD %L', '$WRITER_PW') \\gexec"
     echo "SELECT format('ALTER ROLE rs_audit_verifier_login PASSWORD %L', '$VERIFIER_PW') \\gexec"
+    echo "SELECT format('ALTER ROLE rs_audit_reader_login PASSWORD %L', '$READER_PW') \\gexec"
   } | psql_su postgres 2>&1
 )"; then
   echo "db-ephemeral: pengaturan password role login gagal: $out" >&2
@@ -185,6 +192,7 @@ export RS_TEST_DB_RELAY_URL="postgres://rs_audit_relay_login:$RELAY_PW@127.0.0.1
 export RS_TEST_DB_OWNER_URL="$OWNER_URL"
 export RS_TEST_DB_AUDIT_WRITER_URL="postgres://rs_audit_writer_login:$WRITER_PW@127.0.0.1:$PORT/ruang_sehat_audit?sslmode=disable"
 export RS_TEST_DB_AUDIT_VERIFIER_URL="postgres://rs_audit_verifier_login:$VERIFIER_PW@127.0.0.1:$PORT/ruang_sehat_audit?sslmode=disable"
+export RS_TEST_DB_AUDIT_READER_URL="postgres://rs_audit_reader_login:$READER_PW@127.0.0.1:$PORT/ruang_sehat_audit?sslmode=disable"
 export RS_TEST_DB_AUDIT_TAMPER_URL="postgres://postgres:$SU_PW@127.0.0.1:$PORT/ruang_sehat_audit?sslmode=disable"
 export AUDIT_DATABASE_URL="$AUDIT_OWNER_URL"
 echo "db-ephemeral: $IMAGE di 127.0.0.1:$PORT, migrasi db/migrations/app dan db/migrations/audit diterapkan" >&2
