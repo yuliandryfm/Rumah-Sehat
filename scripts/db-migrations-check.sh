@@ -102,7 +102,7 @@ if [ "$VERSI_AKTIF" != "$SQLX_VERSI" ]; then
 fi
 # Test per tabel database ruang_sehat (struktur khusus + perilaku role sungguhan), satu berkas per
 # task migrasi (F1-T16 dst.). Daftar eksplisit: berkas yang hilang GAGAL, tidak dilewati diam-diam.
-TEST_TABEL_APP="db/test/tabel-app-a1.sql db/test/tabel-app-a19.sql db/test/tabel-app-a2.sql db/test/tabel-app-a3.sql db/test/tabel-app-a15.sql db/test/tabel-app-a20.sql"
+TEST_TABEL_APP="db/test/tabel-app-a1.sql db/test/tabel-app-a19.sql db/test/tabel-app-a2.sql db/test/tabel-app-a3.sql db/test/tabel-app-a15.sql db/test/tabel-app-a16.sql db/test/tabel-app-a20.sql"
 # Test per tabel database audit (F1-T21 dst.), dijalankan ke ruang_sehat_audit dan rme_audit.
 TEST_TABEL_AUDIT="db/test/tabel-audit-b.sql"
 for f in db/test/lib.sql db/test/katalog.sql db/test/util-app.sql db/test/kelas-app.sql \
@@ -899,7 +899,9 @@ CONTAINER="rs-db-migrations-check-$$-$RANDOM"
 # Port hanya di loopback; password superuser acak sekali pakai (tidak dipakai: soket trust).
 # Password lewat --env-file (mode 600 di direktori kerja), tidak terlihat di daftar proses.
 ( umask 077 && printf 'POSTGRES_PASSWORD=sekali-pakai-%s\n' "$(acak)" >"$KERJA/pg.env" )
-docker run -d --rm --name "$CONTAINER" -p 127.0.0.1::5432 --env-file "$KERJA/pg.env" "$IMAGE" >/dev/null
+# Data klaster di tmpfs, bukan volume anonim di disk (KEPUTUSAN-584, sama dengan scripts/db-ephemeral.sh).
+docker run -d --rm --name "$CONTAINER" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql:rw,size=2g \
+  --env-file "$KERJA/pg.env" "$IMAGE" >/dev/null
 rm -f "$KERJA/pg.env"
 tunggu_siap
 PORT="$(docker port "$CONTAINER" 5432/tcp | sed -n 's/^127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p' | sed -n '1p')"

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.complaint_ticket_state (complaint_ticket_id, status, version, updated_at) VALUES ($1, $2, 1, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3c2499ce3da6dcc62b2dca1c4b43088553b2787529340e0bbaf171f47cd97956"
+}

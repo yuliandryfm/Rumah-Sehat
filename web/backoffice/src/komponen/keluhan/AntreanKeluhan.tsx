@@ -1,0 +1,141 @@
+"use client";
+
+import { Alert, Badge, Button, Card } from "@rs/ui";
+import Link from "next/link";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { buatKlienKeluhan, type Gagal, type KlienKeluhan } from "../../lib/keluhan/klien.ts";
+import {
+  LABEL_KATEGORI,
+  LABEL_STATUS,
+  NADA_STATUS,
+  URUTAN_STATUS,
+  formatWib,
+  type ItemKeluhan,
+  type StatusTiket,
+} from "../../lib/keluhan/model.ts";
+import { LayarTanpaAksesKeluhan } from "./LayarTanpaAksesKeluhan.tsx";
+
+export interface AntreanKeluhanProps {
+  readonly csrfToken: string;
+  /** Hanya untuk test. */
+  readonly klien?: KlienKeluhan;
+}
+
+/** Antrean keluhan pasien (US-1104 AC1): terlama dulu; bawaan semua yang belum Selesai. */
+export function AntreanKeluhan({ csrfToken, klien }: AntreanKeluhanProps) {
+  const api = useMemo(() => klien ?? buatKlienKeluhan(csrfToken), [klien, csrfToken]);
+  const [status, setStatus] = useState<StatusTiket | "">("");
+  const [item, setItem] = useState<readonly ItemKeluhan[] | null>(null);
+  const [berikut, setBerikut] = useState<string | null>(null);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const idStatus = useId();
+  /** Nomor permintaan terakhir: jawaban yang datang terlambat (filter sudah berganti) dibuang, bukan menimpa daftar. */
+  const urutan = useRef(0);
+
+  const muat = useCallback(
+    async (filter: StatusTiket | "", cursor?: string) => {
+      // Permintaan tanpa cursor (filter baru) membuka urutan baru; "muat lebih banyak" memakai urutan yang sedang berjalan.
+      const nomor = cursor === undefined ? ++urutan.current : urutan.current;
+      const h = await api.antrean(filter === "" ? undefined : filter, cursor);
+      if (nomor !== urutan.current) return;
+      if (!h.ok) {
+        setGalat(h);
+        if (cursor === undefined) setItem(null);
+        return;
+      }
+      setGalat(null);
+      setItem((lama) => (cursor === undefined || lama === null ? h.data.items : [...lama, ...h.data.items]));
+      setBerikut(h.data.hasMore ? h.data.nextCursor : null);
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    setItem(null);
+    void muat(status);
+  }, [muat, status]);
+
+  if (galat?.status === 403) return <LayarTanpaAksesKeluhan />;
+
+  return (
+    <>
+      <h1>Keluhan pasien</h1>
+      <p className="bo-bantu">
+        Urut dari yang paling lama berada di statusnya. Isi keluhan hanya terlihat di halaman tiket. Semua waktu dalam WIB.
+      </p>
+      <div className="bo-filter-baris">
+        <div className="rs-field bo-filter">
+          <label className="rs-field__label" htmlFor={idStatus}>
+            Status
+          </label>
+          <select
+            id={idStatus}
+            className="rs-field__input"
+            value={status}
+            onChange={(e) => { setStatus(e.target.value as StatusTiket | ""); }}
+          >
+            <option value="">Belum selesai</option>
+            {URUTAN_STATUS.map((s) => (
+              <option key={s} value={s}>
+                {LABEL_STATUS[s]}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {galat === null ? null : (
+        <Alert variant="danger" title="Antrean gagal dimuat">
+          {galat.pesan}
+        </Alert>
+      )}
+      {item === null && galat === null ? (
+        <Card loading aria-label="Memuat antrean" />
+      ) : item !== null && item.length === 0 ? (
+        <Card>
+          <h2>Antrean kosong</h2>
+          <p>Tidak ada tiket dengan status ini.</p>
+        </Card>
+      ) : item === null ? null : (
+        <div className="bo-tabel-bungkus">
+          <table className="bo-tabel">
+            <caption className="bo-sr">Antrean keluhan pasien</caption>
+            <thead>
+              <tr>
+                <th scope="col">Nomor tiket</th>
+                <th scope="col">Kategori</th>
+                <th scope="col">Status</th>
+                <th scope="col">Di status ini sejak (WIB)</th>
+                <th scope="col">Dibuat (WIB)</th>
+                <th scope="col">Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {item.map((t) => (
+                <tr key={t.ticket_id}>
+                  <th scope="row">{t.ticket_number}</th>
+                  <td>{LABEL_KATEGORI[t.category] ?? t.category}</td>
+                  <td>
+                    <Badge tone={NADA_STATUS[t.status]}>{LABEL_STATUS[t.status]}</Badge>
+                  </td>
+                  <td>{formatWib(t.status_changed_at)}</td>
+                  <td>{formatWib(t.created_at)}</td>
+                  <td>
+                    <Link href={`/keluhan/${t.ticket_id}`} className="rs-btn rs-btn--secondary">
+                      Buka
+                      <span className="bo-sr"> tiket {t.ticket_number}</span>
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {berikut === null ? null : (
+            <Button variant="secondary" onClick={() => void muat(status, berikut)}>
+              Muat lebih banyak
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}

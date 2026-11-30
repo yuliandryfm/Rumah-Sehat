@@ -158,6 +158,28 @@ pub async fn care_recipient_owner(
     Ok(row.map(|r| CareRecipientOwner::new(care_recipient_id, r.account_id, r.is_account_owner)))
 }
 
+/// ID pasien milik akun `account_id`. `None` bila akun belum punya data pasien atau terhapus (ADR-003). Untuk
+/// modul yang menyimpan data per pasien (tiket keluhan, US-1103) tanpa membaca tabel `patient` langsung.
+pub async fn patient_id_of_account(
+    pool: &PgPool,
+    account_id: Uuid,
+) -> Result<Option<Uuid>, ProfileError> {
+    repo::patient_id_of_account(pool, account_id)
+        .await
+        .map_err(|_| ProfileError::Database)
+}
+
+/// ID penerima layanan pemilik akun milik pasien `patient_id` (subjek data pada event audit atas data per pasien,
+/// misalnya tiket keluhan, KEPUTUSAN-580). `None` bila tidak ada atau terhapus.
+pub async fn owner_care_recipient_of_patient(
+    pool: &PgPool,
+    patient_id: Uuid,
+) -> Result<Option<Uuid>, ProfileError> {
+    repo::owner_care_recipient_of_patient(pool, patient_id)
+        .await
+        .map_err(|_| ProfileError::Database)
+}
+
 /// Dependensi use case identitas (dirakit sekali saat start; murah dibagi lewat `Arc`).
 pub struct IdentityServices {
     pub(super) pool: PgPool,

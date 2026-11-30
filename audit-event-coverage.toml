@@ -218,3 +218,13 @@ codes = ["E13"]
 tests = [
   "apps/rs-backend/tests/privacy_consent_text.rs::other_modules_read_active_text_check_selection_and_record_consent_with_e13",
 ]
+
+# E-05 tiket keluhan (US-1103/US-1104, KEPUTUSAN-580): staf membuka isi tiket (berhasil, di-commit sebelum isi
+# didekripsi, tanpa teks pesan) dan pasien mencoba membuka atau membalas tiket pasien lain (hasil gagal, KU-03).
+[[emitter]]
+file = "apps/rs-backend/src/modules/content_support/complaint_service.rs"
+codes = ["E05"]
+tests = [
+  "apps/rs-backend/tests/support_complaints.rs::staff_opening_a_ticket_records_e05_without_text_and_patient_own_view_is_not_audited",
+  "apps/rs-backend/tests/support_complaints.rs::patient_cannot_see_or_reply_to_another_patients_ticket",
+]

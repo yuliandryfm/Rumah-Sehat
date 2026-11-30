@@ -321,7 +321,8 @@ if [ "$MODE" = "ephemeral" ]; then
   fi
   CONTAINER="rs-db-roles-check-$$-$RANDOM"
   # Password superuser acak sekali pakai hanya karena image mewajibkannya; tidak dipakai (soket trust).
-  docker run -d --rm --network none --name "$CONTAINER" \
+  # Data klaster di tmpfs, bukan volume anonim di disk (KEPUTUSAN-584, sama dengan scripts/db-ephemeral.sh).
+  docker run -d --rm --network none --name "$CONTAINER" --tmpfs /var/lib/postgresql:rw,size=2g \
     -e POSTGRES_PASSWORD="sekali-pakai-$RANDOM$RANDOM$RANDOM" "$IMAGE" >/dev/null
   tunggu_siap "$CONTAINER"
   echo "  kontainer $CONTAINER ($IMAGE), satu klaster untuk app + audit + rme"

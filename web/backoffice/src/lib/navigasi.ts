@@ -32,6 +32,7 @@ export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/verifikasi", label: "Verifikasi identitas", untuk: ["Verifikator"] },
   { href: "/verifikasi-perusahaan", label: "Verifikasi perusahaan", untuk: ["Verifikator"] },
   { href: "/audit-log", label: "Audit log", untuk: ["Auditor", "Super Admin"] },
+  { href: "/keluhan", label: "Keluhan pasien", untuk: ["Layanan Pelanggan"] },
   { href: "/kelola-admin", label: "Kelola admin", untuk: ["Super Admin"] },
 ];
 
