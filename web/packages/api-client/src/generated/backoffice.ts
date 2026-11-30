@@ -1430,7 +1430,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 4090101: mengubah sub-peran akun sendiri. 4090102: Super Admin aktif terakhir. 4090103: Auditor aktif terakhir. 4090001: akun nonaktif. */
+            /** @description 4090101: mengubah sub-peran akun sendiri. 4090103: Auditor aktif terakhir (4090102 tidak dapat terjadi di rute ini: pelaku selalu tetap Super Admin). 4090001: akun nonaktif. */
             409: {
                 headers: {
                     [name: string]: unknown;

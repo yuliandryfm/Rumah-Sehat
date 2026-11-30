@@ -194,6 +194,27 @@ async fn events(pool: &PgPool, id: Uuid) -> Vec<Value> {
         .collect()
 }
 
+/// Event E-11 hasil gagal untuk objek `id` dengan kode alasan `reason`: lengkap menurut PRD §7.2, tanpa
+/// email, nama, atau NIK, dan `actor_account_id` = pelaku.
+async fn assert_rejection_audited(pool: &PgPool, id: Uuid, actor: Uuid, reason: &str) {
+    let evs = events(pool, id).await;
+    let hit: Vec<Value> = evs
+        .into_iter()
+        .filter(|e| {
+            e["outcome"] == "failure"
+                && e["outcome_reason_code"] == reason
+                && e["action_name"] == "sub_role_change_rejected"
+        })
+        .collect();
+    assert!(!hit.is_empty(), "event gagal {reason} tidak tercatat");
+    audit_support::assert_events_complete(&hit, &["e_11"]);
+    for e in &hit {
+        assert_eq!(e["actor_account_id"], actor.hyphenated().to_string());
+    }
+    let text = serde_json::to_string(&hit).unwrap();
+    assert!(!text.contains("@example.com") && !text.contains("Admin Sintetis"));
+}
+
 fn field_codes(r: &Resp) -> Vec<String> {
     r.json()["errors"]
         .as_array()
@@ -389,6 +410,7 @@ async fn business_rules_are_enforced_with_registered_codes() {
         r.body
     );
     assert_eq!(active_roles(&f.pool, sa).await, ["super_admin"]);
+    assert_rejection_audited(&f.relay, sa, sa, "self_role_change").await;
 
     // AC7: Auditor aktif terakhir. Pastikan hanya satu Auditor aktif dengan menonaktifkan sisa.
     sqlx::query!(
@@ -414,6 +436,7 @@ async fn business_rules_are_enforced_with_registered_codes() {
         r.body
     );
     assert_eq!(active_roles(&f.pool, auditor).await, ["auditor"]);
+    assert_rejection_audited(&f.relay, auditor, sa, "last_auditor").await;
 
     // AC6: Auditor tidak digabung sub-peran lain (pemisahan tugas).
     let (staff, _) = f.admin(&[AdminSubRole::Content]).await;
@@ -424,6 +447,7 @@ async fn business_rules_are_enforced_with_registered_codes() {
     assert_eq!(r.status, 422, "{}", r.body);
     assert_eq!(field_codes(&r), ["auditor_exclusive"]);
     assert!(r.body.contains("Pemisahan tugas"));
+    assert_rejection_audited(&f.relay, staff, sa, "auditor_not_exclusive").await;
 
     // Kosong, tidak dikenal, tidak berubah, isian asing.
     let r = f.put(&s, &token, &json!({"sub_roles": []})).await;
@@ -478,10 +502,11 @@ async fn business_rules_are_enforced_with_registered_codes() {
         .await;
     assert_eq!(r.status, 404);
     assert_eq!(active_roles(&f.pool, staff).await, ["content"]);
-    assert!(
-        events(&f.relay, staff).await.is_empty(),
-        "penolakan tidak menulis audit perubahan"
-    );
+    // Penolakan aturan hanya menulis event hasil gagal, tidak ada event perubahan sukses.
+    let evs = events(&f.relay, staff).await;
+    assert!(!evs.is_empty());
+    assert!(evs.iter().all(|e| e["outcome"] == "failure"), "{evs:?}");
+    audit_support::assert_events_complete(&evs, &["e_11"]);
 }
 
 #[tokio::test]
@@ -512,6 +537,10 @@ async fn malformed_bodies_are_rejected_before_any_change() {
     assert_eq!(active_roles(&f.pool, target).await, ["content"]);
 }
 
+/// Status untuk Super Admin yang sub-perannya sudah dicabut tetapi tokennya masih berlaku (penegak kebijakan
+/// membaca sub-peran dari database: sub-peran tidak cocok = 403).
+const DEMOTED_STATUS: u16 = 403;
+
 #[tokio::test]
 async fn demoted_super_admin_is_rejected_even_with_a_still_valid_token() {
     let f = Fixture::new(true).await;
@@ -533,11 +562,8 @@ async fn demoted_super_admin_is_rejected_even_with_a_still_valid_token() {
             &json!({"sub_roles": ["finance"]}),
         )
         .await;
-    assert!(
-        matches!(r.status, 401 | 403),
-        "status {}: {}",
-        r.status,
-        r.body
-    );
+    assert_eq!(r.status, DEMOTED_STATUS, "{}", r.body);
     assert_eq!(active_roles(&f.pool, target).await, ["content"]);
+    let r = f.get(&token).await;
+    assert_eq!(r.status, DEMOTED_STATUS, "{}", r.body);
 }

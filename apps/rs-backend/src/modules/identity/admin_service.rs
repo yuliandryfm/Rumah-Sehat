@@ -45,6 +45,7 @@ use authn::Realm;
 use authz::{AccountStatus, AdminSubRole};
 use crypto::{Nik, NikBlindIndexKeyring};
 use foundation::{Clock, Sensitive, Uuid, new_id};
+use observability::security::{self, AccessDenial};
 use sqlx::{PgConnection, PgPool};
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -306,6 +307,12 @@ static ADMIN_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("bootstrap_approver_3_entity_id"),
     ],
 );
+
+/// Pola rute untuk security log (bukan URL berisi ID).
+const LIST_ROUTE: &str = "/backoffice/v1/admin-accounts";
+const CHANGE_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/sub-roles";
+/// Nama aksi E-11 untuk penolakan perubahan sub-peran.
+const ROLE_CHANGE_REJECTED: &str = "sub_role_change_rejected";
 
 /// Alasan pencabutan sub-peran (`rs_admin_role.delete_reason`).
 const ROLE_REVOKE_REASON: &str = "sub_role_revoked_by_super_admin";
@@ -570,6 +577,7 @@ impl AdminAccounts {
         if allowed {
             Ok(rows)
         } else {
+            security::access_denied(Some(actor), LIST_ROUTE, AccessDenial::RoleNotAllowed);
             Err(AdminRuleViolation::ActorNotSuperAdmin.into())
         }
     }
@@ -904,7 +912,7 @@ impl AdminAccounts {
         let actor_id = actor.account_id;
         let ctx = actor.context.clone();
         let now = self.clock.now();
-        let (diff, subject) = in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
+        let result = in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
             Box::pin(async move {
                 admin_repo::lock_admin_roles(conn).await?;
                 let census = census(conn).await?;
@@ -943,12 +951,67 @@ impl AdminAccounts {
                 Ok(((diff, subject), events))
             })
         })
-        .await
-        .map_err(map_tx)?;
+        .await;
+        let (diff, subject) = match result {
+            Ok(v) => v,
+            Err(AuditedTxError::Work(Work::Rule(v))) => {
+                if v == AdminRuleViolation::ActorNotSuperAdmin {
+                    security::access_denied(
+                        Some(actor_id),
+                        CHANGE_ROUTE,
+                        AccessDenial::RoleNotAllowed,
+                    );
+                }
+                self.record_rejected(actor_id, target, v, &actor.context)
+                    .await;
+                return Err(v.into());
+            }
+            Err(e) => return Err(map_tx(e)),
+        };
         if !self.cache.account_changed(&subject).await {
             tracing::error!(account_id = %target, "admin_account_cache_refresh_failed");
         }
         Ok(diff)
+    }
+
+    /// E-11 hasil gagal untuk penolakan aturan ganti sub-peran, di transaksi tersendiri dan dicoba ulang
+    /// (coding-standards §4.4 butir 3); jawaban ke pengguna tidak berubah. Isi: pelaku, akun sasaran, kode
+    /// alasan; tanpa email, nama, atau NIK.
+    async fn record_rejected(
+        &self,
+        actor_id: Uuid,
+        target: Uuid,
+        v: AdminRuleViolation,
+        ctx: &AuditContext,
+    ) {
+        let roles = match self.census_unlocked().await {
+            Ok(c) => c
+                .get(actor_id)
+                .map(|a| a.sub_roles.clone())
+                .unwrap_or_default(),
+            Err(_) => BTreeSet::new(),
+        };
+        let built = role_codes(&roles).and_then(|r| {
+            let actor = Actor::account(actor_id, code("rs_admin")?, r);
+            let e = event(EventCode::E11, ROLE_CHANGE_REJECTED, &actor, target, ctx)?;
+            Ok(e.outcome(Outcome::failure(code(v.reason_code())?)))
+        });
+        let Ok(ev) = built else {
+            tracing::error!("failed_outcome_audit_not_built");
+            return;
+        };
+        for attempt in 1..=FAILED_AUDIT_ATTEMPTS {
+            let e = ev.clone();
+            let r = in_audited_tx(&self.pool, self.clock.as_ref(), move |_conn| {
+                Box::pin(async move { Ok::<_, std::convert::Infallible>(((), vec![e])) })
+            })
+            .await;
+            match r {
+                Ok(()) => return,
+                Err(_) if attempt < FAILED_AUDIT_ATTEMPTS => {}
+                Err(_) => tracing::error!("failed_outcome_audit_not_written"),
+            }
+        }
     }
 
     /// US-208 AC2, AC5, AC7: Super Admin menonaktifkan akun admin lain dengan alasan.

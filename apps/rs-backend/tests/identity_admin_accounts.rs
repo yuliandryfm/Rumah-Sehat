@@ -917,9 +917,14 @@ async fn sub_role_change_rules_and_audit() {
     assert_eq!(err, IdentityError::NotFound);
     assert_eq!(active_roles(&e.app, staff).await, ["verifier"]);
     assert_eq!(active_roles(&e.app, auditor).await, ["auditor"]);
+    // Penolakan aturan hanya menulis E-11 hasil gagal (tanpa perubahan data).
+    let rejected = events(&e.relay, staff).await;
+    audit_support::assert_events_complete(&rejected, &["e_11"]);
     assert!(
-        events(&e.relay, staff).await.is_empty(),
-        "penolakan tanpa perubahan"
+        rejected
+            .iter()
+            .all(|p| p["outcome"] == "failure" && p["action_name"] == "sub_role_change_rejected"),
+        "{rejected:?}"
     );
 
     // Sukses: Verifikator → Keuangan + Konten.
@@ -931,7 +936,11 @@ async fn sub_role_change_rules_and_audit() {
     assert_eq!(diff.granted, roles(&[Finance, Content]));
     assert_eq!(diff.revoked, roles(&[Verifier]));
     assert_eq!(active_roles(&e.app, staff).await, ["content", "finance"]);
-    let evs = events(&e.relay, staff).await;
+    let evs: Vec<Value> = events(&e.relay, staff)
+        .await
+        .into_iter()
+        .filter(|p| p["outcome"] == "success")
+        .collect();
     audit_support::assert_events_complete(&evs, &["e_11"]);
     assert_eq!(
         actions(&evs),
