@@ -32,6 +32,7 @@ export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/verifikasi", label: "Verifikasi identitas", untuk: ["Verifikator"] },
   { href: "/verifikasi-perusahaan", label: "Verifikasi perusahaan", untuk: ["Verifikator"] },
   { href: "/audit-log", label: "Audit log", untuk: ["Auditor", "Super Admin"] },
+  { href: "/keluhan", label: "Keluhan pasien", untuk: ["Layanan Pelanggan"] },
 ];
 
 /** Menu yang tampil untuk sub-peran tertentu; tanpa sub-peran yang dikenal hanya menu `"semua"`. */

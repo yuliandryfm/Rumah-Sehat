@@ -1,7 +1,7 @@
 //! Handler Audit Log (`/backoffice/v1`, KEPUTUSAN-120; US-1502), pola `corporate::http`. Setiap rute
 //! berkebijakan Auditor atau Super Admin (`policy.rs`); token, status akun, sesi, dan sub-peran ditegakkan
 //! middleware crate `authz` sebelum handler (sub-peran lain → `403`, realm lain → `401`, US-1502 AC3).
-//! Hanya metode GET: tidak ada rute ubah atau hapus audit log (US-1504 AC1; test
+//! Ekspor CSV (US-1503) memakai kebijakan Auditor saja. Hanya metode GET: tidak ada rute ubah atau hapus audit log (US-1504 AC1; test
 //! `audit_log_http.rs::there_is_no_way_to_change_or_delete_audit_events`). Handler hanya mengurai DTO,
 //! memanggil satu fungsi use case, dan memetakan hasil ke envelope ADR-023. Teks galat pustaka tidak
 //! pernah diteruskan.
@@ -10,10 +10,11 @@ use super::api::AuditLogReader;
 use super::domain::RawFilter;
 use super::dto::{
     AuditEventDetailDto, AuditEventDetailEnvelope, AuditEventListEnvelope, AuditEventSummaryDto,
-    AuditListParams, AuditSyncStatusDto, AuditSyncStatusEnvelope, DtoError,
+    AuditExportAccessDto, AuditExportAccessEnvelope, AuditExportParams, AuditListParams,
+    AuditSyncStatusDto, AuditSyncStatusEnvelope, DtoError,
 };
 use super::error::AuditLogError;
-use super::{policy, service};
+use super::{export, policy, service};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::openapi::ErrorEnvelope;
@@ -23,7 +24,9 @@ use axum::Extension;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderValue;
-use axum::http::header::CACHE_CONTROL;
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
+};
 use axum::response::{IntoResponse, Response};
 use envelope::{FieldError, Success};
 use foundation::CorrelationId;
@@ -36,6 +39,8 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::reader(), routes!(list))
         .routes(policy::reader(), routes!(detail))
         .routes(policy::reader(), routes!(sync_status))
+        .routes(policy::exporter(), routes!(export_csv))
+        .routes(policy::exporter(), routes!(export_access))
 }
 
 fn fail(state: &AppState, cid: CorrelationId, e: AuditLogError) -> Response {
@@ -230,4 +235,126 @@ async fn sync_status(
         Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
         Err(e) => fail(&state, cid, e),
     }
+}
+
+fn raw_of(p: AuditExportParams) -> RawFilter {
+    RawFilter {
+        occurred_from: p.occurred_from,
+        occurred_to: p.occurred_to,
+        actor_account_id: p.actor_account_id,
+        actor_role: p.actor_role,
+        event_code: p.event_code,
+        object_type: p.object_type,
+        object_id: p.object_id,
+        subject_id: p.subject_id,
+        outcome: p.outcome.map(|o| o.as_str().to_string()),
+        source_ip: p.source_ip,
+    }
+}
+
+/// Ekspor CSV hasil filter, khusus Auditor (US-1503 AC1, AC2). Event E-12 dicatat sebelum berkas dikirim.
+#[utoipa::path(
+    get,
+    path = "/backoffice/v1/audit-export",
+    tag = "audit-log",
+    operation_id = "audit_export_csv",
+    security(("bearer" = [])),
+    params(AuditExportParams),
+    responses(
+        (status = 200, description = "Berkas CSV hasil filter dengan masking PRD §7.3 (lampiran, tanpa cache).", body = String, content_type = "text/csv"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 403, description = "Akun bukan Auditor (termasuk Super Admin).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 422, description = "Parameter tidak valid, atau hasil melebihi batas baris ekspor (persempit filter).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Terlalu banyak permintaan dari akun ini, atau batas ekspor bersamaan terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 500, description = "Galat internal, termasuk event E-12 gagal dicatat (tidak ada berkas).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 503, description = "Database audit tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+    )
+)]
+async fn export_csv(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    params: Result<Query<AuditExportParams>, QueryRejection>,
+) -> Response {
+    let Query(p) = match params {
+        Ok(p) => p,
+        Err(_) => {
+            return fail(
+                &state,
+                cid,
+                AuditLogError::Validation(vec![FieldError::new(
+                    "$query",
+                    "invalid_format",
+                    "Parameter tidak valid",
+                )]),
+            );
+        }
+    };
+    let raw = raw_of(p);
+    let r = match reader(&state) {
+        Ok(r) => r,
+        Err(e) => return fail(&state, cid, e),
+    };
+    let _permit = match limited(r, &principal, "/backoffice/v1/audit-export") {
+        Ok(p) => p,
+        Err(e) => return fail(&state, cid, e),
+    };
+    // Batas ekspor global, terpisah dari jalur daftar: penuh = 429.
+    let Some(_export_slot) = r.acquire_export() else {
+        return fail(&state, cid, AuditLogError::RateLimited);
+    };
+    match export::run(r, state.pool(), state.clock(), &principal, &raw).await {
+        Ok(file) => {
+            let mut resp = Response::new(axum::body::Body::from(file.body));
+            let h = resp.headers_mut();
+            h.insert(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/csv; charset=utf-8"),
+            );
+            // Nama berkas hanya digit dan huruf dari jam server; gagal membentuk header = galat, bukan berkas tanpa nama.
+            let Ok(disposition) =
+                HeaderValue::from_str(&format!("attachment; filename=\"{}\"", file.filename))
+            else {
+                return fail(&state, cid, AuditLogError::Internal("export_header"));
+            };
+            h.insert(CONTENT_DISPOSITION, disposition);
+            h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+            no_store(resp)
+        }
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Apakah akun pemanggil boleh mengekspor (hanya Auditor; selain itu `403` dari kebijakan). Untuk UI.
+#[utoipa::path(
+    get,
+    path = "/backoffice/v1/audit-export/access",
+    tag = "audit-log",
+    operation_id = "audit_export_access",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Akun boleh mengekspor.", body = AuditExportAccessEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 403, description = "Akun bukan Auditor (termasuk Super Admin).", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 429, description = "Terlalu banyak permintaan dari akun ini.", body = ErrorEnvelope, content_type = "application/problem+json"),
+        (status = 503, description = "Database audit tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+    )
+)]
+async fn export_access(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+) -> Response {
+    let r = match reader(&state) {
+        Ok(r) => r,
+        Err(e) => return fail(&state, cid, e),
+    };
+    let _permit = match limited(r, &principal, "/backoffice/v1/audit-export/access") {
+        Ok(p) => p,
+        Err(e) => return fail(&state, cid, e),
+    };
+    no_store(
+        ApiSuccess(Success::ok(AuditExportAccessDto { allowed: true }).with_correlation_id(cid))
+            .into_response(),
+    )
 }

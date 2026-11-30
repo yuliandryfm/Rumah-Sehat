@@ -63,3 +63,7 @@ Catatan orkestrator selama Fase 1 (bahan `docs/fase-1-laporan.md` di F1-T71). St
 - Dokumen yang perlu dihitung ulang: phase plan §6.2a dengan 7 hari/minggu (arahan user), urutan CR-022.
 - Tech debt baru: TD-07–TD-10 (review F1-T18).
 - Tindakan user: branch protection `main` di GitHub; bersihkan folder scratchpad lama bila masih ada.
+
+## 2026-11-30: mobile developer mulai 1 Desember
+
+- `[USER]` Telegram 2026-11-30 13:24: "per tgl 1 Des kita mengerjakan mobile Apps dengan bantuan Mobile developer. apa yg bisa mulai dia kerjakan perbesok? buatkan task harian untuk 20 hari kerja". Rencana: `docs/rencana-mobile-20-hari.md` (fact-check LULUS, 5 catatan non-blokir diperbaiki). Pertanyaan Q-01 sampai Q-08 ditanyakan ke user satu per satu.

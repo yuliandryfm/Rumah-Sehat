@@ -1994,11 +1994,11 @@ Index: `ix (patient_id, created_at DESC)`.
 
 #### A16.2 `complaint_ticket_status_event` (R)
 
-*STD-R* dengan `complaint_ticket_id`. `to_status` CHECK (`new`, `in_progress`, `awaiting_patient`, `closed`). Pembukaan kembali dalam 7 hari (US-1104 AC3) = `closed → in_progress` `[KEPUTUSAN-54]`.
+*STD-R* dengan `complaint_ticket_id`. `to_status` CHECK (`new`, `in_progress`, `awaiting_patient`, `closed`) dan CHECK `(version = 1) = (to_status = 'new')`. Pembukaan kembali dalam 7 hari (US-1104 AC3) = `closed → in_progress` `[KEPUTUSAN-54]`.
 
 #### A16.3 `complaint_ticket_state` (P)
 
-*STD-P* dengan `complaint_ticket_id`. Index `ix (status, updated_at)` (antrean urut terlama, US-1104 AC1).
+*STD-P* dengan `complaint_ticket_id`. Index `ix (status, updated_at, complaint_ticket_id)` (antrean satu status) dan index parsial `ix (updated_at, complaint_ticket_id) WHERE status <> 'closed'` (antrean bawaan belum Selesai), urutan terlama dengan cursor nilai `(updated_at, complaint_ticket_id)` (US-1104 AC1, KEPUTUSAN-569).
 
 #### A16.4 `complaint_ticket_message` (T)
 
@@ -2039,6 +2039,8 @@ Penerusan tiket ke rekanan (US-1104 AC2). Rekanan melihat tiket di portal hanya 
 | partner_id | uuid | tidak | FK→partner | — | |
 
 Index: `UQ (complaint_ticket_id, partner_id)`; `ix (partner_id, created_at)`.
+
+**Catatan implementasi A16 (US-1103/US-1104, KEPUTUSAN-560 sampai KEPUTUSAN-566; migrasi `20261129300000_content_support_complaint_ticket.sql`):** tabel A16.1-A16.4 dan A16.6 dibuat. Belum dibuat sampai tabel yang dirujuk ada (TD-94): `complaint_ticket.patient_order_id` (FK→patient_order), FK `complaint_ticket_forward.partner_id` (kolom ada, tanpa FK), `actor_partner_id` di A16.2, dan seluruh A16.5 lampiran. Tambahan atas DD: CHECK `ck_ct_message_patient_not_partner_visible` (pesan `patient` tidak pernah `visible_to_partner`, KEPUTUSAN-53); `complaint_ticket.ticket_number` ber-CHECK format KEPUTUSAN-107; waktu `created_at` dan `updated_at` diisi dari `Clock` aplikasi (KEPUTUSAN-562). Kolom `note_enc` riwayat ada tetapi belum dipakai. Konteks enkripsi `complaint_ticket_message.body_enc` (wadah `complaint_ticket`) terdaftar di `crates/crypto`.
 
 ### A17. Hak subjek data dan retensi
 

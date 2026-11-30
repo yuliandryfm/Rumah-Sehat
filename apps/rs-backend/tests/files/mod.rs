@@ -18,7 +18,7 @@ use rs_backend::modules::platform::api::{
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 use time::OffsetDateTime;
 
@@ -154,14 +154,32 @@ pub async fn stored_file(pool: &PgPool, id: Uuid) -> StoredFileRow {
 
 // ---------------------------------------------------------------- SeaweedFS
 
+/// Pegangan ke satu SeaweedFS yang dipakai bersama semua test dalam satu proses test (satu berkas test =
+/// satu kontainer). Aman dibagi karena setiap `file_storage` memakai awalan bucket acak sendiri, dan tidak ada
+/// test yang mengubah atau membaca bucket di luar awalannya. Memulai kontainer (`weed server` + probe S3)
+/// memakan beberapa detik, dan dulu dibayar setiap test.
+#[derive(Clone)]
 pub struct SeaweedFs {
-    id: String,
     pub endpoint: String,
     access_key: String,
     secret_key: String,
 }
 
-const ENTRYPOINT: &str = r#"printf '{"identities":[{"name":"dev","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' "$S3_ACCESS_KEY" "$S3_SECRET_KEY" > /tmp/s3.json && exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=64"#;
+/// Kontainer bersama beserta proses `docker run` yang menahannya.
+struct SharedSeaweed {
+    handle: SeaweedFs,
+    /// Proses `docker run -i` dengan stdin berupa pipa. Saat proses test berakhir (normal, panik, atau
+    /// dimatikan paksa) sistem operasi menutup pipa, `cat` di kontainer selesai, kontainer berhenti dan
+    /// `--rm` menghapusnya. Tanpa ini kontainer bersama akan tertinggal karena `static` tidak di-drop.
+    _holder: Child,
+}
+
+static SHARED_SEAWEED: tokio::sync::OnceCell<SharedSeaweed> = tokio::sync::OnceCell::const_new();
+
+/// `weed` berjalan di latar belakang; kontainer hidup selama stdin terbuka (lihat `SharedSeaweed::_holder`).
+/// `-volume.max=1000`: tiap bucket (koleksi) mengalokasikan beberapa volume dan bawaan hanya 8 slot, sehingga
+/// kontainer bersama yang dipakai banyak test kehabisan volume (unggah dijawab HTTP 500).
+const ENTRYPOINT: &str = r#"printf '{"identities":[{"name":"dev","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' "$S3_ACCESS_KEY" "$S3_SECRET_KEY" > /tmp/s3.json && weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=64 -volume.max=1000 & cat > /dev/null"#;
 
 fn image_from_compose() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../infra/local/compose.yaml");
@@ -173,8 +191,11 @@ fn image_from_compose() -> String {
         .expect("image seaweedfs di compose lokal")
 }
 
-impl SeaweedFs {
-    pub async fn start() -> Self {
+impl SharedSeaweed {
+    // Proses `docker run` sengaja tidak di-`wait`: ia hidup selama proses test dan berakhir sendiri saat
+    // pipa stdin ditutup sistem operasi (lihat `_holder`), jadi tidak ada proses zombie yang tertinggal.
+    #[allow(clippy::zombie_processes)]
+    async fn launch() -> Self {
         let image = image_from_compose();
         assert!(
             image.contains("@sha256:"),
@@ -182,49 +203,36 @@ impl SeaweedFs {
         );
         let access_key = format!("uji-{}", random_hex(8));
         let secret_key = random_hex(20);
-        let out = run(Command::new("docker")
-            .args([
-                "run",
-                "-d",
-                "--rm",
-                "-e",
-                "S3_ACCESS_KEY",
-                "-e",
-                "S3_SECRET_KEY",
-            ])
-            .args([
-                "-p",
-                "127.0.0.1::8333",
-                "--entrypoint",
-                "sh",
-                &image,
-                "-c",
-                ENTRYPOINT,
-            ])
+        let name = format!("rs-uji-seaweed-{}", random_hex(6));
+        let holder = Command::new("docker")
+            .args(["run", "-i", "--rm", "--name", &name])
+            .args(["-e", "S3_ACCESS_KEY", "-e", "S3_SECRET_KEY"])
+            .args(["-p", "127.0.0.1::8333", "--entrypoint", "sh", &image])
+            .args(["-c", ENTRYPOINT])
             .env("S3_ACCESS_KEY", &access_key)
-            .env("S3_SECRET_KEY", &secret_key));
-        assert!(
-            out.status.success(),
-            "docker run SeaweedFS gagal: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let id = String::from_utf8(out.stdout).unwrap().trim().to_string();
-        let mut sw = SeaweedFs {
-            id,
-            endpoint: String::new(),
+            .env("S3_SECRET_KEY", &secret_key)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|e| panic!("docker run SeaweedFS gagal dijalankan: {e}"));
+        let mut hostport = None;
+        for _ in 0..240 {
+            let out = run(Command::new("docker").args(["port", &name, "8333/tcp"]));
+            let mapped = String::from_utf8_lossy(&out.stdout).into_owned();
+            if let Some(l) = mapped.lines().find(|l| l.starts_with("127.0.0.1:")) {
+                hostport = Some(l.trim().to_string());
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let hostport = hostport.expect("port SeaweedFS tidak dipetakan dalam 60 detik");
+        let handle = SeaweedFs {
+            endpoint: format!("http://{hostport}"),
             access_key,
             secret_key,
         };
-        let out = run(Command::new("docker").args(["port", &sw.id, "8333/tcp"]));
-        let mapped = String::from_utf8(out.stdout).unwrap();
-        let hostport = mapped
-            .lines()
-            .find(|l| l.starts_with("127.0.0.1:"))
-            .unwrap_or_else(|| panic!("port SeaweedFS tidak dipetakan: {mapped}"))
-            .trim()
-            .to_string();
-        sw.endpoint = format!("http://{hostport}");
-        let store = ObjectStore::new(&sw.object_storage_config()).unwrap();
+        let store = ObjectStore::new(&handle.object_storage_config()).unwrap();
         let probe = format!("rs-probe-{}", random_hex(4));
         for _ in 0..240 {
             if store.create_bucket(&probe, now()).await.is_ok()
@@ -233,11 +241,25 @@ impl SeaweedFs {
                     .await
                     .is_ok()
             {
-                return sw;
+                return SharedSeaweed {
+                    handle,
+                    _holder: holder,
+                };
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         panic!("SeaweedFS tidak siap dalam 60 detik");
+    }
+}
+
+impl SeaweedFs {
+    /// Pegangan ke SeaweedFS bersama proses ini; kontainer dimulai oleh pemanggil pertama.
+    pub async fn start() -> Self {
+        SHARED_SEAWEED
+            .get_or_init(SharedSeaweed::launch)
+            .await
+            .handle
+            .clone()
     }
 
     pub fn object_storage_config(&self) -> ObjectStorageConfig {
@@ -281,12 +303,6 @@ impl SeaweedFs {
             store.create_bucket(&name, now()).await.unwrap();
             store.enable_versioning(&name, now()).await.unwrap();
         }
-    }
-}
-
-impl Drop for SeaweedFs {
-    fn drop(&mut self) {
-        let _ = Command::new("docker").args(["rm", "-f", &self.id]).output();
     }
 }
 

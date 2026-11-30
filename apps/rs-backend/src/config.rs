@@ -1,6 +1,7 @@
 //! Konfigurasi proses `api` (KEPUTUSAN-132): struct bertipe, gagal cepat, tanpa membaca env langsung.
 
 use crate::http_support::TrustedProxies;
+use crate::modules::content_support::api::ComplaintLimits;
 use crate::modules::identity::api::{
     ExpirySettings, IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings,
 };
@@ -56,6 +57,13 @@ pub struct ApiConfig {
     /// teknis; lalu lintas situs yang diharapkan `[TIDAK DIKETAHUI]`. Berlaku terpisah untuk konten, gambar, dan teks
     /// persetujuan pendaftaran (F1-T49).
     pub public_rate: RateBudget,
+    /// Batas penggunaan tiket keluhan (US-1103, KEPUTUSAN-568): `COMPLAINT_TICKETS_PER_DAY` (bawaan 5),
+    /// `COMPLAINT_REPLIES_PER_DAY` (30), `COMPLAINT_OPEN_TICKETS_PER_PATIENT` (10), `COMPLAINT_MESSAGES_PER_TICKET`
+    /// (200); semua 1..=10000. NILAI SEMENTARA, menunggu konfirmasi user (PRD tidak menetapkan angkanya).
+    pub complaint_limits: ComplaintLimits,
+    /// `COMPLAINT_PARTNER_FORWARDING_ENABLED` (bawaan `false`, KEPUTUSAN-567, TD-94): endpoint penerusan tiket ke
+    /// rekanan. Di `DEPLOY_ENV=production` nilai `true` menggagalkan start sampai tabel partner dan FK ada.
+    pub complaint_partner_forwarding: bool,
     /// Batas laju pendaftaran pasien dan kirim ulang verifikasi, terdistribusi di Valkey (F1-T50, review S2):
     /// `PATIENT_REGISTRATION_RATE_*`.
     pub patient_rate: RateLimitSettings,
@@ -219,12 +227,22 @@ impl ApiConfig {
                 global: env.optional_or("PUBLIC_RATE_LIMIT_GLOBAL_PER_MINUTE", 3_000)?,
             },
             trusted_proxies: env.optional_or("TRUSTED_PROXY_CIDRS", TrustedProxies::none())?,
+            complaint_limits: load_complaint_limits(env)?,
+            complaint_partner_forwarding: env
+                .optional_or("COMPLAINT_PARTNER_FORWARDING_ENABLED", false)?,
             audit_reader_database_url: match env.required_secret("API_AUDIT_READER_DATABASE_URL") {
                 Ok(url) => Some(url),
                 Err(e) if e.kind() == ConfigErrorKind::Missing => None,
                 Err(e) => return Err(e),
             },
         };
+        // KEPUTUSAN-567: rekanan tujuan penerusan belum divalidasi (tabel partner belum ada) dan baris penerusan tidak
+        // dapat dibersihkan; di production endpoint wajib mati.
+        if config.files.object_storage.deployment == object_storage::Deployment::Production
+            && config.complaint_partner_forwarding
+        {
+            return Err(ConfigError::invalid("COMPLAINT_PARTNER_FORWARDING_ENABLED"));
+        }
         // KEPUTUSAN-403: production selalu di balik Caddy; tanpa proxy tepercaya batas laju per sumber menjadi
         // global (ADR-031), jadi `TRUSTED_PROXY_CIDRS` wajib diisi (start gagal bila tidak).
         if config.files.object_storage.deployment == object_storage::Deployment::Production
@@ -240,6 +258,25 @@ impl ApiConfig {
         }
         Ok(config)
     }
+}
+
+/// Batas tiket keluhan (nilai sementara, KEPUTUSAN-568); di luar 1..=10000 = start gagal.
+fn load_complaint_limits(env: &EnvSource) -> Result<ComplaintLimits, ConfigError> {
+    let d = ComplaintLimits::DEFAULT;
+    let get = |name: &str, default: i64| -> Result<i64, ConfigError> {
+        let v: i64 = env.optional_or(name, default)?;
+        if (1..=10_000).contains(&v) {
+            Ok(v)
+        } else {
+            Err(ConfigError::invalid(name))
+        }
+    };
+    Ok(ComplaintLimits {
+        tickets_per_day: get("COMPLAINT_TICKETS_PER_DAY", d.tickets_per_day)?,
+        replies_per_day: get("COMPLAINT_REPLIES_PER_DAY", d.replies_per_day)?,
+        open_tickets: get("COMPLAINT_OPEN_TICKETS_PER_PATIENT", d.open_tickets)?,
+        messages_per_ticket: get("COMPLAINT_MESSAGES_PER_TICKET", d.messages_per_ticket)?,
+    })
 }
 
 /// Memuat konfigurasi pemeriksa PDF; path kosong atau tidak diisi = tidak dipasang (PDF ditolak).
@@ -1031,6 +1068,56 @@ mod tests {
                 !shown.contains("198.51.100.77") && !shown.contains("caddy"),
                 "{shown}"
             );
+        }
+    }
+
+    // trace: KEPUTUSAN-567, KEPUTUSAN-568 (penerusan rekanan mati bawaan dan terlarang di production; batas tiket)
+    #[test]
+    fn complaint_forwarding_is_off_by_default_forbidden_in_production_and_limits_are_bounded() {
+        let staging = [
+            ("DEPLOY_ENV", "staging"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+        ];
+        let c = ApiConfig::load(&api_env(&staging)).unwrap();
+        assert!(!c.complaint_partner_forwarding);
+        assert_eq!(c.complaint_limits, ComplaintLimits::DEFAULT);
+        let mut on = staging.to_vec();
+        on.push(("COMPLAINT_PARTNER_FORWARDING_ENABLED", "true"));
+        assert!(
+            ApiConfig::load(&api_env(&on))
+                .unwrap()
+                .complaint_partner_forwarding
+        );
+        let prod_on = [
+            ("DEPLOY_ENV", "production"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+            ("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"),
+            ("COMPLAINT_PARTNER_FORWARDING_ENABLED", "true"),
+        ];
+        let e = ApiConfig::load(&api_env(&prod_on)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (
+                ConfigErrorKind::Invalid,
+                "COMPLAINT_PARTNER_FORWARDING_ENABLED"
+            )
+        );
+        for (name, value) in [
+            ("COMPLAINT_TICKETS_PER_DAY", "0"),
+            ("COMPLAINT_REPLIES_PER_DAY", "10001"),
+            ("COMPLAINT_OPEN_TICKETS_PER_PATIENT", "-1"),
+            ("COMPLAINT_MESSAGES_PER_TICKET", "abc"),
+        ] {
+            let mut v = staging.to_vec();
+            v.push((name, value));
+            let e = ApiConfig::load(&api_env(&v)).unwrap_err();
+            assert_eq!((e.kind(), e.name()), (ConfigErrorKind::Invalid, name));
         }
     }
 

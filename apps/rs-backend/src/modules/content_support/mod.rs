@@ -5,8 +5,17 @@
 //! F1-T94: konten situs yang sedang tayang tanpa login (`/v1/public/content`), dengan batas laju.
 //! F1-T93: gambar konten lewat upload slot (modul platform), teks alternatif wajib, dan gambar tayang
 //! disajikan backend (bukan bucket publik).
-//! Submodul privat (coding-standards §1.3); modul lain tidak memakai modul ini.
+//! US-1103 (backend) dan US-1104 (CR-047): tiket keluhan (DD A16): pasien mengajukan dan membalas
+//! (`/patient/v1/complaints`), Layanan Pelanggan mengelola antrean, status, balasan, penerusan ke rekanan,
+//! dan pencatatan tanggapan rekanan (`/backoffice/v1/complaints`). Berkas `complaint_*`.
+//! Submodul privat (coding-standards §1.3); hanya `api` (perakitan aplikasi) yang terlihat dari luar.
 
+pub mod api;
+mod complaint_domain;
+mod complaint_dto;
+mod complaint_http;
+mod complaint_repo;
+mod complaint_service;
 mod domain;
 mod dto;
 mod error;
@@ -19,10 +28,15 @@ mod service;
 use crate::app::AppState;
 use authz::PolicyRouter;
 
-/// Rute backoffice CMS beserta metadata OpenAPI-nya (`openapi/backoffice.json`), masing-masing dengan
-/// kebijakannya (KEPUTUSAN-127).
+/// Rute backoffice modul ini beserta metadata OpenAPI-nya (`openapi/backoffice.json`), masing-masing dengan
+/// kebijakannya (KEPUTUSAN-127): CMS (sub-peran Konten) dan tiket keluhan (sub-peran Layanan Pelanggan).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
-    http::router()
+    http::router().merge(complaint_http::staff_router())
+}
+
+/// Rute aplikasi pasien modul ini (`/patient/v1`, `openapi/pasien.json`): tiket keluhan (US-1103).
+pub(crate) fn patient_router() -> PolicyRouter<AppState> {
+    complaint_http::patient_router()
 }
 
 /// Rute konten publik tanpa login (`openapi/public.json`, F1-T94): hanya konten Tayang kanal situs.
