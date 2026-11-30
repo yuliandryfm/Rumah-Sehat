@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner_service_price SET deleted_at = now(), delete_reason = 'batal' WHERE partner_service_offer_id = $1 AND price_idr = 3000",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f66ccf3501f37eec23d13df0e77238e924fbe684291efabe54c9b1da7f4f5d03"
+}

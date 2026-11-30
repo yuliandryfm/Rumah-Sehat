@@ -3642,6 +3642,805 @@
           }
         ]
       }
+    },
+    "/backoffice/v1/partners": {
+      "get": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Daftar rekanan untuk dipilih staf. Besaran margin tidak ditampilkan.",
+        "operationId": "partner_list",
+        "responses": {
+          "200": {
+            "description": "Daftar rekanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Super Admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partners/{partner_id}/services": {
+      "get": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Layanan yang dipilih satu rekanan beserta harga rekanan yang berlaku.",
+        "operationId": "partner_service_list",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar layanan rekanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerServiceListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Super Admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partners/{partner_id}/services/{service_type_id}": {
+      "put": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per satuan saat onboarding (KEPUTUSAN-547).\nHarga berbeda dari yang berlaku menambah riwayat harga baru yang berlaku segera; permintaan identik tidak\nmengubah apa pun. Hanya Super Admin (KEPUTUSAN-578). Dicatat E-14.",
+        "operationId": "partner_service_set",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "service_type_id",
+            "in": "path",
+            "description": "ID jenis layanan di master (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerServiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pilihan layanan dan harga tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerServiceEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Super Admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan atau jenis layanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "4090502: harga berubah bersamaan dengan permintaan lain; muat ulang lalu ulangi.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Harga di luar batas atau isian tidak valid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partners/{partner_id}/services/{service_type_id}/remove": {
+      "post": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Mencabut pilihan layanan rekanan (hapus lunak dengan alasan, ADR-003); layanan itu hilang dari katalog.\nDicatat E-16.",
+        "operationId": "partner_service_remove",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "service_type_id",
+            "in": "path",
+            "description": "ID jenis layanan di master (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pilihan layanan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Super Admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan atau pilihan layanan tidak ada.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan tidak valid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/service-types": {
+      "get": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Daftar jenis layanan di master (belum terhapus).",
+        "operationId": "service_type_list",
+        "responses": {
+          "200": {
+            "description": "Daftar jenis layanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTypeListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan admin Ruang Sehat.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Menambah jenis layanan ke master. Hanya Super Admin (KEPUTUSAN-577). Dicatat E-14.",
+        "operationId": "service_type_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceTypeCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Jenis layanan dibuat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTypeEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "4090501: kode jenis layanan sudah dipakai.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (galat per isian).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/service-types/{service_type_id}": {
+      "put": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Mengubah nama, deskripsi, atau jenis paket (kode tetap). Dicatat E-14 bila ada perubahan.",
+        "operationId": "service_type_update",
+        "parameters": [
+          {
+            "name": "service_type_id",
+            "in": "path",
+            "description": "ID jenis layanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceTypeUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Jenis layanan diperbarui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTypeEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Jenis layanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (galat per isian).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/service-types/{service_type_id}/delete": {
+      "post": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Menghapus jenis layanan (hapus lunak dengan alasan, ADR-003); pilihan layanan rekanan atas jenis ini hilang\ndari katalog. Dicatat E-16.",
+        "operationId": "service_type_delete",
+        "parameters": [
+          {
+            "name": "service_type_id",
+            "in": "path",
+            "description": "ID jenis layanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Jenis layanan dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Jenis layanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "4090503: jenis layanan masih dipilih rekanan; cabut pilihan layanan lebih dulu.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan tidak valid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -5265,6 +6064,239 @@
           "created_by_admin"
         ]
       },
+      "PackageKind": {
+        "type": "string",
+        "description": "Jenis paket korporat (DD A20 `corporate_package.package_kind`; kode sama dengan CHECK\n`ck_service_type_package_kind`).",
+        "enum": [
+          "mass_vaccination",
+          "mass_mcu",
+          "mass_lab"
+        ]
+      },
+      "PartnerDto": {
+        "type": "object",
+        "description": "Rekanan di daftar pilihan staf. Besaran margin tidak ditampilkan (milik Keuangan, US-809).",
+        "required": [
+          "partner_id",
+          "display_name",
+          "partner_type",
+          "city_name",
+          "lifecycle_status",
+          "margin_configured"
+        ],
+        "properties": {
+          "city_name": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "lifecycle_status": {
+            "type": "string"
+          },
+          "margin_configured": {
+            "type": "boolean",
+            "description": "Apakah rekanan sudah punya margin berlaku. Tanpa margin rekanan tidak tampil di katalog korporat."
+          },
+          "partner_id": {
+            "type": "string"
+          },
+          "partner_type": {
+            "type": "string"
+          }
+        }
+      },
+      "PartnerListEnvelope": {
+        "type": "object",
+        "description": "Respons daftar rekanan.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerDto"
+            }
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "PartnerServiceDto": {
+        "type": "object",
+        "description": "Satu layanan yang dipilih rekanan beserta harga rekanan yang berlaku (hanya untuk staf).",
+        "required": [
+          "offer_id",
+          "service_type_id",
+          "code",
+          "name",
+          "onsite_available"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "max_participants": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Peserta maksimum per paket yang berlaku; kosong bila belum ada harga berlaku."
+          },
+          "min_participants": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Peserta minimum per paket yang berlaku; kosong bila belum ada harga berlaku."
+          },
+          "name": {
+            "type": "string"
+          },
+          "offer_id": {
+            "type": "string"
+          },
+          "onsite_available": {
+            "type": "boolean"
+          },
+          "package_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackageKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "price_effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "price_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Harga rekanan per satuan yang berlaku; kosong bila belum ada harga berlaku."
+          },
+          "service_type_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PartnerServiceEnvelope": {
+        "type": "object",
+        "description": "Respons satu layanan rekanan.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PartnerServiceDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "PartnerServiceListEnvelope": {
+        "type": "object",
+        "description": "Respons daftar layanan rekanan.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerServiceDto"
+            }
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "PartnerServiceRequest": {
+        "type": "object",
+        "description": "Pilih jenis layanan untuk rekanan dan isi harga rekanan per satuan.",
+        "required": [
+          "price_idr",
+          "min_participants",
+          "max_participants",
+          "onsite_available"
+        ],
+        "properties": {
+          "max_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Peserta maksimum per paket (>= peserta minimum, paling banyak 100.000).",
+            "example": 50,
+            "maximum": 100000,
+            "minimum": 1
+          },
+          "min_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Peserta minimum per paket (>= 1), `[KEPUTUSAN-576]`.",
+            "example": 10,
+            "maximum": 100000,
+            "minimum": 1
+          },
+          "onsite_available": {
+            "type": "boolean",
+            "description": "Apakah rekanan dapat melayani di lokasi perusahaan (on-site)."
+          },
+          "price_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Harga rekanan per satuan, bilangan bulat Rupiah 0 sampai 999.999.999.999. Satuan harga belum ditetapkan\n(PT-62). Harga ke HR dihitung server dari harga ini ditambah margin.",
+            "example": 250000,
+            "maximum": 999999999999,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "QueueEnvelope": {
         "type": "object",
         "description": "Bentuk dokumentasi respons antrean.",
@@ -5430,6 +6462,43 @@
           }
         }
       },
+      "RemovedDto": {
+        "type": "object",
+        "description": "Hasil hapus lunak.",
+        "required": [
+          "removed"
+        ],
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RemovedEnvelope": {
+        "type": "object",
+        "description": "Respons hapus lunak.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RemovedDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
       "RequestStatusDto": {
         "type": "string",
         "description": "Status permintaan verifikasi untuk Verifikator.",
@@ -5460,6 +6529,183 @@
             "format": "date-time",
             "description": "Waktu mulai tayang, ISO 8601 dengan offset; tidak boleh di masa lalu.",
             "example": "2027-03-01T08:00:00+07:00"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ServiceTypeCreateRequest": {
+        "type": "object",
+        "description": "Tambah jenis layanan ke master (hanya Super Admin, KEPUTUSAN-577).",
+        "required": [
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Kode unik, huruf kecil, angka, dan garis bawah, diawali huruf (paling banyak 64 karakter dan 4 angka).",
+            "example": "mcu_dasar",
+            "maxLength": 64
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Deskripsi atau isi paket (paling banyak 2000 karakter).",
+            "maxLength": 2000
+          },
+          "name": {
+            "type": "string",
+            "description": "Nama jenis layanan (1-200 karakter).",
+            "example": "Paket MCU dasar",
+            "maxLength": 200
+          },
+          "package_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackageKind",
+                "description": "Jenis paket korporat; kosong berarti bukan paket korporat (tidak tampil di katalog korporat)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ServiceTypeDto": {
+        "type": "object",
+        "description": "Satu jenis layanan di master.",
+        "required": [
+          "service_type_id",
+          "code",
+          "name",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "package_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackageKind",
+                "description": "Kosong = bukan paket korporat."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service_type_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ServiceTypeEnvelope": {
+        "type": "object",
+        "description": "Respons satu jenis layanan.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ServiceTypeDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "ServiceTypeListEnvelope": {
+        "type": "object",
+        "description": "Respons daftar jenis layanan.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceTypeDto"
+            }
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "ServiceTypeUpdateRequest": {
+        "type": "object",
+        "description": "Ubah jenis layanan; kode tidak dapat diubah.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Deskripsi atau isi paket (paling banyak 2000 karakter).",
+            "maxLength": 2000
+          },
+          "name": {
+            "type": "string",
+            "description": "Nama jenis layanan (1-200 karakter).",
+            "maxLength": 200
+          },
+          "package_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackageKind",
+                "description": "Jenis paket korporat; kosong berarti bukan paket korporat."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -5928,6 +7174,10 @@
     {
       "name": "corporate-verification",
       "description": "Verifikasi perusahaan oleh Verifikator (US-1902)"
+    },
+    {
+      "name": "service-catalog",
+      "description": "Master jenis layanan, layanan dan harga rekanan saat onboarding (CR-047 C8, KEPUTUSAN-547)"
     },
     {
       "name": "complaint",

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.service_type SET package_kind = 'mass_mcu' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "841d097b929f96aef6597b49ae89102fd18d098a6ecc515c35fd71a7c1018f0f"
+}

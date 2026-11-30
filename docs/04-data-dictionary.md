@@ -236,7 +236,7 @@ Rahasia TOTP tidak lagi disimpan aplikasi karena MFA dikelola Keycloak `[USER] T
 
 ### 0.8 Pola pengaturan berlaku-mulai
 
-Berlaku untuk `margin_rule`, `partner_fee_rule`, `consultation_rate`, `business_parameter`, `payment_method_fee`, dan `retention_policy` `[KEPUTUSAN-40]`:
+Berlaku untuk `margin_rule`, `partner_service_price` (A7.10, C8), `partner_fee_rule`, `consultation_rate`, `business_parameter`, `payment_method_fee`, dan `retention_policy` `[KEPUTUSAN-40]`:
 
 1. Setiap perubahan adalah **baris baru** dengan `effective_from timestamptz`. Nilai yang berlaku pada instan *t* = baris dengan `effective_from <= t` terbesar dan `deleted_at IS NULL`. Riwayat perubahan tersedia tanpa membaca audit (US-809 AC1, US-810 AC1, US-812 AC1).
 2. Baris yang `effective_from`-nya sudah lewat **tidak boleh diubah atau di-soft delete** (trigger penolak), karena dirujuk harga terkunci (AB-17). Baris yang dijadwalkan untuk masa depan boleh dibatalkan dengan soft delete.
@@ -814,7 +814,7 @@ Margin per rekanan (PB-11). Margin = persentase dari harga rekanan (bukan dari h
 | partner_id | uuid | tidak | FK→partner | — | |
 | margin_type | text | tidak | | — | CHECK (`percent`, `fixed`) |
 | percent_bp | integer | ya | | — | CHECK `percent_bp BETWEEN 0 AND 10000` (0–100%, US-809 AC1) |
-| fixed_idr | bigint | ya | | — | CHECK `fixed_idr >= 0` |
+| fixed_idr | bigint | ya | | — | CHECK `fixed_idr BETWEEN 0 AND 999999999999` (batas atas = batas nilai Rupiah di pustaka audit; KEPUTUSAN-571) |
 | effective_from | timestamptz | tidak | | — | Segera atau tanggal mendatang |
 
 CHECK: `(margin_type = 'percent' AND percent_bp IS NOT NULL AND fixed_idr IS NULL) OR (margin_type = 'fixed' AND fixed_idr IS NOT NULL AND percent_bp IS NULL)`. Index: `UQp (partner_id, effective_from) WHERE deleted_at IS NULL`. Apakah persen boleh pecahan desimal tidak dinyatakan PRD; basis poin menampung sampai dua desimal, dan UI dapat membatasi ke bilangan bulat.
@@ -1021,6 +1021,51 @@ Stok produk menurut outlet. Dipisah dari `product` karena diperbarui jauh lebih 
 | synced_at | timestamptz | tidak | | — | |
 
 Index: `UQp (product_id) WHERE deleted_at IS NULL`.
+
+#### A7.8 `service_type` (M), master jenis layanan (CR-047 C8)
+
+Master jenis layanan Ruang Sehat (CR-023): rekanan memilih dari daftar ini, bukan mengirim jenis layanan lewat Partner Integration API. **Tidak memakai A7.1 `partner_service`**, yang adalah salinan layanan dari sistem rekanan dan bertentangan dengan CR-023 (nasibnya TD-90). Granularitas master (jenis atau item pemeriksaan per lab) `[TIDAK DIKETAHUI]` (CR-023). Sumber: CR-023, `[KEPUTUSAN-547]`, `[KEPUTUSAN-548]`, `docs/cr/CR-047-bo-korporat-fase-1.md` §18; migrasi `20261130100000_catalog_service_master_partner_price.sql`.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-M* | | | | | `created_by` = Super Admin (`[KEPUTUSAN-577]`) |
+| code | text | tidak | | — | CHECK `^[a-z][a-z0-9_]{0,63}$`; aplikasi membatasi paling banyak 4 angka (agar dapat dicatat di audit). Tidak dapat diubah lewat API |
+| name | text | tidak | | — | 1–200 karakter |
+| description | text | ya | | — | Isi paket; 1–2000 karakter |
+| package_kind | text | ya | | — | CHECK (`mass_vaccination`, `mass_mcu`, `mass_lab`), nilai dari A20. NULL = bukan paket korporat (tidak tampil di katalog korporat) |
+
+Index: `UQp (code) WHERE deleted_at IS NULL`. Trigger `tg_service_type_immutable_code` menolak UPDATE kode (`42501`, `immutable_column`, `[KEPUTUSAN-571]`). Jenis layanan yang masih dipilih rekanan tidak dapat dihapus lunak (`409` `4090503`, `[KEPUTUSAN-572]`).
+
+#### A7.9 `partner_service_offer` (M), jenis layanan yang dipilih rekanan
+
+Pilihan satu rekanan atas satu jenis layanan master, diisi staf Ruang Sehat saat onboarding (`[KEPUTUSAN-547]`, Super Admin `[KEPUTUSAN-578]`). Sumber: CR-023, CR-047 §18.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-M* | | | | | `created_by` = Super Admin |
+| partner_id | uuid | tidak | FK→partner | — | |
+| service_type_id | uuid | tidak | FK→service_type | — | |
+| onsite_available | boolean | tidak | | — | Rekanan dapat melayani di lokasi perusahaan. Bawaan `false` |
+
+Index: `UQp (partner_id, service_type_id) WHERE deleted_at IS NULL`; `ix (service_type_id) WHERE deleted_at IS NULL`. Trigger `tg_partner_service_offer_immutable_ids` menolak UPDATE `partner_id` dan `service_type_id` (`42501`, `immutable_column`, `[KEPUTUSAN-571]`): perubahan = hapus lunak lalu baris baru.
+
+#### A7.10 `partner_service_price` (M, berlaku-mulai), harga rekanan per paket
+
+Harga rekanan untuk satu pilihan layanan. Pola §0.8: setiap perubahan baris baru; baris yang `effective_from`-nya sudah lewat tidak dapat diubah atau dihapus lunak (trigger `util.fn_effective_row_lock`); tanggal mundur ditolak (`util.fn_effective_row_no_backdate`). Harga berlaku = baris `deleted_at IS NULL` dengan `effective_from <= now()` terbesar. API hanya membuat harga yang berlaku segera, dengan `effective_from = clock_timestamp()` (bukan `now()`, yang adalah awal transaksi dan membuat transaksi yang menunggu kunci menulis harga bertanggal lebih lama dari harga yang baru di-commit transaksi lain; review DBA F-01, `[KEPUTUSAN-570]`). Urutan di satu transaksi: kunci baris `partner_service_offer` (`FOR UPDATE`), baca harga berlaku dengan `clock_timestamp()`, sisip baris baru hanya bila tidak ada baris belum terhapus dengan `effective_from >= clock_timestamp()`; 0 baris disisip = `409` `4090502`. Permintaan dengan harga yang sama dengan harga berlaku tidak menyisip baris dan tidak menulis event audit. Tanggal mendatang lewat API: TD-92. Satuan harga = per paket `[KEPUTUSAN-575]`; peserta minimum dan maksimum per paket ada di baris yang sama dengan harga (`[KEPUTUSAN-576]`), karena kapasitas dan harga ditetapkan bersama dan berubah bersama. Perubahan salah satu dari ketiganya menambah baris riwayat; permintaan identik tidak menambah baris dan tidak menulis event. Harga ke HR = harga ini + margin berlaku (A6.1), dihitung server saat dibaca (AB-80); harga terkunci pesanan korporat memakai tabel A20 (US-1906). Sumber: `[KEPUTUSAN-547]`, `[KEPUTUSAN-548]`, AB-10, AB-11a, AB-80.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-M* | | | | | `created_by` = Super Admin |
+| partner_service_offer_id | uuid | tidak | FK→partner_service_offer | — | |
+| price_idr | bigint | tidak | | — | Harga rekanan **per paket** (satu harga untuk satu kegiatan, `[KEPUTUSAN-575]`). CHECK `BETWEEN 0 AND 999999999999` (batas nilai Rupiah di pustaka audit) |
+| min_participants | integer | tidak | | — | Peserta minimum per paket (`[KEPUTUSAN-576]`). CHECK `>= 1`. Berubah bersama harga, jadi ikut riwayat berlaku-mulai |
+| max_participants | integer | tidak | | — | Peserta maksimum per paket. CHECK `max_participants >= min_participants AND max_participants <= 100000` (batas atas wajar, bukan angka bisnis) |
+| effective_from | timestamptz | tidak | | — | |
+
+Index: `UQp (partner_service_offer_id, effective_from) WHERE deleted_at IS NULL` (juga melayani FK).
+
+Catatan migrasi `20261130100000`: `partner` (A5.1) dan `margin_rule` (A6.1) dibuat persis sesuai rancangan sebagai dependensi, tanpa endpoint tulis (US-205 dan US-809). `partner` menambah kolom `anonymized_at` untuk kolom "Anonimkan" `contact_phone` dan `contact_email` (pola `corporate_member`); A5.1 tidak mencantumkannya. Modul pemilik: `catalog` (`module-tables.toml`).
+
 
 ### A8. Pesanan, status, dan harga terkunci
 

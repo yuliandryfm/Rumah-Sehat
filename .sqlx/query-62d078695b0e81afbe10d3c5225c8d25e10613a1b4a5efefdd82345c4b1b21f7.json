@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.service_type SET deleted_at = now(), deleted_by = $2, delete_reason = $3,\n                updated_at = now(), updated_by = $2\n         WHERE id = $1 AND deleted_at IS NULL\n         RETURNING deleted_at AS \"deleted_at!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deleted_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "deleted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "62d078695b0e81afbe10d3c5225c8d25e10613a1b4a5efefdd82345c4b1b21f7"
+}

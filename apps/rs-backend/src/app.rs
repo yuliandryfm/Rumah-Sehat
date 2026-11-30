@@ -4,6 +4,7 @@
 use crate::http_support::{FORWARDED_FOR_HEADER, TrustedProxies};
 use crate::modules::audit_log;
 use crate::modules::audit_log::api::AuditLogReader;
+use crate::modules::catalog;
 use crate::modules::content_support;
 use crate::modules::content_support::api::ComplaintServices;
 use crate::modules::corporate;
@@ -253,6 +254,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(content_support::backoffice_router())
         .merge(profile::backoffice_router())
         .merge(corporate::backoffice_router())
+        .merge(catalog::backoffice_router())
         .merge(audit_log::backoffice_router())
 }
 
@@ -279,6 +281,7 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(CorporateApiDoc::openapi())
         .merge(identity::corporate_router())
         .merge(corporate::corporate_router())
+        .merge(catalog::corporate_router())
 }
 
 /// Endpoint terdaftar di namespace API korporat `/v1/corporate/` beserta kebijakannya (F1-T100, ADR-028
@@ -394,8 +397,8 @@ mod tests {
         let entries: Vec<_> = router.registry().iter().collect();
         // + 2 ekspor Audit Log khusus Auditor (US-1503: CSV dan hak ekspor)
         // + 6 tiket keluhan (US-1104: antrean, detail, status, balasan, penerusan, catatan tanggapan rekanan)
-        // + 3 Audit Log (US-1502)
-        assert_eq!(entries.len(), 34);
+        // + 3 Audit Log (US-1502) + 8 katalog layanan dan harga rekanan (CR-047 C8)
+        assert_eq!(entries.len(), 42);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path.starts_with("/backoffice/v1/audit-export") {
@@ -418,6 +421,26 @@ mod tests {
                         authz::AdminSubRole::SuperAdmin
                     ]),
                     "{path}"
+                );
+                continue;
+            }
+            // CR-047 C8: master jenis layanan. Baca: admin dengan sub-peran apa pun; tulis (POST, PUT): hanya Super Admin
+            // (KEPUTUSAN-577, menutup TD-91).
+            if path.starts_with("/backoffice/v1/service-types") {
+                let expected = if method == "GET" {
+                    Policy::rs_admin(&authz::AdminSubRole::ALL)
+                } else {
+                    Policy::rs_admin(&[authz::AdminSubRole::SuperAdmin])
+                };
+                assert_eq!(policy, &expected, "{method} {path}");
+                continue;
+            }
+            // KEPUTUSAN-578: pilihan layanan, harga, dan kapasitas paket rekanan hanya Super Admin.
+            if path.starts_with("/backoffice/v1/partners") {
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::SuperAdmin]),
+                    "{method} {path}"
                 );
                 continue;
             }
@@ -503,7 +526,7 @@ mod tests {
     fn every_corporate_route_requires_corporate_hr_under_v1_corporate() {
         let router = corporate_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 9);
+        assert_eq!(entries.len(), 10);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -511,7 +534,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 9);
+        assert_eq!(corporate_endpoints().len(), 10);
     }
 
     #[test]

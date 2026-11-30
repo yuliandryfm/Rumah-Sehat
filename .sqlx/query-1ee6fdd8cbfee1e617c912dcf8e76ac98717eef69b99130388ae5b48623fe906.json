@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT price_idr, min_participants, max_participants FROM app.partner_service_price WHERE partner_service_offer_id = $1 AND deleted_at IS NULL AND effective_from <= clock_timestamp() ORDER BY effective_from DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "price_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "price_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "min_participants",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "min_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "max_participants",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "max_participants"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1ee6fdd8cbfee1e617c912dcf8e76ac98717eef69b99130388ae5b48623fe906"
+}

@@ -53,6 +53,19 @@ tables = [
   "corporate_client_correction",
 ]
 
+# A5.1 partner, A6.1 margin_rule, A7.8-A7.10 service_type, partner_service_offer, partner_service_price (CR-047 C8,
+# KEPUTUSAN-548): modul Katalog (kode modul 05, docs/05-response-codes.md). `partner` dan `margin_rule` dibuat sebagai
+# dependensi sesuai DD; pendaftaran rekanan (US-205) dan pengaturan margin (US-809) menulisnya lewat modul ini atau
+# memecah kepemilikan di task masing-masing.
+[modules.catalog]
+tables = [
+  "partner",
+  "margin_rule",
+  "service_type",
+  "partner_service_offer",
+  "partner_service_price",
+]
+
 # Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login
 # rs_audit_reader_login), tanpa tabel database aplikasi.
 [modules.audit_log]

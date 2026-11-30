@@ -150,6 +150,14 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/verification-resubmissions",
         probe: Probe::Hr { body: None },
     },
+    // US-1905 (CR-047): katalog paket korporat. Tanpa parameter path dan tanpa isi; katalog sama untuk semua perusahaan
+    // Aktif dan tidak memuat data perusahaan mana pun. Perusahaan fixture Aktif, jadi pembanding positif dijawab `200`;
+    // skenario perusahaan tidak Aktif ada di `catalog_service_price.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/catalog",
+        probe: Probe::Hr { body: None },
+    },
     // CR-036: koreksi data perusahaan saat Ditolak sekaligus pengajuan ulang. Tanpa parameter path; ID perusahaan
     // yang diselipkan harness di isi ditolak (`deny_unknown_fields`, 422). Fixture Aktif (`4090112`) atau Menunggu
     // verifikasi (`4090001`), jadi pembanding positif tidak mengubah data; skenario Ditolak (A mengoreksi, B tidak
