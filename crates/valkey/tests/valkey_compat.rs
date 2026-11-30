@@ -12,12 +12,22 @@ use common::{ValkeyContainer, dead_url};
 use std::time::{Duration, Instant};
 use valkey::{Valkey, ValkeyConfig, ValkeyErrorKind};
 
-const OP: Duration = Duration::from_millis(250);
+/// Batas waktu operasi production (`valkey::DEFAULT_OP_TIMEOUT_MS`): dipakai test yang MEMBUKTIKAN batas waktu
+/// (server beku, server mati, password salah).
+const OP: Duration = Duration::from_millis(valkey::DEFAULT_OP_TIMEOUT_MS);
+/// Batas waktu longgar untuk test yang membuktikan perilaku perintah, bukan batas waktu (TD-114): di mesin 4 inti
+/// dengan load 6-8, koneksi pertama (TCP lewat docker-proxy + AUTH) atau satu perintah bisa melewati 250 ms
+/// sehingga test gagal `Timeout` padahal perintahnya benar.
+const OP_LONGGAR: Duration = Duration::from_secs(5);
+/// Jeda kuota kirim di test kuota: cukup panjang agar dua panggilan berurutan pasti jatuh di dalam jeda walau
+/// mesin sibuk (sebelumnya 300 ms, TD-114), dan tidur sesudahnya selalu melewatinya.
+const JEDA: Duration = Duration::from_millis(2000);
+const LEWAT_JEDA: Duration = Duration::from_millis(2300);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn server_is_valkey_9_1_3() {
     let c = ValkeyContainer::start();
-    let v = c.client(OP);
+    let v = c.client(OP_LONGGAR);
     v.ping().await.unwrap();
     assert_eq!(v.server_version().await.unwrap(), "9.1.3");
     // Entri pencabutan tidak boleh dibuang saat memori penuh (infra/local/compose.yaml).
@@ -31,12 +41,12 @@ async fn server_is_valkey_9_1_3() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_quota_enforces_cooldown_and_window_atomically() {
     let c = ValkeyContainer::start();
-    let v = c.client(OP);
+    let v = c.client(OP_LONGGAR);
     let window = Duration::from_secs(3600);
     let take = |cd: &'static str| {
         let v = v.clone();
         async move {
-            v.take_send_quota(cd, Duration::from_millis(300), "q:jam", 2, window)
+            v.take_send_quota(cd, JEDA, "q:jam", 2, window)
                 .await
                 .unwrap()
         }
@@ -47,9 +57,9 @@ async fn send_quota_enforces_cooldown_and_window_atomically() {
     assert_eq!(v.get("q:jam").await.unwrap(), Some(b"1".to_vec()));
     let ttl = v.ttl("q:jam").await.unwrap().unwrap();
     assert!(ttl > Duration::from_secs(3500) && ttl <= window, "{ttl:?}");
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    tokio::time::sleep(LEWAT_JEDA).await;
     assert!(take("q:cd").await, "setelah jeda diizinkan");
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    tokio::time::sleep(LEWAT_JEDA).await;
     assert!(!take("q:cd").await, "batas jendela (2) tercapai");
     assert_eq!(v.get("q:jam").await.unwrap(), Some(b"2".to_vec()));
 }
@@ -57,7 +67,7 @@ async fn send_quota_enforces_cooldown_and_window_atomically() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn commands_used_by_identity_behave_as_expected() {
     let c = ValkeyContainer::start();
-    let v = c.client(OP);
+    let v = c.client(OP_LONGGAR);
 
     // GET/SET PX dan TTL dibulatkan ke atas.
     assert_eq!(v.get("k:a").await.unwrap(), None);
@@ -205,7 +215,7 @@ async fn dead_server_fails_fast_and_lazy_client_creation_does_not_fail() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dropped_connections_are_reestablished() {
     let c = ValkeyContainer::start();
-    let v = c.client(OP);
+    let v = c.client(OP_LONGGAR);
     v.set("k", b"1", Duration::from_secs(30)).await.unwrap();
     c.kill_clients();
     let mut value = None;

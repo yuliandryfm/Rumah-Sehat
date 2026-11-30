@@ -641,27 +641,50 @@ async fn registered_email_with_unavailable_quota_store_sends_no_notice_but_answe
 }
 
 // trace: US-101 AC3 (waktu respons ditahan sampai batas tetap untuk kedua kasus)
+//
+// Bukti (TD-115): setiap sampel kedua jalur ditahan >= batas, dan waktu INTRINSIK kedua jalur sama dalam 400 ms.
+// Waktu intrinsik diperkirakan dengan MINIMUM beberapa sampel berselang-seling setelah satu permintaan pemanasan:
+// beban mesin hanya MENAMBAH waktu (derau tak-negatif), sehingga minimum adalah penaksir yang tahan beban, sedangkan
+// selisih yang tetap (mis. satu jalur tidur dua kali batas atau melakukan kerja lambat yang selalu ada) muncul di
+// setiap sampel dan tetap tertangkap. Satu sampel tunggal tanpa pemanasan sebelumnya gagal palsu ("selisih 678ms")
+// ketika satu permintaan kebetulan tertunda lonjakan load, atau permintaan pertama menanggung biaya awal (koneksi
+// pool, koneksi HTTP).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn response_time_of_new_and_registered_email_is_held_to_the_same_floor() {
+    const SAMPLES: usize = 3;
     let floor = Duration::from_millis(700);
     let w = world(Options {
         min_response: floor,
         ..Options::quick()
     })
     .await;
-    let f = Form::new();
-    let t = Instant::now();
-    let first = w.register(&f.body()).await;
-    let new_elapsed = t.elapsed();
-    let t = Instant::now();
-    let second = w.register(&f.body()).await;
-    let dup_elapsed = t.elapsed();
-    assert_eq!(first.status, 202);
-    assert_eq!(second.status, 202);
-    assert!(new_elapsed >= floor, "{new_elapsed:?}");
-    assert!(dup_elapsed >= floor, "{dup_elapsed:?}");
-    let diff = new_elapsed.abs_diff(dup_elapsed);
-    assert!(diff < Duration::from_millis(400), "selisih {diff:?}");
+    // Pemanasan: biaya awal tidak dibebankan ke sampel mana pun.
+    assert_eq!(w.register(&Form::new().body()).await.status, 202);
+    let mut new_samples = Vec::with_capacity(SAMPLES);
+    let mut dup_samples = Vec::with_capacity(SAMPLES);
+    for _ in 0..SAMPLES {
+        let f = Form::new();
+        let t = Instant::now();
+        let first = w.register(&f.body()).await;
+        let new_elapsed = t.elapsed();
+        let t = Instant::now();
+        let second = w.register(&f.body()).await;
+        let dup_elapsed = t.elapsed();
+        assert_eq!(first.status, 202);
+        assert_eq!(second.status, 202);
+        assert_eq!(answer(&first), answer(&second));
+        assert!(new_elapsed >= floor, "{new_elapsed:?}");
+        assert!(dup_elapsed >= floor, "{dup_elapsed:?}");
+        new_samples.push(new_elapsed);
+        dup_samples.push(dup_elapsed);
+    }
+    let new_min = new_samples.iter().min().copied().unwrap();
+    let dup_min = dup_samples.iter().min().copied().unwrap();
+    let diff = new_min.abs_diff(dup_min);
+    assert!(
+        diff < Duration::from_millis(400),
+        "selisih {diff:?} (baru {new_samples:?}, terdaftar {dup_samples:?})"
+    );
 }
 
 // trace: US-101 AC4 (persetujuan wajib), US-104 AC3 (versi basi); KEPUTUSAN-189 (tanpa akun setengah jadi)
