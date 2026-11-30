@@ -497,3 +497,16 @@ Pemetaan butir user ke ID dilakukan penyusun dari tabel §3 `[KEPUTUSAN-540]`. U
 - Gerbang bisnis K2 (PT-59/L-21, PT-62–PT-66) yang belum dijawab menjadi AC bertahap, bukan pemblokir target antara.
 
 Titik pantau 2026-12-11 (§16 butir 3) tetap berlaku, ditambah laporan kemajuan set prioritas.
+
+### 17.2 Keputusan user lanjutan (2026-11-29 – 11-30)
+
+| Pertanyaan | Jawaban `[USER]` Telegram | Register |
+| --- | --- | --- |
+| Q-5 tunda CR tampilan | Tidak ditunda (2026-11-29 23:43, "B") | KEPUTUSAN-573 |
+| Margin korporat | Sementara 10% hanya di demo (23:46, "A") | KEPUTUSAN-574 |
+| Satuan harga | Per paket (2026-11-30 00:35, "B") | KEPUTUSAN-575 |
+| Batas peserta paket | Minimal dan maksimal (00:43, "B") | KEPUTUSAN-576 |
+| Pengelola master jenis layanan | Super Admin (01:04, "B") | KEPUTUSAN-577 |
+| Pengisi layanan, harga, batas peserta rekanan | Super Admin, "agar satu pintu" (01:05, "C") | KEPUTUSAN-578 |
+| Syarat tampil rekanan di katalog | Cukup status Aktif (01:24, "A") | KEPUTUSAN-579 |
+| Audit pembukaan isi keluhan | Ya, E-05 (01:26, "A") | KEPUTUSAN-580 |
