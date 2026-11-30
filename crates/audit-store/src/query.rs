@@ -3,7 +3,7 @@
 //! modul ini tidak punya jalur ubah atau hapus (US-1504 AC1). Semua nilai filter masuk sebagai parameter
 //! terikat (tidak ada SQL yang dirakit dari masukan).
 //!
-//! Detail satu event memakai [`crate::find_event`].
+//! Detail satu event memakai [`get_event`].
 //!
 //! Catatan kinerja (TD-88): filter waktu memakai `occurred_at` (waktu yang tampil di layar), sedangkan kunci
 //! partisi adalah `recorded_at`, jadi pemangkasan partisi belum dimanfaatkan; pada volume Fase 1 setiap
@@ -50,7 +50,7 @@ pub struct EventFilter {
     pub source_ip: Option<IpAddr>,
 }
 
-/// Satu baris daftar (ringkas; detail lewat [`crate::find_event`]).
+/// Satu baris daftar (ringkas; detail lewat [`get_event`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventListItem {
     /// `seq` rantai.
