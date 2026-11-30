@@ -33,9 +33,10 @@ pub use super::admin_domain::{
     ACTIVATION_INVITE_LIFESPAN_SECONDS, AdminRuleViolation, RoleDiff, is_sensitive,
 };
 pub use super::admin_service::{
-    AccountChangeListener, AdminAccounts, AdminActor, AdminIdentityProvider, BootstrapApproval,
-    CreatedAdmin, Deactivated, IdpFailure, IdpFuture, InviteDelivery, KeycloakAdminUsers,
-    NewAdminInput, NoAccountCache, StaffNikIndex, staff_nik_index,
+    AccountChangeListener, AdminAccounts, AdminActor, AdminIdentityProvider, AdminListRow,
+    BootstrapApproval, CreatedAdmin, Deactivated, IdpFailure, IdpFuture, IdpNotConfigured,
+    InviteDelivery, KeycloakAdminUsers, NewAdminInput, NoAccountCache, StaffNikIndex,
+    staff_nik_index,
 };
 pub use super::corporate_hr_domain::HrRuleViolation;
 pub use super::corporate_hr_invite::{

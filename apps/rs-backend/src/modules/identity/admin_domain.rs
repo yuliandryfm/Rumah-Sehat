@@ -44,6 +44,25 @@ pub enum AdminRuleViolation {
     NoPendingBootstrapAccount,
 }
 
+impl AdminRuleViolation {
+    /// Kode alasan untuk audit hasil gagal dan log (daftar tertutup, tanpa data pribadi).
+    pub const fn reason_code(self) -> &'static str {
+        match self {
+            Self::NoSubRole => "no_sub_role",
+            Self::AuditorNotExclusive => "auditor_not_exclusive",
+            Self::SelfRoleChange => "self_role_change",
+            Self::SelfDeactivation => "self_deactivation",
+            Self::LastSuperAdmin => "last_super_admin",
+            Self::LastAuditor => "last_auditor",
+            Self::ActorNotSuperAdmin => "actor_not_super_admin",
+            Self::TargetInactive => "target_inactive",
+            Self::NoChange => "no_change",
+            Self::SuperAdminExists => "super_admin_exists",
+            Self::NoPendingBootstrapAccount => "no_pending_bootstrap_account",
+        }
+    }
+}
+
 /// Akun admin Ruang Sehat seperti tersimpan (hanya akun `rs_admin`, belum dihapus).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminAccount {

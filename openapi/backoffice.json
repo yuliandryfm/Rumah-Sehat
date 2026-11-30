@@ -6,6 +6,199 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/backoffice/v1/admin-accounts": {
+      "get": {
+        "tags": [
+          "admin-accounts"
+        ],
+        "summary": "Daftar akun admin Ruang Sehat beserta status dan sub-perannya (US-208).",
+        "operationId": "admin_account_list",
+        "responses": {
+          "200": {
+            "description": "Semua akun admin yang belum dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAccountsEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Super Admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/admin-accounts/{account_id}/sub-roles": {
+      "put": {
+        "tags": [
+          "admin-accounts"
+        ],
+        "summary": "Mengganti sub-peran akun admin lain (US-208 AC1–AC3, AC6, AC7). Aturan: tidak untuk akun sendiri, tidak\nmencabut Super Admin atau Auditor aktif terakhir, Auditor tidak digabung sub-peran lain, akun nonaktif\nditolak. Verifikator baru butuh `staff_nik`.",
+        "operationId": "admin_account_change_sub_roles",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "description": "ID akun admin (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSubRolesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Sub-peran diganti.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubRolesChangedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Super Admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun admin tidak ada.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "4090101: mengubah sub-peran akun sendiri. 4090103: Auditor aktif terakhir (4090102 tidak dapat terjadi di rute ini: pelaku selalu tetap Super Admin). 4090001: akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Sub-peran kosong, tidak berubah, Auditor digabung sub-peran lain, atau NIK staf tidak valid atau kurang.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/audit-events": {
       "get": {
         "tags": [
@@ -4445,6 +4638,83 @@
   },
   "components": {
     "schemas": {
+      "AdminAccountDto": {
+        "type": "object",
+        "description": "Satu akun admin Ruang Sehat.",
+        "required": [
+          "account_id",
+          "email",
+          "full_name",
+          "status",
+          "sub_roles",
+          "is_self"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "email": {
+            "type": "string",
+            "example": "staf.sintetis@ruangsehat.example"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Staf Sintetis"
+          },
+          "is_self": {
+            "type": "boolean",
+            "description": "Akun ini adalah pemanggil (sub-perannya tidak dapat diubah sendiri, AC3)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/AdminStatusDto"
+          },
+          "sub_roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubRoleDto"
+            },
+            "description": "Sub-peran aktif, urut menurut urutan sub-peran PRD §3.1 (Super Admin lebih dulu)."
+          }
+        }
+      },
+      "AdminAccountsEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar akun admin.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAccountDto"
+            }
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "AdminStatusDto": {
+        "type": "string",
+        "description": "Status akun admin.",
+        "enum": [
+          "pending_activation",
+          "active",
+          "inactive"
+        ]
+      },
       "ApproveRequest": {
         "type": "object",
         "description": "Persetujuan (US-1902 AC2), terikat versi dokumen yang dilihat.",
@@ -4930,6 +5200,36 @@
           "to_status": {
             "$ref": "#/components/schemas/TicketStatusDto",
             "description": "Status tujuan: `in_progress`, `awaiting_patient`, atau `closed`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangeSubRolesRequest": {
+        "type": "object",
+        "description": "Permintaan ganti sub-peran: daftar sub-peran yang diinginkan menggantikan yang dipegang sekarang.",
+        "required": [
+          "sub_roles"
+        ],
+        "properties": {
+          "staff_nik": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NIK staf 16 digit; wajib hanya bila Verifikator baru diberikan (US-201 AC8). Hanya blind index yang\ndisimpan; nilainya tidak pernah dicatat.",
+            "example": "3201010101010001",
+            "maxLength": 16,
+            "minLength": 16,
+            "pattern": "^[0-9]{16}$"
+          },
+          "sub_roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubRoleDto"
+            },
+            "description": "Seluruh sub-peran yang diinginkan (minimal satu). Auditor tidak boleh digabung dengan sub-peran lain\n(pemisahan tugas, AC6).",
+            "maxItems": 7,
+            "minItems": 1
           }
         },
         "additionalProperties": false
@@ -6877,6 +7177,72 @@
           }
         }
       },
+      "SubRoleDto": {
+        "type": "string",
+        "description": "Sub-peran admin Ruang Sehat (PRD §3.1).",
+        "enum": [
+          "super_admin",
+          "verifier",
+          "customer_service",
+          "finance",
+          "content",
+          "auditor",
+          "privacy_officer"
+        ]
+      },
+      "SubRolesChangedDto": {
+        "type": "object",
+        "description": "Hasil ganti sub-peran.",
+        "required": [
+          "account_id",
+          "granted",
+          "revoked"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "granted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubRoleDto"
+            },
+            "description": "Sub-peran yang baru diberikan."
+          },
+          "revoked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubRoleDto"
+            },
+            "description": "Sub-peran yang dicabut."
+          }
+        }
+      },
+      "SubRolesChangedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons ganti sub-peran.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SubRolesChangedDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
       "TextSlot": {
         "type": "string",
         "description": "Slot teks situs (CR-043, `ck_cms_content_text_slot`). Isian per slot: [`TextSlot::fields`].",
@@ -7186,6 +7552,10 @@
     {
       "name": "audit-log",
       "description": "Halaman Audit Log, hanya baca, untuk Auditor dan Super Admin (US-1502)"
+    },
+    {
+      "name": "admin-accounts",
+      "description": "Kelola akun admin dan sub-peran, hanya Super Admin (US-208)"
     }
   ]
 }

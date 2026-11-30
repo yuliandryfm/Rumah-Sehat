@@ -10,7 +10,7 @@ use crate::modules::content_support::api::ComplaintServices;
 use crate::modules::corporate;
 use crate::modules::corporate::api::CorporateDirectory;
 use crate::modules::identity;
-use crate::modules::identity::api::{CorporateHrAccounts, PatientRegistrationGuard};
+use crate::modules::identity::api::{AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard};
 use crate::modules::platform;
 use crate::modules::platform::api::{FileStorage, ReadinessCheck};
 use crate::modules::privacy;
@@ -99,6 +99,7 @@ pub struct AppState {
     trusted_proxies: Arc<TrustedProxies>,
     complaints: Option<Arc<ComplaintServices>>,
     audit_log: Option<Arc<AuditLogReader>>,
+    admin_accounts: Option<Arc<AdminAccounts>>,
 }
 
 /// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
@@ -128,6 +129,7 @@ impl AppState {
             trusted_proxies: Arc::new(TrustedProxies::none()),
             complaints: None,
             audit_log: None,
+            admin_accounts: None,
         }
     }
 
@@ -144,6 +146,14 @@ impl AppState {
     #[must_use]
     pub fn with_audit_log(mut self, reader: AuditLogReader) -> Self {
         self.audit_log = Some(Arc::new(reader));
+        self
+    }
+
+    /// Memasang use case kelola akun admin (US-208). Tanpa ini endpoint kelola admin menjawab `503`
+    /// (gagal tertutup). Use case untuk `api` tidak memegang klien Keycloak (ADR-030, TD-26).
+    #[must_use]
+    pub fn with_admin_accounts(mut self, accounts: AdminAccounts) -> Self {
+        self.admin_accounts = Some(Arc::new(accounts));
         self
     }
 
@@ -191,6 +201,10 @@ impl AppState {
 
     pub(crate) fn audit_log(&self) -> Option<&AuditLogReader> {
         self.audit_log.as_deref()
+    }
+
+    pub(crate) fn admin_accounts(&self) -> Option<&AdminAccounts> {
+        self.admin_accounts.as_deref()
     }
 
     pub(crate) fn pool(&self) -> &PgPool {
@@ -256,6 +270,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(corporate::backoffice_router())
         .merge(catalog::backoffice_router())
         .merge(audit_log::backoffice_router())
+        .merge(identity::backoffice_router())
 }
 
 /// Router API aplikasi pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120, realm `pasien`).
@@ -397,8 +412,8 @@ mod tests {
         let entries: Vec<_> = router.registry().iter().collect();
         // + 2 ekspor Audit Log khusus Auditor (US-1503: CSV dan hak ekspor)
         // + 6 tiket keluhan (US-1104: antrean, detail, status, balasan, penerusan, catatan tanggapan rekanan)
-        // + 3 Audit Log (US-1502) + 8 katalog layanan dan harga rekanan (CR-047 C8)
-        assert_eq!(entries.len(), 42);
+        // + 3 Audit Log (US-1502) + 8 katalog layanan dan harga rekanan (CR-047 C8) + 2 kelola admin (US-208)
+        assert_eq!(entries.len(), 44);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path.starts_with("/backoffice/v1/audit-export") {
@@ -441,6 +456,15 @@ mod tests {
                     policy,
                     &Policy::rs_admin(&[authz::AdminSubRole::SuperAdmin]),
                     "{method} {path}"
+                );
+                continue;
+            }
+            if path.starts_with("/backoffice/v1/admin-accounts") {
+                // trace: US-208 (kelola akun admin dan sub-peran hanya Super Admin)
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::SuperAdmin]),
+                    "{path}"
                 );
                 continue;
             }

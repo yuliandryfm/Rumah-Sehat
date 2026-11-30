@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() WHERE id IN (SELECT account_id FROM app.rs_admin_role WHERE sub_role = 'auditor' AND deleted_at IS NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "f44a212fb2aa87cd68c2afbddf95a22b71102dcdbc0a0eaa0f269265c8c29117"
+}
