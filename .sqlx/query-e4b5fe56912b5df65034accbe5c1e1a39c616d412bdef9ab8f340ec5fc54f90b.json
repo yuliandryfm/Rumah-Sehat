@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_service_price (id, created_by, updated_by, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) SELECT $1, $2, $2, $3, $4, $5, $6, clock_timestamp() WHERE NOT EXISTS (SELECT 1 FROM app.partner_service_price x WHERE x.partner_service_offer_id = $3 AND x.deleted_at IS NULL AND x.effective_from >= clock_timestamp())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4b5fe56912b5df65034accbe5c1e1a39c616d412bdef9ab8f340ec5fc54f90b"
+}

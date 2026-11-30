@@ -212,6 +212,14 @@ impl IdentityServices {
     }
 }
 
+impl IdentityServices {
+    /// Kunci blind index NIK (semua versi aktif), dibagi dengan kelola akun admin untuk NIK staf Verifikator
+    /// (US-201 AC8, KEPUTUSAN-294).
+    pub fn blind_index(&self) -> Arc<NikBlindIndexKeyring> {
+        Arc::clone(&self.blind_index)
+    }
+}
+
 impl fmt::Debug for IdentityServices {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("IdentityServices").finish_non_exhaustive()

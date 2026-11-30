@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner SET deleted_at = now(), delete_reason = 'uji' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "af2734daa938e1d7617250d74843761ada9700ff5a1edacdda3f842519f5f0ae"
+}

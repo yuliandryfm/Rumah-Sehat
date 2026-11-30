@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner_service_price SET price_idr = 1 WHERE partner_service_offer_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "260200d2a611dd6f8a5d1a442b49f118d42bdb774c5f88dcfc3bc4a480987028"
+}

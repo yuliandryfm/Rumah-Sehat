@@ -1,0 +1,251 @@
+"use client";
+
+import { Alert, Badge, Button, Card, Checkbox, TextField } from "@rs/ui";
+import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
+import { buatKlienAdmin, type Gagal, type KlienAdmin } from "../../lib/admin/klien.ts";
+import {
+  LABEL_STATUS_ADMIN,
+  SUB_PERAN_ADMIN,
+  labelSubPeran,
+  perluNik,
+  periksaPerubahan,
+  type AkunAdmin,
+  type GalatForm,
+  type KodeSubPeran,
+} from "../../lib/admin/model.ts";
+
+export interface PanelKelolaAdminProps {
+  readonly csrfToken: string;
+  /** Hanya untuk test. */
+  readonly klien?: KlienAdmin;
+}
+
+type Muat = { readonly s: "memuat" } | { readonly s: "siap"; readonly akun: readonly AkunAdmin[] } | { readonly s: "gagal"; readonly g: Gagal };
+
+const NADA_STATUS = { pending_activation: "warning", active: "success", inactive: "neutral" } as const;
+
+/** Layar tanpa data saat API menjawab 403 (bukan Super Admin, US-208): tidak ada daftar yang tampil. */
+function TanpaAkses() {
+  return (
+    <>
+      <h1>Kelola admin</h1>
+      <Alert variant="warning" title="Tidak ada akses">
+        Akun Anda bukan Super Admin, jadi tidak dapat mengelola akun admin.
+      </Alert>
+    </>
+  );
+}
+
+function FormUbah({
+  akun,
+  klien,
+  onSelesai,
+  onBatal,
+}: {
+  akun: AkunAdmin;
+  klien: KlienAdmin;
+  onSelesai: (pesan: string) => void;
+  onBatal: () => void;
+}) {
+  const [dipilih, setDipilih] = useState<readonly KodeSubPeran[]>(akun.sub_roles);
+  const [nik, setNik] = useState("");
+  const [galat, setGalat] = useState<GalatForm>({});
+  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [kirim, setKirim] = useState(false);
+  const butuhNik = perluNik(akun.sub_roles, dipilih);
+
+  const alih = (kode: KodeSubPeran, nyala: boolean) => {
+    setDipilih((d) => (nyala ? [...d.filter((k) => k !== kode), kode] : d.filter((k) => k !== kode)));
+    setGalat({});
+    setGalatServer(null);
+  };
+
+  const simpan = async (e: SyntheticEvent) => {
+    e.preventDefault();
+    const g = periksaPerubahan(akun.sub_roles, dipilih, nik);
+    setGalat(g);
+    if (g.subPeran !== undefined || g.nik !== undefined) return;
+    setKirim(true);
+    setGalatServer(null);
+    const r = await klien.ubahSubPeran(akun.account_id, dipilih, butuhNik ? nik : undefined);
+    setKirim(false);
+    // NIK tidak disimpan di state setelah dikirim (bukan untuk ditampilkan ulang).
+    setNik("");
+    if (r.ok) {
+      onSelesai(`Sub-peran ${akun.full_name} diperbarui.`);
+    } else {
+      setGalatServer(r.pesan);
+    }
+  };
+
+  return (
+    <form onSubmit={(e) => void simpan(e)} noValidate aria-label={`Ubah sub-peran ${akun.full_name}`} className="bo-form">
+      <fieldset className="bo-fieldset">
+        <legend>Sub-peran {akun.full_name}</legend>
+        {SUB_PERAN_ADMIN.map((s) => (
+          <Checkbox
+            key={s.kode}
+            label={s.label}
+            checked={dipilih.includes(s.kode)}
+            onChange={(e) => {
+              alih(s.kode, e.target.checked);
+            }}
+            disabled={kirim}
+          />
+        ))}
+        {galat.subPeran === undefined ? null : (
+          <p role="alert" className="rs-field__error">
+            <span aria-hidden="true" className="rs-field__error-icon">
+              !
+            </span>
+            <span>{galat.subPeran}</span>
+          </p>
+        )}
+      </fieldset>
+      {butuhNik ? (
+        <TextField
+          label="NIK staf (16 digit)"
+          hint="Wajib untuk Verifikator, dipakai agar Verifikator tidak memutuskan pengajuan identitasnya sendiri. Tidak ditampilkan lagi setelah disimpan."
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          value={nik}
+          maxLength={16}
+          disabled={kirim}
+          onChange={(e) => {
+            setNik(e.target.value);
+          }}
+          {...(galat.nik === undefined ? {} : { error: galat.nik })}
+        />
+      ) : null}
+      {galatServer === null ? null : (
+        <Alert variant="danger" title="Sub-peran tidak diubah">
+          {galatServer}
+        </Alert>
+      )}
+      <div className="bo-aksi">
+        <Button type="submit" disabled={kirim}>
+          {kirim ? "Menyimpan..." : "Simpan"}
+        </Button>
+        <Button type="button" variant="secondary" onClick={onBatal} disabled={kirim}>
+          Batal
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Layar kelola admin (US-208, F1-T67), hanya Super Admin: daftar akun admin Ruang Sehat dan ganti sub-peran.
+ * Aturan (akun sendiri, Super Admin/Auditor terakhir, pemisahan tugas Auditor) ditegakkan API; layar menampilkan
+ * pesannya. Pembuatan akun admin baru belum ada di layar ini (menunggu ADR-030 langkah 5, TD-26).
+ */
+export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
+  const api = useMemo(() => klien ?? buatKlienAdmin(csrfToken), [klien, csrfToken]);
+  const [muat, setMuat] = useState<Muat>({ s: "memuat" });
+  const [ubah, setUbah] = useState<string | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+
+  const ambil = useCallback(async () => {
+    const r = await api.daftar();
+    setMuat(r.ok ? { s: "siap", akun: r.data } : { s: "gagal", g: r });
+  }, [api]);
+
+  useEffect(() => {
+    void ambil();
+  }, [ambil]);
+
+  if (muat.s === "gagal" && muat.g.status === 403 && muat.g.kode !== "4030101") return <TanpaAkses />;
+
+  return (
+    <>
+      <h1>Kelola admin</h1>
+      <p className="bo-kecil">
+        Atur sub-peran akun admin Ruang Sehat. Perubahan langsung berlaku dan dicatat di audit log. Anda tidak dapat
+        mengubah sub-peran akun Anda sendiri.
+      </p>
+      {pesan === null ? null : (
+        <Alert variant="success" title="Tersimpan">
+          {pesan}
+        </Alert>
+      )}
+      {muat.s === "memuat" ? <p role="status">Memuat daftar admin...</p> : null}
+      {muat.s === "gagal" ? (
+        <Alert variant="danger" title="Daftar admin tidak dapat dimuat">
+          <p>{muat.g.pesan}</p>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setMuat({ s: "memuat" });
+              void ambil();
+            }}
+          >
+            Coba lagi
+          </Button>
+        </Alert>
+      ) : null}
+      {muat.s === "siap" ? (
+        <Card>
+          <div className="bo-tabel-bungkus">
+            <table className="bo-tabel">
+              <caption className="bo-sr">Akun admin Ruang Sehat</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Nama</th>
+                  <th scope="col">Email</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Sub-peran</th>
+                  <th scope="col">Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {muat.akun.map((a) => (
+                  <tr key={a.account_id}>
+                    <td>
+                      {a.full_name}
+                      {a.is_self ? " (Anda)" : ""}
+                    </td>
+                    <td>{a.email}</td>
+                    <td>
+                      <Badge tone={NADA_STATUS[a.status]}>{LABEL_STATUS_ADMIN[a.status]}</Badge>
+                    </td>
+                    <td>{a.sub_roles.length === 0 ? "-" : a.sub_roles.map(labelSubPeran).join(", ")}</td>
+                    <td>
+                      {a.is_self || a.status === "inactive" ? (
+                        <span className="bo-kecil">{a.is_self ? "Akun Anda" : "Nonaktif"}</span>
+                      ) : ubah === a.account_id ? (
+                        <FormUbah
+                          akun={a}
+                          klien={api}
+                          onBatal={() => {
+                            setUbah(null);
+                          }}
+                          onSelesai={(p) => {
+                            setUbah(null);
+                            setPesan(p);
+                            void ambil();
+                          }}
+                        />
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            setPesan(null);
+                            setUbah(a.account_id);
+                          }}
+                          aria-label={`Ubah sub-peran ${a.full_name}`}
+                        >
+                          Ubah sub-peran
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : null}
+    </>
+  );
+}

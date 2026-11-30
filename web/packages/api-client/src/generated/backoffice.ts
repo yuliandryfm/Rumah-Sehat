@@ -4,6 +4,44 @@
  */
 
 export interface paths {
+    "/backoffice/v1/admin-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar akun admin Ruang Sehat beserta status dan sub-perannya (US-208). */
+        get: operations["admin_account_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/admin-accounts/{account_id}/sub-roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mengganti sub-peran akun admin lain (US-208 AC1–AC3, AC6, AC7). Aturan: tidak untuk akun sendiri, tidak
+         *     mencabut Super Admin atau Auditor aktif terakhir, Auditor tidak digabung sub-peran lain, akun nonaktif
+         *     ditolak. Verifikator baru butuh `staff_nik`.
+         */
+        put: operations["admin_account_change_sub_roles"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/audit-events": {
         parameters: {
             query?: never;
@@ -592,10 +630,163 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/partners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar rekanan untuk dipilih staf. Besaran margin tidak ditampilkan. */
+        get: operations["partner_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partners/{partner_id}/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Layanan yang dipilih satu rekanan beserta harga rekanan yang berlaku. */
+        get: operations["partner_service_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partners/{partner_id}/services/{service_type_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per satuan saat onboarding (KEPUTUSAN-547).
+         *     Harga berbeda dari yang berlaku menambah riwayat harga baru yang berlaku segera; permintaan identik tidak
+         *     mengubah apa pun. Hanya Super Admin (KEPUTUSAN-578). Dicatat E-14.
+         */
+        put: operations["partner_service_set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partners/{partner_id}/services/{service_type_id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mencabut pilihan layanan rekanan (hapus lunak dengan alasan, ADR-003); layanan itu hilang dari katalog.
+         *     Dicatat E-16.
+         */
+        post: operations["partner_service_remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/service-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar jenis layanan di master (belum terhapus). */
+        get: operations["service_type_list"];
+        put?: never;
+        /** Menambah jenis layanan ke master. Hanya Super Admin (KEPUTUSAN-577). Dicatat E-14. */
+        post: operations["service_type_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/service-types/{service_type_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Mengubah nama, deskripsi, atau jenis paket (kode tetap). Dicatat E-14 bila ada perubahan. */
+        put: operations["service_type_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/service-types/{service_type_id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Menghapus jenis layanan (hapus lunak dengan alasan, ADR-003); pilihan layanan rekanan atas jenis ini hilang
+         *     dari katalog. Dicatat E-16.
+         */
+        post: operations["service_type_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Satu akun admin Ruang Sehat. */
+        AdminAccountDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            account_id: string;
+            /** @example staf.sintetis@ruangsehat.example */
+            email: string;
+            /** @example Staf Sintetis */
+            full_name: string;
+            /** @description Akun ini adalah pemanggil (sub-perannya tidak dapat diubah sendiri, AC3). */
+            is_self: boolean;
+            status: components["schemas"]["AdminStatusDto"];
+            /** @description Sub-peran aktif, urut menurut urutan sub-peran PRD §3.1 (Super Admin lebih dulu). */
+            sub_roles: components["schemas"]["SubRoleDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar akun admin. */
+        AdminAccountsEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["AdminAccountDto"][];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
         /** @description Profil sesi admin pemanggil. */
         AdminProfileDto: {
             /**
@@ -620,6 +811,11 @@ export interface components {
          * @enum {string}
          */
         AdminProfileSubRole: "super_admin" | "verifier" | "customer_service" | "finance" | "content" | "auditor" | "privacy_officer";
+        /**
+         * @description Status akun admin.
+         * @enum {string}
+         */
+        AdminStatusDto: "pending_activation" | "active" | "inactive";
         /** @description Persetujuan (US-1902 AC2), terikat versi dokumen yang dilihat. */
         ApproveRequest: {
             /**
@@ -808,6 +1004,20 @@ export interface components {
         ChangeStatusRequest: {
             /** @description Status tujuan: `in_progress`, `awaiting_patient`, atau `closed`. */
             to_status: components["schemas"]["TicketStatusDto"];
+        };
+        /** @description Permintaan ganti sub-peran: daftar sub-peran yang diinginkan menggantikan yang dipegang sekarang. */
+        ChangeSubRolesRequest: {
+            /**
+             * @description NIK staf 16 digit; wajib hanya bila Verifikator baru diberikan (US-201 AC8). Hanya blind index yang
+             *     disimpan; nilainya tidak pernah dicatat.
+             * @example 3201010101010001
+             */
+            staff_nik?: string | null;
+            /**
+             * @description Seluruh sub-peran yang diinginkan (minimal satu). Auditor tidak boleh digabung dengan sub-peran lain
+             *     (pemisahan tugas, AC6).
+             */
+            sub_roles: components["schemas"]["SubRoleDto"][];
         };
         /**
          * @description Kanal tayang (`ck_cms_content_channel`).
@@ -1295,6 +1505,99 @@ export interface components {
          * @enum {string}
          */
         OriginDto: "self_registered" | "created_by_admin";
+        /**
+         * @description Jenis paket korporat (DD A20 `corporate_package.package_kind`; kode sama dengan CHECK
+         *     `ck_service_type_package_kind`).
+         * @enum {string}
+         */
+        PackageKind: "mass_vaccination" | "mass_mcu" | "mass_lab";
+        /** @description Rekanan di daftar pilihan staf. Besaran margin tidak ditampilkan (milik Keuangan, US-809). */
+        PartnerDto: {
+            city_name: string;
+            display_name: string;
+            lifecycle_status: string;
+            /** @description Apakah rekanan sudah punya margin berlaku. Tanpa margin rekanan tidak tampil di katalog korporat. */
+            margin_configured: boolean;
+            partner_id: string;
+            partner_type: string;
+        };
+        /** @description Respons daftar rekanan. */
+        PartnerListEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["PartnerDto"][];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /** @description Satu layanan yang dipilih rekanan beserta harga rekanan yang berlaku (hanya untuk staf). */
+        PartnerServiceDto: {
+            code: string;
+            /**
+             * Format: int32
+             * @description Peserta maksimum per paket yang berlaku; kosong bila belum ada harga berlaku.
+             */
+            max_participants?: number | null;
+            /**
+             * Format: int32
+             * @description Peserta minimum per paket yang berlaku; kosong bila belum ada harga berlaku.
+             */
+            min_participants?: number | null;
+            name: string;
+            offer_id: string;
+            onsite_available: boolean;
+            package_kind?: components["schemas"]["PackageKind"] | null;
+            /** Format: date-time */
+            price_effective_from?: string | null;
+            /**
+             * Format: int64
+             * @description Harga rekanan per satuan yang berlaku; kosong bila belum ada harga berlaku.
+             */
+            price_idr?: number | null;
+            service_type_id: string;
+        };
+        /** @description Respons satu layanan rekanan. */
+        PartnerServiceEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["PartnerServiceDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /** @description Respons daftar layanan rekanan. */
+        PartnerServiceListEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["PartnerServiceDto"][];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /** @description Pilih jenis layanan untuk rekanan dan isi harga rekanan per satuan. */
+        PartnerServiceRequest: {
+            /**
+             * Format: int32
+             * @description Peserta maksimum per paket (>= peserta minimum, paling banyak 100.000).
+             * @example 50
+             */
+            max_participants: number;
+            /**
+             * Format: int32
+             * @description Peserta minimum per paket (>= 1), `[KEPUTUSAN-576]`.
+             * @example 10
+             */
+            min_participants: number;
+            /** @description Apakah rekanan dapat melayani di lokasi perusahaan (on-site). */
+            onsite_available: boolean;
+            /**
+             * Format: int64
+             * @description Harga rekanan per satuan, bilangan bulat Rupiah 0 sampai 999.999.999.999. Satuan harga belum ditetapkan
+             *     (PT-62). Harga ke HR dihitung server dari harga ini ditambah margin.
+             * @example 250000
+             */
+            price_idr: number;
+        };
         /** @description Bentuk dokumentasi respons antrean. */
         QueueEnvelope: {
             correlation_id?: string;
@@ -1372,6 +1675,19 @@ export interface components {
             /** @example Berhasil */
             response_description: string;
         };
+        /** @description Hasil hapus lunak. */
+        RemovedDto: {
+            removed: boolean;
+        };
+        /** @description Respons hapus lunak. */
+        RemovedEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["RemovedDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
         /**
          * @description Status permintaan verifikasi untuk Verifikator.
          * @enum {string}
@@ -1390,6 +1706,61 @@ export interface components {
              * @example 2027-03-01T08:00:00+07:00
              */
             publish_start_at?: string | null;
+        };
+        /** @description Tambah jenis layanan ke master (hanya Super Admin, KEPUTUSAN-577). */
+        ServiceTypeCreateRequest: {
+            /**
+             * @description Kode unik, huruf kecil, angka, dan garis bawah, diawali huruf (paling banyak 64 karakter dan 4 angka).
+             * @example mcu_dasar
+             */
+            code: string;
+            /** @description Deskripsi atau isi paket (paling banyak 2000 karakter). */
+            description?: string | null;
+            /**
+             * @description Nama jenis layanan (1-200 karakter).
+             * @example Paket MCU dasar
+             */
+            name: string;
+            package_kind?: components["schemas"]["PackageKind"] | null;
+        };
+        /** @description Satu jenis layanan di master. */
+        ServiceTypeDto: {
+            code: string;
+            /** Format: date-time */
+            created_at: string;
+            description?: string | null;
+            name: string;
+            package_kind?: components["schemas"]["PackageKind"] | null;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            service_type_id: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description Respons satu jenis layanan. */
+        ServiceTypeEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["ServiceTypeDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /** @description Respons daftar jenis layanan. */
+        ServiceTypeListEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["ServiceTypeDto"][];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /** @description Ubah jenis layanan; kode tidak dapat diubah. */
+        ServiceTypeUpdateRequest: {
+            /** @description Deskripsi atau isi paket (paling banyak 2000 karakter). */
+            description?: string | null;
+            /** @description Nama jenis layanan (1-200 karakter). */
+            name: string;
+            package_kind?: components["schemas"]["PackageKind"] | null;
         };
         /**
          * @description Halaman situs tujuan (BR-130, `ck_cms_content_site_page`).
@@ -1443,6 +1814,28 @@ export interface components {
         StatusChangedEnvelope: {
             correlation_id?: string;
             data: components["schemas"]["StatusChangedDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /**
+         * @description Sub-peran admin Ruang Sehat (PRD §3.1).
+         * @enum {string}
+         */
+        SubRoleDto: "super_admin" | "verifier" | "customer_service" | "finance" | "content" | "auditor" | "privacy_officer";
+        /** @description Hasil ganti sub-peran. */
+        SubRolesChangedDto: {
+            account_id: string;
+            /** @description Sub-peran yang baru diberikan. */
+            granted: components["schemas"]["SubRoleDto"][];
+            /** @description Sub-peran yang dicabut. */
+            revoked: components["schemas"]["SubRoleDto"][];
+        };
+        /** @description Bentuk dokumentasi respons ganti sub-peran. */
+        SubRolesChangedEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["SubRolesChangedDto"];
             /** @example 2000000 */
             response_code: string;
             /** @example Berhasil */
@@ -1570,6 +1963,161 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    admin_account_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Semua akun admin yang belum dihapus. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAccountsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_account_change_sub_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID akun admin (UUID). */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeSubRolesRequest"];
+            };
+        };
+        responses: {
+            /** @description Sub-peran diganti. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubRolesChangedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun admin tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4090101: mengubah sub-peran akun sendiri. 4090103: Auditor aktif terakhir (4090102 tidak dapat terjadi di rute ini: pelaku selalu tetap Super Admin). 4090001: akun nonaktif. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sub-peran kosong, tidak berubah, Auditor digabung sub-peran lain, atau NIK staf tidak valid atau kurang. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     audit_events_list: {
         parameters: {
             query?: {
@@ -4272,6 +4820,628 @@ export interface operations {
             };
             /** @description Akun bukan admin Ruang Sehat atau tidak memegang sub-peran apa pun. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar rekanan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_service_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar layanan rekanan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerServiceListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_service_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+                /** @description ID jenis layanan di master (UUID). */
+                service_type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerServiceRequest"];
+            };
+        };
+        responses: {
+            /** @description Pilihan layanan dan harga tersimpan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerServiceEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan atau jenis layanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4090502: harga berubah bersamaan dengan permintaan lain; muat ulang lalu ulangi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Harga di luar batas atau isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_service_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+                /** @description ID jenis layanan di master (UUID). */
+                service_type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Pilihan layanan dicabut. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan atau pilihan layanan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    service_type_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar jenis layanan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceTypeListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan admin Ruang Sehat. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    service_type_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceTypeCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Jenis layanan dibuat. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceTypeEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4090501: kode jenis layanan sudah dipakai. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (galat per isian). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    service_type_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID jenis layanan (UUID). */
+                service_type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceTypeUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Jenis layanan diperbarui. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceTypeEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis layanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (galat per isian). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    service_type_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID jenis layanan (UUID). */
+                service_type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Jenis layanan dihapus. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis layanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4090503: jenis layanan masih dipilih rekanan; cabut pilihan layanan lebih dulu. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan tidak valid. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

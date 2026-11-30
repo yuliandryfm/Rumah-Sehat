@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.margin_rule (id, partner_id, margin_type, fixed_idr, effective_from) VALUES ($1, $2, 'fixed', 1000000000000, now() + interval '1 day')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3061b7bf45f2cf47f61057c50172eeda51dc605ef94b348fa308be0262c51176"
+}

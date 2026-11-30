@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.margin_rule SET deleted_at = now(), delete_reason = 'batal' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "19e79e344ffa33ad52169db15a0463b53c3d3e2c435741a27a5e50a3e31b33bd"
+}

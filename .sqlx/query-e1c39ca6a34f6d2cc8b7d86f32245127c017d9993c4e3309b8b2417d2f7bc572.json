@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id AS offer_id, st.id AS service_type_id, st.code, st.name, st.package_kind,\n                  o.onsite_available, pr.price_idr AS \"price_idr?\", pr.min_participants AS \"min_participants?\",\n                  pr.max_participants AS \"max_participants?\", pr.effective_from AS \"price_effective_from?\"\n           FROM app.partner_service_offer o\n           JOIN app.service_type st ON st.id = o.service_type_id AND st.deleted_at IS NULL\n           LEFT JOIN LATERAL (\n                SELECT x.price_idr, x.min_participants, x.max_participants, x.effective_from FROM app.partner_service_price x\n                 WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= now()\n                 ORDER BY x.effective_from DESC LIMIT 1) pr ON true\n           WHERE o.partner_id = $1 AND o.deleted_at IS NULL\n           ORDER BY st.name, st.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "offer_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_service_offer",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "service_type_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "package_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "package_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "onsite_available",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "partner_service_offer",
+            "name": "onsite_available"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "price_idr?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "price_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "min_participants?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "min_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "max_participants?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "max_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "price_effective_from?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e1c39ca6a34f6d2cc8b7d86f32245127c017d9993c4e3309b8b2417d2f7bc572"
+}

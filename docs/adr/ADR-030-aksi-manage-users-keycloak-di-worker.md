@@ -1,6 +1,7 @@
 # ADR-030: Aksi Keycloak Admin REST yang membutuhkan `manage-users` hanya dijalankan proses `worker`, lewat niat dan job outbox dengan daftar jenis tertutup
 
 Status: **Diterima** (2026-11-22, `[USER]` Telegram "A"; `[KEPUTUSAN-302]`). Satu butir menunggu keputusan user: butir 4, jalur password pada pendaftaran mandiri (pasien US-101, HR US-1901). Lihat bagian "Butir yang menunggu keputusan user". Usulan revisi butir 3 (penghapusan pengguna Keycloak berkredensial untuk pendaftaran pasien kedaluwarsa) berstatus **Diusulkan**, bukan Diterima (bagian "Usulan revisi butir 3", P30-3).
+Catatan 2026-11-30: **dipengaruhi CR-048** (`docs/backlog.md`). Amandemen ADR-032 untuk ADR ini (job `idp_reset_wa_factor`, `idp_send_wa_reenroll`, dan nomor belum terverifikasi di `idp_create_user`) akan berlaku juga untuk realm selain `korporat` bila CR-048 disetujui; isi ADR ini belum diubah.
 Mengubah: ADR-011 butir 2 (klien Admin REST backend), butir 6 (pendaftaran dan pembuatan akun), dan butir 8 (penonaktifan di Keycloak); ADR-027 butir 3 (klien Admin REST realm `korporat`, pendaftaran mandiri dengan kompensasi). Juga KEPUTUSAN-201 kolom "alternatif ditolak" dan `docs/07-klarifikasi-ac-fase-1.md` §2.7 butir 4 poin 2 (pembuatan akun asinkron ditolak), dengan syarat butir 4 ADR ini.
 Tidak mengubah: ADR-019 (topologi proses `api`/`realtime`/`worker` tetap), ADR-007 (antrean job di PostgreSQL dipakai apa adanya), ADR-009 (audit lewat outbox).
 Tanggal: 2026-11-22
@@ -212,6 +213,7 @@ Realm `nakes` (US-202) belum punya klien `manage-users`. Saat dibangun, ADR ini 
 3. **Konfigurasi dan OpenBao:** `ApiConfig` dan bootstrap tanpa rahasia klien `manage-users`; `WorkerConfig` memuat rahasia per realm dari KV; policy OpenBao per identitas di `infra/openbao/`; arch-check yang menolak klien Admin REST pengguna di luar modul worker.
 4. **Keycloak sebagai kode:** atribut `rs_intent_id` di user profile realm `pasien`, `admin`, dan `korporat` (hanya Admin, tanpa mapper token); klien `korporat` baru; `keycloak-check` memverifikasi atribut tidak muncul di token, nilai `operationType`/`resourcePath`/`authClient` per panggilan, dan pencarian `q`.
 5. **Ubah alur F1-T65 (US-208) dan bootstrap** ke niat dan job, lalu pasang rute kelola admin di `api` (menutup gerbang TD-26 dan membuka TD-31).
+   **Catatan urutan (KEPUTUSAN-590, F1-T67):** rute kelola admin dipasang lebih dulu dengan klien Keycloak dinonaktifkan di `api` (`IdpNotConfigured`, gagal-tertutup) dan hanya memuat daftar dan ganti sub-peran yang tidak menyentuh Keycloak; pembuatan dan penonaktifan akun menyusul setelah alur niat dan job realm `admin` selesai (TD-102). Urutan semula (alur dipindah dulu, rute dipasang sesudahnya) tidak dipakai.
 6. **Ubah alur F1-T50/F1-T51 (US-101) dan F1-T101/F1-T105/F1-T107 (korporat)** ke niat dan job. Jalur password menunggu keputusan butir 4.
 7. **Pengambil event F1-T34:** ambil admin event klien worker, terapkan peta izin dan pencocokan catatan operasi, lalu peringatan (butir 9).
 8. **Rekonsiliasi terjadwal** (`idp_reconcile`): pengguna yatim dan niat tertahan, beserta metrik dan peringatan.

@@ -33,6 +33,7 @@
 //! Endpoint HTTP lain modul ini (registrasi, keluar, kelola akun admin) menyusul di task masing-masing.
 
 mod admin_domain;
+mod admin_http;
 mod admin_profile_http;
 mod admin_repo;
 mod admin_service;
@@ -71,6 +72,12 @@ use authz::PolicyRouter;
 /// dengan kebijakannya (KEPUTUSAN-127).
 pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
     corporate_hr_http::router()
+}
+
+/// Rute backoffice kelola akun admin modul ini (`openapi/backoffice.json`, `/backoffice/v1/admin-accounts`,
+/// US-208, hanya Super Admin).
+pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
+    admin_http::router()
 }
 
 /// Rute backoffice profil sesi admin (`openapi/backoffice.json`, `GET /backoffice/v1/me`, TD-89(a),
