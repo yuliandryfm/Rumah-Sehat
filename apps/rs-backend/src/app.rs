@@ -239,6 +239,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(profile::backoffice_router())
         .merge(corporate::backoffice_router())
         .merge(audit_log::backoffice_router())
+        .merge(identity::backoffice_profile_router())
 }
 
 /// Router API aplikasi pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120, realm `pasien`).
@@ -376,9 +377,19 @@ mod tests {
     fn every_backoffice_route_requires_exactly_one_sub_role() {
         let router = backoffice_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 26);
+        assert_eq!(entries.len(), 27);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
+            if path == "/backoffice/v1/me" {
+                // TD-89(a), KEPUTUSAN-620: profil sesi untuk menu, setiap admin bersub-peran; hanya baca
+                assert_eq!(method, "GET", "{path}");
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&authz::AdminSubRole::ALL),
+                    "{path}"
+                );
+                continue;
+            }
             if path.starts_with("/backoffice/v1/audit-") {
                 // trace: US-1502 AC3 (Audit Log hanya Auditor dan Super Admin), US-1504 AC1 (hanya baca)
                 assert_eq!(method, "GET", "{path}");

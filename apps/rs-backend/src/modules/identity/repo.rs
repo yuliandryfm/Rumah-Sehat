@@ -5,6 +5,7 @@
 //! - F1-T33 (resolver akun dan pencabutan sesi): `account` (A1.1, M), `rs_admin_role` (A1.2, M),
 //!   `session_revocation` (A1.4, O). Hak `rs_app`: account dan rs_admin_role S/I/U tanpa DELETE
 //!   (ADR-003); session_revocation S/I/U/D (kelas O, pembersihan setelah kedaluwarsa).
+//! - TD-89(a) (profil sesi admin `GET /backoffice/v1/me`): `account` dan `rs_admin_role`, hanya SELECT.
 
 use super::domain::IdpRealm;
 use foundation::{Uuid, new_id};
@@ -145,6 +146,36 @@ pub async fn find_account(
         account_type: acc.account_type,
         roles,
     }))
+}
+
+// ----- TD-89(a): profil sesi admin untuk menu backoffice -----
+
+/// Email, status, dan sub-peran aktif (belum terhapus, ADR-003) satu akun admin Ruang Sehat.
+pub(super) struct AdminProfileRow {
+    pub(super) email: String,
+    pub(super) status: String,
+    pub(super) sub_roles: Vec<String>,
+}
+
+/// Profil akun admin Ruang Sehat `account_id` langsung dari PostgreSQL tanpa cache (M-13: database sumber
+/// kebenaran sub-peran, bukan klaim token). Akun terhapus atau bukan `rs_admin` = `None`.
+pub(super) async fn admin_profile(
+    pool: &PgPool,
+    account_id: Uuid,
+) -> Result<Option<AdminProfileRow>, sqlx::Error> {
+    sqlx::query_as!(
+        AdminProfileRow,
+        r#"SELECT a.email, a.status,
+                  COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)
+                           FILTER (WHERE r.sub_role IS NOT NULL), '{}') AS "sub_roles!"
+           FROM app.account a
+           LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL
+           WHERE a.id = $1 AND a.account_type = 'rs_admin' AND a.deleted_at IS NULL
+           GROUP BY a.id"#,
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await
 }
 
 // ----- F1-T33: resolver akun dan pencabutan sesi -----
