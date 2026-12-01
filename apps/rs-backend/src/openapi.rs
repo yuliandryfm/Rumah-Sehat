@@ -63,6 +63,54 @@ pub struct MetaSchema {
     pub has_more: bool,
 }
 
+/// Skema dokumentasi envelope sukses; satu-satunya tempat bentuknya ditulis (ADR-034). Isi sebenarnya dibangun
+/// `envelope::Success`. Bentuk: `nama { data: T }`, `nama { data: T, created|accepted }`, `nama { items: T }` (daftar),
+/// `nama { page: T }` (daftar berkursor).
+macro_rules! envelope_schema {
+    ($(#[$m:meta])* $name:ident { data: $data:ty }) => {
+        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, "2000000", "Berhasil", $data);
+    };
+    ($(#[$m:meta])* $name:ident { data: $data:ty, created }) => {
+        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, "2010000", "Berhasil dibuat", $data);
+    };
+    ($(#[$m:meta])* $name:ident { data: $data:ty, accepted }) => {
+        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, "2020000", "Diterima untuk diproses", $data);
+    };
+    ($(#[$m:meta])* $name:ident { items: $item:ty }) => {
+        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, "2000000", "Berhasil", Vec<$item>);
+    };
+    ($(#[$m:meta])* $name:ident { page: $item:ty }) => {
+        $(#[$m])*
+        #[derive(utoipa::ToSchema)]
+        #[allow(dead_code)] // hanya untuk pembangkitan skema
+        pub(super) struct $name {
+            #[schema(example = "2000000")]
+            response_code: String,
+            #[schema(example = "Berhasil")]
+            response_description: String,
+            data: Vec<$item>,
+            meta: $crate::openapi::MetaSchema,
+            #[schema(nullable = false)]
+            correlation_id: Option<String>,
+        }
+    };
+    (@body [$(#[$m:meta])*] $name:ident, $code:literal, $desc:literal, $data:ty) => {
+        $(#[$m])*
+        #[derive(utoipa::ToSchema)]
+        #[allow(dead_code)] // hanya untuk pembangkitan skema
+        pub(super) struct $name {
+            #[schema(example = $code)]
+            response_code: String,
+            #[schema(example = $desc)]
+            response_description: String,
+            data: $data,
+            #[schema(nullable = false)]
+            correlation_id: Option<String>,
+        }
+    };
+}
+pub(crate) use envelope_schema;
+
 /// Skema keamanan `bearer`: token akses Keycloak di header `Authorization` (diteruskan BFF backoffice,
 /// ADR-011 butir 7; token tidak pernah sampai ke browser).
 struct BearerAuth;

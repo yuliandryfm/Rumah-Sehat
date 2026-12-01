@@ -174,21 +174,17 @@
         ],
         "properties": {
           "correlation_id": {
-            "type": "string",
-            "description": "UUID korelasi permintaan.",
-            "example": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+            "type": "string"
           },
           "data": {
             "$ref": "#/components/schemas/HealthData"
           },
           "response_code": {
             "type": "string",
-            "description": "Kode 7 digit `HHHMMCC` (docs/05-response-codes.md).",
             "example": "2000000"
           },
           "response_description": {
             "type": "string",
-            "description": "Deskripsi Bahasa Indonesia untuk kode itu.",
             "example": "Berhasil"
           }
         }

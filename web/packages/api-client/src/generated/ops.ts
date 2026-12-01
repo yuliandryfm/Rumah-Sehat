@@ -100,21 +100,11 @@ export interface components {
          *     menjaga keduanya tetap sama.
          */
         HealthEnvelope: {
-            /**
-             * @description UUID korelasi permintaan.
-             * @example 01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f
-             */
             correlation_id?: string;
             data: components["schemas"]["HealthData"];
-            /**
-             * @description Kode 7 digit `HHHMMCC` (docs/05-response-codes.md).
-             * @example 2000000
-             */
+            /** @example 2000000 */
             response_code: string;
-            /**
-             * @description Deskripsi Bahasa Indonesia untuk kode itu.
-             * @example Berhasil
-             */
+            /** @example Berhasil */
             response_description: string;
         };
         /**
