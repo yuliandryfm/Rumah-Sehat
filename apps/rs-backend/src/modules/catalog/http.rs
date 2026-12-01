@@ -62,6 +62,11 @@ fn ok<T: Serialize>(cid: CorrelationId, data: T) -> Response {
     ApiSuccess(Success::ok(data).with_correlation_id(cid)).into_response()
 }
 
+/// Daftar tanpa paginasi.
+fn list<T: Serialize>(cid: CorrelationId, data: Vec<T>) -> Response {
+    ApiSuccess(Success::list(data).with_correlation_id(cid)).into_response()
+}
+
 /// Respons berisi harga dan data tarif: tidak boleh disimpan cache bersama atau peramban.
 fn no_store(mut r: Response) -> Response {
     r.headers_mut()
@@ -120,7 +125,7 @@ async fn list_service_types(
                 .collect::<Result<Vec<_>, _>>()
         });
     match r {
-        Ok(d) => ok(cid, d),
+        Ok(d) => list(cid, d),
         Err(e) => fail(&state, cid, e),
     }
 }
@@ -276,7 +281,7 @@ async fn list_partners(
     _principal: Principal,
 ) -> Response {
     match service::list_partners(&deps(&state)).await {
-        Ok(rows) => ok(
+        Ok(rows) => list(
             cid,
             rows.into_iter().map(PartnerDto::from).collect::<Vec<_>>(),
         ),
@@ -315,7 +320,7 @@ async fn list_partner_services(
     }
     .await;
     match r {
-        Ok(d) => no_store(ok(cid, d)),
+        Ok(d) => no_store(list(cid, d)),
         Err(e) => fail(&state, cid, e),
     }
 }
@@ -461,7 +466,7 @@ async fn corporate_catalog(
     scope: CorporateScope,
 ) -> Response {
     match service::corporate_catalog(&deps(&state), &scope).await {
-        Ok(items) => no_store(ok(
+        Ok(items) => no_store(list(
             cid,
             items
                 .into_iter()

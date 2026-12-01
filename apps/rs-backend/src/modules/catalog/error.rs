@@ -4,22 +4,6 @@
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
 
-/// `4090501`: kode jenis layanan sudah dipakai jenis layanan lain yang belum dihapus.
-pub const SERVICE_CODE_TAKEN: ResponseCode =
-    ResponseCode::new("4090501", "Kode jenis layanan sudah dipakai");
-/// `4090502`: harga rekanan untuk pilihan layanan itu berubah bersamaan dengan permintaan lain (dua perubahan pada
-/// instan yang sama). Pengguna memuat ulang lalu mengulang.
-pub const PRICE_CHANGED_CONCURRENTLY: ResponseCode = ResponseCode::new(
-    "4090502",
-    "Harga rekanan untuk layanan ini baru saja berubah. Muat ulang lalu ulangi",
-);
-
-/// `4090503`: jenis layanan tidak dapat dihapus selama masih dipilih rekanan (pilihan layanan belum dicabut).
-pub const SERVICE_TYPE_IN_USE: ResponseCode = ResponseCode::new(
-    "4090503",
-    "Jenis layanan masih dipilih rekanan. Cabut pilihan layanan di rekanan lebih dulu",
-);
-
 /// Galat use case katalog.
 #[derive(Debug)]
 pub enum CatalogError {
@@ -75,9 +59,9 @@ impl ApiError for CatalogError {
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::NotFound => codes::NOT_FOUND,
             Self::Forbidden => codes::FORBIDDEN,
-            Self::ServiceCodeTaken => SERVICE_CODE_TAKEN,
-            Self::PriceChangedConcurrently => PRICE_CHANGED_CONCURRENTLY,
-            Self::ServiceTypeInUse => SERVICE_TYPE_IN_USE,
+            Self::ServiceCodeTaken => codes::SERVICE_CODE_TAKEN,
+            Self::PriceChangedConcurrently => codes::PRICE_CHANGED_CONCURRENTLY,
+            Self::ServiceTypeInUse => codes::SERVICE_TYPE_IN_USE,
             Self::Validation(_) => codes::INVALID,
             Self::Unchanged => codes::INTERNAL,
             Self::Database => codes::UNAVAILABLE,
