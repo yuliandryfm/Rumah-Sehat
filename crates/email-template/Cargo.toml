@@ -1,0 +1,14 @@
+[package]
+name = "email-template"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Mesin templat email transaksional Ruang Sehat (US-1001, UI-04 / D-F02; CR-047 gelombang 1). Murni, tanpa I/O dan
+# tanpa dependensi (pola crates/csv-safe). Pengiriman tetap lewat job platform-jobs dan adaptor `ses`
+# (satu jalur email aplikasi); crate ini hanya menyusun isi dan pesan MIME.
+[dependencies]
+
+# Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
+[lints]
+workspace = true
