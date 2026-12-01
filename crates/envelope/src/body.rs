@@ -10,6 +10,16 @@ pub const CONTENT_TYPE_JSON: &str = "application/json";
 /// Media type respons galat, RFC 9457 `[SRC-47]` (ADR-023 butir 3).
 pub const CONTENT_TYPE_PROBLEM: &str = "application/problem+json";
 
+/// Isi galat internal tetap untuk jalur yang tidak punya pembentuk respons (serialisasi gagal, middleware tidak
+/// terpasang); test memeriksa kesamaannya dengan kode [`codes::INTERNAL`].
+pub const FALLBACK_INTERNAL_BODY: &str =
+    r#"{"response_code":"5000001","response_description":"Terjadi kesalahan pada sistem"}"#;
+/// Isi `404` tetap untuk fallback router (sama alasannya; KU-03).
+pub const FALLBACK_NOT_FOUND_BODY: &str =
+    r#"{"response_code":"4040001","response_description":"Data tidak ditemukan"}"#;
+/// Media type isi tetap di atas.
+pub const FALLBACK_CONTENT_TYPE: &str = CONTENT_TYPE_PROBLEM;
+
 fn ser_correlation<S: Serializer>(v: &Option<CorrelationId>, s: S) -> Result<S::Ok, S::Error> {
     match v {
         Some(id) => s.collect_str(id),
@@ -99,6 +109,18 @@ impl<T> Success<T> {
     /// Kode HTTP untuk header.
     pub fn http_status(&self) -> http::StatusCode {
         self.response_code.http_status()
+    }
+}
+
+impl Success<()> {
+    /// Daftar tanpa paginasi (HTTP 200). Bentuk daftar hanya ditentukan di crate ini.
+    pub fn list<I>(items: Vec<I>) -> Success<Vec<I>> {
+        Success::ok(items)
+    }
+
+    /// Daftar berpaginasi kursor (HTTP 200).
+    pub fn page<I>(items: Vec<I>, meta: Meta) -> Success<Vec<I>> {
+        Success::ok(items).with_meta(meta)
     }
 }
 
@@ -316,6 +338,18 @@ mod tests {
         let b = ErrorBody::new(codes::OK, cid(), "https://d.example/problems");
         assert_eq!(b.response_code(), codes::INTERNAL);
         assert_eq!(b.http_status(), http::StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn fallback_bodies_match_registered_codes() {
+        for (text, code) in [
+            (FALLBACK_INTERNAL_BODY, codes::INTERNAL),
+            (FALLBACK_NOT_FOUND_BODY, codes::NOT_FOUND),
+        ] {
+            let v: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(v["response_code"], code.as_str());
+            assert_eq!(v["response_description"], code.description());
+        }
     }
 
     #[test]

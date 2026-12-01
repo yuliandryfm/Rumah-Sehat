@@ -10,7 +10,10 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use envelope::CommonError;
-use envelope::{ApiError, CONTENT_TYPE_JSON, CONTENT_TYPE_PROBLEM, Success};
+use envelope::{
+    ApiError, CONTENT_TYPE_JSON, CONTENT_TYPE_PROBLEM, FALLBACK_CONTENT_TYPE,
+    FALLBACK_INTERNAL_BODY, Success,
+};
 use foundation::CorrelationId;
 use serde::Serialize;
 use std::convert::Infallible;
@@ -29,9 +32,17 @@ fn json_response<B: Serialize>(
             bytes,
         )
             .into_response(),
-        // Isi envelope hanya berisi tipe yang selalu dapat diserialisasi; cabang ini pertahanan
-        // terakhir dan sengaja tanpa isi supaya tidak membocorkan teks galat (ADR-023 butir 5).
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        // Isi envelope hanya berisi tipe yang selalu dapat diserialisasi; cabang ini pertahanan terakhir dengan
+        // isi tetap dari crate envelope, tanpa teks galat (ADR-023 butir 5).
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static(FALLBACK_CONTENT_TYPE),
+            )],
+            FALLBACK_INTERNAL_BODY,
+        )
+            .into_response(),
     }
 }
 
@@ -320,6 +331,23 @@ mod tests {
             .map(|l| HeaderValue::from_str(l).unwrap())
             .collect();
         p.client_ip(ip(peer), values.iter())
+    }
+
+    struct Unserializable;
+
+    impl Serialize for Unserializable {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("rahasia-serde"))
+        }
+    }
+
+    #[tokio::test]
+    async fn serialization_failure_still_answers_the_fixed_envelope() {
+        let r = json_response(StatusCode::OK, CONTENT_TYPE_JSON, &Unserializable);
+        assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(r.headers()[CONTENT_TYPE], FALLBACK_CONTENT_TYPE);
+        let body = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+        assert_eq!(&body[..], FALLBACK_INTERNAL_BODY.as_bytes());
     }
 
     const CADDY: &str = "172.30.0.10";

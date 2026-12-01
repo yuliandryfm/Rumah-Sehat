@@ -33,10 +33,11 @@ use crate::router::Authentication;
 use authn::{AuthError, ErrorRenderer, RequestRenderer, missing_context_response};
 use axum::extract::{FromRequestParts, MatchedPath, Request, State};
 use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
 use axum::middleware::Next;
-use axum::response::Response;
-use envelope::CommonError;
+use axum::response::{IntoResponse, Response};
+use envelope::{CommonError, FALLBACK_CONTENT_TYPE, FALLBACK_NOT_FOUND_BODY};
 use foundation::CorrelationId;
 use observability::security::{self, AccessDenial};
 use std::sync::Arc;
@@ -74,8 +75,13 @@ fn correlation(parts_ext: &axum::http::Extensions) -> CorrelationId {
 
 /// Fallback router (jaring pengaman): permintaan ke rute tidak dikenal sudah dijawab `404` oleh
 /// middleware sebelum mencapai fallback.
-pub(crate) async fn deny_fallback() -> StatusCode {
-    StatusCode::NOT_FOUND
+pub(crate) async fn deny_fallback() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [(CONTENT_TYPE, FALLBACK_CONTENT_TYPE)],
+        FALLBACK_NOT_FOUND_BODY,
+    )
+        .into_response()
 }
 
 /// Percobaan ubah/hapus audit log ke jalur tanpa kebijakan (US-1504 AC2, [`audit_guard`]): selalu ditolak
@@ -271,5 +277,19 @@ where
         }
         tracing::error!("principal_missing");
         Err(missing_context_response(parts))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn router_fallback_answers_the_fixed_404_body() {
+        let r = deny_fallback().await;
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+        assert_eq!(r.headers()[CONTENT_TYPE], FALLBACK_CONTENT_TYPE);
+        let body = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+        assert_eq!(&body[..], FALLBACK_NOT_FOUND_BODY.as_bytes());
     }
 }

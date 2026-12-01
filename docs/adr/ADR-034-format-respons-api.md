@@ -1,6 +1,6 @@
 # ADR-034: Format respons API (`metadata` + `data`, `rc` 4 digit)
 
-Status: Diterima (2026-12-01, KEPUTUSAN-678; diubah KEPUTUSAN-735 `[USER]`)
+Status: Diterima (2026-12-01, KEPUTUSAN-678; diubah KEPUTUSAN-735 dan KEPUTUSAN-739 `[USER]`)
 Tanggal: 2026-12-01
 Tingkat ketelitian: T1 (menyentuh penegak otorisasi, autentikasi, dan BFF)
 Mengganti: ADR-023 dan `docs/05-response-codes.md` untuk **seluruh** API, langsung di jalur yang ada (tanpa versi baru). ADR-023 menjadi "Digantikan" saat langkah kode selesai dan digabung.
@@ -48,7 +48,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `9003` baru | Layanan sedang tidak tersedia | `5030001` |
 
    Belum dipakai: `1002`, `2002`, `3002`, `3003`, `3004`, `4003`, `9002`, `9999`. Kode yang dipakai cabang lain yang belum digabung (pembayaran, notifikasi) ditambahkan saat migrasi modulnya.
-9. **Pelaksanaan**: langkah kode dimulai **setelah** pajak, pembayaran, jurnal, dan email selesai digabung; satu modul per commit; tanpa deploy, push, dan migrasi database. Urutan: pembantu respons, penangkap panic, dan fallback di jalur yang ada; lalu platform, identity, profile, corporate, catalog, content, audit; lalu BFF dan web; lalu test.
+9. **Pelaksanaan**: langkah kode dikerjakan **sekarang** (KEPUTUSAN-739 `[USER]`, mengganti syarat menunggu pajak, pembayaran, jurnal, dan email; cabang-cabang itu menyesuaikan diri saat digabung); satu modul per commit; tanpa deploy, push, dan migrasi database. Urutan: pembantu respons, penangkap panic, dan fallback di jalur yang ada; lalu platform, identity, profile, corporate, catalog, content, audit; lalu BFF dan web; lalu test.
 
 ## Alternatif yang ditolak
 

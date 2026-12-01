@@ -797,7 +797,7 @@ Status: **Tanggal disetujui** (gerbang 2027-01-15, target antara 2026-12-15). Q-
 
 Diajukan: 2026-12-01 `[USER]` (terminal). Disetujui: 2026-12-01 (KEPUTUSAN-678, 735, ADR-034). Tingkat ketelitian: T1 (menyentuh `authz`, `authn`, BFF). Nomor CR-049 dipakai rancangan pajak (belum masuk repo).
 
-Status: langkah dokumen selesai di cabang lokal `api-standard`. Langkah kode **menunggu** penggabungan pajak, pembayaran, jurnal, dan email. Tidak di-deploy dan tidak di-push; cabang `api-standard` hanya digabung atas persetujuan user.
+Status: langkah dokumen selesai di cabang lokal `api-standard`. Langkah kode dikerjakan sejak 2026-12-01 (KEPUTUSAN-739 `[USER]`), per modul, lalu satu commit peralihan (backend, OpenAPI, BFF, web). Tidak di-deploy dan tidak di-push; cabang `api-standard` hanya digabung atas persetujuan user.
 
 ### CR-048: Kode masuk lewat WhatsApp untuk semua pengguna; aplikasi authenticator (TOTP) tidak dipakai
 
@@ -1098,5 +1098,8 @@ Keputusan: **Diajukan, menunggu persetujuan user** atas isi §2–§5 dan jawaba
 | TD-135 | Teks (copy) email di `crates/email-template/src/catalog.rs` (judul dan kalimat identitas disetujui/ditolak), kalimat peran platform, dan label kaki email berstatus DRAF `[TIDAK DIKETAHUI]` sampai user menyetujui. Kontak layanan pelanggan `[TIDAK DIKETAHUI]`: dibutuhkan dari konfigurasi (`SupportContact`), tidak ada nilai bawaan. URL tujuan tombol "Buka aplikasi Ruang Sehat" (tautan dalam aplikasi atau situs) `[TIDAK DIKETAHUI]`. Asal: CR-047 US-1001 slice 1. Pemilik: user (copy), Tech Lead (konfigurasi) | Menunggu |
 | TD-136 | Allowlist host (dan path) tujuan tombol email dari konfigurasi: `AppLink` hanya menolak bentuk token lazim (query, fragmen, userinfo, `;`, `%`), token di segmen path tidak terdeteksi. Asal: review slice 1 US-1001 (CR-047). Pemilik: Tech Lead; wajib sebelum tautan bertoken (undangan, invoice) dikirim | Menunggu |
 | TD-140 | Pengetatan pemeriksa statis migrasi (`scripts/db-migrations-check.sh`): cakupan bentuk DDL dan normalisasi teks untuk tabel kelas T/R/L belum lengkap, dan kontrol runtime yang disebut di komentarnya (event trigger, KEPUTUSAN-158) tidak ditemukan di `db/`, `infra/`, `scripts/`. Celah lama, bukan dari US-803. Rincian ada di laporan review keamanan dan DBA US-803 (tidak ditulis di repo). Hanya memperketat, dengan kasus negatif; wajib review keamanan dan DBA | Review keamanan T1 dan review ulang DBA US-803 irisan 1 (2026-12-01) | Sebelum data nyata masuk staging/production |
+| TD-150 | Parameter `problem_type_base` (konfigurasi backend dan BFF) dan `type_base`/`correlation_id` pada `ApiFailure::new` serta `with_correlation_id` tidak lagi memengaruhi isi respons setelah ADR-034. Dipertahankan agar cabang yang belum digabung tetap terkompilasi. Rencana: hapus setelah pajak, pembayaran, jurnal, dan email digabung | CR-050 | Setelah empat cabang digabung |
+| TD-151 | Isi JSON yang melewati batas ukuran dijawab 400 (`rc` 1003), bukan 413, karena status HTTP tidak boleh berubah di CR-050. Usulan untuk user: 413 dengan `rc` 1005 | CR-050 | Keputusan user |
+| TD-152 | Galat di tingkat hyper (header rusak, header terlalu besar, baris permintaan tidak sah) dijawab sebelum permintaan sampai ke router, sehingga tidak dapat memuat format ADR-034. Rencana: format diseragamkan di Caddy (`handle_errors`) bila diperlukan | CR-050 | Sebelum go-live |
 
 _Belum ada._

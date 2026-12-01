@@ -105,6 +105,65 @@ fn general_codes_match_registry_both_ways() {
 }
 
 #[test]
+fn module_codes_match_registry_both_ways() {
+    let reg = load_registry();
+    let module: Vec<&RegistryEntry> = reg
+        .iter()
+        .filter(|e| e.code.get(3..5) != Some("00"))
+        .collect();
+    assert_eq!(module.len(), codes::MODULE.len());
+    for e in module {
+        let c = codes::MODULE
+            .iter()
+            .find(|c| c.as_str() == e.code)
+            .unwrap_or_else(|| panic!("{} tidak ada di codes::MODULE", e.code));
+        assert_eq!(e.description, c.description(), "{}", e.code);
+        assert_eq!(e.http, c.http_status().as_u16(), "{}", e.code);
+    }
+}
+
+#[test]
+fn rc_matches_adr_034_table_both_ways() {
+    let text = fs::read_to_string(workspace_root().join("docs/adr/ADR-034-format-respons-api.md"))
+        .unwrap();
+    // Baris tabel: | `rc` ... | Arti | `kode lama`[, `kode lama` ...][–rentang] |
+    let mut table: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        let cells: Vec<&str> = line.trim().trim_matches('|').split('|').collect();
+        let [first, _, last] = cells.as_slice() else {
+            continue;
+        };
+        let nums = |s: &str, n: usize| -> Vec<u32> {
+            s.split('`')
+                .filter(|p| p.len() == n && p.bytes().all(|b| b.is_ascii_digit()))
+                .map(|p| p.parse().unwrap())
+                .collect()
+        };
+        let (rcs, olds) = (nums(first, 4), nums(last, 7));
+        match (rcs.as_slice(), olds.as_slice()) {
+            ([rc], olds) => olds
+                .iter()
+                .for_each(|o| table.push((format!("{rc:04}"), o.to_string()))),
+            ([rc_a, rc_b], [old_a, old_b]) => {
+                assert_eq!(rc_b - rc_a, old_b - old_a, "rentang ADR tidak sama panjang");
+                for i in 0..=(rc_b - rc_a) {
+                    table.push((format!("{:04}", rc_a + i), (old_a + i).to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut used: Vec<(String, String)> = codes::ALL
+        .iter()
+        .chain(&codes::MODULE)
+        .map(|c| (c.rc().to_string(), c.as_str().to_string()))
+        .collect();
+    table.sort();
+    used.sort();
+    assert_eq!(table, used);
+}
+
+#[test]
 fn every_response_code_literal_in_workspace_is_registered() {
     let reg = load_registry();
     let root = workspace_root();

@@ -12,7 +12,8 @@ mod error;
 pub mod registry;
 
 pub use body::{
-    CONTENT_TYPE_JSON, CONTENT_TYPE_PROBLEM, ErrorBody, FieldError, Meta, Success, problem_type_uri,
+    CONTENT_TYPE_JSON, CONTENT_TYPE_PROBLEM, ErrorBody, FALLBACK_CONTENT_TYPE,
+    FALLBACK_INTERNAL_BODY, FALLBACK_NOT_FOUND_BODY, FieldError, Meta, Success, problem_type_uri,
 };
 pub use code::{ResponseCode, codes};
 pub use error::{ApiError, CommonError};

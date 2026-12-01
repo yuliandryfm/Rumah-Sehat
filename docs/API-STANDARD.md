@@ -2,7 +2,7 @@
 
 Source: the user's instruction in the terminal session, 2026-12-01. The rules below are the user's text, unchanged in meaning. Added by Claude: the status note, the headings, and the "Open points" section.
 
-> **Status: approved by the user on 2026-12-01 (KEPUTUSAN-678 and 735, ADR-034), not implemented.** The format replaces the current one in place, without API versioning. Until the code work is merged, the running API follows ADR-023. Code work starts after the tax, payments, journal and email branches are merged. ADR-034 lists the approved exceptions, which win over this file where they differ.
+> **Status: approved by the user on 2026-12-01 (KEPUTUSAN-678, 735 and 739, ADR-034), being implemented.** The format replaces the current one in place, without API versioning. Until the code work is merged, the running API follows ADR-023. Code work is done now on branch `api-standard` (KEPUTUSAN-739); the tax, payments, journal and email branches adapt when they are merged. ADR-034 lists the approved exceptions, which win over this file where they differ.
 
 ## 1. Target format
 
