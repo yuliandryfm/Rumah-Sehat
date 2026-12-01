@@ -1,7 +1,7 @@
 # Data Dictionary: Ruang Sehat
 
 Tanggal: 2026-11-18
-Versi: 1.5 (2026-11-22, F1-T104: A6.7 `reason_code` menambah konteks `corporate_rejection` dengan daftar awal draf; catatan A20 tentang jalur status keputusan Verifikator dan bucket dokumen perusahaan; migrasi `20261124200000_platform_reason_code_corporate_rejection.sql` dan `20261124201000_corporate_rejection_reason_seed.sql`). Versi 1.4 (2026-11-21, F1-T62, `[KEPUTUSAN-294]` = jawaban user PT-57/T-38 opsi A: A1.1 `account` menambah `staff_nik_bidx` dan `staff_nik_bidx_key_version`, blind index NIK staf untuk pemisahan tugas Verifikator US-201 AC8; migrasi `20261123310000_identity_account_staff_nik_bidx.sql`). Versi 1.3 (2026-11-21, F1-T98/F1-T99: rincian final tabel A20 K1 `corporate_client`, `corporate_client_document`, `corporate_verification_decision`, `corporate_member` sesuai migrasi `20261123100000_corporate_client_verification.sql` dan `20261123110000_corporate_member_account_korporat.sql`, termasuk kolom `submission_round`, `submitted_at`, `job_title` (Anonimkan), `anonymized_at`, constraint, index, batas panjang, dan hak role; perluasan A1.1 `account` dengan `corporate_admin`/`korporat` dan CHECK realm `idp_event_cursor`/`idp_event_receipt`; klasifikasi NPWP Terbatas; review DBA F1-T98/T99 LULUS). Versi 1.2 (2026-11-20, CR-024: istilah "markup" diganti "margin", termasuk nama tabel dan kolom `margin_rule`, `margin_type`, `margin_percent_bp`, `margin_fixed_idr`, `margin_rule_id`, `service_margin_total_idr`, `unit_margin_idr`, `purpose_code = margin_revenue`; belum ada migrasi yang membuat objek ini, jadi hanya dokumen yang berubah; struktur tidak berubah). Versi 1.1 (2026-11-19, CR-021: bagian A20 "Layanan korporat" ditambahkan sebagai **rancangan**, beserta usulan perubahan A1.1, A13.1, A15.4, A19.7, B3; rincian kolom, index, dan hak role final ditetapkan di task migrasi dengan review DBA dan keamanan; keputusan user `[USER] C21-P4`, PRD v1.3 EP-19, ADR-028, ADR-029). Versi 1.0, disetujui dan dikunci di gate Tahap 4, 2026-11-18 `[USER] T4-G5` (direview `dba-reviewer` tiga putaran dan `security-architect`)
+Versi: 1.6 (2026-12-01, EN-24 CR-013: A6.8 `tax_rate` baru (tarif pajak PB-21 berlaku-mulai; jenis, tarif, pembulatan, dan dasar hitung diisi Keuangan karena `[TIDAK DIKETAHUI]` sisa PT-28); rancangan kolom pajak di A8.6 `order_price_lock` dan A8.7 `order_price_lock_line`; catatan akun pajak A13.1; migrasi `20261201100000_catalog_tax_rate.sql`; `[KEPUTUSAN-680]`–`[KEPUTUSAN-683]`). Versi 1.5 (2026-11-22, F1-T104: A6.7 `reason_code` menambah konteks `corporate_rejection` dengan daftar awal draf; catatan A20 tentang jalur status keputusan Verifikator dan bucket dokumen perusahaan; migrasi `20261124200000_platform_reason_code_corporate_rejection.sql` dan `20261124201000_corporate_rejection_reason_seed.sql`). Versi 1.4 (2026-11-21, F1-T62, `[KEPUTUSAN-294]` = jawaban user PT-57/T-38 opsi A: A1.1 `account` menambah `staff_nik_bidx` dan `staff_nik_bidx_key_version`, blind index NIK staf untuk pemisahan tugas Verifikator US-201 AC8; migrasi `20261123310000_identity_account_staff_nik_bidx.sql`). Versi 1.3 (2026-11-21, F1-T98/F1-T99: rincian final tabel A20 K1 `corporate_client`, `corporate_client_document`, `corporate_verification_decision`, `corporate_member` sesuai migrasi `20261123100000_corporate_client_verification.sql` dan `20261123110000_corporate_member_account_korporat.sql`, termasuk kolom `submission_round`, `submitted_at`, `job_title` (Anonimkan), `anonymized_at`, constraint, index, batas panjang, dan hak role; perluasan A1.1 `account` dengan `corporate_admin`/`korporat` dan CHECK realm `idp_event_cursor`/`idp_event_receipt`; klasifikasi NPWP Terbatas; review DBA F1-T98/T99 LULUS). Versi 1.2 (2026-11-20, CR-024: istilah "markup" diganti "margin", termasuk nama tabel dan kolom `margin_rule`, `margin_type`, `margin_percent_bp`, `margin_fixed_idr`, `margin_rule_id`, `service_margin_total_idr`, `unit_margin_idr`, `purpose_code = margin_revenue`; belum ada migrasi yang membuat objek ini, jadi hanya dokumen yang berubah; struktur tidak berubah). Versi 1.1 (2026-11-19, CR-021: bagian A20 "Layanan korporat" ditambahkan sebagai **rancangan**, beserta usulan perubahan A1.1, A13.1, A15.4, A19.7, B3; rincian kolom, index, dan hak role final ditetapkan di task migrasi dengan review DBA dan keamanan; keputusan user `[USER] C21-P4`, PRD v1.3 EP-19, ADR-028, ADR-029). Versi 1.0, disetujui dan dikunci di gate Tahap 4, 2026-11-18 `[USER] T4-G5` (direview `dba-reviewer` tiga putaran dan `security-architect`)
 Penyusun: Claude (persona Solution Architect + DBA)
 Tingkat ketelitian: **T1 Kritis** (model data, data pribadi spesifik, uang, audit)
 Dasar: PRD v1.1 `[DOK: 03-prd.md]`, ADR-001–ADR-005 (diterima) dan ADR-006–ADR-021 (diusulkan) `[DOK: adr/]`, catatan Tahap 4 `[DOK: 04-catatan-arsitektur.md]`, termasuk keputusan identity provider Keycloak dan Redis `[USER] T4-Q4` (ADR-007 dan ADR-011 sedang direvisi orkestrator; `[KEPUTUSAN-24]` direvisi).
@@ -236,7 +236,7 @@ Rahasia TOTP tidak lagi disimpan aplikasi karena MFA dikelola Keycloak `[USER] T
 
 ### 0.8 Pola pengaturan berlaku-mulai
 
-Berlaku untuk `margin_rule`, `partner_service_price` (A7.10, C8), `partner_fee_rule`, `consultation_rate`, `business_parameter`, `payment_method_fee`, dan `retention_policy` `[KEPUTUSAN-40]`:
+Berlaku untuk `margin_rule`, `partner_service_price` (A7.10, C8), `tax_rate` (A6.8, EN-24), `partner_fee_rule`, `consultation_rate`, `business_parameter`, `payment_method_fee`, dan `retention_policy` `[KEPUTUSAN-40]`:
 
 1. Setiap perubahan adalah **baris baru** dengan `effective_from timestamptz`. Nilai yang berlaku pada instan *t* = baris dengan `effective_from <= t` terbesar dan `deleted_at IS NULL`. Riwayat perubahan tersedia tanpa membaca audit (US-809 AC1, US-810 AC1, US-812 AC1).
 2. Baris yang `effective_from`-nya sudah lewat **tidak boleh diubah atau di-soft delete** (trigger penolak), karena dirujuk harga terkunci (AB-17). Baris yang dijadwalkan untuk masa depan boleh dibatalkan dengan soft delete.
@@ -835,7 +835,7 @@ Index: `UQp (partner_id, effective_from) WHERE deleted_at IS NULL`.
 
 #### A6.3 `business_parameter` (M, berlaku-mulai)
 
-Parameter PB-01–PB-10 dan PB-15–PB-20. PB-11 di `margin_rule`, PB-12 di `partner_fee_rule`, PB-13 di `consultation_rate`, PB-14 di `document_requirement`. Sumber: §3.7, US-812, AB-17, AB-43.
+Parameter PB-01–PB-10 dan PB-15–PB-20. PB-11 di `margin_rule`, PB-12 di `partner_fee_rule`, PB-13 di `consultation_rate`, PB-14 di `document_requirement`, PB-21 di `tax_rate` (A6.8, EN-24). Sumber: §3.7, US-812, AB-17, AB-43.
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |
@@ -905,6 +905,22 @@ Daftar alasan yang dipilih admin atau sistem (misalnya alasan penolakan verifika
 | label | text | tidak | | — | |
 
 Index: `UQp (context, code) WHERE deleted_at IS NULL`.
+
+#### A6.8 `tax_rate` (M, berlaku-mulai)
+
+Tarif pajak PB-21 atas (harga rekanan + margin) setelah margin diterapkan; nominalnya ditambahkan ke total dan tampil sebagai baris terpisah (AB-10a, CR-013). Diatur Keuangan (US-812 AC4, endpoint tulis milik task itu). Pola §0.8. Jenis pajak, tarif, cara pembulatan, dasar hitung per unit atau per pesanan, dan batas nilai yang sah `[TIDAK DIKETAHUI]` (sisa PT-28, gerbang G-10), sehingga semuanya kolom yang diisi Keuangan, bukan angka di kode `[KEPUTUSAN-680]`. Tidak ada nilai awal; selama tidak ada baris yang berlaku, ringkasan harga tidak dapat dibuat (gagal-tertutup, bukan dianggap 0%) `[KEPUTUSAN-682]`. Satu deret untuk seluruh platform (PB-21 satu parameter); tarif berbeda per jenis layanan atau produk `[TIDAK DIKETAHUI]` (TD-120). Pemilik: modul Katalog (mesin harga) `[KEPUTUSAN-683]`. Migrasi `20261201100000_catalog_tax_rate.sql`. Sumber: BR-042, AB-10a, AB-17, AB-27, PB-21, US-801 AC1, US-812 AC4, `[DOK: backlog.md CR-013]`.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-M* | | | | | `created_by` = Keuangan (US-812 AC4) |
+| tax_code | text | tidak | | — | Kode jenis pajak untuk jurnal dan laporan; CHECK `^[a-z][a-z0-9_]{0,31}$`. Jenis pajak `[TIDAK DIKETAHUI]` |
+| display_label | text | tidak | | — | Label baris pajak di ringkasan harga; CHECK panjang setelah dipangkas 1–60 |
+| rate_bp | integer | tidak | | — | Tarif dalam basis poin; CHECK `rate_bp BETWEEN 0 AND 10000` (0–100%, batas teknis; batas bisnis `[TIDAK DIKETAHUI]`) `[KEPUTUSAN-681]` |
+| rounding_mode | text | tidak | | — | CHECK (`half_up`, `floor`, `ceiling`); tanpa nilai bawaan. Cara pembulatan `[TIDAK DIKETAHUI]` |
+| calculation_basis | text | tidak | | — | CHECK (`per_unit`, `per_order`); tanpa nilai bawaan. `per_unit`: pajak dibulatkan per unit atas (harga rekanan + margin) per unit, lalu dikalikan jumlah; `per_order`: pajak dihitung sekali atas jumlah harga layanan pesanan |
+| effective_from | timestamptz | tidak | | — | Segera atau tanggal mendatang (US-812 AC4) |
+
+Index: `UQp (effective_from) WHERE deleted_at IS NULL`. Trigger `util.fn_effective_row_lock` dan `util.fn_effective_row_no_backdate('rs_migration')`. Hak: `rs_app` S, I, U; `rs_privacy_worker` S (kelas M). Perlakuan pajak atas ongkos kirim dan biaya transaksi `[TIDAK DIKETAHUI]`: dasar pajak hanya harga layanan (harga rekanan + margin) sesuai AB-10a (TD-121).
 
 ### A7. Katalog salinan rekanan
 
@@ -1158,7 +1174,13 @@ Harga terkunci saat pembayaran dibuat (AB-17). Dibuat satu per percobaan pembaya
 | transaction_fee_idr | bigint | tidak | | Keu | 0 untuk QRIS (AB-12) |
 | expected_mdr_idr | bigint | ya | | Keu | QRIS; dipotong dari bagian rekanan (AB-22) |
 | expected_partner_share_idr | bigint | tidak | | Keu | Harga rekanan dikurangi MDR bila QRIS (AB-22) |
-| total_idr | bigint | tidak | | Keu | CHECK `= service_price_total_idr + shipping_fee_idr + transaction_fee_idr` dan `> 0` |
+| tax_rate_id | uuid | tidak | FK→tax_rate | — | **EN-24 (rancangan, dibuat bersama tabel ini).** Tarif pajak yang berlaku saat dikunci (AB-17) |
+| tax_code | text | tidak | | — | Nilai salinan dari `tax_rate` |
+| tax_rate_bp | integer | tidak | | — | Nilai salinan; CHECK `BETWEEN 0 AND 10000` |
+| tax_rounding_mode | text | tidak | | — | Nilai salinan |
+| tax_calculation_basis | text | tidak | | — | Nilai salinan |
+| tax_total_idr | bigint | tidak | | Keu | Nominal pajak pesanan (AB-10a). Bila `per_unit`: CHECK konsistensi dengan jumlah `line_tax_idr` baris (§D.4) |
+| total_idr | bigint | tidak | | Keu | CHECK `= service_price_total_idr + tax_total_idr + shipping_fee_idr + transaction_fee_idr` dan `> 0` (EN-24 menambah `tax_total_idr`) |
 
 Semua kolom `_idr` CHECK `>= 0`. Index `ix (patient_order_id)`; `UQ (id, patient_order_id)` (sasaran FK komposit dari `payment_attempt`, review DBA S04).
 
@@ -1179,6 +1201,8 @@ Rincian per unit untuk perhitungan margin per unit (AB-11a). Baris harga terkunc
 | unit_partner_price_idr | bigint | tidak | | Keu | CHECK `>= 0` |
 | unit_margin_idr | bigint | tidak | | Keu | Margin per unit setelah pembulatan (setengah ke atas); CHECK `>= 0` |
 | line_total_idr | bigint | tidak | | Keu | CHECK `= quantity * (unit_partner_price_idr + unit_margin_idr)` |
+| unit_tax_idr | bigint | ya | | Keu | **EN-24 (rancangan).** Pajak per unit setelah pembulatan, hanya bila dasar hitung `per_unit`; NULL bila `per_order`. CHECK `>= 0` |
+| line_tax_idr | bigint | ya | | Keu | **EN-24 (rancangan).** CHECK `(unit_tax_idr IS NULL) = (line_tax_idr IS NULL)` dan `line_tax_idr = quantity * unit_tax_idr` |
 
 Index: `UQ (order_price_lock_id, line_no)`; `UQp (order_price_lock_id, product_id) WHERE product_id IS NOT NULL`; `ix (product_id)` (riwayat pesanan per produk). CHECK `(item_kind = 'product') = (product_id IS NOT NULL)`. Konsistensi jumlah baris dengan kolom total di kepala diperiksa dengan mekanisme yang sama seperti keseimbangan jurnal (§D.4).
 
@@ -1712,7 +1736,7 @@ Bagan akun jurnal. Sumber: ADR-015 butir 4, AB-26, AB-34.
 | name | text | tidak | | — | |
 | account_class | text | tidak | | — | CHECK (`asset`, `liability`, `equity`, `revenue`, `expense`) |
 | normal_side | text | tidak | | — | CHECK (`debit`, `credit`) |
-| purpose_code | text | tidak | | — | CHECK (`patient_funds`, `partner_share`, `margin_revenue`, `gateway_fee`, `partner_refund_obligation`, `platform_refund_obligation`, `shipping_funds`). Akun kurir (PT-29) dan pajak (PT-28) `[TIDAK DIKETAHUI]`, dapat ditambah tanpa ubah struktur (ADR-015) |
+| purpose_code | text | tidak | | — | CHECK (`patient_funds`, `partner_share`, `margin_revenue`, `gateway_fee`, `partner_refund_obligation`, `platform_refund_obligation`, `shipping_funds`). Akun kurir (PT-29) dan pajak (PT-28) `[TIDAK DIKETAHUI]`, dapat ditambah tanpa ubah struktur (ADR-015). EN-24: nominal pajak tersedia di `order_price_lock.tax_total_idr`; akun dan arah penyaluran pajak (pemungut/penyetor, AB-21) ditetapkan setelah sisa PT-28 (TD-122) |
 | partner_id | uuid | ya | FK→partner | — | Sub-akun per rekanan |
 
 Index: `UQp (code) WHERE deleted_at IS NULL`; dua partial unique index supaya `NULL` di `partner_id` tidak meloloskan duplikat akun platform (review DBA S03): `UQp (purpose_code) WHERE partner_id IS NULL AND deleted_at IS NULL` (akun platform) dan `UQp (purpose_code, partner_id) WHERE partner_id IS NOT NULL AND deleted_at IS NULL` (sub-akun rekanan).
@@ -3352,7 +3376,7 @@ Index: `ix (fasyankes_id, created_at DESC)`.
 | Butir | Dampak | Rujukan |
 | --- | --- | --- |
 | Masa retensi per kategori data, termasuk audit | Isi `retention_policy`; job retensi tidak berjalan | PT-24, L-05, L-06 |
-| Perlakuan pajak | Kolom atau akun pajak belum dibuat | PT-28 |
+| Perlakuan pajak | EN-24: tabel `tax_rate` (A6.8) dan rancangan kolom pajak di A8.6/A8.7 dibuat tanpa nilai; jenis, tarif, pembulatan, dasar hitung, perlakuan atas ongkos kirim dan biaya transaksi, akun jurnal, dan pemungut/penyetor masih belum diketahui | PT-28 |
 | Penerima dana ongkos kirim | `fund_split_instruction_line.recipient_type = 'shipping_recipient'` dan akun `shipping_funds` belum final | PT-31, AB-23 |
 | Penanggung kegagalan kurir | Kewajiban kelompok `courier_cause` | PT-29 |
 | Nilai margin dan biaya rekanan, cara penagihan | Isi `margin_rule`, `partner_fee_rule`; status tagihan | PT-17, AB-24 |

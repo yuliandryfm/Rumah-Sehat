@@ -57,6 +57,7 @@ tables = [
 # KEPUTUSAN-548): modul Katalog (kode modul 05, docs/05-response-codes.md). `partner` dan `margin_rule` dibuat sebagai
 # dependensi sesuai DD; pendaftaran rekanan (US-205) dan pengaturan margin (US-809) menulisnya lewat modul ini atau
 # memecah kepemilikan di task masing-masing.
+# A6.8 tax_rate (EN-24, CR-013, KEPUTUSAN-683): tarif pajak PB-21 dibaca mesin harga modul ini; endpoint tulis US-812 AC4.
 [modules.catalog]
 tables = [
   "partner",
@@ -64,6 +65,7 @@ tables = [
   "service_type",
   "partner_service_offer",
   "partner_service_price",
+  "tax_rate",
 ]
 
 # Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login
