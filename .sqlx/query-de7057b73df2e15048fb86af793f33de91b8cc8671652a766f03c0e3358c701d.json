@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, tax_code, rate_bp, effective_from FROM app.tax_rate WHERE deleted_at IS NULL AND effective_from <= $1 ORDER BY effective_from DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tax_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "tax_code"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "rate_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "rate_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "de7057b73df2e15048fb86af793f33de91b8cc8671652a766f03c0e3358c701d"
+}
