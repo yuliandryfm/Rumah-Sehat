@@ -4,7 +4,7 @@
 //! kepemilikan F1-T38), `privacy` (kode modul 15; teks persetujuan F1-T49), `content_support` (kode modul 11; CMS dan konten publik
 //! F1-T92-T94, F1-T111), `audit_log` (kode modul 14; halaman Audit Log US-1502), `corporate` (modul Korporat; cakupan
 //! tenant perusahaan F1-T100), dan `catalog` (kode modul 05; master jenis layanan, harga rekanan, katalog korporat,
-//! CR-047 C8 dan US-1905).
+//! CR-047 C8 dan US-1905), dan `notification` (kode modul 10; email notifikasi pasien US-1001).
 //! Modul bisnis lain menyusul di task masing-masing.
 
 pub mod audit_log;
@@ -12,6 +12,7 @@ pub mod catalog;
 pub mod content_support;
 pub mod corporate;
 pub mod identity;
+pub mod notification;
 pub mod platform;
 pub mod privacy;
 pub mod profile;

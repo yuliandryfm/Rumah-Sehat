@@ -601,6 +601,29 @@ pub struct NoticeEmailConfig {
     /// (review keamanan S3). Tidak boleh sama dengan entri `email-relay` (`SES_CREDENTIALS_KV_PATH`) dan hanya dapat
     /// dibaca identitas OpenBao worker (`rs-worker.hcl`).
     pub ses_kv_path: String,
+    /// Notifikasi pasien (US-1001): `NOTICE_APP_LINK` (tujuan tombol) dan `NOTICE_SUPPORT_CONTACT` (kaki email).
+    /// Keduanya tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga pekerja notifikasi mati
+    /// (gagal-tertutup) dan job notifikasi tetap antre (KEPUTUSAN-716).
+    pub branding: Option<email_template::Branding>,
+}
+
+/// `NOTICE_APP_LINK` dan `NOTICE_SUPPORT_CONTACT`: nilai yang diisi tetapi tidak valid ditolak saat start.
+fn notice_branding(env: &EnvSource) -> Result<Option<email_template::Branding>, ConfigError> {
+    const LINK: &str = "NOTICE_APP_LINK";
+    const CONTACT: &str = "NOTICE_SUPPORT_CONTACT";
+    let link = match env.optional_or(LINK, String::new())? {
+        v if v.is_empty() => None,
+        v => Some(email_template::AppLink::new(&v).map_err(|_| ConfigError::invalid(LINK))?),
+    };
+    let support = match env.optional_or(CONTACT, String::new())? {
+        v if v.is_empty() => None,
+        v => Some(
+            email_template::SupportContact::new(&v).map_err(|_| ConfigError::invalid(CONTACT))?,
+        ),
+    };
+    Ok(link
+        .zip(support)
+        .map(|(app_link, support)| email_template::Branding { app_link, support }))
 }
 
 /// Nama tampilan pengirim: ASCII tercetak tanpa karakter khusus header (`"`, `<`, `>`, `\`), 1-64 karakter.
@@ -682,6 +705,7 @@ impl NoticeEmailConfig {
             ses_kv_mount: env
                 .optional_or("NOTICE_SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
             ses_kv_path: notice_kv_path(env)?,
+            branding: notice_branding(env)?,
         }))
     }
 
@@ -1276,6 +1300,62 @@ mod tests {
             let e = ApiConfig::load(&api_env(&[(k, bad)])).unwrap_err();
             assert_eq!(e.name(), k, "{k}={bad}");
         }
+    }
+
+    fn notice_env(extra: &[(&'static str, &'static str)]) -> EnvSource {
+        let mut v = vec![
+            ("DEPLOY_ENV", "local"),
+            ("NOTICE_EMAIL_FROM", "noreply@example.com"),
+            ("NOTICE_SES_CONFIGURATION_SET", "rs-notice"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:8200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis"),
+            ("NOTICE_SES_CREDENTIALS_KV_PATH", "rs/ses/notice-worker"),
+        ];
+        v.extend_from_slice(extra);
+        EnvSource::from_pairs(v)
+    }
+
+    // trace: US-1001 (KEPUTUSAN-716): tanpa tautan atau kontak tidak ada nilai bawaan dan pekerja notifikasi mati;
+    // konfigurasi email "sudah punya akun" tetap terbentuk.
+    #[test]
+    fn notification_branding_needs_both_values_and_has_no_default() {
+        let link = ("NOTICE_APP_LINK", "https://app.example.test/buka");
+        let contact = ("NOTICE_SUPPORT_CONTACT", "bantuan@example.test");
+        for (extra, enabled) in [
+            (vec![], false),
+            (vec![link], false),
+            (vec![contact], false),
+            (vec![link, contact], true),
+        ] {
+            let c = NoticeEmailConfig::load(&notice_env(&extra))
+                .unwrap()
+                .unwrap();
+            assert_eq!(c.branding.is_some(), enabled);
+        }
+        let without_from = EnvSource::from_pairs([link, contact]);
+        assert!(NoticeEmailConfig::load(&without_from).unwrap().is_none());
+    }
+
+    #[test]
+    fn invalid_notification_branding_fails_fast_without_the_value() {
+        let contact = ("NOTICE_SUPPORT_CONTACT", "bantuan@example.test");
+        for bad in [
+            "http://app.example.test/rahasia",
+            "https://app.example.test/buka?token=rahasia",
+            "https://u:rahasia@app.example.test/",
+            "",
+        ] {
+            let e = NoticeEmailConfig::load(&notice_env(&[("NOTICE_APP_LINK", bad), contact]))
+                .unwrap_err();
+            assert_eq!(e.name(), "NOTICE_APP_LINK");
+            assert!(!format!("{e} {e:?}").contains("rahasia"));
+        }
+        let e = NoticeEmailConfig::load(&notice_env(&[
+            ("NOTICE_APP_LINK", "https://app.example.test/buka"),
+            ("NOTICE_SUPPORT_CONTACT", "  "),
+        ]))
+        .unwrap_err();
+        assert_eq!(e.name(), "NOTICE_SUPPORT_CONTACT");
     }
 
     #[test]
