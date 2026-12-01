@@ -13,10 +13,10 @@ pub const MAX_ATTEMPTS: i16 = 6;
 /// Menjadwalkan email `event` untuk akun `account_id` di transaksi pemanggil: tersimpan atau batal bersama perubahan
 /// bisnisnya. Payload hanya kode kejadian dan ID akun; alamat dibaca saat kirim.
 ///
-/// `subject_id` adalah entitas kejadian (misalnya pengajuan verifikasi), hanya dipakai kunci deduplikasi per kejadian
-/// dan entitas: pemanggilan kedua menghasilkan [`EnqueueOutcome::Duplicate`] selama job pertama masih antre atau
+/// `subject_id` adalah entitas kejadian (misalnya pengajuan verifikasi), hanya dipakai kunci deduplikasi per kejadian,
+/// entitas, dan akun penerima: pemanggilan kedua menghasilkan [`EnqueueOutcome::Duplicate`] selama job pertama masih antre atau
 /// berjalan (KEPUTUSAN-714). Setelah job itu selesai, penjaga kirim ganda adalah transisi status pemanggil; panggil
-/// hanya dari transisi yang benar-benar diterapkan. Satu kejadian untuk satu entitas hanya punya satu penerima.
+/// hanya dari transisi yang benar-benar diterapkan.
 pub async fn enqueue(
     tx: &mut PgConnection,
     event: NotificationEvent,
@@ -27,7 +27,12 @@ pub async fn enqueue(
     let payload = JobPayload::new()
         .with_code(KEY_EVENT, event.code())?
         .with_id(KEY_ACCOUNT, account_id)?;
-    let key = format!("{JOB_EMAIL}:{}:{}", event.code(), subject_id.hyphenated());
+    let key = format!(
+        "{JOB_EMAIL}:{}:{}:{}",
+        event.code(),
+        subject_id.hyphenated(),
+        account_id.hyphenated()
+    );
     let job = NewJob::new(
         JobType::new(JOB_EMAIL)?,
         payload,

@@ -545,7 +545,7 @@ impl EmailRelayConfig {
             idle_timeout_secs: env.optional_or("EMAIL_RELAY_IDLE_TIMEOUT_SECS", 30)?,
             session_timeout_secs: env.optional_or("EMAIL_RELAY_SESSION_TIMEOUT_SECS", 120)?,
             ses_configuration_set: env.required("SES_CONFIGURATION_SET")?,
-            ses_timeout_ms: env.optional_or("SES_TIMEOUT_MS", 8_000)?,
+            ses_timeout_ms: ses_timeout_ms(env)?,
             ses_ca_file: env.optional_or(
                 "SES_CA_FILE",
                 PathBuf::from("/etc/ssl/certs/ca-certificates.crt"),
@@ -605,6 +605,16 @@ pub struct NoticeEmailConfig {
     /// Keduanya tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga pekerja notifikasi mati
     /// (gagal-tertutup) dan job notifikasi tetap antre (KEPUTUSAN-716).
     pub branding: Option<email_template::Branding>,
+}
+
+/// `SES_TIMEOUT_MS` (bawaan 8000): 1 ms sampai [`ses::MAX_TIMEOUT`] (9 detik), ditolak saat start bila di luar itu.
+fn ses_timeout_ms(env: &EnvSource) -> Result<u64, ConfigError> {
+    const NAME: &str = "SES_TIMEOUT_MS";
+    let ms: u64 = env.optional_or(NAME, 8_000)?;
+    if ms == 0 || std::time::Duration::from_millis(ms) > ses::MAX_TIMEOUT {
+        return Err(ConfigError::invalid(NAME));
+    }
+    Ok(ms)
 }
 
 /// `NOTICE_APP_LINK` dan `NOTICE_SUPPORT_CONTACT`: nilai yang diisi tetapi tidak valid ditolak saat start.
@@ -694,7 +704,7 @@ impl NoticeEmailConfig {
             from_address: from.0,
             from_name: name.0,
             ses_configuration_set: env.required("NOTICE_SES_CONFIGURATION_SET")?,
-            ses_timeout_ms: env.optional_or("SES_TIMEOUT_MS", 8_000)?,
+            ses_timeout_ms: ses_timeout_ms(env)?,
             ses_ca_file: env.optional_or(
                 "SES_CA_FILE",
                 PathBuf::from("/etc/ssl/certs/ca-certificates.crt"),
@@ -1002,6 +1012,8 @@ mod tests {
             ("EMAIL_RELAY_BIND", "semua"),
             ("DEPLOY_ENV", "dev"),
             ("SES_TIMEOUT_MS", "x"),
+            ("SES_TIMEOUT_MS", "0"),
+            ("SES_TIMEOUT_MS", "9001"),
         ] {
             let e = EmailRelayConfig::load(&email_relay_env(&[(k, v)])).unwrap_err();
             assert_eq!(
@@ -1334,6 +1346,24 @@ mod tests {
         }
         let without_from = EnvSource::from_pairs([link, contact]);
         assert!(NoticeEmailConfig::load(&without_from).unwrap().is_none());
+    }
+
+    #[test]
+    fn ses_timeout_is_bounded_at_load() {
+        for ok in ["1", "9000"] {
+            let c = NoticeEmailConfig::load(&notice_env(&[("SES_TIMEOUT_MS", ok)]))
+                .unwrap()
+                .unwrap();
+            assert_eq!(c.ses_timeout_ms.to_string(), ok);
+        }
+        for bad in ["0", "9001", "30000", "18446744073709551615", "-1"] {
+            let e = NoticeEmailConfig::load(&notice_env(&[("SES_TIMEOUT_MS", bad)])).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, "SES_TIMEOUT_MS"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

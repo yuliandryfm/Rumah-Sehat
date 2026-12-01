@@ -2,7 +2,8 @@
 //!
 //! Penyerahan bersifat minimal sekali: pekerja yang mati setelah SES menerima tetapi sebelum job ditandai selesai
 //! akan mengirim ulang setelah sewa habis (KEPUTUSAN-715). Kegagalan akhir tercatat sebagai job `failed` dengan kode
-//! di `last_error` dan log `job_failed` (tanpa alamat).
+//! di `last_error`; log `job_failed` hanya untuk hasil handler, sedangkan job yang habis lewat penyapu sewa dicatat
+//! sebagai jumlah (`notification_jobs_lease_expired`). Keduanya tanpa alamat.
 
 use super::domain::{JOB_EMAIL, KEY_ACCOUNT, KEY_EVENT, NotificationEvent};
 use super::mail::{MailError, MailSender};
@@ -17,7 +18,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Konfigurasi pekerja (KEPUTUSAN-715). Satu job per pengambilan: satu pengiriman (batas SES 9 detik) jauh di bawah
+/// Konfigurasi pekerja (KEPUTUSAN-715). Satu job per pengambilan: satu pengiriman (`SES_TIMEOUT_MS` maksimum 9000) jauh di bawah
 /// sewa 60 detik, sehingga sewa tidak habis selagi job lain di batch yang sama masih dikirim.
 pub fn worker_config() -> Result<WorkerConfig, JobError> {
     WorkerConfig::new(

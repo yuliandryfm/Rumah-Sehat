@@ -280,8 +280,49 @@ async fn dedupe_is_per_event_and_subject_entity() {
         .unwrap();
     assert_eq!(
         key,
-        format!("notification_email:identity_approved:{subject}")
+        format!("notification_email:identity_approved:{subject}:{account}")
     );
+}
+
+// trace: KEPUTUSAN-714 (dua penerima untuk kejadian dan entitas yang sama: keduanya dikirimi)
+#[tokio::test]
+async fn two_recipients_of_one_event_are_both_mailed() {
+    let env = start().await;
+    let (first, first_email) = env.patient().await;
+    let (second, second_email) = env.patient().await;
+    let subject = new_id();
+    for account in [first, second] {
+        env.schedule(NotificationEvent::IdentityApproved, account, subject)
+            .await;
+    }
+    assert_eq!(env.queued().await, 2);
+    for _ in 0..2 {
+        assert_eq!(env.jobs.round().await.unwrap().succeeded, 1);
+    }
+    let mut to: Vec<String> = env.sent().into_iter().map(|(to, _)| to).collect();
+    to.sort();
+    let mut expected = vec![first_email, second_email];
+    expected.sort();
+    assert_eq!(to, expected);
+}
+
+// trace: KEPUTUSAN-714 (deduplikasi hanya selama job antre atau berjalan)
+#[tokio::test]
+async fn same_enqueue_after_success_is_enqueued_again() {
+    let env = start().await;
+    let (account, _) = env.patient().await;
+    let subject = new_id();
+    let first = env
+        .schedule(NotificationEvent::IdentityApproved, account, subject)
+        .await;
+    assert_eq!(env.jobs.round().await.unwrap().succeeded, 1);
+    assert_eq!(env.job(first).await.0, "succeeded");
+    // `schedule` panik bila hasilnya Duplicate.
+    let second = env
+        .schedule(NotificationEvent::IdentityApproved, account, subject)
+        .await;
+    assert_ne!(first, second);
+    assert_eq!(env.queued().await, 1);
 }
 
 // trace: ADR-005 (baris job tanpa alamat, nama, dan entitas di payload)
