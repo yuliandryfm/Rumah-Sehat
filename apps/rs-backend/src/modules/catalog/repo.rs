@@ -461,3 +461,35 @@ pub(super) async fn catalog_rows(pool: &PgPool) -> Result<Vec<CatalogRow>, sqlx:
     .fetch_all(pool)
     .await
 }
+
+// ---------------------------------------------------------------- tarif pajak (EN-24, DD A6.8)
+
+/// Baris `tax_rate` (M berlaku-mulai, KEPUTUSAN-680).
+pub(super) struct TaxRateRow {
+    pub(super) id: Uuid,
+    pub(super) tax_code: String,
+    pub(super) display_label: String,
+    pub(super) rate_bp: i32,
+    pub(super) rounding_mode: String,
+    pub(super) calculation_basis: String,
+    pub(super) effective_from: OffsetDateTime,
+}
+
+/// Tarif yang berlaku pada instan `at` (DD §0.8 butir 1): baris belum terhapus dengan `effective_from <= at`
+/// terbesar; index `uqp_tax_rate_effective_from` melayani urutan ini. Tanpa baris = `None` (pemanggil gagal-tertutup,
+/// KEPUTUSAN-682). Menerima koneksi supaya mesin harga dapat membaca tarif di transaksi yang sama dengan harga dan
+/// margin (US-801).
+pub(super) async fn effective_tax_rate(
+    conn: &mut PgConnection,
+    at: OffsetDateTime,
+) -> Result<Option<TaxRateRow>, sqlx::Error> {
+    sqlx::query_as!(
+        TaxRateRow,
+        "SELECT id, tax_code, display_label, rate_bp, rounding_mode, calculation_basis, effective_from \
+         FROM app.tax_rate WHERE deleted_at IS NULL AND effective_from <= $1 \
+         ORDER BY effective_from DESC LIMIT 1",
+        at,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+}

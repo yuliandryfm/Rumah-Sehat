@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.tax_rate SET deleted_at = now(), delete_reason = 'batal uji' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "378bc33f06a85fccb5f82d3e088159f90df2f68fc336e17d787b1baedfdbc911"
+}

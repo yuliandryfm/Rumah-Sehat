@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.tax_rate (id, tax_code, display_label, rate_bp, rounding_mode, calculation_basis, effective_from) VALUES ($1, 'uji_pajak', 'Pajak uji', $2, $3, $4, now() + ($5::bigint * interval '1 second')) RETURNING effective_from",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "898b9af93cb6b400b9e19b43ce8e8a04db1f780ae7656b5d8ac02c8de4007b93"
+}
