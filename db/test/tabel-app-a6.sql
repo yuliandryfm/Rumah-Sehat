@@ -18,7 +18,7 @@ SELECT pg_temp.uji_nol('EN-24 tax_rate tanpa kolom anonymize dan tanpa kolom *_e
 SELECT pg_temp.uji_nol('EN-24 hak tabel persis (M: rs_app S,I,U + pekerja privasi S); tanpa DELETE, relay, rotasi kunci, PUBLIC',
   ARRAY(SELECT coalesce(a.k, '<kosong>')
           FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
-                                  ',' ORDER BY 1) AS k
+                                  ',' ORDER BY (CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type) COLLATE "C") AS k
                   FROM pg_class c, aclexplode(c.relacl) x
                  WHERE c.oid = 'app.tax_rate'::regclass AND x.grantee <> c.relowner) a
          WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE,rs_privacy_worker:SELECT'));
