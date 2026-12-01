@@ -69,6 +69,9 @@ hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio
 authn = { path = "../../crates/authn", features = ["testing"] }
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "time"] }
 time = { version = "=0.3.55", default-features = false, features = ["std", "macros"] }
+# Pustaka jurnal US-803 irisan 1 (crates/ledger): dipakai test DB jurnal; pindah ke [dependencies] saat repository
+# jurnal modul payment dibuat (irisan 2).
+ledger = { path = "../../crates/ledger" }
 
 # Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
 [lints]

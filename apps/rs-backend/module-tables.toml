@@ -66,6 +66,12 @@ tables = [
   "partner_service_price",
 ]
 
+# A13 jurnal berpasangan (US-803 irisan 1, CR-047): modul Pembayaran (docs/04-arsitektur.md §3 "Adaptor PG, notifikasi
+# PG, jurnal, ..."; kode modul 08). Aturan keseimbangan dan pembalik di crates/ledger (tanpa SQL); SQL di repository
+# modul payment (irisan 2).
+[modules.payment]
+tables = ["journal_account", "journal_entry", "journal_line"]
+
 # Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login
 # rs_audit_reader_login), tanpa tabel database aplikasi.
 [modules.audit_log]
