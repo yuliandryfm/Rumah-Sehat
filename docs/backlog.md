@@ -426,6 +426,7 @@ Alasan: jawaban user atas PT-28 ("sama seperti layanan lainnya, karena markup du
 Dampak ke scope / waktu / arsitektur: rumus harga PRD AB-11/AB-12 dan tampilan rincian harga (US-801, US-812) bertambah komponen pajak; harga terkunci (ADR-015 butir 3) menyimpan tarif dan nominal pajak; jurnal berpasangan menambah akun pajak tanpa perubahan struktur (ADR-015 konsekuensi); data dictionary A6/A8/A13 bertambah kolom/parameter pajak lewat migrasi; laporan keuangan dan rekonsiliasi. Teks PRD dan data dictionary diperbarui lewat CR ini sebelum pengembangan EP-08, setelah sisa PT-28 dijawab.
 Keputusan: Disetujui user (T5-Q11a, 2026-11-18) untuk arah rumus; penerapan ke PRD dan data dictionary dijadwalkan di Tahap 7, sebelum EP-08. Disetujui di gate Tahap 5 (2026-11-18, T5-G4)
 Tahap 7 (2026-11-18): diterapkan ke PRD v1.2 (draf, menunggu Checkpoint 2): AB-10a, AB-11, AB-13, AB-17, AB-21, AB-27, definisi §3.5, PB-21, US-801 AC1, US-804 AC2, US-811 AC1, US-812 AC4. Data dictionary dan migrasi dijadwalkan sebagai EN-24 di awal Fase 2, sebelum US-801, dengan review DBA `[KEPUTUSAN-185]`. Sisa PT-28 menjadi gerbang G-10
+Penyelarasan 2026-12-01 (KEPUTUSAN-669): syarat "setelah sisa PT-28 dijawab" di atas tetap berlaku untuk kolom pajak di tabel transaksi (A8) dan akun jurnal (A13). Tabel parameter tarif (A6) tanpa nilai boleh dibuat lebih dulu lewat EN-24.
 Checkpoint 2 (2026-11-18): teks PRD v1.2 untuk CR-013 disetujui `[USER] C2-B15`; PRD v1.2 final
 
 ### CR-014: Perbaikan teknis data dictionary dari review DBA Tahap 5
