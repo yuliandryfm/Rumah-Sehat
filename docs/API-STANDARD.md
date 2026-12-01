@@ -2,7 +2,7 @@
 
 Source: the user's instruction in the terminal session, 2026-12-01. The rules below are the user's text, unchanged in meaning. Added by Claude: the status note, the headings, and the "Open points" section.
 
-> **Status: approved by the user on 2026-12-01 (KEPUTUSAN-678, ADR-034), not implemented.** The running `/v1` API still follows ADR-023. The new format goes in `/v2` only. Code work starts after the tax, payments, journal and email branches are merged. ADR-034 lists the approved exceptions, which win over this file where they differ.
+> **Status: approved by the user on 2026-12-01 (KEPUTUSAN-678 and 735, ADR-034), not implemented.** The format replaces the current one in place, without API versioning. Until the code work is merged, the running API follows ADR-023. Code work starts after the tax, payments, journal and email branches are merged. ADR-034 lists the approved exceptions, which win over this file where they differ.
 
 ## 1. Target format
 
@@ -62,4 +62,4 @@ For every endpoint, on a success path and at least one failure path: `metadata.r
 
 ## 7. Resolved points
 
-All six open points from the Phase 1 report were decided by the user ("use your recommendation for all questions"): see ADR-034 (versioning, health unchanged, cursor pagination, dropped fields, file endpoints, Indonesian messages, `application/json` errors, 404 for 405).
+All six open points from the Phase 1 report were decided by the user ("use your recommendation for all questions"): see ADR-034 (replaced in place without a new version, health included, cursor pagination, dropped fields, file endpoints, Indonesian messages, `application/json` errors, 404 for 405).

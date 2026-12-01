@@ -1,9 +1,9 @@
-# ADR-034: Format respons API v2 (`metadata` + `data`, `rc` 4 digit)
+# ADR-034: Format respons API (`metadata` + `data`, `rc` 4 digit)
 
-Status: Diterima (2026-12-01, KEPUTUSAN-678 `[USER]`)
+Status: Diterima (2026-12-01, KEPUTUSAN-678; diubah KEPUTUSAN-735 `[USER]`)
 Tanggal: 2026-12-01
 Tingkat ketelitian: T1 (menyentuh penegak otorisasi, autentikasi, dan BFF)
-Mengganti: ADR-023 untuk jalur `/v2`. ADR-023 dan `docs/05-response-codes.md` tetap berlaku untuk `/v1` selama `/v1` masih dilayani.
+Mengganti: ADR-023 dan `docs/05-response-codes.md` untuk **seluruh** API, langsung di jalur yang ada (tanpa versi baru). ADR-023 menjadi "Digantikan" saat langkah kode selesai dan digabung.
 
 ## Konteks
 
@@ -12,7 +12,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 ## Keputusan
 
 1. Aturan format, isi, dan test mengikuti `docs/API-STANDARD.md`. Penyimpangan hanya yang tertulis di ADR ini.
-2. **Versi.** Format baru hanya di jalur `/v2`; `/v1` tidak diubah. Endpoint `/health/*` tidak berversi dan **tetap** memakai format lama.
+2. **Tanpa versi baru** (KEPUTUSAN-735, menggantikan rekomendasi `/v2` pada KEPUTUSAN-678). Format diganti di jalur yang ada; segmen `v1` di URL tetap, hanya isi responsnya berubah. `/health/*` ikut berubah, karena alasan mengecualikannya (tidak berversi) sudah tidak berlaku dan aturannya "every response". Semua konsumen di repo (BFF dan web) berubah di rangkaian yang sama, sehingga tidak ada keadaan setengah jadi yang dirilis.
 3. **Daftar.** Daftar ditulis `data.items`. Tujuh daftar berpaginasi memakai kursor: `data: { items, next_cursor, has_more }`, tanpa `page`, `per_page`, dan `total`, karena itu butuh mengubah query. Daftar tanpa paginasi hanya memuat `items`. Daftar kosong memuat `items: []`.
 4. **Galat.** Media type `application/json`. `type` dan `instance` (RFC 9457) dihapus. `correlation_id` tidak masuk isi; pelacakan lewat header `X-Correlation-Id`, yang sudah dikirim di setiap respons. `metadata.errors[]` memuat `field`, `message`, dan `code` (tambahan: layar keluhan backoffice memakainya).
 5. **Berkas.** Sukses ekspor CSV Audit Log dan gambar konten publik tetap berupa berkas; galatnya memakai format baru.
@@ -48,15 +48,17 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `9003` baru | Layanan sedang tidak tersedia | `5030001` |
 
    Belum dipakai: `1002`, `2002`, `3002`, `3003`, `3004`, `4003`, `9002`, `9999`. Kode yang dipakai cabang lain yang belum digabung (pembayaran, notifikasi) ditambahkan saat migrasi modulnya.
-9. **Pelaksanaan**: langkah kode dimulai **setelah** pajak, pembayaran, jurnal, dan email selesai digabung; satu modul per commit; tanpa deploy, push, dan migrasi database. Urutan: pembantu respons, penangkap panic, dan fallback di `/v2`; lalu platform, identity, profile, corporate, catalog, content, audit; lalu BFF dan web; lalu test.
+9. **Pelaksanaan**: langkah kode dimulai **setelah** pajak, pembayaran, jurnal, dan email selesai digabung; satu modul per commit; tanpa deploy, push, dan migrasi database. Urutan: pembantu respons, penangkap panic, dan fallback di jalur yang ada; lalu platform, identity, profile, corporate, catalog, content, audit; lalu BFF dan web; lalu test.
 
 ## Alternatif yang ditolak
 
-- Mengubah `/v1` di tempat: memutus mobile developer dan web yang sedang berjalan.
+- Versi baru `/v2` di samping `/v1` (rekomendasi Claude): ditolak user, tidak perlu versi.
 - Memetakan semua konflik ke `3002`: layar web kehilangan teks per kasus.
 - Menambah `total`: mengubah query, dilarang instruksi user.
 
 ## Konsekuensi
 
-- Dua format hidup berdampingan sampai `/v1` dipensiunkan; kapan `/v1` dihapus `[TIDAK DIKETAHUI]`, diputuskan user kemudian. Mobile developer baru memindahkan ke `/v2` saat diputuskan.
-- Perilaku yang sekarang dapat keluar tanpa isi (panic, tiga fallback) mendapat isi di `/v2`; perilaku panic `/v1` tidak berubah.
+- Tidak ada dua format hidup berdampingan, jadi konsumen lama langsung tidak cocok: web (diubah bersama), dan mobile developer yang sudah menerima kontrak lama. Mobile developer **harus diberi tahu sebelum** kontrak `docs-mobile` disegarkan; waktunya diputuskan user.
+- Demo memakai versi lama sampai dibangun ulang. Deploy dan push tetap butuh perintah user.
+- Perilaku yang sekarang dapat keluar tanpa isi (panic, tiga fallback) mendapat isi.
+- Kontrak test `docs/05-response-codes.md` dan `openapi_respons` perlu diganti sesuai daftar `rc`, dengan pengetatan yang setara (tidak dilonggarkan).
