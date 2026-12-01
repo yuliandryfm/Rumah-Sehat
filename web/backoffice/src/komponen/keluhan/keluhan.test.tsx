@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopDaftar, amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halamanAntrean from "../../app/(terautentikasi)/keluhan/page.tsx";
@@ -179,7 +181,7 @@ describe("detail tiket", () => {
       <DetailKeluhan
         csrfToken="csrf"
         ticketId={ID}
-        klien={klienUji({ detail: muat, ubahStatus: () => gagal(409, { response_code: "4090001", response_description: "RAHASIA-TEKS-SERVER" }) })}
+        klien={klienUji({ detail: muat, ubahStatus: () => gagal(409, amplopGalat(RC.konflikStatus, undefined, "RAHASIA-TEKS-SERVER")) })}
       />,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Selesai" }));
@@ -221,7 +223,7 @@ describe("detail tiket", () => {
       <DetailKeluhan
         csrfToken="csrf"
         ticketId={ID}
-        klien={klienUji({ teruskan: () => gagal(403, { response_code: "4031101" }) })}
+        klien={klienUji({ teruskan: () => gagal(403, amplopGalat(RC.penerusanTiketNonaktif)) })}
       />,
     );
     expect(await screen.findByText("Jangan menulis data klinis pasien")).toBeTruthy();
@@ -266,9 +268,9 @@ describe("detail tiket", () => {
 
 describe("klien dan halaman", () => {
   test("galat dipetakan dari kode, bukan dari isi respons; galat 'belum diteruskan' punya pesan khusus", () => {
-    expect(galat(409, { response_code: "4090001", response_description: "x" }).pesan).toMatch(/Tiket sudah Selesai/);
+    expect(galat(409, amplopGalat(RC.konflikStatus, undefined, "x")).pesan).toMatch(/Tiket sudah Selesai/);
     expect(galat(500, null).pesan).toBe("Permintaan gagal. Coba lagi.");
-    const g = galat(422, { response_code: "4220001", errors: [{ field: "ticket", code: "not_forwarded", message: "x" }] });
+    const g = galat(422, amplopGalat(RC.dataTidakValid, [{ field: "ticket", code: "not_forwarded", message: "x" }]));
     expect(g.pesan).toMatch(/belum diteruskan/);
   });
 
@@ -277,7 +279,7 @@ describe("klien dan halaman", () => {
     const fetchUji = (r: Request) => {
       dipanggil.push(r);
       return Promise.resolve(
-        new Response(JSON.stringify({ response_code: "2000000", data: [], meta: { has_more: false } }), {
+        new Response(JSON.stringify(amplopDaftar([], { has_more: false })), {
           status: 200,
           headers: { "content-type": "application/json" },
         }),

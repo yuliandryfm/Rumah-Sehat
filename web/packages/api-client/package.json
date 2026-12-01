@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Klien API bertipe, dihasilkan dari openapi/*.json (openapi-typescript) dan dipanggil lewat openapi-fetch.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "generate": "node scripts/generate.mjs write",

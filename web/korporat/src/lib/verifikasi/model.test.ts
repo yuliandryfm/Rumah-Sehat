@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopGalat } from "@rs/api-client/testing";
 import { describe, expect, test } from "vitest";
 import { buatCsp, originUnggahDariEnv } from "../../keamanan.ts";
 import { galat } from "./klien.ts";
@@ -67,9 +69,9 @@ describe("tampilan data", () => {
 
 describe("pesan galat per kode (bukan isi respons mentah)", () => {
   test("4090001 di layar verifikasi berarti 'sudah menunggu', berbeda dari Kelola HR", () => {
-    expect(galat(409, { response_code: "4090001", response_description: "x" }).pesan).toMatch(/sudah menunggu verifikasi/);
-    expect(galat(409, { response_code: "4090115" }).pesan).toMatch(/Dokumen belum lengkap/);
-    expect(galat(409, { response_code: "4090112" }).pesan).toMatch(/sudah Aktif/);
+    expect(galat(409, amplopGalat(RC.konflikStatus, undefined, "x")).pesan).toMatch(/sudah menunggu verifikasi/);
+    expect(galat(409, amplopGalat(RC.ajukanUlangBelumLengkap)).pesan).toMatch(/Dokumen belum lengkap/);
+    expect(galat(409, amplopGalat(RC.dokumenTidakDapatDikelola)).pesan).toMatch(/sudah Aktif/);
     expect(galat(415, {}).pesan).toMatch(/PDF bertanda tangan digital/);
     expect(galat(500, { response_description: "<script>bocor</script>" }).pesan).not.toContain("bocor");
   });

@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplop, amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
@@ -47,7 +49,7 @@ const detail = (o: Partial<DetailPerusahaan> = {}): DetailPerusahaan => ({
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const gagal = (status: number, kode?: string) =>
-  Promise.resolve(galatPerusahaan(status, kode === undefined ? {} : { response_code: kode }));
+  Promise.resolve(galatPerusahaan(status, kode === undefined ? {} : amplopGalat(kode)));
 
 function klienUji(o: Partial<KlienPerusahaan> = {}): KlienPerusahaan {
   return {
@@ -175,7 +177,7 @@ describe("panel detail dan dokumen", () => {
 
 describe("keputusan", () => {
   test("negatif: 403 4030101 (CSRF/Origin ditolak BFF) saat setujui → pesan muat ulang, bukan tuduhan tanpa sub-peran", async () => {
-    await bukaPanel(klienUji({ setujui: () => gagal(403, "4030101") }));
+    await bukaPanel(klienUji({ setujui: () => gagal(403, RC.csrfDitolak) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
     expect(await screen.findByText(/Permintaan tidak dapat diverifikasi/)).toBeTruthy();
     expect(screen.queryByText(/tidak memiliki sub-peran Verifikator/)).toBeNull();
@@ -183,7 +185,7 @@ describe("keputusan", () => {
   });
 
   test("negatif: 403 4030101 saat memuat antrean → bukan layar Tidak ada akses", async () => {
-    render(<PanelPerusahaan csrfToken="t" klien={klienUji({ antrean: () => gagal(403, "4030101") })} />);
+    render(<PanelPerusahaan csrfToken="t" klien={klienUji({ antrean: () => gagal(403, RC.csrfDitolak) })} />);
     expect(await screen.findByText(/Permintaan tidak dapat diverifikasi/)).toBeTruthy();
     expect(screen.queryByText("Tidak ada akses")).toBeNull();
   });
@@ -213,7 +215,7 @@ describe("keputusan", () => {
 
   test("4090114 pengajuan berubah (dokumen diganti atau data dikoreksi HR, CR-036): pesan dan detail dimuat ulang", async () => {
     const detailFn = vi.fn(() => ok(detail()));
-    await bukaPanel(klienUji({ detail: detailFn, setujui: () => gagal(409, "4090114") }));
+    await bukaPanel(klienUji({ detail: detailFn, setujui: () => gagal(409, RC.dokumenBerubah) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
     expect(await screen.findByText(/Pengajuan perusahaan berubah sejak Anda membukanya \(dokumen diganti, atau data dikoreksi/)).toBeTruthy();
     expect(detailFn).toHaveBeenCalledTimes(2);
@@ -224,7 +226,7 @@ describe("keputusan", () => {
     let panggilan = 0;
     const detailFn = vi.fn(() => ok(detail(++panggilan === 1 ? {} : { documents_version: versiBaru })));
     const setujui = vi.fn((_id: string, versi: string) =>
-      versi === VERSI ? gagal(409, "4090114") : ok({ corporate_client_id: ID, status: "active" as const, submission_round: 1 }),
+      versi === VERSI ? gagal(409, RC.dokumenBerubah) : ok({ corporate_client_id: ID, status: "active" as const, submission_round: 1 }),
     );
     await bukaPanel(klienUji({ detail: detailFn, setujui }));
     fireEvent.click(screen.getByRole("button", { name: /Buka\s*Dokumen NIB/ }));
@@ -239,7 +241,7 @@ describe("keputusan", () => {
   });
 
   test("CR-035: detail bertanda menampilkan peringatan; 4090116 ditampilkan dengan pesan umum", async () => {
-    await bukaPanel(klienUji({ detail: () => ok(detail({ nib_used_by_other_company: true })), setujui: () => gagal(409, "4090116") }));
+    await bukaPanel(klienUji({ detail: () => ok(detail({ nib_used_by_other_company: true })), setujui: () => gagal(409, RC.nibDipakaiAktif) }));
     expect(screen.getByText(/NIB ini juga tercatat pada perusahaan lain/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
     expect(await screen.findByText(/NIB sudah dipakai perusahaan Aktif lain, jadi pengajuan ini tidak dapat disetujui/)).toBeTruthy();
@@ -254,7 +256,7 @@ describe("keputusan", () => {
 
   test("4090001 keputusan pertama berlaku: pesan, tombol hilang, antrean disegarkan", async () => {
     const antrean = vi.fn(() => ok({ items: [item()], hasMore: false, nextCursor: null }));
-    await bukaPanel(klienUji({ antrean, setujui: () => gagal(409, "4090001") }));
+    await bukaPanel(klienUji({ antrean, setujui: () => gagal(409, RC.konflikStatus) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
     expect(await screen.findByText(/sudah diputuskan Verifikator lain/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Setujui" })).toBeNull();
@@ -280,7 +282,7 @@ describe("negatif", () => {
   });
 
   test("NIB/NPWP tidak bocor ke console pada alur sukses maupun galat", async () => {
-    await bukaPanel(klienUji({ setujui: () => gagal(409, "4090001") }));
+    await bukaPanel(klienUji({ setujui: () => gagal(409, RC.konflikStatus) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
     await screen.findAllByText(/sudah diputuskan/);
     const semua = Object.values(konsol).flatMap((s) => s.mock.calls.flat().map(String)).join(" ");
@@ -291,7 +293,7 @@ describe("negatif", () => {
 
 describe("klien, navigasi, halaman", () => {
   test("galat memilih teks dari kode, bukan dari isi respons", () => {
-    const g = galatPerusahaan(409, { response_code: "4090001", response_description: "<script>x</script>" });
+    const g = galatPerusahaan(409, amplopGalat(RC.konflikStatus, undefined, "<script>x</script>"));
     expect(g.pesan).not.toContain("script");
     expect(g.pesan).toContain("Keputusan pertama");
   });
@@ -300,7 +302,7 @@ describe("klien, navigasi, halaman", () => {
     const dipanggil: { url: string; method: string; csrf: string | null; body: string }[] = [];
     const fetchUji = (async (r: Request) => {
       dipanggil.push({ url: new URL(r.url).pathname, method: r.method, csrf: r.headers.get("x-csrf-token"), body: await r.text() });
-      return new Response(JSON.stringify({ response_code: "2000000", response_description: "Berhasil", data: { url: "u" } }), {
+      return new Response(JSON.stringify(amplop({ url: "u" })), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
@@ -397,7 +399,7 @@ describe("Buat perusahaan (US-1903)", () => {
   });
 
   test("409 4090110 → galat pada NIB; 4090111 → galat pada email HR; formulir tetap terbuka dengan isian", async () => {
-    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(409, "4090110") })} />);
+    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(409, RC.nibTerdaftar) })} />);
     await isiForm();
     kirim();
     await waitFor(() => { expect(screen.getByLabelText("NIB").getAttribute("aria-invalid")).toBe("true"); });
@@ -405,7 +407,7 @@ describe("Buat perusahaan (US-1903)", () => {
     expect(screen.getByLabelText<HTMLInputElement>("NIB").value).toBe(ISIAN.NIB);
     expect(screen.queryByText(/Perusahaan dibuat/)).toBeNull();
     cleanup();
-    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(409, "4090111") })} />);
+    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(409, RC.emailHrDipakai) })} />);
     await isiForm();
     kirim();
     await waitFor(() => { expect(screen.getByLabelText("Email HR pertama").getAttribute("aria-invalid")).toBe("true"); });
@@ -414,12 +416,12 @@ describe("Buat perusahaan (US-1903)", () => {
   });
 
   test("422 server → alert 'Isian tidak valid'; 403 4030101 → pesan muat ulang, bukan layar tanpa akses", async () => {
-    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(422, "4220001") })} />);
+    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(422, RC.dataTidakValid) })} />);
     await isiForm();
     kirim();
     expect((await screen.findByRole("alert")).textContent).toContain("Isian tidak valid");
     cleanup();
-    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(403, "4030101") })} />);
+    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(403, RC.csrfDitolak) })} />);
     await isiForm();
     kirim();
     expect((await screen.findByRole("alert")).textContent).toContain("Permintaan tidak dapat diverifikasi");
@@ -439,7 +441,7 @@ describe("Buat perusahaan (US-1903)", () => {
   });
 
   test("tidak ada NIB, NPWP, atau email di console pada galat", async () => {
-    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(409, "4090110") })} />);
+    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(409, RC.nibTerdaftar) })} />);
     await isiForm();
     kirim();
     await waitFor(() => { expect(screen.getByLabelText("NIB").getAttribute("aria-invalid")).toBe("true"); });
@@ -466,8 +468,8 @@ describe("Buat perusahaan (US-1903)", () => {
       return new Response(
         JSON.stringify(
           status === 201
-            ? { response_code: "2010000", data: { corporate_client_id: ID, status: "active", corporate_member_id: ID, hr_account_id: ID, hr_invitation: "processing" } }
-            : { response_code: "4090111", response_description: "<b>x</b> hr@perusahaan.example" },
+            ? amplop({ corporate_client_id: ID, status: "active", corporate_member_id: ID, hr_account_id: ID, hr_invitation: "processing" })
+            : amplopGalat(RC.emailHrDipakai, undefined, "<b>x</b> hr@perusahaan.example"),
         ),
         { status, headers: { "content-type": "application/json" } },
       );
@@ -480,7 +482,7 @@ describe("Buat perusahaan (US-1903)", () => {
     expect(JSON.parse(dipanggil[0]?.body ?? "")).toEqual({ ...isian, legal_name: "PT X", hr_email: "hr@perusahaan.example" });
     status = 409;
     const g = await k.buat(isian);
-    expect(g).toMatchObject({ ok: false, status: 409, kode: "4090111" });
+    expect(g).toMatchObject({ ok: false, status: 409, kode: RC.emailHrDipakai });
     expect(JSON.stringify(g)).not.toContain("hr@perusahaan.example");
   });
 });

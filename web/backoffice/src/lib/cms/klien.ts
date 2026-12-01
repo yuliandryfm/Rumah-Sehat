@@ -1,4 +1,4 @@
-import { createBackofficeClient, type BackofficeComponents } from "@rs/api-client";
+import { createBackofficeClient, bacaData, bacaGalat, bacaHalaman, type BackofficeComponents } from "@rs/api-client";
 import type { GalatIsian, HalamanSitus, JenisKonten, Kanal, Konten, PermintaanKonten, StatusTampil } from "./model.ts";
 
 type S = BackofficeComponents["schemas"];
@@ -26,21 +26,12 @@ const PESAN_STATUS: Record<number, string> = {
   503: "Layanan sedang tidak tersedia. Coba lagi nanti.",
 };
 
-/** Galat dari envelope RFC 9457 (ADR-023) atau galat BFF; isinya tidak dipercaya dan hanya dibaca sebagai teks. */
+/** Galat dari respons API (ADR-034) atau galat BFF; isinya tidak dipercaya dan hanya dibaca sebagai teks. */
 export function galat(status: number, badan: unknown): Gagal {
-  const b = (typeof badan === "object" && badan !== null ? badan : {}) as Partial<S["ErrorEnvelope"]>;
-  const isian = Array.isArray(b.errors)
-    ? b.errors.filter((e: unknown): e is GalatIsian => {
-        const x = e as Partial<GalatIsian> | null;
-        return typeof x?.field === "string" && typeof x.message === "string";
-      })
-    : [];
-  const pesan =
-    PESAN_STATUS[status] ??
-    (typeof b.response_description === "string" && b.response_description !== ""
-      ? b.response_description
-      : "Permintaan gagal. Coba lagi.");
-  return { ok: false, status, pesan, isian, kode: typeof b.response_code === "string" ? b.response_code : null };
+  const g = bacaGalat(badan);
+  const isian: readonly GalatIsian[] = g.errors;
+  const pesan = PESAN_STATUS[status] ?? g.pesan ?? "Permintaan gagal. Coba lagi.";
+  return { ok: false, status, pesan, isian, kode: g.kode };
 }
 
 export interface Halaman {
@@ -93,17 +84,13 @@ export function buatKlienCms(csrfToken: string, opsi: OpsiKlienCms = {}): KlienC
       return galat(503, null);
     }
     if (!r.response.ok) return galat(r.response.status, r.error);
-    const amplop = (typeof r.data === "object" && r.data !== null ? r.data : {}) as { data?: unknown };
-    return { ok: true, data: ambil(amplop.data, r) };
+    return { ok: true, data: ambil(bacaData(r.data), r) };
   };
   const konten = (d: unknown) => d as Konten;
   const path = (id: string) => ({ params: { path: { content_id: id } } });
   return {
     daftar: (q) =>
-      kerjakan(c.GET("/backoffice/v1/contents", { params: { query: { ...q, limit: 50 } } }), (d, r) => {
-        const meta = ((r.data as { meta?: S["MetaSchema"] }).meta ?? { has_more: false });
-        return { items: (d ?? []) as Konten[], hasMore: meta.has_more, nextCursor: meta.next_cursor ?? null };
-      }),
+      kerjakan(c.GET("/backoffice/v1/contents", { params: { query: { ...q, limit: 50 } } }), (_d, r) => bacaHalaman<Konten>(r.data)),
     ambil: (id) => kerjakan(c.GET("/backoffice/v1/contents/{content_id}", path(id)), konten),
     buat: (body) => kerjakan(c.POST("/backoffice/v1/contents", { body }), konten),
     ubah: (id, body) => kerjakan(c.PUT("/backoffice/v1/contents/{content_id}", { ...path(id), body }), konten),

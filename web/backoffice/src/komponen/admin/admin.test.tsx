@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halaman from "../../app/(terautentikasi)/kelola-admin/page.tsx";
@@ -28,7 +30,7 @@ const DAFTAR: readonly AkunAdmin[] = [
 ];
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
-const gagal = (status: number, kode?: string) => Promise.resolve(galatAdmin(status, kode === undefined ? {} : { response_code: kode }));
+const gagal = (status: number, kode?: string) => Promise.resolve(galatAdmin(status, kode === undefined ? {} : amplopGalat(kode)));
 
 function klienUji(o: Partial<KlienAdmin> = {}): KlienAdmin {
   return {
@@ -83,7 +85,7 @@ describe("daftar admin", () => {
     fireEvent.click(screen.getByRole("button", { name: "Coba lagi" }));
     expect(await screen.findByText("Staf Sintetis")).toBeTruthy();
     cleanup();
-    render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji({ daftar: () => gagal(403, "4030101") })} />);
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji({ daftar: () => gagal(403, RC.csrfDitolak) })} />);
     expect(await screen.findByText("Daftar admin tidak dapat dimuat")).toBeTruthy();
     expect(screen.queryByText("Tidak ada akses")).toBeNull();
   });
@@ -154,9 +156,9 @@ describe("ubah sub-peran", () => {
 
   // trace: US-208 AC2, AC3, AC7 (pesan per kode)
   test.each([
-    ["4090101", /akun Anda sendiri/],
-    ["4090102", /Super Admin aktif terakhir/],
-    ["4090103", /Auditor aktif terakhir/],
+    [RC.aksiAkunSendiri, /akun Anda sendiri/],
+    [RC.superAdminTerakhir, /Super Admin aktif terakhir/],
+    [RC.auditorTerakhir, /Auditor aktif terakhir/],
   ])("galat 409 %s tampil dengan pesan aturannya dan form tetap terbuka", async (kode, pola) => {
     const f = await buka(klienUji({ ubahSubPeran: () => gagal(409, kode) }));
     fireEvent.click(within(f).getByLabelText("Keuangan"));
@@ -199,8 +201,8 @@ describe("klien, model, dan menu", () => {
   });
 
   test("galat klien: teks dari kode dan status, jaringan putus = 503, isi mentah tidak diteruskan", async () => {
-    expect(galatAdmin(409, { response_code: "4090102", detail: "NIK 9900000000000007" }).pesan).toMatch(/Super Admin aktif terakhir/);
-    expect(galatAdmin(403, { response_code: "4030101" }).pesan).toMatch(/Muat ulang/);
+    expect(galatAdmin(409, amplopGalat(RC.superAdminTerakhir)).pesan).toMatch(/Super Admin aktif terakhir/);
+    expect(galatAdmin(403, amplopGalat(RC.csrfDitolak)).pesan).toMatch(/Muat ulang/);
     expect(galatAdmin(403, null).pesan).toMatch(/bukan Super Admin/);
     expect(galatAdmin(500, "x").pesan).toBe("Permintaan gagal. Coba lagi.");
     const putus = (() => Promise.reject(new Error("putus"))) as unknown as typeof fetch;

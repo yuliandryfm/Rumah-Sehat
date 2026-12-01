@@ -29,6 +29,7 @@ import {
   setCookie,
   success,
   type BffCode,
+  upstreamProblem,
 } from "./http.ts";
 import { OidcError, type OidcClient } from "./oidc.ts";
 import { freshTokens } from "./refresh.ts";
@@ -103,6 +104,7 @@ export interface BffRoutes {
 const FORWARD_REQUEST_HEADERS = ["accept", "content-type", "idempotency-key", "if-match", "if-none-match"];
 /** Header respons API Rust yang boleh diteruskan ke browser. `Set-Cookie` dan `Location` tidak pernah diteruskan. */
 const FORWARD_RESPONSE_HEADERS = ["content-type", "etag", "last-modified", "retry-after", "content-disposition"];
+const JSON_TYPE = /^application\/(problem\+)?json\b/i;
 const SEGMENT = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]*$/;
 
 class BodyTooLarge extends Error {}
@@ -428,6 +430,11 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
     const noBody = [204, 205, 304].includes(upstream.status) || request.method === "HEAD";
     if (noBody) {
       await upstream.body?.cancel();
+    }
+    if (!noBody && upstream.status >= 300 && !JSON_TYPE.test(upstream.headers.get("content-type") ?? "")) {
+      await upstream.body?.cancel();
+      logger?.error("bff_upstream_non_json_error", { status: String(upstream.status), correlation_id: cid });
+      return upstreamProblem(upstream.status, out, cid, typeBase);
     }
     return new Response(noBody ? null : upstream.body, { status: upstream.status, headers: out });
   });

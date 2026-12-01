@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplop, amplopDaftar, amplopGalat } from "@rs/api-client/testing";
 import { describe, expect, test, vi } from "vitest";
 import { buatKlienKontenApi } from "./api.ts";
 import { KlienKontenContoh } from "./contoh.ts";
@@ -27,7 +29,7 @@ describe("ambilKlienKonten", () => {
 
 describe("klien API publik", () => {
   test("halaman: memanggil /v1/public/content/pages/{halaman} tanpa kredensial dan tanpa cookie", async () => {
-    const fetchTiruan = vi.fn<typeof fetch>(() => Promise.resolve(respons(200, { response_code: "2000000", response_description: "Berhasil", data: DTO })));
+    const fetchTiruan = vi.fn<typeof fetch>(() => Promise.resolve(respons(200, amplop(DTO))));
     const konten = await buatKlienKontenApi("http://api.test", fetchTiruan).ambilHalaman("about");
     expect(konten?.title).toBe("Judul uji");
     const req = fetchTiruan.mock.calls[0]?.[0] as Request | undefined;
@@ -39,7 +41,7 @@ describe("klien API publik", () => {
   });
 
   test("404 → null (draf dan tidak ada tidak dibedakan)", async () => {
-    const f = () => Promise.resolve(respons(404, { response_code: "4040001" }));
+    const f = () => Promise.resolve(respons(404, amplopGalat(RC.tidakDitemukan)));
     const klien = buatKlienKontenApi("http://api.test", f);
     expect(await klien.ambilHalaman("about")).toBeNull();
     expect(await klien.ambilItem(ID)).toBeNull();
@@ -62,7 +64,7 @@ describe("klien API publik", () => {
 
   test("daftar: saringan dan kursor masuk query, kursor berikut dari meta", async () => {
     const fetchTiruan = vi.fn<typeof fetch>(() =>
-      Promise.resolve(respons(200, { response_code: "2000000", response_description: "Berhasil", data: [DTO], meta: { has_more: true, next_cursor: ID } })),
+      Promise.resolve(respons(200, amplopDaftar([DTO], { has_more: true, next_cursor: ID }))),
     );
     const hasil = await buatKlienKontenApi("http://api.test", fetchTiruan).daftar({ jenis: "article", batas: 3, kursor: ID });
     expect(hasil.item).toHaveLength(1);

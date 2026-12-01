@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplop, amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
@@ -63,7 +65,7 @@ const layanan = (o: Partial<LayananRekanan> = {}): LayananRekanan => ({
 });
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
-const gagal = (status: number, kode?: string) => Promise.resolve(galatKatalog(status, kode === undefined ? {} : { response_code: kode }));
+const gagal = (status: number, kode?: string) => Promise.resolve(galatKatalog(status, kode === undefined ? {} : amplopGalat(kode)));
 
 function klien(o: Partial<KlienKatalog> = {}): KlienKatalog {
   return {
@@ -111,9 +113,9 @@ describe("model", () => {
   });
   test("pesan galat dipilih dari kode, bukan dari isi respons", () => {
     expect(PESAN_MASTER_HANYA_SUPER_ADMIN).toContain("Super Admin");
-    expect(galatKatalog(409, { response_code: KODE_KODE_DIPAKAI }).pesan).toContain("Kode jenis layanan sudah dipakai");
-    expect(galatKatalog(409, { response_code: KODE_HARGA_BERUBAH }).pesan).toContain("Muat ulang");
-    expect(galatKatalog(403, { response_code: "4030001" }).pesan).toContain("Super Admin");
+    expect(galatKatalog(409, amplopGalat(KODE_KODE_DIPAKAI)).pesan).toContain("Kode jenis layanan sudah dipakai");
+    expect(galatKatalog(409, amplopGalat(KODE_HARGA_BERUBAH)).pesan).toContain("Muat ulang");
+    expect(galatKatalog(403, amplopGalat(RC.tidakDiizinkan)).pesan).toContain("Super Admin");
     expect(galatKatalog(500, null).pesan).toBe("Permintaan gagal. Coba lagi.");
   });
 });
@@ -123,7 +125,7 @@ describe("klien", () => {
     const dipanggil: { url: string; metode: string; csrf: string | null; badan: string }[] = [];
     const fetchTiruan = vi.fn(async (r: Request) => {
       dipanggil.push({ url: new URL(r.url).pathname, metode: r.method, csrf: r.headers.get("x-csrf-token"), badan: await r.text() });
-      return new Response(JSON.stringify({ response_code: "2000000", data: layanan() }), {
+      return new Response(JSON.stringify(amplop(layanan())), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
@@ -172,7 +174,7 @@ describe("PanelMasterLayanan", () => {
     expect(buat).not.toHaveBeenCalled();
   });
   test("penolakan 403 oleh server ditampilkan jelas: hanya Super Admin yang menulis master", async () => {
-    render(<PanelMasterLayanan csrfToken="c" klien={klien({ buatJenis: () => gagal(403, "4030001") })} />);
+    render(<PanelMasterLayanan csrfToken="c" klien={klien({ buatJenis: () => gagal(403, RC.tidakDiizinkan) })} />);
     await screen.findByRole("table");
     fireEvent.change(screen.getByLabelText(/^Kode/), { target: { value: "lab_dasar" } });
     fireEvent.change(screen.getByLabelText(/^Nama/), { target: { value: "Panel lab" } });
@@ -267,7 +269,7 @@ describe("PanelLayananRekanan", () => {
     expect(document.body.textContent).not.toMatch(/persen|%/i);
   });
   test("403 dari server ditampilkan sebagai galat tanpa mengubah tampilan data", async () => {
-    render(<PanelLayananRekanan csrfToken="c" klien={klien({ layananRekanan: () => gagal(403, "4030001") })} />);
+    render(<PanelLayananRekanan csrfToken="c" klien={klien({ layananRekanan: () => gagal(403, RC.tidakDiizinkan) })} />);
     fireEvent.change(await screen.findByLabelText("Rekanan"), { target: { value: ID_P } });
     expect(await screen.findByText(/Hanya Super Admin yang dapat mengelola layanan dan harga rekanan/)).toBeTruthy();
   });

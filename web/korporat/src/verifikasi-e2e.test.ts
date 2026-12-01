@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplop as buatAmplop, amplopGalat } from "@rs/api-client/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { cookieNames, createBffCore, createBffRoutes, loadBffConfig, type BffCore, type BffRoutes } from "@rs/bff-auth";
 import { BffBrowser, FakeApi, ORIGIN, expectNoSecrets, json } from "../../packages/bff-auth/src/testing/bff-harness.ts";
@@ -108,11 +110,11 @@ async function masuk(o: OpsiMasuk = {}): Promise<KlienVerifikasi> {
   });
 }
 
-const amplop = (data: unknown) => JSON.stringify({ response_code: "2000000", response_description: "Berhasil", data });
+const amplop = (data: unknown) => JSON.stringify(buatAmplop(data));
 const galatApi = (status: number, kode: string) => ({
   status,
   headers: { "content-type": "application/problem+json" },
-  body: JSON.stringify({ type: `https://problems.ruang-sehat.invalid/${kode}`, response_code: kode, response_description: "x", correlation_id: "c" }),
+  body: JSON.stringify(amplopGalat(kode, undefined, "x")),
 });
 const RINGKASAN: Ringkasan = {
   status: "rejected",
@@ -150,7 +152,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
 
   test("perusahaan sudah Aktif (409 4090112) → status Aktif, sesi tetap hidup", async () => {
     const klien = await masuk();
-    api.next = galatApi(409, "4090112");
+    api.next = galatApi(409, RC.dokumenTidakDapatDikelola);
     expect(await klien.muat()).toEqual({ ok: true, data: { jenis: "aktif" } });
     expect(sesiAda()).toBe(true);
   });
@@ -184,7 +186,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
 
   test("negatif: PDF ditolak 415 saat slot → tidak ada unggahan ke object storage, pesan pindaian/foto", async () => {
     const klien = await masuk();
-    api.next = galatApi(415, "4150001");
+    api.next = galatApi(415, RC.jenisBerkasTidakDidukung);
     const pdf = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "nib.pdf", { type: "application/pdf" });
     const h = await klien.unggah("nib", pdf);
     expect(h).toMatchObject({ ok: false, status: 415 });
@@ -203,9 +205,9 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
   });
 
   test.each([
-    ["4090115", /Dokumen belum lengkap/],
-    ["4090001", /sudah menunggu verifikasi/],
-    ["4090112", /sudah Aktif/],
+    [RC.ajukanUlangBelumLengkap, /Dokumen belum lengkap/],
+    [RC.konflikStatus, /sudah menunggu verifikasi/],
+    [RC.dokumenTidakDapatDikelola, /sudah Aktif/],
   ])("negatif: ajukan ulang 409 %s sampai ke klien dengan pesan sesuai kode, sesi tetap hidup", async (kode, pesan) => {
     const klien = await masuk();
     api.next = galatApi(409, kode);
@@ -235,19 +237,13 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
     api.next = {
       status: 422,
       headers: { "content-type": "application/problem+json" },
-      body: JSON.stringify({
-        type: "https://problems.ruang-sehat.invalid/4220001",
-        response_code: "4220001",
-        response_description: "Data tidak valid",
-        correlation_id: "c",
-        errors: [
+      body: JSON.stringify(amplopGalat(RC.dataTidakValid, [
           { field: "nib", code: "invalid_format", message: "NIB harus tepat 13 angka" },
           { field: "office_phone", code: "invalid", message: "Telepon kantor wajib, maksimal 32 karakter" },
-        ],
-      }),
+        ], "Data tidak valid")),
     };
     const h = await klien.koreksiDanAjukanUlang({ nib: "123", office_phone: "" });
-    expect(h).toMatchObject({ ok: false, status: 422, kode: "4220001" });
+    expect(h).toMatchObject({ ok: false, status: 422, kode: RC.dataTidakValid });
     expect(!h.ok && "isian" in h ? h.isian : {}).toEqual({
       nib: "NIB harus tepat 13 angka",
       office_phone: "Telepon kantor wajib, maksimal 32 karakter",
@@ -257,9 +253,9 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
   });
 
   test.each([
-    ["4090001", 409, /sudah menunggu verifikasi/],
-    ["4090115", 409, /Dokumen belum lengkap/],
-    ["4290001", 429, /Terlalu banyak percobaan pengajuan ulang/],
+    [RC.konflikStatus, 409, /sudah menunggu verifikasi/],
+    [RC.ajukanUlangBelumLengkap, 409, /Dokumen belum lengkap/],
+    [RC.terlaluBanyakPermintaan, 429, /Terlalu banyak percobaan pengajuan ulang/],
   ])("negatif: koreksi ditolak %s sampai ke klien dengan pesan sesuai kode", async (kode, status, pesan) => {
     const klien = await masuk();
     api.next = galatApi(status, kode);
@@ -276,7 +272,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
     const klien = await masuk({ csrf });
     const n = api.requests.length;
     const h = await klien.koreksiDanAjukanUlang({ npwp: "0999999999999999" });
-    expect(h).toMatchObject({ ok: false, status: 403, kode: "4030101" });
+    expect(h).toMatchObject({ ok: false, status: 403, kode: RC.csrfDitolak });
     expect(api.requests.length).toBe(n);
   });
 
@@ -293,7 +289,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
     const klien = await masuk({ csrf: () => "" });
     const n = api.requests.length;
     const h = await klien.ajukanUlang();
-    expect(h).toMatchObject({ ok: false, status: 403, kode: "4030101" });
+    expect(h).toMatchObject({ ok: false, status: 403, kode: RC.csrfDitolak });
     expect(!h.ok && h.pesan).toMatch(/Muat ulang halaman/);
     expect(api.requests.length).toBe(n);
   });
@@ -302,7 +298,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
     const klien = await masuk({ csrf: (b) => `${b}x` });
     const n = api.requests.length;
     const h = await klien.unggah("nib", foto());
-    expect(h).toMatchObject({ ok: false, status: 403, kode: "4030101" });
+    expect(h).toMatchObject({ ok: false, status: 403, kode: RC.csrfDitolak });
     expect(api.requests.length).toBe(n);
     expect(unggahan).toHaveLength(0);
   });
@@ -321,7 +317,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
 
   test("negatif: unduh dokumen yang belum diunggah (404) sampai ke klien; URL unduh tidak pernah dari BFF lain", async () => {
     const klien = await masuk();
-    api.next = galatApi(404, "4040001");
+    api.next = galatApi(404, RC.tidakDitemukan);
     expect(await klien.urlUnduh("authority_proof")).toMatchObject({ ok: false, status: 404 });
     expect(api.last()?.path).toBe("/v1/corporate/document-download-urls");
     expect(JSON.parse(api.last()?.body ?? "{}")).toEqual({ document_kind: "authority_proof" });

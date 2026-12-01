@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopDaftar, amplopGalat } from "@rs/api-client/testing";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { galat } from "../../lib/hr/klien.ts";
@@ -50,7 +52,7 @@ describe("klien katalog", () => {
     const fetchTiruan = vi.fn((r: Request) => {
       dipanggil.push(`${r.method} ${new URL(r.url).pathname}`);
       return Promise.resolve(
-        new Response(JSON.stringify({ response_code: "2000000", data: [butir()] }), {
+        new Response(JSON.stringify(amplopDaftar([butir()])), {
           status: 200,
           headers: { "content-type": "application/json" },
         }),
@@ -61,7 +63,7 @@ describe("klien katalog", () => {
     expect(dipanggil).toEqual(["GET /bff/v1/corporate/catalog"]);
   });
   test("403 dan galat jaringan menjadi galat terkendali", async () => {
-    const f403 = () => Promise.resolve(new Response(JSON.stringify({ response_code: "4030001" }), { status: 403, headers: { "content-type": "application/json" } }));
+    const f403 = () => Promise.resolve(new Response(JSON.stringify(amplopGalat(RC.tidakDiizinkan)), { status: 403, headers: { "content-type": "application/json" } }));
     expect(await buatKlienKatalog("c", { fetch: f403, basis: "http://bff.invalid/bff" }).daftar()).toMatchObject({ ok: false, status: 403 });
     expect(await buatKlienKatalog("c", { fetch: () => Promise.reject(new Error("x")), basis: "http://bff.invalid/bff" }).daftar()).toMatchObject({ ok: false, status: 503 });
   });
@@ -94,12 +96,12 @@ describe("KatalogKorporat", () => {
     expect(await screen.findByText("Belum ada paket yang tersedia")).toBeTruthy();
   });
   test("perusahaan belum Aktif (403) menampilkan layar akses, bukan data", async () => {
-    render(<KatalogKorporat csrfToken="c" klien={klien(() => Promise.resolve(galat(403, { response_code: "4030001" })))} />);
+    render(<KatalogKorporat csrfToken="c" klien={klien(() => Promise.resolve(galat(403, amplopGalat(RC.tidakDiizinkan))))} />);
     expect(await screen.findByText("Perusahaan Anda belum aktif")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
   });
   test("akun atau perusahaan nonaktif (401 4010002) menampilkan layar akun nonaktif", async () => {
-    render(<KatalogKorporat csrfToken="c" klien={klien(() => Promise.resolve(galat(401, { response_code: "4010002" })))} />);
+    render(<KatalogKorporat csrfToken="c" klien={klien(() => Promise.resolve(galat(401, amplopGalat(RC.akunNonaktif))))} />);
     expect(await screen.findByText("Akun atau perusahaan Anda dinonaktifkan")).toBeTruthy();
   });
   test("sesi berakhir (401) mengalihkan ke login", async () => {

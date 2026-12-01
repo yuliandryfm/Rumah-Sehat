@@ -1,4 +1,4 @@
-import type { BackofficeComponents } from "@rs/api-client";
+import { bacaData, type BackofficeComponents } from "@rs/api-client";
 import type { ProfilAdmin } from "../komponen/KerangkaBackoffice.tsx";
 import type { SubPeran } from "./navigasi.ts";
 
@@ -33,7 +33,7 @@ function adalahKode(k: string): k is KodeSubPeran {
  */
 export function profilDariRespons(status: number, badan: unknown): ProfilAdmin | null {
   if (status !== 200 || typeof badan !== "object" || badan === null) return null;
-  const data = (badan as { data?: unknown }).data;
+  const data = bacaData(badan);
   if (typeof data !== "object" || data === null) return null;
   const { email, sub_roles: kode } = data as { email?: unknown; sub_roles?: unknown };
   if (typeof email !== "string" || email.length === 0 || email.length > BATAS_EMAIL) return null;

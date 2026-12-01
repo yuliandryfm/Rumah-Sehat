@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopDaftar, amplopGalat } from "@rs/api-client/testing";
 import { describe, expect, test } from "vitest";
 import { buatCsp, originUnggahDariEnv } from "../../keamanan.ts";
 import { OPSI_ROUTES } from "../server/bff.ts";
@@ -111,14 +113,10 @@ describe("CSP unggah gambar", () => {
 describe("galat API", () => {
   test("pesan per status memakai teks bantu; field error terbaca; isi aneh tidak melempar", () => {
     expect(galat(403, null).pesan).toContain("sub-peran Konten");
-    const g = galat(422, {
-      response_code: "4220001",
-      response_description: "Isian tidak valid",
-      errors: [{ field: "body", code: "raw_html", message: "HTML mentah tidak diizinkan" }, null, { field: 1 }],
-    });
+    const g = galat(422, amplopGalat(RC.dataTidakValid, [{ field: "body", code: "raw_html", message: "HTML mentah tidak diizinkan" }, null, { field: 1 }], "Isian tidak valid"));
     expect(g.pesan).toBe("Isian tidak valid");
     expect(g.isian).toEqual([{ field: "body", code: "raw_html", message: "HTML mentah tidak diizinkan" }]);
-    expect(g.kode).toBe("4220001");
+    expect(g.kode).toBe(RC.dataTidakValid);
     expect(galat(500, "teks").pesan).toBe("Permintaan gagal. Coba lagi.");
   });
 });
@@ -133,7 +131,7 @@ describe("klien CMS lewat BFF", () => {
       basis: "http://bo.test/bff",
       fetch: (r) => {
         dilihat.push(r as Request);
-        return Promise.resolve(json(200, { data: [{ content_id: "a" }], meta: { has_more: true, next_cursor: "c1" } }));
+        return Promise.resolve(json(200, amplopDaftar([{ content_id: "a" }], { has_more: true, next_cursor: "c1" })));
       },
     });
     const h = await klien.daftar({ status: "deleted", channel: "site", site_page: "about" });
@@ -149,7 +147,7 @@ describe("klien CMS lewat BFF", () => {
   });
 
   test("403 dan jaringan putus menjadi Hasil gagal, tanpa melempar", async () => {
-    const k403 = buatKlienCms("c", { basis: "http://bo.test/bff", fetch: () => Promise.resolve(json(403, { response_code: "4030001" })) });
+    const k403 = buatKlienCms("c", { basis: "http://bo.test/bff", fetch: () => Promise.resolve(json(403, amplopGalat(RC.tidakDiizinkan))) });
     const a = await k403.ambil("0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b");
     expect(a.ok).toBe(false);
     expect(!a.ok && a.status).toBe(403);

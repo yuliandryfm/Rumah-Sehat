@@ -9,12 +9,28 @@ export const BFF_CODES = {
   ok: { code: "2000000", http: 200, description: "Berhasil" },
   badRequest: { code: "4000001", http: 400, description: "Permintaan tidak dapat dibaca" },
   unauthenticated: { code: "4010001", http: 401, description: "Belum login atau sesi berakhir" },
+  forbidden: { code: "4030001", http: 403, description: "Tidak diizinkan" },
   csrfRejected: { code: "4030101", http: 403, description: "Permintaan tidak dapat diverifikasi" },
   notFound: { code: "4040001", http: 404, description: "Data tidak ditemukan" },
   tooLarge: { code: "4130001", http: 413, description: "Berkas terlalu besar" },
+  unsupportedType: { code: "4150001", http: 415, description: "Jenis berkas tidak didukung" },
+  rateLimited: { code: "4290001", http: 429, description: "Terlalu banyak permintaan" },
   internal: { code: "5000001", http: 500, description: "Terjadi kesalahan pada sistem" },
   unavailable: { code: "5030001", http: 503, description: "Layanan sedang tidak tersedia" },
 } as const;
+
+/** Kode untuk galat upstream tanpa isi JSON, menurut status HTTP-nya. */
+const UPSTREAM_CODES: Readonly<Record<number, BffCode>> = {
+  401: BFF_CODES.unauthenticated,
+  403: BFF_CODES.forbidden,
+  404: BFF_CODES.notFound,
+  413: BFF_CODES.tooLarge,
+  415: BFF_CODES.unsupportedType,
+  429: BFF_CODES.rateLimited,
+  502: BFF_CODES.unavailable,
+  503: BFF_CODES.unavailable,
+  504: BFF_CODES.unavailable,
+};
 
 export type BffCode = (typeof BFF_CODES)[keyof typeof BFF_CODES];
 
@@ -72,6 +88,21 @@ export function success(data: unknown, correlationId: string, setCookies: readon
     }),
     { status: 200, headers },
   );
+}
+
+/**
+ * Isi pengganti untuk galat upstream yang bukan JSON (isi bawaan proxy atau kerangka, ADR-034). Status upstream
+ * dipertahankan; kode mengikuti statusnya, status lain memakai kode galat umum.
+ */
+export function upstreamProblem(status: number, headers: Headers, correlationId: string, typeBase: string): Response {
+  const code = UPSTREAM_CODES[status] ?? (status < 500 && status >= 400 ? BFF_CODES.badRequest : BFF_CODES.internal);
+  const r = problem(code, correlationId, typeBase);
+  const out = new Headers(headers);
+  out.set("Content-Type", r.headers.get("Content-Type") ?? "application/json");
+  for (const h of ["Content-Disposition", "Content-Language", "ETag", "Last-Modified"]) {
+    out.delete(h);
+  }
+  return new Response(r.body, { status, headers: out });
 }
 
 export function redirect(location: string, correlationId: string, setCookies: readonly string[] = []): Response {

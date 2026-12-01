@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { galat } from "../../lib/hr/klien.ts";
@@ -35,7 +37,7 @@ const ringkasan = (o: Partial<Ringkasan> = {}): Ringkasan => ({
 });
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
-const gagal = (status: number, kode?: string) => Promise.resolve(galat(status, kode === undefined ? {} : { response_code: kode }));
+const gagal = (status: number, kode?: string) => Promise.resolve(galat(status, kode === undefined ? {} : amplopGalat(kode)));
 const dokumen = (r: Ringkasan): Muatan => ({ jenis: "dokumen", ringkasan: r });
 
 function klien(muat: KlienVerifikasi["muat"]): KlienVerifikasi {
@@ -93,14 +95,14 @@ describe("Beranda: satu status dan SATU tombol langkah berikutnya", () => {
 
 describe("Beranda: galat", () => {
   test("401 4010002 → layar akun nonaktif, tanpa tombol aksi Beranda", async () => {
-    render(<Beranda csrfToken="t" klien={klien(() => gagal(401, "4010002"))} />);
+    render(<Beranda csrfToken="t" klien={klien(() => gagal(401, RC.akunNonaktif))} />);
     expect(await screen.findByRole("heading", { level: 1, name: "Akun nonaktif" })).toBeDefined();
     expect(screen.queryByRole("link", { name: "Unggah dokumen" })).toBeNull();
   });
 
   test("401 lain (sesi berakhir) → dialihkan ke /auth/login", async () => {
     const arahkan = vi.fn();
-    render(<Beranda csrfToken="t" klien={klien(() => gagal(401, "4010001"))} arahkan={arahkan} />);
+    render(<Beranda csrfToken="t" klien={klien(() => gagal(401, RC.belumLogin))} arahkan={arahkan} />);
     await waitFor(() => {
       expect(arahkan).toHaveBeenCalledWith("/auth/login");
     });
@@ -133,8 +135,8 @@ describe("Beranda: status tak dikenal dan galat yang bukan milik Beranda", () =>
 
   test.each([
     ["403 (perusahaan belum aktif)", () => gagal(403)],
-    ["409 4090115", () => gagal(409, "4090115")],
-    ["409 4090001", () => gagal(409, "4090001")],
+    ["409 4090115", () => gagal(409, RC.ajukanUlangBelumLengkap)],
+    ["409 4090001", () => gagal(409, RC.konflikStatus)],
   ])("%s → pesan Beranda biasa dengan 'Coba lagi', bukan pesan halaman lain", async (_n, galatnya) => {
     render(<Beranda csrfToken="t" klien={klien(galatnya)} />);
     expect(await screen.findByText("Beranda belum bisa dimuat")).toBeDefined();

@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import axe from "axe-core";
@@ -170,7 +172,7 @@ describe("FormDaftar: validasi dan galat (US-1901 AC3, AC5, DG §7)", () => {
     const teksFn = vi.fn(() => Promise.resolve({ ok: true as const, data: ++n === 1 ? teks() : teks(VERSI_BARU, null) }));
     const kirim = vi
       .fn<KlienDaftar["kirim"]>()
-      .mockResolvedValueOnce(galatDaftar(409, { response_code: "4090106" }))
+      .mockResolvedValueOnce(galatDaftar(409, amplopGalat(RC.teksPersetujuanBerubah)))
       .mockResolvedValueOnce({ ok: true, data: { status: "processing", message: PESAN_SERAGAM } });
     render(<FormDaftar klien={klien({ teks: teksFn, kirim })} />);
     await keLangkah3();
@@ -190,7 +192,7 @@ describe("FormDaftar: validasi dan galat (US-1901 AC3, AC5, DG §7)", () => {
 
   test("negatif: 422 dari server → kembali ke langkah field dengan pesan server di field itu", async () => {
     const kirim = vi.fn<KlienDaftar["kirim"]>(() =>
-      Promise.resolve(galatDaftar(422, { response_code: "4220001", errors: [{ field: "nib", code: "invalid_format", message: "NIB harus 13 angka" }] })),
+      Promise.resolve(galatDaftar(422, amplopGalat(RC.dataTidakValid, [{ field: "nib", code: "invalid_format", message: "NIB harus 13 angka" }]))),
     );
     render(<FormDaftar klien={klien({ kirim })} />);
     await keLangkah3();

@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplop, amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { buatCsp, originUnggahDariEnv } from "../../keamanan.ts";
@@ -42,7 +44,7 @@ const detail = (o: Partial<Detail> = {}): Detail => ({
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const gagal = (status: number, kode?: string) =>
-  Promise.resolve(galat(status, kode === undefined ? {} : { response_code: kode }));
+  Promise.resolve(galat(status, kode === undefined ? {} : amplopGalat(kode)));
 
 function klienUji(o: Partial<KlienVerifikasi> = {}): KlienVerifikasi {
   return {
@@ -189,7 +191,7 @@ describe("keputusan", () => {
 
   test("4090204 sudah diputuskan: pesan, tombol hilang, antrean disegarkan", async () => {
     const antrean = vi.fn(() => klienUji().antrean());
-    await bukaPanel(klienUji({ antrean, setujui: () => gagal(409, "4090204") }));
+    await bukaPanel(klienUji({ antrean, setujui: () => gagal(409, RC.sudahDiputuskan) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
     expect(await screen.findByText("Pengajuan sudah diputuskan")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Setujui" })).toBeNull();
@@ -197,7 +199,7 @@ describe("keputusan", () => {
   });
 
   test("4090203 NIK terpakai: Setujui nonaktif dan alasan nik_unavailable terpilih", async () => {
-    await bukaPanel(klienUji({ setujui: () => gagal(409, "4090203") }));
+    await bukaPanel(klienUji({ setujui: () => gagal(409, RC.nikTerpakai) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
     expect(await screen.findByText("NIK sudah dipakai")).toBeTruthy();
     expect(screen.getByLabelText<HTMLSelectElement>("Alasan penolakan").value).toBe("nik_unavailable");
@@ -206,7 +208,7 @@ describe("keputusan", () => {
   });
 
   test("4090205 pemisahan tugas: pesan dan tombol keputusan tidak tersedia", async () => {
-    await bukaPanel(klienUji({ tolak: () => gagal(409, "4090205") }));
+    await bukaPanel(klienUji({ tolak: () => gagal(409, RC.pemisahanTugas) }));
     fireEvent.change(screen.getByLabelText("Alasan penolakan"), { target: { value: "photo_unreadable" } });
     fireEvent.click(screen.getByRole("button", { name: "Tolak" }));
     expect(await screen.findByText(/pemisahan tugas/)).toBeTruthy();
@@ -232,7 +234,7 @@ describe("negatif", () => {
   });
 
   test("NIK tidak bocor ke console pada alur sukses maupun galat", async () => {
-    await bukaPanel(klienUji({ setujui: () => gagal(409, "4090205") }));
+    await bukaPanel(klienUji({ setujui: () => gagal(409, RC.pemisahanTugas) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
     await screen.findByText(/pemisahan tugas/);
     for (const s of Object.values(konsol)) {
@@ -244,9 +246,9 @@ describe("negatif", () => {
 
 describe("klien dan galat", () => {
   test("galat memilih teks dari kode, bukan dari isi respons (isi tidak dipercaya)", () => {
-    const g = galat(409, { response_code: "4090204", response_description: `NIK ${NIK} bocor` });
+    const g = galat(409, amplopGalat(RC.sudahDiputuskan, undefined, `NIK ${NIK} bocor`));
     expect(g.pesan).not.toContain(NIK);
-    expect(g.kode).toBe("4090204");
+    expect(g.kode).toBe(RC.sudahDiputuskan);
     expect(galat(500, { response_description: NIK }).pesan).toBe("Permintaan gagal. Coba lagi.");
   });
 
@@ -254,7 +256,7 @@ describe("klien dan galat", () => {
     const dipanggil: { url: string; method: string; csrf: string | null; body: string }[] = [];
     const fetchUji = (async (r: Request) => {
       dipanggil.push({ url: new URL(r.url).pathname, method: r.method, csrf: r.headers.get("x-csrf-token"), body: await r.text() });
-      return new Response(JSON.stringify({ response_code: "2000000", response_description: "Berhasil", data: { url: "u" } }), {
+      return new Response(JSON.stringify(amplop({ url: "u" })), {
         status: 200,
         headers: { "content-type": "application/json" },
       });

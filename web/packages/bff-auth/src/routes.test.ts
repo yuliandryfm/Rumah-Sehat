@@ -318,6 +318,46 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
     expect(json(r.body)["response_code"]).toBe("5030001");
   });
 
+  test.each([
+    [400, "4000001"],
+    [401, "4010001"],
+    [403, "4030001"],
+    [404, "4040001"],
+    [409, "4000001"],
+    [413, "4130001"],
+    [415, "4150001"],
+    [429, "4290001"],
+    [500, "5000001"],
+    [502, "5030001"],
+    [503, "5030001"],
+    [504, "5030001"],
+  ])("galat upstream %i tanpa isi JSON → format API, status tetap, isi asli tidak bocor", async (status, kode) => {
+    const csrf = await login();
+    api.next = {
+      status,
+      headers: { "content-type": "text/html", etag: '"x"', "content-disposition": "attachment", "retry-after": "7" },
+      body: "<html>rahasia proxy</html>",
+    };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(status);
+    expect(r.body).not.toContain("rahasia");
+    expect(json(r.body)["response_code"]).toBe(kode);
+    expect(r.res.headers.get("content-type")).toBe("application/problem+json");
+    expect(r.res.headers.get("cache-control")).toBe("no-store");
+    expect(r.res.headers.get("etag")).toBeNull();
+    expect(r.res.headers.get("content-disposition")).toBeNull();
+    expect(r.res.headers.get("retry-after")).toBe("7");
+    expect(r.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(status === 401);
+  });
+
+  test("berkas sukses bukan JSON (CSV) diteruskan apa adanya", async () => {
+    const csrf = await login();
+    api.next = { status: 200, headers: { "content-type": "text/csv; charset=utf-8" }, body: "a,b\r\n" };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.body).toBe("a,b\r\n");
+    expect(r.res.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+  });
+
   test("envelope galat API Rust diteruskan apa adanya", async () => {
     const csrf = await login();
     const envelope = '{"type":"x","response_code":"4040001","response_description":"Data tidak ditemukan","correlation_id":"c"}';

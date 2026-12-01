@@ -14,7 +14,7 @@ export type TeksSitusApi = PublicComponents["schemas"]["PublicSiteTextDto"];
 export interface OpsiDaftar {
   halaman?: HalamanSitus;
   jenis?: JenisKonten;
-  /** UUID dari `meta.next_cursor` halaman sebelumnya. */
+  /** UUID dari `next_cursor` halaman sebelumnya. */
   kursor?: string;
   batas?: number;
 }
