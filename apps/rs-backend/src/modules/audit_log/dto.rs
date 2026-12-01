@@ -4,7 +4,7 @@
 //! Hash rantai tidak ditampilkan (bukan field §7.2).
 
 use super::domain::{mask_field_names, mask_values, rfc3339, scrub};
-use crate::openapi::MetaSchema;
+use crate::openapi::envelope_schema;
 use audit_store::ChainEvent;
 use audit_store::query::EventListItem;
 use serde::{Deserialize, Serialize};
@@ -182,19 +182,12 @@ impl AuditEventSummaryDto {
     }
 }
 
-/// Bentuk dokumentasi respons daftar.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct AuditEventListEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<AuditEventSummaryDto>,
-    meta: MetaSchema,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar.
+    AuditEventListEnvelope {
+        page: AuditEventSummaryDto
+    }
+);
 
 /// Detail satu event: semua field PRD §7.2 dengan nilai termasking sesuai §7.3 (US-1502 AC2).
 #[derive(Debug, Serialize, ToSchema)]
@@ -302,18 +295,12 @@ impl AuditEventDetailDto {
     }
 }
 
-/// Bentuk dokumentasi respons detail.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct AuditEventDetailEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: AuditEventDetailDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons detail.
+    AuditEventDetailEnvelope {
+        data: AuditEventDetailDto
+    }
+);
 
 /// Waktu event terakhir yang sudah tersinkron ke database audit (ADR-009, Konsekuensi): event dari aksi yang baru
 /// terjadi dapat belum muncul sampai relay memindahkannya.
@@ -332,18 +319,12 @@ impl AuditSyncStatusDto {
     }
 }
 
-/// Bentuk dokumentasi respons status sinkronisasi.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct AuditSyncStatusEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: AuditSyncStatusDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons status sinkronisasi.
+    AuditSyncStatusEnvelope {
+        data: AuditSyncStatusDto
+    }
+);
 
 /// Hak ekspor akun pemanggil: hanya Auditor yang mendapat jawaban ini (sub-peran lain `403`). Dipakai UI untuk
 /// menampilkan tombol ekspor; bukan kontrol akses (rute ekspor menegakkan sendiri).
@@ -353,15 +334,9 @@ pub(super) struct AuditExportAccessDto {
     pub(super) allowed: bool,
 }
 
-/// Bentuk dokumentasi respons hak ekspor.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct AuditExportAccessEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: AuditExportAccessDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons hak ekspor.
+    AuditExportAccessEnvelope {
+        data: AuditExportAccessDto
+    }
+);

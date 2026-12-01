@@ -150,8 +150,7 @@ async fn list(
                 .collect::<Result<Vec<_>, _>>()
             {
                 Ok(d) => no_store(
-                    ApiSuccess(Success::ok(d).with_meta(meta).with_correlation_id(cid))
-                        .into_response(),
+                    ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response(),
                 ),
                 Err(e) => fail(&state, cid, dto_error(e)),
             }
