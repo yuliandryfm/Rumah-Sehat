@@ -125,7 +125,7 @@ impl EntryType {
 
 /// Galat pembentukan jurnal. Semua varian adalah kesalahan pemanggil (bug atau data asal rusak), bukan
 /// masukan pengguna; pemanggil memetakannya ke galat `Internal` (coding-standards §3) dan membatalkan transaksi.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum JournalError {
     /// Tidak ada baris.
     NoLines,
@@ -211,7 +211,7 @@ impl std::error::Error for InvalidIdempotencyKey {}
 /// Kunci idempotensi jurnal (`journal_entry.idempotency_key`, UQ): job yang diulang tidak membuat jurnal
 /// ganda. Dibentuk pemanggil dari identitas kejadian (misalnya jenis + ID tangkapan pembayaran). Hanya ASCII
 /// grafis (tanpa spasi dan karakter kendali), 1..=[`IDEMPOTENCY_KEY_MAX_CHARS`] karakter.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct IdempotencyKey(String);
 
 impl IdempotencyKey {
@@ -234,7 +234,7 @@ impl IdempotencyKey {
 }
 
 /// Baris masukan pemanggil (sebelum diberi nomor).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct LineDraft {
     /// `journal_account.id` (akun aktif; diperiksa repository saat menulis).
     pub account_id: Uuid,
@@ -265,7 +265,7 @@ impl LineDraft {
 }
 
 /// Baris jurnal bernomor (`journal_line`), baik draf yang tervalidasi maupun hasil baca dari database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Line {
     /// `line_no`, mulai 1 sesuai urutan masukan.
     pub line_no: i16,
@@ -309,7 +309,7 @@ impl EntryKind {
 
 /// Draf jurnal yang **pasti seimbang**. Hanya dapat dibuat lewat [`new_entry`] atau [`reversal_of`]; field
 /// privat supaya draf tidak dapat diubah setelah divalidasi.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EntryDraft {
     kind: EntryKind,
     occurred_at: OffsetDateTime,
@@ -347,7 +347,7 @@ impl EntryDraft {
 }
 
 /// Jurnal yang sudah tersimpan, sebagaimana dibaca repository (sumber jurnal pembalik).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PostedEntry {
     /// `journal_entry.id`.
     pub id: Uuid,
@@ -495,6 +495,96 @@ fn balanced_total(lines: impl Iterator<Item = (Side, Idr)>) -> Result<Idr, Journ
         return Err(JournalError::Unbalanced { debit, credit });
     }
     Ok(debit)
+}
+
+/// Nominal (kelas Keu) dan kunci idempotensi tidak pernah tercetak lewat `Debug` (review keamanan US-803 T-05).
+struct Redacted;
+
+impl fmt::Debug for Redacted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl fmt::Debug for JournalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoLines => f.write_str("NoLines"),
+            Self::MissingSide(s) => f.debug_tuple("MissingSide").field(s).finish(),
+            Self::NonPositiveAmount { index, .. } => f
+                .debug_struct("NonPositiveAmount")
+                .field("index", index)
+                .field("amount", &Redacted)
+                .finish(),
+            Self::Unbalanced { .. } => f
+                .debug_struct("Unbalanced")
+                .field("debit", &Redacted)
+                .field("credit", &Redacted)
+                .finish(),
+            Self::Overflow => f.write_str("Overflow"),
+            Self::TooManyLines(n) => f.debug_tuple("TooManyLines").field(n).finish(),
+            Self::InvalidDescription => f.write_str("InvalidDescription"),
+            Self::ReversalOfReversal { entry_id } => f
+                .debug_struct("ReversalOfReversal")
+                .field("entry_id", entry_id)
+                .finish(),
+            Self::InconsistentOriginal { entry_id } => f
+                .debug_struct("InconsistentOriginal")
+                .field("entry_id", entry_id)
+                .finish(),
+        }
+    }
+}
+
+impl fmt::Debug for IdempotencyKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("IdempotencyKey").field(&Redacted).finish()
+    }
+}
+
+impl fmt::Debug for LineDraft {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LineDraft")
+            .field("account_id", &self.account_id)
+            .field("side", &self.side)
+            .field("amount", &Redacted)
+            .finish()
+    }
+}
+
+impl fmt::Debug for Line {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Line")
+            .field("line_no", &self.line_no)
+            .field("account_id", &self.account_id)
+            .field("side", &self.side)
+            .field("amount", &Redacted)
+            .finish()
+    }
+}
+
+impl fmt::Debug for EntryDraft {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EntryDraft")
+            .field("kind", &self.kind)
+            .field("occurred_at", &self.occurred_at)
+            .field("description", &self.description)
+            .field("idempotency_key", &self.idempotency_key)
+            .field("total", &Redacted)
+            .field("lines", &self.lines)
+            .finish()
+    }
+}
+
+impl fmt::Debug for PostedEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PostedEntry")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("total", &Redacted)
+            .field("lines", &self.lines)
+            .finish()
+    }
 }
 
 #[cfg(test)]
@@ -826,6 +916,63 @@ mod tests {
             assert_eq!(s.opposite().opposite(), s);
         }
         assert_eq!(Side::parse("kiri"), None);
+    }
+
+    // trace: review keamanan US-803 T-05
+    #[test]
+    fn debug_never_prints_amounts_or_keys() {
+        const N: i64 = 987_654_321;
+        let lines = [
+            LineDraft::debit(acc(1), Idr::new(N)),
+            LineDraft::credit(acc(2), Idr::new(N)),
+        ];
+        let d = new_entry(
+            EntryType::PaymentReceived,
+            AT,
+            "x",
+            key("kunci-rahasia"),
+            &lines,
+        )
+        .unwrap();
+        let e = posted(&d, 1);
+        let idr = Idr::new(N);
+        for text in [
+            format!("{d:?}"),
+            format!("{d:#?}"),
+            format!("{e:?}"),
+            format!("{lines:?}"),
+            format!("{:?}", d.lines()),
+            format!("{:?}", d.idempotency_key()),
+            format!(
+                "{:?}",
+                JournalError::NonPositiveAmount {
+                    index: 0,
+                    amount: idr
+                }
+            ),
+            format!(
+                "{:?}",
+                JournalError::Unbalanced {
+                    debit: idr,
+                    credit: idr
+                }
+            ),
+        ] {
+            assert!(!text.contains("987"), "{text}");
+            assert!(!text.contains("kunci-rahasia"), "{text}");
+            assert!(text.contains("[REDACTED]"), "{text}");
+        }
+        for e in [
+            JournalError::NoLines,
+            JournalError::MissingSide(Side::Debit),
+            JournalError::Overflow,
+            JournalError::TooManyLines(2),
+            JournalError::InvalidDescription,
+            JournalError::ReversalOfReversal { entry_id: acc(1) },
+            JournalError::InconsistentOriginal { entry_id: acc(1) },
+        ] {
+            assert!(!format!("{e:?}").is_empty());
+        }
     }
 
     #[test]

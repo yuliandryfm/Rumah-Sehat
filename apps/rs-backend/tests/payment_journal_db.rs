@@ -58,7 +58,7 @@ async fn accounts(db: &PgPool) -> Accounts {
         sqlx::query(
             "INSERT INTO journal_account (id, code, name, account_class, normal_side, purpose_code) \
              VALUES ($1, $2, $3, $4, 'credit', $5) \
-             ON CONFLICT (purpose_code) WHERE partner_id IS NULL AND deleted_at IS NULL DO NOTHING",
+             ON CONFLICT DO NOTHING",
         )
         .bind(new_id())
         .bind(format!("UJI-{purpose}"))
