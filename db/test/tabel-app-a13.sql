@@ -59,6 +59,13 @@ SELECT pg_temp.uji_nol('A13 fungsi keseimbangan: SECURITY INVOKER, search_path t
          WHERE p.oid = 'app.fn_journal_entry_balanced'::regproc
            AND (p.prosecdef OR p.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']
                 OR has_function_privilege('public', p.oid, 'EXECUTE'))));
+SELECT pg_temp.uji_nol('A13 fungsi keseimbangan: plpgsql, milik rs_migration, EXECUTE hanya pemilik',
+  ARRAY(SELECT 'fungsi tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+     WHERE p.oid = to_regprocedure('app.fn_journal_entry_balanced()')
+       AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql')
+       AND p.proowner = 'rs_migration'::regrole AND p.proacl IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner))));
 SELECT pg_temp.uji_nol('A13 CHECK keseimbangan kepala dan nominal baris',
   ARRAY(SELECT x FROM (VALUES
       ('app.journal_entry', 'ck_journal_entry_totals', 'CHECK (((total_debit_idr = total_credit_idr) AND (total_debit_idr > 0)))'),
@@ -147,6 +154,113 @@ SELECT pg_temp.uji_tolak('A13 NEG semua baris di satu sisi (tanpa kredit)', 'rs_
        ('00000000-0000-7000-8000-0000000a1347', '00000000-0000-7000-8000-0000000a1325', 1, '00000000-0000-7000-8000-0000000a1311', 'debit', 700, '2026-12-01 11:00+07');
      SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE$q$,
   '23514', '^journal_unbalanced: entry=00000000-0000-7000-8000-0000000a1325$');
+
+-- Aturan pembalik di lapis 2 (review DBA N1, TD-132). Setiap kasus seimbang dan hanya menyimpang di satu hal, sehingga
+-- hanya aturan cermin yang dapat menolaknya.
+SELECT pg_temp.uji_boleh('A13 jurnal asal empat baris untuk uji pembalik', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1350', 'payment_received', NULL, '2026-12-03 09:00+07', 'Uji', 107, 107, 'uji:a13:n1');
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1350001', '00000000-0000-7000-8000-0000000a1350', 1, '00000000-0000-7000-8000-0000000a1311', 'debit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1350002', '00000000-0000-7000-8000-0000000a1350', 2, '00000000-0000-7000-8000-0000000a1313', 'credit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1350003', '00000000-0000-7000-8000-0000000a1350', 3, '00000000-0000-7000-8000-0000000a1311', 'debit', 7, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1350004', '00000000-0000-7000-8000-0000000a1350', 4, '00000000-0000-7000-8000-0000000a1312', 'credit', 7, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE;
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced DEFERRED$q$);
+SELECT pg_temp.uji_tolak('A13 NEG pembalik dengan akun berbeda', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1351', 'reversal', '00000000-0000-7000-8000-0000000a1350', '2026-12-03 09:00+07', 'Uji', 107, 107, 'uji:a13:n2');
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1351001', '00000000-0000-7000-8000-0000000a1351', 1, '00000000-0000-7000-8000-0000000a1311', 'credit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351002', '00000000-0000-7000-8000-0000000a1351', 2, '00000000-0000-7000-8000-0000000a1313', 'debit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351003', '00000000-0000-7000-8000-0000000a1351', 3, '00000000-0000-7000-8000-0000000a1311', 'credit', 7, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351004', '00000000-0000-7000-8000-0000000a1351', 4, '00000000-0000-7000-8000-0000000a1313', 'debit', 7, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE$q$,
+  '23514', '^journal_reversal_mismatch: entry=00000000-0000-7000-8000-0000000a1351$');
+SELECT pg_temp.uji_tolak('A13 NEG pembalik dengan nominal berbeda', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1351', 'reversal', '00000000-0000-7000-8000-0000000a1350', '2026-12-03 09:00+07', 'Uji', 107, 107, 'uji:a13:n2');
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1351001', '00000000-0000-7000-8000-0000000a1351', 1, '00000000-0000-7000-8000-0000000a1311', 'credit', 99, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351002', '00000000-0000-7000-8000-0000000a1351', 2, '00000000-0000-7000-8000-0000000a1313', 'debit', 99, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351003', '00000000-0000-7000-8000-0000000a1351', 3, '00000000-0000-7000-8000-0000000a1311', 'credit', 8, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351004', '00000000-0000-7000-8000-0000000a1351', 4, '00000000-0000-7000-8000-0000000a1312', 'debit', 8, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE$q$,
+  '23514', '^journal_reversal_mismatch: entry=00000000-0000-7000-8000-0000000a1351$');
+SELECT pg_temp.uji_tolak('A13 NEG pembalik dengan sisi sama dengan asal', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1351', 'reversal', '00000000-0000-7000-8000-0000000a1350', '2026-12-03 09:00+07', 'Uji', 107, 107, 'uji:a13:n2');
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1351001', '00000000-0000-7000-8000-0000000a1351', 1, '00000000-0000-7000-8000-0000000a1311', 'debit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351002', '00000000-0000-7000-8000-0000000a1351', 2, '00000000-0000-7000-8000-0000000a1313', 'credit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351003', '00000000-0000-7000-8000-0000000a1351', 3, '00000000-0000-7000-8000-0000000a1311', 'debit', 7, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351004', '00000000-0000-7000-8000-0000000a1351', 4, '00000000-0000-7000-8000-0000000a1312', 'credit', 7, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE$q$,
+  '23514', '^journal_reversal_mismatch: entry=00000000-0000-7000-8000-0000000a1351$');
+SELECT pg_temp.uji_tolak('A13 NEG pembalik dengan baris kurang', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1351', 'reversal', '00000000-0000-7000-8000-0000000a1350', '2026-12-03 09:00+07', 'Uji', 100, 100, 'uji:a13:n2');
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1351001', '00000000-0000-7000-8000-0000000a1351', 1, '00000000-0000-7000-8000-0000000a1311', 'credit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351002', '00000000-0000-7000-8000-0000000a1351', 2, '00000000-0000-7000-8000-0000000a1313', 'debit', 100, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE$q$,
+  '23514', '^journal_reversal_mismatch: entry=00000000-0000-7000-8000-0000000a1351$');
+SELECT pg_temp.uji_tolak('A13 NEG pembalik dengan baris lebih', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1351', 'reversal', '00000000-0000-7000-8000-0000000a1350', '2026-12-03 09:00+07', 'Uji', 108, 108, 'uji:a13:n2');
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1351001', '00000000-0000-7000-8000-0000000a1351', 1, '00000000-0000-7000-8000-0000000a1311', 'credit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351002', '00000000-0000-7000-8000-0000000a1351', 2, '00000000-0000-7000-8000-0000000a1313', 'debit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351003', '00000000-0000-7000-8000-0000000a1351', 3, '00000000-0000-7000-8000-0000000a1311', 'credit', 7, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351004', '00000000-0000-7000-8000-0000000a1351', 4, '00000000-0000-7000-8000-0000000a1312', 'debit', 7, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351005', '00000000-0000-7000-8000-0000000a1351', 5, '00000000-0000-7000-8000-0000000a1311', 'credit', 1, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351006', '00000000-0000-7000-8000-0000000a1351', 6, '00000000-0000-7000-8000-0000000a1312', 'debit', 1, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE$q$,
+  '23514', '^journal_reversal_mismatch: entry=00000000-0000-7000-8000-0000000a1351$');
+SELECT pg_temp.uji_tolak('A13 NEG pembalik dengan nomor baris berbeda', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1351', 'reversal', '00000000-0000-7000-8000-0000000a1350', '2026-12-03 09:00+07', 'Uji', 107, 107, 'uji:a13:n2');
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1351001', '00000000-0000-7000-8000-0000000a1351', 1, '00000000-0000-7000-8000-0000000a1311', 'credit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351002', '00000000-0000-7000-8000-0000000a1351', 2, '00000000-0000-7000-8000-0000000a1313', 'debit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351003', '00000000-0000-7000-8000-0000000a1351', 3, '00000000-0000-7000-8000-0000000a1311', 'credit', 7, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351005', '00000000-0000-7000-8000-0000000a1351', 5, '00000000-0000-7000-8000-0000000a1312', 'debit', 7, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE$q$,
+  '23514', '^journal_reversal_mismatch: entry=00000000-0000-7000-8000-0000000a1351$');
+SELECT pg_temp.uji_tolak('A13 NEG pembalik atas pembalik', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1352', 'reversal', '00000000-0000-7000-8000-0000000a1322', '2026-12-03 09:00+07', 'Uji', 110000, 110000, 'uji:a13:n3');
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1352001', '00000000-0000-7000-8000-0000000a1352', 1, '00000000-0000-7000-8000-0000000a1311', 'debit', 110000, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1352002', '00000000-0000-7000-8000-0000000a1352', 2, '00000000-0000-7000-8000-0000000a1313', 'credit', 100000, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1352003', '00000000-0000-7000-8000-0000000a1352', 3, '00000000-0000-7000-8000-0000000a1312', 'credit', 10000, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE$q$,
+  '23514', '^journal_reversal_of_reversal: entry=00000000-0000-7000-8000-0000000a1352$');
+SELECT pg_temp.uji_tolak('A13 NEG baris tambahan setelah IMMEDIATE lalu DEFERRED tetap diperiksa', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1353', 'payment_received', NULL, '2026-12-03 09:00+07', 'Uji', 107, 107, 'uji:a13:n4');
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1353001', '00000000-0000-7000-8000-0000000a1353', 1, '00000000-0000-7000-8000-0000000a1311', 'debit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1353002', '00000000-0000-7000-8000-0000000a1353', 2, '00000000-0000-7000-8000-0000000a1313', 'credit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1353003', '00000000-0000-7000-8000-0000000a1353', 3, '00000000-0000-7000-8000-0000000a1311', 'debit', 7, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1353004', '00000000-0000-7000-8000-0000000a1353', 4, '00000000-0000-7000-8000-0000000a1312', 'credit', 7, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE;
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced DEFERRED;
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1353005', '00000000-0000-7000-8000-0000000a1353', 5, '00000000-0000-7000-8000-0000000a1311', 'debit', 1, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1353006', '00000000-0000-7000-8000-0000000a1353', 6, '00000000-0000-7000-8000-0000000a1312', 'credit', 1, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE$q$,
+  '23514', '^journal_unbalanced: entry=00000000-0000-7000-8000-0000000a1353$');
+SELECT pg_temp.uji_boleh('A13 cermin persis atas jurnal asal yang sama diterima', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1351', 'reversal', '00000000-0000-7000-8000-0000000a1350', '2026-12-03 09:00+07', 'Uji', 107, 107, 'uji:a13:n2');
+     INSERT INTO app.journal_line (id, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1351001', '00000000-0000-7000-8000-0000000a1351', 1, '00000000-0000-7000-8000-0000000a1311', 'credit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351002', '00000000-0000-7000-8000-0000000a1351', 2, '00000000-0000-7000-8000-0000000a1313', 'debit', 100, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351003', '00000000-0000-7000-8000-0000000a1351', 3, '00000000-0000-7000-8000-0000000a1311', 'credit', 7, '2026-12-03 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1351004', '00000000-0000-7000-8000-0000000a1351', 4, '00000000-0000-7000-8000-0000000a1312', 'debit', 7, '2026-12-03 09:00+07');
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced IMMEDIATE;
+     SET CONSTRAINTS app.tg_journal_entry_balanced, app.tg_journal_line_balanced DEFERRED$q$);
 
 -- Negatif lapis 1 dan constraint deklaratif.
 SELECT pg_temp.uji_tolak('A13 NEG kepala debit <> kredit', 'rs_api',
@@ -241,6 +355,12 @@ SELECT pg_temp.uji_tolak('A13 NEG TRUNCATE kepala untuk rs_api', 'rs_api',
 SELECT pg_temp.uji_tolak('A13 NEG ubah kode akun yang sudah dipakai jurnal', 'rs_api',
   $q$UPDATE app.journal_account SET code = 'UJI-X' WHERE id = '00000000-0000-7000-8000-0000000a1311'$q$,
   '42501', 'immutable_column: journal_account.code');
+SELECT pg_temp.uji_tolak('A13 NEG ubah kelas akun', 'rs_api',
+  $q$UPDATE app.journal_account SET account_class = 'asset' WHERE id = '00000000-0000-7000-8000-0000000a1311'$q$,
+  '42501', 'immutable_column: journal_account.account_class');
+SELECT pg_temp.uji_tolak('A13 NEG ubah sisi normal akun', 'rs_api',
+  $q$UPDATE app.journal_account SET normal_side = 'debit' WHERE id = '00000000-0000-7000-8000-0000000a1311'$q$,
+  '42501', 'immutable_column: journal_account.normal_side');
 SELECT pg_temp.uji_tolak('A13 NEG ubah tujuan akun', 'rs_api',
   $q$UPDATE app.journal_account SET purpose_code = 'gateway_fee' WHERE id = '00000000-0000-7000-8000-0000000a1312'$q$,
   '42501', 'immutable_column: journal_account.purpose_code');
@@ -269,11 +389,12 @@ SELECT pg_temp.uji_tolak('A13 NEG tujuan akun di luar daftar (pajak/kurir [TIDAK
 SELECT pg_temp.uji_tolak('A13 NEG hapus lunak akun tanpa alasan', 'rs_api',
   $q$UPDATE app.journal_account SET deleted_at = now() WHERE id = '00000000-0000-7000-8000-0000000a1312'$q$,
   '23514', 'ck_journal_account_soft_delete');
-SELECT pg_temp.uji_boleh('A13 hapus lunak akun lalu akun pengganti dengan kode dan tujuan sama', 'rs_api',
-  $q$WITH d AS (UPDATE app.journal_account SET deleted_at = now(), delete_reason = 'ganti', name = 'Margin lama', updated_at = now()
-                WHERE id = '00000000-0000-7000-8000-0000000a1312' RETURNING id)
-     INSERT INTO app.journal_account (id, code, name, account_class, normal_side, purpose_code)
-     SELECT '00000000-0000-7000-8000-0000000a1315', 'UJI-MR-2', 'Pendapatan margin (uji 2)', 'revenue', 'credit', 'margin_revenue' FROM d$q$, 1);
+SELECT pg_temp.uji_boleh('A13 hapus lunak akun', 'rs_api',
+  $q$UPDATE app.journal_account SET deleted_at = now(), delete_reason = 'ganti', name = 'Margin lama', updated_at = now()
+      WHERE id = '00000000-0000-7000-8000-0000000a1312'$q$, 1);
+SELECT pg_temp.uji_boleh('A13 akun pengganti dengan kode dan tujuan sama setelah hapus lunak', 'rs_api',
+  $q$INSERT INTO app.journal_account (id, code, name, account_class, normal_side, purpose_code) VALUES
+       ('00000000-0000-7000-8000-0000000a1315', 'UJI-MR', 'Pendapatan margin (uji 2)', 'revenue', 'credit', 'margin_revenue')$q$, 1);
 SELECT pg_temp.uji_tolak('A13 NEG relay audit membaca jurnal', 'rs_audit_relay_login',
   $q$SELECT id FROM app.journal_entry$q$, '42501', 'permission denied for table journal_entry');
 SELECT pg_temp.uji_tolak('A13 NEG pekerja privasi membaca baris jurnal', 'rs_privacy_worker_login',

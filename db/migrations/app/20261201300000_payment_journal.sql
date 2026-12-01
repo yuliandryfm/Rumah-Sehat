@@ -27,9 +27,9 @@
 --   rujukannya (A8 patient_order, A12.6 payment_capture, A14 refund, A14 partner_obligation) belum ada (preseden
 --   complaint_ticket.patient_order_id). Ditambahkan (NULL, FK, index parsial DD A13.2) oleh migrasi yang membuat
 --   tabel itu (TD-131).
--- - Aturan pembalik yang tidak dapat dinyatakan constraint deklaratif (pembalik tidak membalik pembalik, baris
---   pembalik = cermin baris asal) dijaga pustaka crates/ledger; jurnal immutable sehingga pemeriksaan pustaka
---   tidak bersaing (KEPUTUSAN-702). "Satu pembalik per jurnal" ditegakkan uqp DD A13.2.
+-- - Aturan pembalik (pembalik tidak membalik pembalik; baris pembalik = cermin baris asal: nomor, akun, dan nominal
+--   sama, sisi berlawanan, tanpa baris kurang atau lebih) dijaga pustaka crates/ledger DAN constraint trigger kepala
+--   saat commit (review DBA N1, TD-132, KEPUTUSAN-702). "Satu pembalik per jurnal" ditegakkan uqp DD A13.2.
 -- - Batas panjang teks (preseden §1.2/C8): description 1..500, idempotency_key 1..200, code 1..64, name 1..200.
 
 -- Penjaga (§11.2) dari templat db/test/templat-penjaga-lanjutan-app.sql.
@@ -181,7 +181,9 @@ CREATE TRIGGER tg_journal_line_reject_truncate
 -- total > 0) ditolak lewat trigger kepala, baris yang menyimpang atau baris tambahan pada jurnal lama ditolak lewat
 -- trigger baris. Constraint trigger hanya AFTER ... FOR EACH ROW dan dapat ditunda ke akhir transaksi [SRC-1140];
 -- SET CONSTRAINTS ... IMMEDIATE hanya memajukan pemeriksaan, tidak melewatinya [SRC-1141]. SECURITY INVOKER: rs_app
--- sudah punya SELECT atas kedua tabel. Jumlah dihitung numeric (sum(bigint)), tanpa luapan.
+-- sudah punya SELECT atas kedua tabel; bila RLS kelak dipasang di tabel ini, fungsi wajib direview ulang. Jumlah
+-- dihitung numeric (sum(bigint)), tanpa luapan. Aturan pembalik (TD-132) cukup diperiksa pada event kepala: baris yang
+-- ditambahkan sesudahnya pasti melanggar keseimbangan (amount_idr > 0), dan jurnal asal immutable.
 CREATE FUNCTION app.fn_journal_entry_balanced()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -210,12 +212,35 @@ BEGIN
     RAISE EXCEPTION 'journal_unbalanced: entry=%', v_entry_id
       USING ERRCODE = 'check_violation';
   END IF;
+  -- IF bersarang, bukan AND: NEW.reverses_journal_entry_id tidak ada pada event journal_line.
+  IF TG_TABLE_NAME = 'journal_entry' THEN
+    IF NEW.reverses_journal_entry_id IS NOT NULL THEN
+      IF NOT EXISTS (SELECT 1 FROM app.journal_entry o
+                      WHERE o.id = NEW.reverses_journal_entry_id AND o.entry_type <> 'reversal') THEN
+        RAISE EXCEPTION 'journal_reversal_of_reversal: entry=%', v_entry_id
+          USING ERRCODE = 'check_violation';
+      END IF;
+      IF EXISTS (
+        SELECT 1
+          FROM (SELECT l.line_no, l.journal_account_id, l.side, l.amount_idr
+                  FROM app.journal_line l WHERE l.journal_entry_id = v_entry_id) r
+          FULL JOIN (SELECT l.line_no, l.journal_account_id, l.side, l.amount_idr
+                  FROM app.journal_line l WHERE l.journal_entry_id = NEW.reverses_journal_entry_id) o
+            ON o.line_no = r.line_no
+         WHERE r.line_no IS NULL OR o.line_no IS NULL
+            OR r.journal_account_id <> o.journal_account_id
+            OR r.amount_idr <> o.amount_idr OR r.side = o.side) THEN
+        RAISE EXCEPTION 'journal_reversal_mismatch: entry=%', v_entry_id
+          USING ERRCODE = 'check_violation';
+      END IF;
+    END IF;
+  END IF;
   RETURN NULL;
 END;
 $$;
 REVOKE ALL ON FUNCTION app.fn_journal_entry_balanced() FROM PUBLIC;
 COMMENT ON FUNCTION app.fn_journal_entry_balanced() IS
-  'Lapis 2 keseimbangan jurnal: jumlah baris per sisi = total kepala, diperiksa saat commit (DD A13.3, KEPUTUSAN-700)';
+  'Lapis 2 keseimbangan jurnal: jumlah baris per sisi = total kepala, diperiksa saat commit (DD A13.3, KEPUTUSAN-700); pembalik = cermin jurnal asal dan tidak membalik pembalik (TD-132)';
 
 CREATE CONSTRAINT TRIGGER tg_journal_entry_balanced
   AFTER INSERT ON app.journal_entry

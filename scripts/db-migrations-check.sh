@@ -387,6 +387,20 @@ temuan_statis() {
       if cocok "$teks" -Eiq '(DROP|ALTER) TRIGGER (IF EXISTS )?"?tg_[a-z0-9_]*_(reject_[a-z0-9_]*|guard_delete|one_way|effective_lock|no_backdate|published_lock|single_source)\b'; then
         echo "$nama: memuat DROP/ALTER TRIGGER atas trigger penjaga (T-23, §11.4)"
       fi
+      # Penjaga jurnal dan katalog (review DBA US-803 N2): trigger keseimbangan dan kunci kolom tidak dapat dilepas, diubah,
+      # atau diganti; constraint tidak dapat diubah sifat tundanya; fungsinya tidak dapat dihapus, dan hanya dapat diubah
+      # atau diganti di migrasi util yang direview (aturan yang sama dengan fungsi util, §11.4).
+      if cocok "$teks" -Eiq '(DROP|ALTER|OR REPLACE|OR REPLACE CONSTRAINT) TRIGGER (IF EXISTS )?"?tg_[a-z0-9_]*_(balanced|immutable_[a-z0-9_]+)\b'; then
+        echo "$nama: memuat DROP/ALTER/REPLACE TRIGGER atas trigger keseimbangan atau kunci kolom (T-23, §11.4)"
+      fi
+      if cocok "$teks" -Eiq 'ALTER CONSTRAINT'; then echo "$nama: memuat ALTER CONSTRAINT (dapat mengubah sifat tunda atau penegakan constraint)"; fi
+      if cocok "$teks" -Eiq 'DROP (FUNCTION|ROUTINE) [^;]*\bfn_(journal_entry_balanced|catalog_immutable_columns)\b'; then
+        echo "$nama: memuat DROP FUNCTION penjaga app (fn_journal_entry_balanced/fn_catalog_immutable_columns)"
+      fi
+      if ! cocok "$nama" -Eq '^[0-9]{14}_util_[a-z0-9_]+\.sql$' &&
+        cocok "$teks" -Eiq '(ALTER|OR REPLACE) (FUNCTION|ROUTINE) ("?app"? ?\. ?)?"?fn_(journal_entry_balanced|catalog_immutable_columns)\b'; then
+        echo "$nama: mengubah fungsi penjaga app di luar berkas *_util_*.sql (§11.4)"
+      fi
       if cocok "$teks" -Eiq 'replication_role'; then echo "$nama: memuat session_replication_role (mematikan trigger, T-23)"; fi
       if cocok "$teks" -Eiq 'set_config'; then echo "$nama: memuat set_config (pengaturan sesi dinamis dilarang di migrasi)"; fi
       if cocok "$teks" -Eiq 'DROP FUNCTION (IF EXISTS )?"?util"?\.'; then echo "$nama: memuat DROP FUNCTION util.* (CASCADE melepas trigger penjaga)"; fi
@@ -509,6 +523,35 @@ DROP SCHEMA util CASCADE;" "DROP/ALTER SCHEMA"
 DO \$x\$ BEGIN EXECUTE format('DROP TRIGGER %I ON app.x', 'tg_x_' || 'reject_ud'); END \$x\$;" "literal string SQL dinamis"
   kasus "literal util. di luar CREATE TRIGGER" app 20990101000000_k11.sql "$PENJAGA_APP
 DO \$x\$ BEGIN EXECUTE 'COMMENT ON FUNCTION ' || 'util.fn_x() IS NULL'; END \$x\$;" "TRIGGER/util. di luar teks CREATE TRIGGER"
+  # Review DBA US-803 N2: penjaga jurnal dan katalog.
+  local tr_n2="TRIGGER atas trigger keseimbangan" fn_n2="mengubah fungsi penjaga app" drop_n2="DROP FUNCTION penjaga app"
+  kasus "N2 DROP TRIGGER keseimbangan kepala" app 20990101000000_n2a.sql "$PENJAGA_APP
+DROP TRIGGER IF EXISTS tg_journal_entry_balanced ON app.journal_entry;" "$tr_n2"
+  kasus "N2 DROP/**/TRIGGER keseimbangan baris bertanda kutip" app 20990101000000_n2b.sql "$PENJAGA_APP
+DROP/**/TRIGGER \"tg_journal_line_balanced\" ON app.journal_line;" "$tr_n2"
+  kasus "N2 ALTER TRIGGER kunci kolom" app 20990101000000_n2c.sql "$PENJAGA_APP
+ALTER TRIGGER tg_journal_account_immutable_identity ON app.journal_account RENAME TO x;" "$tr_n2"
+  kasus "N2 DROP TRIGGER kunci kolom katalog" app 20990101000000_n2d.sql "$PENJAGA_APP
+DROP TRIGGER tg_service_type_immutable_code ON app.service_type;" "$tr_n2"
+  kasus "N2 CREATE OR REPLACE TRIGGER kunci kolom" app 20990101000000_n2e.sql "$PENJAGA_APP
+CREATE OR REPLACE TRIGGER tg_partner_service_offer_immutable_ids BEFORE UPDATE ON app.x FOR EACH ROW EXECUTE FUNCTION app.fn_x();" "$tr_n2"
+  kasus "N2 ALTER CONSTRAINT" app 20990101000000_n2f.sql "$PENJAGA_APP
+ALTER TABLE app.journal_line ALTER /* c */ CONSTRAINT fk_x NOT ENFORCED;" "memuat ALTER CONSTRAINT"
+  local f_n2
+  for f_n2 in fn_journal_entry_balanced fn_catalog_immutable_columns; do
+    kasus "N2 CREATE OR REPLACE $f_n2" app 20990101000000_n2g.sql "$PENJAGA_APP
+CREATE OR REPLACE FUNCTION app.$f_n2() RETURNS trigger LANGUAGE plpgsql AS \$f\$ BEGIN RETURN NULL; END \$f\$;" "$fn_n2"
+    kasus "N2 CREATE OR REPLACE $f_n2 tanpa skema" app 20990101000000_n2h.sql "$PENJAGA_APP
+CREATE OR REPLACE FUNCTION $f_n2() RETURNS trigger LANGUAGE plpgsql AS \$f\$ BEGIN RETURN NULL; END \$f\$;" "$fn_n2"
+    kasus "N2 ALTER FUNCTION $f_n2 bertanda kutip" app 20990101000000_n2i.sql "$PENJAGA_APP
+ALTER FUNCTION \"app\".\"$f_n2\"() SECURITY DEFINER;" "$fn_n2"
+    kasus "N2 ALTER ROUTINE $f_n2" app 20990101000000_n2j.sql "$PENJAGA_APP
+ALTER ROUTINE app . $f_n2() RENAME TO x;" "$fn_n2"
+    kasus "N2 DROP FUNCTION $f_n2 dalam daftar" app 20990101000000_n2k.sql "$PENJAGA_APP
+DROP FUNCTION app.fn_x(), app.$f_n2() CASCADE;" "$drop_n2"
+    kasus "N2 DROP $f_n2 tetap ditolak di berkas util" app 20990101000000_util_n2l.sql "$PENJAGA_APP
+DROP ROUTINE app.$f_n2() CASCADE;" "$drop_n2"
+  done
   # Penjaga urutan berkas lanjutan (butir 3b): dua berkas, berkas kedua rusak.
   kasus_lanjutan "berkas lanjutan tanpa pemeriksaan urutan" "$PENJAGA_APP" "penjaga lanjutan tanpa pemeriksaan urutan"
   kasus_lanjutan "literal versi penjaga urutan berbeda dari nama berkas" \

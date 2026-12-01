@@ -423,3 +423,153 @@ async fn update_and_delete_are_rejected_for_app_and_owner() {
     }
     assert_eq!(read_posted(&db, id).await.total, Idr::new(110_000));
 }
+
+async fn extra_line(
+    tx: &mut Transaction<'_, Postgres>,
+    entry: Uuid,
+    account: Uuid,
+    side: Side,
+    line_no: i16,
+) -> Result<(), sqlx::Error> {
+    let line = Line {
+        line_no,
+        account_id: account,
+        side,
+        amount: Idr::new(1),
+    };
+    insert_line(tx, entry, AT, &line).await
+}
+
+// trace: DD A13.3 lapis 2, review DBA US-803 N9 (dua koneksi nyata)
+#[tokio::test]
+async fn another_session_cannot_add_lines_before_or_after_the_entry_commits() {
+    let db = pool("RS_TEST_DB_APP_URL").await;
+    let a = accounts(&db).await;
+    let draft = payment_draft(&a);
+    let id = new_id();
+    let mut first = db.begin().await.unwrap();
+    insert_header(&mut first, id, &draft).await.unwrap();
+    for l in draft.lines() {
+        insert_line(&mut first, id, AT, l).await.unwrap();
+    }
+    // Kepala belum commit: FK komposit menolak baris dari sesi lain.
+    let mut second = db.begin().await.unwrap();
+    let e = extra_line(&mut second, id, a.margin_revenue, Side::Debit, 4)
+        .await
+        .unwrap_err();
+    assert_db_error(&e, "23503", "fk_journal_line_journal_entry_id_occurred_at");
+    second.rollback().await.unwrap();
+    first.commit().await.unwrap();
+    let mut third = db.begin().await.unwrap();
+    for (side, no) in [(Side::Debit, 4), (Side::Credit, 5)] {
+        extra_line(&mut third, id, a.margin_revenue, side, no)
+            .await
+            .unwrap();
+    }
+    let e = third.commit().await.unwrap_err();
+    assert_db_error(&e, "23514", "journal_unbalanced");
+    assert_eq!(read_posted(&db, id).await.lines, draft.lines());
+}
+
+// trace: DD A13.3 lapis 2, review DBA US-803 N9 (REPEATABLE READ, snapshot sebelum dan sesudah commit jurnal)
+#[tokio::test]
+async fn repeatable_read_sessions_cannot_add_lines() {
+    let db = pool("RS_TEST_DB_APP_URL").await;
+    let a = accounts(&db).await;
+    let draft = payment_draft(&a);
+    let mut early = db.begin().await.unwrap();
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *early)
+        .await
+        .unwrap();
+    // Pernyataan pertama menetapkan snapshot sebelum jurnal ada.
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM journal_entry WHERE idempotency_key = $1")
+            .bind(draft.idempotency_key().as_str())
+            .fetch_one(&mut *early)
+            .await
+            .unwrap();
+    assert_eq!(n, 0);
+    let id = post(&db, &draft).await.unwrap();
+
+    let mut late = db.begin().await.unwrap();
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *late)
+        .await
+        .unwrap();
+    let mut results = Vec::new();
+    for mut tx in [early, late] {
+        let mut r = Ok(());
+        for (side, no) in [(Side::Debit, 4), (Side::Credit, 5)] {
+            r = extra_line(&mut tx, id, a.margin_revenue, side, no).await;
+            if r.is_err() {
+                break;
+            }
+        }
+        results.push(match r {
+            Ok(()) => tx.commit().await,
+            Err(e) => Err(e),
+        });
+    }
+    let codes: Vec<String> = results
+        .into_iter()
+        .map(|r| {
+            let e = r.unwrap_err();
+            e.as_database_error().unwrap().code().unwrap().into_owned()
+        })
+        .collect();
+    // Snapshot lama: FK menolak. Snapshot baru: pemeriksaan keseimbangan saat commit menolak.
+    assert_eq!(codes, ["23503", "23514"]);
+    assert_eq!(read_posted(&db, id).await.lines, draft.lines());
+}
+
+// trace: DD A13.3 lapis 2, SRC-1141, review DBA US-803 N9 (IMMEDIATE, DEFERRED, tambah baris, COMMIT)
+#[tokio::test]
+async fn lines_added_after_an_early_check_are_still_checked_at_commit() {
+    let db = pool("RS_TEST_DB_APP_URL").await;
+    let a = accounts(&db).await;
+    let draft = payment_draft(&a);
+    let id = new_id();
+    let mut tx = db.begin().await.unwrap();
+    insert_header(&mut tx, id, &draft).await.unwrap();
+    for l in draft.lines() {
+        insert_line(&mut tx, id, AT, l).await.unwrap();
+    }
+    for sql in [
+        "SET CONSTRAINTS ALL IMMEDIATE",
+        "SET CONSTRAINTS ALL DEFERRED",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    }
+    for (side, no) in [(Side::Debit, 4), (Side::Credit, 5)] {
+        extra_line(&mut tx, id, a.margin_revenue, side, no)
+            .await
+            .unwrap();
+    }
+    let e = tx.commit().await.unwrap_err();
+    assert_db_error(&e, "23514", "journal_unbalanced");
+    assert_eq!(entry_count(&db, id).await, 0);
+}
+
+// trace: TD-132, KEPUTUSAN-702, review DBA US-803 N1 (aturan pembalik di database saat COMMIT sungguhan)
+#[tokio::test]
+async fn reversals_written_around_the_library_are_rejected_at_commit() {
+    let db = pool("RS_TEST_DB_APP_URL").await;
+    let a = accounts(&db).await;
+    let id = post(&db, &payment_draft(&a)).await.unwrap();
+    let stored = read_posted(&db, id).await;
+    // Pustaka menerima PostedEntry apa pun (field publik): akun yang salah dimuat hanya tertangkap database.
+    let mut wrong = stored.clone();
+    wrong.lines[1].account_id = a.margin_revenue;
+    let draft = reversal_of(&wrong, LATER, "Uji", key("salah")).unwrap();
+    let e = post(&db, &draft).await.unwrap_err();
+    assert_db_error(&e, "23514", "journal_reversal_mismatch");
+    // Slot satu-satunya pembalik tidak termakan oleh percobaan yang ditolak.
+    let good = reversal_of(&stored, LATER, "Uji", key("benar")).unwrap();
+    let rev_id = post(&db, &good).await.unwrap();
+    let mut disguised = read_posted(&db, rev_id).await;
+    disguised.kind = EntryKind::Original(EntryType::PaymentReceived);
+    let draft = reversal_of(&disguised, LATER, "Uji", key("rr")).unwrap();
+    let e = post(&db, &draft).await.unwrap_err();
+    assert_db_error(&e, "23514", "journal_reversal_of_reversal");
+}
