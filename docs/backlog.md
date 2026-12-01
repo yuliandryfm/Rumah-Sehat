@@ -146,7 +146,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 
 | Story | Judul | Induk BR | Prioritas | Fase | Status |
 | --- | --- | --- | --- | --- | --- |
-| US-1001 | Notifikasi pasien per kejadian dan kanal | BR-050 | Must | 2 (CR-047 gelombang 1: slice 1 mesin templat `crates/email-template` selesai; slice 2 modul `notification` (antrean, pekerja, SES) selesai kode dan test, menunggu review T1; KEPUTUSAN-713–718, TD-137–139; slice 3–5 menunggu; commit di bagian bawah) | Dikerjakan |
+| US-1001 | Notifikasi pasien per kejadian dan kanal | BR-050 | Must | 2 (CR-047 gelombang 1: slice 1 mesin templat `crates/email-template` selesai; slice 2 modul `notification` (antrean, pekerja, SES) selesai kode dan test, commit `2b68586`, menunggu review T1; KEPUTUSAN-713–718, TD-137–139; slice 3–5 menunggu; commit di bagian bawah) | Dikerjakan |
 | US-1002 | Pengingat jadwal | BR-050 | Must | 2 | Backlog |
 | US-1003 | Notifikasi tenaga kesehatan dan admin | BR-013, BR-102 | Must | 2 | Backlog |
 
