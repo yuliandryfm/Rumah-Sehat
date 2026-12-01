@@ -53,13 +53,13 @@ describe("validasi klien pendaftaran (US-1901 AC3; Q6; server tetap penentu)", (
 });
 
 describe("galat respons (tanpa isi mentah)", () => {
-  test("409 4090106 → teks berubah; 422 → pesan per isian dari errors[]; 429; 503", () => {
+  test("409 3106 → teks berubah; 422 → pesan per isian dari errors[]; 429; 503", () => {
     expect(galatDaftar(409, amplopGalat(RC.teksPersetujuanBerubah)).pesan).toMatch(/Teks persetujuan telah berubah/);
     const g = galatDaftar(422, amplopGalat(RC.dataTidakValid, [{ field: "npwp", code: "invalid_format", message: "NPWP harus 16 angka" }]));
     expect(g.isian).toEqual({ npwp: "NPWP harus 16 angka" });
     expect(galatDaftar(429, {}).pesan).toMatch(/Terlalu banyak permintaan/);
     expect(galatDaftar(503, {}).pesan).toMatch(/tidak dapat diproses/);
-    expect(galatDaftar(500, { response_description: "<b>rincian internal</b>" }).pesan).not.toContain("rincian");
+    expect(galatDaftar(500, { metadata: { message: "<b>rincian internal</b>" } }).pesan).not.toContain("rincian");
   });
 });
 

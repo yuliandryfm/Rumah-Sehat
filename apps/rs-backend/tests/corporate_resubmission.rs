@@ -229,7 +229,7 @@ async fn rejected_company_resubmits_into_the_queue_with_a_new_round_and_audit() 
     assert_eq!(client_status(&w.app, c.id).await, ("active".to_string(), 3));
     // Perusahaan Aktif tidak dapat diajukan ulang (dokumen terverifikasi tidak diubah HR).
     let r = resubmit(&w, &hr).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090112"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3112"));
 }
 
 // trace: US-1902 AC3 (negatif): hanya dari Ditolak, dokumen wajib lengkap, tanpa efek saat ditolak
@@ -237,16 +237,11 @@ async fn rejected_company_resubmits_into_the_queue_with_a_new_round_and_audit() 
 async fn resubmission_is_refused_outside_rejected_or_without_complete_documents() {
     let w = plain_world().await;
 
-    // Menunggu verifikasi (belum diputuskan): 4090001, tanpa efek.
+    // Menunggu verifikasi (belum diputuskan): 3005, tanpa efek.
     let (p, hr_p) = company_with_hr(&w.app, "pending_verification").await;
     seed_all_documents(&w.app, p.id).await;
     let r = resubmit(&w, &hr_p).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
     assert_eq!(
         client_status(&w.app, p.id).await,
         ("pending_verification".to_string(), 1)
@@ -274,7 +269,7 @@ async fn resubmission_is_refused_outside_rejected_or_without_complete_documents(
             .is_none_or(Vec::is_empty)
     );
 
-    // Ditolak dengan dokumen belum lengkap: 4090115, tetap Ditolak putaran 1.
+    // Ditolak dengan dokumen belum lengkap: 3115, tetap Ditolak putaran 1.
     let (inc, hr_inc) = company_with_hr(&w.app, "rejected").await;
     seed_rejection(
         &w.app,
@@ -287,12 +282,7 @@ async fn resubmission_is_refused_outside_rejected_or_without_complete_documents(
     seed_document(&w.app, inc.id, "nib").await;
     seed_document(&w.app, inc.id, "authority_proof").await;
     let r = resubmit(&w, &hr_inc).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090115"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3115"), "{}", r.body);
     assert_eq!(
         client_status(&w.app, inc.id).await,
         ("rejected".to_string(), 1)
@@ -312,17 +302,17 @@ async fn resubmission_is_refused_outside_rejected_or_without_complete_documents(
         &[inc.nib.as_str(), inc.npwp.as_str(), hr_inc.email.as_str()],
     );
 
-    // Aktif: 4090112 (seperti endpoint dokumen lain).
+    // Aktif: 3112 (seperti endpoint dokumen lain).
     let (a, hr_a) = company_with_hr(&w.app, "active").await;
     seed_all_documents(&w.app, a.id).await;
     let r = resubmit(&w, &hr_a).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090112"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3112"));
     assert_eq!(client_status(&w.app, a.id).await, ("active".to_string(), 1));
 
     // Nonaktif: ditolak middleware.
     let (i, hr_i) = company_with_hr(&w.app, "inactive").await;
     let r = resubmit(&w, &hr_i).await;
-    assert_eq!((r.status, code(&r).as_str()), (401, "4010002"));
+    assert_eq!((r.status, code(&r).as_str()), (401, "2004"));
     assert_eq!(
         client_status(&w.app, i.id).await,
         ("inactive".to_string(), 1)
@@ -366,7 +356,7 @@ async fn double_and_concurrent_resubmissions_create_exactly_one_new_round() {
         let r = t.await.unwrap();
         match r.status {
             200 => ok += 1,
-            409 => assert_eq!(code(&r), "4090001", "{}", r.body),
+            409 => assert_eq!(code(&r), "3005", "{}", r.body),
             s => panic!("status tak terduga {s}: {}", r.body),
         }
     }
@@ -386,9 +376,9 @@ async fn double_and_concurrent_resubmissions_create_exactly_one_new_round() {
             .len(),
         5
     );
-    // Klik kedua setelah berhasil: 4090001 tanpa efek.
+    // Klik kedua setelah berhasil: 3005 tanpa efek.
     let r = resubmit(&w, &hr).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090001"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"));
     assert_eq!(client_status(&w.app, c.id).await.1, 2);
     assert_eq!(
         resubmission_events(&w, c.id, "success", None).await.len(),
@@ -444,7 +434,7 @@ async fn resubmission_only_ever_touches_the_callers_company() {
     );
 }
 
-// trace: F1-T109 review keamanan butir 2 (KEPUTUSAN-389), NFR-SEC (batas laju per pengguna, 4290001): percobaan
+// trace: F1-T109 review keamanan butir 2 (KEPUTUSAN-389), NFR-SEC (batas laju per pengguna, 1006): percobaan
 // pengajuan ulang berulang dibatasi per akun HR (10 per menit) sebelum menyentuh database atau audit; permintaan
 // yang dibatasi tidak menulis event, dan akun HR lain di perusahaan yang sama tidak ikut terbatasi.
 #[tokio::test(flavor = "multi_thread")]
@@ -456,17 +446,12 @@ async fn repeated_resubmissions_are_rate_limited_per_hr_account() {
     assert_eq!(first.status, 200, "{}", first.body);
     for _ in 0..9 {
         let r = resubmit(&w, &hr).await;
-        assert_eq!(
-            (r.status, code(&r).as_str()),
-            (409, "4090001"),
-            "{}",
-            r.body
-        );
+        assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
     }
     let limited = resubmit(&w, &hr).await;
     assert_eq!(
         (limited.status, code(&limited).as_str()),
-        (429, "4290001"),
+        (429, "1006"),
         "{}",
         limited.body
     );
@@ -479,10 +464,5 @@ async fn repeated_resubmissions_are_rate_limited_per_hr_account() {
     );
     assert_eq!(client_status(&w.app, c.id).await.1, 2);
     let r = resubmit(&w, &colleague).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
 }

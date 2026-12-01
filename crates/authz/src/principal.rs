@@ -47,7 +47,7 @@ pub type RevocationFuture<'a> =
     Pin<Box<dyn Future<Output = Result<bool, ResolveError>> + Send + 'a>>;
 
 /// Daftar sesi yang dicabut (ADR-011 butir 8, US-103 AC5, KU-10; DD A1.4 `session_revocation`).
-/// `Ok(true)` = sesi dicabut → `401` `4010001`; galat → `503` (tidak pernah dilewatkan). Konteks tanpa ID
+/// `Ok(true)` = sesi dicabut → `401` `2001`; galat → `503` (tidak pernah dilewatkan). Konteks tanpa ID
 /// sesi wajib dianggap dicabut.
 pub trait SessionGuard: Send + Sync {
     /// Apakah sesi `ctx.session_id()` sudah dicabut.

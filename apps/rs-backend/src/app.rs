@@ -359,7 +359,7 @@ async fn client_ip_middleware(
 /// - `PolicyRouter::finish` memeriksa saat start bahwa setiap rute punya kebijakan, kebijakan dapat
 ///   dipenuhi, dan realm yang dibutuhkan diterima validator token (galat = start gagal); lalu memasang
 ///   middleware penegak: rute tidak dikenal, metode tidak diizinkan, atau rute tanpa kebijakan dijawab
-///   `404` envelope (`4040001`). Registry `docs/05-response-codes.md` tidak memuat kode 405, dan 404 tidak
+///   `404` envelope (`3001`). Registry `docs/05-response-codes.md` tidak memuat kode 405, dan 404 tidak
 ///   membedakan "tidak ada" dari "tidak boleh" (KU-03).
 /// - Endpoint terautentikasi memakai `auth` (validasi token realm `admin` untuk backoffice dan realm `pasien`
 ///   untuk `/patient/v1`), `resolver` dan

@@ -188,7 +188,7 @@ impl Fixture {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"]
+    r.json()["metadata"]["rc"]
         .as_str()
         .unwrap_or_default()
         .to_string()
@@ -369,12 +369,12 @@ async fn whole_queue(f: &Fixture, token: &str) -> Vec<String> {
         assert_eq!(r.status, 200, "{}", r.body);
         assert_eq!(r.header("cache-control"), Some("no-store"));
         let j = r.json();
-        for item in j["data"].as_array().unwrap() {
+        for item in j["data"]["items"].as_array().unwrap() {
             assert!(item.get("npwp").is_none(), "antrean tanpa NPWP: {item}");
             out.push(item["corporate_client_id"].as_str().unwrap().to_string());
         }
-        if j["meta"]["has_more"] == true {
-            cursor = Some(j["meta"]["next_cursor"].as_str().unwrap().to_string());
+        if j["data"]["has_more"] == true {
+            cursor = Some(j["data"]["next_cursor"].as_str().unwrap().to_string());
         } else {
             break;
         }
@@ -406,14 +406,14 @@ async fn queue_lists_pending_submissions_oldest_first_without_npwp() {
     assert_eq!(pos(&rejected), None);
 
     let r = f.get(&format!("{BASE}?limit=0"), &tok).await;
-    assert_eq!((r.status, code(&r).as_str()), (422, "4220001"));
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"));
     let r = f.get(&format!("{BASE}?cursor=bukan-uuid"), &tok).await;
-    assert_eq!((r.status, code(&r).as_str()), (422, "4220001"));
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"));
     // Kursor lama yang hanya berisi ID perusahaan tidak lagi diterima (review T1 CR-035, DBA 3).
     let r = f
         .get(&format!("{BASE}?cursor={}", oldest.id.hyphenated()), &tok)
         .await;
-    assert_eq!((r.status, code(&r).as_str()), (422, "4220001"));
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"));
 }
 
 // trace: US-1902 AC1 (antrean berhalaman), US-1902 AC3 (pengajuan ulang = `submitted_at` baru), review T1 CR-035
@@ -439,13 +439,13 @@ async fn queue_cursor_keeps_its_position_when_the_cursor_company_is_resubmitted_
         let r = f.get(&path, &tok).await;
         assert_eq!(r.status, 200, "{}", r.body);
         let j = r.json();
-        let item = j["data"][0]["corporate_client_id"]
+        let item = j["data"]["items"][0]["corporate_client_id"]
             .as_str()
             .unwrap()
             .to_string();
         assert!(item != id_of(&y) && item != id_of(&z), "X harus lebih dulu");
-        assert_eq!(j["meta"]["has_more"], true);
-        cursor = Some(j["meta"]["next_cursor"].as_str().unwrap().to_string());
+        assert_eq!(j["data"]["has_more"], true);
+        cursor = Some(j["data"]["next_cursor"].as_str().unwrap().to_string());
         if item == id_of(&x) {
             break;
         }
@@ -471,11 +471,11 @@ async fn queue_cursor_keeps_its_position_when_the_cursor_company_is_resubmitted_
             .await;
         assert_eq!(r.status, 200, "{}", r.body);
         let j = r.json();
-        for item in j["data"].as_array().unwrap() {
+        for item in j["data"]["items"].as_array().unwrap() {
             rest.push(item["corporate_client_id"].as_str().unwrap().to_string());
         }
-        if j["meta"]["has_more"] == true {
-            cursor = Some(j["meta"]["next_cursor"].as_str().unwrap().to_string());
+        if j["data"]["has_more"] == true {
+            cursor = Some(j["data"]["next_cursor"].as_str().unwrap().to_string());
         } else {
             break;
         }
@@ -511,7 +511,7 @@ async fn detail_and_reason_list_show_company_data_documents_and_draft_reasons() 
 
     let r = f.get(REASONS, &tok).await;
     assert_eq!(r.status, 200, "{}", r.body);
-    let codes: Vec<String> = r.json()["data"]
+    let codes: Vec<String> = r.json()["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -632,7 +632,7 @@ async fn document_url_is_issued_only_after_e05_is_recorded() {
             &json!({}),
         )
         .await;
-    assert_eq!((r.status, code(&r).as_str()), (404, "4040001"));
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"));
     let bare = new_id();
     sqlx::query!(
         "INSERT INTO app.corporate_client \
@@ -653,7 +653,7 @@ async fn document_url_is_issued_only_after_e05_is_recorded() {
             &json!({}),
         )
         .await;
-    assert_eq!((r.status, code(&r).as_str()), (404, "4040001"));
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"));
     assert_eq!(
         outbox_total(&f).await,
         before,
@@ -671,7 +671,7 @@ async fn document_url_is_issued_only_after_e05_is_recorded() {
         .await;
     assert_eq!(
         (r.status, code(&r).as_str()),
-        (404, "4040001"),
+        (404, "3001"),
         "berkas kategori lain tidak dapat dibuka lewat endpoint dokumen perusahaan"
     );
 }
@@ -751,7 +751,7 @@ async fn rejection_requires_an_active_listed_reason() {
         let r = f
             .post(&format!("{BASE}/{}/reject", c.id), &tok, &body)
             .await;
-        assert_eq!((r.status, code(&r).as_str()), (422, "4220001"), "{body}");
+        assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{body}");
     }
     let r = request(
         f.addr,
@@ -760,7 +760,7 @@ async fn rejection_requires_an_active_listed_reason() {
         &[&format!("Authorization: Bearer {tok}")],
     )
     .await;
-    assert_eq!((r.status, code(&r).as_str()), (415, "4150001"));
+    assert_eq!((r.status, code(&r).as_str()), (415, "1004"));
     assert_eq!(
         client_status(&f, c.id).await,
         ("pending_verification".to_string(), 1)
@@ -777,7 +777,7 @@ async fn rejection_requires_an_active_listed_reason() {
     .await
     .unwrap();
     let r = f.reject(&tok, c.id, "company_data_mismatch").await;
-    let listed = f.get(REASONS, &tok).await.json()["data"]
+    let listed = f.get(REASONS, &tok).await.json()["data"]["items"]
         .as_array()
         .unwrap()
         .len();
@@ -789,7 +789,7 @@ async fn rejection_requires_an_active_listed_reason() {
     .execute(&f.pool)
     .await
     .unwrap();
-    assert_eq!((r.status, code(&r).as_str()), (422, "4220001"));
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"));
     assert_eq!(listed, 3, "kode nonaktif tidak ditawarkan");
     assert!(decisions(&f, c.id).await.is_empty());
 
@@ -845,7 +845,7 @@ async fn first_decision_wins_when_two_verifiers_decide_concurrently() {
             rb.body
         );
         let loser = if ra.status == 409 { &ra } else { &rb };
-        assert_eq!(code(loser), "4090001");
+        assert_eq!(code(loser), "3005");
         let stored = decisions(&f, c.id).await;
         assert_eq!(stored.len(), 1, "satu keputusan per putaran");
         let expected = if ra.status == 200 {
@@ -877,19 +877,14 @@ async fn first_decision_wins_when_two_verifiers_decide_concurrently() {
         f.approve(&tok, c.id).await,
         f.reject(&tok, c.id, "npwp_document_invalid").await,
     ] {
-        assert_eq!(
-            (r.status, code(&r).as_str()),
-            (409, "4090001"),
-            "{}",
-            r.body
-        );
+        assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
     }
     assert_eq!(client_status(&f, c.id).await.0, "active");
     assert_eq!(decisions(&f, c.id).await.len(), 1);
     // Perusahaan nonaktif juga tidak dapat diputuskan.
     let inactive = company(&f.pool, "inactive", 5).await;
     let r = f.approve(&tok, inactive.id).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090001"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"));
     assert!(decisions(&f, inactive.id).await.is_empty());
 }
 
@@ -946,7 +941,7 @@ async fn resubmission_after_rejection_opens_a_new_round() {
         ]
     );
     let r = f.reject(&t1, c.id, "nib_document_invalid").await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090001"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"));
 }
 
 // trace: DD A20 (NPWP Terbatas: tidak di log, payload audit, atau pesan galat), ADR-005, KEPUTUSAN-122
@@ -1050,7 +1045,7 @@ async fn call(f: &Fixture, e: &(&str, String, Option<Value>), token: Option<&str
 }
 
 // trace: US-1902 AC5 (admin tanpa sub-peran Verifikator → 403; akun HR → ditolak), KU-03, KU-10,
-// coding-standards §7.3 (tanpa token / realm lain → 401; akun nonaktif → 4010002; ID asing → 404; tanpa efek)
+// coding-standards §7.3 (tanpa token / realm lain → 401; akun nonaktif → 2004; ID asing → 404; tanpa efek)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn access_is_denied_to_everyone_but_active_verifiers() {
     let _g = SERIAL.lock().await;
@@ -1079,7 +1074,7 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
             let r = call(&f, &e, tok).await;
             assert_eq!(
                 (r.status, code(&r).as_str()),
-                (401, "4010001"),
+                (401, "2001"),
                 "{who} {} {}",
                 e.0,
                 e.1
@@ -1096,7 +1091,7 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
             let r = call(&f, &e, Some(&tok)).await;
             assert_eq!(
                 (r.status, code(&r).as_str()),
-                (403, "4030001"),
+                (403, "2003"),
                 "{role:?} {} {}",
                 e.0,
                 e.1
@@ -1115,7 +1110,7 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
         let r = call(&f, &e, Some(&f.admin_token(&sub))).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010002"),
+            (401, "2004"),
             "{} {}",
             e.0,
             e.1
@@ -1168,11 +1163,7 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
             ),
         ] {
             let r = call(&f, &(m, path.clone(), body), Some(&tok)).await;
-            assert_eq!(
-                (r.status, code(&r).as_str()),
-                (404, "4040001"),
-                "{m} {path}"
-            );
+            assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{m} {path}");
         }
     }
     assert!(decisions(&f, deleted.id).await.is_empty());

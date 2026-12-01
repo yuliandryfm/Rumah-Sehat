@@ -325,7 +325,7 @@ pub async fn world_with(files: Arc<FileStorage>) -> World {
 }
 
 pub fn code(r: &Resp) -> String {
-    r.json()["response_code"]
+    r.json()["metadata"]["rc"]
         .as_str()
         .unwrap_or_default()
         .to_string()
@@ -484,7 +484,7 @@ impl World {
         };
         let r = self.verifier_get(verifier, &path).await;
         assert_eq!(r.status, 200, "{}", r.body);
-        r.json()["data"]
+        r.json()["data"]["items"]
             .as_array()
             .unwrap()
             .iter()

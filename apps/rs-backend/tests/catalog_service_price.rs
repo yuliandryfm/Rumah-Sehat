@@ -328,11 +328,14 @@ impl World {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"].as_str().unwrap_or("").to_string()
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 fn items(r: &Resp) -> Vec<Value> {
-    r.json()["data"].as_array().unwrap().clone()
+    r.json()["data"]["items"].as_array().unwrap().clone()
 }
 
 fn find_item(list: &[Value], offer: Uuid) -> Option<&Value> {
@@ -362,7 +365,7 @@ async fn only_super_admin_can_write_the_master_other_sub_roles_are_denied_withou
         }
         let r = w.admin_call(&sub, "POST", SERVICE_TYPES, Some(&body)).await;
         assert_eq!(r.status, 403, "{role}: {}", r.body);
-        assert_eq!(code(&r), "4030001", "{role}");
+        assert_eq!(code(&r), "2003", "{role}");
         let r = w
             .admin_call(
                 &sub,
@@ -371,7 +374,7 @@ async fn only_super_admin_can_write_the_master_other_sub_roles_are_denied_withou
                 Some(&json!({"name": "Diubah"})),
             )
             .await;
-        assert_eq!((r.status, code(&r).as_str()), (403, "4030001"), "{role}");
+        assert_eq!((r.status, code(&r).as_str()), (403, "2003"), "{role}");
         let r = w
             .admin_call(
                 &sub,
@@ -380,7 +383,7 @@ async fn only_super_admin_can_write_the_master_other_sub_roles_are_denied_withou
                 Some(&json!({"delete_reason": "tidak boleh"})),
             )
             .await;
-        assert_eq!((r.status, code(&r).as_str()), (403, "4030001"), "{role}");
+        assert_eq!((r.status, code(&r).as_str()), (403, "2003"), "{role}");
         // Membaca daftar master tetap boleh untuk admin mana pun.
         assert_eq!(
             w.admin_call(&sub, "GET", SERVICE_TYPES, None).await.status,
@@ -421,12 +424,7 @@ async fn super_admin_manages_master_with_audit_and_soft_delete() {
     let r = w
         .admin_call(&verifier, "POST", SERVICE_TYPES, Some(&body))
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (403, "4030001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (403, "2003"), "{}", r.body);
 
     let r = w
         .admin_call(&manager, "POST", SERVICE_TYPES, Some(&body))
@@ -441,16 +439,11 @@ async fn super_admin_manages_master_with_audit_and_soft_delete() {
         .parse()
         .unwrap();
 
-    // Kode ganda = 409 4090501; kode salah format dan isian tak dikenal = 422.
+    // Kode ganda = 409 3501; kode salah format dan isian tak dikenal = 422.
     let r = w
         .admin_call(&manager, "POST", SERVICE_TYPES, Some(&body))
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090501"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3501"), "{}", r.body);
     for bad in [
         json!({"code": "Salah-Format", "name": "x"}),
         json!({"code": "ok_kode", "name": "   "}),
@@ -462,7 +455,7 @@ async fn super_admin_manages_master_with_audit_and_soft_delete() {
             .await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (422, "4220001"),
+            (422, "1001"),
             "{bad}: {}",
             r.body
         );
@@ -515,7 +508,7 @@ async fn super_admin_manages_master_with_audit_and_soft_delete() {
     assert_eq!(r.status, 200, "{}", r.body);
     let list = w.admin_call(&manager, "GET", SERVICE_TYPES, None).await;
     assert!(
-        !list.json()["data"]
+        !list.json()["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -761,7 +754,7 @@ async fn price_input_is_validated_and_unknown_or_deleted_objects_are_not_found()
         let r = w.admin_call(&super_admin, "PUT", &path, Some(&bad)).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (422, "4220001"),
+            (422, "1001"),
             "{bad}: {}",
             r.body
         );
@@ -799,7 +792,7 @@ async fn price_input_is_validated_and_unknown_or_deleted_objects_are_not_found()
         format!("{PARTNERS}/{partner}/services/bukan-uuid"),
     ] {
         let r = w.admin_call(&super_admin, "PUT", &p, Some(&ok_body)).await;
-        assert_eq!((r.status, code(&r).as_str()), (404, "4040001"), "{p}");
+        assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{p}");
     }
     let r = w
         .admin_call(
@@ -821,13 +814,8 @@ async fn price_input_is_validated_and_unknown_or_deleted_objects_are_not_found()
             Some(&json!({"delete_reason": "usang"})),
         )
         .await;
-    // Masih dipilih rekanan (PUT harga batas atas di atas): hapus ditolak 409 4090503, tidak ada efek.
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090503"),
-        "{}",
-        r.body
-    );
+    // Masih dipilih rekanan (PUT harga batas atas di atas): hapus ditolak 409 3503, tidak ada efek.
+    assert_eq!((r.status, code(&r).as_str()), (409, "3503"), "{}", r.body);
     let still = sqlx::query_scalar!(
         "SELECT deleted_at IS NULL AS \"aktif!\" FROM app.service_type WHERE id = $1",
         st
@@ -947,7 +935,7 @@ async fn every_backoffice_endpoint_rejects_missing_tokens_other_realms_inactive_
                 },
             };
             assert_eq!(r.status, 401, "{m} {p} {label}: {}", r.body);
-            assert_eq!(r.header("content-type"), Some("application/problem+json"));
+            assert_eq!(r.header("content-type"), Some("application/json"));
         }
     }
     // Harga, daftar rekanan, dan layanan rekanan: hanya Super Admin (KEPUTUSAN-578). Sub-peran lain (termasuk
@@ -964,7 +952,7 @@ async fn every_backoffice_endpoint_rejects_missing_tokens_other_realms_inactive_
         ] {
             let r = w.admin_call(sub, m, p, body).await;
             assert_eq!(r.status, 403, "{m} {p} {label}: {}", r.body);
-            assert_eq!(code(&r), "4030001", "{m} {p} {label}");
+            assert_eq!(code(&r), "2003", "{m} {p} {label}");
         }
     }
     let offers = sqlx::query_scalar!(
@@ -988,7 +976,7 @@ async fn every_backoffice_endpoint_rejects_missing_tokens_other_realms_inactive_
             let r = w.admin_call(sub, m, p, Some(b)).await;
             assert_eq!(
                 (r.status, code(&r).as_str()),
-                (403, "4030001"),
+                (403, "2003"),
                 "{m} {p} {label}"
             );
         }
@@ -1262,7 +1250,7 @@ async fn participant_range_is_part_of_the_price_history_and_checked_in_the_datab
             .await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (422, "4220001"),
+            (422, "1001"),
             "{min}-{max}: {}",
             r.body
         );
@@ -1320,7 +1308,7 @@ async fn concurrent_price_changes_keep_history_and_audit_consistent_with_the_eff
         .unwrap()
         .parse()
         .unwrap();
-    // Dua belas perubahan bersamaan dengan harga berbeda; setiap jawaban 200 atau 409 4090502.
+    // Dua belas perubahan bersamaan dengan harga berbeda; setiap jawaban 200 atau 409 3502.
     let mut tasks = Vec::new();
     for i in 0..12_i64 {
         let w = Arc::clone(&w);
@@ -1343,7 +1331,7 @@ async fn concurrent_price_changes_keep_history_and_audit_consistent_with_the_eff
         let (status, rc, price) = t.await.unwrap();
         match status {
             200 => accepted.push(price),
-            409 => assert_eq!(rc, "4090502"),
+            409 => assert_eq!(rc, "3502"),
             other => panic!("status tak terduga {other}"),
         }
     }

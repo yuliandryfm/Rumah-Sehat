@@ -267,7 +267,7 @@ describe("StatusVerifikasi: keadaan lain", () => {
     ]);
   });
 
-  test("perusahaan Aktif (4090112 saat memuat) → badge Aktif dan tautan ke Beranda, tanpa isian unggah", async () => {
+  test("perusahaan Aktif (3112 saat memuat) → badge Aktif dan tautan ke Beranda, tanpa isian unggah", async () => {
     render(<StatusVerifikasi csrfToken="t" klien={klien({ muat: () => ok({ jenis: "aktif" as const }) })} />);
     expect(await screen.findByText("Perusahaan Anda sudah terverifikasi")).toBeDefined();
     expect(screen.getByText("Aktif")).toBeDefined();
@@ -288,7 +288,7 @@ describe("StatusVerifikasi: keadaan lain", () => {
     });
   });
 
-  test("negatif: akun nonaktif (401 4010002) → layar akun nonaktif", async () => {
+  test("negatif: akun nonaktif (401 2004) → layar akun nonaktif", async () => {
     render(<StatusVerifikasi csrfToken="t" klien={klien({ muat: () => gagal(401, RC.akunNonaktif) })} />);
     expect(await screen.findByRole("heading", { level: 1, name: "Akun nonaktif" })).toBeDefined();
   });

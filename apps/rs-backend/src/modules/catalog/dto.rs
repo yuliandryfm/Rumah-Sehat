@@ -237,12 +237,16 @@ envelope_schema!(
 envelope_schema!(
     /// Respons daftar jenis layanan.
     ServiceTypeListEnvelope {
-        items: ServiceTypeDto
+        items: ServiceTypeDto,
+        ServiceTypeListData
     }
 );
 envelope_schema!(
     /// Respons daftar rekanan.
-    PartnerListEnvelope { items: PartnerDto }
+    PartnerListEnvelope {
+        items: PartnerDto,
+        PartnerListData
+    }
 );
 envelope_schema!(
     /// Respons satu layanan rekanan.
@@ -253,7 +257,8 @@ envelope_schema!(
 envelope_schema!(
     /// Respons daftar layanan rekanan.
     PartnerServiceListEnvelope {
-        items: PartnerServiceDto
+        items: PartnerServiceDto,
+        PartnerServiceListData
     }
 );
 envelope_schema!(
@@ -263,6 +268,7 @@ envelope_schema!(
 envelope_schema!(
     /// Respons katalog korporat.
     CatalogEnvelope {
-        items: CatalogItemDto
+        items: CatalogItemDto,
+        CatalogData
     }
 );

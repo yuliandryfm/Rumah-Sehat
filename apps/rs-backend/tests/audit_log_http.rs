@@ -278,7 +278,7 @@ async fn seed(bodies: Vec<EventBody>) -> Vec<String> {
 
 fn data_ids(r: &Resp) -> Vec<String> {
     assert_eq!(r.status, 200, "{}", r.body);
-    r.json()["data"]
+    r.json()["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -287,7 +287,7 @@ fn data_ids(r: &Resp) -> Vec<String> {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"]
+    r.json()["metadata"]["rc"]
         .as_str()
         .unwrap_or_default()
         .to_string()
@@ -318,8 +318,8 @@ async fn list_is_newest_first_and_pages_with_a_keyset_cursor() {
 
     let all = f.get(&format!("{base}&limit=100"), &t).await;
     assert_eq!(data_ids(&all), rev(ids.clone()));
-    assert_eq!(all.json()["meta"]["has_more"], false);
-    assert!(all.json()["meta"]["next_cursor"].is_null());
+    assert_eq!(all.json()["data"]["has_more"], false);
+    assert!(all.json()["data"]["next_cursor"].is_null());
     assert_eq!(all.header("cache-control"), Some("no-store"));
 
     let mut seen = Vec::new();
@@ -335,7 +335,7 @@ async fn list_is_newest_first_and_pages_with_a_keyset_cursor() {
         assert!(got.len() <= 3);
         seen.extend(got);
         pages += 1;
-        let meta = r.json()["meta"].clone();
+        let meta = r.json()["data"].clone();
         if meta["has_more"] == true {
             cursor = Some(meta["next_cursor"].as_str().unwrap().to_string());
         } else {
@@ -353,11 +353,11 @@ async fn list_is_newest_first_and_pages_with_a_keyset_cursor() {
     // Tepat satu halaman penuh: has_more false (batas halaman benar).
     let exact = f.get(&format!("{base}&limit=7"), &t).await;
     assert_eq!(data_ids(&exact).len(), 7);
-    assert_eq!(exact.json()["meta"]["has_more"], false);
+    assert_eq!(exact.json()["data"]["has_more"], false);
 
     // Event baru yang masuk di tengah penelusuran tidak menggeser halaman berikutnya (keyset, bukan offset).
     let first = f.get(&format!("{base}&limit=3"), &t).await;
-    let next = first.json()["meta"]["next_cursor"]
+    let next = first.json()["data"]["next_cursor"]
         .as_str()
         .unwrap()
         .to_string();
@@ -549,7 +549,7 @@ async fn invalid_or_injection_shaped_filters_are_rejected_without_a_search() {
     ] {
         let r = f.get(&format!("{LIST}?{q}"), &t).await;
         assert_eq!(r.status, 422, "{q}: {}", r.body);
-        assert_eq!(code(&r), "4220001", "{q}");
+        assert_eq!(code(&r), "1001", "{q}");
         // Pesan galat tidak memantulkan masukan.
         assert!(!r.body.contains("drop table"), "{q}");
     }
@@ -706,7 +706,7 @@ async fn unknown_or_malformed_event_ids_are_not_found() {
     ] {
         let r = f.get(&format!("{LIST}/{id}"), &t).await;
         assert_eq!(r.status, 404, "{id}");
-        assert_eq!(code(&r), "4040001");
+        assert_eq!(code(&r), "3001");
     }
 }
 
@@ -809,7 +809,7 @@ async fn there_is_no_way_to_change_or_delete_audit_events() {
         for method in ["POST", "PUT", "PATCH", "DELETE"] {
             let r = request(f.addr, method, &path, &[&auth]).await;
             assert_eq!(r.status, 404, "{method} {path}");
-            assert_eq!(code(&r), "4040001");
+            assert_eq!(code(&r), "3001");
         }
     }
     // Event tetap sama dan tidak ada rute selain GET yang terdaftar untuk audit log.
@@ -844,7 +844,7 @@ async fn audit_log_is_unavailable_without_a_configured_reader_and_leaks_nothing(
     for p in [LIST.to_string(), format!("{LIST}/{id}"), SYNC.to_string()] {
         let r = f.get(&p, &t).await;
         assert_eq!(r.status, 503, "{p}");
-        assert_eq!(code(&r), "5030001");
+        assert_eq!(code(&r), "9003");
         assert!(!r.body.contains(&id));
     }
     // Pembaca tak terjangkau sama dengan 503, bukan 500 atau daftar kosong.
@@ -896,7 +896,7 @@ async fn audit_log_is_unavailable_without_a_configured_reader_and_leaks_nothing(
     )
     .await;
     assert_eq!(r.status, 503);
-    assert_eq!(code(&r), "5030001");
+    assert_eq!(code(&r), "9003");
 }
 
 #[tokio::test]
@@ -979,7 +979,7 @@ async fn audit_routes_are_rate_limited_per_account() {
     }
     let r = f.get(LIST, &a).await;
     assert_eq!(r.status, 429);
-    assert_eq!(code(&r), "4290001");
+    assert_eq!(code(&r), "1006");
     // Semua rute audit berbagi satu anggaran per akun; akun lain tidak terdampak.
     assert_eq!(f.get(SYNC, &a).await.status, 429);
     assert_eq!(f.get(&format!("{LIST}/{}", new_id()), &a).await.status, 429);
@@ -1259,7 +1259,7 @@ async fn export_event_is_recorded_before_any_file_and_a_failed_write_yields_no_f
     .await;
     let r = f.get(&format!("{EXPORT}?object_type={ot}"), &t).await;
     assert_eq!(r.status, 500, "{}", r.body);
-    assert_eq!(code(&r), "5000001");
+    assert_eq!(code(&r), "9001");
     assert!(
         !r.body.contains("event_id")
             && !r.body.contains("uji_aksi")
@@ -1304,7 +1304,7 @@ async fn export_over_the_row_limit_is_refused_instead_of_truncated() {
 
     let over = f.get(&format!("{EXPORT}?object_type={ot}"), &t).await;
     assert_eq!(over.status, 422, "{}", over.body);
-    assert_eq!(code(&over), "4220001");
+    assert_eq!(code(&over), "1001");
     assert!(
         !over.body.contains("occurred_at") && over.header("content-disposition").is_none(),
         "tidak ada berkas terpotong"
@@ -1348,7 +1348,7 @@ async fn export_rejects_bad_filters_and_paging_parameters_and_shares_the_rate_li
     ] {
         let r = f.get(&format!("{EXPORT}?{bad}"), &t).await;
         assert_eq!(r.status, 422, "{bad}: {}", r.body);
-        assert_eq!(code(&r), "4220001");
+        assert_eq!(code(&r), "1001");
     }
     // Nilai filter salah ditolak seperti di daftar; tiap percobaan memakai anggaran akun (3).
     for bad in [
@@ -1358,14 +1358,14 @@ async fn export_rejects_bad_filters_and_paging_parameters_and_shares_the_rate_li
     ] {
         let r = f.get(&format!("{EXPORT}?{bad}"), &t).await;
         assert_eq!(r.status, 422, "{bad}: {}", r.body);
-        assert_eq!(code(&r), "4220001");
+        assert_eq!(code(&r), "1001");
     }
     assert!(e12_payloads(auditor).await.is_empty());
     // Ekspor, daftar, dan hak ekspor berbagi satu anggaran per akun.
     for p in [EXPORT, LIST, EXPORT_ACCESS] {
         let r = f.get(p, &t).await;
         assert_eq!(r.status, 429, "{p}");
-        assert_eq!(code(&r), "4290001");
+        assert_eq!(code(&r), "1006");
     }
 }
 

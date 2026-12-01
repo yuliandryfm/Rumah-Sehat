@@ -111,7 +111,7 @@ pub(super) struct ListParams {
     pub(super) site_page: Option<SitePage>,
     /// Jenis konten (misalnya `site_text` untuk teks situs, CR-043).
     pub(super) content_type: Option<ContentType>,
-    /// Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (UUID).
     #[param(
         pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     )]
@@ -212,7 +212,10 @@ envelope_schema!(
 
 envelope_schema!(
     /// Bentuk dokumentasi respons daftar konten.
-    ContentListEnvelope { page: ContentDto }
+    ContentListEnvelope {
+        page: ContentDto,
+        ContentListData
+    }
 );
 
 envelope_schema!(
@@ -231,7 +234,7 @@ pub(super) struct PublicListParams {
     pub(super) site_page: Option<SitePage>,
     /// Jenis konten.
     pub(super) content_type: Option<ContentType>,
-    /// Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (UUID).
     #[param(
         pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     )]
@@ -300,7 +303,8 @@ envelope_schema!(
 envelope_schema!(
     /// Bentuk dokumentasi respons daftar konten publik.
     PublicContentListEnvelope {
-        page: PublicContentDto
+        page: PublicContentDto,
+        PublicContentListData
     }
 );
 
@@ -325,7 +329,8 @@ impl From<PublicSiteText> for PublicSiteTextDto {
 envelope_schema!(
     /// Bentuk dokumentasi respons teks situs tayang.
     PublicSiteTextListEnvelope {
-        items: PublicSiteTextDto
+        items: PublicSiteTextDto,
+        PublicSiteTextListData
     }
 );
 

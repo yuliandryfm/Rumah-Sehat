@@ -91,14 +91,14 @@ fn identity_response(
     request_body(content = KtpUploadSlotRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Slot unggah diterbitkan.", body = UploadSlotEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 413, description = "Ukuran melebihi 5.242.880 byte.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Kuota slot unggah per akun terlampaui (4290001).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Ukuran melebihi 5.242.880 byte.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Kuota slot unggah per akun terlampaui (1006).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn ktp_upload_slot(
@@ -138,9 +138,9 @@ async fn ktp_upload_slot(
     params(("care_recipient_id" = String, Path, description = "ID penerima layanan (UUID).")),
     responses(
         (status = 200, description = "Status identitas.", body = IdentityEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Penerima layanan tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Penerima layanan tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn get_identity(
@@ -169,31 +169,31 @@ async fn get_identity(
     request_body(content = IdentitySubmissionRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Pengajuan diterima; status Menunggu verifikasi.", body = SubmissionEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Penerima layanan atau slot unggah tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 4090202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 4090206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d).", body = ErrorEnvelope, content_type = "application/problem+json",
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Penerima layanan atau slot unggah tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 3202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d).", body = ErrorEnvelope, content_type = "application/json",
             examples(
                 ("submission_locked" = (summary = "Masih menunggu verifikasi", value = json!({
-                    "type": "https://problems.ruang-sehat.invalid/4090201",
-                    "response_code": "4090201",
-                    "response_description": "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan",
-                    "instance": "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions",
-                    "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+                    "metadata": {
+                        "rc": "3201",
+                        "message": "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan"
+                    },
+                    "data": {}
                 }))),
                 ("nik_unavailable" = (summary = "NIK tidak dapat dipakai", value = json!({
-                    "type": "https://problems.ruang-sehat.invalid/4090202",
-                    "response_code": "4090202",
-                    "response_description": "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda.",
-                    "instance": "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions",
-                    "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+                    "metadata": {
+                        "rc": "3202",
+                        "message": "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda."
+                    },
+                    "data": {}
                 })))
             )
         ),
-        (status = 413, description = "Berkas melebihi 5.242.880 byte.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Jenis berkas menurut isinya bukan JPG/PNG, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "NIK bukan 16 digit angka (4220001), slot tidak valid, atau berkas belum diunggah.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 413, description = "Berkas melebihi 5.242.880 byte.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Jenis berkas menurut isinya bukan JPG/PNG, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "NIK bukan 16 digit angka (1001), slot tidak valid, atau berkas belum diunggah.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn submit(
@@ -254,10 +254,10 @@ async fn submit(
     params(("care_recipient_id" = String, Path, description = "ID penerima layanan (UUID).")),
     responses(
         (status = 200, description = "Dibatalkan; status identitas sesudahnya.", body = IdentityEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Penerima layanan tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Tidak ada pengajuan dokumen yang menunggu, atau keputusan Verifikator tersimpan lebih dulu (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Penerima layanan tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Tidak ada pengajuan dokumen yang menunggu, atau keputusan Verifikator tersimpan lebih dulu (3005).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn cancel(

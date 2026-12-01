@@ -220,7 +220,7 @@ async fn image_is_public_only_while_content_is_live_and_served_without_metadata(
     assert_eq!(baseline.status, 404);
     let draft_view = request(f.addr, "GET", &image_path, &[]).await;
     assert_eq!(draft_view.status, 404);
-    assert_eq!(draft_view.json()["response_code"], "4040001");
+    assert_eq!(draft_view.json()["metadata"]["rc"], "3001");
 
     let s = f
         .send(
@@ -309,7 +309,7 @@ async fn image_upload_rejects_fake_type_size_wrong_owner_missing_alt_and_non_dra
         )
         .await;
     assert_eq!(r.status, 422);
-    assert_eq!(r.json()["errors"][0]["field"], "image_alt_text");
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "image_alt_text");
     // Slot milik admin lain = 404 (KU-03).
     let other = content_admin(&f.pool).await;
     let r = f
@@ -441,7 +441,7 @@ async fn public_image_endpoint_is_rate_limited() {
     );
     let r = request(f.addr, "GET", &p, &[]).await;
     assert_eq!(r.status, 429);
-    assert_eq!(r.json()["response_code"], "4290001");
+    assert_eq!(r.json()["metadata"]["rc"], "1006");
     // Anggaran konten publik terpisah dari anggaran gambar.
     let content = request(f.addr, "GET", "/v1/public/content/pages/contact", &[]).await;
     assert_ne!(content.status, 429);

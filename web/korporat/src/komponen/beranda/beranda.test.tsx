@@ -49,7 +49,7 @@ const KASUS: readonly (readonly [string, Muatan, string, string, string, string]
   ["dokumen belum lengkap", dokumen(ringkasan({ documents: DOK(true, false, false) })), "Lengkapi dokumen perusahaan", "Unggah dokumen", "/verifikasi", "Menunggu verifikasi"],
   ["menunggu verifikasi (dokumen lengkap)", dokumen(ringkasan({ complete: true, documents: DOK(true, true, true) })), "Dokumen sedang diperiksa", "Lihat status pemeriksaan", "/verifikasi", "Menunggu verifikasi"],
   ["ditolak", dokumen(ringkasan({ status: "rejected", complete: true, rejection_reason: "authority_proof_insufficient", documents: DOK(true, true, true) })), "Pengajuan perlu diperbaiki", "Perbaiki dan ajukan ulang", "/verifikasi", "Ditolak"],
-  ["aktif (4090112)", { jenis: "aktif" }, "Perusahaan Anda sudah aktif", "Undang rekan HR", "/kelola-hr", "Aktif"],
+  ["aktif (3112)", { jenis: "aktif" }, "Perusahaan Anda sudah aktif", "Undang rekan HR", "/kelola-hr", "Aktif"],
 ];
 
 describe("Beranda: satu status dan SATU tombol langkah berikutnya", () => {
@@ -94,7 +94,7 @@ describe("Beranda: satu status dan SATU tombol langkah berikutnya", () => {
 });
 
 describe("Beranda: galat", () => {
-  test("401 4010002 → layar akun nonaktif, tanpa tombol aksi Beranda", async () => {
+  test("401 2004 → layar akun nonaktif, tanpa tombol aksi Beranda", async () => {
     render(<Beranda csrfToken="t" klien={klien(() => gagal(401, RC.akunNonaktif))} />);
     expect(await screen.findByRole("heading", { level: 1, name: "Akun nonaktif" })).toBeDefined();
     expect(screen.queryByRole("link", { name: "Unggah dokumen" })).toBeNull();
@@ -135,8 +135,8 @@ describe("Beranda: status tak dikenal dan galat yang bukan milik Beranda", () =>
 
   test.each([
     ["403 (perusahaan belum aktif)", () => gagal(403)],
-    ["409 4090115", () => gagal(409, RC.ajukanUlangBelumLengkap)],
-    ["409 4090001", () => gagal(409, RC.konflikStatus)],
+    ["409 3115", () => gagal(409, RC.ajukanUlangBelumLengkap)],
+    ["409 3005", () => gagal(409, RC.konflikStatus)],
   ])("%s → pesan Beranda biasa dengan 'Coba lagi', bukan pesan halaman lain", async (_n, galatnya) => {
     render(<Beranda csrfToken="t" klien={klien(galatnya)} />);
     expect(await screen.findByText("Beranda belum bisa dimuat")).toBeDefined();

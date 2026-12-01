@@ -122,7 +122,7 @@ describe("galat API", () => {
 });
 
 const json = (status: number, badan: unknown) =>
-  new Response(JSON.stringify(badan), { status, headers: { "content-type": status < 400 ? "application/json" : "application/problem+json" } });
+  new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } });
 
 describe("klien CMS lewat BFF", () => {
   test("daftar: path /bff/backoffice/v1/contents, saringan, dan X-CSRF-Token; tanpa Authorization", async () => {

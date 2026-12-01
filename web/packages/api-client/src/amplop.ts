@@ -3,35 +3,35 @@
 
 /** Kode respons yang dipakai layar. `amplop.test.ts` memastikan setiap kode terdaftar di docs/05-response-codes.md. */
 export const RC = {
-  sukses: "2000000",
-  dataTidakValid: "4220001",
-  jenisBerkasTidakDidukung: "4150001",
-  terlaluBanyakPermintaan: "4290001",
-  belumLogin: "4010001",
-  tidakDiizinkan: "4030001",
-  akunNonaktif: "4010002",
-  csrfDitolak: "4030101",
-  tidakDitemukan: "4040001",
-  konflikStatus: "4090001",
-  aksiAkunSendiri: "4090101",
-  superAdminTerakhir: "4090102",
-  auditorTerakhir: "4090103",
-  hrAktifTerakhir: "4090105",
-  teksPersetujuanBerubah: "4090106",
-  nibTerdaftar: "4090110",
-  emailHrDipakai: "4090111",
-  dokumenTidakDapatDikelola: "4090112",
-  dokumenBelumLengkap: "4090113",
-  dokumenBerubah: "4090114",
-  ajukanUlangBelumLengkap: "4090115",
-  nibDipakaiAktif: "4090116",
-  nikTerpakai: "4090203",
-  sudahDiputuskan: "4090204",
-  pemisahanTugas: "4090205",
-  kodeLayananDipakai: "4090501",
-  hargaBerubah: "4090502",
-  layananMasihDipilih: "4090503",
-  penerusanTiketNonaktif: "4031101",
+  sukses: "0000",
+  dataTidakValid: "1001",
+  jenisBerkasTidakDidukung: "1004",
+  terlaluBanyakPermintaan: "1006",
+  belumLogin: "2001",
+  tidakDiizinkan: "2003",
+  akunNonaktif: "2004",
+  csrfDitolak: "2005",
+  tidakDitemukan: "3001",
+  konflikStatus: "3005",
+  aksiAkunSendiri: "3101",
+  superAdminTerakhir: "3102",
+  auditorTerakhir: "3103",
+  hrAktifTerakhir: "3105",
+  teksPersetujuanBerubah: "3106",
+  nibTerdaftar: "3110",
+  emailHrDipakai: "3111",
+  dokumenTidakDapatDikelola: "3112",
+  dokumenBelumLengkap: "3113",
+  dokumenBerubah: "3114",
+  ajukanUlangBelumLengkap: "3115",
+  nibDipakaiAktif: "3116",
+  nikTerpakai: "3203",
+  sudahDiputuskan: "3204",
+  pemisahanTugas: "3205",
+  kodeLayananDipakai: "3501",
+  hargaBerubah: "3502",
+  layananMasihDipilih: "3503",
+  penerusanTiketNonaktif: "3702",
 } as const;
 
 /** Galat satu isian (`errors[]`). Bidang yang tidak berupa teks dilewati. */
@@ -62,13 +62,13 @@ const teks = (nilai: unknown): string | null => (typeof nilai === "string" && ni
 
 /** Galat dari isi respons mana pun (isi yang bukan format API menghasilkan `kode: null`). */
 export function bacaGalat(badan: unknown): GalatApi {
-  const b = objek(badan);
+  const m = objek(objek(badan)["metadata"]);
   const errors: GalatIsianApi[] = [];
-  for (const e of Array.isArray(b["errors"]) ? (b["errors"] as unknown[]) : []) {
+  for (const e of Array.isArray(m["errors"]) ? (m["errors"] as unknown[]) : []) {
     const { field, message, code } = objek(e);
     if (typeof field === "string" && typeof message === "string") errors.push({ field, message, code: teks(code) ?? "" });
   }
-  return { kode: teks(b["response_code"]), pesan: teks(b["response_description"]), errors };
+  return { kode: teks(m["rc"]), pesan: teks(m["message"]), errors };
 }
 
 /** Pesan pertama per isian dari `errors[]`. */
@@ -87,8 +87,8 @@ export function bacaData(badan: unknown): unknown {
 
 /** Butir daftar dari isi respons, atau `null` bila bentuknya bukan daftar. */
 export function bacaDaftar(badan: unknown): readonly unknown[] | null {
-  const d = bacaData(badan);
-  return Array.isArray(d) ? (d as unknown[]) : null;
+  const items = objek(bacaData(badan))["items"];
+  return Array.isArray(items) ? (items as unknown[]) : null;
 }
 
 /** Butir daftar dari isi respons (kosong bila bentuknya bukan daftar). */
@@ -98,6 +98,6 @@ export function bacaItems(badan: unknown): readonly unknown[] {
 
 /** Daftar berpaginasi kursor. */
 export function bacaHalaman<T>(badan: unknown): HalamanApi<T> {
-  const meta = objek(objek(badan)["meta"]);
-  return { items: bacaItems(badan) as readonly T[], hasMore: meta["has_more"] === true, nextCursor: teks(meta["next_cursor"]) };
+  const data = objek(bacaData(badan));
+  return { items: bacaItems(badan) as readonly T[], hasMore: data["has_more"] === true, nextCursor: teks(data["next_cursor"]) };
 }

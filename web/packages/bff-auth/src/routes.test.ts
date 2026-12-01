@@ -191,13 +191,13 @@ describe("login dan callback (trace: ADR-011 butir 7)", () => {
 });
 
 describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)", () => {
-  test("tanpa header CSRF → 403 4030101, API tidak dipanggil", async () => {
+  test("tanpa header CSRF → 403 2005, API tidak dipanggil", async () => {
     await login();
     const n = api.requests.length;
     const r = await bffGet("/bff/v1/admin/akun");
     expect(r.res.status).toBe(403);
-    expect(json(r.body)["response_code"]).toBe("4030101");
-    expect(r.res.headers.get("content-type")).toBe("application/problem+json");
+    expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe("2005");
+    expect(r.res.headers.get("content-type")).toBe("application/json");
     expect(api.requests.length).toBe(n);
     expect(events.some((e) => e.event === "bff_csrf_rejected" && e.fields["reason"] === "token_mismatch")).toBe(true);
   });
@@ -294,7 +294,7 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
     const n = api.requests.length;
     const r = await bffGet(path, { "x-csrf-token": csrf });
     expect(r.res.status).toBe(404);
-    expect(json(r.body)["response_code"]).toBe("4040001");
+    expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe("3001");
     expect(api.requests.length).toBe(n);
   });
 
@@ -310,27 +310,27 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
     expect(api.requests.length).toBe(n);
   });
 
-  test("API Rust tidak merespons dalam batas waktu → 503 5030001", async () => {
+  test("API Rust tidak merespons dalam batas waktu → 503 9003", async () => {
     const csrf = await login();
     api.next = { delayMs: 3_000 };
     const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
     expect(r.res.status).toBe(503);
-    expect(json(r.body)["response_code"]).toBe("5030001");
+    expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe("9003");
   });
 
   test.each([
-    [400, "4000001"],
-    [401, "4010001"],
-    [403, "4030001"],
-    [404, "4040001"],
-    [409, "4000001"],
-    [413, "4130001"],
-    [415, "4150001"],
-    [429, "4290001"],
-    [500, "5000001"],
-    [502, "5030001"],
-    [503, "5030001"],
-    [504, "5030001"],
+    [400, "1003"],
+    [401, "2001"],
+    [403, "2003"],
+    [404, "3001"],
+    [409, "1003"],
+    [413, "1005"],
+    [415, "1004"],
+    [429, "1006"],
+    [500, "9001"],
+    [502, "9003"],
+    [503, "9003"],
+    [504, "9003"],
   ])("galat upstream %i tanpa isi JSON → format API, status tetap, isi asli tidak bocor", async (status, kode) => {
     const csrf = await login();
     api.next = {
@@ -341,8 +341,8 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
     const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
     expect(r.res.status).toBe(status);
     expect(r.body).not.toContain("rahasia");
-    expect(json(r.body)["response_code"]).toBe(kode);
-    expect(r.res.headers.get("content-type")).toBe("application/problem+json");
+    expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe(kode);
+    expect(r.res.headers.get("content-type")).toBe("application/json");
     expect(r.res.headers.get("cache-control")).toBe("no-store");
     expect(r.res.headers.get("etag")).toBeNull();
     expect(r.res.headers.get("content-disposition")).toBeNull();
@@ -360,8 +360,8 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
 
   test("envelope galat API Rust diteruskan apa adanya", async () => {
     const csrf = await login();
-    const envelope = '{"type":"x","response_code":"4040001","response_description":"Data tidak ditemukan","correlation_id":"c"}';
-    api.next = { status: 404, headers: { "content-type": "application/problem+json" }, body: envelope };
+    const envelope = '{"metadata":{"rc":"3001","message":"Data tidak ditemukan"},"data":{}}';
+    api.next = { status: 404, headers: { "content-type": "application/json" }, body: envelope };
     const r = await bffGet("/bff/v1/admin/akun/9", { "x-csrf-token": csrf });
     expect(r.res.status).toBe(404);
     expect(r.body).toBe(envelope);
@@ -369,10 +369,10 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
 });
 
 describe("batas sesi dan pencabutan (trace: ADR-011 butir 7-8, NFR-SEC-04, KU-10)", () => {
-  test("tanpa sesi → 401 4010001", async () => {
+  test("tanpa sesi → 401 2001", async () => {
     const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": "A".repeat(43) });
     expect(r.res.status).toBe(401);
-    expect(json(r.body)["response_code"]).toBe("4010001");
+    expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe("2001");
   });
 
   test("tidak aktif 30 menit → 401, cookie dihapus, sesi server terhapus", async () => {
@@ -429,7 +429,7 @@ describe("batas sesi dan pencabutan (trace: ADR-011 butir 7-8, NFR-SEC-04, KU-10
 
   test("API Rust menjawab 401 (akun nonaktif/sesi dicabut, KU-10) → sesi BFF diakhiri", async () => {
     const csrf = await login();
-    api.next = { status: 401, headers: { "content-type": "application/problem+json" }, body: '{"response_code":"4010001"}' };
+    api.next = { status: 401, headers: { "content-type": "application/json" }, body: '{"metadata":{"rc":"2001","message":"Belum login atau sesi berakhir"},"data":{}}' };
     const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
     expect(r.res.status).toBe(401);
     expect(r.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(true);

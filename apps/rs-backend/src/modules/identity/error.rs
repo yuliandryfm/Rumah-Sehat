@@ -1,12 +1,12 @@
 //! Galat modul `identity` dan pemetaannya ke kode terdaftar (coding-standards §3.2,
 //! docs/05-response-codes.md §3 dan §6 modul 01).
 //!
-//! Kode spesifik modul (F1-T65, US-208): `4090101` aksi atas akun sendiri (AC3, AC5), `4090102` Super Admin
-//! aktif terakhir (AC2), `4090103` Auditor aktif terakhir (AC7). Pemisahan tugas Auditor (AC6) memakai
-//! `4220001` dengan galat isian `sub_roles`/`auditor_exclusive`.
+//! Kode spesifik modul (F1-T65, US-208): `3101` aksi atas akun sendiri (AC3, AC5), `3102` Super Admin
+//! aktif terakhir (AC2), `3103` Auditor aktif terakhir (AC7). Pemisahan tugas Auditor (AC6) memakai
+//! `1001` dengan galat isian `sub_roles`/`auditor_exclusive`.
 //!
-//! F1-T107 (US-1904 AC2): HR menonaktifkan dirinya sendiri memakai `4090101` yang sama `[ASUMSI]`; HR aktif
-//! terakhir perusahaan `4090105`.
+//! F1-T107 (US-1904 AC2): HR menonaktifkan dirinya sendiri memakai `3101` yang sama `[ASUMSI]`; HR aktif
+//! terakhir perusahaan `3105`.
 
 use super::admin_domain::AdminRuleViolation;
 use super::corporate_hr_domain::HrRuleViolation;
@@ -164,7 +164,7 @@ pub enum RegistrationError {
     RateLimited,
     /// Isian tidak valid (422), termasuk persetujuan wajib tidak dipilih (US-101 AC4).
     Validation(Vec<FieldError>),
-    /// Versi teks persetujuan atau butirnya bukan milik versi berlaku (409 `4090104`); klien memuat ulang teks.
+    /// Versi teks persetujuan atau butirnya bukan milik versi berlaku (409 `3104`); klien memuat ulang teks.
     ConsentOutdated,
     /// Keycloak, database, atau teks persetujuan tidak tersedia (503); dapat dicoba lagi (KU-02).
     Unavailable,
@@ -212,12 +212,12 @@ mod tests {
     #[test]
     fn registration_errors_map_to_registered_codes() {
         for (e, code) in [
-            (RegistrationError::BadRequest, "4000001"),
-            (RegistrationError::UnsupportedMediaType, "4150001"),
-            (RegistrationError::RateLimited, "4290001"),
-            (RegistrationError::Validation(vec![]), "4220001"),
-            (RegistrationError::ConsentOutdated, "4090104"),
-            (RegistrationError::Unavailable, "5030001"),
+            (RegistrationError::BadRequest, "1003"),
+            (RegistrationError::UnsupportedMediaType, "1004"),
+            (RegistrationError::RateLimited, "1006"),
+            (RegistrationError::Validation(vec![]), "1001"),
+            (RegistrationError::ConsentOutdated, "3104"),
+            (RegistrationError::Unavailable, "9003"),
         ] {
             assert_eq!(e.response_code().as_str(), code);
         }
@@ -225,42 +225,39 @@ mod tests {
 
     #[test]
     fn errors_map_to_registered_codes() {
-        assert_eq!(IdentityError::Database.response_code().as_str(), "5030001");
+        assert_eq!(IdentityError::Database.response_code().as_str(), "9003");
         assert_eq!(
             IdentityError::CacheUnavailable.response_code().as_str(),
-            "5030001"
+            "9003"
         );
         assert_eq!(
             IdentityError::InvalidRevocation.response_code().as_str(),
-            "5000001"
+            "9001"
         );
         let code = |v: AdminRuleViolation| IdentityError::from(v).response_code().as_str();
-        assert_eq!(code(AdminRuleViolation::SelfRoleChange), "4090101");
-        assert_eq!(code(AdminRuleViolation::SelfDeactivation), "4090101");
-        assert_eq!(code(AdminRuleViolation::LastSuperAdmin), "4090102");
-        assert_eq!(code(AdminRuleViolation::LastAuditor), "4090103");
-        assert_eq!(code(AdminRuleViolation::ActorNotSuperAdmin), "4030001");
-        assert_eq!(code(AdminRuleViolation::TargetInactive), "4090001");
-        assert_eq!(code(AdminRuleViolation::AuditorNotExclusive), "4220001");
-        assert_eq!(IdentityError::NotFound.response_code().as_str(), "4040001");
+        assert_eq!(code(AdminRuleViolation::SelfRoleChange), "3101");
+        assert_eq!(code(AdminRuleViolation::SelfDeactivation), "3101");
+        assert_eq!(code(AdminRuleViolation::LastSuperAdmin), "3102");
+        assert_eq!(code(AdminRuleViolation::LastAuditor), "3103");
+        assert_eq!(code(AdminRuleViolation::ActorNotSuperAdmin), "2003");
+        assert_eq!(code(AdminRuleViolation::TargetInactive), "3005");
+        assert_eq!(code(AdminRuleViolation::AuditorNotExclusive), "1001");
+        assert_eq!(IdentityError::NotFound.response_code().as_str(), "3001");
         let hr = |v: HrRuleViolation| IdentityError::HrRule(v).response_code().as_str();
-        assert_eq!(hr(HrRuleViolation::SelfDeactivation), "4090101");
-        assert_eq!(hr(HrRuleViolation::LastActiveHr), "4090105");
-        assert_eq!(hr(HrRuleViolation::TargetInactive), "4090001");
-        assert_eq!(hr(HrRuleViolation::TargetProvisioning), "4090001");
-        assert_eq!(
-            IdentityError::BadRequest.response_code().as_str(),
-            "4000001"
-        );
+        assert_eq!(hr(HrRuleViolation::SelfDeactivation), "3101");
+        assert_eq!(hr(HrRuleViolation::LastActiveHr), "3105");
+        assert_eq!(hr(HrRuleViolation::TargetInactive), "3005");
+        assert_eq!(hr(HrRuleViolation::TargetProvisioning), "3005");
+        assert_eq!(IdentityError::BadRequest.response_code().as_str(), "1003");
         assert_eq!(
             IdentityError::UnsupportedMediaType.response_code().as_str(),
-            "4150001"
+            "1004"
         );
-        assert_eq!(hr(HrRuleViolation::TargetNotFound), "4040001");
-        assert_eq!(hr(HrRuleViolation::ActorNotActive), "4010001");
+        assert_eq!(hr(HrRuleViolation::TargetNotFound), "3001");
+        assert_eq!(hr(HrRuleViolation::ActorNotActive), "2001");
         assert_eq!(
             IdentityError::IdentityProvider.response_code().as_str(),
-            "5020001"
+            "4002"
         );
     }
 
@@ -287,7 +284,8 @@ mod tests {
             codes::LAST_AUDITOR,
             codes::LAST_ACTIVE_CORPORATE_HR,
         ] {
-            assert!(c.as_str().starts_with("40901"), "{}", c.as_str());
+            assert!(c.as_str().starts_with("31"), "{}", c.as_str());
+            assert_eq!(c.http_status().as_u16(), 409, "{}", c.as_str());
         }
     }
 }

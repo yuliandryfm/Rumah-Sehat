@@ -359,7 +359,7 @@ pub(super) async fn current_price(
 /// Harga baru berlaku segera: `effective_from = clock_timestamp()`. Dipanggil setelah `lock_offer` (baris pilihan
 /// layanan terkunci), dan hanya menyisip bila belum ada baris harga yang belum terhapus dengan waktu berlaku sama
 /// atau lebih baru dari instan ini (mis. harga bertanggal mendatang, atau perubahan lain pada instan yang sama).
-/// `false` = tidak disisip; pemanggil menjawab `409` `4090502` (review DBA F-01, KEPUTUSAN-570).
+/// `false` = tidak disisip; pemanggil menjawab `409` `3502` (review DBA F-01, KEPUTUSAN-570).
 pub(super) async fn insert_price(
     conn: &mut PgConnection,
     id: Uuid,

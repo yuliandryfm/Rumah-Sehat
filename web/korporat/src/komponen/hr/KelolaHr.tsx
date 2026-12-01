@@ -28,8 +28,8 @@ export interface KelolaHrProps {
 
 /**
  * Kelola HR (wireframe K01 layar 10, US-1904 AC2/AC3/AC5): daftar anggota HR perusahaan pemanggil dan
- * penonaktifan dengan konfirmasi dampak. Penolakan invarian server (HR aktif terakhir 4090105, diri sendiri
- * 4090101) ditampilkan apa adanya sebagai galat, bukan dicegah diam-diam di klien: server yang memutuskan.
+ * penonaktifan dengan konfirmasi dampak. Penolakan invarian server (HR aktif terakhir 3105, diri sendiri
+ * 3101) ditampilkan apa adanya sebagai galat, bukan dicegah diam-diam di klien: server yang memutuskan.
  * Konfirmasi memakai panel sebaris (bukan dialog modal): fokus pindah ke panel dan kembali ke tombol pemicu
  * saat dibatalkan. "Undang HR" (AC2) membuka formulir email sebaris; jawaban 202 server seragam untuk email baru
  * dan email terpakai, dan UI menampilkan satu pesan tetap tanpa menyebut email (anti-enumerasi, KEPUTUSAN-306).

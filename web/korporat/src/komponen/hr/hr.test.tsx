@@ -1,5 +1,5 @@
 import { RC } from "@rs/api-client";
-import { amplop, amplopGalat } from "@rs/api-client/testing";
+import { amplop, amplopDaftar, amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halamanKelola from "../../app/(terautentikasi)/kelola-hr/page.tsx";
@@ -112,7 +112,7 @@ describe("KelolaHr", () => {
     expect(await screen.findByText(/Akses sudah ditutup; sesi masuknya diakhiri menyusul/)).toBeDefined();
   });
 
-  test("negatif: HR aktif terakhir (409 4090105) → galat tampil, daftar tetap, tidak ada pesan berhasil", async () => {
+  test("negatif: HR aktif terakhir (409 3105) → galat tampil, daftar tetap, tidak ada pesan berhasil", async () => {
     const nonaktifkan = () => gagal(409, RC.hrAktifTerakhir);
     render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
@@ -125,7 +125,7 @@ describe("KelolaHr", () => {
     expect(screen.getByRole("button", { name: "Nonaktifkan Budi" })).toBeDefined();
   });
 
-  test("negatif: 409 4090101 (diri sendiri) dan 4090001 (sudah nonaktif) punya pesan sendiri; 4090001 memuat ulang daftar", async () => {
+  test("negatif: 409 3101 (diri sendiri) dan 3005 (sudah nonaktif) punya pesan sendiri; 3005 memuat ulang daftar", async () => {
     const daftar = vi.fn(() => ok(DAFTAR));
     const kode = [RC.aksiAkunSendiri, RC.konflikStatus];
     const pesan = ["Anda tidak dapat menonaktifkan akun Anda sendiri.", "Akun HR ini sudah nonaktif."];
@@ -136,7 +136,7 @@ describe("KelolaHr", () => {
       expect((await screen.findByRole("alert")).textContent).toContain(pesan[i]);
       cleanup();
     }
-    // 2 render awal + 1 muat ulang pada 4090001.
+    // 2 render awal + 1 muat ulang pada 3005.
     expect(daftar).toHaveBeenCalledTimes(3);
   });
 
@@ -148,7 +148,7 @@ describe("KelolaHr", () => {
     expect(document.body.textContent).not.toMatch(/perusahaan lain|bukan milik/i);
   });
 
-  test("negatif: sesi dicabut atau akun dinonaktifkan HR lain saat aksi (401 4010002) → layar akun nonaktif", async () => {
+  test("negatif: sesi dicabut atau akun dinonaktifkan HR lain saat aksi (401 2004) → layar akun nonaktif", async () => {
     render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(401, RC.akunNonaktif) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
     fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
@@ -156,7 +156,7 @@ describe("KelolaHr", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
-  test("negatif: 403 4030101 (CSRF/Origin ditolak BFF) saat aksi → pesan muat ulang, bukan layar perusahaan belum aktif", async () => {
+  test("negatif: 403 2005 (CSRF/Origin ditolak BFF) saat aksi → pesan muat ulang, bukan layar perusahaan belum aktif", async () => {
     render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(403, RC.csrfDitolak) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
     fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
@@ -243,7 +243,7 @@ describe("Undang HR (US-1904 AC2)", () => {
     expect(screen.queryByText(PESAN_UNDANGAN_DIPROSES)).toBeNull();
   });
 
-  test("403 4030101 (CSRF) → pesan muat ulang, bukan layar perusahaan belum aktif, tanpa pesan sukses", async () => {
+  test("403 2005 (CSRF) → pesan muat ulang, bukan layar perusahaan belum aktif, tanpa pesan sukses", async () => {
     render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(403, RC.csrfDitolak) })} />);
     await isiDanKirim(EMAIL);
     expect((await screen.findByRole("alert")).textContent).toContain("Permintaan tidak dapat diverifikasi");
@@ -251,7 +251,7 @@ describe("Undang HR (US-1904 AC2)", () => {
     expect(screen.queryByText(PESAN_UNDANGAN_DIPROSES)).toBeNull();
   });
 
-  test("401 4010002 → layar akun nonaktif; 401 lain → alihkan ke login", async () => {
+  test("401 2004 → layar akun nonaktif; 401 lain → alihkan ke login", async () => {
     render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(401, RC.akunNonaktif) })} />);
     await isiDanKirim(EMAIL);
     expect(await screen.findByRole("heading", { level: 1, name: "Akun nonaktif" })).toBeDefined();
@@ -315,7 +315,7 @@ describe("klien HR", () => {
       dipanggil.push(r);
       return Promise.resolve(
         r.method === "GET"
-          ? respons(200, amplop(DAFTAR))
+          ? respons(200, amplopDaftar(DAFTAR))
           : respons(200, amplop({ corporate_member_id: ID_B, status: "inactive", identity_provider_synced: true })),
       );
     });

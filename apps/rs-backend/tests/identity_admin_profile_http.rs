@@ -114,7 +114,7 @@ async fn every_sub_role_receives_exactly_its_own_sub_roles() {
         assert_eq!(r.status, 200, "{role:?}: {}", r.body);
         assert_eq!(r.header("cache-control"), Some("no-store"), "{role:?}");
         let v = r.json();
-        assert_eq!(v["response_code"], "2000000");
+        assert_eq!(v["metadata"]["rc"], "0000");
         assert_eq!(
             v["data"],
             json!({ "email": format!("{sub}@example.com"), "sub_roles": [role.as_str()] }),

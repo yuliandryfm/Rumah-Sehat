@@ -17,7 +17,7 @@
 //! **NIB** (CR-035, KEPUTUSAN-365): NIB baru tidak pernah dibandingkan dengan perusahaan lain di jalur ini,
 //! sehingga NIB yang sudah dipakai perusahaan lain diproses persis sama dengan NIB baru. Penanda
 //! `nib_used_by_other_company` di antrean Verifikator dihitung saat dibaca (KEPUTUSAN-363), jadi ikut NIB hasil
-//! koreksi; keunikan di antara perusahaan Aktif tetap ditegakkan saat persetujuan (`4090116`).
+//! koreksi; keunikan di antara perusahaan Aktif tetap ditegakkan saat persetujuan (`3116`).
 //!
 //! **Audit** (ADR-005, KEPUTUSAN-411 diubah KEPUTUSAN-416 setelah review DBA CR-036 C1): E-10
 //! `corporate_client_data_corrected` atas objek `corporate_client` untuk field yang benar-benar berubah, dengan
@@ -245,7 +245,7 @@ impl ValidatedCorrection {
 }
 
 /// Validasi per field, sama dengan pendaftaran (KEPUTUSAN-325; pesan sama dengan `registration::validate`).
-/// Galat dilaporkan per field (422 `4220001`); isian tanpa satu field pun = galat `$`.
+/// Galat dilaporkan per field (422 `1001`); isian tanpa satu field pun = galat `$`.
 pub(super) fn validate(
     input: &CompanyCorrectionInput,
 ) -> Result<ValidatedCorrection, CorporateError> {

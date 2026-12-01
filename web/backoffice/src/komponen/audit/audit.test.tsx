@@ -324,7 +324,7 @@ describe("ekspor CSV (US-1503)", () => {
               status,
               headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="audit-log-20270301T010000Z.csv"' },
             })
-          : new Response(JSON.stringify(amplopGalat(RC.dataTidakValid)), { status, headers: { "content-type": "application/problem+json" } }),
+          : new Response(JSON.stringify(amplopGalat(RC.dataTidakValid)), { status, headers: { "content-type": "application/json" } }),
       );
     }) as unknown as typeof fetch;
     const klien = buatKlienAudit("csrf-uji", { basis: "http://bff.test/bff", fetch: fetchUji });

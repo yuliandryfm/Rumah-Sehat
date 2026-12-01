@@ -275,11 +275,11 @@ async fn draft_scheduled_ended_archived_deleted_and_app_only_content_do_not_leak
     let by_draft = f
         .public(&format!("/v1/public/content/items?cursor={draft}"))
         .await;
-    assert_eq!(by_draft.json()["data"], json!([]));
+    assert_eq!(by_draft.json()["data"]["items"], json!([]));
     let by_random = f
         .public(&format!("/v1/public/content/items?cursor={random}"))
         .await;
-    assert_eq!(by_random.json()["data"], json!([]));
+    assert_eq!(by_random.json()["data"]["items"], json!([]));
     // Setelah waktu mulai tiba, konten terjadwal tampil (US-1101 AC2).
     f.clock.set(T0 + h);
     assert_eq!(
@@ -306,17 +306,17 @@ async fn site_list_follows_channel_page_and_new_fixed_page_version_replaces_old(
         .public("/v1/public/content/items?site_page=download_app&content_type=article&limit=1")
         .await
         .json();
-    assert_eq!(first["data"][0]["content_id"], a2.as_str());
-    assert_eq!(first["meta"]["has_more"], true);
-    let cursor = first["meta"]["next_cursor"].as_str().unwrap();
+    assert_eq!(first["data"]["items"][0]["content_id"], a2.as_str());
+    assert_eq!(first["data"]["has_more"], true);
+    let cursor = first["data"]["next_cursor"].as_str().unwrap();
     let second = f
         .public(&format!(
             "/v1/public/content/items?site_page=download_app&content_type=article&limit=1&cursor={cursor}"
         ))
         .await
         .json();
-    assert_eq!(second["data"][0]["content_id"], a1.as_str());
-    assert_eq!(second["meta"]["has_more"], false);
+    assert_eq!(second["data"]["items"][0]["content_id"], a1.as_str());
+    assert_eq!(second["data"]["has_more"], false);
 
     let v1 = f.draft(page("privacy_terms", "Kebijakan v1", "site")).await;
     f.schedule(&v1, json!({})).await;
@@ -354,7 +354,7 @@ async fn invalid_page_and_filters_are_rejected_without_details() {
     ] {
         let r = f.public(p).await;
         assert_eq!(r.status, 404, "{p}");
-        assert_eq!(r.json()["response_code"], "4040001");
+        assert_eq!(r.json()["metadata"]["rc"], "3001");
     }
     for q in [
         "site_page=lain",
@@ -367,7 +367,7 @@ async fn invalid_page_and_filters_are_rejected_without_details() {
     ] {
         let r = f.public(&format!("/v1/public/content/items?{q}")).await;
         assert_eq!(r.status, 422, "{q}: {}", r.body);
-        assert_eq!(r.header("content-type"), Some("application/problem+json"));
+        assert_eq!(r.header("content-type"), Some("application/json"));
     }
     // Endpoint backoffice tetap wajib login walau dipanggil dari jalur yang sama (default deny).
     assert_eq!(f.public("/backoffice/v1/contents").await.status, 401);
@@ -387,8 +387,8 @@ async fn public_endpoints_are_rate_limited_per_source() {
     }
     let r = f.public("/v1/public/content/items").await;
     assert_eq!(r.status, 429);
-    assert_eq!(r.json()["response_code"], "4290001");
-    assert_eq!(r.header("content-type"), Some("application/problem+json"));
+    assert_eq!(r.json()["metadata"]["rc"], "1006");
+    assert_eq!(r.header("content-type"), Some("application/json"));
     // Backoffice memakai anggaran terpisah (M-47).
     let b = f
         .admin("GET", "/backoffice/v1/contents?limit=1", &json!(null))
@@ -404,7 +404,7 @@ async fn site_texts_are_public_for_live_slots_only_and_never_leak_through_item_e
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.header("set-cookie"), None);
     assert_eq!(r.header("cache-control"), Some("no-store"));
-    let data = r.json()["data"].as_array().unwrap().clone();
+    let data = r.json()["data"]["items"].as_array().unwrap().clone();
     // Teks awal hasil migrasi: tujuh slot, hanya slot dan isian (tanpa kolom editorial).
     let slots: Vec<&str> = data.iter().map(|d| d["slot"].as_str().unwrap()).collect();
     for s in [
@@ -431,7 +431,7 @@ async fn site_texts_are_public_for_live_slots_only_and_never_leak_through_item_e
     assert!(!body.contains("rahasia draf"), "draf bocor: {body}");
     f.schedule(&id, json!({})).await;
     let r = f.public("/v1/public/content/site-texts").await.json();
-    let banner = r["data"]
+    let banner = r["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -448,7 +448,7 @@ async fn site_texts_are_public_for_live_slots_only_and_never_leak_through_item_e
         .await;
     assert_eq!(a.status, 200, "{}", a.body);
     let r = f.public("/v1/public/content/site-texts").await.json();
-    let slots: Vec<&str> = r["data"]
+    let slots: Vec<&str> = r["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -461,7 +461,7 @@ async fn site_texts_are_public_for_live_slots_only_and_never_leak_through_item_e
         .public("/v1/public/content/items?content_type=site_text")
         .await
         .json();
-    assert_eq!(list["data"].as_array().unwrap().len(), 0);
+    assert_eq!(list["data"]["items"].as_array().unwrap().len(), 0);
     let live = f
         .admin(
             "GET",
@@ -470,7 +470,7 @@ async fn site_texts_are_public_for_live_slots_only_and_never_leak_through_item_e
         )
         .await
         .json();
-    let hero_id = live["data"]
+    let hero_id = live["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -489,7 +489,7 @@ async fn site_texts_are_public_for_live_slots_only_and_never_leak_through_item_e
     let h = time::Duration::hours(1);
     let slot_text = async |slot: &str| -> Option<Value> {
         let r = f.public("/v1/public/content/site-texts").await.json();
-        r["data"]
+        r["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -557,8 +557,8 @@ async fn site_texts_endpoint_is_rate_limited_and_the_429_body_carries_no_texts()
     }
     let r = f.public("/v1/public/content/site-texts").await;
     assert_eq!(r.status, 429);
-    assert_eq!(r.json()["response_code"], "4290001");
-    assert_eq!(r.header("content-type"), Some("application/problem+json"));
-    assert!(r.json().get("data").is_none(), "{}", r.body);
+    assert_eq!(r.json()["metadata"]["rc"], "1006");
+    assert_eq!(r.header("content-type"), Some("application/json"));
+    assert_eq!(r.json()["data"], json!({}), "{}", r.body);
     assert!(!r.body.contains("Transparan"), "{}", r.body);
 }

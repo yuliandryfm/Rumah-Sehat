@@ -235,7 +235,10 @@ impl World {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"].as_str().unwrap_or("").to_string()
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 fn nib() -> String {
@@ -449,7 +452,7 @@ async fn duplicate_nib_is_rejected_generically_without_any_side_effect() {
         let r = w.create(&sub, &body(&tried, &hr_email)).await;
         assert_eq!(
             (r.status, code(&r)),
-            (409, "4090110".to_string()),
+            (409, "3110".to_string()),
             "{}",
             r.body
         );
@@ -498,7 +501,7 @@ async fn nib_held_only_by_non_active_companies_does_not_block_creation() {
     assert_eq!(w.clients_with_nib(&nib).await, 4);
     // Perusahaan Aktif kedua dengan NIB yang sama: 409.
     let r = w.create(&sub, &body(&nib, &email())).await;
-    assert_eq!((r.status, code(&r)), (409, "4090110".to_string()));
+    assert_eq!((r.status, code(&r)), (409, "3110".to_string()));
     assert_eq!(w.clients_with_nib(&nib).await, 4);
 }
 
@@ -515,7 +518,7 @@ async fn hr_email_already_registered_in_the_realm_is_rejected_but_other_realms_d
         let r = w.create(&sub, &body(&n, &tried)).await;
         assert_eq!(
             (r.status, code(&r)),
-            (409, "4090111".to_string()),
+            (409, "3111".to_string()),
             "{tried}: {}",
             r.body
         );
@@ -558,7 +561,7 @@ async fn repeating_the_same_creation_never_duplicates_the_account_or_the_intent(
     // Perusahaan lain (NIB berbeda) dengan email yang sama, juga setelah akun menunggu aktivasi.
     for _ in 0..2 {
         let again = w.create(&sub, &body(&nib(), &hr_email)).await;
-        assert_eq!((again.status, code(&again)), (409, "4090111".to_string()));
+        assert_eq!((again.status, code(&again)), (409, "3111".to_string()));
     }
     assert_eq!(w.accounts_with_email(&hr_email).await, 1);
     assert_eq!(w.intents_for(hr).await.len(), 1);
@@ -572,7 +575,7 @@ async fn repeating_the_same_creation_never_duplicates_the_account_or_the_intent(
     .await
     .unwrap();
     let r = w.create(&sub, &body(&nib(), &hr_email)).await;
-    assert_eq!((r.status, code(&r)), (409, "4090111".to_string()));
+    assert_eq!((r.status, code(&r)), (409, "3111".to_string()));
     assert_eq!(w.intents_for(hr).await.len(), 1);
 }
 
@@ -594,7 +597,7 @@ async fn concurrent_creations_with_the_same_nib_or_the_same_email_create_exactly
         got.sort();
         assert_eq!(
             got,
-            [(201, "2010000".to_string()), (409, "4090110".to_string())],
+            [(201, "0000".to_string()), (409, "3110".to_string())],
             "ronde {round} (NIB sama): {} / {}",
             r1.body,
             r2.body
@@ -619,7 +622,7 @@ async fn concurrent_creations_with_the_same_nib_or_the_same_email_create_exactly
         got.sort();
         assert_eq!(
             got,
-            [(201, "2010000".to_string()), (409, "4090111".to_string())],
+            [(201, "0000".to_string()), (409, "3111".to_string())],
             "ronde {round} (email sama): {} / {}",
             r3.body,
             r4.body
@@ -672,7 +675,7 @@ async fn only_active_verifiers_may_create_companies() {
     // 3. Akun nonaktif dengan token masih berlaku.
     let (_, inactive_sub) = admin(&w.app, &["verifier"], "inactive").await;
     let r = w.create(&inactive_sub, &payload).await;
-    assert_eq!((r.status, code(&r)), (401, "4010002".to_string()));
+    assert_eq!((r.status, code(&r)), (401, "2004".to_string()));
     // 4. Sub-peran lain termasuk Super Admin, dan admin tanpa sub-peran: 403.
     for roles in [
         vec!["super_admin"],
@@ -685,11 +688,7 @@ async fn only_active_verifiers_may_create_companies() {
     ] {
         let (_, sub) = admin(&w.app, &roles, "active").await;
         let r = w.create(&sub, &payload).await;
-        assert_eq!(
-            (r.status, code(&r)),
-            (403, "4030001".to_string()),
-            "{roles:?}"
-        );
+        assert_eq!((r.status, code(&r)), (403, "2003".to_string()), "{roles:?}");
     }
     assert_eq!(
         w.clients_with_nib(&n).await,
@@ -720,11 +719,11 @@ async fn invalid_input_is_rejected_before_any_effect() {
     let r = w.create(&sub, &bad).await;
     assert_eq!(
         (r.status, code(&r)),
-        (422, "4220001".to_string()),
+        (422, "1001".to_string()),
         "{}",
         r.body
     );
-    let fields: Vec<String> = r.json()["errors"]
+    let fields: Vec<String> = r.json()["metadata"]["errors"]
         .as_array()
         .map(|a| {
             a.iter()

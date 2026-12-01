@@ -33,7 +33,7 @@ fn date(d: time::Date) -> Result<String, DtoError> {
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub(super) struct QueueParams {
-    /// Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (UUID).
     #[param(
         pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     )]
@@ -94,7 +94,10 @@ impl QueueItemDto {
 
 envelope_schema!(
     /// Bentuk dokumentasi respons antrean.
-    QueueEnvelope { page: QueueItemDto }
+    QueueEnvelope {
+        page: QueueItemDto,
+        QueueData
+    }
 );
 
 /// Status permintaan verifikasi untuk Verifikator.
@@ -321,7 +324,8 @@ impl RejectionReasonDto {
 envelope_schema!(
     /// Bentuk dokumentasi respons daftar alasan.
     RejectionReasonsEnvelope {
-        items: RejectionReasonDto
+        items: RejectionReasonDto,
+        RejectionReasonsData
     }
 );
 

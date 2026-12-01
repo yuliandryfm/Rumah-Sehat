@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ruang Sehat: API operasional",
-    "description": "Endpoint operasional tanpa autentikasi (kesehatan). Format respons: ADR-023.",
+    "description": "Endpoint operasional tanpa autentikasi (kesehatan). Format respons: ADR-034.",
     "version": "0.1.0"
   },
   "paths": {
@@ -22,12 +22,13 @@
                   "$ref": "#/components/schemas/HealthEnvelope"
                 },
                 "example": {
-                  "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f",
                   "data": {
                     "status": "ok"
                   },
-                  "response_code": "2000000",
-                  "response_description": "Berhasil"
+                  "metadata": {
+                    "message": "Berhasil",
+                    "rc": "0000"
+                  }
                 }
               }
             }
@@ -40,7 +41,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "Readiness: semua dependensi terdaftar siap. Gagal dengan 503 (`5030001`) bila ada yang tidak siap.",
+        "summary": "Readiness: semua dependensi terdaftar siap. Gagal dengan 503 (`9003`) bila ada yang tidak siap.",
         "operationId": "health_ready",
         "responses": {
           "200": {
@@ -51,12 +52,13 @@
                   "$ref": "#/components/schemas/HealthEnvelope"
                 },
                 "example": {
-                  "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f",
                   "data": {
                     "status": "ok"
                   },
-                  "response_code": "2000000",
-                  "response_description": "Berhasil"
+                  "metadata": {
+                    "message": "Berhasil",
+                    "rc": "0000"
+                  }
                 }
               }
             }
@@ -64,15 +66,16 @@
           "503": {
             "description": "Ada dependensi yang belum siap.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 },
                 "example": {
-                  "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f",
-                  "response_code": "5030001",
-                  "response_description": "Layanan sedang tidak tersedia",
-                  "type": "https://problems.ruang-sehat.invalid/5030001"
+                  "data": {},
+                  "metadata": {
+                    "message": "Layanan sedang tidak tersedia",
+                    "rc": "9003"
+                  }
                 }
               }
             }
@@ -83,21 +86,34 @@
   },
   "components": {
     "schemas": {
+      "EmptyData": {
+        "type": "object",
+        "description": "Objek kosong: `data` pada respons galat."
+      },
       "ErrorEnvelope": {
         "type": "object",
-        "description": "Bentuk dokumentasi respons galat (RFC 9457 yang kompatibel dengan ADR-023 butir 3). Isi sebenarnya\ndibangun `envelope::ErrorBody`; test `tests/openapi_schema_drift.rs` menjaga keduanya sama.",
+        "description": "Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test\n`tests/openapi_schema_drift.rs` menjaga keduanya sama.",
         "required": [
-          "type",
-          "response_code",
-          "response_description",
-          "correlation_id"
+          "metadata",
+          "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string",
-            "description": "UUID korelasi permintaan; selalu ada pada galat.",
-            "example": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+          "data": {
+            "$ref": "#/components/schemas/EmptyData"
           },
+          "metadata": {
+            "$ref": "#/components/schemas/ErrorMetadata"
+          }
+        }
+      },
+      "ErrorMetadata": {
+        "type": "object",
+        "description": "`metadata` respons galat.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
           "errors": {
             "type": "array",
             "items": {
@@ -105,24 +121,16 @@
             },
             "description": "Galat per isian; hanya pada galat validasi."
           },
-          "instance": {
+          "message": {
             "type": "string",
-            "description": "Pola rute (bukan URL dengan ID)."
-          },
-          "response_code": {
-            "type": "string",
-            "description": "Kode 7 digit `HHHMMCC` (docs/05-response-codes.md).",
-            "example": "4040001"
-          },
-          "response_description": {
-            "type": "string",
-            "description": "Deskripsi Bahasa Indonesia untuk kode itu.",
+            "description": "Pesan Bahasa Indonesia untuk kode itu.",
             "example": "Data tidak ditemukan"
           },
-          "type": {
+          "rc": {
             "type": "string",
-            "description": "URI jenis masalah: `<awalan>/<response_code>`.",
-            "example": "https://problems.ruang-sehat.invalid/4040001"
+            "description": "Kode respons 4 digit (docs/05-response-codes.md).",
+            "example": "3001",
+            "pattern": "^[0-9]{4}$"
           }
         }
       },
@@ -168,24 +176,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons sukses kesehatan (ADR-023 butir 1). Dipakai hanya untuk skema\nOpenAPI; isi sebenarnya dibangun `envelope::Success`. Test `tests/openapi_schema_drift.rs`\nmenjaga keduanya tetap sama.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/HealthData"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -195,6 +194,27 @@
         "enum": [
           "ok"
         ]
+      },
+      "SuccessMetadata": {
+        "type": "object",
+        "description": "`metadata` respons sukses.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia.",
+            "example": "Berhasil"
+          },
+          "rc": {
+            "type": "string",
+            "description": "Selalu `0000` pada respons sukses; beda 200/201/202 hanya di status HTTP.",
+            "example": "0000",
+            "pattern": "^[0-9]{4}$"
+          }
+        }
       }
     }
   },

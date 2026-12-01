@@ -170,11 +170,14 @@ fn answer(r: &Resp) -> (u16, Value) {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"].as_str().unwrap_or("").to_string()
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 fn field_names(r: &Resp) -> Vec<String> {
-    let mut v: Vec<String> = r.json()["errors"]
+    let mut v: Vec<String> = r.json()["metadata"]["errors"]
         .as_array()
         .map(|a| {
             a.iter()
@@ -325,9 +328,9 @@ async fn corporate_registration_creates_pending_company_hr_account_consent_and_c
     let r = w.post(&f.body()).await;
     assert_eq!(r.status, 202, "{}", r.body);
     assert_eq!(r.header("cache-control"), Some("no-store"));
-    assert_eq!(code(&r), "2020000");
+    assert_eq!(code(&r), "0000");
     assert_eq!(r.json()["data"]["status"], "processing");
-    let cid = r.json()["correlation_id"].as_str().unwrap().to_string();
+    let cid = r.header("x-correlation-id").unwrap().to_string();
 
     let client = w.client_of(&f.nib).await.expect("perusahaan tersimpan");
     let c = sqlx::query!(
@@ -548,10 +551,7 @@ async fn corporate_registration_existing_email_gets_identical_answer_and_changes
         let r = w.post(&f.body()).await;
         assert_eq!(answer(&r), expected, "{label}: jawaban harus identik");
         assert_eq!(r.header("cache-control"), Some("no-store"), "{label}");
-        correlations.push((
-            label,
-            r.json()["correlation_id"].as_str().unwrap().to_string(),
-        ));
+        correlations.push((label, r.header("x-correlation-id").unwrap().to_string()));
     }
 
     // Nol efek: tidak ada perusahaan, akun, keanggotaan, niat, job, atau bukti persetujuan baru.
@@ -644,10 +644,7 @@ async fn corporate_registration_existing_email_gets_identical_answer_and_changes
 
 /// Header respons yang boleh berbeda antarpermintaan (waktu dan ID korelasi); selebihnya harus identik.
 fn comparable_headers(r: &Resp) -> Vec<(String, String)> {
-    let cid = r.json()["correlation_id"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
+    let cid = r.header("x-correlation-id").unwrap_or("").to_string();
     let mut h: Vec<(String, String)> = r
         .headers
         .iter()
@@ -712,10 +709,7 @@ async fn corporate_registration_registered_nib_is_processed_exactly_like_a_new_o
     let fresh = Form::new();
     let baseline = w.post(&fresh.body()).await;
     assert_eq!(baseline.status, 202, "{}", baseline.body);
-    let base_cid = baseline.json()["correlation_id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let base_cid = baseline.header("x-correlation-id").unwrap().to_string();
     let base_effects = w
         .counts(&[fresh.nib.clone()], &[fresh.email.to_lowercase()])
         .await;
@@ -773,7 +767,7 @@ async fn corporate_registration_registered_nib_is_processed_exactly_like_a_new_o
             base_provisioning,
             "{status}: email aktivasi dari niat/job yang sama bentuknya"
         );
-        let cid = r.json()["correlation_id"].as_str().unwrap().to_string();
+        let cid = r.header("x-correlation-id").unwrap().to_string();
         assert_eq!(
             action_names(&w, &cid).await,
             base_actions,
@@ -876,28 +870,18 @@ async fn corporate_registration_requires_consent_and_current_text_version() {
         b["consent_item_ids"] = items;
         let r = w.post(&b).await;
         assert_eq!(r.status, 422, "{}", r.body);
-        assert_eq!(code(&r), "4220001");
+        assert_eq!(code(&r), "1001");
         assert_eq!(field_names(&r), ["consent_item_ids"]);
     }
     // Versi lain, butir asing, ID bukan UUID.
     let mut stale = f.body();
     stale["consent_text_version_id"] = json!(new_id().hyphenated().to_string());
     let r = w.post(&stale).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090106"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3106"), "{}", r.body);
     let mut foreign = f.body();
     foreign["consent_item_ids"] = json!([TEXT_ITEM, new_id().hyphenated().to_string()]);
     let r = w.post(&foreign).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090106"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3106"), "{}", r.body);
     let mut bad_id = f.body();
     bad_id["consent_text_version_id"] = json!("bukan-uuid");
     let r = w.post(&bad_id).await;
@@ -908,12 +892,7 @@ async fn corporate_registration_requires_consent_and_current_text_version() {
     patient_text["consent_text_version_id"] = json!("01a2008d-7400-7000-8000-000000000a49");
     patient_text["consent_item_ids"] = json!(["01a2008d-7400-7000-8000-000000000a4a"]);
     let r = w.post(&patient_text).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090106"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3106"), "{}", r.body);
 
     assert_eq!(w.counts(&nibs, &emails).await, before, "nol efek");
     let events_after = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM app.audit_outbox"#)
@@ -940,23 +919,13 @@ async fn corporate_registration_draft_text_is_refused_in_production() {
     let f = Form::new();
     let before = w.counts(&[f.nib.clone()], &[f.email.to_lowercase()]).await;
     let r = w.post(&f.body()).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (503, "5030001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (503, "9003"), "{}", r.body);
     assert!(
         !r.body.contains("DRAF") && !r.body.contains("menunggu L-20"),
         "isi draf tidak dibocorkan"
     );
     let t = common::request(w.addr, "GET", CONSENT_TEXT, &[]).await;
-    assert_eq!(
-        (t.status, code(&t).as_str()),
-        (503, "5030001"),
-        "{}",
-        t.body
-    );
+    assert_eq!((t.status, code(&t).as_str()), (503, "9003"), "{}", t.body);
     assert!(!t.body.contains("DRAF"));
     assert_eq!(
         w.counts(&[f.nib.clone()], &[f.email.to_lowercase()]).await,
@@ -1096,7 +1065,7 @@ async fn corporate_registration_is_rate_limited_per_source_without_side_effects(
     }
     let codes: Vec<u16> = statuses.iter().map(|r| r.status).collect();
     assert_eq!(codes, [202, 202, 202, 429, 429]);
-    assert_eq!(code(&statuses[3]), "4290001");
+    assert_eq!(code(&statuses[3]), "1006");
     // Yang ditolak batas laju tidak meninggalkan efek apa pun.
     for f in &forms[3..] {
         assert_eq!(w.client_of(&f.nib).await, None);

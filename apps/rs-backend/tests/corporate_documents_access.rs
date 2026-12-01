@@ -164,11 +164,11 @@ async fn documents_are_manageable_only_while_pending_or_rejected() {
     assert_eq!(d["complete"], false);
     assert_eq!(w.slot(&hr_r, "image/jpeg", 2048).await.status, 201);
 
-    // Aktif: semua endpoint dokumen dijawab 409 4090112 (dokumen terverifikasi tidak diubah).
+    // Aktif: semua endpoint dokumen dijawab 409 3112 (dokumen terverifikasi tidak diubah).
     let (active, hr_a) = company_with_hr(&w.app, "active").await;
     seed_all_documents(&w.app, active.id).await;
     for (name, status, c) in probe_all(&w, &hr_a).await {
-        assert_eq!((status, c.as_str()), (409, "4090112"), "{name}");
+        assert_eq!((status, c.as_str()), (409, "3112"), "{name}");
     }
     assert_eq!(
         active_kinds(&w.app, active.id).await.len(),
@@ -176,10 +176,10 @@ async fn documents_are_manageable_only_while_pending_or_rejected() {
         "dokumen perusahaan Aktif tidak berubah"
     );
 
-    // Nonaktif: ditolak middleware (akun/perusahaan nonaktif, 401 4010002), bukan 409.
+    // Nonaktif: ditolak middleware (akun/perusahaan nonaktif, 401 2004), bukan 409.
     let (_inactive, hr_i) = company_with_hr(&w.app, "inactive").await;
     for (name, status, c) in probe_all(&w, &hr_i).await {
-        assert_eq!((status, c.as_str()), (401, "4010002"), "{name}");
+        assert_eq!((status, c.as_str()), (401, "2004"), "{name}");
     }
 }
 
@@ -271,12 +271,7 @@ async fn hr_reaches_only_its_own_companys_documents_slots_and_urls() {
     let r = w
         .hr_post(&hr_b, DOWNLOADS, &json!({"document_kind": "nib"}))
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (404, "4040001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
     assert!(
         !r.body.contains(&a_file.to_string()) && !r.body.contains(&a.nib),
         "respons B memuat penanda A"
@@ -310,19 +305,9 @@ async fn hr_reaches_only_its_own_companys_documents_slots_and_urls() {
         .unwrap()
         .to_string();
     let r = w.confirm(&hr_b, "nib", &slot_a).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (404, "4040001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
     let r = w.confirm(&hr_b, "nib", &new_id().to_string()).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (404, "4040001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
     let (owner, consumed) = slot_row(&w.app, &slot_a).await;
     assert_eq!(owner, Some(hr_a.account_id));
     assert!(!consumed, "slot A tidak boleh terpakai oleh HR B");
@@ -378,15 +363,15 @@ async fn slot_requests_are_limited_in_type_size_and_count() {
         "IMAGE/PNG",
     ] {
         let r = w.slot(&hr, bad, 1024).await;
-        assert_eq!((r.status, code(&r).as_str()), (415, "4150001"), "{bad}");
+        assert_eq!((r.status, code(&r).as_str()), (415, "1004"), "{bad}");
     }
     // Ukuran: foto ≤ 5.242.880, PDF ≤ 10.485.760 (NFR-SEC-08); nol ditolak.
     let r = w.slot(&hr, "image/png", 5_242_881).await;
-    assert_eq!((r.status, code(&r).as_str()), (413, "4130001"));
+    assert_eq!((r.status, code(&r).as_str()), (413, "1005"));
     let r = w.slot(&hr, "image/jpeg", 5_242_880).await;
     assert_eq!(r.status, 201, "{}", r.body);
     let r = w.slot(&hr, "application/pdf", 10_485_761).await;
-    assert_eq!((r.status, code(&r).as_str()), (413, "4130001"));
+    assert_eq!((r.status, code(&r).as_str()), (413, "1005"));
     let r = w.slot(&hr, "application/pdf", 10_485_760).await;
     assert_eq!(r.status, 201, "{}", r.body);
     let r = w.slot(&hr, "image/png", 0).await;
@@ -414,12 +399,7 @@ async fn slot_requests_are_limited_in_type_size_and_count() {
     let plain = plain_world().await;
     let (_c2, hr2) = company_with_hr(&plain.app, "pending_verification").await;
     let r = plain.slot(&hr2, "application/pdf", 1024).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (415, "4150001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (415, "1004"), "{}", r.body);
     assert_eq!(plain.slot(&hr2, "image/png", 1024).await.status, 201);
 
     // Jumlah: satu akun paling banyak 30 slot per jam; akun lain tidak terpengaruh.
@@ -429,12 +409,7 @@ async fn slot_requests_are_limited_in_type_size_and_count() {
         assert_eq!(r.status, 201, "slot ke-{} {}", i + 1, r.body);
     }
     let r = w.slot(&hr3, "image/png", 1024).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (429, "4290001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"), "{}", r.body);
     let (_c4, hr4) = company_with_hr(&w.app, "pending_verification").await;
     assert_eq!(w.slot(&hr4, "image/png", 1024).await.status, 201);
 }
@@ -482,7 +457,7 @@ async fn queue_marks_incomplete_submissions_and_approval_requires_all_three_docu
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
-    let items = r.json()["data"].as_array().unwrap().clone();
+    let items = r.json()["data"]["items"].as_array().unwrap().clone();
     for (id, expected) in [(&full_s, true), (&partial_s, false), (&none_s, false)] {
         let item = items
             .iter()
@@ -513,7 +488,7 @@ async fn queue_marks_incomplete_submissions_and_approval_requires_all_three_docu
         );
     }
 
-    // Persetujuan atas pengajuan yang dokumennya belum lengkap ditolak 409 4090113 tanpa efek.
+    // Persetujuan atas pengajuan yang dokumennya belum lengkap ditolak 409 3113 tanpa efek.
     let not_detail = |evs: Vec<Value>| {
         evs.into_iter()
             .filter(|e| e["action_name"] != "corporate_detail_opened")
@@ -525,12 +500,7 @@ async fn queue_marks_incomplete_submissions_and_approval_requires_all_three_docu
     );
     for c in [&partial, &none] {
         let r = w.decide(&verifier, c.id, None).await;
-        assert_eq!(
-            (r.status, code(&r).as_str()),
-            (409, "4090113"),
-            "{}",
-            r.body
-        );
+        assert_eq!((r.status, code(&r).as_str()), (409, "3113"), "{}", r.body);
         assert_eq!(
             client_status(&w.app, c.id).await,
             ("pending_verification".to_string(), 1)
@@ -603,13 +573,13 @@ async fn decision_is_bound_to_the_document_version_the_verifier_saw() {
     .unwrap();
     seed_document(&w.app, c.id, "nib").await;
     let events_before = w.all_tenant_events(c.id).await.len();
-    // Menyetujui dan menolak dengan token lama ditolak 409 4090114 tanpa efek; token kosong/asal juga.
+    // Menyetujui dan menolak dengan token lama ditolak 409 3114 tanpa efek; token kosong/asal juga.
     for version in [seen.as_str(), "", "x", &"0".repeat(64)] {
         for reason in [None, Some("nib_document_invalid")] {
             let r = w.decide_with(&verifier, c.id, reason, version).await;
             assert_eq!(
                 (r.status, code(&r).as_str()),
-                (409, "4090114"),
+                (409, "3114"),
                 "{reason:?} {version}: {}",
                 r.body
             );

@@ -17,7 +17,6 @@ import type { BffCore } from "./core.ts";
 import { CSRF_FORM_FIELD, checkCsrf } from "./csrf.ts";
 import {
   BFF_CODES,
-  DEFAULT_PROBLEM_TYPE_BASE,
   baseHeaders,
   clearCookie,
   cookieNames,
@@ -79,7 +78,6 @@ export interface BffRoutesOptions {
   readonly upstreamTimeoutMs?: number;
   /** Batas badan permintaan yang diteruskan (byte). Bawaan 1 MiB; unggah berkas lewat URL presigned (ADR-018). */
   readonly maxBodyBytes?: number;
-  readonly problemTypeBase?: string;
   readonly logger?: BffLogger;
   /** Pengganti `fetch` untuk panggilan ke API Rust (test). */
   readonly fetch?: typeof fetch;
@@ -104,7 +102,7 @@ export interface BffRoutes {
 const FORWARD_REQUEST_HEADERS = ["accept", "content-type", "idempotency-key", "if-match", "if-none-match"];
 /** Header respons API Rust yang boleh diteruskan ke browser. `Set-Cookie` dan `Location` tidak pernah diteruskan. */
 const FORWARD_RESPONSE_HEADERS = ["content-type", "etag", "last-modified", "retry-after", "content-disposition"];
-const JSON_TYPE = /^application\/(problem\+)?json\b/i;
+const JSON_TYPE = /^application\/json\s*(;|$)/i;
 const SEGMENT = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]*$/;
 
 class BodyTooLarge extends Error {}
@@ -147,7 +145,6 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
     throw new RangeError("allowedApiPrefixes wajib berisi awalan berbentuk `v1/admin/`");
   }
   const mount = (options.proxyMountPath ?? "/bff").replace(/\/+$/, "");
-  const typeBase = options.problemTypeBase ?? DEFAULT_PROBLEM_TYPE_BASE;
   const timeoutMs = options.upstreamTimeoutMs ?? 15_000;
   const maxBody = options.maxBodyBytes ?? 1024 * 1024;
   const doFetch = options.fetch ?? fetch;
@@ -157,7 +154,7 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
   let logger: BffLogger | undefined = options.logger;
 
   const fail = (code: BffCode, cid: string, cookies: readonly string[] = []): Response =>
-    problem(code, cid, typeBase, cookies);
+    problem(code, cid, cookies);
 
   const withError = (path: string, reason: "failed" | "expired"): string =>
     `${path}${path.includes("?") ? "&" : "?"}auth_error=${reason}`;
@@ -434,7 +431,7 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
     if (!noBody && upstream.status >= 300 && !JSON_TYPE.test(upstream.headers.get("content-type") ?? "")) {
       await upstream.body?.cancel();
       logger?.error("bff_upstream_non_json_error", { status: String(upstream.status), correlation_id: cid });
-      return upstreamProblem(upstream.status, out, cid, typeBase);
+      return upstreamProblem(upstream.status, out, cid);
     }
     return new Response(noBody ? null : upstream.body, { status: upstream.status, headers: out });
   });

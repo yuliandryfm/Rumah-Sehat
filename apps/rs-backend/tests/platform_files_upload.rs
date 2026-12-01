@@ -237,7 +237,7 @@ async fn png_via_presigned_put_loses_text_and_exif_chunks() {
     assert_eq!(versions(&storage, &key).await, 0);
 }
 
-// trace: US-106 AC3 (jenis menurut isi bukan JPG/PNG, termasuk ekstensi palsu → 4150001)
+// trace: US-106 AC3 (jenis menurut isi bukan JPG/PNG, termasuk ekstensi palsu → 1004)
 #[tokio::test(flavor = "multi_thread")]
 async fn fake_types_are_rejected_and_purged() {
     let pool = app_pool().await;
@@ -350,7 +350,7 @@ fn jpeg_of_size(size: usize) -> Vec<u8> {
     b
 }
 
-// trace: US-106 AC3 (5.242.880 byte diterima; 5.242.881 byte ditolak 4130001), NFR-SEC-08
+// trace: US-106 AC3 (5.242.880 byte diterima; 5.242.881 byte ditolak 1005), NFR-SEC-08
 #[tokio::test(flavor = "multi_thread")]
 async fn size_limit_is_inclusive_and_enforced_at_slot_storage_and_validation() {
     let pool = app_pool().await;

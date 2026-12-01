@@ -48,17 +48,8 @@ mod tests {
 
     #[test]
     fn errors_map_to_registered_codes() {
-        assert_eq!(
-            PrivacyError::RateLimited.response_code().as_str(),
-            "4290001"
-        );
-        assert_eq!(
-            PrivacyError::Unavailable.response_code().as_str(),
-            "5030001"
-        );
-        assert_eq!(
-            PrivacyError::Internal("x").response_code().as_str(),
-            "5000001"
-        );
+        assert_eq!(PrivacyError::RateLimited.response_code().as_str(), "1006");
+        assert_eq!(PrivacyError::Unavailable.response_code().as_str(), "9003");
+        assert_eq!(PrivacyError::Internal("x").response_code().as_str(), "9001");
     }
 }

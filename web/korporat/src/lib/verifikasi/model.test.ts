@@ -68,12 +68,12 @@ describe("tampilan data", () => {
 });
 
 describe("pesan galat per kode (bukan isi respons mentah)", () => {
-  test("4090001 di layar verifikasi berarti 'sudah menunggu', berbeda dari Kelola HR", () => {
+  test("3005 di layar verifikasi berarti 'sudah menunggu', berbeda dari Kelola HR", () => {
     expect(galat(409, amplopGalat(RC.konflikStatus, undefined, "x")).pesan).toMatch(/sudah menunggu verifikasi/);
     expect(galat(409, amplopGalat(RC.ajukanUlangBelumLengkap)).pesan).toMatch(/Dokumen belum lengkap/);
     expect(galat(409, amplopGalat(RC.dokumenTidakDapatDikelola)).pesan).toMatch(/sudah Aktif/);
     expect(galat(415, {}).pesan).toMatch(/PDF bertanda tangan digital/);
-    expect(galat(500, { response_description: "<script>bocor</script>" }).pesan).not.toContain("bocor");
+    expect(galat(500, { metadata: { message: "<script>bocor</script>" } }).pesan).not.toContain("bocor");
   });
 });
 

@@ -34,10 +34,8 @@ pub(super) fn router() -> PolicyRouter<AppState> {
             body = HealthEnvelope,
             content_type = "application/json",
             example = json!({
-                "response_code": "2000000",
-                "response_description": "Berhasil",
-                "data": {"status": "ok"},
-                "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+                "metadata": {"rc": "0000", "message": "Berhasil"},
+                "data": {"status": "ok"}
             })
         )
     )
@@ -51,7 +49,7 @@ async fn live(Extension(correlation_id): Extension<CorrelationId>) -> ApiSuccess
     )
 }
 
-/// Readiness: semua dependensi terdaftar siap. Gagal dengan 503 (`5030001`) bila ada yang tidak siap.
+/// Readiness: semua dependensi terdaftar siap. Gagal dengan 503 (`9003`) bila ada yang tidak siap.
 #[utoipa::path(
     get,
     path = "/health/ready",
@@ -64,22 +62,18 @@ async fn live(Extension(correlation_id): Extension<CorrelationId>) -> ApiSuccess
             body = HealthEnvelope,
             content_type = "application/json",
             example = json!({
-                "response_code": "2000000",
-                "response_description": "Berhasil",
-                "data": {"status": "ok"},
-                "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+                "metadata": {"rc": "0000", "message": "Berhasil"},
+                "data": {"status": "ok"}
             })
         ),
         (
             status = 503,
             description = "Ada dependensi yang belum siap.",
             body = ErrorEnvelope,
-            content_type = "application/problem+json",
+            content_type = "application/json",
             example = json!({
-                "type": "https://problems.ruang-sehat.invalid/5030001",
-                "response_code": "5030001",
-                "response_description": "Layanan sedang tidak tersedia",
-                "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+                "metadata": {"rc": "9003", "message": "Layanan sedang tidak tersedia"},
+                "data": {}
             })
         )
     )

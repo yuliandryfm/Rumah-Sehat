@@ -100,7 +100,7 @@ describe("KatalogKorporat", () => {
     expect(await screen.findByText("Perusahaan Anda belum aktif")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
   });
-  test("akun atau perusahaan nonaktif (401 4010002) menampilkan layar akun nonaktif", async () => {
+  test("akun atau perusahaan nonaktif (401 2004) menampilkan layar akun nonaktif", async () => {
     render(<KatalogKorporat csrfToken="c" klien={klien(() => Promise.resolve(galat(401, amplopGalat(RC.akunNonaktif))))} />);
     expect(await screen.findByText("Akun atau perusahaan Anda dinonaktifkan")).toBeTruthy();
   });

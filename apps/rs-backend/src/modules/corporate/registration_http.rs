@@ -337,13 +337,13 @@ fn to_input(req: CorporateRegistrationRequest) -> Result<NewCorporateRegistratio
     request_body(content = CorporateRegistrationRequest, content_type = "application/json"),
     responses(
         (status = 202, description = "Permintaan diterima; jawaban sama untuk pendaftaran baru dan NIB atau email yang sudah terdaftar.", body = CorporateRegistrationAcceptedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090106: teks persetujuan telah berubah; muat ulang teks lalu setujui kembali.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid per field, atau persetujuan wajib tidak dicentang.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Teks persetujuan belum tersedia atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3106: teks persetujuan telah berubah; muat ulang teks lalu setujui kembali.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid per field, atau persetujuan wajib tidak dicentang.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Teks persetujuan belum tersedia atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn register_corporate_client(
@@ -400,9 +400,9 @@ async fn register_corporate_client(
     operation_id = "corporate_registration_consent_text",
     responses(
         (status = 200, description = "Versi teks yang berlaku.", body = RegistrationConsentTextEnvelope, content_type = "application/json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Belum ada versi teks final yang berlaku atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Belum ada versi teks final yang berlaku atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn registration_consent_text(

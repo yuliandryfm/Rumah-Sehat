@@ -342,11 +342,67 @@ pub async fn request_with_body(
         .filter_map(|l| l.split_once(':'))
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .collect();
-    Resp {
+    let r = Resp {
         status,
         headers,
         body: body.to_string(),
+    };
+    assert_envelope(method, path, &r);
+    r
+}
+
+/// Setiap respons yang dilihat test memakai envelope ADR-034: galat selalu, sukses bila JSON (berkas dikecualikan).
+pub fn assert_envelope(method: &str, path: &str, r: &Resp) {
+    let at = format!("{method} {path} {}: {}", r.status, r.body);
+    if r.header("content-type") != Some("application/json") {
+        assert!(r.status < 300, "respons galat tanpa envelope: {at}");
+        return;
     }
+    if method == "HEAD" {
+        return;
+    }
+    let v = r.json();
+    let keys = |v: &Value| -> Vec<String> {
+        let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    assert_eq!(keys(&v), ["data", "metadata"].map(String::from), "{at}");
+    let rc = v["metadata"]["rc"].as_str().expect("rc string");
+    assert!(
+        rc.len() == 4 && rc.bytes().all(|b| b.is_ascii_digit()),
+        "{at}"
+    );
+    assert_eq!(rc == "0000", r.status < 300, "{at}");
+    assert!(
+        v["metadata"]["message"]
+            .as_str()
+            .is_some_and(|m| !m.is_empty()),
+        "{at}"
+    );
+    assert!(v["data"].is_object(), "{at}");
+    for e in v["metadata"]
+        .get("errors")
+        .map_or(&[][..], |e| e.as_array().unwrap())
+    {
+        let field = keys(e);
+        assert_eq!(field.len(), 3, "{at}");
+        for k in ["field", "message", "code"] {
+            assert!(e[k].is_string(), "{at}");
+        }
+    }
+    if r.status >= 300 {
+        assert_eq!(v["data"], json!({}), "{at}");
+    }
+    for k in keys(&v["metadata"]) {
+        assert!(["rc", "message", "errors"].contains(&k.as_str()), "{at}");
+    }
+    // Isi tidak lagi memuat ID korelasi, jadi yang dijaga adalah header: ada dan berformat UUID.
+    assert!(
+        r.header("x-correlation-id")
+            .is_some_and(|h| foundation::CorrelationId::parse(h).is_ok()),
+        "{at}"
+    );
 }
 
 /// Permintaan tanpa badan; mengembalikan status, header, dan isi mentah (untuk respons biner).

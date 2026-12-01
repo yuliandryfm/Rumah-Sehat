@@ -134,10 +134,10 @@ fn audit_context(cid: CorrelationId, addr: ClientAddr, headers: &HeaderMap) -> A
     params(ListParams),
     responses(
         (status = 200, description = "Daftar konten.", body = ContentListEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Saringan tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Saringan tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn list(
@@ -199,12 +199,12 @@ async fn list(
     request_body(content = ContentRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Draf dibuat.", body = ContentEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn create(
@@ -231,10 +231,10 @@ async fn create(
     params(("content_id" = String, Path, description = "ID konten (UUID)")),
     responses(
         (status = 200, description = "Konten.", body = ContentEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Konten tidak ada atau terhapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Konten tidak ada atau terhapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn get_one(
@@ -261,14 +261,14 @@ async fn get_one(
     request_body(content = ContentRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Draf diperbarui.", body = ContentEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Konten tidak ada atau terhapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Konten bukan draf.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Konten tidak ada atau terhapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Konten bukan draf.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn update(
@@ -302,14 +302,14 @@ async fn update(
     request_body(content = ScheduleRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Konten dijadwalkan.", body = ContentEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Konten tidak ada atau terhapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Konten bukan draf, atau versi halaman tetap lain bentrok.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Jadwal atau teks alternatif tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Konten tidak ada atau terhapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Konten bukan draf, atau versi halaman tetap lain bentrok.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Jadwal atau teks alternatif tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn schedule(
@@ -350,11 +350,11 @@ async fn schedule(
     params(("content_id" = String, Path, description = "ID konten (UUID)")),
     responses(
         (status = 200, description = "Konten diarsipkan.", body = ContentEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Konten tidak ada atau terhapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Konten sudah diarsipkan.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Konten tidak ada atau terhapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Konten sudah diarsipkan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn archive(
@@ -381,13 +381,13 @@ async fn archive(
     request_body(content = DeleteRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Konten dihapus (soft delete).", body = DeletedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Konten tidak ada atau sudah terhapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Alasan wajib diisi.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Konten tidak ada atau sudah terhapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Alasan wajib diisi.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn delete(
@@ -440,11 +440,11 @@ async fn delete(
     params(("content_id" = String, Path, description = "ID konten (UUID)")),
     responses(
         (status = 200, description = "Konten dipulihkan.", body = ContentEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Konten tidak ada atau tidak terhapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Halaman tetap lain sedang terjadwal tanpa batas akhir.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Konten tidak ada atau tidak terhapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Halaman tetap lain sedang terjadwal tanpa batas akhir.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn restore(
@@ -528,9 +528,9 @@ fn public_respond(
     params(("site_page" = SitePage, Path, description = "Halaman situs (BR-130)")),
     responses(
         (status = 200, description = "Halaman yang sedang tayang.", body = PublicContentEnvelope, content_type = "application/json"),
-        (status = 404, description = "Tidak ada versi tayang (draf, terjadwal, berakhir, diarsipkan, atau terhapus tidak dibedakan).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 404, description = "Tidak ada versi tayang (draf, terjadwal, berakhir, diarsipkan, atau terhapus tidak dibedakan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn public_page(
@@ -558,9 +558,9 @@ async fn public_page(
     params(PublicListParams),
     responses(
         (status = 200, description = "Daftar konten tayang.", body = PublicContentListEnvelope, content_type = "application/json"),
-        (status = 422, description = "Saringan tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 422, description = "Saringan tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn public_items(
@@ -623,8 +623,8 @@ async fn public_items(
     operation_id = "public_site_texts_list",
     responses(
         (status = 200, description = "Teks situs yang sedang tayang (paling banyak satu per slot).", body = PublicSiteTextListEnvelope, content_type = "application/json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn public_site_texts(
@@ -655,9 +655,9 @@ async fn public_site_texts(
     params(("content_id" = String, Path, description = "ID konten (UUID)")),
     responses(
         (status = 200, description = "Konten yang sedang tayang.", body = PublicContentEnvelope, content_type = "application/json"),
-        (status = 404, description = "Tidak ada atau tidak sedang tayang (tidak dibedakan).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 404, description = "Tidak ada atau tidak sedang tayang (tidak dibedakan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn public_item(
@@ -689,13 +689,13 @@ async fn public_item(
     request_body(content = ImageSlotRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Slot unggah diterbitkan.", body = UploadSlotEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 413, description = "Ukuran melebihi 5 MiB.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Ukuran melebihi 5 MiB.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn image_upload_slot(
@@ -737,15 +737,15 @@ async fn image_upload_slot(
     request_body(content = AttachImageRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Gambar dipasang.", body = ContentEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Konten atau slot tidak ada, kedaluwarsa, atau milik akun lain.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Konten bukan draf.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 413, description = "Berkas melebihi 5 MiB.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Isi berkas bukan JPG/PNG yang sah, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Teks alternatif kosong atau berkas belum diunggah.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Konten atau slot tidak ada, kedaluwarsa, atau milik akun lain.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Konten bukan draf.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Berkas melebihi 5 MiB.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Isi berkas bukan JPG/PNG yang sah, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Teks alternatif kosong atau berkas belum diunggah.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn attach_image(
@@ -790,10 +790,10 @@ async fn attach_image(
     params(("image_id" = String, Path, description = "ID gambar (UUID) dari `image.url` konten tayang")),
     responses(
         (status = 200, description = "Isi gambar (JPG/PNG hasil kode ulang tanpa metadata).", content(("image/png"), ("image/jpeg"))),
-        (status = 404, description = "Tidak ada atau tidak dipakai konten yang sedang tayang.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Object storage tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 404, description = "Tidak ada atau tidak dipakai konten yang sedang tayang.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Object storage tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn public_image(

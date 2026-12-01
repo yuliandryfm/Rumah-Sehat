@@ -1,10 +1,10 @@
 //! Pemeriksaan registry `response_code` (F1-T09; registry §5 butir 6, KEPUTUSAN-82).
 //!
 //! Berjalan lewat `cargo test --workspace` di `scripts/verify.sh`. Memeriksa:
-//! 1. dokumen `docs/05-response-codes.md` dapat diurai, tanpa kode ganda, HHH sama dengan HTTP;
-//! 2. `codes::ALL` sama persis (dua arah, termasuk deskripsi) dengan kode modul `00` di dokumen;
-//! 3. setiap literal pemanggilan konstruktor `ResponseCode` berliteral di `crates/` dan `apps/` terdaftar di dokumen
-//!    dengan deskripsi yang sama, dan kode modul spesifik tidak dipakai dengan deskripsi lain.
+//! 1. dokumen `docs/05-response-codes.md` dapat diurai, tanpa kode ganda, kolom HTTP konsisten;
+//! 2. `codes::ALL` + `codes::MODULE` sama persis (dua arah, termasuk status HTTP dan pesan) dengan dokumen;
+//! 3. daftar `rc` dan status HTTP-nya sama dengan tabel ADR-034 (dua arah);
+//! 4. konstruktor `ResponseCode` hanya dipanggil di `crates/envelope` (kode didefinisikan satu kali).
 
 // Berkas test: unwrap/panic di helper diperbolehkan (coding-standards §3.4); clippy.toml hanya
 // membebaskan fungsi #[test], bukan helper.
@@ -45,30 +45,20 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Mengambil pasangan (kode, deskripsi) dari setiap pemanggilan konstruktor `ResponseCode` bergaya literal.
-/// Literal diasumsikan tanpa escape (kode dan deskripsi registry tidak memuat tanda kutip).
-fn used_codes(source: &str) -> Vec<(String, String)> {
+/// Mengambil argumen pertama dari setiap pemanggilan konstruktor `ResponseCode`; `None` bila bukan literal.
+fn constructed_codes(source: &str) -> Vec<Option<String>> {
     // concat! agar pola tidak muncul utuh di berkas ini dan tidak dipindai sebagai pemakaian.
     const PAT: &str = concat!("ResponseCode", "::new(");
     let mut found = Vec::new();
     let mut rest = source;
     while let Some(i) = rest.find(PAT) {
         rest = &rest[i + PAT.len()..];
-        let args = rest.trim_start();
-        let Some(args) = args.strip_prefix('"') else {
-            continue;
-        };
-        let Some((code, tail)) = args.split_once('"') else {
-            continue;
-        };
-        let tail = tail.trim_start().trim_start_matches(',').trim_start();
-        let Some(tail) = tail.strip_prefix('"') else {
-            continue;
-        };
-        let Some((desc, _)) = tail.split_once('"') else {
-            continue;
-        };
-        found.push((code.to_string(), desc.to_string()));
+        found.push(
+            rest.trim_start()
+                .strip_prefix('"')
+                .and_then(|a| a.split_once('"'))
+                .map(|(rc, _)| rc.to_string()),
+        );
     }
     found
 }
@@ -76,49 +66,29 @@ fn used_codes(source: &str) -> Vec<(String, String)> {
 #[test]
 fn registry_document_is_parseable_and_non_empty() {
     let reg = load_registry();
-    assert!(reg.len() >= 17, "registry harus memuat minimal kode umum");
+    // Tiga kode sukses berbagi satu baris `0000`.
+    assert_eq!(reg.len(), codes::ALL.len() + codes::MODULE.len() - 2);
 }
 
 #[test]
-fn general_codes_match_registry_both_ways() {
+fn codes_match_registry_both_ways() {
     let reg = load_registry();
-    for c in codes::ALL {
+    let all: Vec<_> = codes::ALL.iter().chain(&codes::MODULE).collect();
+    for c in &all {
         let e = reg
             .iter()
-            .find(|e| e.code == c.as_str())
+            .find(|e| e.rc == c.as_str())
             .unwrap_or_else(|| panic!("{} tidak ada di registry", c.as_str()));
-        assert_eq!(e.description, c.description(), "{}", c.as_str());
-        assert_eq!(e.http, c.http_status().as_u16(), "{}", c.as_str());
+        assert_eq!(e.message, c.message(), "{}", c.as_str());
     }
-    let general: Vec<&RegistryEntry> = reg
-        .iter()
-        .filter(|e| e.code.get(3..5) == Some("00"))
-        .collect();
-    assert_eq!(general.len(), codes::ALL.len());
-    for e in general {
-        assert!(
-            codes::ALL.iter().any(|c| c.as_str() == e.code),
-            "{} ada di registry tetapi tidak di codes::ALL",
-            e.code
-        );
-    }
-}
-
-#[test]
-fn module_codes_match_registry_both_ways() {
-    let reg = load_registry();
-    let module: Vec<&RegistryEntry> = reg
-        .iter()
-        .filter(|e| e.code.get(3..5) != Some("00"))
-        .collect();
-    assert_eq!(module.len(), codes::MODULE.len());
-    for e in module {
-        let c = codes::MODULE
+    for e in &reg {
+        let mut used: Vec<u16> = all
             .iter()
-            .find(|c| c.as_str() == e.code)
-            .unwrap_or_else(|| panic!("{} tidak ada di codes::MODULE", e.code));
-        assert_eq!(e.description, c.description(), "{}", e.code);
-        assert_eq!(e.http, c.http_status().as_u16(), "{}", e.code);
+            .filter(|c| c.as_str() == e.rc)
+            .map(|c| c.http_status().as_u16())
+            .collect();
+        used.sort_unstable();
+        assert_eq!(used, e.http, "status HTTP {} (atau kode tidak ada)", e.rc);
     }
 }
 
@@ -126,8 +96,10 @@ fn module_codes_match_registry_both_ways() {
 fn rc_matches_adr_034_table_both_ways() {
     let text = fs::read_to_string(workspace_root().join("docs/adr/ADR-034-format-respons-api.md"))
         .unwrap();
-    // Baris tabel: | `rc` ... | Arti | `kode lama`[, `kode lama` ...][–rentang] |
-    let mut table: Vec<(String, String)> = Vec::new();
+    // Baris tabel: | `rc` ... | Arti | `kode lama`[, `kode lama` ...][–rentang] |. Tiga digit
+    // pertama kode lama adalah status HTTP-nya, jadi tabel ini juga mengunci bahwa status tidak berubah (ADR-034).
+    let http = |old: u32| u16::try_from(old / 10_000).unwrap();
+    let mut table: Vec<(String, u16)> = Vec::new();
     for line in text.lines() {
         let cells: Vec<&str> = line.trim().trim_matches('|').split('|').collect();
         let [first, _, last] = cells.as_slice() else {
@@ -143,20 +115,20 @@ fn rc_matches_adr_034_table_both_ways() {
         match (rcs.as_slice(), olds.as_slice()) {
             ([rc], olds) => olds
                 .iter()
-                .for_each(|o| table.push((format!("{rc:04}"), o.to_string()))),
+                .for_each(|o| table.push((format!("{rc:04}"), http(*o)))),
             ([rc_a, rc_b], [old_a, old_b]) => {
                 assert_eq!(rc_b - rc_a, old_b - old_a, "rentang ADR tidak sama panjang");
                 for i in 0..=(rc_b - rc_a) {
-                    table.push((format!("{:04}", rc_a + i), (old_a + i).to_string()));
+                    table.push((format!("{:04}", rc_a + i), http(old_a + i)));
                 }
             }
             _ => {}
         }
     }
-    let mut used: Vec<(String, String)> = codes::ALL
+    let mut used: Vec<(String, u16)> = codes::ALL
         .iter()
         .chain(&codes::MODULE)
-        .map(|c| (c.rc().to_string(), c.as_str().to_string()))
+        .map(|c| (c.as_str().to_string(), c.http_status().as_u16()))
         .collect();
     table.sort();
     used.sort();
@@ -164,7 +136,7 @@ fn rc_matches_adr_034_table_both_ways() {
 }
 
 #[test]
-fn every_response_code_literal_in_workspace_is_registered() {
+fn every_response_code_is_constructed_in_the_envelope_crate_and_registered() {
     let reg = load_registry();
     let root = workspace_root();
     let mut files = Vec::new();
@@ -174,35 +146,37 @@ fn every_response_code_literal_in_workspace_is_registered() {
     let mut checked = 0;
     for f in files {
         let text = fs::read_to_string(&f).unwrap();
-        for (code, desc) in used_codes(&text) {
-            let e = reg.iter().find(|e| e.code == code).unwrap_or_else(|| {
-                panic!("{code} dipakai di {} tetapi tidak terdaftar", f.display())
-            });
-            assert_eq!(e.description, desc, "deskripsi {code} di {}", f.display());
-            checked += 1;
+        let rel = f.strip_prefix(&root).unwrap().to_string_lossy();
+        // Dikecualikan: pemeriksa ini dan test negatif arch-check (memuat polanya sebagai data uji). Literal kode di code.rs
+        // dibandingkan dengan dokumen; `#[should_panic]` di sana sengaja memakai kode tidak sah.
+        if rel == "crates/envelope/src/code.rs" {
+            let text = text.split("#[cfg(test)]").next().unwrap();
+            for rc in constructed_codes(text) {
+                let rc = rc.unwrap_or_else(|| panic!("kode bukan literal di {rel}"));
+                assert!(reg.iter().any(|e| e.rc == rc), "{rc} tidak terdaftar");
+                checked += 1;
+            }
+        } else if rel != "crates/envelope/tests/registry.rs"
+            && rel != "crates/arch-check/tests/negative_sources.rs"
+        {
+            let found = constructed_codes(&text);
+            assert!(found.is_empty(), "kode dibuat di {rel}: {found:?}");
         }
     }
-    assert!(
-        checked >= codes::ALL.len(),
-        "pemindai harus menemukan kode umum"
-    );
+    assert_eq!(checked, codes::ALL.len() + codes::MODULE.len());
 }
 
 #[test]
 fn scanner_extracts_literals_across_lines() {
-    let src = "const A: X = ResponseCode::new(\n    \"4090002\",\n    \"Kunci\",\n);\nResponseCode::new(var, \"x\")";
-    assert_eq!(
-        used_codes(src),
-        vec![("4090002".to_string(), "Kunci".to_string())]
-    );
+    let src = "const A: X = ResponseCode::new(\n    \"3006\",\n    S,\n    \"Kunci\",\n);\nResponseCode::new(var, S, \"x\")";
+    assert_eq!(constructed_codes(src), vec![Some("3006".to_string()), None]);
 }
 
 #[test]
-fn example_format_code_is_not_registered() {
+fn unregistered_code_is_detected() {
     let reg = load_registry();
-    // 4220101 hanya contoh format di ADR-023, belum terdaftar (registry §1): pemeriksa harus
-    // menganggapnya tidak terdaftar. Literal sengaja tidak ditulis sebagai ResponseCode::new.
-    assert!(reg.iter().all(|e| e.code != "4220101"));
-    let used = used_codes("ResponseCode::new(\"4220101\", \"Contoh\")");
-    assert!(used.iter().any(|(c, _)| reg.iter().all(|e| &e.code != c)));
+    // 9999 belum dipakai (ADR-034 butir 8): pemeriksa harus menganggapnya tidak terdaftar.
+    let used = constructed_codes("ResponseCode::new(\"9999\", S, \"Contoh\")");
+    assert_eq!(used, vec![Some("9999".to_string())]);
+    assert!(reg.iter().all(|e| e.rc != "9999"));
 }

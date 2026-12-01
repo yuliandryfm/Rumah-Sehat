@@ -167,7 +167,7 @@ describe("FormDaftar: validasi dan galat (US-1901 AC3, AC5, DG §7)", () => {
     expect(kirim).not.toHaveBeenCalled();
   });
 
-  test("negatif: versi persetujuan basi (409 4090106) → teks dimuat ulang, centang dikosongkan, kirim ulang memakai versi baru", async () => {
+  test("negatif: versi persetujuan basi (409 3106) → teks dimuat ulang, centang dikosongkan, kirim ulang memakai versi baru", async () => {
     let n = 0;
     const teksFn = vi.fn(() => Promise.resolve({ ok: true as const, data: ++n === 1 ? teks() : teks(VERSI_BARU, null) }));
     const kirim = vi

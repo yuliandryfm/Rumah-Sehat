@@ -186,11 +186,14 @@ fn answer(r: &Resp) -> (u16, Value) {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"].as_str().unwrap_or("").to_string()
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 fn field_names(r: &Resp) -> Vec<String> {
-    let mut v: Vec<String> = r.json()["errors"]
+    let mut v: Vec<String> = r.json()["metadata"]["errors"]
         .as_array()
         .map(|a| {
             a.iter()
@@ -386,9 +389,9 @@ async fn registration_creates_pending_account_owner_recipient_consent_intent_and
     let f = Form::new();
     let r = w.register(&f.body()).await;
     assert_eq!(r.status, 202, "{}", r.body);
-    assert_eq!(code(&r), "2020000");
+    assert_eq!(code(&r), "0000");
     assert_eq!(r.json()["data"], json!({"next_step": "check_email"}));
-    let cid = r.json()["correlation_id"].as_str().unwrap().to_string();
+    let cid = r.header("x-correlation-id").unwrap().to_string();
 
     // Akun menunggu penyediaan: tanpa idp_subject; email belum diverifikasi (status belum aktif).
     let acc = sqlx::query!(
@@ -612,10 +615,7 @@ async fn registered_email_is_indistinguishable_changes_nothing_and_is_audited_as
     assert_eq!(w.notice_jobs(account).await, 1, "kuota 1 per 60 detik");
     assert_eq!(w.activation_intents(account).await.len(), 1);
     // Penolakan tercatat E-04 hasil gagal (aktor sistem), tanpa email atau nama.
-    let cid = second.json()["correlation_id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let cid = second.header("x-correlation-id").unwrap().to_string();
     let events = w.events_by_correlation(&cid).await;
     assert_eq!(events.len(), 1, "{events:?}");
     audit_support::assert_corporate_events_clean(
@@ -710,11 +710,11 @@ async fn missing_consent_or_stale_version_is_rejected_without_any_row() {
     let mut b = f.body();
     b["consent_text_version_id"] = json!(new_id().to_string());
     let r = w.register(&b).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090104"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3104"));
     let mut b = f.body();
     b["accepted_consent_item_ids"] = json!([SEED_ITEM, new_id().to_string()]);
     let r = w.register(&b).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090104"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3104"));
     let mut b = f.body();
     // Butir yang bukan UUID = galat isian 422 (bukan 409): bentuknya salah, bukan butir versi lain.
     b["accepted_consent_item_ids"] = json!(["bukan-uuid"]);
@@ -753,7 +753,7 @@ async fn invalid_fields_are_reported_per_field_before_anything_is_written() {
     assert_eq!(r.status, 422);
     assert_eq!(field_names(&r), vec!["birth_date".to_string()]);
     assert!(
-        r.json()["errors"][0]["code"] == "below_minimum_age",
+        r.json()["metadata"]["errors"][0]["code"] == "below_minimum_age",
         "{}",
         r.body
     );
@@ -784,7 +784,7 @@ async fn invalid_fields_are_reported_per_field_before_anything_is_written() {
     assert_eq!(w.register(&b).await.status, 422);
 }
 
-// trace: US-101 AC3 (batas laju per alamat IP), AC2b (4290001)
+// trace: US-101 AC3 (batas laju per alamat IP), AC2b (1006)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn registration_and_resend_are_rate_limited_per_ip() {
     let w = world(Options {
@@ -796,12 +796,12 @@ async fn registration_and_resend_are_rate_limited_per_ip() {
         assert_eq!(w.register(&Form::new().body()).await.status, 202);
     }
     let r = w.register(&Form::new().body()).await;
-    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"));
     for _ in 0..2 {
         assert_eq!(w.resend("siapa@example.com").await.status, 202);
     }
     let r = w.resend("siapa@example.com").await;
-    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"));
 }
 
 // trace: US-101 AC2b (jawaban seragam; hanya akun belum terverifikasi; 1 per 60 detik per email)

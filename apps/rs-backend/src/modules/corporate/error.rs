@@ -1,6 +1,6 @@
 //! Galat modul `corporate` dan pemetaannya ke kode terdaftar (coding-standards §3.2,
 //! docs/05-response-codes.md §3). Modul Korporat belum punya kode modul di registry §2.1; F1-T104 hanya
-//! memakai kode umum modul `00`: keputusan atas pengajuan yang sudah diputuskan = `4090001` "Konflik status"
+//! memakai kode umum modul `00`: keputusan atas pengajuan yang sudah diputuskan = `3005` "Konflik status"
 //! (transisi kalah dari transisi yang tersimpan lebih dulu, AB-36).
 
 use crate::modules::platform::api::FileError;
@@ -33,11 +33,11 @@ pub enum CorporateError {
     DocumentsIncomplete,
     /// Dokumen aktif berbeda dari versi yang dilihat Verifikator saat memutuskan (409, F1-T102).
     DocumentsChanged,
-    /// Pengajuan ulang atas perusahaan yang tidak berstatus Ditolak (409 `4090001`, US-1902 AC3, F1-T102b).
+    /// Pengajuan ulang atas perusahaan yang tidak berstatus Ditolak (409 `3005`, US-1902 AC3, F1-T102b).
     NotResubmittable,
-    /// Pengajuan ulang tanpa ketiga dokumen wajib (409 `4090115`, F1-T102b).
+    /// Pengajuan ulang tanpa ketiga dokumen wajib (409 `3115`, F1-T102b).
     ResubmissionIncomplete,
-    /// Persetujuan atas pengajuan yang NIB-nya sudah dipakai perusahaan Aktif lain (409 `4090116`, CR-035).
+    /// Persetujuan atas pengajuan yang NIB-nya sudah dipakai perusahaan Aktif lain (409 `3116`, CR-035).
     NibInUseByActive,
     /// Batas laju pendaftaran terlampaui (429).
     RateLimited,
@@ -118,24 +118,24 @@ mod tests {
     #[test]
     fn errors_map_to_registered_codes() {
         let cases = [
-            (CorporateError::BadRequest, "4000001"),
-            (CorporateError::UnsupportedMediaType, "4150001"),
-            (CorporateError::NotFound, "4040001"),
-            (CorporateError::Validation(vec![]), "4220001"),
-            (CorporateError::AlreadyDecided, "4090001"),
-            (CorporateError::NibAlreadyRegistered, "4090110"),
-            (CorporateError::HrEmailAlreadyRegistered, "4090111"),
-            (CorporateError::ConsentOutdated, "4090106"),
-            (CorporateError::DocumentsNotManageable, "4090112"),
-            (CorporateError::DocumentsIncomplete, "4090113"),
-            (CorporateError::DocumentsChanged, "4090114"),
-            (CorporateError::NotResubmittable, "4090001"),
-            (CorporateError::ResubmissionIncomplete, "4090115"),
-            (CorporateError::NibInUseByActive, "4090116"),
-            (CorporateError::RateLimited, "4290001"),
-            (CorporateError::File(FileError::NotFound), "4040001"),
-            (CorporateError::Database, "5030001"),
-            (CorporateError::Internal("x"), "5000001"),
+            (CorporateError::BadRequest, "1003"),
+            (CorporateError::UnsupportedMediaType, "1004"),
+            (CorporateError::NotFound, "3001"),
+            (CorporateError::Validation(vec![]), "1001"),
+            (CorporateError::AlreadyDecided, "3005"),
+            (CorporateError::NibAlreadyRegistered, "3110"),
+            (CorporateError::HrEmailAlreadyRegistered, "3111"),
+            (CorporateError::ConsentOutdated, "3106"),
+            (CorporateError::DocumentsNotManageable, "3112"),
+            (CorporateError::DocumentsIncomplete, "3113"),
+            (CorporateError::DocumentsChanged, "3114"),
+            (CorporateError::NotResubmittable, "3005"),
+            (CorporateError::ResubmissionIncomplete, "3115"),
+            (CorporateError::NibInUseByActive, "3116"),
+            (CorporateError::RateLimited, "1006"),
+            (CorporateError::File(FileError::NotFound), "3001"),
+            (CorporateError::Database, "9003"),
+            (CorporateError::Internal("x"), "9001"),
         ];
         for (e, code) in cases {
             assert_eq!(e.response_code().as_str(), code);

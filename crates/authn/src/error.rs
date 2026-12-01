@@ -4,7 +4,7 @@ use envelope::CommonError;
 use std::fmt;
 
 /// Alasan token ditolak. Hanya untuk keputusan dan log internal: respons ke klien selalu umum
-/// (`4010001` tanpa alasan rinci, coding-standards §3.3), kecuali JWKS tidak tersedia (`5030001`).
+/// (`2001` tanpa alasan rinci, coding-standards §3.3), kecuali JWKS tidak tersedia (`9003`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthError {
     /// Tidak ada header `Authorization`.

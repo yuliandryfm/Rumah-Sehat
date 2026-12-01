@@ -1,56 +1,82 @@
-//! Bentuk isi respons ADR-023 butir 1 dan butir 3. Nama field `snake_case` bahasa Inggris.
-//! `status` HTTP sengaja tidak dimuat di isi (ADR-023 butir 2).
+//! Bentuk isi respons `{"metadata":{"rc","message","errors"?},"data":{...}}` (docs/API-STANDARD.md, ADR-034).
+//! Satu-satunya tempat bentuk itu dibuat. ID korelasi hanya di header `X-Correlation-Id` (ADR-034 butir 4).
 
 use crate::code::{ResponseCode, codes};
 use foundation::CorrelationId;
+use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
-/// Media type respons sukses (ADR-023 butir 3).
+/// Media type semua isi respons, sukses dan galat (ADR-034 butir 4). Berkas sukses (CSV, gambar) dikecualikan.
 pub const CONTENT_TYPE_JSON: &str = "application/json";
-/// Media type respons galat, RFC 9457 `[SRC-47]` (ADR-023 butir 3).
-pub const CONTENT_TYPE_PROBLEM: &str = "application/problem+json";
 
 /// Isi galat internal tetap untuk jalur yang tidak punya pembentuk respons (serialisasi gagal, middleware tidak
 /// terpasang); test memeriksa kesamaannya dengan kode [`codes::INTERNAL`].
 pub const FALLBACK_INTERNAL_BODY: &str =
-    r#"{"response_code":"5000001","response_description":"Terjadi kesalahan pada sistem"}"#;
+    r#"{"metadata":{"rc":"9001","message":"Terjadi kesalahan pada sistem"},"data":{}}"#;
 /// Isi `404` tetap untuk fallback router (sama alasannya; KU-03).
 pub const FALLBACK_NOT_FOUND_BODY: &str =
-    r#"{"response_code":"4040001","response_description":"Data tidak ditemukan"}"#;
+    r#"{"metadata":{"rc":"3001","message":"Data tidak ditemukan"},"data":{}}"#;
 /// Media type isi tetap di atas.
-pub const FALLBACK_CONTENT_TYPE: &str = CONTENT_TYPE_PROBLEM;
+pub const FALLBACK_CONTENT_TYPE: &str = CONTENT_TYPE_JSON;
 
-fn ser_correlation<S: Serializer>(v: &Option<CorrelationId>, s: S) -> Result<S::Ok, S::Error> {
-    match v {
-        Some(id) => s.collect_str(id),
-        None => s.serialize_none(),
-    }
-}
-
-fn ser_correlation_required<S: Serializer>(v: &CorrelationId, s: S) -> Result<S::Ok, S::Error> {
-    s.collect_str(v)
-}
-
-/// Pagination berbasis cursor (ADR-023 butir 1). `next_cursor` bernilai `null` bila tidak ada.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Pagination berbasis cursor (ADR-034 butir 3). `next_cursor` bernilai `null` bila tidak ada.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meta {
     pub next_cursor: Option<String>,
     pub has_more: bool,
 }
 
-/// Respons sukses: `data` objek atau daftar, `meta` hanya untuk daftar.
+/// `data` untuk daftar tanpa paginasi: `{"items": [...]}`.
 #[derive(Debug, Clone, Serialize)]
+pub struct ItemList<I> {
+    items: Vec<I>,
+}
+
+/// `data` untuk daftar berpaginasi kursor: `{"items": [...], "next_cursor", "has_more"}`.
+#[derive(Debug, Clone, Serialize)]
+pub struct ItemPage<I> {
+    items: Vec<I>,
+    next_cursor: Option<String>,
+    has_more: bool,
+}
+
+#[derive(Serialize)]
+struct Metadata<'a> {
+    rc: ResponseCode,
+    message: &'static str,
+    #[serde(skip_serializing_if = "<[FieldError]>::is_empty")]
+    errors: &'a [FieldError],
+}
+
+/// Objek kosong untuk `data` galat.
+#[derive(Serialize)]
+struct Empty {}
+
+fn serialize_body<T: Serialize, S: Serializer>(
+    code: ResponseCode,
+    errors: &[FieldError],
+    data: &T,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut s = serializer.serialize_struct("Body", 2)?;
+    s.serialize_field(
+        "metadata",
+        &Metadata {
+            rc: code,
+            message: code.message(),
+            errors,
+        },
+    )?;
+    s.serialize_field("data", data)?;
+    s.end()
+}
+
+/// Respons sukses. `data` harus berupa objek; daftar dibangun dengan [`Success::list`] atau [`Success::page`].
+/// Aturan itu dijaga `common::assert_envelope` di test backend (setiap respons) dan skema OpenAPI.
+#[derive(Debug, Clone)]
 pub struct Success<T> {
-    response_code: ResponseCode,
-    response_description: &'static str,
+    code: ResponseCode,
     data: T,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    meta: Option<Meta>,
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "ser_correlation"
-    )]
-    correlation_id: Option<CorrelationId>,
 }
 
 impl<T> Success<T> {
@@ -63,74 +89,70 @@ impl<T> Success<T> {
             "Success::with_code menerima kode non-2xx (kesalahan pemrograman)"
         );
         let code = if code.is_success() { code } else { codes::OK };
-        Self {
-            response_code: code,
-            response_description: code.description(),
-            data,
-            meta: None,
-            correlation_id: None,
-        }
+        Self { code, data }
     }
 
-    /// HTTP 200, `2000000`.
+    /// HTTP 200.
     pub fn ok(data: T) -> Self {
         Self::with_code(codes::OK, data)
     }
 
-    /// HTTP 201, `2010000`.
+    /// HTTP 201.
     pub fn created(data: T) -> Self {
         Self::with_code(codes::CREATED, data)
     }
 
-    /// HTTP 202, `2020000`.
+    /// HTTP 202.
     pub fn accepted(data: T) -> Self {
         Self::with_code(codes::ACCEPTED, data)
     }
 
-    /// Menambahkan `meta` pagination (respons daftar).
+    /// Tidak mengubah isi: ID korelasi hanya dikirim di header (ADR-034 butir 4). Dipertahankan sementara supaya
+    /// cabang yang belum digabung tetap terkompilasi (TD-150).
     #[must_use]
-    pub fn with_meta(mut self, meta: Meta) -> Self {
-        self.meta = Some(meta);
-        self
-    }
-
-    /// Menambahkan `correlation_id` (opsional di sukses).
-    #[must_use]
-    pub fn with_correlation_id(mut self, id: CorrelationId) -> Self {
-        self.correlation_id = Some(id);
+    pub fn with_correlation_id(self, _id: CorrelationId) -> Self {
         self
     }
 
     /// Kode respons.
     pub fn response_code(&self) -> ResponseCode {
-        self.response_code
+        self.code
     }
 
     /// Kode HTTP untuk header.
     pub fn http_status(&self) -> http::StatusCode {
-        self.response_code.http_status()
+        self.code.http_status()
+    }
+}
+
+impl<T: Serialize> Serialize for Success<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize_body(self.code, &[], &self.data, serializer)
     }
 }
 
 impl Success<()> {
-    /// Daftar tanpa paginasi (HTTP 200). Bentuk daftar hanya ditentukan di crate ini.
-    pub fn list<I>(items: Vec<I>) -> Success<Vec<I>> {
-        Success::ok(items)
+    /// Daftar tanpa paginasi (HTTP 200): `data.items`.
+    pub fn list<I>(items: Vec<I>) -> Success<ItemList<I>> {
+        Success::ok(ItemList { items })
     }
 
-    /// Daftar berpaginasi kursor (HTTP 200).
-    pub fn page<I>(items: Vec<I>, meta: Meta) -> Success<Vec<I>> {
-        Success::ok(items).with_meta(meta)
+    /// Daftar berpaginasi kursor (HTTP 200): `data.items`, `data.next_cursor`, `data.has_more`.
+    pub fn page<I>(items: Vec<I>, meta: Meta) -> Success<ItemPage<I>> {
+        Success::ok(ItemPage {
+            items,
+            next_cursor: meta.next_cursor,
+            has_more: meta.has_more,
+        })
     }
 }
 
-/// Galat per isian (KU-01): `field` path isian, `code` snake_case Inggris, `message`
-/// Bahasa Indonesia untuk pengguna.
+/// Galat per isian (KU-01): `field` path isian, `message` Bahasa Indonesia untuk pengguna, `code` snake_case Inggris.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FieldError {
     pub field: String,
-    pub code: String,
     pub message: String,
+    pub code: String,
 }
 
 impl FieldError {
@@ -147,35 +169,19 @@ impl FieldError {
     }
 }
 
-/// URI `type` RFC 9457: `<base>/<response_code>` (KEPUTUSAN-84). Domain dokumentasi
-/// `[TIDAK DIKETAHUI]` (registry §4.7), sehingga `base` diberikan konfigurasi aplikasi.
-pub fn problem_type_uri(base: &str, code: ResponseCode) -> String {
-    format!("{}/{}", base.trim_end_matches('/'), code.as_str())
-}
-
-/// Respons galat, kompatibel RFC 9457 (ADR-023 butir 3). `correlation_id` wajib. Tanpa
-/// `title`, `status`, `detail`. Deskripsi diambil dari kode, bukan dari galat sumber, sehingga
-/// pesan teknis tidak dapat bocor (ADR-023 butir 5).
-#[derive(Debug, Clone, Serialize)]
+/// Respons galat. Pesan diambil dari kode, bukan dari galat sumber, sehingga pesan teknis tidak dapat bocor.
+/// `data` selalu objek kosong.
+#[derive(Debug, Clone)]
 pub struct ErrorBody {
-    #[serde(rename = "type")]
-    type_uri: String,
-    response_code: ResponseCode,
-    response_description: &'static str,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    code: ResponseCode,
     errors: Vec<FieldError>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    instance: Option<String>,
-    #[serde(serialize_with = "ser_correlation_required")]
-    correlation_id: CorrelationId,
 }
 
 impl ErrorBody {
-    /// Membuat galat dengan `code`. `type_base` adalah awalan URI dokumentasi jenis masalah.
-    /// Kode sukses (2xx) adalah kesalahan pemrograman: build debug dan test gagal lewat
-    /// `debug_assert!`; build release menggantinya dengan [`codes::INTERNAL`] agar galat tidak
-    /// tampak sukses.
-    pub fn new(code: ResponseCode, correlation_id: CorrelationId, type_base: &str) -> Self {
+    /// Membuat galat dengan `code`. Kode sukses (2xx) adalah kesalahan pemrograman: build debug dan test gagal lewat
+    /// `debug_assert!`; build release menggantinya dengan [`codes::INTERNAL`] agar galat tidak tampak sukses.
+    /// Parameter ID korelasi dan awalan URI tidak dipakai lagi (TD-150).
+    pub fn new(code: ResponseCode, _correlation_id: CorrelationId, _type_base: &str) -> Self {
         debug_assert!(
             !code.is_success(),
             "ErrorBody::new menerima kode 2xx (kesalahan pemrograman)"
@@ -186,12 +192,8 @@ impl ErrorBody {
             code
         };
         Self {
-            type_uri: problem_type_uri(type_base, code),
-            response_code: code,
-            response_description: code.description(),
+            code,
             errors: Vec::new(),
-            instance: None,
-            correlation_id,
         }
     }
 
@@ -202,22 +204,20 @@ impl ErrorBody {
         self
     }
 
-    /// Menambahkan `instance`: wajib berupa pola rute, tanpa ID data, query string, atau data
-    /// pribadi (registry §4.7, ADR-010). Pemanggil bertanggung jawab atas isinya.
-    #[must_use]
-    pub fn with_instance(mut self, route_pattern: impl Into<String>) -> Self {
-        self.instance = Some(route_pattern.into());
-        self
-    }
-
     /// Kode respons.
     pub fn response_code(&self) -> ResponseCode {
-        self.response_code
+        self.code
     }
 
     /// Kode HTTP untuk header.
     pub fn http_status(&self) -> http::StatusCode {
-        self.response_code.http_status()
+        self.code.http_status()
+    }
+}
+
+impl Serialize for ErrorBody {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize_body(self.code, &self.errors, &Empty {}, serializer)
     }
 }
 
@@ -235,30 +235,45 @@ mod tests {
     }
 
     #[test]
-    fn success_single_object_matches_registry_example() {
-        let v = to_value(&Success::ok(json!({"order_id": "x", "total_idr": 150000})));
-        assert_eq!(
-            v,
-            json!({
-                "response_code": "2000000",
-                "response_description": "Berhasil",
-                "data": {"order_id": "x", "total_idr": 150000}
-            })
-        );
+    fn success_has_exactly_metadata_and_data() {
+        let data = json!({"order_id": "x", "total_idr": 150000});
+        for s in [
+            Success::ok(data.clone()),
+            Success::created(data.clone()),
+            Success::accepted(data.clone()),
+        ] {
+            assert_eq!(
+                to_value(&s.with_correlation_id(cid())),
+                json!({"metadata": {"rc": "0000", "message": "Berhasil"}, "data": data})
+            );
+        }
     }
 
     #[test]
-    fn success_list_has_meta_and_optional_correlation() {
-        let s = Success::ok(json!([1, 2]))
-            .with_meta(Meta {
-                next_cursor: Some("abc".into()),
-                has_more: true,
-            })
-            .with_correlation_id(cid());
-        let v = to_value(&s);
-        assert_eq!(v["meta"], json!({"next_cursor": "abc", "has_more": true}));
-        assert_eq!(v["correlation_id"], "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f");
-        assert_eq!(s.http_status(), http::StatusCode::OK);
+    fn lists_are_items_inside_the_data_object() {
+        assert_eq!(
+            to_value(&Success::list(vec![1, 2])),
+            json!({"metadata": {"rc": "0000", "message": "Berhasil"}, "data": {"items": [1, 2]}})
+        );
+        assert_eq!(
+            to_value(&Success::list(Vec::<u8>::new()))["data"],
+            json!({"items": []})
+        );
+        let page = |next: Option<&str>, has_more| {
+            let meta = Meta {
+                next_cursor: next.map(Into::into),
+                has_more,
+            };
+            to_value(&Success::page(vec![1], meta))["data"].clone()
+        };
+        assert_eq!(
+            page(Some("abc"), true),
+            json!({"items": [1], "next_cursor": "abc", "has_more": true})
+        );
+        assert_eq!(
+            page(None, false),
+            json!({"items": [1], "next_cursor": null, "has_more": false})
+        );
     }
 
     #[test]
@@ -287,41 +302,35 @@ mod tests {
     }
 
     #[test]
-    fn error_body_has_no_status_title_detail_and_requires_correlation() {
-        let v = to_value(&ErrorBody::new(
-            codes::NOT_FOUND,
-            cid(),
-            "https://d.example/problems/",
-        ));
+    fn error_body_has_exactly_metadata_and_empty_data() {
+        let b = ErrorBody::new(codes::NOT_FOUND, cid(), "https://d.example/problems/");
         assert_eq!(
-            v,
-            json!({
-                "type": "https://d.example/problems/4040001",
-                "response_code": "4040001",
-                "response_description": "Data tidak ditemukan",
-                "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
-            })
+            to_value(&b),
+            json!({"metadata": {"rc": "3001", "message": "Data tidak ditemukan"}, "data": {}})
         );
-        for k in ["status", "title", "detail", "data"] {
-            assert!(v.get(k).is_none(), "{k}");
-        }
+        assert_eq!(b.http_status(), http::StatusCode::NOT_FOUND);
     }
 
     #[test]
-    fn validation_error_lists_fields_and_instance() {
-        let b = ErrorBody::new(codes::INVALID, cid(), "https://d.example/problems")
-            .with_errors(vec![FieldError::new(
-                "email",
-                "invalid_format",
-                "Format email tidak valid",
-            )])
-            .with_instance("/v1/accounts");
-        let v = to_value(&b);
+    fn validation_error_lists_fields_in_metadata() {
+        let b = ErrorBody::new(codes::INVALID, cid(), "x").with_errors(vec![FieldError::new(
+            "email",
+            "invalid_format",
+            "Format email tidak valid",
+        )]);
         assert_eq!(
-            v["errors"],
-            json!([{"field": "email", "code": "invalid_format", "message": "Format email tidak valid"}])
+            to_value(&b),
+            json!({
+                "metadata": {
+                    "rc": "1001",
+                    "message": "Data tidak valid",
+                    "errors": [
+                        {"field": "email", "message": "Format email tidak valid", "code": "invalid_format"}
+                    ]
+                },
+                "data": {}
+            })
         );
-        assert_eq!(v["instance"], "/v1/accounts");
         assert_eq!(b.http_status(), http::StatusCode::UNPROCESSABLE_ENTITY);
     }
 
@@ -341,20 +350,14 @@ mod tests {
     }
 
     #[test]
-    fn fallback_bodies_match_registered_codes() {
+    fn fallback_bodies_equal_the_generated_bodies() {
         for (text, code) in [
             (FALLBACK_INTERNAL_BODY, codes::INTERNAL),
             (FALLBACK_NOT_FOUND_BODY, codes::NOT_FOUND),
         ] {
             let v: Value = serde_json::from_str(text).unwrap();
-            assert_eq!(v["response_code"], code.as_str());
-            assert_eq!(v["response_description"], code.description());
+            assert_eq!(v, to_value(&ErrorBody::new(code, cid(), "x")));
         }
-    }
-
-    #[test]
-    fn media_types() {
-        assert_eq!(CONTENT_TYPE_JSON, "application/json");
-        assert_eq!(CONTENT_TYPE_PROBLEM, "application/problem+json");
+        assert_eq!(FALLBACK_CONTENT_TYPE, "application/json");
     }
 }

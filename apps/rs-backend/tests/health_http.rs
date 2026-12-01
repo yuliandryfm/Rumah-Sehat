@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::{TYPE_BASE, request, spawn};
+use common::{request, spawn};
 use rs_backend::modules::platform::api::{ReadinessCheck, ReadinessFuture};
 use serde_json::json;
 use std::sync::Arc;
@@ -44,10 +44,8 @@ async fn live_returns_success_envelope_with_correlation() {
     assert_eq!(
         r.json(),
         json!({
-            "response_code": "2000000",
-            "response_description": "Berhasil",
-            "data": {"status": "ok"},
-            "correlation_id": id
+            "metadata": {"rc": "0000", "message": "Berhasil"},
+            "data": {"status": "ok"}
         })
     );
 }
@@ -79,15 +77,17 @@ async fn ready_fails_with_503_problem_and_does_not_leak_check_name() {
     .await;
     let r = request(addr, "GET", "/health/ready", &[]).await;
     assert_eq!(r.status, 503);
-    assert_eq!(r.header("content-type"), Some("application/problem+json"));
-    let v = r.json();
-    assert_eq!(v["response_code"], "5030001");
-    assert_eq!(v["type"], format!("{TYPE_BASE}/5030001"));
-    assert_eq!(v["correlation_id"], r.header("x-correlation-id").unwrap());
+    assert_eq!(r.header("content-type"), Some("application/json"));
+    // Isi tepat: tanpa field lain apa pun (tanpa type, status, detail, atau ID korelasi; ADR-034 butir 4).
+    assert_eq!(
+        r.json(),
+        json!({
+            "metadata": {"rc": "9003", "message": "Layanan sedang tidak tersedia"},
+            "data": {}
+        })
+    );
+    assert!(foundation::CorrelationId::parse(r.header("x-correlation-id").unwrap()).is_ok());
     assert!(!r.body.contains("rahasia-internal"), "{}", r.body);
-    for k in ["status", "title", "detail", "data"] {
-        assert!(v.get(k).is_none(), "{k}");
-    }
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -100,10 +100,10 @@ async fn unknown_route_and_wrong_method_return_404_envelope() {
     ] {
         let r = request(addr, method, path, &[]).await;
         assert_eq!(r.status, 404, "{method} {path}");
-        assert_eq!(r.header("content-type"), Some("application/problem+json"));
+        assert_eq!(r.header("content-type"), Some("application/json"));
         let v = r.json();
-        assert_eq!(v["response_code"], "4040001");
-        assert!(v["correlation_id"].is_string());
+        assert_eq!(v["metadata"]["rc"], "3001");
+        assert!(foundation::CorrelationId::parse(r.header("x-correlation-id").unwrap()).is_ok());
     }
 }
 

@@ -1,9 +1,8 @@
-//! Adaptor envelope ADR-023 ke axum. Crate `envelope` tidak bergantung pada framework HTTP
+//! Adaptor envelope ADR-034 ke axum. Crate `envelope` tidak bergantung pada framework HTTP
 //! (adaptor ada di lapisan aplikasi), sehingga tipe pembungkus ada di sini.
 //!
-//! Status HTTP selalu diturunkan dari `response_code` (envelope), jadi header dan tiga digit pertama
-//! kode tidak mungkin berbeda. Respons galat memakai `application/problem+json`, sukses
-//! `application/json` (ADR-023 butir 3).
+//! Status HTTP selalu diturunkan dari kode respons (envelope), jadi header dan `metadata.rc` tidak mungkin
+//! berbeda. Semua respons JSON, sukses dan galat, memakai `application/json` (ADR-034 butir 4).
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
@@ -11,8 +10,7 @@ use axum::http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use envelope::CommonError;
 use envelope::{
-    ApiError, CONTENT_TYPE_JSON, CONTENT_TYPE_PROBLEM, FALLBACK_CONTENT_TYPE,
-    FALLBACK_INTERNAL_BODY, Success,
+    ApiError, CONTENT_TYPE_JSON, FALLBACK_CONTENT_TYPE, FALLBACK_INTERNAL_BODY, Success,
 };
 use foundation::CorrelationId;
 use serde::Serialize;
@@ -80,7 +78,7 @@ impl<E: ApiError> IntoResponse for ApiFailure<E> {
         let body = self
             .error
             .to_error_body(self.correlation_id, &self.type_base);
-        json_response(body.http_status(), CONTENT_TYPE_PROBLEM, &body)
+        json_response(body.http_status(), CONTENT_TYPE_JSON, &body)
     }
 }
 

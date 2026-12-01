@@ -182,7 +182,7 @@ describe("PanelMasterLayanan", () => {
     expect(await screen.findByText("Belum diizinkan")).toBeTruthy();
     expect(screen.getByText(PESAN_MASTER_HANYA_SUPER_ADMIN)).toBeTruthy();
   });
-  test("kode ganda 4090501 dan daftar kosong", async () => {
+  test("kode ganda 3501 dan daftar kosong", async () => {
     const { unmount } = render(<PanelMasterLayanan csrfToken="c" klien={klien({ daftarJenis: () => ok([]) })} />);
     expect(await screen.findByText("Belum ada jenis layanan")).toBeTruthy();
     unmount();

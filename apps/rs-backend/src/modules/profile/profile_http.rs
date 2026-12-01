@@ -82,9 +82,9 @@ fn list_response(
     security(("bearer" = [])),
     responses(
         (status = 200, description = "Profil.", body = ProfileEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn profile_get(
@@ -108,13 +108,13 @@ async fn profile_get(
     request_body(content = UpdateProfileRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Profil tersimpan; status identitas sesudahnya.", body = ProfileEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid per field (4220001): nama, tanggal lahir (sah, rentang, usia minimum), jenis kelamin, nomor HP.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (3005).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid per field (1001): nama, tanggal lahir (sah, rentang, usia minimum), jenis kelamin, nomor HP.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn profile_update(
@@ -133,9 +133,9 @@ async fn profile_update(
 
 /// Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,
 /// KEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =
-/// unconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (4090001); koreksi nama
+/// unconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (3005); koreksi nama
 /// atau tanggal lahir saat identitas sudah diajukan juga `409` sebagai pengaman, tetapi keadaan itu tidak dapat terjadi
-/// lewat API karena pengajuan identitas menunggu konfirmasi (`4090206`).
+/// lewat API karena pengajuan identitas menunggu konfirmasi (`3206`).
 #[utoipa::path(
     post,
     path = "/patient/v1/profile/confirmation",
@@ -145,13 +145,13 @@ async fn profile_update(
     request_body(content = ConfirmProfileRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Terkonfirmasi; profil sesudahnya (`confirmation_status = confirmed`).", body = ProfileEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Sudah terkonfirmasi (4090001). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 4090001 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (4090206).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid per field (4220001).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Sudah terkonfirmasi (3005). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 3005 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (3206).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid per field (1001).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn profile_confirm(
@@ -177,9 +177,9 @@ async fn profile_confirm(
     security(("bearer" = [])),
     responses(
         (status = 200, description = "Daftar alamat.", body = AddressListEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn addresses_list(
@@ -203,12 +203,12 @@ async fn addresses_list(
     request_body(content = AddressRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Alamat ditambahkan; daftar alamat sesudahnya.", body = AddressListCreatedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid per field (4220001), atau jumlah alamat melebihi batas.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid per field (1001), atau jumlah alamat melebihi batas.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn address_create(
@@ -226,7 +226,7 @@ async fn address_create(
 }
 
 /// Ubah alamat milik pemanggil (penggantian penuh). `is_default = true` menjadikannya utama; `false` pada
-/// alamat utama ditolak (`4220001`, field `is_default`). ID alamat yang tidak ada dan milik pasien lain
+/// alamat utama ditolak (`1001`, field `is_default`). ID alamat yang tidak ada dan milik pasien lain
 /// dijawab `404` yang sama (KU-03) dan dicatat sebagai event E-10 gagal.
 #[utoipa::path(
     put,
@@ -238,12 +238,12 @@ async fn address_create(
     request_body(content = AddressRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Alamat tersimpan; daftar alamat sesudahnya.", body = AddressListEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Alamat tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid per field (4220001).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Alamat tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid per field (1001).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn address_update(
@@ -283,9 +283,9 @@ async fn address_update(
     params(("address_id" = String, Path, description = "ID alamat (UUID).")),
     responses(
         (status = 200, description = "Alamat dihapus; daftar alamat sesudahnya.", body = AddressListEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Alamat tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Alamat tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn address_delete(

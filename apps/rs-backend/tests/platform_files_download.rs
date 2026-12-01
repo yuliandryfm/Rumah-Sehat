@@ -101,14 +101,14 @@ fn audit_context(h: &Harness) -> AuditContext {
 fn render(e: &FileError) -> Response {
     let cid = CorrelationId::parse(CID).unwrap();
     let common = match e.response_code().as_str() {
-        "4040001" => CommonError::NotFound,
-        "5030001" => CommonError::Unavailable,
+        "3001" => CommonError::NotFound,
+        "9003" => CommonError::Unavailable,
         _ => CommonError::Internal,
     };
     let body = common.to_error_body(cid, "https://d.example/problems");
     (
         common.http_status(),
-        [(CONTENT_TYPE, "application/problem+json")],
+        [(CONTENT_TYPE, "application/json")],
         serde_json::to_vec(&body).unwrap(),
     )
         .into_response()
@@ -192,7 +192,7 @@ impl ErrorRenderer for Renderer {
         let body = error.to_error_body(correlation_id, "https://d.example/problems");
         (
             error.http_status(),
-            [(CONTENT_TYPE, "application/problem+json")],
+            [(CONTENT_TYPE, "application/json")],
             serde_json::to_vec(&body).unwrap(),
         )
             .into_response()
@@ -701,7 +701,7 @@ async fn unauthorised_requests_get_no_url_and_are_logged() {
     let any = format!("/backoffice/v1/uji-any-admin-files/{file_id}/download-url");
     let r = call(w.addr, &any, Some(&w.tok("layanan-pelanggan"))).await;
     assert_eq!(r.status, 404, "{}", r.body);
-    assert_eq!(r.json()["response_code"], "4040001");
+    assert_eq!(r.json()["metadata"]["rc"], "3001");
 
     // Pasien lain membuka berkas milik pemilik: 404 sama dengan ID acak, + security log.
     let foreign = call(w.addr, &w.owner_path(file_id), Some(&w.tok("penyusup"))).await;
@@ -710,8 +710,8 @@ async fn unauthorised_requests_get_no_url_and_are_logged() {
     assert_eq!(foreign.status, 404);
     assert_eq!(random.status, 404);
     assert_eq!(
-        foreign.json()["response_code"],
-        random.json()["response_code"]
+        foreign.json()["metadata"]["rc"],
+        random.json()["metadata"]["rc"]
     );
     assert!(foreign.json().get("url").is_none());
     // Penolakan objek dicatat di latar belakang oleh authz::DenialSink (F1-T38): tunggu sampai tertulis.
@@ -770,7 +770,7 @@ async fn audit_failure_denies_access_without_url() {
     assert!(e05_events(file_id).await.is_empty());
 }
 
-// trace: US-106 AC3 (jenis palsu 4150001, ukuran 4130001): berkas yang ditolak tidak pernah dapat diunduh;
+// trace: US-106 AC3 (jenis palsu 1004, ukuran 1005): berkas yang ditolak tidak pernah dapat diunduh;
 // berkas kategori lain tidak dapat dibuka lewat endpoint KTP
 #[tokio::test(flavor = "current_thread")]
 async fn rejected_uploads_and_other_categories_are_never_downloadable() {

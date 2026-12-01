@@ -67,7 +67,7 @@ fn has_json_body(headers: &HeaderMap) -> bool {
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(|v| v.split(';').next().unwrap_or_default().trim())
-        .is_some_and(|v| v == "application/json" || v == "application/problem+json")
+        .is_some_and(|v| v == "application/json")
 }
 
 /// Respons galat tanpa isi JSON diganti isi envelope dengan status dan header yang sama.

@@ -165,7 +165,7 @@ impl Fixture {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"]
+    r.json()["metadata"]["rc"]
         .as_str()
         .unwrap_or_default()
         .to_string()
@@ -216,7 +216,7 @@ async fn assert_rejection_audited(pool: &PgPool, id: Uuid, actor: Uuid, reason: 
 }
 
 fn field_codes(r: &Resp) -> Vec<String> {
-    r.json()["errors"]
+    r.json()["metadata"]["errors"]
         .as_array()
         .map(|a| {
             a.iter()
@@ -236,7 +236,7 @@ async fn super_admin_lists_accounts_with_roles_and_is_self() {
     let r = f.get(&token).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.header("cache-control"), Some("no-store"));
-    let data = r.json()["data"].as_array().unwrap().clone();
+    let data = r.json()["data"]["items"].as_array().unwrap().clone();
     let find = |id: Uuid| {
         data.iter()
             .find(|a| a["account_id"] == id.hyphenated().to_string())
@@ -273,7 +273,7 @@ async fn only_super_admin_can_list_or_change_and_misconfiguration_fails_closed()
         assert_eq!(f.get(&token).await.status, 403, "{role}");
         let r = f.put(&target, &token, &body).await;
         assert_eq!(r.status, 403, "{role}");
-        assert_eq!(code(&r), "4030001");
+        assert_eq!(code(&r), "2003");
     }
     // Tanpa token dan token realm lain: 401.
     assert_eq!(request(f.addr, "GET", LIST, &[]).await.status, 401);
@@ -403,12 +403,7 @@ async fn business_rules_are_enforced_with_registered_codes() {
             &json!({"sub_roles": ["super_admin", "content"]}),
         )
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090101"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3101"), "{}", r.body);
     assert_eq!(active_roles(&f.pool, sa).await, ["super_admin"]);
     assert_rejection_audited(&f.relay, sa, sa, "self_role_change").await;
 
@@ -429,12 +424,7 @@ async fn business_rules_are_enforced_with_registered_codes() {
             &json!({"sub_roles": ["content"]}),
         )
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090103"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3103"), "{}", r.body);
     assert_eq!(active_roles(&f.pool, auditor).await, ["auditor"]);
     assert_rejection_audited(&f.relay, auditor, sa, "last_auditor").await;
 
@@ -483,12 +473,7 @@ async fn business_rules_are_enforced_with_registered_codes() {
             &json!({"sub_roles": ["finance"]}),
         )
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
     let r = f
         .put(
             &new_id().hyphenated().to_string(),

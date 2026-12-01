@@ -13,13 +13,13 @@ pub enum CatalogError {
     UnsupportedMediaType,
     /// Rekanan, jenis layanan, atau pilihan layanan tidak ada atau sudah dihapus (404).
     NotFound,
-    /// Pemanggil tidak berhak atas use case ini walau lolos middleware (403, `4030001`; pertahanan berlapis).
+    /// Pemanggil tidak berhak atas use case ini walau lolos middleware (403, `2003`; pertahanan berlapis).
     Forbidden,
-    /// Kode jenis layanan sudah dipakai (409, `4090501`).
+    /// Kode jenis layanan sudah dipakai (409, `3501`).
     ServiceCodeTaken,
-    /// Jenis layanan masih dipilih rekanan sehingga tidak dapat dihapus (409, `4090503`).
+    /// Jenis layanan masih dipilih rekanan sehingga tidak dapat dihapus (409, `3503`).
     ServiceTypeInUse,
-    /// Perubahan harga bersamaan (409, `4090502`).
+    /// Perubahan harga bersamaan (409, `3502`).
     PriceChangedConcurrently,
     /// Masukan tidak valid (422).
     Validation(Vec<FieldError>),
@@ -107,16 +107,16 @@ mod tests {
     #[test]
     fn errors_map_to_registered_codes() {
         let cases = [
-            (CatalogError::BadRequest, "4000001"),
-            (CatalogError::UnsupportedMediaType, "4150001"),
-            (CatalogError::NotFound, "4040001"),
-            (CatalogError::Forbidden, "4030001"),
-            (CatalogError::ServiceCodeTaken, "4090501"),
-            (CatalogError::PriceChangedConcurrently, "4090502"),
-            (CatalogError::ServiceTypeInUse, "4090503"),
-            (CatalogError::Validation(vec![]), "4220001"),
-            (CatalogError::Database, "5030001"),
-            (CatalogError::Internal("x"), "5000001"),
+            (CatalogError::BadRequest, "1003"),
+            (CatalogError::UnsupportedMediaType, "1004"),
+            (CatalogError::NotFound, "3001"),
+            (CatalogError::Forbidden, "2003"),
+            (CatalogError::ServiceCodeTaken, "3501"),
+            (CatalogError::PriceChangedConcurrently, "3502"),
+            (CatalogError::ServiceTypeInUse, "3503"),
+            (CatalogError::Validation(vec![]), "1001"),
+            (CatalogError::Database, "9003"),
+            (CatalogError::Internal("x"), "9001"),
         ];
         for (e, code) in cases {
             assert_eq!(e.response_code().as_str(), code);

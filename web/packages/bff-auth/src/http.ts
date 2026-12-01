@@ -1,22 +1,22 @@
-// Respons HTTP BFF: envelope ADR-023 dengan kode dari registry docs/05-response-codes.md (coding-standards
+// Respons HTTP BFF: envelope ADR-034 dengan kode dari registry docs/05-response-codes.md (coding-standards
 // §3.5: galat BFF sendiri memakai envelope dan kode dari registry yang sama), header keamanan, ID korelasi
 // (coding-standards §4.2), dan cookie `__Host-` (SRC-408).
 
 import { randomUUID } from "node:crypto";
 
-/** Kode yang dipakai BFF. Test `codes.test.ts` memastikan setiap kode terdaftar dengan deskripsi sama. */
+/** Kode yang dipakai BFF. Test `codes.test.ts` memastikan setiap kode terdaftar dengan pesan sama. */
 export const BFF_CODES = {
-  ok: { code: "2000000", http: 200, description: "Berhasil" },
-  badRequest: { code: "4000001", http: 400, description: "Permintaan tidak dapat dibaca" },
-  unauthenticated: { code: "4010001", http: 401, description: "Belum login atau sesi berakhir" },
-  forbidden: { code: "4030001", http: 403, description: "Tidak diizinkan" },
-  csrfRejected: { code: "4030101", http: 403, description: "Permintaan tidak dapat diverifikasi" },
-  notFound: { code: "4040001", http: 404, description: "Data tidak ditemukan" },
-  tooLarge: { code: "4130001", http: 413, description: "Berkas terlalu besar" },
-  unsupportedType: { code: "4150001", http: 415, description: "Jenis berkas tidak didukung" },
-  rateLimited: { code: "4290001", http: 429, description: "Terlalu banyak permintaan" },
-  internal: { code: "5000001", http: 500, description: "Terjadi kesalahan pada sistem" },
-  unavailable: { code: "5030001", http: 503, description: "Layanan sedang tidak tersedia" },
+  ok: { rc: "0000", http: 200, message: "Berhasil" },
+  badRequest: { rc: "1003", http: 400, message: "Permintaan tidak dapat dibaca" },
+  unauthenticated: { rc: "2001", http: 401, message: "Belum login atau sesi berakhir" },
+  forbidden: { rc: "2003", http: 403, message: "Tidak diizinkan" },
+  csrfRejected: { rc: "2005", http: 403, message: "Permintaan tidak dapat diverifikasi" },
+  notFound: { rc: "3001", http: 404, message: "Data tidak ditemukan" },
+  tooLarge: { rc: "1005", http: 413, message: "Berkas terlalu besar" },
+  unsupportedType: { rc: "1004", http: 415, message: "Jenis berkas tidak didukung" },
+  rateLimited: { rc: "1006", http: 429, message: "Terlalu banyak permintaan" },
+  internal: { rc: "9001", http: 500, message: "Terjadi kesalahan pada sistem" },
+  unavailable: { rc: "9003", http: 503, message: "Layanan sedang tidak tersedia" },
 } as const;
 
 /** Kode untuk galat upstream tanpa isi JSON, menurut status HTTP-nya. */
@@ -33,9 +33,6 @@ const UPSTREAM_CODES: Readonly<Record<number, BffCode>> = {
 };
 
 export type BffCode = (typeof BFF_CODES)[keyof typeof BFF_CODES];
-
-/** Awalan URI `type` RFC 9457; sama dengan bawaan backend (`DEFAULT_PROBLEM_TYPE_BASE`). */
-export const DEFAULT_PROBLEM_TYPE_BASE = "https://problems.ruang-sehat.invalid";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -56,47 +53,31 @@ export function baseHeaders(correlationId: string): Headers {
   });
 }
 
-export function problem(code: BffCode, correlationId: string, typeBase: string, setCookies: readonly string[] = []): Response {
-  const headers = baseHeaders(correlationId);
-  headers.set("Content-Type", "application/problem+json");
-  for (const c of setCookies) {
-    headers.append("Set-Cookie", c);
-  }
-  return new Response(
-    JSON.stringify({
-      type: `${typeBase.replace(/\/+$/, "")}/${code.code}`,
-      response_code: code.code,
-      response_description: code.description,
-      correlation_id: correlationId,
-    }),
-    { status: code.http, headers },
-  );
-}
-
-export function success(data: unknown, correlationId: string, setCookies: readonly string[] = []): Response {
+/** Satu-satunya pembentuk isi respons BFF. ID korelasi hanya di header (ADR-034 butir 4). */
+function envelope(code: BffCode, data: object, correlationId: string, setCookies: readonly string[]): Response {
   const headers = baseHeaders(correlationId);
   headers.set("Content-Type", "application/json");
   for (const c of setCookies) {
     headers.append("Set-Cookie", c);
   }
-  return new Response(
-    JSON.stringify({
-      response_code: BFF_CODES.ok.code,
-      response_description: BFF_CODES.ok.description,
-      data,
-      correlation_id: correlationId,
-    }),
-    { status: 200, headers },
-  );
+  return new Response(JSON.stringify({ metadata: { rc: code.rc, message: code.message }, data }), { status: code.http, headers });
+}
+
+export function problem(code: BffCode, correlationId: string, setCookies: readonly string[] = []): Response {
+  return envelope(code, {}, correlationId, setCookies);
+}
+
+export function success(data: object, correlationId: string, setCookies: readonly string[] = []): Response {
+  return envelope(BFF_CODES.ok, data, correlationId, setCookies);
 }
 
 /**
  * Isi pengganti untuk galat upstream yang bukan JSON (isi bawaan proxy atau kerangka, ADR-034). Status upstream
  * dipertahankan; kode mengikuti statusnya, status lain memakai kode galat umum.
  */
-export function upstreamProblem(status: number, headers: Headers, correlationId: string, typeBase: string): Response {
+export function upstreamProblem(status: number, headers: Headers, correlationId: string): Response {
   const code = UPSTREAM_CODES[status] ?? (status < 500 && status >= 400 ? BFF_CODES.badRequest : BFF_CODES.internal);
-  const r = problem(code, correlationId, typeBase);
+  const r = problem(code, correlationId);
   const out = new Headers(headers);
   out.set("Content-Type", r.headers.get("Content-Type") ?? "application/json");
   for (const h of ["Content-Disposition", "Content-Language", "ETag", "Last-Modified"]) {

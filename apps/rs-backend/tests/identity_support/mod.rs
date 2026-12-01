@@ -198,7 +198,7 @@ pub struct Patient {
 }
 
 /// Akun pasien + `patient` + penerima layanan pemilik akun (data sintetis); data diri SUDAH dikonfirmasi
-/// (pagar `4090206`, KEPUTUSAN-536, tidak menghalangi alur identitas).
+/// (pagar `3206`, KEPUTUSAN-536, tidak menghalangi alur identitas).
 pub async fn new_patient(pool: &PgPool) -> Patient {
     insert_patient(pool, true).await
 }
@@ -306,7 +306,7 @@ impl ErrorRenderer for Renderer {
         let body = error.to_error_body(correlation_id, "https://d.example/problems");
         (
             error.http_status(),
-            [(CONTENT_TYPE, "application/problem+json")],
+            [(CONTENT_TYPE, "application/json")],
             serde_json::to_vec(&body).unwrap(),
         )
             .into_response()

@@ -728,7 +728,7 @@ pub(super) async fn cancel(
 }
 
 /// US-106 AC3 (F1-T61): slot unggah foto KTP milik akun pemanggil. Jenis dan ukuran yang dinyatakan
-/// diperiksa di sini (`4150001`/`4130001`); isi berkas diperiksa ulang saat pengajuan (ADR-018). Slot
+/// diperiksa di sini (`1004`/`1005`); isi berkas diperiksa ulang saat pengajuan (ADR-018). Slot
 /// belum terikat ke penerima layanan mana pun; relasi diperiksa saat pengajuan.
 ///
 /// Kuota per akun (review F1-T61 N3) memakai pola penghitung Valkey batas NIK: jendela tetap, dihitung

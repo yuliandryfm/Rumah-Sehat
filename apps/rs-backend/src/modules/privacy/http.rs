@@ -141,9 +141,9 @@ fn fail(state: &AppState, cid: CorrelationId, e: PrivacyError) -> Response {
     operation_id = "consent_text_current",
     responses(
         (status = 200, description = "Versi teks yang berlaku.", body = ConsentTextEnvelope, content_type = "application/json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Belum ada versi teks yang berlaku atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Belum ada versi teks yang berlaku atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn current_consent_text(

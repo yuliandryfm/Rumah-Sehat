@@ -338,7 +338,7 @@ pub(super) async fn update_profile(
 /// (`TransitionConflict`) bila identitas sudah pernah diajukan, karena mengubahnya harus memicu verifikasi ulang
 /// lewat `PUT /profile`.
 ///
-/// Catatan jujur: sejak pagar `4090206` (KEPUTUSAN-536) pengajuan identitas hanya bisa terjadi SESUDAH konfirmasi,
+/// Catatan jujur: sejak pagar `3206` (KEPUTUSAN-536) pengajuan identitas hanya bisa terjadi SESUDAH konfirmasi,
 /// sehingga lewat HTTP cabang ini tidak dapat dicapai (status identitas selalu `NotUploaded` selama belum
 /// terkonfirmasi, dan yang sudah terkonfirmasi ditolak lebih dulu). Dipertahankan untuk data yang masuk lewat jalur
 /// lain (migrasi, perbaikan data, pagar yang kelak dilonggarkan); dijaga test unit.
@@ -358,7 +358,7 @@ fn confirm_correction_allowed(
 /// koreksi (bila ada), `patient.profile_confirmed_at`, dan event E-10 `patient_profile_confirmed` (nama field saja).
 /// Bukti persetujuan pendaftaran (E-13, T) tidak diubah dan tidak dicatat ulang: persetujuan "ditautkan" ke
 /// konfirmasi ini. Sudah terkonfirmasi, atau koreksi nama/tanggal lahir saat identitas sudah diajukan (butuh
-/// verifikasi ulang lewat `PUT /profile`) = `TransitionConflict` (409 `4090001`).
+/// verifikasi ulang lewat `PUT /profile`) = `TransitionConflict` (409 `3005`).
 pub(super) async fn confirm_profile(
     s: &super::api::IdentityServices,
     principal: &Principal,
@@ -865,7 +865,7 @@ mod tests {
     use super::*;
 
     // trace: US-101 AC1d (KEPUTUSAN-536): cabang pengaman koreksi saat identitas sudah diajukan; tidak terjangkau
-    // lewat HTTP karena pagar 4090206, maka dijaga di sini
+    // lewat HTTP karena pagar 3206, maka dijaga di sini
     #[test]
     fn correction_of_name_or_birth_date_is_refused_once_identity_was_submitted() {
         for status in [

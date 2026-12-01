@@ -176,7 +176,7 @@ describe("panel detail dan dokumen", () => {
 });
 
 describe("keputusan", () => {
-  test("negatif: 403 4030101 (CSRF/Origin ditolak BFF) saat setujui → pesan muat ulang, bukan tuduhan tanpa sub-peran", async () => {
+  test("negatif: 403 2005 (CSRF/Origin ditolak BFF) saat setujui → pesan muat ulang, bukan tuduhan tanpa sub-peran", async () => {
     await bukaPanel(klienUji({ setujui: () => gagal(403, RC.csrfDitolak) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
     expect(await screen.findByText(/Permintaan tidak dapat diverifikasi/)).toBeTruthy();
@@ -184,7 +184,7 @@ describe("keputusan", () => {
     expect(screen.queryByText("Tidak ada akses")).toBeNull();
   });
 
-  test("negatif: 403 4030101 saat memuat antrean → bukan layar Tidak ada akses", async () => {
+  test("negatif: 403 2005 saat memuat antrean → bukan layar Tidak ada akses", async () => {
     render(<PanelPerusahaan csrfToken="t" klien={klienUji({ antrean: () => gagal(403, RC.csrfDitolak) })} />);
     expect(await screen.findByText(/Permintaan tidak dapat diverifikasi/)).toBeTruthy();
     expect(screen.queryByText("Tidak ada akses")).toBeNull();
@@ -213,7 +213,7 @@ describe("keputusan", () => {
     expect(tolak).toHaveBeenCalledWith(ID, "document_invalid", VERSI);
   });
 
-  test("4090114 pengajuan berubah (dokumen diganti atau data dikoreksi HR, CR-036): pesan dan detail dimuat ulang", async () => {
+  test("3114 pengajuan berubah (dokumen diganti atau data dikoreksi HR, CR-036): pesan dan detail dimuat ulang", async () => {
     const detailFn = vi.fn(() => ok(detail()));
     await bukaPanel(klienUji({ detail: detailFn, setujui: () => gagal(409, RC.dokumenBerubah) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
@@ -221,7 +221,7 @@ describe("keputusan", () => {
     expect(detailFn).toHaveBeenCalledTimes(2);
   });
 
-  test("4090114: dokumen yang terbuka ditutup, pesan harus membuka ulang, dan keputusan berikutnya memakai versi baru", async () => {
+  test("3114: dokumen yang terbuka ditutup, pesan harus membuka ulang, dan keputusan berikutnya memakai versi baru", async () => {
     const versiBaru = "b".repeat(64);
     let panggilan = 0;
     const detailFn = vi.fn(() => ok(detail(++panggilan === 1 ? {} : { documents_version: versiBaru })));
@@ -240,7 +240,7 @@ describe("keputusan", () => {
     expect(setujui).toHaveBeenLastCalledWith(ID, versiBaru);
   });
 
-  test("CR-035: detail bertanda menampilkan peringatan; 4090116 ditampilkan dengan pesan umum", async () => {
+  test("CR-035: detail bertanda menampilkan peringatan; 3116 ditampilkan dengan pesan umum", async () => {
     await bukaPanel(klienUji({ detail: () => ok(detail({ nib_used_by_other_company: true })), setujui: () => gagal(409, RC.nibDipakaiAktif) }));
     expect(screen.getByText(/NIB ini juga tercatat pada perusahaan lain/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
@@ -254,7 +254,7 @@ describe("keputusan", () => {
     expect(screen.queryByText(/NIB ini juga tercatat pada perusahaan lain/)).toBeNull();
   });
 
-  test("4090001 keputusan pertama berlaku: pesan, tombol hilang, antrean disegarkan", async () => {
+  test("3005 keputusan pertama berlaku: pesan, tombol hilang, antrean disegarkan", async () => {
     const antrean = vi.fn(() => ok({ items: [item()], hasMore: false, nextCursor: null }));
     await bukaPanel(klienUji({ antrean, setujui: () => gagal(409, RC.konflikStatus) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
@@ -398,7 +398,7 @@ describe("Buat perusahaan (US-1903)", () => {
     expect(buat).not.toHaveBeenCalled();
   });
 
-  test("409 4090110 → galat pada NIB; 4090111 → galat pada email HR; formulir tetap terbuka dengan isian", async () => {
+  test("409 3110 → galat pada NIB; 3111 → galat pada email HR; formulir tetap terbuka dengan isian", async () => {
     render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(409, RC.nibTerdaftar) })} />);
     await isiForm();
     kirim();
@@ -415,7 +415,7 @@ describe("Buat perusahaan (US-1903)", () => {
     expect(screen.getByLabelText("NIB").getAttribute("aria-invalid")).toBeNull();
   });
 
-  test("422 server → alert 'Isian tidak valid'; 403 4030101 → pesan muat ulang, bukan layar tanpa akses", async () => {
+  test("422 server → alert 'Isian tidak valid'; 403 2005 → pesan muat ulang, bukan layar tanpa akses", async () => {
     render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(422, RC.dataTidakValid) })} />);
     await isiForm();
     kirim();

@@ -211,7 +211,10 @@ impl World {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"].as_str().unwrap_or("").to_string()
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 // trace: US-1904 AC2 (daftar HR perusahaan sendiri, termasuk undangan; tanpa data perusahaan lain)
@@ -227,7 +230,7 @@ async fn list_shows_only_own_company_members_including_invites() {
     let r = w.get(&a, LIST).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.header("cache-control"), Some("no-store"));
-    let data = r.json()["data"].as_array().unwrap().clone();
+    let data = r.json()["data"]["items"].as_array().unwrap().clone();
     assert_eq!(data.len(), 2, "{data:?}");
     let me = data
         .iter()
@@ -275,7 +278,7 @@ async fn deactivating_another_hr_revokes_access_immediately_and_is_audited() {
         let method = if path == LIST { "GET" } else { "POST" };
         let again = common::request(w.addr, method, &path, &[&w.bearer(&b)]).await;
         assert_eq!(again.status, 401, "{path}: {}", again.body);
-        assert_eq!(code(&again), "4010002", "{path}");
+        assert_eq!(code(&again), "2004", "{path}");
     }
     // Pemanggil tetap dapat bekerja dan melihat B nonaktif hilang dari daftar keanggotaan aktif.
     let list = w.get(&a, LIST).await;
@@ -336,7 +339,7 @@ async fn deactivating_another_hr_revokes_access_immediately_and_is_audited() {
 
     // Dinonaktifkan ulang: keanggotaan sudah dicabut = tidak ada.
     let r = w.deactivate(&a, b.member_id).await;
-    assert_eq!((r.status, code(&r)), (404, "4040001".to_string()));
+    assert_eq!((r.status, code(&r)), (404, "3001".to_string()));
 }
 
 // trace: US-1904 AC2 (diri sendiri ditolak [ASUMSI]; tercatat E-10 hasil gagal; tanpa efek)
@@ -350,7 +353,7 @@ async fn self_deactivation_is_rejected_without_side_effects() {
     let r = w.deactivate(&a, a.member_id).await;
     assert_eq!(
         (r.status, code(&r)),
-        (409, "4090101".to_string()),
+        (409, "3101".to_string()),
         "{}",
         r.body
     );
@@ -383,11 +386,11 @@ async fn only_active_hr_stays_and_invited_hr_can_be_deactivated() {
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(w.account_status(&invited).await, "inactive");
     // Satu-satunya HR aktif hanya dapat mencoba menonaktifkan dirinya sendiri: ditolak, tetap aktif.
-    // Penolakan diri sendiri didahulukan (4090101); kode HR aktif terakhir 4090105 tidak dapat dicapai
+    // Penolakan diri sendiri didahulukan (3101); kode HR aktif terakhir 3105 tidak dapat dicapai
     // lewat endpoint ini karena pemanggil wajib HR aktif (dijaga aturan murni, corporate_hr_domain.rs).
     let r = w.deactivate(&a, a.member_id).await;
-    assert_eq!((r.status, code(&r)), (409, "4090101".to_string()));
-    assert_ne!(code(&r), "4090105");
+    assert_eq!((r.status, code(&r)), (409, "3101".to_string()));
+    assert_ne!(code(&r), "3105");
     assert_eq!(w.account_status(&a).await, "active");
 }
 
@@ -441,7 +444,7 @@ async fn foreign_unknown_or_malformed_member_is_not_found() {
         "/v1/corporate/members/bukan-uuid/deactivate".to_string(),
     ] {
         let r = common::request(w.addr, "POST", &path, &[&w.bearer(&a)]).await;
-        assert_eq!((r.status, code(&r)), (404, "4040001".to_string()), "{path}");
+        assert_eq!((r.status, code(&r)), (404, "3001".to_string()), "{path}");
         assert!(!r.body.contains(&victim.email));
     }
     assert_eq!(w.account_status(&victim).await, "active");
@@ -496,7 +499,7 @@ async fn every_endpoint_rejects_missing_tokens_other_realms_inactive_and_unverif
         }
         // 3. Akun nonaktif dengan token masih berlaku.
         let r = common::request(w.addr, method, path, &[&w.bearer(&inactive_hr)]).await;
-        assert_eq!((r.status, code(&r)), (401, "4010002".to_string()));
+        assert_eq!((r.status, code(&r)), (401, "2004".to_string()));
         // 4. Perusahaan belum Aktif: hanya status verifikasi (US-1901 AC6).
         let p = if *method == "GET" {
             LIST.to_string()
@@ -504,7 +507,7 @@ async fn every_endpoint_rejects_missing_tokens_other_realms_inactive_and_unverif
             deactivate_path(pending_peer.member_id)
         };
         let r = common::request(w.addr, method, &p, &[&w.bearer(&pending_hr)]).await;
-        assert_eq!((r.status, code(&r)), (403, "4030001".to_string()), "{p}");
+        assert_eq!((r.status, code(&r)), (403, "2003".to_string()), "{p}");
     }
     assert_eq!(w.account_status(&b).await, "active");
     assert_eq!(w.account_status(&pending_peer).await, "active");

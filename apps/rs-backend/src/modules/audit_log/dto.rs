@@ -52,7 +52,7 @@ pub(super) struct AuditListParams {
     /// Alamat IP sumber (IPv4 atau IPv6, sama persis).
     #[param(example = "203.0.113.7")]
     pub(super) source_ip: Option<String>,
-    /// Cursor dari `meta.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque).
+    /// Cursor dari `data.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque).
     #[param(
         pattern = "^[0-9]{1,19}\\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     )]
@@ -185,7 +185,8 @@ impl AuditEventSummaryDto {
 envelope_schema!(
     /// Bentuk dokumentasi respons daftar.
     AuditEventListEnvelope {
-        page: AuditEventSummaryDto
+        page: AuditEventSummaryDto,
+        AuditEventListData
     }
 );
 

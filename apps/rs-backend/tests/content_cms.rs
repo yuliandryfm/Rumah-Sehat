@@ -172,7 +172,7 @@ async fn new_content_is_draft_and_can_be_previewed() {
         .await;
     assert_eq!(r.status, 201, "{}", r.body);
     let j = r.json();
-    assert_eq!(j["response_code"], "2010000");
+    assert_eq!(j["metadata"]["rc"], "0000");
     assert_eq!(j["data"]["editorial_status"], "draft");
     assert_eq!(j["data"]["display_status"], "draft");
     let id = j["data"]["content_id"].as_str().unwrap();
@@ -199,7 +199,7 @@ async fn channel_and_site_page_are_validated_per_field() {
         .send("POST", "/backoffice/v1/contents", &article("site", None))
         .await;
     assert_eq!(r.status, 422);
-    assert_eq!(r.json()["errors"][0]["field"], "site_page");
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "site_page");
     let r = f
         .send(
             "POST",
@@ -211,7 +211,7 @@ async fn channel_and_site_page_are_validated_per_field() {
     let mut bad = article("app", None);
     bad["title"] = json!("   ");
     let r = f.send("POST", "/backoffice/v1/contents", &bad).await;
-    assert_eq!(r.json()["errors"][0]["field"], "title");
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "title");
     // Field tidak dikenal, enum salah, JSON rusak, dan bukan JSON.
     let mut extra = article("app", None);
     extra["harga_idr"] = json!(1000);
@@ -238,7 +238,7 @@ async fn channel_and_site_page_are_validated_per_field() {
     )
     .await;
     assert_eq!(broken.status, 400);
-    assert_eq!(broken.json()["response_code"], "4000001");
+    assert_eq!(broken.json()["metadata"]["rc"], "1003");
     let plain = common::request_with_body(
         f.addr,
         "POST",
@@ -280,7 +280,7 @@ async fn scheduled_content_goes_live_ends_and_archives() {
         .send("POST", &format!("{path}/schedule"), &json!({}))
         .await;
     assert_eq!(again.status, 409);
-    assert_eq!(again.json()["response_code"], "4090001");
+    assert_eq!(again.json()["metadata"]["rc"], "3005");
     let a = f.send("POST", &format!("{path}/archive"), &json!({})).await;
     assert_eq!(a.status, 200, "{}", a.body);
     assert_eq!(a.json()["data"]["display_status"], "archived");
@@ -305,7 +305,7 @@ async fn schedule_rejects_past_start_offsetless_time_and_inverted_window() {
         )
         .await;
     assert_eq!(past.status, 422);
-    assert_eq!(past.json()["errors"][0]["code"], "in_past");
+    assert_eq!(past.json()["metadata"]["errors"][0]["code"], "in_past");
     let no_offset = f
         .send(
             "POST",
@@ -314,7 +314,10 @@ async fn schedule_rejects_past_start_offsetless_time_and_inverted_window() {
         )
         .await;
     assert_eq!(no_offset.status, 422);
-    assert_eq!(no_offset.json()["errors"][0]["field"], "publish_start_at");
+    assert_eq!(
+        no_offset.json()["metadata"]["errors"][0]["field"],
+        "publish_start_at"
+    );
     let inverted = f
         .send(
             "POST",
@@ -323,7 +326,10 @@ async fn schedule_rejects_past_start_offsetless_time_and_inverted_window() {
         )
         .await;
     assert_eq!(inverted.status, 422);
-    assert_eq!(inverted.json()["errors"][0]["field"], "publish_end_at");
+    assert_eq!(
+        inverted.json()["metadata"]["errors"][0]["field"],
+        "publish_end_at"
+    );
     // Tanpa waktu mulai = tayang sekarang (jam server).
     let now = f.send("POST", &path, &json!({})).await;
     assert_eq!(now.status, 200, "{}", now.body);
@@ -366,7 +372,7 @@ async fn fixed_site_page_has_one_live_version() {
         ))
         .await
         .json();
-    let ids: Vec<&str> = live["data"]
+    let ids: Vec<&str> = live["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -428,7 +434,7 @@ async fn image_without_alt_text_cannot_be_scheduled() {
         .send("POST", &format!("{path}/schedule"), &json!({}))
         .await;
     assert_eq!(r.status, 422);
-    assert_eq!(r.json()["errors"][0]["field"], "image_alt_text");
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "image_alt_text");
     let mut with_alt = json!({"content_type": "banner", "title": "Banner", "channel": "app"});
     with_alt["image_alt_text"] = json!("Dokter memeriksa pasien (ilustrasi)");
     assert_eq!(f.send("PUT", &path, &with_alt).await.status, 200);
@@ -452,7 +458,7 @@ async fn soft_delete_requires_reason_hides_content_and_restores() {
         )
         .await;
     assert_eq!(r.status, 422);
-    assert_eq!(r.json()["errors"][0]["field"], "delete_reason");
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "delete_reason");
     let r = f
         .send(
             "POST",
@@ -475,7 +481,7 @@ async fn soft_delete_requires_reason_hides_content_and_restores() {
         .get("/backoffice/v1/contents?status=deleted&limit=100")
         .await
         .json();
-    let row = deleted["data"]
+    let row = deleted["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -487,7 +493,7 @@ async fn soft_delete_requires_reason_hides_content_and_restores() {
     // Daftar bawaan tidak memuat konten terhapus (ADR-003).
     let default = f.get("/backoffice/v1/contents?limit=100").await.json();
     assert!(
-        !default["data"]
+        !default["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -545,19 +551,19 @@ async fn list_paginates_with_cursor_and_filters() {
         ))
         .await
         .json();
-    assert_eq!(first["meta"]["has_more"], true);
-    let cursor = first["meta"]["next_cursor"].as_str().unwrap();
+    assert_eq!(first["data"]["has_more"], true);
+    let cursor = first["data"]["next_cursor"].as_str().unwrap();
     let second = f
         .get(&format!(
             "/backoffice/v1/contents?site_page={page}&status=draft&limit=2&cursor={cursor}"
         ))
         .await
         .json();
-    let mut seen: Vec<String> = first["data"]
+    let mut seen: Vec<String> = first["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
-        .chain(second["data"].as_array().unwrap())
+        .chain(second["data"]["items"].as_array().unwrap())
         .map(|c| c["content_id"].as_str().unwrap().to_string())
         .collect();
     seen.sort();
@@ -643,10 +649,12 @@ async fn every_endpoint_rejects_missing_token_other_realm_inactive_and_other_sub
             assert_eq!(r.status, status, "{m} {p} {label}: {}", r.body);
             assert_eq!(
                 r.header("content-type"),
-                Some("application/problem+json"),
+                Some("application/json"),
                 "{m} {p} {label}"
             );
-            assert!(r.json()["correlation_id"].is_string());
+            assert!(
+                foundation::CorrelationId::parse(r.header("x-correlation-id").unwrap()).is_ok()
+            );
         }
     }
     // Ditolak = tidak ada perubahan: konten masih draf, tidak terhapus.
@@ -660,7 +668,7 @@ async fn every_endpoint_rejects_missing_token_other_realm_inactive_and_other_sub
     ] {
         let r = f.get(&p).await;
         assert_eq!(r.status, 404, "{p}");
-        assert_eq!(r.json()["response_code"], "4040001");
+        assert_eq!(r.json()["metadata"]["rc"], "3001");
         let r = f.send("POST", &format!("{p}/archive"), &json!({})).await;
         assert_eq!(r.status, 404, "{p}");
     }
@@ -714,7 +722,7 @@ async fn xss_payloads_are_rejected_on_save_and_never_stored() {
         for (method, target) in [("POST", "/backoffice/v1/contents"), ("PUT", path.as_str())] {
             let r = f.send(method, target, &body).await;
             assert_eq!(r.status, 422, "{method} {payload}: {}", r.body);
-            let e = &r.json()["errors"][0];
+            let e = &r.json()["metadata"]["errors"][0];
             assert_eq!(e["field"], "body", "{payload}");
             assert_eq!(e["code"], code, "{payload}");
             assert!(
@@ -835,7 +843,7 @@ async fn site_text_rejects_overlong_control_invisible_html_and_wrong_shape_witho
     for (body, field, code) in cases {
         let r = f.send("POST", "/backoffice/v1/contents", &body).await;
         assert_eq!(r.status, 422, "{field}/{code}: {}", r.body);
-        let errors = r.json()["errors"].clone();
+        let errors = r.json()["metadata"]["errors"].clone();
         assert!(
             errors
                 .as_array()
@@ -862,7 +870,7 @@ async fn site_text_follows_draft_preview_schedule_and_replaces_the_seeded_versio
         .get("/backoffice/v1/contents?content_type=site_text&status=live&limit=100")
         .await
         .json();
-    let seeded = seeded["data"].as_array().unwrap();
+    let seeded = seeded["data"]["items"].as_array().unwrap();
     let old = seeded
         .iter()
         .find(|c| c["text_slot"] == "service_tabs")
@@ -902,7 +910,7 @@ async fn site_text_follows_draft_preview_schedule_and_replaces_the_seeded_versio
         .get("/backoffice/v1/contents?content_type=site_text&status=live&site_page=services&limit=100")
         .await
         .json();
-    let ids: Vec<&str> = live["data"]
+    let ids: Vec<&str> = live["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -988,7 +996,7 @@ async fn restore_that_clashes_with_an_open_version_is_409_for_site_text_and_info
         )
         .await;
     assert_eq!(r.status, 409, "{}", r.body);
-    assert_eq!(r.json()["response_code"], "4090001");
+    assert_eq!(r.json()["metadata"]["rc"], "3005");
     assert!(
         !r.body.contains("uqp_"),
         "nama constraint bocor: {}",
@@ -1037,7 +1045,7 @@ async fn restore_that_clashes_with_an_open_version_is_409_for_site_text_and_info
         )
         .await;
     assert_eq!(r.status, 409, "{}", r.body);
-    assert_eq!(r.json()["response_code"], "4090001");
+    assert_eq!(r.json()["metadata"]["rc"], "3005");
     assert!(
         !r.body.contains("uqp_"),
         "nama constraint bocor: {}",

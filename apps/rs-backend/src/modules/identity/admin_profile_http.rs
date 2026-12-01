@@ -167,9 +167,9 @@ fn profile_from_row(row: repo::AdminProfileRow) -> Result<AdminProfileDto, Profi
     security(("bearer" = [])),
     responses(
         (status = 200, description = "Email dan sub-peran aktif pemanggil saat ini.", body = AdminProfileEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun bukan admin Ruang Sehat atau tidak memegang sub-peran apa pun.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun bukan admin Ruang Sehat atau tidak memegang sub-peran apa pun.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn me(
@@ -221,9 +221,9 @@ mod tests {
 
     #[test]
     fn errors_map_to_registered_codes() {
-        assert_eq!(ProfileError::Gone.response_code().as_str(), "4010001");
-        assert_eq!(ProfileError::Inactive.response_code().as_str(), "4010002");
-        assert_eq!(ProfileError::Database.response_code().as_str(), "5030001");
+        assert_eq!(ProfileError::Gone.response_code().as_str(), "2001");
+        assert_eq!(ProfileError::Inactive.response_code().as_str(), "2004");
+        assert_eq!(ProfileError::Database.response_code().as_str(), "9003");
     }
 
     #[test]

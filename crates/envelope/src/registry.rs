@@ -1,29 +1,30 @@
-//! Pembaca registry `response_code` dari `docs/05-response-codes.md` (§3 dan §6).
+//! Pembaca registry `rc` dari `docs/05-response-codes.md` (§3 dan §4).
 //!
-//! Dokumen itu sumber kebenaran daftar kode (ADR-023 butir 6). Pembaca ini mengurai baris tabel
-//! yang kolom pertamanya kode 7 digit dalam backtick, kolom kedua kode HTTP, kolom ketiga
-//! deskripsi. Baris lain (tabel modul 2 digit, placeholder `—`) dilewati. Dipakai test
-//! `tests/registry.rs` dan boleh dipakai test modul lain.
+//! Dokumen itu sumber kebenaran daftar kode (ADR-034 butir 8). Pembaca ini mengurai baris tabel yang kolom
+//! pertamanya kode 4 digit dalam backtick, kolom kedua status HTTP (untuk `0000`: `200/201/202`), kolom ketiga pesan.
+//! Baris yang kolom pertamanya angka dengan panjang lain ditolak, bukan dilewati. Dipakai test `tests/registry.rs`
+//! dan boleh dipakai test modul lain.
 
-use crate::code::is_valid_shape;
+use crate::code::{is_success_rc, is_valid_shape};
 use std::fmt;
 
 /// Satu baris registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryEntry {
-    pub code: String,
-    pub http: u16,
-    pub description: String,
+    pub rc: String,
+    /// Status HTTP yang boleh membawa kode ini (tepat satu, kecuali `0000`).
+    pub http: Vec<u16>,
+    pub message: String,
 }
 
 /// Galat isi registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RegistryError {
-    /// Baris kode dengan kolom HTTP atau deskripsi tidak sah.
+    /// Baris kode dengan bentuk kode, kolom HTTP, atau pesan tidak sah.
     MalformedRow(String),
-    /// Tiga digit pertama kode tidak sama dengan kolom HTTP.
+    /// Status HTTP tidak cocok dengan kode: `0000` hanya 2xx, kode lain tepat satu status 4xx/5xx.
     HttpMismatch(String),
-    /// Kode muncul lebih dari sekali (ADR-023 butir 6: satu kode satu arti).
+    /// Kode muncul lebih dari sekali (satu kode satu arti).
     Duplicate(String),
 }
 
@@ -31,9 +32,7 @@ impl fmt::Display for RegistryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MalformedRow(c) => write!(f, "baris registry tidak sah untuk kode {c}"),
-            Self::HttpMismatch(c) => {
-                write!(f, "tiga digit pertama {c} tidak sama dengan kolom HTTP")
-            }
+            Self::HttpMismatch(c) => write!(f, "kolom HTTP tidak cocok untuk kode {c}"),
             Self::Duplicate(c) => write!(f, "kode {c} terdaftar lebih dari sekali"),
         }
     }
@@ -41,8 +40,7 @@ impl fmt::Display for RegistryError {
 
 impl std::error::Error for RegistryError {}
 
-/// Mengurai teks Markdown registry. Gagal bila ada baris kode yang rusak, HTTP tidak
-/// konsisten dengan kode, atau kode ganda.
+/// Mengurai teks Markdown registry. Gagal bila ada baris kode yang rusak, HTTP tidak konsisten, atau kode ganda.
 pub fn parse(markdown: &str) -> Result<Vec<RegistryEntry>, RegistryError> {
     let mut entries: Vec<RegistryEntry> = Vec::new();
     for line in markdown.lines() {
@@ -52,31 +50,43 @@ pub fn parse(markdown: &str) -> Result<Vec<RegistryEntry>, RegistryError> {
         }
         let mut cells = line.trim_matches('|').split('|').map(str::trim);
         let first = cells.next().unwrap_or_default();
-        let Some(code) = first
+        let Some(rc) = first
             .strip_prefix('`')
             .and_then(|s| s.strip_suffix('`'))
-            .filter(|s| s.len() == 7 && s.bytes().all(|b| b.is_ascii_digit()))
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         else {
             continue;
         };
-        let http = cells.next().and_then(|c| c.parse::<u16>().ok());
-        let description = cells.next().filter(|d| !d.is_empty());
-        let (Some(http), Some(description)) = (http, description) else {
-            return Err(RegistryError::MalformedRow(code.to_string()));
+        let malformed = || RegistryError::MalformedRow(rc.to_string());
+        if !is_valid_shape(rc) {
+            return Err(malformed());
+        }
+        let http: Vec<u16> = cells
+            .next()
+            .unwrap_or_default()
+            .split('/')
+            .map(|c| c.trim().parse::<u16>())
+            .collect::<Result<_, _>>()
+            .map_err(|_| malformed())?;
+        let message = cells
+            .next()
+            .filter(|m| !m.is_empty())
+            .ok_or_else(malformed)?;
+        let consistent = if is_success_rc(rc) {
+            http.iter().all(|h| (200..300).contains(h))
+        } else {
+            matches!(http.as_slice(), [h] if (400..600).contains(h))
         };
-        if !is_valid_shape(code) {
-            return Err(RegistryError::MalformedRow(code.to_string()));
+        if !consistent {
+            return Err(RegistryError::HttpMismatch(rc.to_string()));
         }
-        if code.get(0..3).and_then(|h| h.parse::<u16>().ok()) != Some(http) {
-            return Err(RegistryError::HttpMismatch(code.to_string()));
-        }
-        if entries.iter().any(|e| e.code == code) {
-            return Err(RegistryError::Duplicate(code.to_string()));
+        if entries.iter().any(|e| e.rc == rc) {
+            return Err(RegistryError::Duplicate(rc.to_string()));
         }
         entries.push(RegistryEntry {
-            code: code.to_string(),
+            rc: rc.to_string(),
             http,
-            description: description.to_string(),
+            message: message.to_string(),
         });
     }
     Ok(entries)
@@ -87,46 +97,39 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = "\
-| Kode | Modul |
-| --- | --- |
-| `00` | Umum |
-| `response_code` | HTTP | `response_description` |
-| `2000000` | 200 | Berhasil | Sukses | `data` |
-| `4040001` | 404 | Data tidak ditemukan | x | — |
-| — | — | — | — | — | — |
+| `rc` | HTTP | `message` |
+| --- | --- | --- |
+| `0000` | 200/201/202 | Berhasil | Sukses |
+| `3001` | 404 | Data tidak ditemukan | x |
+| — | — | — | — |
 ";
 
     #[test]
     fn parses_code_rows_only() {
         let e = parse(SAMPLE).unwrap();
         assert_eq!(e.len(), 2);
-        assert_eq!(e[0].code, "2000000");
-        assert_eq!(e[1].http, 404);
-        assert_eq!(e[1].description, "Data tidak ditemukan");
+        assert_eq!(e[0].rc, "0000");
+        assert_eq!(e[0].http, [200, 201, 202]);
+        assert_eq!(e[1].http, [404]);
+        assert_eq!(e[1].message, "Data tidak ditemukan");
     }
 
     #[test]
     fn rejects_http_mismatch_duplicate_and_malformed() {
+        let mismatch = |c: &str| Err(RegistryError::HttpMismatch(c.into()));
+        let malformed = |c: &str| Err(RegistryError::MalformedRow(c.into()));
+        assert_eq!(parse("| `0000` | 200/404 | X |"), mismatch("0000"));
+        assert_eq!(parse("| `3001` | 200 | X |"), mismatch("3001"));
+        assert_eq!(parse("| `3001` | 404/409 | X |"), mismatch("3001"));
+        assert_eq!(parse("| `3001` | 302 | X |"), mismatch("3001"));
         assert_eq!(
-            parse("| `4040001` | 400 | X |"),
-            Err(RegistryError::HttpMismatch("4040001".into()))
+            parse("| `3001` | 404 | A |\n| `3001` | 404 | B |"),
+            Err(RegistryError::Duplicate("3001".into()))
         );
-        assert_eq!(
-            parse("| `2000000` | 200 | A |\n| `2000000` | 200 | B |"),
-            Err(RegistryError::Duplicate("2000000".into()))
-        );
-        assert_eq!(
-            parse("| `2000000` | dua ratus | A |"),
-            Err(RegistryError::MalformedRow("2000000".into()))
-        );
-        assert_eq!(
-            parse("| `2000000` | 200 |  |"),
-            Err(RegistryError::MalformedRow("2000000".into()))
-        );
-        // Digit pertama 1 atau 6 bukan kategori yang dipakai.
-        assert_eq!(
-            parse("| `1000000` | 100 | A |"),
-            Err(RegistryError::MalformedRow("1000000".into()))
-        );
+        assert_eq!(parse("| `3001` | empat | A |"), malformed("3001"));
+        assert_eq!(parse("| `3001` | 404 |  |"), malformed("3001"));
+        assert_eq!(parse("| `3001` |"), malformed("3001"));
+        assert_eq!(parse("| `4040001` | 404 | A |"), malformed("4040001"));
+        assert_eq!(parse("| `301` | 404 | A |"), malformed("301"));
     }
 }

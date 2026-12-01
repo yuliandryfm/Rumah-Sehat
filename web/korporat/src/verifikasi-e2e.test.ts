@@ -113,7 +113,7 @@ async function masuk(o: OpsiMasuk = {}): Promise<KlienVerifikasi> {
 const amplop = (data: unknown) => JSON.stringify(buatAmplop(data));
 const galatApi = (status: number, kode: string) => ({
   status,
-  headers: { "content-type": "application/problem+json" },
+  headers: { "content-type": "application/json" },
   body: JSON.stringify(amplopGalat(kode, undefined, "x")),
 });
 const RINGKASAN: Ringkasan = {
@@ -150,7 +150,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
     expectNoSecrets(browser.responses, op.issuedSecrets);
   });
 
-  test("perusahaan sudah Aktif (409 4090112) → status Aktif, sesi tetap hidup", async () => {
+  test("perusahaan sudah Aktif (409 3112) → status Aktif, sesi tetap hidup", async () => {
     const klien = await masuk();
     api.next = galatApi(409, RC.dokumenTidakDapatDikelola);
     expect(await klien.muat()).toEqual({ ok: true, data: { jenis: "aktif" } });
@@ -236,7 +236,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
     const klien = await masuk();
     api.next = {
       status: 422,
-      headers: { "content-type": "application/problem+json" },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(amplopGalat(RC.dataTidakValid, [
           { field: "nib", code: "invalid_format", message: "NIB harus tepat 13 angka" },
           { field: "office_phone", code: "invalid", message: "Telepon kantor wajib, maksimal 32 karakter" },
@@ -268,7 +268,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
   test.each([
     ["hilang", () => ""],
     ["salah", (b: string) => `${b}x`],
-  ])("negatif: token CSRF %s pada koreksi → 403 4030101, tidak diteruskan ke API", async (_n, csrf) => {
+  ])("negatif: token CSRF %s pada koreksi → 403 2005, tidak diteruskan ke API", async (_n, csrf) => {
     const klien = await masuk({ csrf });
     const n = api.requests.length;
     const h = await klien.koreksiDanAjukanUlang({ npwp: "0999999999999999" });
@@ -285,7 +285,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
     expect(sesiAda()).toBe(false);
   });
 
-  test("negatif: token CSRF hilang → 403 4030101 dari BFF, tidak diteruskan ke API", async () => {
+  test("negatif: token CSRF hilang → 403 2005 dari BFF, tidak diteruskan ke API", async () => {
     const klien = await masuk({ csrf: () => "" });
     const n = api.requests.length;
     const h = await klien.ajukanUlang();
@@ -294,7 +294,7 @@ describe("e2e web korporat: status verifikasi dan dokumen lewat BFF (US-1901 AC2
     expect(api.requests.length).toBe(n);
   });
 
-  test("negatif: token CSRF salah pada unggah → 403 4030101, slot tidak diminta dan tidak ada unggahan", async () => {
+  test("negatif: token CSRF salah pada unggah → 403 2005, slot tidak diminta dan tidak ada unggahan", async () => {
     const klien = await masuk({ csrf: (b) => `${b}x` });
     const n = api.requests.length;
     const h = await klien.unggah("nib", foto());

@@ -118,7 +118,11 @@ fn response_code_creation_is_restricted() {
         "response-code:ResponseCode as"
     ));
     assert!(rules("crates/envelope/src/code.rs", src).is_empty());
-    assert!(rules("apps/rs-backend/src/modules/orders/error.rs", src).is_empty());
+    assert!(has(
+        "apps/rs-backend/src/modules/orders/error.rs",
+        src,
+        "response-code:ResponseCode::new"
+    ));
     assert!(rules("apps/rs-backend/tests/x.rs", src).is_empty());
 }
 

@@ -27,7 +27,7 @@ fn ts(t: OffsetDateTime) -> Result<String, DtoError> {
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub(super) struct QueueParams {
-    /// Cursor dari `meta.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque; memuat posisi
+    /// Cursor dari `data.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque; memuat posisi
     /// `submitted_at` dan ID item terakhir, review T1 CR-035).
     #[param(
         pattern = "^[0-9]{1,19}\\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -171,7 +171,10 @@ impl QueueItemDto {
 
 envelope_schema!(
     /// Bentuk dokumentasi respons antrean.
-    QueueEnvelope { page: QueueItemDto }
+    QueueEnvelope {
+        page: QueueItemDto,
+        QueueData
+    }
 );
 
 /// Detail perusahaan untuk Verifikator (US-1902 AC1).
@@ -198,10 +201,10 @@ pub(super) struct DetailDto {
     #[schema(format = DateTime)]
     pub(super) submitted_at: String,
     /// Jenis dokumen aktif; dibuka lewat endpoint URL dokumen. Lengkap bila ketiganya ada (`nib`, `npwp`,
-    /// `authority_proof`); persetujuan ditolak `4090113` bila belum (F1-T102).
+    /// `authority_proof`); persetujuan ditolak `3113` bila belum (F1-T102).
     pub(super) documents: Vec<DocumentKindDto>,
     /// Token versi pengajuan (putaran + dokumen aktif, KEPUTUSAN-415); kirim kembali apa adanya saat menyetujui atau
-    /// menolak (`4090114` bila dokumen diganti atau data dikoreksi dan diajukan ulang sejak detail dilihat).
+    /// menolak (`3114` bila dokumen diganti atau data dikoreksi dan diajukan ulang sejak detail dilihat).
     /// Nilai apa pun yang tidak sama dengan token saat ini (termasuk kosong atau terlalu panjang) dijawab `409`.
     #[schema(example = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")]
     pub(super) documents_version: String,
@@ -213,7 +216,7 @@ pub(super) struct DetailDto {
     pub(super) decided_at: Option<String>,
     /// Setuju/tolak tersedia (masih menunggu verifikasi).
     pub(super) can_decide: bool,
-    /// Penanda "NIB sudah dipakai perusahaan lain" (status apa pun, CR-035). Persetujuan dijawab `4090116` bila
+    /// Penanda "NIB sudah dipakai perusahaan lain" (status apa pun, CR-035). Persetujuan dijawab `3116` bila
     /// NIB sudah dipakai perusahaan Aktif lain.
     pub(super) nib_used_by_other_company: bool,
     /// Penanda "Data dikoreksi" (CR-040): field yang dikoreksi HR pada putaran berjalan dibandingkan putaran
@@ -441,7 +444,8 @@ impl RejectionReasonDto {
 envelope_schema!(
     /// Bentuk dokumentasi respons daftar alasan.
     RejectionReasonsEnvelope {
-        items: RejectionReasonDto
+        items: RejectionReasonDto,
+        RejectionReasonsData
     }
 );
 

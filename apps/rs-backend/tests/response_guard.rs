@@ -65,7 +65,7 @@ async fn call(path: &str) -> (u16, String, Value) {
 
 fn code(e: CommonError) -> String {
     let v = serde_json::to_value(e.to_error_body(CorrelationId::new(), "x")).unwrap();
-    v["response_code"].as_str().unwrap().to_string()
+    v["metadata"]["rc"].as_str().unwrap().to_string()
 }
 
 // trace: ADR-034, CR-050 (panic menjadi 500 envelope, korelasi utuh, teks panic tidak keluar)
@@ -73,7 +73,7 @@ fn code(e: CommonError) -> String {
 async fn panic_becomes_500_envelope_with_correlation_and_no_text() {
     let (status, head, json) = call("/panic").await;
     assert_eq!(status, 500);
-    assert_eq!(json["response_code"], code(CommonError::Internal).as_str());
+    assert_eq!(json["metadata"]["rc"], code(CommonError::Internal).as_str());
     assert!(head.contains(&format!("x-correlation-id: {CID}")));
     assert!(head.contains("cache-control: no-store"));
     assert!(!json.to_string().contains("rahasia"));
@@ -84,7 +84,7 @@ async fn bare_error_keeps_status_and_headers_and_gets_envelope() {
     let (status, head, json) = call("/bare").await;
     assert_eq!(status, 503);
     assert_eq!(
-        json["response_code"],
+        json["metadata"]["rc"],
         code(CommonError::Unavailable).as_str()
     );
     assert!(head.contains("retry-after: 7"));
@@ -97,7 +97,7 @@ async fn extractor_path_rejection_gets_envelope_with_axum_status() {
     let (status, _, json) = call("/path/%FF").await;
     assert_eq!(status, 400);
     assert_eq!(
-        json["response_code"],
+        json["metadata"]["rc"],
         code(CommonError::BadRequest).as_str()
     );
 }

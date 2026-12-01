@@ -189,7 +189,7 @@ describe("keputusan", () => {
     expect(tolak).toHaveBeenCalledWith(ID, "other", "Sudut terpotong");
   });
 
-  test("4090204 sudah diputuskan: pesan, tombol hilang, antrean disegarkan", async () => {
+  test("3204 sudah diputuskan: pesan, tombol hilang, antrean disegarkan", async () => {
     const antrean = vi.fn(() => klienUji().antrean());
     await bukaPanel(klienUji({ antrean, setujui: () => gagal(409, RC.sudahDiputuskan) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
@@ -198,7 +198,7 @@ describe("keputusan", () => {
     expect(antrean).toHaveBeenCalledTimes(2);
   });
 
-  test("4090203 NIK terpakai: Setujui nonaktif dan alasan nik_unavailable terpilih", async () => {
+  test("3203 NIK terpakai: Setujui nonaktif dan alasan nik_unavailable terpilih", async () => {
     await bukaPanel(klienUji({ setujui: () => gagal(409, RC.nikTerpakai) }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
     expect(await screen.findByText("NIK sudah dipakai")).toBeTruthy();
@@ -207,7 +207,7 @@ describe("keputusan", () => {
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Tolak" }).disabled).toBe(false);
   });
 
-  test("4090205 pemisahan tugas: pesan dan tombol keputusan tidak tersedia", async () => {
+  test("3205 pemisahan tugas: pesan dan tombol keputusan tidak tersedia", async () => {
     await bukaPanel(klienUji({ tolak: () => gagal(409, RC.pemisahanTugas) }));
     fireEvent.change(screen.getByLabelText("Alasan penolakan"), { target: { value: "photo_unreadable" } });
     fireEvent.click(screen.getByRole("button", { name: "Tolak" }));
@@ -249,7 +249,7 @@ describe("klien dan galat", () => {
     const g = galat(409, amplopGalat(RC.sudahDiputuskan, undefined, `NIK ${NIK} bocor`));
     expect(g.pesan).not.toContain(NIK);
     expect(g.kode).toBe(RC.sudahDiputuskan);
-    expect(galat(500, { response_description: NIK }).pesan).toBe("Permintaan gagal. Coba lagi.");
+    expect(galat(500, { metadata: { message: NIK } }).pesan).toBe("Permintaan gagal. Coba lagi.");
   });
 
   test("mutasi membawa X-CSRF-Token; foto lewat POST ke BFF; badan tolak memuat reason_code dan note", async () => {

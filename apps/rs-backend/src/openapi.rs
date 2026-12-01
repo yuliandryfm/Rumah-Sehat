@@ -28,84 +28,87 @@ pub struct FieldErrorSchema {
     pub message: String,
 }
 
-/// Bentuk dokumentasi respons galat (RFC 9457 yang kompatibel dengan ADR-023 butir 3). Isi sebenarnya
-/// dibangun `envelope::ErrorBody`; test `tests/openapi_schema_drift.rs` menjaga keduanya sama.
+/// Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test
+/// `tests/openapi_schema_drift.rs` menjaga keduanya sama.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorEnvelope {
-    /// URI jenis masalah: `<awalan>/<response_code>`.
-    #[serde(rename = "type")]
-    #[schema(example = "https://problems.ruang-sehat.invalid/4040001")]
-    pub type_uri: String,
-    /// Kode 7 digit `HHHMMCC` (docs/05-response-codes.md).
-    #[schema(example = "4040001")]
-    pub response_code: String,
-    /// Deskripsi Bahasa Indonesia untuk kode itu.
+    pub metadata: ErrorMetadata,
+    pub data: EmptyData,
+}
+
+/// `metadata` respons galat.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorMetadata {
+    /// Kode respons 4 digit (docs/05-response-codes.md).
+    #[schema(example = "3001", pattern = "^[0-9]{4}$")]
+    pub rc: String,
+    /// Pesan Bahasa Indonesia untuk kode itu.
     #[schema(example = "Data tidak ditemukan")]
-    pub response_description: String,
+    pub message: String,
     /// Galat per isian; hanya pada galat validasi.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<FieldErrorSchema>,
-    /// Pola rute (bukan URL dengan ID).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub instance: Option<String>,
-    /// UUID korelasi permintaan; selalu ada pada galat.
-    #[schema(example = "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f")]
-    pub correlation_id: String,
 }
 
-/// Pagination cursor `meta` (ADR-023 butir 1), sama dengan `envelope::Meta`.
+/// Objek kosong: `data` pada respons galat.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct MetaSchema {
-    /// Cursor halaman berikutnya; `null` bila tidak ada.
-    pub next_cursor: Option<String>,
-    /// Apakah masih ada data setelah halaman ini.
-    pub has_more: bool,
+pub struct EmptyData {}
+
+/// `metadata` respons sukses.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SuccessMetadata {
+    /// Selalu `0000` pada respons sukses; beda 200/201/202 hanya di status HTTP.
+    #[schema(example = "0000", pattern = "^[0-9]{4}$")]
+    pub rc: String,
+    /// Pesan Bahasa Indonesia.
+    #[schema(example = "Berhasil")]
+    pub message: String,
 }
 
 /// Skema dokumentasi envelope sukses; satu-satunya tempat bentuknya ditulis (ADR-034). Isi sebenarnya dibangun
-/// `envelope::Success`. Bentuk: `nama { data: T }`, `nama { data: T, created|accepted }`, `nama { items: T }` (daftar),
-/// `nama { page: T }` (daftar berkursor).
+/// `envelope::Success`. Bentuk: `nama { data: T }`, `nama { data: T, created|accepted }`, `nama { items: T, NamaData }` (daftar),
+/// `nama { page: T, NamaData }` (daftar berkursor). `NamaData` adalah skema objek `data`; bukan struct generik karena
+/// utoipa menyalin skema butir ke dalamnya alih-alih merujuk `T`, sehingga `T` hilang dari klien hasil generate.
 macro_rules! envelope_schema {
     ($(#[$m:meta])* $name:ident { data: $data:ty }) => {
-        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, "2000000", "Berhasil", $data);
+        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, $data);
     };
     ($(#[$m:meta])* $name:ident { data: $data:ty, created }) => {
-        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, "2010000", "Berhasil dibuat", $data);
+        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, $data);
     };
     ($(#[$m:meta])* $name:ident { data: $data:ty, accepted }) => {
-        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, "2020000", "Diterima untuk diproses", $data);
+        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, $data);
     };
-    ($(#[$m:meta])* $name:ident { items: $item:ty }) => {
-        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, "2000000", "Berhasil", Vec<$item>);
-    };
-    ($(#[$m:meta])* $name:ident { page: $item:ty }) => {
-        $(#[$m])*
+    ($(#[$m:meta])* $name:ident { items: $item:ty, $list:ident }) => {
+        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, $list);
+        /// `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.
         #[derive(utoipa::ToSchema)]
         #[allow(dead_code)] // hanya untuk pembangkitan skema
-        pub(super) struct $name {
-            #[schema(example = "2000000")]
-            response_code: String,
-            #[schema(example = "Berhasil")]
-            response_description: String,
-            data: Vec<$item>,
-            meta: $crate::openapi::MetaSchema,
-            #[schema(nullable = false)]
-            correlation_id: Option<String>,
+        pub(super) struct $list {
+            items: Vec<$item>,
         }
     };
-    (@body [$(#[$m:meta])*] $name:ident, $code:literal, $desc:literal, $data:ty) => {
+    ($(#[$m:meta])* $name:ident { page: $item:ty, $list:ident }) => {
+        $crate::openapi::envelope_schema!(@body [$(#[$m])*] $name, $list);
+        /// `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.
+        #[derive(utoipa::ToSchema)]
+        #[allow(dead_code)] // hanya untuk pembangkitan skema
+        pub(super) struct $list {
+            items: Vec<$item>,
+            /// Cursor halaman berikutnya; `null` bila tidak ada.
+            #[schema(required)]
+            next_cursor: Option<String>,
+            /// Apakah masih ada data setelah halaman ini.
+            has_more: bool,
+        }
+    };
+    (@body [$(#[$m:meta])*] $name:ident, $data:ty) => {
         $(#[$m])*
         #[derive(utoipa::ToSchema)]
         #[allow(dead_code)] // hanya untuk pembangkitan skema
         pub(super) struct $name {
-            #[schema(example = $code)]
-            response_code: String,
-            #[schema(example = $desc)]
-            response_description: String,
+            metadata: $crate::openapi::SuccessMetadata,
             data: $data,
-            #[schema(nullable = false)]
-            correlation_id: Option<String>,
         }
     };
 }
@@ -135,7 +138,7 @@ impl Modify for BearerAuth {
 #[openapi(
     info(
         title = "Ruang Sehat: API operasional",
-        description = "Endpoint operasional tanpa autentikasi (kesehatan). Format respons: ADR-023.",
+        description = "Endpoint operasional tanpa autentikasi (kesehatan). Format respons: ADR-034.",
         version = env!("CARGO_PKG_VERSION")
     ),
     tags((name = "ops", description = "Operasional"))
@@ -147,7 +150,7 @@ pub struct OpsApiDoc;
 #[openapi(
     info(
         title = "Ruang Sehat: API backoffice",
-        description = "Endpoint backoffice admin Ruang Sehat (realm admin, sub-peran per endpoint, UP-18). Format respons: ADR-023.",
+        description = "Endpoint backoffice admin Ruang Sehat (realm admin, sub-peran per endpoint, UP-18). Format respons: ADR-034.",
         version = env!("CARGO_PKG_VERSION")
     ),
     tags(
@@ -169,7 +172,7 @@ pub struct BackofficeApiDoc;
 #[openapi(
     info(
         title = "Ruang Sehat: API aplikasi pasien",
-        description = "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-023.",
+        description = "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-034.",
         version = env!("CARGO_PKG_VERSION")
     ),
     tags(
@@ -187,7 +190,7 @@ pub struct PatientApiDoc;
 #[openapi(
     info(
         title = "Ruang Sehat: API konten publik",
-        description = "Konten situs yang sedang tayang tanpa login (ADR-012 butir 3, ADR-027 butir 5), dengan batas laju. Format respons: ADR-023.",
+        description = "Konten situs yang sedang tayang tanpa login (ADR-012 butir 3, ADR-027 butir 5), dengan batas laju. Format respons: ADR-034.",
         version = env!("CARGO_PKG_VERSION")
     ),
     tags(
@@ -203,7 +206,7 @@ pub struct PublicApiDoc;
 #[openapi(
     info(
         title = "Ruang Sehat: API korporat",
-        description = "Endpoint member area HR perusahaan (realm korporat, akun HR dengan keanggotaan aktif; data perusahaan lain dijawab 404, ADR-028 butir 1). Format respons: ADR-023.",
+        description = "Endpoint member area HR perusahaan (realm korporat, akun HR dengan keanggotaan aktif; data perusahaan lain dijawab 404, ADR-028 butir 1). Format respons: ADR-034.",
         version = env!("CARGO_PKG_VERSION")
     ),
     tags(

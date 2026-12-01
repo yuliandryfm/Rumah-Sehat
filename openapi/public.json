@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ruang Sehat: API konten publik",
-    "description": "Konten situs yang sedang tayang tanpa login (ADR-012 butir 3, ADR-027 butir 5), dengan batas laju. Format respons: ADR-023.",
+    "description": "Konten situs yang sedang tayang tanpa login (ADR-012 butir 3, ADR-027 butir 5), dengan batas laju. Format respons: ADR-034.",
     "version": "0.1.0"
   },
   "paths": {
@@ -35,7 +35,7 @@
           "404": {
             "description": "Tidak ada atau tidak dipakai konten yang sedang tayang.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -45,7 +45,7 @@
           "429": {
             "description": "Batas laju terlampaui.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -55,7 +55,7 @@
           "500": {
             "description": "Galat tak terduga.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -65,7 +65,7 @@
           "503": {
             "description": "Object storage tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -104,7 +104,7 @@
           {
             "name": "cursor",
             "in": "query",
-            "description": "Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
             "required": false,
             "schema": {
               "type": "string",
@@ -138,7 +138,7 @@
           "422": {
             "description": "Saringan tidak valid.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -148,7 +148,7 @@
           "429": {
             "description": "Batas laju terlampaui.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -158,7 +158,7 @@
           "500": {
             "description": "Galat tak terduga.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -200,7 +200,7 @@
           "404": {
             "description": "Tidak ada atau tidak sedang tayang (tidak dibedakan).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -210,7 +210,7 @@
           "429": {
             "description": "Batas laju terlampaui.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -220,7 +220,7 @@
           "500": {
             "description": "Galat tak terduga.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -262,7 +262,7 @@
           "404": {
             "description": "Tidak ada versi tayang (draf, terjadwal, berakhir, diarsipkan, atau terhapus tidak dibedakan).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -272,7 +272,7 @@
           "429": {
             "description": "Batas laju terlampaui.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -282,7 +282,7 @@
           "500": {
             "description": "Galat tak terduga.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -313,7 +313,7 @@
           "429": {
             "description": "Batas laju terlampaui.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -323,7 +323,7 @@
           "500": {
             "description": "Galat tak terduga.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -364,7 +364,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -372,9 +372,9 @@
             }
           },
           "409": {
-            "description": "4090106: teks persetujuan telah berubah; muat ulang teks lalu setujui kembali.",
+            "description": "3106: teks persetujuan telah berubah; muat ulang teks lalu setujui kembali.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -384,7 +384,7 @@
           "415": {
             "description": "Badan bukan application/json.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -394,7 +394,7 @@
           "422": {
             "description": "Isian tidak valid per field, atau persetujuan wajib tidak dicentang.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -404,7 +404,7 @@
           "429": {
             "description": "Batas laju terlampaui.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -414,7 +414,7 @@
           "500": {
             "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -424,7 +424,7 @@
           "503": {
             "description": "Teks persetujuan belum tersedia atau layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -455,7 +455,7 @@
           "429": {
             "description": "Batas laju terlampaui.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -465,7 +465,7 @@
           "500": {
             "description": "Galat tak terduga.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -475,7 +475,7 @@
           "503": {
             "description": "Belum ada versi teks final yang berlaku atau layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -528,24 +528,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons pendaftaran.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/CorporateRegistrationAcceptedDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2020000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Diterima untuk diproses"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -650,21 +641,34 @@
         },
         "additionalProperties": false
       },
+      "EmptyData": {
+        "type": "object",
+        "description": "Objek kosong: `data` pada respons galat."
+      },
       "ErrorEnvelope": {
         "type": "object",
-        "description": "Bentuk dokumentasi respons galat (RFC 9457 yang kompatibel dengan ADR-023 butir 3). Isi sebenarnya\ndibangun `envelope::ErrorBody`; test `tests/openapi_schema_drift.rs` menjaga keduanya sama.",
+        "description": "Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test\n`tests/openapi_schema_drift.rs` menjaga keduanya sama.",
         "required": [
-          "type",
-          "response_code",
-          "response_description",
-          "correlation_id"
+          "metadata",
+          "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string",
-            "description": "UUID korelasi permintaan; selalu ada pada galat.",
-            "example": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+          "data": {
+            "$ref": "#/components/schemas/EmptyData"
           },
+          "metadata": {
+            "$ref": "#/components/schemas/ErrorMetadata"
+          }
+        }
+      },
+      "ErrorMetadata": {
+        "type": "object",
+        "description": "`metadata` respons galat.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
           "errors": {
             "type": "array",
             "items": {
@@ -672,24 +676,16 @@
             },
             "description": "Galat per isian; hanya pada galat validasi."
           },
-          "instance": {
+          "message": {
             "type": "string",
-            "description": "Pola rute (bukan URL dengan ID)."
-          },
-          "response_code": {
-            "type": "string",
-            "description": "Kode 7 digit `HHHMMCC` (docs/05-response-codes.md).",
-            "example": "4040001"
-          },
-          "response_description": {
-            "type": "string",
-            "description": "Deskripsi Bahasa Indonesia untuk kode itu.",
+            "description": "Pesan Bahasa Indonesia untuk kode itu.",
             "example": "Data tidak ditemukan"
           },
-          "type": {
+          "rc": {
             "type": "string",
-            "description": "URI jenis masalah: `<awalan>/<response_code>`.",
-            "example": "https://problems.ruang-sehat.invalid/4040001"
+            "description": "Kode respons 4 digit (docs/05-response-codes.md).",
+            "example": "3001",
+            "pattern": "^[0-9]{4}$"
           }
         }
       },
@@ -728,26 +724,6 @@
           "partner",
           "product"
         ]
-      },
-      "MetaSchema": {
-        "type": "object",
-        "description": "Pagination cursor `meta` (ADR-023 butir 1), sama dengan `envelope::Meta`.",
-        "required": [
-          "has_more"
-        ],
-        "properties": {
-          "has_more": {
-            "type": "boolean",
-            "description": "Apakah masih ada data setelah halaman ini."
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
-          }
-        }
       },
       "PublicContentDto": {
         "type": "object",
@@ -829,24 +805,43 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons satu konten publik.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/PublicContentDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PublicContentListData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
           },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicContentDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
           }
         }
       },
@@ -854,31 +849,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons daftar konten publik.",
         "required": [
-          "response_code",
-          "response_description",
-          "data",
-          "meta"
+          "metadata",
+          "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PublicContentDto"
-            }
+            "$ref": "#/components/schemas/PublicContentListData"
           },
-          "meta": {
-            "$ref": "#/components/schemas/MetaSchema"
-          },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -925,31 +904,34 @@
           }
         }
       },
-      "PublicSiteTextListEnvelope": {
+      "PublicSiteTextListData": {
         "type": "object",
-        "description": "Bentuk dokumentasi respons teks situs tayang.",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
         "required": [
-          "response_code",
-          "response_description",
-          "data"
+          "items"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
-          "data": {
+          "items": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PublicSiteTextDto"
             }
+          }
+        }
+      },
+      "PublicSiteTextListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons teks situs tayang.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PublicSiteTextListData"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -1087,24 +1069,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons teks persetujuan.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/RegistrationConsentTextDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -1122,6 +1095,27 @@
           "download_app",
           "privacy_terms"
         ]
+      },
+      "SuccessMetadata": {
+        "type": "object",
+        "description": "`metadata` respons sukses.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia.",
+            "example": "Berhasil"
+          },
+          "rc": {
+            "type": "string",
+            "description": "Selalu `0000` pada respons sukses; beda 200/201/202 hanya di status HTTP.",
+            "example": "0000",
+            "pattern": "^[0-9]{4}$"
+          }
+        }
       },
       "TextSlot": {
         "type": "string",

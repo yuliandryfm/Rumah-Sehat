@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { KlienCms } from "../../lib/cms/klien.ts";
@@ -168,7 +170,7 @@ describe("EditorKonten", () => {
 
   test("galat per baris dari API ditampilkan sebagai teks, bukan HTML", async () => {
     const pesan = 'HTML mentah tidak diizinkan: <script>alert(1)</script>';
-    const ubah = vi.fn(() => gagal(422, { errors: [{ field: "body", code: "raw_html", message: pesan }] }));
+    const ubah = vi.fn(() => gagal(422, amplopGalat(RC.dataTidakValid, [{ field: "body", code: "raw_html", message: pesan }])));
     render(<EditorKonten csrfToken="c" kontenId={ID} klien={klienUji({ ubah })} />);
     await siap();
     fireEvent.click(screen.getByRole("button", { name: "Simpan draf" }));
