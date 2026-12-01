@@ -1,4 +1,4 @@
--- db/migrations/app/20261201100000_catalog_tax_rate.sql
+-- db/migrations/app/20261201500000_catalog_tax_rate.sql
 -- EN-24 (CR-013, KEPUTUSAN-185): tarif pajak berlaku-mulai PB-21. Pajak dihitung dari (harga rekanan + margin)
 -- setelah margin diterapkan, ditambahkan ke total, dan tampil sebagai baris terpisah (AB-10a). Tabel: tax_rate (A6.8).
 --
@@ -28,8 +28,8 @@ BEGIN
   IF current_user <> 'rs_migration' THEN
     RAISE EXCEPTION 'migration must run as rs_migration, got % (session %)', current_user, session_user;
   END IF;
-  IF EXISTS (SELECT 1 FROM app._sqlx_migrations WHERE version > 20261201100000) THEN
-    RAISE EXCEPTION 'migration order: version 20261201100000 is older than an applied migration (forward-only, ADR-019)';
+  IF EXISTS (SELECT 1 FROM app._sqlx_migrations WHERE version > 20261201500000) THEN
+    RAISE EXCEPTION 'migration order: version 20261201500000 is older than an applied migration (forward-only, ADR-019)';
   END IF;
 END $$;
 SET LOCAL lock_timeout = '5s';

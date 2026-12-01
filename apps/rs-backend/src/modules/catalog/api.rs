@@ -17,6 +17,9 @@ pub use super::pricing::{EffectiveTaxRate, TaxBasis, TaxRounding, TaxRule};
 /// Tarif pajak PB-21 yang berlaku pada instan `at` (DD A6.8, pola berlaku-mulai §0.8). `Ok(None)` = Keuangan belum
 /// mengatur tarif yang berlaku pada instan itu; pemanggil gagal-tertutup (KEPUTUSAN-682). Database tidak tersedia =
 /// [`CatalogError::Database`]; baris di luar CHECK = [`CatalogError::Internal`].
+///
+/// Fungsi ini memakai koneksi sendiri; mesin harga (US-801) wajib membaca harga, margin, dan tarif lewat satu koneksi
+/// bersama dalam satu snapshot, dengan `at` diambil sekali dari jam database (TD-123).
 pub async fn effective_tax_rate(
     pool: &PgPool,
     at: OffsetDateTime,

@@ -125,7 +125,7 @@ impl TaxRule {
 pub struct EffectiveTaxRate {
     /// ID baris `tax_rate`.
     pub id: Uuid,
-    /// Kode jenis pajak (jurnal dan laporan).
+    /// Kode jenis pajak.
     pub tax_code: String,
     /// Label baris pajak di ringkasan harga.
     pub display_label: String,
@@ -147,8 +147,8 @@ mod tests {
     #[test]
     fn rule_columns_must_match_the_database_check() {
         assert_eq!(
-            TaxRule::from_columns(1_100, "half_up", "per_order"),
-            Some(rule(1_100, TaxRounding::HalfUp, TaxBasis::PerOrder))
+            TaxRule::from_columns(7_777, "half_up", "per_order"),
+            Some(rule(7_777, TaxRounding::HalfUp, TaxBasis::PerOrder))
         );
         let r = rule(0, TaxRounding::Floor, TaxBasis::PerUnit);
         assert_eq!(

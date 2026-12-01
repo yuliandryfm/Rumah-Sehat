@@ -75,8 +75,8 @@ async fn insert_tax(
 async fn effective_rate_follows_effective_from_and_ignores_cancelled_future_rows() {
     let pool = pool().await;
     let base = far_future_offset_secs();
-    let (a, a_from) = insert_tax(&pool, base, 1_100, "half_up", "per_order").await;
-    let (b, b_from) = insert_tax(&pool, base + 86_400, 1_200, "ceiling", "per_unit").await;
+    let (a, a_from) = insert_tax(&pool, base, 7_777, "half_up", "per_order").await;
+    let (b, b_from) = insert_tax(&pool, base + 86_400, 3_333, "ceiling", "per_unit").await;
 
     // Sebelum baris pertama yang pernah ada (semua baris berlaku >= saat dibuat): belum diatur = None.
     assert_eq!(
@@ -97,7 +97,7 @@ async fn effective_rate_follows_effective_from_and_ignores_cancelled_future_rows
     assert_eq!(got.effective_from, a_from);
     assert_eq!(
         got.rule,
-        TaxRule::new(1_100, TaxRounding::HalfUp, TaxBasis::PerOrder).unwrap()
+        TaxRule::new(7_777, TaxRounding::HalfUp, TaxBasis::PerOrder).unwrap()
     );
     // Tepat pada effective_from sudah berlaku; sedetik sebelumnya belum.
     assert_eq!(
@@ -121,7 +121,7 @@ async fn effective_rate_follows_effective_from_and_ignores_cancelled_future_rows
     assert_eq!(got_b.id, b);
     assert_eq!(
         got_b.rule,
-        TaxRule::new(1_200, TaxRounding::Ceiling, TaxBasis::PerUnit).unwrap()
+        TaxRule::new(3_333, TaxRounding::Ceiling, TaxBasis::PerUnit).unwrap()
     );
 
     // B dibatalkan sebelum berlaku (hapus lunak, DD §0.8 butir 2): A berlaku lagi setelah waktu B.
