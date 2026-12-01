@@ -124,7 +124,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | --- | --- | --- | --- | --- | --- |
 | US-801 | Ringkasan harga sebelum membayar | BR-042, BR-044, BR-024 | Must | 2 (setelah EN-24; pajak menunggu sisa PT-28) | Backlog |
 | US-802 | Pembayaran lewat payment gateway | BR-040, BR-115 | Must | 2 (gerbang PT-36) | Backlog |
-| US-803 | Pembagian dana per transaksi | BR-041, BR-044 | Must | 2 (gerbang PT-36) | Berjalan (CR-047): irisan 1 inti jurnal A13 + crates/ledger selesai (3aefba5), code review dan review DBA LULUS DENGAN CATATAN; N1-N4, N8, N9 diperbaiki, trigger yang berubah menunggu review ulang DBA dan review keamanan (T1); irisan 2-5 (repository jurnal, instruksi pembagian A12.7, laporan pembagian A12.8, posting dari pembayaran) belum; TD-130..134 |
+| US-803 | Pembagian dana per transaksi | BR-041, BR-044 | Must | 2 (gerbang PT-36) | Berjalan (CR-047): irisan 1 inti jurnal A13 + crates/ledger selesai (3aefba5), code review dan review DBA LULUS DENGAN CATATAN; N1-N4, N8, N9 diperbaiki, review ulang DBA dan review keamanan T1 atas a314864 LULUS DENGAN CATATAN; irisan 2 menunggu keputusan KEPUTUSAN-704..709; irisan 2-5 (repository jurnal, instruksi pembagian A12.7, laporan pembagian A12.8, posting dari pembayaran) belum; TD-130..134 |
 | US-804 | Bukti pembayaran | BR-040 | Must | 2 | Backlog |
 | US-805 | Pembatalan layanan terjadwal oleh pasien | BR-045 | Must | 2 | Backlog |
 | US-806 | Refund otomatis | BR-045 | Must | 2 (kejadian produk RF-08/RF-09/RF-15 diverifikasi di Fase 4) | Backlog |
