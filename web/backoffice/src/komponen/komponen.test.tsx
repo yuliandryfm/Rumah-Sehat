@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import MasukGagal from "../app/(publik)/masuk-gagal/page.tsx";
 import AkunNonaktif from "../app/(publik)/akun-nonaktif/page.tsx";
+import SesiBerakhir from "../app/(publik)/sesi-berakhir/page.tsx";
 import Galat from "../app/error.tsx";
 import GalatGlobal from "../app/global-error.tsx";
 import type { ItemNav } from "../lib/navigasi.ts";
@@ -78,6 +79,15 @@ describe("layar akses ditolak, akun nonaktif, galat", () => {
     render(<AkunNonaktif />);
     expect(screen.getByRole("status").textContent).toContain("Akun nonaktif");
     expect(screen.getByText("Hubungi admin Ruang Sehat.")).toBeDefined();
+  });
+
+  test("sesi berakhir (TD-89(a)): pesan 401, masuk lagi hanya lewat tautan, tanpa formulir atau login otomatis", () => {
+    // trace: TD-89(a), KEPUTUSAN-621 (401 dari /me mengakhiri sesi BFF; tanpa putaran pengalihan)
+    render(<SesiBerakhir />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Sesi berakhir");
+    expect(screen.getByText("Sesi Anda berakhir. Masuk lagi untuk melanjutkan.")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Masuk lagi" }).getAttribute("href")).toBe("/auth/login");
+    expect(document.querySelector("form, meta[http-equiv], script")).toBeNull();
   });
 
   test("masuk gagal: pesan umum, ajakan masuk lagi, tanpa tautan ke akun nonaktif", async () => {

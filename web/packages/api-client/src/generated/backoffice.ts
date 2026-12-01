@@ -610,6 +610,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Email dan sub-peran admin pemanggil untuk menu backoffice (TD-89(a)). Bukan kontrol akses: setiap
+         *     endpoint tetap menegakkan sub-perannya sendiri.
+         */
+        get: operations["admin_profile_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/partners": {
         parameters: {
             query?: never;
@@ -767,6 +787,30 @@ export interface components {
             /** @example Berhasil */
             response_description: string;
         };
+        /** @description Profil sesi admin pemanggil. */
+        AdminProfileDto: {
+            /**
+             * @description Email akun admin pemanggil (ditampilkan di bilah atas backoffice).
+             * @example admin@ruang-sehat.example
+             */
+            email: string;
+            /** @description Sub-peran aktif pemanggil saat ini, urut kode; dibaca ulang dari database setiap permintaan. */
+            sub_roles: components["schemas"]["AdminProfileSubRole"][];
+        };
+        /** @description Bentuk dokumentasi respons profil sesi admin. */
+        AdminProfileEnvelope: {
+            correlation_id?: string;
+            data: components["schemas"]["AdminProfileDto"];
+            /** @example 2000000 */
+            response_code: string;
+            /** @example Berhasil */
+            response_description: string;
+        };
+        /**
+         * @description Sub-peran admin Ruang Sehat (kode `rs_admin_role.sub_role`).
+         * @enum {string}
+         */
+        AdminProfileSubRole: "super_admin" | "verifier" | "customer_service" | "finance" | "content" | "auditor" | "privacy_officer";
         /**
          * @description Status akun admin.
          * @enum {string}
@@ -4729,6 +4773,53 @@ export interface operations {
             };
             /** @description Alasan di luar daftar, keterangan wajib untuk other, atau lebih dari 500 karakter. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_profile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Email dan sub-peran aktif pemanggil saat ini. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProfileEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan admin Ruang Sehat atau tidak memegang sub-peran apa pun. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

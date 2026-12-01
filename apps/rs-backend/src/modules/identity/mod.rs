@@ -27,10 +27,14 @@
 //!   `pending_provisioning` + niat `create_user`; email aktivasi dicatat worker) dipakai pembuatan perusahaan
 //!   oleh Verifikator (modul `corporate`) dan endpoint undang HR (`corporate_hr_service`).
 //!
+//! - TD-89(a) (KEPUTUSAN-620): profil sesi admin `GET /backoffice/v1/me` (`admin_profile_http`): email dan
+//!   sub-peran pemanggil untuk menu backoffice, dibaca ulang dari PostgreSQL tanpa cache (M-13).
+//!
 //! Endpoint HTTP lain modul ini (registrasi, keluar, kelola akun admin) menyusul di task masing-masing.
 
 mod admin_domain;
 mod admin_http;
+mod admin_profile_http;
 mod admin_repo;
 mod admin_service;
 pub mod api;
@@ -74,6 +78,12 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
 /// US-208, hanya Super Admin).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
     admin_http::router()
+}
+
+/// Rute backoffice profil sesi admin (`openapi/backoffice.json`, `GET /backoffice/v1/me`, TD-89(a),
+/// KEPUTUSAN-620): email dan sub-peran pemanggil untuk menu, dibaca ulang dari database.
+pub(crate) fn backoffice_profile_router() -> PolicyRouter<AppState> {
+    admin_profile_http::router()
 }
 
 /// Rute API pasien tanpa login modul ini (`openapi/pasien.json`): pendaftaran dan kirim ulang verifikasi,

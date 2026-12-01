@@ -271,6 +271,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(catalog::backoffice_router())
         .merge(audit_log::backoffice_router())
         .merge(identity::backoffice_router())
+        .merge(identity::backoffice_profile_router())
 }
 
 /// Router API aplikasi pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120, realm `pasien`).
@@ -413,9 +414,20 @@ mod tests {
         // + 2 ekspor Audit Log khusus Auditor (US-1503: CSV dan hak ekspor)
         // + 6 tiket keluhan (US-1104: antrean, detail, status, balasan, penerusan, catatan tanggapan rekanan)
         // + 3 Audit Log (US-1502) + 8 katalog layanan dan harga rekanan (CR-047 C8) + 2 kelola admin (US-208)
-        assert_eq!(entries.len(), 44);
+        // + 1 profil sesi admin (TD-89(a): GET /backoffice/v1/me)
+        assert_eq!(entries.len(), 45);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
+            if path == "/backoffice/v1/me" {
+                // TD-89(a), KEPUTUSAN-620: profil sesi untuk menu, setiap admin bersub-peran; hanya baca
+                assert_eq!(method, "GET", "{path}");
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&authz::AdminSubRole::ALL),
+                    "{path}"
+                );
+                continue;
+            }
             if path.starts_with("/backoffice/v1/audit-export") {
                 // trace: US-1503 AC2 (ekspor Audit Log hanya Auditor, Super Admin ditolak), US-1504 AC1 (hanya baca)
                 assert_eq!(method, "GET", "{path}");

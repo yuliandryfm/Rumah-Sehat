@@ -3836,6 +3836,62 @@
         ]
       }
     },
+    "/backoffice/v1/me": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Email dan sub-peran admin pemanggil untuk menu backoffice (TD-89(a)). Bukan kontrol akses: setiap\nendpoint tetap menegakkan sub-perannya sendiri.",
+        "operationId": "admin_profile_get",
+        "responses": {
+          "200": {
+            "description": "Email dan sub-peran aktif pemanggil saat ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProfileEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan admin Ruang Sehat atau tidak memegang sub-peran apa pun.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/partners": {
       "get": {
         "tags": [
@@ -4705,6 +4761,66 @@
             "example": "Berhasil"
           }
         }
+      },
+      "AdminProfileDto": {
+        "type": "object",
+        "description": "Profil sesi admin pemanggil.",
+        "required": [
+          "email",
+          "sub_roles"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Email akun admin pemanggil (ditampilkan di bilah atas backoffice).",
+            "example": "admin@ruang-sehat.example"
+          },
+          "sub_roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProfileSubRole"
+            },
+            "description": "Sub-peran aktif pemanggil saat ini, urut kode; dibaca ulang dari database setiap permintaan."
+          }
+        }
+      },
+      "AdminProfileEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons profil sesi admin.",
+        "required": [
+          "response_code",
+          "response_description",
+          "data"
+        ],
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminProfileDto"
+          },
+          "response_code": {
+            "type": "string",
+            "example": "2000000"
+          },
+          "response_description": {
+            "type": "string",
+            "example": "Berhasil"
+          }
+        }
+      },
+      "AdminProfileSubRole": {
+        "type": "string",
+        "description": "Sub-peran admin Ruang Sehat (kode `rs_admin_role.sub_role`).",
+        "enum": [
+          "super_admin",
+          "verifier",
+          "customer_service",
+          "finance",
+          "content",
+          "auditor",
+          "privacy_officer"
+        ]
       },
       "AdminStatusDto": {
         "type": "string",
@@ -7556,6 +7672,10 @@
     {
       "name": "admin-accounts",
       "description": "Kelola akun admin dan sub-peran, hanya Super Admin (US-208)"
+    },
+    {
+      "name": "session",
+      "description": "Profil sesi admin untuk menu sesuai sub-peran (TD-89)"
     }
   ]
 }

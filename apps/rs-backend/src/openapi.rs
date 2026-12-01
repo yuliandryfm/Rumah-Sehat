@@ -109,7 +109,8 @@ pub struct OpsApiDoc;
         (name = "service-catalog", description = "Master jenis layanan, layanan dan harga rekanan saat onboarding (CR-047 C8, KEPUTUSAN-547)"),
         (name = "complaint", description = "Tiket keluhan oleh Layanan Pelanggan (US-1104)"),
         (name = "audit-log", description = "Halaman Audit Log, hanya baca, untuk Auditor dan Super Admin (US-1502)"),
-        (name = "admin-accounts", description = "Kelola akun admin dan sub-peran, hanya Super Admin (US-208)")
+        (name = "admin-accounts", description = "Kelola akun admin dan sub-peran, hanya Super Admin (US-208)"),
+        (name = "session", description = "Profil sesi admin untuk menu sesuai sub-peran (TD-89)")
     ),
     modifiers(&BearerAuth)
 )]

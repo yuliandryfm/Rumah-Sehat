@@ -10,8 +10,8 @@ export interface ProfilAdmin {
 
 export interface KerangkaBackofficeProps {
   /**
-   * Profil admin. `null` bila belum ada sumbernya: endpoint profil di API Rust belum ada, jadi sub-peran
-   * `[TIDAK DIKETAHUI]` di BFF dan hanya menu untuk semua admin yang tampil.
+   * Profil admin dari `GET /backoffice/v1/me` (TD-89(a)). `null` bila profil tidak dapat diambil (gagal-tertutup,
+   * KEPUTUSAN-621): hanya menu untuk semua admin yang tampil.
    */
   readonly profil: ProfilAdmin | null;
   readonly csrfToken: string;
