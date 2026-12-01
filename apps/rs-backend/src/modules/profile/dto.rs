@@ -4,6 +4,7 @@
 
 use super::api::{IdentityStatusView, SubmissionAccepted};
 use crate::modules::platform::api::{UploadInstruction, UploadTicket};
+use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use time::OffsetDateTime;
@@ -100,18 +101,13 @@ impl UploadSlotDto {
     }
 }
 
-/// Bentuk dokumentasi respons slot unggah.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct UploadSlotEnvelope {
-    #[schema(example = "2010000")]
-    response_code: String,
-    #[schema(example = "Berhasil dibuat")]
-    response_description: String,
-    data: UploadSlotDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons slot unggah.
+    UploadSlotEnvelope {
+        data: UploadSlotDto,
+        created
+    }
+);
 
 /// Pengajuan NIK dan foto KTP (US-106 AC1, AC2). `Debug` manual tanpa NIK (KEPUTUSAN-122, ADR-005).
 #[derive(Deserialize, ToSchema)]
@@ -199,18 +195,13 @@ impl SubmissionDto {
     }
 }
 
-/// Bentuk dokumentasi respons pengajuan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct SubmissionEnvelope {
-    #[schema(example = "2010000")]
-    response_code: String,
-    #[schema(example = "Berhasil dibuat")]
-    response_description: String,
-    data: SubmissionDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons pengajuan.
+    SubmissionEnvelope {
+        data: SubmissionDto,
+        created
+    }
+);
 
 /// Status identitas penerima layanan (AB-05, US-106 AC1, AC5).
 #[derive(Debug, Serialize, ToSchema)]
@@ -255,18 +246,10 @@ impl IdentityDto {
     }
 }
 
-/// Bentuk dokumentasi respons status identitas.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct IdentityEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: IdentityDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons status identitas.
+    IdentityEnvelope { data: IdentityDto }
+);
 
 #[cfg(test)]
 mod tests {

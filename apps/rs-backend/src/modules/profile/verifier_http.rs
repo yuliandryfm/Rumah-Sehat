@@ -66,6 +66,11 @@ fn ok<T: serde::Serialize>(cid: CorrelationId, d: T) -> Response {
     no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response())
 }
 
+/// Daftar tanpa paginasi.
+fn list<T: serde::Serialize>(cid: CorrelationId, d: Vec<T>) -> Response {
+    no_store(ApiSuccess(Success::list(d).with_correlation_id(cid)).into_response())
+}
+
 /// ID di path yang bukan UUID = tidak ada (404).
 fn request_id(raw: &str) -> Result<Uuid, ProfileError> {
     Uuid::parse_str(raw).map_err(|_| ProfileError::NotFound)
@@ -145,8 +150,7 @@ async fn queue(
                 .collect::<Result<Vec<_>, _>>()
             {
                 Ok(d) => no_store(
-                    ApiSuccess(Success::ok(d).with_meta(meta).with_correlation_id(cid))
-                        .into_response(),
+                    ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response(),
                 ),
                 Err(e) => fail(&state, cid, dto_error(e)),
             }
@@ -352,7 +356,7 @@ async fn rejection_reasons(
     _principal: Principal,
 ) -> Response {
     match identity::identity_rejection_reasons(state.identity()).await {
-        Ok(v) => ok(
+        Ok(v) => list(
             cid,
             v.into_iter()
                 .map(RejectionReasonDto::from_view)
