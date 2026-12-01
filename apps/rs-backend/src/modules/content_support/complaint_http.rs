@@ -133,7 +133,7 @@ fn list_response(
         .collect::<Result<Vec<_>, _>>()
         .map_err(dto_error)?;
     Ok(no_store(
-        ApiSuccess(Success::ok(data).with_meta(meta).with_correlation_id(cid)).into_response(),
+        ApiSuccess(Success::page(data, meta).with_correlation_id(cid)).into_response(),
     ))
 }
 

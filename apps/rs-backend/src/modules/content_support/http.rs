@@ -179,8 +179,9 @@ async fn list(
                 .map(ContentDto::from_view)
                 .collect::<Result<Vec<_>, _>>();
             match dtos {
-                Ok(d) => ApiSuccess(Success::ok(d).with_meta(meta).with_correlation_id(cid))
-                    .into_response(),
+                Ok(d) => {
+                    ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response()
+                }
                 Err(_) => fail(&state, cid, ContentError::Internal("timestamp_format")),
             }
         }
@@ -603,8 +604,9 @@ async fn public_items(
                 .map(PublicContentDto::from_public)
                 .collect::<Result<Vec<_>, _>>()
             {
-                Ok(d) => ApiSuccess(Success::ok(d).with_meta(meta).with_correlation_id(cid))
-                    .into_response(),
+                Ok(d) => {
+                    ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response()
+                }
                 Err(_) => fail(&state, cid, ContentError::Internal("timestamp_format")),
             }
         }
@@ -637,7 +639,7 @@ async fn public_site_texts(
         match service::public_site_texts(state.pool(), state.clock()).await {
             Ok(items) => {
                 let d: Vec<PublicSiteTextDto> = items.into_iter().map(Into::into).collect();
-                ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()
+                ApiSuccess(Success::list(d).with_correlation_id(cid)).into_response()
             }
             Err(e) => fail(&state, cid, e),
         },

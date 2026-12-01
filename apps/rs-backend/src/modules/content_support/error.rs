@@ -5,16 +5,6 @@
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
 
-/// US-1104 AC3: balasan pasien atas tiket yang sudah Selesai lebih dari 7 hari tidak membuka tiket kembali.
-const COMPLAINT_REOPEN_WINDOW_ELAPSED: ResponseCode = ResponseCode::new(
-    "4091101",
-    "Tiket sudah selesai lebih dari 7 hari dan tidak dapat dibuka kembali. Ajukan tiket baru",
-);
-
-/// US-1104 AC2: penerusan tiket ke rekanan dimatikan lewat konfigurasi (KEPUTUSAN-567) sampai tabel partner dan FK ada.
-const COMPLAINT_FORWARDING_DISABLED: ResponseCode =
-    ResponseCode::new("4031101", "Penerusan tiket ke rekanan belum diaktifkan");
-
 /// Galat use case konten.
 #[derive(Debug)]
 pub enum ContentError {
@@ -68,8 +58,8 @@ impl ApiError for ContentError {
             Self::BadRequest => codes::BAD_REQUEST,
             Self::NotFound => codes::NOT_FOUND,
             Self::StatusConflict => codes::STATUS_CONFLICT,
-            Self::ComplaintReopenWindowElapsed => COMPLAINT_REOPEN_WINDOW_ELAPSED,
-            Self::ComplaintForwardingDisabled => COMPLAINT_FORWARDING_DISABLED,
+            Self::ComplaintReopenWindowElapsed => codes::COMPLAINT_REOPEN_WINDOW_ELAPSED,
+            Self::ComplaintForwardingDisabled => codes::COMPLAINT_FORWARDING_DISABLED,
             Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::Validation(_) => codes::INVALID,

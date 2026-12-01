@@ -8,7 +8,7 @@ use super::domain::{
 use super::markdown::PUBLIC_IMAGE_PATH;
 use super::service::{ContentView, PublicContent, PublicSiteText};
 use crate::modules::platform::api::{UploadInstruction, UploadTicket};
-use crate::openapi::MetaSchema;
+use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
@@ -205,45 +205,20 @@ pub(super) struct DeletedDto {
     pub(super) display_status: DisplayStatus,
 }
 
-/// Bentuk dokumentasi respons sukses satu konten (ADR-023 butir 1); isi sebenarnya `envelope::Success`.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct ContentEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: ContentDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons sukses satu konten (ADR-023 butir 1); isi sebenarnya `envelope::Success`.
+    ContentEnvelope { data: ContentDto }
+);
 
-/// Bentuk dokumentasi respons daftar konten.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct ContentListEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<ContentDto>,
-    meta: MetaSchema,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar konten.
+    ContentListEnvelope { page: ContentDto }
+);
 
-/// Bentuk dokumentasi respons soft delete.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct DeletedEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: DeletedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons soft delete.
+    DeletedEnvelope { data: DeletedDto }
+);
 
 // ---------------------------------------------------------------- jalur publik (F1-T94)
 
@@ -315,32 +290,19 @@ impl PublicContentDto {
     }
 }
 
-/// Bentuk dokumentasi respons satu konten publik.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct PublicContentEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: PublicContentDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons satu konten publik.
+    PublicContentEnvelope {
+        data: PublicContentDto
+    }
+);
 
-/// Bentuk dokumentasi respons daftar konten publik.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct PublicContentListEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<PublicContentDto>,
-    meta: MetaSchema,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar konten publik.
+    PublicContentListEnvelope {
+        page: PublicContentDto
+    }
+);
 
 /// Satu slot teks situs yang sedang tayang (CR-043). Teks polos; dirender situs sebagai teks, bukan HTML.
 #[derive(Debug, Serialize, ToSchema)]
@@ -360,18 +322,12 @@ impl From<PublicSiteText> for PublicSiteTextDto {
     }
 }
 
-/// Bentuk dokumentasi respons teks situs tayang.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct PublicSiteTextListEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<PublicSiteTextDto>,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons teks situs tayang.
+    PublicSiteTextListEnvelope {
+        items: PublicSiteTextDto
+    }
+);
 
 // ---------------------------------------------------------------- gambar konten (F1-T93)
 
@@ -461,15 +417,10 @@ impl UploadSlotDto {
     }
 }
 
-/// Bentuk dokumentasi respons slot unggah.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct UploadSlotEnvelope {
-    #[schema(example = "2010000")]
-    response_code: String,
-    #[schema(example = "Berhasil dibuat")]
-    response_description: String,
-    data: UploadSlotDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons slot unggah.
+    UploadSlotEnvelope {
+        data: UploadSlotDto,
+        created
+    }
+);
