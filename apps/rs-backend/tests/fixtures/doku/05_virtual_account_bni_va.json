@@ -1,0 +1,43 @@
+{
+  "service": {
+    "id": "VIRTUAL_ACCOUNT"
+  },
+  "acquirer": {
+    "id": "BNI"
+  },
+  "channel": {
+    "id": "VIRTUAL_ACCOUNT_BNI"
+  },
+  "order": {
+    "invoice_number": "INV-1640337742",
+    "amount": 20000
+  },
+  "virtual_account_info": {
+    "virtual_account_number": "0000000000000020",
+    "merchant_unique_reference": "UNIQUE_00008",
+    "billing_type": "FIXED",
+    "identifier":[
+      {
+        "name": "BILLING_NUMBER",
+        "value": "0000000000000000009"
+      }
+    ]
+  },
+  "virtual_account_payment": {
+    "identifier": [
+      {
+        "name": "TRX_ID",
+        "value": "00000000000000000UNIQUE_00005"
+      },
+      {
+        "name": "PAYMENT_NTB",
+        "value": "000004"
+      }
+    ]
+  },
+  "transaction": {
+    "status": "SUCCESS",
+    "date": "2021-12-24T16:23:39Z",
+    "original_request_id": "000a000a-aaa0-0aa0-a000-00000aa00006"
+  }
+}

@@ -1,0 +1,35 @@
+{
+    "service": {
+        "id": "VIRTUAL_ACCOUNT"
+    },
+    "acquirer": {
+        "id": "BRI"
+    },
+    "channel": {
+        "id": "VIRTUAL_ACCOUNT_BRI"
+    },
+    "transaction": {
+        "status": "SUCCESS",
+        "date": "2020-08-11T09:06:18Z",
+        "original_request_id": "a0a0a0a0-0aaa-0aa0-00a0-0a0a0aa0aa07"
+    },
+    "order": {
+        "invoice_number": "INV-20210124-0001",
+        "amount": 150000
+    },
+    "virtual_account_info": {
+        "virtual_account_number": "0000000000000003"
+    },
+    "virtual_account_payment": {
+        "identifier": [
+            {
+                "name": "TRANSAKSI_ID",
+                "value": "000000009"
+            },
+            {
+                "name": "TERMINAL_ID",
+                "value": "1"
+            }
+        ]
+    }
+}

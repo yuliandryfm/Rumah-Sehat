@@ -1,0 +1,55 @@
+{
+  "service": {
+    "id": "QRIS",
+    "name": "QRIS"
+  },
+  "acquirer": {
+    "id": "DOKU",
+    "name": "DOKU"
+  },
+  "channel": {
+    "id": "QRIS_DOKU",
+    "name": "QRIS-DOKU"
+  },
+  "customer": {
+    "doku_id": "0000000000",
+    "name": "Pembayar Sintetis",
+    "email": "pembayar.sintetis@example.test",
+    "phone": "620000000000"
+  },
+  "order": {
+    "invoice_number": "5ffa5675bb114404a4e426241cf05be0",
+    "amount": 20000.00
+  },
+  "emoney_payment": {
+    "account_id": "0000000000",
+    "approval_code": "000000007"
+  },
+  "transaction": {
+    "status": "SUCCESS",
+    "date": "2025-06-20T04:26:26Z"
+  },
+  "additional_info": {
+    "postalCode": "00000",
+    "feeType": "1",
+    "settlement": [
+      {
+        "bank_account_settlement_id": "SBA-0000-000000006",
+        "value": 10.0,
+        "type": "PERCENTAGE"
+      },
+      {
+        "bank_account_settlement_id": "SBS-0000-000000007",
+        "value": 90.0,
+        "type": "PERCENTAGE"
+      }
+    ],
+    "origin": {
+      "product": "QRIS",
+      "system": "snap-adapter",
+      "apiFormat": "SNAP",
+      "source": "DIRECT"
+    }
+  }
+}
+

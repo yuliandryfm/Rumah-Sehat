@@ -1,0 +1,24 @@
+{
+    "service":{
+        "id":"EMONEY"
+    },
+    "acquirer":{
+        "id":"OVO"
+    },
+    "channel":{
+        "id":"EMONEY_OVO"
+    },
+    "customer":{
+        "id":"000000006",
+        "name":"Pembayar Sintetis",
+        "email":"pembayar.sintetis@example.test",
+        "phone":"620000000000",
+        "additional_info":"Test"
+    },
+    "wallet": {
+        "issuer": "OVO",
+        "token_id": "disamarkan",
+        "masked_phone_number": "****0000",
+        "status":"SUCCESS"
+    }
+}

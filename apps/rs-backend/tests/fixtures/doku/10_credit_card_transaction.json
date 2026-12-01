@@ -1,0 +1,67 @@
+{
+  "order": {
+    "invoice_number": "INV-1781838439",
+    "amount": 102
+  },
+  "customer": {
+    "name": "Pembayar Sintetis",
+    "email": "pembayar.sintetis@example.test"
+  },
+  "transaction": {
+    "type": "SALE",
+    "status": "SUCCESS",
+    "date": "2026-06-19T03:15:26Z",
+    "original_request_id": "a0a0a00a-a000-0000-0a00-000000a009aa"
+  },
+  "service": {
+    "id": "CREDIT_CARD"
+  },
+  "acquirer": {
+    "id": "BANK_CIMB"
+  },
+  "channel": {
+    "id": "CREDIT_CARD",
+    "name": "Credit Card"
+  },
+  "additional_info": {
+    "origin": {
+      "source": "direct",
+      "system": "mid-jokul-checkout-system",
+      "product": "CHECKOUT",
+      "apiFormat": "JOKUL"
+    },
+    "line_items": [
+      {
+        "name": "DOKU T-Shirt",
+        "price": "102",
+        "quantity": 1.0
+      }
+    ]
+  },
+  "authorize_id": "00000000000000004",
+  "card_payment": {
+    "masked_card_number": "000000******0000",
+    "approval_code": "000015",
+    "response_code": "00",
+    "response_message": "Approved",
+    "issuer": "PT BANK CENTRAL ASIA Tbk",
+    "identifier": [
+      {
+        "name": "Acquirer",
+        "value": "BANK_CIMB"
+      },
+      {
+        "name": "MID",
+        "value": "CN000000004"
+      }
+    ],
+    "brand": "MASTER",
+    "authentication_id": "disamarkan",
+    "three_d_secure_status": "TRUE",
+    "cardholder_name": "Pembayar Sintetis"
+  },
+  "verification": {
+    "status": "APPROVE",
+    "reason": "Decision BIN Indonesia & 3D Secure"
+  }
+}
