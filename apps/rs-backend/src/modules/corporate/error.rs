@@ -7,63 +7,6 @@ use crate::modules::platform::api::FileError;
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
 
-/// `4090110`: NIB sudah dipakai perusahaan **Aktif** lain saat Verifikator membuat perusahaan (US-1903 AC4; sejak
-/// CR-035 hanya perusahaan Aktif yang mengunci NIB). Pesan umum: tidak memuat nama atau data perusahaan lain.
-pub const NIB_ALREADY_REGISTERED: ResponseCode = ResponseCode::new(
-    "4090110",
-    "NIB sudah terdaftar. Hubungi Layanan Pelanggan bila perusahaan ini belum pernah didaftarkan",
-);
-/// `4090111`: email HR pertama sudah dipakai akun lain di realm `korporat` (US-1903 AC1). Hanya untuk
-/// Verifikator (staf berwenang); undangan HR oleh HR memakai respons seragam (ADR-030 butir 7, P30-2).
-pub const HR_EMAIL_ALREADY_REGISTERED: ResponseCode = ResponseCode::new(
-    "4090111",
-    "Email HR sudah dipakai akun lain di realm korporat",
-);
-
-/// `4090112`: dokumen perusahaan hanya dapat dikelola HR saat perusahaan Menunggu verifikasi atau Ditolak
-/// (US-1901 AC6, keputusan user Q8 2026-11-26, F1-T102).
-pub const DOCUMENTS_NOT_MANAGEABLE: ResponseCode = ResponseCode::new(
-    "4090112",
-    "Dokumen perusahaan hanya dapat dikelola saat perusahaan menunggu verifikasi atau ditolak",
-);
-/// `4090113`: Verifikator menyetujui pengajuan yang dokumennya belum lengkap (NIB, NPWP, dan bukti kewenangan
-/// wajib ada; keputusan user Q8 2026-11-26, F1-T102).
-pub const DOCUMENTS_INCOMPLETE: ResponseCode = ResponseCode::new(
-    "4090113",
-    "Dokumen perusahaan belum lengkap. NIB, NPWP, dan bukti kewenangan wajib ada sebelum disetujui",
-);
-
-/// `4090114`: pengajuan perusahaan berubah sejak detail dilihat Verifikator: dokumen diunggah/diganti, atau
-/// pengajuan diajukan ulang termasuk koreksi data perusahaan oleh HR (token terikat putaran dan versi dokumen,
-/// review T1 F1-T102, review DBA CR-036 B1, KEPUTUSAN-415). Verifikator memuat ulang detail lalu memutuskan kembali.
-pub const DOCUMENTS_CHANGED: ResponseCode = ResponseCode::new(
-    "4090114",
-    "Pengajuan perusahaan berubah sejak Anda membukanya. Muat ulang detail lalu putuskan kembali",
-);
-
-/// `4090115`: HR mengajukan ulang pengajuan yang ditolak padahal NIB, NPWP, dan bukti kewenangan belum lengkap
-/// (US-1902 AC3, F1-T102b; pola keputusan user Q8: antrean hanya memuat pengajuan lengkap).
-pub const RESUBMISSION_DOCUMENTS_INCOMPLETE: ResponseCode = ResponseCode::new(
-    "4090115",
-    "Lengkapi dokumen NIB, NPWP, dan bukti kewenangan sebelum mengajukan ulang",
-);
-
-/// `4090116`: Verifikator menyetujui pengajuan yang NIB-nya sudah dipakai perusahaan **Aktif** lain (CR-035,
-/// keputusan user Q10 = B2: NIB unik hanya di antara perusahaan Aktif). Pesan umum tanpa nama atau data perusahaan
-/// lain; Verifikator melihat penanda "NIB sudah dipakai perusahaan lain" di antrean dan detail.
-pub const NIB_IN_USE_BY_ACTIVE: ResponseCode = ResponseCode::new(
-    "4090116",
-    "NIB sudah dipakai perusahaan Aktif lain. Pengajuan ini tidak dapat disetujui",
-);
-
-/// `4090106`: teks persetujuan pendaftaran perusahaan yang dikirim bukan versi berlaku, atau butirnya bukan milik
-/// versi berlaku (US-104 AC3, US-1901 AC1). Klien memuat ulang teks lalu meminta persetujuan lagi. Tidak
-/// berkaitan dengan keberadaan akun atau NIB (bukan pembeda anti-enumerasi).
-pub const REGISTRATION_CONSENT_OUTDATED: ResponseCode = ResponseCode::new(
-    "4090106",
-    "Teks persetujuan telah berubah. Muat ulang teks persetujuan lalu setujui kembali",
-);
-
 /// Galat use case modul Korporat. Pesan dan isi tidak pernah memuat NPWP (klasifikasi Terbatas, DD A20).
 #[derive(Debug)]
 pub enum CorporateError {
@@ -143,15 +86,15 @@ impl ApiError for CorporateError {
             Self::NotFound => codes::NOT_FOUND,
             Self::Validation(_) => codes::INVALID,
             Self::AlreadyDecided => codes::STATUS_CONFLICT,
-            Self::NibAlreadyRegistered => NIB_ALREADY_REGISTERED,
-            Self::HrEmailAlreadyRegistered => HR_EMAIL_ALREADY_REGISTERED,
-            Self::ConsentOutdated => REGISTRATION_CONSENT_OUTDATED,
-            Self::DocumentsNotManageable => DOCUMENTS_NOT_MANAGEABLE,
-            Self::DocumentsIncomplete => DOCUMENTS_INCOMPLETE,
-            Self::DocumentsChanged => DOCUMENTS_CHANGED,
+            Self::NibAlreadyRegistered => codes::NIB_ALREADY_REGISTERED,
+            Self::HrEmailAlreadyRegistered => codes::HR_EMAIL_ALREADY_REGISTERED,
+            Self::ConsentOutdated => codes::REGISTRATION_CONSENT_OUTDATED,
+            Self::DocumentsNotManageable => codes::DOCUMENTS_NOT_MANAGEABLE,
+            Self::DocumentsIncomplete => codes::DOCUMENTS_INCOMPLETE,
+            Self::DocumentsChanged => codes::DOCUMENTS_CHANGED,
             Self::NotResubmittable => codes::STATUS_CONFLICT,
-            Self::ResubmissionIncomplete => RESUBMISSION_DOCUMENTS_INCOMPLETE,
-            Self::NibInUseByActive => NIB_IN_USE_BY_ACTIVE,
+            Self::ResubmissionIncomplete => codes::RESUBMISSION_DOCUMENTS_INCOMPLETE,
+            Self::NibInUseByActive => codes::NIB_IN_USE_BY_ACTIVE,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
             Self::Database => codes::UNAVAILABLE,

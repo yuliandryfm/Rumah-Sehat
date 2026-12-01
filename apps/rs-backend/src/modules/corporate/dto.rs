@@ -7,7 +7,7 @@ use super::api::{
     QueueReadiness, RejectionReasonView,
 };
 use crate::modules::platform::api::DownloadTicket;
-use crate::openapi::MetaSchema;
+use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use time::OffsetDateTime;
@@ -169,19 +169,10 @@ impl QueueItemDto {
     }
 }
 
-/// Bentuk dokumentasi respons antrean.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct QueueEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<QueueItemDto>,
-    meta: MetaSchema,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons antrean.
+    QueueEnvelope { page: QueueItemDto }
+);
 
 /// Detail perusahaan untuk Verifikator (US-1902 AC1).
 // `Debug` manual tanpa NPWP (Terbatas, DD A20; KEPUTUSAN-122).
@@ -332,18 +323,10 @@ impl DetailDto {
     }
 }
 
-/// Bentuk dokumentasi respons detail.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct DetailEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: DetailDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons detail.
+    DetailEnvelope { data: DetailDto }
+);
 
 /// URL unduh dokumen berumur pendek (ADR-018 butir 3). URL adalah rahasia: jangan dicatat.
 // `Debug` manual menyamarkan URL (KEPUTUSAN-122).
@@ -380,18 +363,12 @@ impl DocumentUrlDto {
     }
 }
 
-/// Bentuk dokumentasi respons URL dokumen.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct DocumentUrlEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: DocumentUrlDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons URL dokumen.
+    DocumentUrlEnvelope {
+        data: DocumentUrlDto
+    }
+);
 
 /// Penolakan (US-1902 AC3).
 #[derive(Debug, Deserialize, ToSchema)]
@@ -438,18 +415,10 @@ impl DecisionDto {
     }
 }
 
-/// Bentuk dokumentasi respons keputusan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct DecisionEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: DecisionDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons keputusan.
+    DecisionEnvelope { data: DecisionDto }
+);
 
 /// Satu alasan penolakan (data migrasi, US-1902 AC3).
 #[derive(Debug, Serialize, ToSchema)]
@@ -469,18 +438,12 @@ impl RejectionReasonDto {
     }
 }
 
-/// Bentuk dokumentasi respons daftar alasan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct RejectionReasonsEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<RejectionReasonDto>,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar alasan.
+    RejectionReasonsEnvelope {
+        items: RejectionReasonDto
+    }
+);
 
 #[cfg(test)]
 mod tests {

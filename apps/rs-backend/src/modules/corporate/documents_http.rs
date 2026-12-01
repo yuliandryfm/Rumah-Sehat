@@ -17,7 +17,7 @@ use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::modules::platform::api::{DownloadTicket, UploadInstruction, UploadTicket};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::{CorporateScope, PolicyRouter};
 use axum::Extension;
 use axum::extract::rejection::JsonRejection;
@@ -216,31 +216,20 @@ impl DocumentsOverviewDto {
     }
 }
 
-/// Bentuk dokumentasi respons status dokumen.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct DocumentsOverviewEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: DocumentsOverviewDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons status dokumen.
+    DocumentsOverviewEnvelope {
+        data: DocumentsOverviewDto
+    }
+);
 
-/// Bentuk dokumentasi respons dokumen tercatat.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct DocumentsCreatedEnvelope {
-    #[schema(example = "2010000")]
-    response_code: String,
-    #[schema(example = "Berhasil dibuat")]
-    response_description: String,
-    data: DocumentsOverviewDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons dokumen tercatat.
+    DocumentsCreatedEnvelope {
+        data: DocumentsOverviewDto,
+        created
+    }
+);
 
 /// Permintaan slot unggah dokumen.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -335,18 +324,13 @@ impl CorporateUploadSlotDto {
     }
 }
 
-/// Bentuk dokumentasi respons slot unggah.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct CorporateUploadSlotEnvelope {
-    #[schema(example = "2010000")]
-    response_code: String,
-    #[schema(example = "Berhasil dibuat")]
-    response_description: String,
-    data: CorporateUploadSlotDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons slot unggah.
+    CorporateUploadSlotEnvelope {
+        data: CorporateUploadSlotDto,
+        created
+    }
+);
 
 /// Konfirmasi unggahan dokumen.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -403,18 +387,12 @@ impl DocumentUrlDto {
     }
 }
 
-/// Bentuk dokumentasi respons URL unduh.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct DocumentUrlEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: DocumentUrlDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons URL unduh.
+    DocumentUrlEnvelope {
+        data: DocumentUrlDto
+    }
+);
 
 fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
     if let CorporateError::Internal(what) = &e {

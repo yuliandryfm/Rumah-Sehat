@@ -11,7 +11,7 @@ use super::api::{
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::{PolicyRouter, Principal};
 use axum::Extension;
 use axum::extract::Json;
@@ -124,18 +124,13 @@ impl From<CreatedCorporateClientView> for CorporateClientCreatedDto {
     }
 }
 
-/// Bentuk dokumentasi respons pembuatan perusahaan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct CorporateClientCreatedEnvelope {
-    #[schema(example = "2010000")]
-    response_code: String,
-    #[schema(example = "Berhasil dibuat")]
-    response_description: String,
-    data: CorporateClientCreatedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons pembuatan perusahaan.
+    CorporateClientCreatedEnvelope {
+        data: CorporateClientCreatedDto,
+        created
+    }
+);
 
 fn body_error(e: &JsonRejection) -> CorporateError {
     match e {

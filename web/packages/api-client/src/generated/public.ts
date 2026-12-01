@@ -166,7 +166,7 @@ export interface components {
             data: components["schemas"]["CorporateRegistrationAcceptedDto"];
             /** @example 2020000 */
             response_code: string;
-            /** @example Diterima */
+            /** @example Diterima untuk diproses */
             response_description: string;
         };
         /** @description Isian pendaftaran perusahaan. Tanpa password: password diatur lewat tautan aktivasi email (KEPUTUSAN-303). */

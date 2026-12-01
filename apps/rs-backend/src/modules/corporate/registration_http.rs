@@ -9,7 +9,7 @@ use super::api::{self as corporate, CorporateError, NewCorporateRegistration, Re
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use crate::rate_limit::Verdict;
 use authz::PolicyRouter;
 use axum::Extension;
@@ -149,18 +149,13 @@ pub(super) struct CorporateRegistrationAcceptedDto {
     message: &'static str,
 }
 
-/// Bentuk dokumentasi respons pendaftaran.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct CorporateRegistrationAcceptedEnvelope {
-    #[schema(example = "2020000")]
-    response_code: String,
-    #[schema(example = "Diterima")]
-    response_description: String,
-    data: CorporateRegistrationAcceptedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons pendaftaran.
+    CorporateRegistrationAcceptedEnvelope {
+        data: CorporateRegistrationAcceptedDto,
+        accepted
+    }
+);
 
 /// Satu bagian teks persetujuan.
 #[derive(Debug, Serialize, ToSchema)]
@@ -215,18 +210,12 @@ pub(super) struct RegistrationConsentTextDto {
     items: Vec<RegistrationConsentItemDto>,
 }
 
-/// Bentuk dokumentasi respons teks persetujuan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct RegistrationConsentTextEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: RegistrationConsentTextDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons teks persetujuan.
+    RegistrationConsentTextEnvelope {
+        data: RegistrationConsentTextDto
+    }
+);
 
 impl RegistrationConsentTextDto {
     fn from_text(
