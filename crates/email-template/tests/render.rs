@@ -78,6 +78,8 @@ fn app_link_rejects_tokens_and_unsafe_forms() {
         "http://a.test/x",
         "https://a.test/x?token=abc",
         "https://a.test/x#frag",
+        "https://a.test/x;jsessionid=abc",
+        "https://a.test/x%2Ftoken",
         "https://u:p@a.test/x",
         "https://a.test/\"onmouseover=1",
         "https://a.test/a b",
@@ -221,14 +223,7 @@ fn mime_roundtrips_both_parts_and_encodes_subject() {
     assert!(s.contains("To: <pasien@example.test>\r\n"));
     assert!(s.contains("multipart/alternative"));
     assert!(s.is_ascii());
-    let subj_b64 = s
-        .lines()
-        .find_map(|l| {
-            l.strip_prefix("Subject: =?UTF-8?B?")
-                .and_then(|x| x.strip_suffix("?="))
-        })
-        .unwrap_or("");
-    assert_eq!(decode_b64(subj_b64), r.subject.as_bytes());
+    assert_eq!(decoded_subject(&s), r.subject);
     let parts: Vec<&str> = s.split("--rs_alt_5b1d").collect();
     assert_eq!(parts.len(), 4, "preamble, teks, html, penutup");
     let body = |p: &str| {
@@ -258,7 +253,103 @@ fn mime_rejects_header_injection() {
         ("a@b.test", "", d),
         ("a@b.test", "x@y.test", "d\nX: y"),
         ("Rüang <a@b.test>", "x@y.test", d),
+        ("a@b.test\0", "x@y.test", d),
+        ("a@b.test\x7f", "x@y.test", d),
+        ("a@b.test", "x@y.test", "d\te"),
+        ("a@b.test", "(x)@y.test", d),
+        ("a@b.test", "x@[1.2.3.4]", d),
+        ("a@b.test", "x\\@y.test", d),
     ] {
         assert!(mime_message(f, t, dt, &r).is_none());
+    }
+}
+
+/// Header `Subject` (termasuk baris lanjutan) dari pesan mentah, sebagai daftar baris.
+fn subject_lines(raw: &str) -> Vec<&str> {
+    let mut lines = raw.split("\r\n");
+    let mut out = Vec::new();
+    for l in lines.by_ref() {
+        if l.starts_with("Subject: ") {
+            out.push(l);
+            break;
+        }
+    }
+    for l in lines {
+        if l.starts_with(' ') {
+            out.push(l);
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Menguraikan encoded-word `B` dan menyatukannya; memeriksa batas RFC 2047 §2 (kata <= 75, baris <= 76).
+fn decoded_subject(raw: &str) -> String {
+    let mut bytes = Vec::new();
+    for line in subject_lines(raw) {
+        assert!(line.len() <= 76, "baris {} karakter", line.len());
+        let body = line.strip_prefix("Subject: ").unwrap_or(line).trim_start();
+        let word = body
+            .strip_prefix("=?UTF-8?B?")
+            .and_then(|x| x.strip_suffix("?="))
+            .unwrap_or("");
+        assert!(!word.is_empty(), "bukan encoded-word");
+        assert!(body.len() <= 75, "kata {} karakter", body.len());
+        let part = decode_b64(word);
+        assert!(String::from_utf8(part.clone()).is_ok(), "karakter terbelah");
+        bytes.extend(part);
+    }
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
+fn mail_with_subject(subject: &str) -> email_template::RenderedEmail {
+    let mut r = render(
+        &catalog::identity_decision(true),
+        &Recipient::anonymous(),
+        &branding(),
+    );
+    r.subject = subject.to_owned();
+    r
+}
+
+#[test]
+fn long_and_multibyte_subjects_respect_rfc2047_limits() {
+    let d = "Tue, 01 Dec 2026 10:00:00 +0000";
+    let mut cases = vec![
+        "Verifikasi identitas Anda belum dapat disetujui".to_owned(),
+        "a".repeat(300),
+        "é".repeat(120),
+        "日本語のテスト".repeat(15),
+        "😀".repeat(60),
+        "x".to_owned(),
+    ];
+    for n in 1..=60 {
+        cases.push(format!("{}é", "a".repeat(n)));
+        cases.push(format!("{}😀", "b".repeat(n)));
+    }
+    for subject in cases {
+        let raw = mime_message("a@b.test", "x@y.test", d, &mail_with_subject(&subject))
+            .unwrap_or_default();
+        let s = String::from_utf8(raw).unwrap_or_default();
+        assert_eq!(decoded_subject(&s), subject);
+    }
+}
+
+#[test]
+fn catalog_subjects_fit_in_encoded_words() {
+    for n in catalog::all() {
+        let r = render(&n, &Recipient::anonymous(), &branding());
+        let s = String::from_utf8(
+            mime_message(
+                "a@b.test",
+                "x@y.test",
+                "Tue, 01 Dec 2026 10:00:00 +0000",
+                &r,
+            )
+            .unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(decoded_subject(&s), n.subject());
     }
 }

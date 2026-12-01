@@ -61,8 +61,9 @@ impl fmt::Debug for Reference {
     }
 }
 
-/// Tautan tombol "Buka aplikasi Ruang Sehat". Hanya https tanpa query dan fragmen: tautan di email jenis ini tidak
-/// boleh membawa token (tautan bertoken memakai jenis terpisah, slice berikutnya, T1).
+/// Tautan tombol "Buka aplikasi Ruang Sehat". Hanya https tanpa query, fragmen, userinfo, `;`, dan `%` (menutup bentuk
+/// token yang lazim). Ini BUKAN jaminan ketiadaan token: token masih dapat berada di segmen path. Tautan bertoken
+/// memakai jenis terpisah (slice berikutnya, T1) dan allowlist host/path dari konfigurasi dicatat di TD-136.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AppLink(String);
 
@@ -81,7 +82,10 @@ impl AppLink {
             && !host.contains('@')
             && url.bytes().all(|b| {
                 b.is_ascii_graphic()
-                    && !matches!(b, b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`' | b'?' | b'#')
+                    && !matches!(
+                        b,
+                        b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`' | b'?' | b'#' | b';' | b'%'
+                    )
             });
         if ok {
             Ok(Self(url.to_owned()))

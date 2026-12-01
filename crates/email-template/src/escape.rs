@@ -8,7 +8,15 @@ pub(crate) fn clean_text(s: &str) -> String {
             !c.is_control()
                 && !matches!(
                     c,
-                    '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+                    '\u{200B}'..='\u{200F}'
+                        | '\u{202A}'..='\u{202E}'
+                        | '\u{2066}'..='\u{2069}'
+                        | '\u{FEFF}'
+                        | '\u{2028}'
+                        | '\u{2029}'
+                        | '\u{2060}'
+                        | '\u{061C}'
+                        | '\u{180E}'
                 )
         })
         .collect();
@@ -45,6 +53,9 @@ mod tests {
 
     #[test]
     fn cleans_controls_and_bidi() {
-        assert_eq!(clean_text("  Ani\r\nBudi\t\u{202E}x\u{200B} "), "AniBudix");
+        assert_eq!(
+            clean_text("  Ani\r\nBudi\t\u{202E}x\u{200B}\u{2028}\u{2029}\u{2060}\u{061C}\u{180E} "),
+            "AniBudix"
+        );
     }
 }
