@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from) VALUES ($1, 'ppn', $2, now() + ($3::bigint * interval '1 second')) RETURNING effective_from",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5946cb7c2f02488ea47cb2f0ae74aad4a373d23dad3e92260a31f0b34ef19ef8"
+}

@@ -1,0 +1,30 @@
+{
+  "order": {
+    "invoice_number": "INV-1779245067",
+    "amount": 1001
+  },
+  "customer": {
+    "name": "Pembayar Sintetis",
+    "email": "pembayar.sintetis@example.test"
+  },
+  "transaction": {
+    "status": "REFUNDED",
+    "date": "2026-05-25T03:05:24Z",
+    "original_request_id": "BO-00002"
+  },
+  "service": {
+    "id": "CREDIT_CARD"
+  },
+  "acquirer": {
+    "id": "BANK_MANDIRI"
+  },
+  "channel": {
+    "id": "CREDIT_CARD"
+  },
+  "card_payment": {
+    "masked_card_number": "000000******0000",
+    "approval_code": "000002",
+    "response_code": "00",
+    "response_message": "Transaction Has Been Successfully Refund"
+  }
+}

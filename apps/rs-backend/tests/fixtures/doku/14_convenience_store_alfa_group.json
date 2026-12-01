@@ -1,0 +1,39 @@
+{
+    "service": {
+        "id": "ONLINE_TO_OFFLINE"
+    },
+    "acquirer": {
+        "id": "ALFA"
+    },
+    "channel": {
+        "id": "ONLINE_TO_OFFLINE_ALFA"
+    },
+    "transaction": {
+        "status": "SUCCESS",
+        "date": "2021-08-12T07:06:28Z",
+        "original_request_id": "0a0a000a-aaa0-0000-0a0a-aaaaa00a0aaa"
+    },
+    "order": {
+        "invoice_number": "INV-20210125-0001",
+        "amount": 150000
+    },
+    "online_to_offline_info": {
+        "payment_code": "07"
+    },
+    "online_to_offline_payment": {
+        "identifier": [
+            {
+                "name": "AGENT_ID",
+                "value": "ALFAMART"
+            },
+            {
+                "name": "AGENT_STORE_ID",
+                "value": "store"
+            },
+            {
+                "name": "AGENT_TRX_ID",
+                "value": "0008"
+            }
+        ]
+    }
+}

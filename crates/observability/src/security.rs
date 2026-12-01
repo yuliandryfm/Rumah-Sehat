@@ -101,6 +101,35 @@ pub fn webhook_signature_invalid(partner_id: Option<Uuid>, route: &str) {
     warn!(target: SECURITY_TARGET, event_type = "webhook_signature_invalid", partner_id = %opt(partner_id), route = route, "security_event");
 }
 
+/// Anomali webhook masuk yang tanda tangannya sah (daftar tertutup; US-802).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebhookAnomaly {
+    /// Stempel waktu di luar jendela kesegaran (kemungkinan putar ulang atau kirim ulang manual).
+    StaleTimestamp,
+    /// Stempel waktu bukan RFC 3339.
+    MalformedTimestamp,
+    /// ID kejadian sama dengan isi berbeda (kemungkinan rahasia bocor).
+    ContentConflict,
+    /// Sebagian atau seluruh isi tidak terbaca.
+    UnreadableContent,
+}
+
+impl WebhookAnomaly {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::StaleTimestamp => "stale_timestamp",
+            Self::MalformedTimestamp => "malformed_timestamp",
+            Self::ContentConflict => "content_conflict",
+            Self::UnreadableContent => "unreadable_content",
+        }
+    }
+}
+
+/// Webhook masuk bertanda tangan sah tetapi anomali.
+pub fn webhook_anomaly(route: &str, reason: WebhookAnomaly) {
+    warn!(target: SECURITY_TARGET, event_type = "webhook_anomaly", route = route, reason = reason.as_str(), "security_event");
+}
+
 /// Kredensial klien rekanan tidak valid.
 pub fn partner_credential_invalid(partner_id: Option<Uuid>, route: &str) {
     warn!(target: SECURITY_TARGET, event_type = "partner_credential_invalid", partner_id = %opt(partner_id), route = route, "security_event");

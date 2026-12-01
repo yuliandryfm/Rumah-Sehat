@@ -1,0 +1,48 @@
+{
+    "service": {
+        "id": "ONLINE_TO_OFFLINE"
+    },
+    "acquirer": {
+        "id": "ALFA"
+    },
+    "channel": {
+        "id": "ONLINE_TO_OFFLINE_ALFA"
+    },
+    "order": {
+        "invoice_number": "INV-20210125-0001",
+        "amount": 150000
+    },
+    "transaction": {
+        "status": "SUCCESS",
+        "date": "2021-01-22T07:06:28Z",
+        "original_request_id": "0003"
+    },
+    "online_to_offline_info": {
+        "payment_code": "0000000000000022"
+    },
+    "online_to_offline_payment": {
+        "identifier": [
+            {
+                "name": "AGENT_ID",
+                "value": "000002"
+            },
+            {
+                "name": "AGENT_STORE_ID",
+                "value": "00000003"
+            },
+            {
+                "name": "AGENT_TRX_ID",
+                "value": "a0aa00aa000a0a00a0a00000a0000a0a000aaa03"
+            }
+        ]
+    },
+    "additional_info": {
+        "insurance_info": {
+            "policy_type": "Dana Pendidikan",
+            "policy_number": "0000000008",
+            "policy_account_name": "Pembayar Sintetis",
+            "policy_status": "aktif",
+            "bill_due_date": "21 May 2021"
+        }
+    }
+}
