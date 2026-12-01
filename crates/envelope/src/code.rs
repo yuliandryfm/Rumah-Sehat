@@ -403,6 +403,7 @@ mod tests {
     fn codes_are_unique_and_success_shares_one_rc_and_message() {
         let all: Vec<_> = codes::ALL.iter().chain(&codes::MODULE).collect();
         for (i, a) in all.iter().enumerate() {
+            assert!(is_valid_shape(a.as_str()), "{}", a.as_str());
             assert_eq!(a.as_str() == "0000", a.http_status().is_success());
             if a.is_success() {
                 assert_eq!(a.message(), codes::OK.message());

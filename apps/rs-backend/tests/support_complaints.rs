@@ -437,6 +437,9 @@ async fn patient_creates_ticket_with_number_status_new_and_encrypted_text() {
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(ids(&r), [id.hyphenated().to_string()]);
     assert!(!r.body.contains("terpotong"));
+    common::assert_sukses("GET", "/patient/v1/complaints");
+    common::assert_sukses("POST", "/patient/v1/complaints");
+    common::assert_sukses("GET", "/patient/v1/complaints/{ticket_id}");
 }
 
 // trace: US-1103 AC1 (validasi), coding-standards §5.1
@@ -698,6 +701,7 @@ async fn queue_lists_oldest_first_with_status_filter_and_pages() {
         let r = f.get(&format!("{STAFF}?{q}"), &staff).await;
         assert_eq!((r.status, code(&r).as_str()), (422, INVALID), "{q}");
     }
+    common::assert_sukses("GET", "/backoffice/v1/complaints");
 }
 
 // trace: US-1104 AC1 (ubah status), KEPUTUSAN-54, KEPUTUSAN-561 (tabel transisi)
@@ -773,6 +777,8 @@ async fn staff_status_transitions_follow_the_table_and_record_history() {
     // Tiket yang tidak ada.
     let r = f.set_status(&staff, new_id(), "closed").await;
     assert_eq!((r.status, code(&r).as_str()), (404, NOT_FOUND));
+    common::assert_sukses("GET", "/backoffice/v1/complaints/{ticket_id}");
+    common::assert_sukses("POST", "/backoffice/v1/complaints/{ticket_id}/status");
 }
 
 // trace: US-1104 AC3 (balasan dalam 7 hari membuka kembali), KEPUTUSAN-54, KEPUTUSAN-562 (Clock, bukan now_utc)
@@ -863,6 +869,7 @@ async fn patient_reply_while_awaiting_patient_returns_the_ticket_to_the_queue() 
         assert_eq!((r.status, code(&r).as_str()), (422, INVALID));
     }
     assert_eq!(f.message_count(id).await, before);
+    common::assert_sukses("POST", "/patient/v1/complaints/{ticket_id}/replies");
 }
 
 // trace: US-1104 AC2 (teruskan ke rekanan tanpa data klinis; tanggapan rekanan dicatat Layanan Pelanggan),
@@ -995,6 +1002,12 @@ async fn forwarding_carries_only_staff_written_notes_and_never_patient_text() {
             .await;
         assert_eq!((r.status, code(&r).as_str()), (409, CONFLICT), "{suffix}");
     }
+    common::assert_sukses("POST", "/backoffice/v1/complaints/{ticket_id}/forwards");
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/complaints/{ticket_id}/partner-responses",
+    );
+    common::assert_sukses("POST", "/backoffice/v1/complaints/{ticket_id}/replies");
 }
 
 // trace: KEPUTUSAN-53, ADR-008 (pertahanan di database): pesan pasien tidak dapat ditandai untuk rekanan

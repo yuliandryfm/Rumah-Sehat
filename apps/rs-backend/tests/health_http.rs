@@ -48,6 +48,7 @@ async fn live_returns_success_envelope_with_correlation() {
             "data": {"status": "ok"}
         })
     );
+    common::assert_sukses("GET", "/health/live");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -60,6 +61,7 @@ async fn ready_without_checks_and_with_passing_checks_is_ok() {
     })])
     .await;
     assert_eq!(request(addr, "GET", "/health/ready", &[]).await.status, 200);
+    common::assert_sukses("GET", "/health/ready");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -88,6 +90,7 @@ async fn ready_fails_with_503_problem_and_does_not_leak_check_name() {
     );
     assert!(foundation::CorrelationId::parse(r.header("x-correlation-id").unwrap()).is_ok());
     assert!(!r.body.contains("rahasia-internal"), "{}", r.body);
+    common::assert_gagal("GET", "/health/ready");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -105,6 +108,7 @@ async fn unknown_route_and_wrong_method_return_404_envelope() {
         assert_eq!(v["metadata"]["rc"], "3001");
         assert!(foundation::CorrelationId::parse(r.header("x-correlation-id").unwrap()).is_ok());
     }
+    common::assert_metode_salah("GET", "/health/live", "POST");
 }
 
 #[tokio::test(flavor = "current_thread")]

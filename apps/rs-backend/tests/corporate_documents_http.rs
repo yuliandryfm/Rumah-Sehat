@@ -434,6 +434,9 @@ async fn hr_uploads_three_documents_which_are_validated_stored_and_audited_witho
             "outbox memuat {needle}"
         );
     }
+    common::assert_sukses("POST", "/v1/corporate/documents");
+    common::assert_sukses("POST", "/v1/corporate/document-upload-slots");
+    common::assert_sukses("POST", "/v1/corporate/document-download-urls");
 }
 
 // trace: ADR-018 butir 2 (jenis dari isi, bukan header/ekstensi), NFR-SEC-08, ADR-018 butir 6 (PDF berbahaya)
@@ -759,6 +762,7 @@ async fn replacing_a_document_soft_deletes_the_old_one_and_concurrent_confirms_k
     .await
     .unwrap();
     assert_eq!(total, 3, "seed + dua konfirmasi bersamaan");
+    common::assert_sukses("GET", "/v1/corporate/documents");
 }
 
 // trace: ADR-018 butir 3 (URL unduh berumur pendek, kedaluwarsa ditolak penyedia)

@@ -1137,6 +1137,12 @@ async fn harness_detects_leaky_sample_endpoints() {
                 && x.contains("harus 404 3001")),
         "{v:#?}"
     );
+    assert!(
+        v.iter()
+            .any(|x| x.starts_with(&format!("GET {MEMBER_ROUTE}:"))
+                && x.contains("memuat data perusahaan B")),
+        "{v:#?}"
+    );
     // Ubah tanpa pemeriksaan pemilik: bukan 404, dan data B berubah (terdeteksi lewat sidik data).
     assert!(
         v.iter()

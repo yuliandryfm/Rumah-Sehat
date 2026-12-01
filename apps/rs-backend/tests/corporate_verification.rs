@@ -414,6 +414,7 @@ async fn queue_lists_pending_submissions_oldest_first_without_npwp() {
         .get(&format!("{BASE}?cursor={}", oldest.id.hyphenated()), &tok)
         .await;
     assert_eq!((r.status, code(&r).as_str()), (422, "1001"));
+    common::assert_sukses("GET", "/backoffice/v1/corporate-verifications");
 }
 
 // trace: US-1902 AC1 (antrean berhalaman), US-1902 AC3 (pengajuan ulang = `submitted_at` baru), review T1 CR-035
@@ -518,6 +519,11 @@ async fn detail_and_reason_list_show_company_data_documents_and_draft_reasons() 
         .map(|x| x["code"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(codes, FOUR);
+    common::assert_sukses("GET", "/backoffice/v1/corporate-verification-reasons");
+    common::assert_sukses(
+        "GET",
+        "/backoffice/v1/corporate-verifications/{corporate_client_id}",
+    );
 }
 
 // trace: CR-037 (keputusan user Q29 = A: PRD §7.1 E-05 diperluas ke data Terbatas perusahaan), DD A20 (NPWP
@@ -674,6 +680,10 @@ async fn document_url_is_issued_only_after_e05_is_recorded() {
         (404, "3001"),
         "berkas kategori lain tidak dapat dibuka lewat endpoint dokumen perusahaan"
     );
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-verifications/{corporate_client_id}/documents/{document_kind}/download-url",
+    );
 }
 
 // trace: US-1902 AC2 (setuju → Aktif), PRD US-1902 audit E-10 (keputusan)
@@ -726,6 +736,10 @@ async fn approval_activates_the_company_and_records_e10() {
     assert_eq!(d["can_decide"], false);
     assert!(d["decided_at"].is_string());
     assert!(d["rejection_reason"].is_null());
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-verifications/{corporate_client_id}/approve",
+    );
 }
 
 // trace: US-1902 AC3 (tolak dengan kode alasan termasuk bukti kewenangan; daftar dari migrasi data), E-10
@@ -820,6 +834,10 @@ async fn rejection_requires_an_active_listed_reason() {
     let d = f.get(&format!("{BASE}/{}", c.id), &tok).await.json()["data"].clone();
     assert_eq!(d["rejection_reason"], "authority_proof_insufficient");
     assert_eq!(d["can_decide"], false);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-verifications/{corporate_client_id}/reject",
+    );
 }
 
 // trace: US-1902 AC4 (dua Verifikator hampir bersamaan: yang kedua ditolak dan tercatat), AB-36

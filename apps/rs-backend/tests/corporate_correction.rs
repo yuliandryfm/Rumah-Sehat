@@ -243,6 +243,7 @@ async fn rejected_company_corrects_its_data_and_resubmits_in_one_audited_action(
             hr.email.as_str(),
         ],
     );
+    common::assert_sukses("POST", "/v1/corporate/company-corrections");
 }
 
 // trace: CR-036, KEPUTUSAN-411 (field tidak dikirim tidak berubah; nilai sama tidak dihitung koreksi)

@@ -566,6 +566,13 @@ async fn super_admin_manages_master_with_audit_and_soft_delete() {
     }
     assert_eq!(events[1]["before_values"]["package_kind"], "mass_mcu");
     assert!(events[1]["after_values"]["package_kind"].is_null());
+    common::assert_sukses("GET", "/backoffice/v1/service-types");
+    common::assert_sukses("POST", "/backoffice/v1/service-types");
+    common::assert_sukses("PUT", "/backoffice/v1/service-types/{service_type_id}");
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/service-types/{service_type_id}/delete",
+    );
 }
 
 // ---------------------------------------------------------------- pilihan layanan dan harga rekanan
@@ -716,6 +723,12 @@ async fn super_admin_selects_service_and_prices_with_history_and_audit() {
     let one = &items(&list)[0];
     assert_eq!(one["price_idr"], 300_000);
     assert!(one["code"].as_str().unwrap().starts_with("lab_"));
+    common::assert_sukses("GET", "/backoffice/v1/partners");
+    common::assert_sukses("GET", "/backoffice/v1/partners/{partner_id}/services");
+    common::assert_sukses(
+        "PUT",
+        "/backoffice/v1/partners/{partner_id}/services/{service_type_id}",
+    );
 }
 
 // trace: US-1905 (negatif harga), AB-80, US-205 (rekanan harus ada), KU-04
@@ -1526,6 +1539,10 @@ async fn removing_a_partner_service_hides_it_from_the_catalogue_and_is_audited()
     let list = items(&w.catalog(&hr).await);
     assert!(find_item(&list, new_offer).is_some());
     assert!(find_item(&list, offer).is_none());
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/partners/{partner_id}/services/{service_type_id}/remove",
+    );
 }
 
 // ---------------------------------------------------------------- katalog korporat (US-1905)
@@ -1615,6 +1632,7 @@ async fn active_company_sees_server_priced_catalogue_without_margin_or_partner_p
     let mut sorted = kinds.clone();
     sorted.sort_unstable();
     assert_eq!(kinds, sorted);
+    common::assert_sukses("GET", "/v1/corporate/catalog");
 }
 
 // trace: US-1905 AC4 (negatif), ADR-028 butir 1, KU-10

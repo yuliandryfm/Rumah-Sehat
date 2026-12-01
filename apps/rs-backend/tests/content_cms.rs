@@ -189,6 +189,9 @@ async fn new_content_is_draft_and_can_be_previewed() {
     assert_eq!(u.status, 200, "{}", u.body);
     assert_eq!(u.json()["data"]["title"], "Judul baru");
     assert_eq!(u.json()["data"]["channel"], "site");
+    common::assert_sukses("POST", "/backoffice/v1/contents");
+    common::assert_sukses("GET", "/backoffice/v1/contents/{content_id}");
+    common::assert_sukses("PUT", "/backoffice/v1/contents/{content_id}");
 }
 
 // trace: US-1802 AC1
@@ -290,6 +293,8 @@ async fn scheduled_content_goes_live_ends_and_archives() {
             .status,
         409
     );
+    common::assert_sukses("POST", "/backoffice/v1/contents/{content_id}/schedule");
+    common::assert_sukses("POST", "/backoffice/v1/contents/{content_id}/archive");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -535,6 +540,8 @@ async fn soft_delete_requires_reason_hides_content_and_restores() {
             .unwrap()
             .contains("Konten usang")
     );
+    common::assert_sukses("POST", "/backoffice/v1/contents/{content_id}/delete");
+    common::assert_sukses("POST", "/backoffice/v1/contents/{content_id}/restore");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -574,6 +581,7 @@ async fn list_paginates_with_cursor_and_filters() {
     assert_eq!(bad.status, 422);
     let bad = f.get("/backoffice/v1/contents?cursor=bukan-uuid").await;
     assert_eq!(bad.status, 422);
+    common::assert_sukses("GET", "/backoffice/v1/contents");
 }
 
 // trace: US-1802 AC4

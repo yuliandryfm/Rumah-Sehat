@@ -259,6 +259,7 @@ mod tests {
             to_value(&Success::list(Vec::<u8>::new()))["data"],
             json!({"items": []})
         );
+        assert_eq!(Success::list(vec![1]).http_status(), http::StatusCode::OK);
         let page = |next: Option<&str>, has_more| {
             let meta = Meta {
                 next_cursor: next.map(Into::into),

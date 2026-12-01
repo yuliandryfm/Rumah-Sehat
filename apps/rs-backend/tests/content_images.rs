@@ -272,6 +272,9 @@ async fn image_is_public_only_while_content_is_live_and_served_without_metadata(
         .await;
     assert_eq!(a.status, 200);
     assert_eq!(request(f.addr, "GET", &image_path, &[]).await.status, 404);
+    common::assert_sukses("POST", "/backoffice/v1/content-images/upload-slots");
+    common::assert_sukses("PUT", "/backoffice/v1/contents/{content_id}/image");
+    common::assert_gagal("GET", "/v1/public/content/images/{image_id}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

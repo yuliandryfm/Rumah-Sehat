@@ -186,6 +186,8 @@ async fn live_fixed_page_is_public_without_cookie_or_editorial_fields() {
     }
     let item = f.public(&format!("/v1/public/content/items/{id}")).await;
     assert_eq!(item.status, 200);
+    common::assert_sukses("GET", "/v1/public/content/pages/{site_page}");
+    common::assert_sukses("GET", "/v1/public/content/items/{content_id}");
 }
 
 // trace: US-1801 AC3
@@ -372,6 +374,9 @@ async fn invalid_page_and_filters_are_rejected_without_details() {
     // Endpoint backoffice tetap wajib login walau dipanggil dari jalur yang sama (default deny).
     assert_eq!(f.public("/backoffice/v1/contents").await.status, 401);
     assert_eq!(f.public("/v1/public/content/lain").await.status, 404);
+    common::assert_gagal("GET", "/v1/public/content/pages/{site_page}");
+    common::assert_gagal("GET", "/v1/public/content/items/{content_id}");
+    common::assert_gagal("GET", "/v1/public/content/items");
 }
 
 // trace: ADR-012 butir 3 (batas laju per sumber dan global)
@@ -542,6 +547,8 @@ async fn site_texts_are_public_for_live_slots_only_and_never_leak_through_item_e
         "baris terhapus bocor: {body}"
     );
     assert!(slot_text("download_band_for_business").await.is_none());
+    common::assert_sukses("GET", "/v1/public/content/items");
+    common::assert_sukses("GET", "/v1/public/content/site-texts");
 }
 
 // trace: CR-043 (S2), ADR-012 butir 3
@@ -561,4 +568,5 @@ async fn site_texts_endpoint_is_rate_limited_and_the_429_body_carries_no_texts()
     assert_eq!(r.header("content-type"), Some("application/json"));
     assert_eq!(r.json()["data"], json!({}), "{}", r.body);
     assert!(!r.body.contains("Transparan"), "{}", r.body);
+    common::assert_gagal("GET", "/v1/public/content/site-texts");
 }

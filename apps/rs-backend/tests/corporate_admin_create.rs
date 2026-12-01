@@ -436,6 +436,7 @@ async fn verifier_creates_an_active_company_with_one_provisioning_intent_and_aud
             "data terlarang di audit/job: {secret}"
         );
     }
+    common::assert_sukses("POST", "/backoffice/v1/corporate-clients");
 }
 
 // trace: US-1903 AC4, CR-035 (Q10 = B2: NIB unik hanya di antara perusahaan Aktif; NIB perusahaan Aktif ditolak

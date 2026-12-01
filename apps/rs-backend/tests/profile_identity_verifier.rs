@@ -378,6 +378,19 @@ async fn queue_detail_photo_and_approve() {
     let raw = serde_json::to_string(&body.after_values).unwrap()
         + &serde_json::to_string(&body.before_values).unwrap();
     assert!(!raw.contains(nik.as_str()), "NIK lengkap tidak masuk audit");
+    common::assert_sukses("GET", "/backoffice/v1/identity-verifications");
+    common::assert_sukses(
+        "GET",
+        "/backoffice/v1/identity-verifications/{identity_verification_request_id}",
+    );
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/identity-verifications/{identity_verification_request_id}/document-photo-url",
+    );
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/identity-verifications/{identity_verification_request_id}/approve",
+    );
 }
 
 // trace: US-201 AC3, AC3a (tujuh kode alasan hasil migrasi data, keterangan terenkripsi tampil utuh ke
@@ -480,6 +493,11 @@ async fn reject_reasons_and_note_rules() {
             assert!(s["rejection_note"].is_null());
         }
     }
+    common::assert_sukses("GET", "/backoffice/v1/identity-verification-reasons");
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/identity-verifications/{identity_verification_request_id}/reject",
+    );
 }
 
 // trace: US-201 AC5, AB-36 (dua Verifikator memutuskan bersamaan: hanya keputusan pertama tersimpan, yang

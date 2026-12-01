@@ -420,6 +420,7 @@ async fn active_hr_invites_a_colleague_bound_to_its_own_company() {
     assert_eq!(row["is_self"], false);
     let foreign_list = w.get(&foreign, LIST).await;
     assert!(!foreign_list.body.contains(&mixed.to_lowercase()));
+    common::assert_sukses("POST", "/v1/corporate/member-invitations");
 }
 
 // trace: ADR-030 butir 7, P30-2 (KEPUTUSAN-303): email yang sudah dipakai dijawab SAMA dengan undangan baru,

@@ -127,6 +127,7 @@ async fn every_sub_role_receives_exactly_its_own_sub_roles() {
     let (_, sub) = new_admin(&f.pool, &[AdminSubRole::Verifier, AdminSubRole::Content]).await;
     let v = f.get(&f.token(&sub)).await.json();
     assert_eq!(v["data"]["sub_roles"], json!(["content", "verifier"]));
+    common::assert_sukses("GET", "/backoffice/v1/me");
 }
 
 #[tokio::test]

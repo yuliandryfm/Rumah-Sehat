@@ -230,6 +230,7 @@ async fn rejected_company_resubmits_into_the_queue_with_a_new_round_and_audit() 
     // Perusahaan Aktif tidak dapat diajukan ulang (dokumen terverifikasi tidak diubah HR).
     let r = resubmit(&w, &hr).await;
     assert_eq!((r.status, code(&r).as_str()), (409, "3112"));
+    common::assert_sukses("POST", "/v1/corporate/verification-resubmissions");
 }
 
 // trace: US-1902 AC3 (negatif): hanya dari Ditolak, dokumen wajib lengkap, tanpa efek saat ditolak

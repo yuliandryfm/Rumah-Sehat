@@ -513,6 +513,7 @@ async fn registration_creates_pending_account_owner_recipient_consent_intent_and
         Some(cr.id.hyphenated().to_string().as_str()),
         "subjek E-13 = penerima layanan pemilik"
     );
+    common::assert_sukses("POST", "/patient/v1/registrations");
 }
 
 // trace: US-101 AC1 (KEPUTUSAN-303: password tidak lewat api)
@@ -802,6 +803,8 @@ async fn registration_and_resend_are_rate_limited_per_ip() {
     }
     let r = w.resend("siapa@example.com").await;
     assert_eq!((r.status, code(&r).as_str()), (429, "1006"));
+    common::assert_gagal("POST", "/patient/v1/registrations");
+    common::assert_gagal("POST", "/patient/v1/email-verifications");
 }
 
 // trace: US-101 AC2b (jawaban seragam; hanya akun belum terverifikasi; 1 per 60 detik per email)
@@ -869,6 +872,7 @@ async fn resend_is_uniform_and_queues_activation_only_for_unverified_account_wit
     assert_eq!(w.resend("bukan-email").await.status, 422);
     let long = format!("{}@example.com", "a".repeat(65));
     assert_eq!(answer(&w.resend(&long).await), answer(&unknown));
+    common::assert_sukses("POST", "/patient/v1/email-verifications");
 }
 
 // trace: US-101 AC2b (batas 5 per 60 menit per email), KEPUTUSAN-192

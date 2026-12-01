@@ -247,6 +247,7 @@ async fn list_shows_only_own_company_members_including_invites() {
     assert_eq!(inv["is_self"], false);
     assert!(!r.body.contains(&foreign.email));
     assert!(!r.body.contains(&foreign.member_id.to_string()));
+    common::assert_sukses("GET", "/v1/corporate/members");
 }
 
 // trace: US-1904 AC2, AC5, KU-10 (HR lain dinonaktifkan; sesi lamanya langsung ditolak; E-10/E-11)
@@ -340,6 +341,10 @@ async fn deactivating_another_hr_revokes_access_immediately_and_is_audited() {
     // Dinonaktifkan ulang: keanggotaan sudah dicabut = tidak ada.
     let r = w.deactivate(&a, b.member_id).await;
     assert_eq!((r.status, code(&r)), (404, "3001".to_string()));
+    common::assert_sukses(
+        "POST",
+        "/v1/corporate/members/{corporate_member_id}/deactivate",
+    );
 }
 
 // trace: US-1904 AC2 (diri sendiri ditolak [ASUMSI]; tercatat E-10 hasil gagal; tanpa efek)

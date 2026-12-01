@@ -351,11 +351,38 @@ pub async fn request_with_body(
     r
 }
 
-/// Setiap respons yang dilihat test memakai envelope ADR-034: galat selalu, sukses bila JSON (berkas dikecualikan).
+/// Endpoint yang suksesnya berkas, dibaca dari `openapi/*.json` (respons 2xx tanpa `application/json`).
+fn is_file_endpoint(method: &str, path: &str) -> bool {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../openapi");
+    std::fs::read_dir(dir).unwrap().any(|file| {
+        let file = file.unwrap().path();
+        if file.extension().is_none_or(|e| e != "json") {
+            return false;
+        }
+        let text = std::fs::read_to_string(file).unwrap();
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        doc["paths"].as_object().unwrap().iter().any(|(p, ops)| {
+            path_matches(p, path)
+                && ops[method.to_lowercase()]["responses"]
+                    .as_object()
+                    .is_some_and(|rs| {
+                        rs.iter().any(|(s, r)| {
+                            s.starts_with('2') && r["content"].get("application/json").is_none()
+                        })
+                    })
+        })
+    })
+}
+
+/// Setiap respons yang dilihat test memakai envelope ADR-034; hanya sukses endpoint berkas yang dikecualikan.
 pub fn assert_envelope(method: &str, path: &str, r: &Resp) {
     let at = format!("{method} {path} {}: {}", r.status, r.body);
-    if r.header("content-type") != Some("application/json") {
-        assert!(r.status < 300, "respons galat tanpa envelope: {at}");
+    let media = r.header("content-type").unwrap_or_default();
+    if media.split(';').next().unwrap_or_default().trim() != "application/json" {
+        assert!(
+            r.status < 300 && is_file_endpoint(method, path),
+            "respons tanpa envelope: {at}"
+        );
         return;
     }
     if method == "HEAD" {
@@ -403,6 +430,51 @@ pub fn assert_envelope(method: &str, path: &str, r: &Resp) {
             .is_some_and(|h| foundation::CorrelationId::parse(h).is_ok()),
         "{at}"
     );
+    ENVELOPED.with_borrow_mut(|seen| seen.push((method.into(), path.into(), r.status)));
+}
+
+thread_local! {
+    /// Respons yang lolos `assert_envelope` di thread ini: metode, jalur, status. Setiap test berjalan di thread
+    /// sendiri, jadi isinya hanya milik test itu dan tidak bergantung urutan test.
+    static ENVELOPED: std::cell::RefCell<Vec<(String, String, u16)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Test ini sudah menerima respons sukses dari `method path` (jalur OpenAPI) yang lolos `assert_envelope`.
+/// `tests/endpoint_envelope_coverage.rs` mewajibkan satu panggilan per endpoint.
+pub fn assert_sukses(method: &str, path: &str) {
+    assert_enveloped(method, path, |s| s < 300);
+}
+
+/// Seperti [`assert_sukses`], untuk respons galat.
+pub fn assert_gagal(method: &str, path: &str) {
+    assert_enveloped(method, path, |s| s >= 400);
+}
+
+/// Jalur galat endpoint `method path` yang tidak punya galat sendiri: `wrong_method` dijawab 404 (KU-03).
+pub fn assert_metode_salah(method: &str, path: &str, wrong_method: &str) {
+    assert_ne!(method, wrong_method);
+    assert_enveloped(wrong_method, path, |s| s == 404);
+}
+
+fn assert_enveloped(method: &str, path: &str, status: fn(u16) -> bool) {
+    let found = ENVELOPED.with_borrow(|seen| {
+        seen.iter()
+            .any(|(m, p, s)| m == method && path_matches(path, p) && status(*s))
+    });
+    assert!(
+        found,
+        "test ini tidak menerima respons itu dari {method} {path}"
+    );
+}
+
+fn path_matches(template: &str, path: &str) -> bool {
+    let path = path.split('?').next().unwrap_or(path);
+    template.split('/').count() == path.split('/').count()
+        && template
+            .split('/')
+            .zip(path.split('/'))
+            .all(|(t, p)| t == p || (t.starts_with('{') && !p.is_empty()))
 }
 
 /// Permintaan tanpa badan; mengembalikan status, header, dan isi mentah (untuk respons biner).
@@ -437,5 +509,11 @@ pub async fn request_raw(
         .filter_map(|l| l.split_once(':'))
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .collect();
-    (status, headers, body)
+    let r = Resp {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    };
+    assert_envelope(method, path, &r);
+    (status, r.headers, body)
 }

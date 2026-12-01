@@ -219,6 +219,7 @@ async fn seeded_draft_text_has_seven_sections_contact_and_required_item() {
     );
     // Tanpa cookie (endpoint publik).
     assert!(r.header("set-cookie").is_none());
+    common::assert_sukses("GET", "/patient/v1/consent-texts/current");
 }
 
 // trace: US-104 AC3
@@ -326,6 +327,7 @@ async fn no_effective_version_is_unavailable() {
     assert_eq!(r.status, 503, "{}", r.body);
     assert_eq!(r.json()["metadata"]["rc"], "9003");
     assert!(foundation::CorrelationId::parse(r.header("x-correlation-id").unwrap()).is_ok());
+    common::assert_gagal("GET", "/patient/v1/consent-texts/current");
 }
 
 #[tokio::test]

@@ -256,6 +256,7 @@ async fn super_admin_lists_accounts_with_roles_and_is_self() {
     );
     assert!(o["email"].as_str().unwrap().contains('@'));
     assert_eq!(o["full_name"], "Admin Sintetis");
+    common::assert_sukses("GET", "/backoffice/v1/admin-accounts");
 }
 
 #[tokio::test]
@@ -328,6 +329,10 @@ async fn super_admin_changes_sub_roles_with_clean_audit() {
         assert_eq!(e["source_component"], "backoffice");
         assert!(e["source_ip"].is_string(), "IP klien tercatat");
     }
+    common::assert_sukses(
+        "PUT",
+        "/backoffice/v1/admin-accounts/{account_id}/sub-roles",
+    );
 }
 
 #[tokio::test]

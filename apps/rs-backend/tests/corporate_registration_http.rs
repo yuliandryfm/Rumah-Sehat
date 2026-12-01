@@ -932,6 +932,7 @@ async fn corporate_registration_draft_text_is_refused_in_production() {
         before
     );
     assert_eq!(w.client_of(&f.nib).await, None);
+    common::assert_gagal("GET", "/v1/public/corporate-registrations/consent-text");
 }
 
 // trace: US-1901 AC1, US-104 AC1: teks persetujuan HR tersedia tanpa login di lingkungan non-production
@@ -948,6 +949,7 @@ async fn corporate_registration_consent_text_is_public_outside_production() {
     assert_eq!(d["sections"].as_array().unwrap().len(), 7);
     assert_eq!(d["items"][0]["consent_item_id"], TEXT_ITEM);
     assert_eq!(d["items"][0]["is_required"], true);
+    common::assert_sukses("GET", "/v1/public/corporate-registrations/consent-text");
 }
 
 // trace: US-1901 AC1, AC3; KEPUTUSAN-325 (NIB 13 angka, NPWP 16 angka), KEPUTUSAN-303 (tanpa password)
@@ -1041,6 +1043,8 @@ async fn corporate_registration_validates_each_field_and_never_accepts_a_passwor
     assert_eq!(w.counts(&nibs, &emails).await, before, "nol efek");
     // Kontrol: NIB 13 angka dan NPWP 16 angka diterima.
     assert_eq!(w.post(&f.body()).await.status, 202);
+    common::assert_sukses("POST", "/v1/public/corporate-registrations");
+    common::assert_gagal("POST", "/v1/public/corporate-registrations");
 }
 
 // trace: US-1901 AC4, RT-45 (batas laju pendaftaran), KEPUTUSAN-326; gagal tanpa efek

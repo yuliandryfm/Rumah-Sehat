@@ -364,6 +364,7 @@ async fn list_is_newest_first_and_pages_with_a_keyset_cursor() {
     seed(vec![body_of(actor, &Spec::base())]).await;
     let second = f.get(&format!("{base}&limit=3&cursor={next}"), &t).await;
     assert_eq!(data_ids(&second), pick(&ids, &[1, 2, 3]));
+    common::assert_sukses("GET", "/backoffice/v1/audit-events");
 }
 
 #[tokio::test]
@@ -690,6 +691,7 @@ async fn detail_shows_every_prd_7_2_field_with_prd_7_3_masking() {
     );
     // Nilai dan hash rantai tidak ditampilkan.
     assert!(d.get("event_hash").is_none() && d.get("prev_hash").is_none());
+    common::assert_sukses("GET", "/backoffice/v1/audit-events/{event_id}");
 }
 
 #[tokio::test]
@@ -725,6 +727,7 @@ async fn sync_status_reports_the_last_recorded_event_time() {
         .to_string();
     let parsed = OffsetDateTime::parse(&at, &Rfc3339).unwrap();
     assert!(parsed > SystemClock.now() - time::Duration::minutes(10));
+    common::assert_sukses("GET", "/backoffice/v1/audit-sync-status");
 }
 
 #[tokio::test]
@@ -1109,6 +1112,7 @@ async fn export_is_for_the_auditor_only_and_refusals_leave_no_event() {
     let r = f.get(EXPORT_ACCESS, &a).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["data"]["allowed"], true);
+    common::assert_sukses("GET", "/backoffice/v1/audit-export/access");
 }
 
 #[tokio::test]

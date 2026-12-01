@@ -326,6 +326,8 @@ async fn profile_is_read_saved_and_unchanged_save_writes_no_event() {
         )
         .await;
     assert_eq!(r.json()["data"]["phone"], Value::Null, "{}", r.body);
+    common::assert_sukses("GET", "/patient/v1/profile");
+    common::assert_sukses("PUT", "/patient/v1/profile");
 }
 
 // trace: US-105 AC1a, AC1b, KU-01 (TC-US-105-2, -15, -16, -17, -20: pelanggaran per field dengan 1001,
@@ -718,6 +720,10 @@ async fn addresses_keep_exactly_one_default_and_soft_delete() {
             "{all}"
         );
     }
+    common::assert_sukses("GET", "/patient/v1/addresses");
+    common::assert_sukses("POST", "/patient/v1/addresses");
+    common::assert_sukses("PUT", "/patient/v1/addresses/{address_id}");
+    common::assert_sukses("DELETE", "/patient/v1/addresses/{address_id}");
 }
 
 // trace: US-105 AC1a (TC-US-105-18: batas alamat; semua galat per field sekaligus), AC2 (batas teknis)
@@ -1152,6 +1158,7 @@ async fn registration_profile_is_flagged_unconfirmed_and_confirmed_once_with_cor
             "{sql}"
         );
     }
+    common::assert_sukses("POST", "/patient/v1/profile/confirmation");
 }
 
 // trace: US-101 AC1d (konfirmasi hanya untuk akun pemanggil; identitas sudah diajukan = koreksi nama/tanggal

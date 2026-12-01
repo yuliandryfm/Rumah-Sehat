@@ -285,6 +285,18 @@ async fn submit_status_lock_and_cancel_over_http() {
     let r = f.post(&cancel_path(cr), &t, &json!({})).await;
     assert_eq!(r.status, 409, "{}", r.body);
     assert_eq!(code(&r), "3005");
+    common::assert_sukses(
+        "GET",
+        "/patient/v1/care-recipients/{care_recipient_id}/identity",
+    );
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions",
+    );
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions/cancel",
+    );
 }
 
 // trace: US-106 AC2 (NIK bukan 16 digit → 1001 dengan pesan "NIK harus 16 digit angka"), KU-01
@@ -459,6 +471,7 @@ async fn ktp_upload_slot_checks_declared_type_and_size() {
     let other = new_patient(&f.env.pool).await;
     let r = f.post(SLOT_PATH, &f.patient_token(&other), &ok).await;
     assert_eq!(r.status, 201, "{}", r.body);
+    common::assert_sukses("POST", "/patient/v1/ktp-photos/upload-slots");
 }
 
 // trace: coding-standards §7.3 butir 1, 2 (tanpa token; realm lain, audience salah, issuer salah,
