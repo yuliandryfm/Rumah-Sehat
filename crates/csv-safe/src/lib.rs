@@ -27,17 +27,20 @@ fn is_formula_lead(c: char) -> bool {
     )
 }
 
+/// Apakah sel akan dinetralkan [`cell`]: diawali karakter rumus setelah spasi. Tab, CR, dan LF juga penanda
+/// formula, jadi hanya spasi biasa yang dilewati saat mencari karakter awal.
+pub fn is_formula(raw: &str) -> bool {
+    raw.trim_start_matches(' ')
+        .chars()
+        .next()
+        .is_some_and(is_formula_lead)
+}
+
 /// Satu sel CSV: formula dinetralkan, dibungkus kutip, kutip digandakan.
 pub fn cell(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 3);
     out.push('"');
-    // Tab, CR, dan LF juga penanda formula, jadi hanya spasi biasa yang dilewati saat mencari karakter awal.
-    if raw
-        .trim_start_matches(' ')
-        .chars()
-        .next()
-        .is_some_and(is_formula_lead)
-    {
+    if is_formula(raw) {
         out.push('\'');
     }
     for c in raw.chars() {
