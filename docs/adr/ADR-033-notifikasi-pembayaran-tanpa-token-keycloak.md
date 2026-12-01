@@ -18,7 +18,7 @@ Setelah pasien membayar, DOKU memberi kabar ke server kita, tetapi DOKU tidak pu
 - DOKU mewajibkan merchant memverifikasi notifikasi `[SRC-1120]`. Tanda tangan non-SNAP adalah HMAC-SHA256 dengan Secret Key atas `Client-Id`, `Request-Id`, `Request-Timestamp`, path Notification URL, dan digest badan `[SRC-1122]`.
 - Notifikasi dapat datang lebih dari sekali `[SRC-1120]`. Tanpa jawaban 2xx, DOKU mencoba lagi 3 kali: 30 menit, 6 jam, dan 12 jam dari percobaan awal `[SRC-1123]`.
 - **Alamat IP sumber notifikasi DOKU: `[TIDAK DIKETAHUI]`.** Pencarian di teks lengkap kedua situs dokumentasi DOKU tidak menemukan daftarnya (dicatat di `sources.md`, "Pencarian tanpa hasil"). Fitur "Whitelist Domain" DOKU membatasi domain halaman Checkout, bukan pengirim notifikasi `[SRC-1128]`.
-- Verifikasi dan penyimpanan idempoten sudah ada (slice 1, commit squash US-802 slice 1) tanpa rute HTTP. Review keamanan T1 slice 1: awalnya TIDAK LULUS (B-1, B-2), review ulang LULUS DENGAN CATATAN; gerbang lanjutannya di TD-127 dan TD-129. Tujuh permintaan reviewer dimasukkan di bawah.
+- Verifikasi dan penyimpanan idempoten sudah ada (slice 1, commit squash `820b9b1`) tanpa rute HTTP. Review keamanan T1 slice 1: awalnya TIDAK LULUS (B-1, B-2), review ulang LULUS DENGAN CATATAN; gerbang lanjutannya di TD-127 dan TD-129. Tujuh permintaan reviewer dimasukkan di bawah.
 
 ## Keputusan
 
