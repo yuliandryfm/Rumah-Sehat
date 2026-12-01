@@ -3,6 +3,7 @@
 Status: Diterima (gate Tahap 4, 2026-11-18 `[USER] T4-G5`)
 Tanggal: 2026-11-18
 Revisi 2026-11-20 (CR-024): istilah "markup" diganti "margin" (hanya istilah, keputusan tidak berubah). **Definisi: margin = persentase dari harga rekanan (bukan dari harga jual); harga ke pasien = harga rekanan × (1 + margin%) [CR-024].**
+Revisi 2026-12-01 (EN-24, KEPUTUSAN-669, `[USER]` Telegram 09:46 "A"): tabel parameter tarif pajak (`tax_rate`) **tanpa nilai** diizinkan sebelum sisa PT-28 terjawab. Kolom pajak di tabel transaksi (termasuk harga terkunci, data dictionary A8) dan akun jurnal pajak tetap tidak ditambahkan sampai ketentuannya jelas. Tarif, jenis pajak, pembulatan, dan dasar perhitungan tetap `[TIDAK DIKETAHUI]`.
 
 ## Konteks
 
@@ -49,4 +50,4 @@ Revisi 2026-11-20 (CR-024): istilah "markup" diganti "margin" (hanya istilah, ke
 
 - Modul pembayaran, harga, jurnal, dan refund adalah modul kritis (T1) dengan test wajib termasuk skenario negatif (notifikasi ganda, nominal berbeda, refund ganda, kegagalan penyedia).
 - Pemilihan payment gateway di Tahap 5 harus memverifikasi syarat di butir 2 ke dokumentasi resmi penyedia. Kalau tidak ada penyedia yang memenuhi pembagian dana langsung dengan data di Indonesia, hal itu menjadi risiko tinggi yang dibawa ke user (risk register).
-- Perlakuan pajak (PT-28) belum diketahui. Kolom pajak tidak ditambahkan sampai ketentuannya jelas; jurnal dapat menampung akun pajak tanpa perubahan struktur.
+- Perlakuan pajak (PT-28) belum diketahui. Kolom pajak tidak ditambahkan sampai ketentuannya jelas; jurnal dapat menampung akun pajak tanpa perubahan struktur. Pengecualian: tabel parameter tanpa nilai, lihat revisi 2026-12-01.
