@@ -13,22 +13,6 @@ use super::corporate_hr_domain::HrRuleViolation;
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
 
-/// `4090101`: admin mengubah sub-peran atau menonaktifkan akunnya sendiri (US-208 AC3, AC5).
-pub const SELF_ACTION_REJECTED: ResponseCode =
-    ResponseCode::new("4090101", "Aksi atas akun sendiri tidak diizinkan");
-/// `4090102`: Super Admin aktif terakhir (US-208 AC2).
-pub const LAST_SUPER_ADMIN: ResponseCode =
-    ResponseCode::new("4090102", "Super Admin aktif terakhir tidak dapat dicabut");
-/// `4090103`: Auditor aktif terakhir (US-208 AC7).
-pub const LAST_AUDITOR: ResponseCode =
-    ResponseCode::new("4090103", "Auditor aktif terakhir tidak dapat dicabut");
-
-/// `4090105`: HR aktif terakhir perusahaan (US-1904 AC2).
-pub const LAST_ACTIVE_CORPORATE_HR: ResponseCode = ResponseCode::new(
-    "4090105",
-    "HR aktif terakhir perusahaan tidak dapat dinonaktifkan",
-);
-
 /// Galat use case identitas, sesi, dan akun admin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdentityError {
@@ -134,8 +118,8 @@ impl ApiError for IdentityError {
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::IdentityProvider => codes::UPSTREAM_BAD_GATEWAY,
             Self::HrRule(v) => match v {
-                HrRuleViolation::SelfDeactivation => SELF_ACTION_REJECTED,
-                HrRuleViolation::LastActiveHr => LAST_ACTIVE_CORPORATE_HR,
+                HrRuleViolation::SelfDeactivation => codes::SELF_ACTION_REJECTED,
+                HrRuleViolation::LastActiveHr => codes::LAST_ACTIVE_CORPORATE_HR,
                 HrRuleViolation::TargetInactive | HrRuleViolation::TargetProvisioning => {
                     codes::STATUS_CONFLICT
                 }
@@ -145,10 +129,10 @@ impl ApiError for IdentityError {
             },
             Self::AdminRule(v) => match v {
                 AdminRuleViolation::SelfRoleChange | AdminRuleViolation::SelfDeactivation => {
-                    SELF_ACTION_REJECTED
+                    codes::SELF_ACTION_REJECTED
                 }
-                AdminRuleViolation::LastSuperAdmin => LAST_SUPER_ADMIN,
-                AdminRuleViolation::LastAuditor => LAST_AUDITOR,
+                AdminRuleViolation::LastSuperAdmin => codes::LAST_SUPER_ADMIN,
+                AdminRuleViolation::LastAuditor => codes::LAST_AUDITOR,
                 AdminRuleViolation::ActorNotSuperAdmin => codes::FORBIDDEN,
                 AdminRuleViolation::TargetInactive
                 | AdminRuleViolation::SuperAdminExists
@@ -168,10 +152,6 @@ impl ApiError for IdentityError {
         }
     }
 }
-
-/// Versi teks persetujuan yang dikirim pendaftar bukan versi berlaku (docs/05-response-codes.md §6, modul 01).
-pub const CONSENT_OUTDATED: ResponseCode =
-    ResponseCode::new("4090104", "Versi teks persetujuan sudah berganti");
 
 /// Galat pendaftaran pasien dan kirim ulang verifikasi (F1-T50, F1-T51).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,7 +192,7 @@ impl ApiError for RegistrationError {
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::Validation(_) => codes::INVALID,
-            Self::ConsentOutdated => CONSENT_OUTDATED,
+            Self::ConsentOutdated => codes::CONSENT_OUTDATED,
             Self::Unavailable => codes::UNAVAILABLE,
         }
     }
@@ -302,10 +282,10 @@ mod tests {
     #[test]
     fn specific_codes_belong_to_module_01_and_match_http() {
         for c in [
-            SELF_ACTION_REJECTED,
-            LAST_SUPER_ADMIN,
-            LAST_AUDITOR,
-            LAST_ACTIVE_CORPORATE_HR,
+            codes::SELF_ACTION_REJECTED,
+            codes::LAST_SUPER_ADMIN,
+            codes::LAST_AUDITOR,
+            codes::LAST_ACTIVE_CORPORATE_HR,
         ] {
             assert!(c.as_str().starts_with("40901"), "{}", c.as_str());
         }

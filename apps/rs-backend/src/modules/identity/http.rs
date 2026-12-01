@@ -8,7 +8,7 @@ use super::rate::{Decision as PatientRateDecision, DistributedLimiter, Scope as 
 use super::registration::{self as use_case, NewPatientRegistration, PatientRegistrationDeps};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::PolicyRouter;
 use axum::Extension;
 use axum::extract::rejection::JsonRejection;
@@ -137,18 +137,13 @@ pub(super) struct RegistrationAcceptedDto {
     next_step: &'static str,
 }
 
-/// Bentuk dokumentasi respons pendaftaran diterima (ADR-023 butir 1).
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct RegistrationAcceptedEnvelope {
-    #[schema(example = "2020000")]
-    response_code: String,
-    #[schema(example = "Diterima untuk diproses")]
-    response_description: String,
-    data: RegistrationAcceptedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons pendaftaran diterima (ADR-023 butir 1).
+    RegistrationAcceptedEnvelope {
+        data: RegistrationAcceptedDto,
+        accepted
+    }
+);
 
 pub(super) fn fail(state: &AppState, cid: CorrelationId, e: RegistrationError) -> Response {
     ApiFailure::new(e, cid, state.problem_type_base()).into_response()

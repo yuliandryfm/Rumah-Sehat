@@ -12,7 +12,7 @@ use super::corporate_hr_service::{HrDeactivated, HrMemberView};
 use super::error::IdentityError;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::{AccountStatus, CorporateScope, Policy, PolicyRouter};
 use axum::Extension;
 use axum::extract::rejection::JsonRejection;
@@ -152,44 +152,25 @@ pub(super) struct HrInvitationAcceptedDto {
     status: &'static str,
 }
 
-/// Bentuk dokumentasi respons undangan HR.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct HrInvitationAcceptedEnvelope {
-    #[schema(example = "2020000")]
-    response_code: String,
-    #[schema(example = "Diterima untuk diproses")]
-    response_description: String,
-    data: HrInvitationAcceptedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons undangan HR.
+    HrInvitationAcceptedEnvelope {
+        data: HrInvitationAcceptedDto,
+        accepted
+    }
+);
 
-/// Bentuk dokumentasi respons daftar anggota HR.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct HrMembersEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<HrMemberDto>,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar anggota HR.
+    HrMembersEnvelope { items: HrMemberDto }
+);
 
-/// Bentuk dokumentasi respons penonaktifan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct HrDeactivatedEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: HrDeactivatedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons penonaktifan.
+    HrDeactivatedEnvelope {
+        data: HrDeactivatedDto
+    }
+);
 
 fn fail(state: &AppState, cid: CorrelationId, e: IdentityError) -> Response {
     if matches!(e, IdentityError::Database | IdentityError::Audit) {
@@ -201,6 +182,14 @@ fn fail(state: &AppState, cid: CorrelationId, e: IdentityError) -> Response {
 /// Respons berisi email rekan kerja tidak disimpan cache mana pun.
 fn ok<T: Serialize>(cid: CorrelationId, d: T) -> Response {
     let mut r = ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response();
+    r.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+/// Daftar tanpa paginasi.
+fn list<T: Serialize>(cid: CorrelationId, d: Vec<T>) -> Response {
+    let mut r = ApiSuccess(Success::list(d).with_correlation_id(cid)).into_response();
     r.headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
@@ -226,7 +215,7 @@ async fn list_members(
     scope: CorporateScope,
 ) -> Response {
     match state.corporate_hr().list_members(&scope).await {
-        Ok(v) => ok(
+        Ok(v) => list(
             cid,
             v.into_iter().map(HrMemberDto::from).collect::<Vec<_>>(),
         ),

@@ -13,7 +13,7 @@
 use super::repo;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::{AccountStatus, AdminSubRole, Policy, PolicyRouter, Principal};
 use axum::Extension;
 use axum::extract::State;
@@ -82,18 +82,12 @@ impl fmt::Debug for AdminProfileDto {
     }
 }
 
-/// Bentuk dokumentasi respons profil sesi admin.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct AdminProfileEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: AdminProfileDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons profil sesi admin.
+    AdminProfileEnvelope {
+        data: AdminProfileDto
+    }
+);
 
 /// Galat endpoint profil sesi admin (kode umum modul `00`, tanpa kode baru).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

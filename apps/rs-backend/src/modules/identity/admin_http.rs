@@ -14,7 +14,7 @@ use super::error::IdentityError;
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use audit::{AuditContext, Source, SourceComponent};
 use authz::{AccountStatus, AdminSubRole, PolicyRouter, Principal};
 use axum::Extension;
@@ -173,31 +173,19 @@ pub(super) struct SubRolesChangedDto {
     revoked: Vec<SubRoleDto>,
 }
 
-/// Bentuk dokumentasi respons daftar akun admin.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct AdminAccountsEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<AdminAccountDto>,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar akun admin.
+    AdminAccountsEnvelope {
+        items: AdminAccountDto
+    }
+);
 
-/// Bentuk dokumentasi respons ganti sub-peran.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct SubRolesChangedEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: SubRolesChangedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons ganti sub-peran.
+    SubRolesChangedEnvelope {
+        data: SubRolesChangedDto
+    }
+);
 
 fn fail(state: &AppState, cid: CorrelationId, e: IdentityError) -> Response {
     if matches!(e, IdentityError::Database | IdentityError::Audit) {
@@ -209,6 +197,14 @@ fn fail(state: &AppState, cid: CorrelationId, e: IdentityError) -> Response {
 /// Daftar akun dan sub-peran memuat email dan nama staf: tidak boleh disimpan cache mana pun.
 fn ok<T: Serialize>(cid: CorrelationId, d: T) -> Response {
     let mut r = ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response();
+    r.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+/// Daftar tanpa paginasi.
+fn list<T: Serialize>(cid: CorrelationId, d: Vec<T>) -> Response {
+    let mut r = ApiSuccess(Success::list(d).with_correlation_id(cid)).into_response();
     r.headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
@@ -259,7 +255,7 @@ async fn list_admin_accounts(
     };
     let caller = principal.account_id();
     match svc.list_admins(caller).await {
-        Ok(rows) => ok(
+        Ok(rows) => list(
             cid,
             rows.into_iter()
                 .map(|r| account_dto(r, caller))

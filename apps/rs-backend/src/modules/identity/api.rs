@@ -82,7 +82,7 @@ pub use super::service::{
 pub use super::email::{
     EMAIL_PATTERN, matches_email_pattern, normalize_email as normalize_patient_email,
 };
-pub use super::error::{CONSENT_OUTDATED, RegistrationError};
+pub use super::error::RegistrationError;
 pub use super::notice::{
     EXISTS_BODY, EXISTS_SUBJECT, JOB_EXISTS_NOTICE, NoticeError, NoticeFuture, NoticeJobSettings,
     NoticeJobs, NoticeSender, SesNoticeSender, exists_message, run_notice_jobs,
