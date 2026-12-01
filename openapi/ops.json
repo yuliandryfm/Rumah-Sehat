@@ -174,7 +174,7 @@
       },
       "HealthEnvelope": {
         "type": "object",
-        "description": "Bentuk dokumentasi respons sukses kesehatan (ADR-023 butir 1). Dipakai hanya untuk skema\nOpenAPI; isi sebenarnya dibangun `envelope::Success`. Test `tests/openapi_schema_drift.rs`\nmenjaga keduanya tetap sama.",
+        "description": "Bentuk dokumentasi respons sukses kesehatan (ADR-034 butir 1). Dipakai hanya untuk skema\nOpenAPI; isi sebenarnya dibangun `envelope::Success`. Test `tests/openapi_schema_drift.rs`\nmenjaga keduanya tetap sama.",
         "required": [
           "metadata",
           "data"

@@ -1,7 +1,7 @@
 //! Handler Verifikator (`/backoffice/v1`, KEPUTUSAN-120; reference implementation US-201, F1-T62). Setiap
 //! rute berkebijakan sub-peran Verifikator (`policy.rs`); token, status akun, sesi, dan sub-peran
 //! ditegakkan middleware crate `authz` sebelum handler (sub-peran lain → `403`, realm lain → `401`).
-//! Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-023.
+//! Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-034.
 
 use super::api::{self as identity, ProfileError};
 use super::policy;

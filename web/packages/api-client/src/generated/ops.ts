@@ -90,7 +90,7 @@ export interface components {
             status: components["schemas"]["HealthStatus"];
         };
         /**
-         * @description Bentuk dokumentasi respons sukses kesehatan (ADR-023 butir 1). Dipakai hanya untuk skema
+         * @description Bentuk dokumentasi respons sukses kesehatan (ADR-034 butir 1). Dipakai hanya untuk skema
          *     OpenAPI; isi sebenarnya dibangun `envelope::Success`. Test `tests/openapi_schema_drift.rs`
          *     menjaga keduanya tetap sama.
          */

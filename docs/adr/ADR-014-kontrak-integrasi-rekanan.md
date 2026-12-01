@@ -15,6 +15,8 @@ Tanggal: 2026-11-18
 
 **1. Bentuk kontrak.** Partner Integration API versi 1: REST dengan JSON di atas HTTPS, dengan spesifikasi OpenAPI yang diterbitkan untuk rekanan (US-1401). Galat dikembalikan dalam format Problem Details (RFC 9457) `[SRC-47]`, dengan envelope `response_code`/`response_description` sesuai ADR-023 dan kode galat yang terdokumentasi. Versi ada di path (`/v1`). Perubahan yang merusak kompatibilitas diterbitkan sebagai versi baru dengan masa transisi `[KEPUTUSAN-30]`.
 
+> **Usulan perubahan (KEPUTUSAN-741, Diusulkan, menunggu user; CR-050).** ADR-023 sudah digantikan ADR-034. Sukses dan galat Partner Integration API memakai format ADR-034 (`metadata.rc`, `metadata.message`, `errors`, `data`; `application/json`), bukan Problem Details dan `response_code`/`response_description`. Untuk butir 4: "respons yang sama" pada pesan ulang berarti status HTTP dan isi ADR-034 yang sama; `X-Correlation-Id` adalah milik permintaan ulang itu. Belum ada kode Partner API yang terpengaruh. Sebelum disetujui, Partner API tidak dikerjakan dengan format lama.
+
 **2. Arah dan pola** `[KEPUTUSAN-30]`:
 
 | Pola | Isi (sesuai tabel EP-14) |

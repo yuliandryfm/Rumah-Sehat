@@ -1,7 +1,7 @@
 //! Handler tiket keluhan: sisi pasien (`/patient/v1/complaints`, US-1103) dan sisi Layanan Pelanggan
 //! (`/backoffice/v1/complaints`, US-1104). Setiap rute berkebijakan (`policy.rs`); token, status akun, sesi, dan
 //! sub-peran ditegakkan middleware crate `authz` sebelum handler. Handler hanya mengurai DTO, memanggil satu
-//! fungsi service, dan memetakan hasil ke envelope ADR-023. Respons berisi teks pesan tidak boleh disimpan cache.
+//! fungsi service, dan memetakan hasil ke envelope ADR-034. Respons berisi teks pesan tidak boleh disimpan cache.
 
 use super::complaint_dto::{
     BodyRequest, ChangeStatusRequest, CreateComplaintRequest, ForwardRequest, MessageCreatedDto,

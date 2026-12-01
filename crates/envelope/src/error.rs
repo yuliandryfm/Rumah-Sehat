@@ -26,7 +26,7 @@ pub trait ApiError {
         self.response_code().http_status()
     }
 
-    /// Membangun isi galat. Isi tidak pernah memuat teks galat sumber (ADR-023 butir 5).
+    /// Membangun isi galat. Isi tidak pernah memuat teks galat sumber (ADR-034).
     fn to_error_body(&self, correlation_id: CorrelationId, type_base: &str) -> ErrorBody {
         ErrorBody::new(self.response_code(), correlation_id, type_base)
             .with_errors(self.field_errors().to_vec())

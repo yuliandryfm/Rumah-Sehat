@@ -351,8 +351,9 @@ pub async fn request_with_body(
     r
 }
 
-/// Endpoint yang suksesnya berkas, dibaca dari `openapi/*.json` (respons 2xx tanpa `application/json`).
-fn is_file_endpoint(method: &str, path: &str) -> bool {
+/// Endpoint yang suksesnya berkas, dibaca dari `openapi/*.json` (respons 2xx tanpa `application/json`), dengan
+/// media type `media` yang tertulis di sana.
+fn is_file_endpoint(method: &str, path: &str, media: &str) -> bool {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../openapi");
     std::fs::read_dir(dir).unwrap().any(|file| {
         let file = file.unwrap().path();
@@ -367,7 +368,9 @@ fn is_file_endpoint(method: &str, path: &str) -> bool {
                     .as_object()
                     .is_some_and(|rs| {
                         rs.iter().any(|(s, r)| {
-                            s.starts_with('2') && r["content"].get("application/json").is_none()
+                            s.starts_with('2')
+                                && r["content"].get("application/json").is_none()
+                                && r["content"].get(media).is_some()
                         })
                     })
         })
@@ -378,9 +381,10 @@ fn is_file_endpoint(method: &str, path: &str) -> bool {
 pub fn assert_envelope(method: &str, path: &str, r: &Resp) {
     let at = format!("{method} {path} {}: {}", r.status, r.body);
     let media = r.header("content-type").unwrap_or_default();
-    if media.split(';').next().unwrap_or_default().trim() != "application/json" {
+    let media = media.split(';').next().unwrap_or_default().trim();
+    if media != "application/json" {
         assert!(
-            r.status < 300 && is_file_endpoint(method, path),
+            r.status < 300 && is_file_endpoint(method, path, media),
             "respons tanpa envelope: {at}"
         );
         return;
@@ -434,8 +438,8 @@ pub fn assert_envelope(method: &str, path: &str, r: &Resp) {
 }
 
 thread_local! {
-    /// Respons yang lolos `assert_envelope` di thread ini: metode, jalur, status. Setiap test berjalan di thread
-    /// sendiri, jadi isinya hanya milik test itu dan tidak bergantung urutan test.
+    /// Respons yang lolos `assert_envelope` di thread ini: metode, jalur, status. Isolasi antartest mengandaikan satu
+    /// thread per test (bawaan libtest); dengan `--test-threads=1` test berbagi thread dan catatan ini.
     static ENVELOPED: std::cell::RefCell<Vec<(String, String, u16)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }

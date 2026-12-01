@@ -2,7 +2,7 @@
 //! layanan dan harga rekanan (CR-047 C8, KEPUTUSAN-547), dan katalog paket korporat untuk HR
 //! (`/v1/corporate/catalog`, US-1905). Penegakan token, status akun, peran, dan status perusahaan oleh middleware
 //! `authz` sebelum handler; handler hanya mengurai DTO, memanggil satu fungsi service, dan memetakan hasil ke
-//! envelope ADR-023.
+//! envelope ADR-034.
 
 use super::dto::{
     CatalogEnvelope, CatalogItemDto, DeleteRequest, PartnerDto, PartnerListEnvelope,

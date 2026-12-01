@@ -21,6 +21,7 @@ import {
   clearCookie,
   cookieNames,
   correlationIdOf,
+  isEnvelopeError,
   problem,
   readCookie,
   redirect,
@@ -159,7 +160,7 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
   const withError = (path: string, reason: "failed" | "expired"): string =>
     `${path}${path.includes("?") ? "&" : "?"}auth_error=${reason}`;
 
-  /** Membungkus handler: galat infrastruktur tak terduga → 503 tanpa rincian (ADR-023 butir 5). */
+  /** Membungkus handler: galat infrastruktur tak terduga → 503 tanpa rincian (ADR-034). */
   const guard =
     (name: string, fn: (request: Request, core: BffCore, cid: string) => Promise<Response>): BffHandler =>
     async (request) => {
@@ -432,6 +433,15 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
       await upstream.body?.cancel();
       logger?.error("bff_upstream_non_json_error", { status: String(upstream.status), correlation_id: cid });
       return upstreamProblem(upstream.status, out, cid);
+    }
+    if (!noBody && upstream.status >= 400) {
+      // JSON belum tentu envelope: isi galat perantara bisa memuat rincian internal.
+      const body = await upstream.text().catch(() => "");
+      if (!isEnvelopeError(body)) {
+        logger?.error("bff_upstream_not_envelope", { status: String(upstream.status), correlation_id: cid });
+        return upstreamProblem(upstream.status, out, cid);
+      }
+      return new Response(body, { status: upstream.status, headers: out });
     }
     return new Response(noBody ? null : upstream.body, { status: upstream.status, headers: out });
   });

@@ -479,7 +479,7 @@ export interface components {
             /** @example 0.1-draf */
             version_label: string;
         };
-        /** @description Bentuk dokumentasi respons teks persetujuan (ADR-023 butir 1); isi sebenarnya `envelope::Success`. */
+        /** @description Bentuk dokumentasi respons teks persetujuan (ADR-034 butir 1); isi sebenarnya `envelope::Success`. */
         ConsentTextEnvelope: {
             data: components["schemas"]["ConsentTextDto"];
             metadata: components["schemas"]["SuccessMetadata"];
@@ -682,7 +682,7 @@ export interface components {
              */
             next_step: string;
         };
-        /** @description Bentuk dokumentasi respons pendaftaran diterima (ADR-023 butir 1). */
+        /** @description Bentuk dokumentasi respons pendaftaran diterima (ADR-034 butir 1). */
         RegistrationAcceptedEnvelope: {
             data: components["schemas"]["RegistrationAcceptedDto"];
             metadata: components["schemas"]["SuccessMetadata"];

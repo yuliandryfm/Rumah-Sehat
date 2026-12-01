@@ -125,8 +125,13 @@ describe("ambilProfilAdmin (server BFF)", () => {
   test("401 dibedakan dari galat lain: ditolak (upstream_401); 403, 404, 500, 503 → gagal", async () => {
     const f401 = fetchPalsu(() => Promise.resolve(Response.json(amplopGalat(RC.belumLogin), { status: 401 })));
     expect(await ambilProfilAdmin(deps({ fetch: f401.fetch }))).toEqual(DITOLAK_401);
-    for (const status of [403, 404, 500, 503]) {
-      const f = fetchPalsu(() => Promise.resolve(Response.json(amplopGalat(`${String(status)}0001`), { status })));
+    for (const [status, rc] of [
+      [403, RC.tidakDiizinkan],
+      [404, RC.tidakDitemukan],
+      [500, "9001"],
+      [503, "9003"],
+    ] as const) {
+      const f = fetchPalsu(() => Promise.resolve(Response.json(amplopGalat(rc), { status })));
       expect(await ambilProfilAdmin(deps({ fetch: f.fetch }))).toEqual(GAGAL);
     }
   });

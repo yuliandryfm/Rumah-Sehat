@@ -26,7 +26,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `1001` | Data tidak valid | `4220001` |
 | `1003` | Permintaan tidak dapat dibaca | `4000001` |
 | `1004` baru | Jenis berkas tidak didukung | `4150001` |
-| `1005` baru | Berkas terlalu besar | `4130001` |
+| `1005` baru | Permintaan atau berkas terlalu besar | `4130001` |
 | `1006` baru | Terlalu banyak permintaan | `4290001` |
 | `2001` | Belum login atau sesi berakhir | `4010001` |
 | `2003` | Tidak diizinkan | `4030001` |
@@ -46,6 +46,8 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `4002` | Pihak ketiga tidak merespons dengan benar | `5020001` |
 | `9001` | Kesalahan pada sistem | `5000001` |
 | `9003` baru | Layanan sedang tidak tersedia | `5030001` |
+
+   Arti yang ditegaskan user (KEPUTUSAN-778 `[USER]`): `1003` permintaan tidak dapat dibaca, `1006` batas laju, `2001` mencakup token tidak sah dan kedaluwarsa (`2002` tidak dipakai), `9003` juga untuk galat database. `1005` untuk setiap 413, berkas maupun JSON (KEPUTUSAN-779 `[USER]`).
 
    Belum dipakai: `1002`, `2002`, `3002`, `3003`, `3004`, `4003`, `9002`, `9999`. Kode yang dipakai cabang lain yang belum digabung (pembayaran, notifikasi) ditambahkan saat migrasi modulnya.
 9. **Pelaksanaan**: langkah kode dikerjakan **sekarang** (KEPUTUSAN-739 `[USER]`, mengganti syarat menunggu pajak, pembayaran, jurnal, dan email; cabang-cabang itu menyesuaikan diri saat digabung); satu modul per commit; tanpa deploy, push, dan migrasi database. Urutan: pembantu respons, penangkap panic, dan fallback di jalur yang ada; lalu platform, identity, profile, corporate, catalog, content, audit; lalu BFF dan web; lalu test.

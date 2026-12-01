@@ -389,7 +389,7 @@ Kode umum (rincian dan pesan di `docs/05-response-codes.md`):
 | Objek tidak ada **atau tidak boleh diakses** | 404 | `3001` | KU-03, ADR-012 butir 4 |
 | Transisi status kalah atau tidak sah | 409 | `3005` | AB-36, ADR-008 butir 3 |
 | Kunci idempotensi dipakai dengan isi berbeda | 409 | `3006` | ADR-014 butir 4 |
-| Berkas terlalu besar / jenis tidak didukung | 413 / 415 | `1005` / `1004` | ADR-018 |
+| Permintaan atau berkas terlalu besar / jenis tidak didukung | 413 / 415 | `1005` / `1004` | ADR-018 |
 | Validasi gagal | 422 | `1001` + `errors` | KU-01 |
 | Batas laju | 429 | `1006` | |
 | Galat tak terduga | 500 | `9001` | Rinciannya hanya di log dengan ID korelasi yang sama |

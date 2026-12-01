@@ -3,7 +3,7 @@
 //! middleware crate `authz` sebelum handler (sub-peran lain → `403`, realm lain → `401`, US-1502 AC3).
 //! Ekspor CSV (US-1503) memakai kebijakan Auditor saja. Hanya metode GET: tidak ada rute ubah atau hapus audit log (US-1504 AC1; test
 //! `audit_log_http.rs::there_is_no_way_to_change_or_delete_audit_events`). Handler hanya mengurai DTO,
-//! memanggil satu fungsi use case, dan memetakan hasil ke envelope ADR-023. Teks galat pustaka tidak
+//! memanggil satu fungsi use case, dan memetakan hasil ke envelope ADR-034. Teks galat pustaka tidak
 //! pernah diteruskan.
 
 use super::api::AuditLogReader;

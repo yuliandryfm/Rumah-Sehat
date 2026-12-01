@@ -1,6 +1,6 @@
 //! Handler CMS backoffice (`/backoffice/v1`, KEPUTUSAN-120). Setiap rute berkebijakan sub-peran Konten
 //! (`policy.rs`); penegakan token, status akun, dan peran oleh middleware crate `authz` sebelum handler.
-//! Handler hanya mengurai DTO, memanggil satu fungsi service, dan memetakan hasil ke envelope ADR-023.
+//! Handler hanya mengurai DTO, memanggil satu fungsi service, dan memetakan hasil ke envelope ADR-034.
 
 use super::domain::{DisplayStatus, SitePage};
 use super::dto::{

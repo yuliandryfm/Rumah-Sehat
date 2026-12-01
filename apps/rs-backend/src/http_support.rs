@@ -31,7 +31,7 @@ fn json_response<B: Serialize>(
         )
             .into_response(),
         // Isi envelope hanya berisi tipe yang selalu dapat diserialisasi; cabang ini pertahanan terakhir dengan
-        // isi tetap dari crate envelope, tanpa teks galat (ADR-023 butir 5).
+        // isi tetap dari crate envelope, tanpa teks galat (ADR-034).
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             [(
@@ -50,6 +50,12 @@ pub struct ApiSuccess<T>(pub Success<T>);
 
 impl<T: Serialize> IntoResponse for ApiSuccess<T> {
     fn into_response(self) -> Response {
+        // Build debug dan test saja: `data` yang bukan objek adalah kesalahan pemrograman (ADR-034).
+        debug_assert!(
+            serde_json::to_value(&self.0)
+                .map_or(true, |v| v.get("data").is_some_and(|d| d.is_object())),
+            "data respons sukses harus berupa objek"
+        );
         json_response(self.0.http_status(), CONTENT_TYPE_JSON, &self.0)
     }
 }
@@ -346,6 +352,20 @@ mod tests {
         assert_eq!(r.headers()[CONTENT_TYPE], FALLBACK_CONTENT_TYPE);
         let body = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
         assert_eq!(&body[..], FALLBACK_INTERNAL_BODY.as_bytes());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn success_data_that_is_not_an_object_panics_in_debug() {
+        for data in ["[1]", "null", "\"x\"", "1"] {
+            let data: serde_json::Value = serde_json::from_str(data).unwrap();
+            let shown = data.to_string();
+            let r = std::panic::catch_unwind(|| ApiSuccess(Success::ok(data)).into_response());
+            assert!(r.is_err(), "{shown}");
+        }
+        let data = serde_json::Map::new();
+        let r = ApiSuccess(Success::ok(data)).into_response();
+        assert_eq!(r.status(), StatusCode::OK);
     }
 
     const CADDY: &str = "172.30.0.10";

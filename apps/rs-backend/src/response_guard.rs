@@ -4,7 +4,8 @@
 //! - [`response_guard`] dipasang di antara middleware korelasi (luar) dan IP klien (dalam), sehingga
 //!   `X-Correlation-Id` dan log `request_completed` tetap ada untuk setiap respons. Panic di penegak atau handler
 //!   menjadi `500` (`codes::INTERNAL`). Respons galat tanpa isi JSON (penolakan ekstraktor axum, fallback polos)
-//!   diganti isi envelope; status dan header lainnya tidak berubah. Respons sukses (termasuk berkas) tidak disentuh.
+//!   diganti isi envelope dengan pasangan status dan kode yang terdaftar; header lainnya tidak berubah. Respons
+//!   sukses (termasuk berkas) tidak disentuh.
 //! - [`install_panic_hook`] mencatat hanya lokasi panic; pesannya dapat memuat data pribadi atau rahasia (ADR-010).
 //!
 //! Di luar jangkauan: permintaan yang ditolak hyper sebelum router (HTTP rusak, header terlalu besar).
@@ -12,7 +13,7 @@
 use crate::http_support::EnvelopeRenderer;
 use authn::ErrorRenderer;
 use axum::extract::{Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
+use axum::http::header::{ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
@@ -70,7 +71,9 @@ fn has_json_body(headers: &HeaderMap) -> bool {
         .is_some_and(|v| v == "application/json")
 }
 
-/// Respons galat tanpa isi JSON diganti isi envelope dengan status dan header yang sama.
+/// Respons galat tanpa isi JSON diganti isi envelope dengan header yang sama. Status mengikuti kodenya, jadi hanya
+/// pasangan yang terdaftar yang keluar: status yang punya kode tetap, 405 menjadi 404 (KU-03), status lain menjadi
+/// 400 atau 500.
 fn ensure_envelope(
     response: Response,
     renderer: &EnvelopeRenderer,
@@ -84,9 +87,9 @@ fn ensure_envelope(
     tracing::warn!(status = status.as_u16(), "bare_error_response_replaced");
     let (original, _) = response.into_parts();
     let mut out = renderer.render(error_for(status), cid);
-    *out.status_mut() = status;
     for (name, value) in &original.headers {
-        if name != CONTENT_TYPE && name != CONTENT_LENGTH {
+        // `Allow` akan membocorkan bahwa jalurnya ada (405 dijawab 404).
+        if ![CONTENT_TYPE, CONTENT_LENGTH, ALLOW].contains(name) {
             out.headers_mut().append(name.clone(), value.clone());
         }
     }
@@ -132,7 +135,7 @@ pub fn install_panic_hook() {
 mod tests {
     use super::*;
     use axum::body::Body;
-    use envelope::ApiError;
+    use envelope::codes;
 
     #[test]
     fn json_error_bodies_are_kept_as_is() {
@@ -147,11 +150,32 @@ mod tests {
         assert_eq!(out.headers().get("x-penanda").unwrap(), "asli");
     }
 
-    #[test]
-    fn every_status_maps_to_an_error_code() {
+    #[tokio::test]
+    async fn every_status_becomes_a_registered_code_and_status_pair() {
+        let registered = |s: u16| codes::ALL.iter().any(|c| c.http_status().as_u16() == s);
+        let renderer = EnvelopeRenderer::new("x");
         for s in 400u16..600 {
-            let e = error_for(StatusCode::from_u16(s).unwrap());
-            assert_eq!(e.http_status().as_u16() / 100, s / 100, "{s}");
+            let bare = Response::builder()
+                .status(s)
+                .header(ALLOW, "GET")
+                .body(Body::from("teks polos"))
+                .unwrap();
+            let out = ensure_envelope(bare, &renderer, CorrelationId::new());
+            let status = out.status();
+            let expected = match s {
+                405 => 404,
+                s if registered(s) => s,
+                s if s < 500 => 400,
+                _ => 500,
+            };
+            assert_eq!(status.as_u16(), expected, "{s}");
+            assert!(out.headers().get(ALLOW).is_none());
+            let bytes = axum::body::to_bytes(out.into_body(), 4096).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let pair = codes::ALL
+                .iter()
+                .any(|c| body["metadata"]["rc"] == c.as_str() && c.http_status() == status);
+            assert!(pair, "{s}: {body}");
         }
     }
 }

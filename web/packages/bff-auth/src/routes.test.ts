@@ -7,6 +7,7 @@ import { BffBrowser, FakeApi, ORIGIN, expectNoSecrets, json, type Sent } from ".
 import { FakeOp } from "./testing/fake-op.ts";
 import { TestClock, testEnv, testSecrets } from "./testing/fixtures.ts";
 import { MemoryBackend } from "./testing/memory-backend.ts";
+import { registry } from "./testing/registry.ts";
 
 const MENIT = 60_000;
 const secrets = testSecrets();
@@ -323,15 +324,17 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
     [401, "2001"],
     [403, "2003"],
     [404, "3001"],
-    [409, "1003"],
+    [409, "3005"],
     [413, "1005"],
     [415, "1004"],
+    [422, "1001"],
     [429, "1006"],
     [500, "9001"],
-    [502, "9003"],
+    [502, "4002"],
     [503, "9003"],
-    [504, "9003"],
+    [504, "4001"],
   ])("galat upstream %i tanpa isi JSON → format API, status tetap, isi asli tidak bocor", async (status, kode) => {
+    expect(registry().get(kode)?.http).toEqual([status]);
     const csrf = await login();
     api.next = {
       status,
@@ -348,6 +351,54 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
     expect(r.res.headers.get("content-disposition")).toBeNull();
     expect(r.res.headers.get("retry-after")).toBe("7");
     expect(r.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(status === 401);
+  });
+
+  test("405 upstream tanpa envelope → 404 3001 (KU-03)", async () => {
+    const csrf = await login();
+    api.next = { status: 405, headers: { "content-type": "text/html" }, body: "<html>" };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(404);
+    expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe("3001");
+  });
+
+  // Status tanpa baris di registry: status upstream tetap (menunggu keputusan user), kode galat umum.
+  test.each([
+    [302, "9001"],
+    [408, "1003"],
+    [501, "9001"],
+  ])("galat upstream %i di luar registry → status tetap, kode umum", async (status, kode) => {
+    const csrf = await login();
+    api.next = { status, headers: { "content-type": "text/html" }, body: "<html>rahasia" };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(status);
+    expect(r.body).not.toContain("rahasia");
+    expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe(kode);
+  });
+
+  test.each([
+    '{"error":"rahasia internal"}',
+    '{"metadata":{"rc":9001},"rahasia":1}',
+    '{"metadata":{"rc":"5000001","message":"rahasia"},"data":{}}',
+    '{"metadata":{"rc":"9001\\nrahasia"}}',
+    '["rahasia"]',
+    "null",
+    "rahasia bukan JSON",
+    "",
+  ])("galat JSON upstream bukan envelope %j → isi diganti", async (body) => {
+    const csrf = await login();
+    api.next = { status: 500, headers: { "content-type": "application/json" }, body };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(500);
+    expect(json(r.body)).toEqual({ metadata: { rc: "9001", message: "Terjadi kesalahan pada sistem" }, data: {} });
+  });
+
+  test("401 JSON bukan envelope → isi diganti dan sesi tetap diakhiri", async () => {
+    const csrf = await login();
+    api.next = { status: 401, headers: { "content-type": "application/json" }, body: "{}" };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(401);
+    expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe("2001");
+    expect(r.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(true);
   });
 
   test("berkas sukses bukan JSON (CSV) diteruskan apa adanya", async () => {

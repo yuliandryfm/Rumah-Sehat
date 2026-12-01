@@ -28,7 +28,7 @@ Respons yang sebelumnya dapat tanpa isi kini berisi: galat tak terduga (500, `90
 | `1001` | Data tidak valid | `4220001` |
 | `1003` | Permintaan tidak dapat dibaca | `4000001` |
 | `1004` | Jenis berkas tidak didukung | `4150001` |
-| `1005` | Berkas terlalu besar | `4130001` |
+| `1005` | Permintaan atau berkas terlalu besar | `4130001` |
 | `1006` | Terlalu banyak permintaan | `4290001` |
 | `2001` | Belum login atau sesi berakhir | `4010001` |
 | `2003` | Tidak diizinkan | `4030001` |
@@ -56,7 +56,8 @@ Respons yang sebelumnya dapat tanpa isi kini berisi: galat tak terduga (500, `90
 3. Galat tidak lagi dikenali dari media type; pakai status HTTP atau `rc` selain `0000`.
 4. ID untuk laporan masalah dibaca dari header `X-Correlation-Id`.
 5. Klien dibangkitkan ulang dari `openapi/`. Skema `MetaSchema` hilang; skema baru `SuccessMetadata`, `ErrorMetadata`, `EmptyData`, dan satu skema `...Data` per daftar. `next_cursor` ditandai wajib, boleh `null` (KEPUTUSAN-740).
-6. Skema antrean verifikasi perusahaan di `backoffice.json` masih salah (TD-153, sudah ada sebelum perubahan ini).
+6. Skema antrean, keputusan, dan alasan verifikasi perusahaan di `backoffice.json` masih salah (TD-153, sudah ada sebelum perubahan ini).
+7. Pembaca web (`bacaItems`, `bacaHalaman`, `bacaGalat`) memberi nilai kosong bila bentuknya salah, bukan galat (TD-154).
 
 ## 4. Per endpoint (82)
 

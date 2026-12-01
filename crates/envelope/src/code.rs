@@ -100,7 +100,7 @@ pub mod codes {
     pub const PAYLOAD_TOO_LARGE: ResponseCode = ResponseCode::new(
         "1005",
         StatusCode::PAYLOAD_TOO_LARGE,
-        "Berkas terlalu besar",
+        "Permintaan atau berkas terlalu besar",
     );
     pub const RATE_LIMITED: ResponseCode = ResponseCode::new(
         "1006",

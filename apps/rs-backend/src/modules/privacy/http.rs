@@ -1,5 +1,5 @@
 //! Handler modul `privacy` untuk API pasien (`/patient/v1`, KEPUTUSAN-120). Handler hanya membaca permintaan,
-//! memanggil satu fungsi service, dan memetakan hasil ke envelope ADR-023.
+//! memanggil satu fungsi service, dan memetakan hasil ke envelope ADR-034.
 
 use super::error::PrivacyError;
 use super::policy;
@@ -119,7 +119,7 @@ impl ConsentTextDto {
 }
 
 envelope_schema!(
-    /// Bentuk dokumentasi respons teks persetujuan (ADR-023 butir 1); isi sebenarnya `envelope::Success`.
+    /// Bentuk dokumentasi respons teks persetujuan (ADR-034 butir 1); isi sebenarnya `envelope::Success`.
     ConsentTextEnvelope {
         data: ConsentTextDto
     }

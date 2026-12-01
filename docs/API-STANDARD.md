@@ -35,11 +35,11 @@ Every response, success or failure, has exactly this shape:
 | Range | Meaning | Codes |
 | --- | --- | --- |
 | `0000` | Success | `0000` success |
-| `1xxx` | Request / validation | `1001` invalid input, `1002` missing mandatory field, `1003` invalid format |
-| `2xxx` | Auth | `2001` invalid token, `2002` token expired, `2003` access denied |
+| `1xxx` | Request / validation | `1001` invalid input, `1002` missing mandatory field, `1003` request cannot be read (KEPUTUSAN-778), `1005` request or file too large, every 413 (KEPUTUSAN-779), `1006` rate limit exceeded (KEPUTUSAN-778) |
+| `2xxx` | Auth | `2001` invalid or expired token (KEPUTUSAN-778), `2002` not used, `2003` access denied |
 | `3xxx` | Business rule | `3001` data not found, `3002` duplicate data, `3003` insufficient balance, `3004` limit exceeded |
 | `4xxx` | Third party / upstream | `4001` upstream timeout, `4002` upstream rejected, `4003` upstream unavailable |
-| `9xxx` | System | `9001` internal error, `9002` database error, `9999` unknown error |
+| `9xxx` | System | `9001` internal error, `9002` not used, `9003` service unavailable, including database errors (KEPUTUSAN-778), `9999` unknown error |
 
 Define these once, as constants or an enum, in a single file. For an error case that fits none of them, propose a new code in the right range rather than reusing an existing one for a different meaning.
 

@@ -1,6 +1,6 @@
 //! Handler profil dan alamat pasien (`/patient/v1`, F1-T56, US-105). Setiap rute berkebijakan akun pasien
 //! (`policy.rs`); token, status akun, dan sesi ditegakkan middleware crate `authz` sebelum handler.
-//! Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-023.
+//! Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-034.
 //! Profil selalu milik akun pemanggil (tanpa ID di path); alamat dicari per akun pemanggil, sehingga
 //! ID alamat orang lain = `404` yang sama dengan ID yang tidak ada (KU-03).
 

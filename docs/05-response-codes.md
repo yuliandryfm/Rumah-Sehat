@@ -59,7 +59,7 @@ Sumber: `[DOK: API-STANDARD.md]` §3 dan tabel ADR-034. Kode katalog API-STANDAR
 | `3001` | 404 | Data tidak ditemukan | Data tidak ada, **atau** ada tetapi tidak boleh diakses pengguna (KU-03, ADR-012). Percobaan akses ke data sensitif dicatat di audit trail dengan hasil "gagal" | — |
 | `3005` | 409 | Konflik status | Transisi status kalah dari transisi yang tersimpan lebih dulu, atau tidak sah dari status saat ini (AB-36) | — |
 | `3006` | 409 | Kunci idempotensi sudah dipakai dengan isi berbeda | Kunci idempotensi yang sama dikirim ulang dengan badan permintaan berbeda (ADR-014) | — |
-| `1005` | 413 | Berkas terlalu besar | Ukuran berkas atau badan permintaan melebihi batas (ADR-018) | — |
+| `1005` | 413 | Permintaan atau berkas terlalu besar | Ukuran berkas atau badan permintaan (termasuk JSON) melebihi batas (ADR-018, KEPUTUSAN-779) | — |
 | `1004` | 415 | Jenis berkas tidak didukung | Jenis berkas dari isi berkas tidak ada di daftar izin, termasuk PDF berkonten aktif yang ditolak (ADR-018 butir 6) | — |
 | `1001` | 422 | Data tidak valid | Satu atau lebih isian gagal validasi (KU-01) | `errors` per isian |
 | `1006` | 429 | Terlalu banyak permintaan | Batas laju per pengguna, per klien rekanan, atau per IP terlampaui | — |

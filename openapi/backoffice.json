@@ -5488,7 +5488,7 @@
       },
       "ContentEnvelope": {
         "type": "object",
-        "description": "Bentuk dokumentasi respons sukses satu konten (ADR-023 butir 1); isi sebenarnya `envelope::Success`.",
+        "description": "Bentuk dokumentasi respons sukses satu konten (ADR-034 butir 1); isi sebenarnya `envelope::Success`.",
         "required": [
           "metadata",
           "data"

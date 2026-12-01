@@ -2,7 +2,7 @@
 //! Setiap rute berkebijakan Super Admin (`policy::manage_admins`); token, status akun, sesi, dan sub-peran
 //! ditegakkan middleware `authz` sebelum handler, lalu use case membaca ulang hak Super Admin dari database di
 //! dalam transaksi berkunci (M-13). Handler hanya mengurai DTO, memanggil satu fungsi use case, dan memetakan
-//! hasil ke envelope ADR-023.
+//! hasil ke envelope ADR-034.
 //!
 //! Cakupan: daftar akun dan ganti sub-peran. Pembuatan akun dan penonaktifan lewat HTTP menunggu langkah 5
 //! ADR-030 (TD-26: `api` tidak boleh memegang klien `manage-users`); `AdminAccounts` untuk `api` dipasang

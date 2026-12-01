@@ -1050,7 +1050,7 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        /** @description Bentuk dokumentasi respons sukses satu konten (ADR-023 butir 1); isi sebenarnya `envelope::Success`. */
+        /** @description Bentuk dokumentasi respons sukses satu konten (ADR-034 butir 1); isi sebenarnya `envelope::Success`. */
         ContentEnvelope: {
             data: components["schemas"]["ContentDto"];
             metadata: components["schemas"]["SuccessMetadata"];

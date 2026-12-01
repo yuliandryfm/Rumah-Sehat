@@ -1,7 +1,7 @@
 //! Handler perusahaan dibuatkan Verifikator (`POST /backoffice/v1/corporate-clients`, F1-T105; US-1903).
 //! Kebijakan: sub-peran Verifikator (`policy.rs`); token, status akun, sesi, dan sub-peran ditegakkan
 //! middleware crate `authz` sebelum handler (sub-peran lain `403`, realm lain termasuk HR realm `korporat`
-//! `401`). Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-023;
+//! `401`). Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-034;
 //! teks galat pustaka (serde, sqlx) tidak pernah diteruskan karena isian memuat NPWP (Terbatas) dan email.
 
 use super::api::{

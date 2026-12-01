@@ -226,7 +226,7 @@ impl From<CatalogItem> for CatalogItemDto {
     }
 }
 
-// ---------------------------------------------------------------- bentuk dokumentasi respons (ADR-023)
+// ---------------------------------------------------------------- bentuk dokumentasi respons (ADR-034)
 
 envelope_schema!(
     /// Respons satu jenis layanan.

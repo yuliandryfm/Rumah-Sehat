@@ -12,24 +12,32 @@ export const BFF_CODES = {
   forbidden: { rc: "2003", http: 403, message: "Tidak diizinkan" },
   csrfRejected: { rc: "2005", http: 403, message: "Permintaan tidak dapat diverifikasi" },
   notFound: { rc: "3001", http: 404, message: "Data tidak ditemukan" },
-  tooLarge: { rc: "1005", http: 413, message: "Berkas terlalu besar" },
+  tooLarge: { rc: "1005", http: 413, message: "Permintaan atau berkas terlalu besar" },
   unsupportedType: { rc: "1004", http: 415, message: "Jenis berkas tidak didukung" },
+  validation: { rc: "1001", http: 422, message: "Data tidak valid" },
+  statusConflict: { rc: "3005", http: 409, message: "Konflik status" },
+  upstreamBadGateway: { rc: "4002", http: 502, message: "Layanan pihak ketiga tidak merespons dengan benar" },
+  upstreamTimeout: { rc: "4001", http: 504, message: "Layanan pihak ketiga melewati batas waktu" },
   rateLimited: { rc: "1006", http: 429, message: "Terlalu banyak permintaan" },
   internal: { rc: "9001", http: 500, message: "Terjadi kesalahan pada sistem" },
   unavailable: { rc: "9003", http: 503, message: "Layanan sedang tidak tersedia" },
 } as const;
 
 /** Kode untuk galat upstream tanpa isi JSON, menurut status HTTP-nya. */
-const UPSTREAM_CODES: Readonly<Record<number, BffCode>> = {
+export const UPSTREAM_CODES: Readonly<Record<number, BffCode>> = {
+  400: BFF_CODES.badRequest,
   401: BFF_CODES.unauthenticated,
   403: BFF_CODES.forbidden,
   404: BFF_CODES.notFound,
+  409: BFF_CODES.statusConflict,
   413: BFF_CODES.tooLarge,
   415: BFF_CODES.unsupportedType,
+  422: BFF_CODES.validation,
   429: BFF_CODES.rateLimited,
-  502: BFF_CODES.unavailable,
+  500: BFF_CODES.internal,
+  502: BFF_CODES.upstreamBadGateway,
   503: BFF_CODES.unavailable,
-  504: BFF_CODES.unavailable,
+  504: BFF_CODES.upstreamTimeout,
 };
 
 export type BffCode = (typeof BFF_CODES)[keyof typeof BFF_CODES];
@@ -72,10 +80,26 @@ export function success(data: object, correlationId: string, setCookies: readonl
 }
 
 /**
- * Isi pengganti untuk galat upstream yang bukan JSON (isi bawaan proxy atau kerangka, ADR-034). Status upstream
- * dipertahankan; kode mengikuti statusnya, status lain memakai kode galat umum.
+ * Galat upstream berformat ADR-034: JSON dengan `metadata.rc` empat digit. Isi JSON lain dianggap isi bawaan
+ * proxy atau kerangka.
  */
-export function upstreamProblem(status: number, headers: Headers, correlationId: string): Response {
+export function isEnvelopeError(body: string): boolean {
+  try {
+    const v = JSON.parse(body) as { metadata?: { rc?: unknown } } | null;
+    const rc = v?.metadata?.rc;
+    return typeof rc === "string" && /^[0-9]{4}$/.test(rc);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Isi pengganti untuk galat upstream tanpa envelope (isi bawaan proxy atau kerangka, ADR-034). Status upstream
+ * dipertahankan dengan kode yang terdaftar untuk status itu; 405 menjadi 404 (KU-03). Status tanpa baris di
+ * registry memakai kode galat umum.
+ */
+export function upstreamProblem(upstreamStatus: number, headers: Headers, correlationId: string): Response {
+  const status = upstreamStatus === 405 ? 404 : upstreamStatus;
   const code = UPSTREAM_CODES[status] ?? (status < 500 && status >= 400 ? BFF_CODES.badRequest : BFF_CODES.internal);
   const r = problem(code, correlationId);
   const out = new Headers(headers);

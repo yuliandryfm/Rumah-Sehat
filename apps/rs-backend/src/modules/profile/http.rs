@@ -1,7 +1,7 @@
 //! Handler identitas pasien (`/patient/v1`, KEPUTUSAN-120; reference implementation US-106, F1-T61).
 //! Setiap rute berkebijakan akun pasien (`policy.rs`); token, status akun, dan sesi ditegakkan middleware
 //! crate `authz` sebelum handler. Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan
-//! hasil ke envelope ADR-023. Relasi ke penerima layanan, batas NIK, dan audit ada di service.
+//! hasil ke envelope ADR-034. Relasi ke penerima layanan, batas NIK, dan audit ada di service.
 
 use super::api::{
     self as identity, ProfileError, cancel_identity_submission, create_ktp_upload_slot,

@@ -10,7 +10,8 @@
 //!   `common::assert_metode_salah`.
 //!
 //! Penanda dihitung hanya sebagai pernyataan langsung di fungsi `#[tokio::test]` tingkat berkas, tanpa `ignore` dan
-//! `cfg`; komentar dan teks tidak dihitung.
+//! `cfg`; komentar dan teks tidak dihitung. Isolasi penanda
+//! mengandaikan satu thread per test (bawaan libtest); dengan `--test-threads=1` catatan respons terbagi antartest.
 //!
 //! Di luar `assert_envelope` hanya soket mentah di identity_session, identity_password_reset_sessions,
 //! identity_support, authz_care_recipient, platform_files_download (router uji `PolicyRouter` sendiri dengan rute
@@ -515,6 +516,16 @@ fn a_text_failure_of_a_file_endpoint_fails() {
         "GET",
         "/backoffice/v1/audit-export",
         &resp(500, "text/csv", "a,b"),
+    );
+}
+
+#[test]
+#[should_panic(expected = "respons tanpa envelope")]
+fn a_file_success_with_an_undocumented_media_type_fails() {
+    common::assert_envelope(
+        "GET",
+        "/backoffice/v1/audit-export",
+        &resp(200, "text/html", "a,b"),
     );
 }
 

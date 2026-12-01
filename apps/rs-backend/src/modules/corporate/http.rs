@@ -2,7 +2,7 @@
 //! `profile::verifier_http` (reference implementation US-201). Setiap rute berkebijakan sub-peran Verifikator
 //! (`policy.rs`); token, status akun, sesi, dan sub-peran ditegakkan middleware crate `authz` sebelum handler
 //! (sub-peran lain → `403`, realm lain termasuk HR realm `korporat` → `401`). Handler hanya mengurai DTO,
-//! memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-023. Teks galat pustaka (serde, sqlx)
+//! memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-034. Teks galat pustaka (serde, sqlx)
 //! tidak pernah diteruskan.
 
 use super::api::{self as corporate, CorporateError, CorporateVerification, QueueCursor};

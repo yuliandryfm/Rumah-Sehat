@@ -72,7 +72,8 @@ fn serialize_body<T: Serialize, S: Serializer>(
 }
 
 /// Respons sukses. `data` harus berupa objek; daftar dibangun dengan [`Success::list`] atau [`Success::page`].
-/// Aturan itu dijaga `common::assert_envelope` di test backend (setiap respons) dan skema OpenAPI.
+/// Aturan itu dijaga `debug_assert!` di `ApiSuccess` (rs-backend), `common::assert_envelope` di test backend
+/// (setiap respons), dan skema OpenAPI.
 #[derive(Debug, Clone)]
 pub struct Success<T> {
     code: ResponseCode,

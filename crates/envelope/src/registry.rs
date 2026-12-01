@@ -1,4 +1,4 @@
-//! Pembaca registry `rc` dari `docs/05-response-codes.md` (§3 dan §4).
+//! Pembaca registry `rc` dari `docs/05-response-codes.md` (§3 dan §6).
 //!
 //! Dokumen itu sumber kebenaran daftar kode (ADR-034 butir 8). Pembaca ini mengurai baris tabel yang kolom
 //! pertamanya kode 4 digit dalam backtick, kolom kedua status HTTP (untuk `0000`: `200/201/202`), kolom ketiga pesan.

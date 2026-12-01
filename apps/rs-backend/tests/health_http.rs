@@ -1,4 +1,4 @@
-//! Endpoint kesehatan lewat HTTP sungguhan: envelope ADR-023, korelasi, galat tanpa kebocoran.
+//! Endpoint kesehatan lewat HTTP sungguhan: envelope ADR-034, korelasi, galat tanpa kebocoran.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

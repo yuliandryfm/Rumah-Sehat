@@ -1,6 +1,6 @@
 //! Handler modul `identity` untuk API pasien tanpa login (`/patient/v1`): pendaftaran (F1-T50) dan kirim ulang
 //! tautan verifikasi email (F1-T51). Handler membaca
-//! permintaan, memanggil satu fungsi use case, dan memetakan hasil ke envelope ADR-023.
+//! permintaan, memanggil satu fungsi use case, dan memetakan hasil ke envelope ADR-034.
 
 use super::error::RegistrationError;
 use super::policy;
@@ -138,7 +138,7 @@ pub(super) struct RegistrationAcceptedDto {
 }
 
 envelope_schema!(
-    /// Bentuk dokumentasi respons pendaftaran diterima (ADR-023 butir 1).
+    /// Bentuk dokumentasi respons pendaftaran diterima (ADR-034 butir 1).
     RegistrationAcceptedEnvelope {
         data: RegistrationAcceptedDto,
         accepted

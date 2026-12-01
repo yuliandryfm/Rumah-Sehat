@@ -206,7 +206,7 @@ pub(super) struct DeletedDto {
 }
 
 envelope_schema!(
-    /// Bentuk dokumentasi respons sukses satu konten (ADR-023 butir 1); isi sebenarnya `envelope::Success`.
+    /// Bentuk dokumentasi respons sukses satu konten (ADR-034 butir 1); isi sebenarnya `envelope::Success`.
     ContentEnvelope { data: ContentDto }
 );
 

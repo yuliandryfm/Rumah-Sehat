@@ -7,7 +7,7 @@
 //! kesalahan pemrograman → `500`, tidak pernah dilewatkan. Dengan begitu tidak ada jalur yang memperoleh
 //! [`AuthContext`] tanpa resolver akun (KU-10).
 //!
-//! Respons galat dibentuk aplikasi lewat [`ErrorRenderer`] (envelope ADR-023 dan `problem_type_base`
+//! Respons galat dibentuk aplikasi lewat [`ErrorRenderer`] (envelope ADR-034 dan `problem_type_base`
 //! milik aplikasi), karena crate `envelope` sengaja tidak bergantung pada framework HTTP.
 
 use crate::context::AuthContext;

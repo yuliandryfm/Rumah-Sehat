@@ -20,7 +20,7 @@ pub(super) struct HealthData {
 }
 
 envelope_schema!(
-    /// Bentuk dokumentasi respons sukses kesehatan (ADR-023 butir 1). Dipakai hanya untuk skema
+    /// Bentuk dokumentasi respons sukses kesehatan (ADR-034 butir 1). Dipakai hanya untuk skema
     /// OpenAPI; isi sebenarnya dibangun `envelope::Success`. Test `tests/openapi_schema_drift.rs`
     /// menjaga keduanya tetap sama.
     HealthEnvelope { data: HealthData }

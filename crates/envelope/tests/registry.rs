@@ -150,7 +150,12 @@ fn every_response_code_is_constructed_in_the_envelope_crate_and_registered() {
         // Dikecualikan: pemeriksa ini dan test negatif arch-check (memuat polanya sebagai data uji). Literal kode di code.rs
         // dibandingkan dengan dokumen; `#[should_panic]` di sana sengaja memakai kode tidak sah.
         if rel == "crates/envelope/src/code.rs" {
-            let text = text.split("#[cfg(test)]").next().unwrap();
+            // Modul test harus bagian terakhir berkas, supaya tidak ada kode setelahnya yang lolos dari pemeriksaan.
+            let (text, tests) = text.split_once("#[cfg(test)]\nmod tests {\n").unwrap();
+            assert!(
+                tests.ends_with("\n}\n") && !tests.trim_end_matches("\n}\n").contains("\n}"),
+                "kode setelah modul test di {rel}"
+            );
             for rc in constructed_codes(text) {
                 let rc = rc.unwrap_or_else(|| panic!("kode bukan literal di {rel}"));
                 assert!(reg.iter().any(|e| e.rc == rc), "{rc} tidak terdaftar");
