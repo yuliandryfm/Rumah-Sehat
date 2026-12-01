@@ -6,7 +6,7 @@ use super::policy;
 use super::service::{self, ActiveConsentText};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use crate::rate_limit::Verdict;
 use authz::PolicyRouter;
 use axum::Extension;
@@ -118,18 +118,12 @@ impl ConsentTextDto {
     }
 }
 
-/// Bentuk dokumentasi respons teks persetujuan (ADR-023 butir 1); isi sebenarnya `envelope::Success`.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct ConsentTextEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: ConsentTextDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons teks persetujuan (ADR-023 butir 1); isi sebenarnya `envelope::Success`.
+    ConsentTextEnvelope {
+        data: ConsentTextDto
+    }
+);
 
 fn fail(state: &AppState, cid: CorrelationId, e: PrivacyError) -> Response {
     if let PrivacyError::Internal(what) = &e {
