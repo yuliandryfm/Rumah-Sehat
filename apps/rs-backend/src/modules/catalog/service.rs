@@ -11,7 +11,7 @@
 
 use super::domain::{self, Margin, PackageKind};
 use super::error::CatalogError;
-use super::pricing::{EffectiveTaxRate, TaxRule};
+use super::pricing::{EffectiveTaxRate, TaxRateError};
 use super::repo::{self, CatalogRow, OfferRow, PartnerRow, PriceTerms, ServiceTypeRow, TaxRateRow};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
@@ -655,31 +655,26 @@ pub(super) async fn corporate_catalog(
 
 /// Baris `tax_rate` menjadi tarif berlaku. Kolom di luar CHECK database (tidak seharusnya terjadi) = galat internal,
 /// bukan tarif tebakan (gagal-tertutup, KEPUTUSAN-682).
-fn to_effective_tax_rate(row: TaxRateRow) -> Result<EffectiveTaxRate, CatalogError> {
-    let Some(rule) = TaxRule::from_columns(row.rate_bp, &row.rounding_mode, &row.calculation_basis)
-    else {
-        tracing::error!(tax_rate_id = %row.id, "tax_rate_row_invalid");
-        return Err(CatalogError::Internal("tax_rate_row_invalid"));
-    };
-    Ok(EffectiveTaxRate {
-        id: row.id,
-        tax_code: row.tax_code,
-        display_label: row.display_label,
-        rule,
-        effective_from: row.effective_from,
-    })
+fn to_effective_tax_rate(row: TaxRateRow) -> Result<EffectiveTaxRate, TaxRateError> {
+    let id = row.id;
+    EffectiveTaxRate::from_columns(id, row.tax_code, row.rate_bp, row.effective_from).ok_or_else(
+        || {
+            tracing::error!(tax_rate_id = %id, "tax_rate_row_invalid");
+            TaxRateError::Catalog(CatalogError::Internal("tax_rate_row_invalid"))
+        },
+    )
 }
 
-/// Tarif pajak PB-21 yang berlaku pada instan `at` (DD A6.8). `None` = belum diatur Keuangan; pemanggil wajib menolak
-/// membuat ringkasan harga, tidak menganggap pajak 0% (KEPUTUSAN-682).
+/// Tarif PPN PB-21 yang berlaku pada instan `at` (DD A6.8). Tanpa baris berlaku = [`TaxRateError::NotSet`], tidak pernah 0%
+/// (KEPUTUSAN-673 butir 5, KEPUTUSAN-682).
 pub(super) async fn effective_tax_rate(
     conn: &mut PgConnection,
     at: OffsetDateTime,
-) -> Result<Option<EffectiveTaxRate>, CatalogError> {
-    repo::effective_tax_rate(conn, at)
+) -> Result<EffectiveTaxRate, TaxRateError> {
+    let row = repo::effective_tax_rate(conn, at)
         .await?
-        .map(to_effective_tax_rate)
-        .transpose()
+        .ok_or(TaxRateError::NotSet)?;
+    to_effective_tax_rate(row)
 }
 
 #[cfg(test)]

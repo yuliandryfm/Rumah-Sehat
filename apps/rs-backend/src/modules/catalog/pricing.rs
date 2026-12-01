@@ -1,183 +1,113 @@
-//! Tarif pajak PB-21 modul `catalog` tanpa I/O (EN-24; T1 harga dan margin, ADR-015): aturan bertipe dari satu baris
-//! `tax_rate` (DD A6.8) yang diisi Keuangan, tanpa nilai bawaan (KEPUTUSAN-680).
+//! Tarif PPN PB-21 modul `catalog` tanpa I/O (EN-24; T1 harga dan margin, ADR-015): satu baris `tax_rate` (DD A6.8)
+//! yang diisi Keuangan, tanpa nilai bawaan (KEPUTUSAN-673).
 //!
-//! Penghitungan pajak sengaja TIDAK ada: jenis pajak, tarif, cara pembulatan, dan arti dasar hitung `[TIDAK DIKETAHUI]`
-//! (sisa PT-28; KEPUTUSAN-669, KEPUTUSAN-684).
+//! Penghitungan pajak sengaja TIDAK ada di EN-24 (task terpisah, KEPUTUSAN-738). Tanpa tarif berlaku = galat
+//! [`TaxRateError::NotSet`], tidak pernah 0% (KEPUTUSAN-673 butir 5, KEPUTUSAN-682).
 
+use super::error::CatalogError;
 use foundation::Uuid;
+use std::fmt;
 use time::OffsetDateTime;
 
-/// Tarif paling tinggi dalam basis poin (batas teknis sementara, KEPUTUSAN-680, KEPUTUSAN-681).
+/// Tarif paling tinggi dalam basis poin (batas teknis, KEPUTUSAN-681).
 const RATE_BP_MAX: i32 = 10_000;
 
-/// Kode cara pembulatan (`tax_rate.rounding_mode`). Himpunan nilainya pilihan teknis sementara (KEPUTUSAN-680); cara
-/// pembulatan pajak `[TIDAK DIKETAHUI]` (sisa PT-28) dan tidak diterapkan di sini.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaxRounding {
-    /// Kode `half_up`.
-    HalfUp,
-    /// Kode `floor`.
-    Floor,
-    /// Kode `ceiling`.
-    Ceiling,
-}
+/// Satu-satunya kode pajak (CHECK `ck_tax_rate_tax_code`, KEPUTUSAN-738).
+const TAX_CODE_PPN: &str = "ppn";
 
-impl TaxRounding {
-    /// Kode di database (CHECK `ck_tax_rate_rounding_mode`).
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::HalfUp => "half_up",
-            Self::Floor => "floor",
-            Self::Ceiling => "ceiling",
-        }
-    }
-
-    /// Mengurai kode database; kode tidak dikenal = `None`.
-    pub fn parse(code: &str) -> Option<Self> {
-        match code {
-            "half_up" => Some(Self::HalfUp),
-            "floor" => Some(Self::Floor),
-            "ceiling" => Some(Self::Ceiling),
-            _ => None,
-        }
-    }
-}
-
-/// Kode dasar hitung (`tax_rate.calculation_basis`). Himpunan nilainya pilihan teknis sementara (KEPUTUSAN-680); arti
-/// kedua kode `[TIDAK DIKETAHUI]` (sisa PT-28) dan tidak diterapkan di sini.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaxBasis {
-    /// Kode `per_unit`.
-    PerUnit,
-    /// Kode `per_order`.
-    PerOrder,
-}
-
-impl TaxBasis {
-    /// Kode di database (CHECK `ck_tax_rate_calculation_basis`).
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::PerUnit => "per_unit",
-            Self::PerOrder => "per_order",
-        }
-    }
-
-    /// Mengurai kode database; kode tidak dikenal = `None`.
-    pub fn parse(code: &str) -> Option<Self> {
-        match code {
-            "per_unit" => Some(Self::PerUnit),
-            "per_order" => Some(Self::PerOrder),
-            _ => None,
-        }
-    }
-}
-
-/// Aturan pajak yang berlaku: tarif, pembulatan, dan dasar hitung dari satu baris `tax_rate`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TaxRule {
-    rate_bp: i32,
-    rounding: TaxRounding,
-    basis: TaxBasis,
-}
-
-impl TaxRule {
-    /// Aturan dengan tarif 0..=10000 basis poin; di luar itu `None` (ditolak, tidak dipotong).
-    pub fn new(rate_bp: i32, rounding: TaxRounding, basis: TaxBasis) -> Option<Self> {
-        (0..=RATE_BP_MAX).contains(&rate_bp).then_some(Self {
-            rate_bp,
-            rounding,
-            basis,
-        })
-    }
-
-    /// Dari kolom `tax_rate`; kombinasi di luar CHECK database = `None` (gagal-tertutup).
-    pub fn from_columns(
-        rate_bp: i32,
-        rounding_mode: &str,
-        calculation_basis: &str,
-    ) -> Option<Self> {
-        Self::new(
-            rate_bp,
-            TaxRounding::parse(rounding_mode)?,
-            TaxBasis::parse(calculation_basis)?,
-        )
-    }
-
-    /// Tarif dalam basis poin.
-    pub const fn rate_bp(self) -> i32 {
-        self.rate_bp
-    }
-
-    /// Cara pembulatan.
-    pub const fn rounding(self) -> TaxRounding {
-        self.rounding
-    }
-
-    /// Dasar hitung.
-    pub const fn basis(self) -> TaxBasis {
-        self.basis
-    }
-}
-
-/// Tarif pajak PB-21 yang berlaku pada suatu instan (satu baris `tax_rate`, DD A6.8). Penyalinan ke
-/// harga terkunci menunggu sisa PT-28 (KEPUTUSAN-669, TD-123).
+/// Tarif PPN PB-21 yang berlaku pada suatu instan (satu baris `tax_rate`, DD A6.8). Penyalinan ke harga terkunci tertahan
+/// (KEPUTUSAN-669, TD-123).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveTaxRate {
     /// ID baris `tax_rate`.
     pub id: Uuid,
-    /// Kode jenis pajak.
+    /// Kode jenis pajak, selalu `ppn`.
     pub tax_code: String,
-    /// Label baris pajak di ringkasan harga.
-    pub display_label: String,
-    /// Tarif, pembulatan, dan dasar hitung.
-    pub rule: TaxRule,
+    /// Tarif dalam basis poin, 0..=10000. Tarif 0 yang diisi Keuangan berbeda dari tarif yang belum diatur.
+    pub rate_bp: i32,
     /// Mulai berlaku.
     pub effective_from: OffsetDateTime,
+}
+
+impl EffectiveTaxRate {
+    /// Dari kolom `tax_rate`; nilai di luar CHECK database = `None` (ditolak, tidak dipotong).
+    pub(super) fn from_columns(
+        id: Uuid,
+        tax_code: String,
+        rate_bp: i32,
+        effective_from: OffsetDateTime,
+    ) -> Option<Self> {
+        (tax_code == TAX_CODE_PPN && (0..=RATE_BP_MAX).contains(&rate_bp)).then_some(Self {
+            id,
+            tax_code,
+            rate_bp,
+            effective_from,
+        })
+    }
+}
+
+/// Tarif berlaku tidak dapat diberikan. Tidak ada varian yang berarti "tanpa pajak".
+#[derive(Debug)]
+pub enum TaxRateError {
+    /// Keuangan belum mengatur tarif yang berlaku; pesanan ditolak (KEPUTUSAN-673 butir 5). Kode respons milik US-801.
+    NotSet,
+    /// Database tidak tersedia atau baris di luar CHECK.
+    Catalog(CatalogError),
+}
+
+impl fmt::Display for TaxRateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotSet => f.write_str("tarif pajak belum diatur"),
+            Self::Catalog(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for TaxRateError {}
+
+impl From<sqlx::Error> for TaxRateError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Catalog(e.into())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use foundation::new_id;
 
-    // Tarif di test ini nilai sintetis, bukan tarif pajak sungguhan (sisa PT-28).
-    fn rule(bp: i32, rounding: TaxRounding, basis: TaxBasis) -> TaxRule {
-        TaxRule::new(bp, rounding, basis).unwrap()
-    }
-
+    // Tarif di test ini nilai sintetis, bukan tarif pajak sungguhan.
     #[test]
-    fn rule_columns_must_match_the_database_check() {
-        assert_eq!(
-            TaxRule::from_columns(7_777, "half_up", "per_order"),
-            Some(rule(7_777, TaxRounding::HalfUp, TaxBasis::PerOrder))
-        );
-        let r = rule(0, TaxRounding::Floor, TaxBasis::PerUnit);
-        assert_eq!(
-            (r.rate_bp(), r.rounding(), r.basis()),
-            (0, TaxRounding::Floor, TaxBasis::PerUnit)
-        );
-        for (bp, mode, basis) in [
-            (-1, "half_up", "per_order"),
-            (10_001, "half_up", "per_order"),
-            (100, "HALF_UP", "per_order"),
-            (100, "bankers", "per_order"),
-            (100, "half_up", "per_line"),
-            (100, "", ""),
-        ] {
+    fn rate_columns_must_match_the_database_check() {
+        let at = OffsetDateTime::UNIX_EPOCH;
+        for bp in [0, 1, 7_777, 10_000] {
+            let id = new_id();
+            let got = EffectiveTaxRate::from_columns(id, "ppn".into(), bp, at).unwrap();
             assert_eq!(
-                TaxRule::from_columns(bp, mode, basis),
-                None,
-                "{bp} {mode} {basis}"
+                (
+                    got.id,
+                    got.tax_code.as_str(),
+                    got.rate_bp,
+                    got.effective_from
+                ),
+                (id, "ppn", bp, at)
             );
         }
-        for m in [
-            TaxRounding::HalfUp,
-            TaxRounding::Floor,
-            TaxRounding::Ceiling,
+        for (code, bp) in [
+            ("ppn", -1),
+            ("ppn", 10_001),
+            ("ppn", i32::MIN),
+            ("ppn", i32::MAX),
+            ("PPN", 7_777),
+            ("pph", 7_777),
+            ("", 7_777),
         ] {
-            assert_eq!(TaxRounding::parse(m.as_str()), Some(m));
-        }
-        for b in [TaxBasis::PerUnit, TaxBasis::PerOrder] {
-            assert_eq!(TaxBasis::parse(b.as_str()), Some(b));
+            assert_eq!(
+                EffectiveTaxRate::from_columns(new_id(), code.into(), bp, at),
+                None,
+                "{code} {bp}"
+            );
         }
     }
 }

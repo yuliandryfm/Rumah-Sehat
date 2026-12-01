@@ -1,6 +1,7 @@
 -- db/migrations/app/20261201500000_catalog_tax_rate.sql
--- EN-24 (CR-013, KEPUTUSAN-185): tarif pajak berlaku-mulai PB-21. Pajak dihitung dari (harga rekanan + margin)
--- setelah margin diterapkan, ditambahkan ke total, dan tampil sebagai baris terpisah (AB-10a). Tabel: tax_rate (A6.8).
+-- EN-24 (CR-013, KEPUTUSAN-185): tarif PPN berlaku-mulai PB-21. Dasar pajak = total pesanan tanpa ongkos kirim dan
+-- biaya lain (KEPUTUSAN-673, KEPUTUSAN-676); pajak tampil sebagai baris terpisah. PRD AB-10a/PB-21 masih memuat rumus lama
+-- (pertentangan untuk user, TD-121). Tabel: tax_rate (A6.8).
 --
 -- Modul kritis T1 (harga dan margin, file migrasi skema dan hak role database; ADR-003, ADR-008, ADR-015): review
 -- DBA + keamanan.
@@ -9,13 +10,13 @@
 -- Maju saja (ADR-019).
 --
 -- Ketentuan:
--- - Jenis pajak, tarif, cara pembulatan, dasar hitung per unit atau per pesanan, dan batas nilai yang sah
---   [TIDAK DIKETAHUI] (sisa PT-28, gerbang G-10). Karena itu semuanya kolom yang diisi Keuangan, bukan angka di kode
---   (KEPUTUSAN-680, KEPUTUSAN-681). Tidak ada nilai awal: tanpa baris berlaku, ringkasan harga tidak dapat dibuat
---   (gagal-tertutup, KEPUTUSAN-682). Endpoint tulis milik US-812 AC4.
+-- - Pajak = PPN, tarif diatur Keuangan lewat BackOffice, tidak ada tarif di kode (KEPUTUSAN-673). Pembulatan (rupiah
+--   terdekat, tepat setengah ke atas) dan dasar hitung (total pesanan) sudah tetap (KEPUTUSAN-673, KEPUTUSAN-676) dan teks
+--   baris "Pajak PPN" tetap (bacaan penyusun atas KEPUTUSAN-675), sehingga bukan kolom (KEPUTUSAN-738). Tidak ada nilai awal: tanpa baris berlaku, pesanan
+--   ditolak (KEPUTUSAN-673 butir 5, KEPUTUSAN-682). Endpoint tulis milik US-812 AC4.
+-- - Tanpa kolom bebas pajak: kena/bebas adalah tanda per layanan (KEPUTUSAN-674, task terpisah).
 -- - Satu deret berlaku-mulai untuk seluruh platform (PB-21 satu parameter): unik per effective_from di antara baris
---   yang belum terhapus. Tarif berbeda per jenis layanan atau produk [TIDAK DIKETAHUI]; bila kelak dibutuhkan, kolom
---   lingkup ditambahkan lewat migrasi expand (TD-120).
+--   yang belum terhapus. Satu tarif PPN (KEPUTUSAN-673).
 -- - rate_bp dalam basis poin (0..10000 = 0%..100%), sama dengan margin_rule.percent_bp (A6.1). Batas 0..10000 batas
 --   teknis, bukan batas bisnis (US-812 AC4 batas nilai [TIDAK DIKETAHUI]).
 -- - Pola §0.8: perubahan tarif = baris baru; baris yang sudah berlaku tidak dapat diubah atau dihapus lunak (trigger
@@ -35,7 +36,7 @@ END $$;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '15min';
 
--- A6.8 tax_rate (M, berlaku-mulai): tarif pajak PB-21 atas (harga rekanan + margin), diatur Keuangan.
+-- A6.8 tax_rate (M, berlaku-mulai): tarif PPN PB-21, diatur Keuangan.
 CREATE TABLE app.tax_rate (
   id                uuid        NOT NULL,
   created_at        timestamptz NOT NULL DEFAULT now(),
@@ -46,10 +47,7 @@ CREATE TABLE app.tax_rate (
   deleted_by        uuid        NULL,
   delete_reason     text        NULL,
   tax_code          text        NOT NULL,
-  display_label     text        NOT NULL,
   rate_bp           integer     NOT NULL,
-  rounding_mode     text        NOT NULL,
-  calculation_basis text        NOT NULL,
   effective_from    timestamptz NOT NULL,
   CONSTRAINT pk_tax_rate PRIMARY KEY (id),
   CONSTRAINT fk_tax_rate_created_by FOREIGN KEY (created_by) REFERENCES app.account (id),
@@ -59,15 +57,9 @@ CREATE TABLE app.tax_rate (
     (deleted_at IS NULL AND deleted_by IS NULL AND delete_reason IS NULL)
     OR (deleted_at IS NOT NULL AND delete_reason IS NOT NULL)),
   CONSTRAINT ck_tax_rate_reason_length CHECK (delete_reason IS NULL OR char_length(delete_reason) <= 500),
-  -- Kode jenis pajak untuk jurnal dan laporan (jenis pajak [TIDAK DIKETAHUI], sisa PT-28): bentuk mesin saja.
-  CONSTRAINT ck_tax_rate_tax_code_format CHECK (tax_code ~ '^[a-z][a-z0-9_]{0,31}$'),
-  -- Label baris pajak yang tampil di ringkasan harga (AB-10a "baris terpisah").
-  CONSTRAINT ck_tax_rate_display_label_length CHECK (char_length(btrim(display_label)) BETWEEN 1 AND 60),
-  CONSTRAINT ck_tax_rate_rate_bp CHECK (rate_bp BETWEEN 0 AND 10000),
-  -- Cara pembulatan [TIDAK DIKETAHUI] (AB-10a): dipilih Keuangan saat mengatur tarif. Nominal pajak selalu >= 0.
-  CONSTRAINT ck_tax_rate_rounding_mode CHECK (rounding_mode IN ('half_up','floor','ceiling')),
-  -- Dasar hitung per unit atau per pesanan [TIDAK DIKETAHUI] (AB-10a): dipilih Keuangan saat mengatur tarif.
-  CONSTRAINT ck_tax_rate_calculation_basis CHECK (calculation_basis IN ('per_unit','per_order'))
+  -- Selalu PPN (KEPUTUSAN-673, KEPUTUSAN-738); pajak lain kelak = ganti CHECK lewat migrasi.
+  CONSTRAINT ck_tax_rate_tax_code CHECK (tax_code = 'ppn'),
+  CONSTRAINT ck_tax_rate_rate_bp CHECK (rate_bp BETWEEN 0 AND 10000)
 );
 -- Satu tarif per waktu berlaku (§0.8 butir 3); index ini juga melayani pencarian tarif berlaku pada instan t.
 CREATE UNIQUE INDEX uqp_tax_rate_effective_from
