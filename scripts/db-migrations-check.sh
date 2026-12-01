@@ -551,6 +551,18 @@ ALTER ROUTINE app . $f_n2() RENAME TO x;" "$fn_n2"
 DROP FUNCTION app.fn_x(), app.$f_n2() CASCADE;" "$drop_n2"
     kasus "N2 DROP $f_n2 tetap ditolak di berkas util" app 20990101000000_util_n2l.sql "$PENJAGA_APP
 DROP ROUTINE app.$f_n2() CASCADE;" "$drop_n2"
+    # Positif: migrasi util yang direview tetap dapat mengganti fungsi penjaga (§11.4).
+    no=$((no + 1))
+    d="$KERJA/statis-neg-$no"
+    mkdir -p "$d"
+    printf '%s\n' "$PENJAGA_APP
+CREATE OR REPLACE FUNCTION app.$f_n2() RETURNS trigger LANGUAGE plpgsql AS \$f\$ BEGIN RETURN NULL; END \$f\$;" >"$d/20990101000000_util_n2m.sql"
+    t="$(temuan_statis "$d" app)"
+    if [ -z "$t" ]; then
+      tandai lulus "POS statis: N2 CREATE OR REPLACE $f_n2 di berkas util tidak ditolak"
+    else
+      tandai gagal "POS statis: N2 CREATE OR REPLACE $f_n2 di berkas util ditolak: $t"
+    fi
   done
   # Penjaga urutan berkas lanjutan (butir 3b): dua berkas, berkas kedua rusak.
   kasus_lanjutan "berkas lanjutan tanpa pemeriksaan urutan" "$PENJAGA_APP" "penjaga lanjutan tanpa pemeriksaan urutan"
