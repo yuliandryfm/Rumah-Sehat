@@ -2,7 +2,7 @@
 
 Source: the user's instruction in the terminal session, 2026-12-01. The rules below are the user's text, unchanged in meaning. Added by Claude: the status note, the headings, and the "Open points" section.
 
-> **Status: target, not implemented.** The running API follows ADR-023 and `docs/05-response-codes.md` (approved at gates 4 and 5). Where this document and ADR-023 disagree, the code keeps following ADR-023 until the user approves the replacement and the rollout (Phase 1 report, 2026-12-01). Agents must not implement this document from this file alone.
+> **Status: approved by the user on 2026-12-01 (KEPUTUSAN-678, ADR-034), not implemented.** The running `/v1` API still follows ADR-023. The new format goes in `/v2` only. Code work starts after the tax, payments, journal and email branches are merged. ADR-034 lists the approved exceptions, which win over this file where they differ.
 
 ## 1. Target format
 
@@ -60,15 +60,6 @@ For every endpoint, on a success path and at least one failure path: `metadata.r
 - No deploy, push, or migration as part of this change. Small local commits, one module per commit.
 - Anything ambiguous is asked, not guessed.
 
-## 7. Open points (not decided)
+## 7. Resolved points
 
-These come from the Phase 1 inventory. None has been resolved, and none changes a rule above.
-
-| # | Open point |
-| --- | --- |
-| 1 | Replacing ADR-023 and the 44 registered `response_code` values needs the user's approval and an ADR. |
-| 2 | Rule 4 needs `page` and `total`; the 7 paginated lists use cursors (`next_cursor`, `has_more`) and have no total, and section 4 says queries do not change. |
-| 3 | 2 endpoints return files on success (audit export CSV, public content images), so their success bodies cannot be a JSON envelope. |
-| 4 | Existing payload elements with no place in this format: `correlation_id`, RFC 9457 `type` and `instance`, per-field `errors[].code`. |
-| 5 | Language of `metadata.message`: the running API answers in Indonesian (ADR-023 item 4), the example here is English. |
-| 6 | 405 is answered as 404 today, so that "does not exist" and "not allowed" cannot be told apart (KU-03). |
+All six open points from the Phase 1 report were decided by the user ("use your recommendation for all questions"): see ADR-034 (versioning, health unchanged, cursor pagination, dropped fields, file endpoints, Indonesian messages, `application/json` errors, 404 for 405).

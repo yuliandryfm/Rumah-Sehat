@@ -793,6 +793,12 @@ Keputusan teknis: KEPUTUSAN-531–535, ASUMSI-03–05. Pertanyaan ke user: Q-1�
 
 Status: **Tanggal disetujui** (gerbang 2027-01-15, target antara 2026-12-15). Q-1–Q-5 dan Q-7 ditanyakan satu per satu; phase plan v0.6 diterapkan setelah itu (dokumen CR §12).
 
+### CR-050: Format respons API v2 (`metadata` + `data`, `rc` 4 digit)
+
+Diajukan: 2026-12-01 `[USER]` (terminal). Disetujui: 2026-12-01 (KEPUTUSAN-678, ADR-034). Tingkat ketelitian: T1 (menyentuh `authz`, `authn`, BFF). Nomor CR-049 dipakai rancangan pajak (belum masuk repo).
+
+Status: langkah dokumen selesai di cabang lokal `api-v2`. Langkah kode **menunggu** penggabungan pajak, pembayaran, jurnal, dan email. Tidak di-deploy dan tidak di-push; cabang `api-v2` hanya digabung atas persetujuan user.
+
 ### CR-048: Kode masuk lewat WhatsApp untuk semua pengguna; aplikasi authenticator (TOTP) tidak dipakai
 
 Diajukan: 2026-11-30 (Telegram, diteruskan orkestrator). Tingkat ketelitian: T1 (autentikasi, sesi, MFA; mengubah ADR-011 yang sudah Diterima).
