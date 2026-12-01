@@ -799,6 +799,8 @@ Diajukan: 2026-12-01 `[USER]` (terminal). Disetujui: 2026-12-01 (KEPUTUSAN-678, 
 
 Status: langkah dokumen selesai di cabang lokal `api-standard`. Langkah kode dikerjakan sejak 2026-12-01 (KEPUTUSAN-739 `[USER]`), per modul, lalu satu commit peralihan (backend, OpenAPI, BFF, web). Tidak di-deploy dan tidak di-push; cabang `api-standard` hanya digabung atas persetujuan user.
 
+Commit kode: `24cbb2b` (kode, penjaga respons, panic), `193ac2d` platform, `4f0e084` privacy, `40e1502` identity, `0eeb42c` profile, `1cb4412` corporate, `cb588f9` catalog, `14ee72f` content_support, `d726bd6` audit_log, `94a8178` persiapan web, `54a4826` peralihan. Belum: test cakupan per endpoint (`docs/API-STANDARD.md` §5), review T1, dan merge.
+
 ### CR-048: Kode masuk lewat WhatsApp untuk semua pengguna; aplikasi authenticator (TOTP) tidak dipakai
 
 Diajukan: 2026-11-30 (Telegram, diteruskan orkestrator). Tingkat ketelitian: T1 (autentikasi, sesi, MFA; mengubah ADR-011 yang sudah Diterima).
