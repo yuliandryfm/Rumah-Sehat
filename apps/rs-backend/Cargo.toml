@@ -72,9 +72,11 @@ base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
 authn = { path = "../../crates/authn", features = ["testing"] }
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "time"] }
 time = { version = "=0.3.55", default-features = false, features = ["std", "macros"] }
-# Pustaka jurnal US-803 irisan 1 (crates/ledger): dipakai test DB jurnal; pindah ke [dependencies] saat repository
-# jurnal modul payment dibuat (irisan 2).
+# Pustaka jurnal US-803 (crates/ledger) dan penulis jurnal (crates/ledger-store, KEPUTUSAN-704): dipakai test DB
+# jurnal. Fitur `testing` membuka gerbang kolom rujukan TD-131 hanya di test (database sekali pakai); pemanggil
+# produksi kelak memasang ledger-store di [dependencies] TANPA fitur itu.
 ledger = { path = "../../crates/ledger" }
+ledger-store = { path = "../../crates/ledger-store", features = ["testing"] }
 
 # Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
 [lints]

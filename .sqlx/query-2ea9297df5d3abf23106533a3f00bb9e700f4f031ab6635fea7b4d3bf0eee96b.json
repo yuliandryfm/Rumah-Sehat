@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, entry_type, reverses_journal_entry_id, occurred_at, description, total_debit_idr FROM app.journal_entry WHERE idempotency_key = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "entry_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "entry_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reverses_journal_entry_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "reverses_journal_entry_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "occurred_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "total_debit_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "journal_entry",
+            "name": "total_debit_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2ea9297df5d3abf23106533a3f00bb9e700f4f031ab6635fea7b4d3bf0eee96b"
+}

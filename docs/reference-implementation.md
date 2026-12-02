@@ -119,6 +119,7 @@ Pola test negatif tambahan yang dipakai di modul ini:
 - [ ] `ResponseCode` baru hanya di `error.rs` modul, terdaftar di `docs/05-response-codes.md`; OpenAPI dibangkitkan ulang dan dikomit.
 - [ ] Lima skenario penolakan (§10) pada semua endpoint baru, ditambah skenario negatif modul T1 (coding-standards §7.3 tabel).
 - [ ] Waktu lewat `Clock` yang dapat diatur; tanpa `unwrap`/`expect` di kode non-test (lint workspace).
+- [ ] Posting jurnal (A13) hanya lewat `ledger_store::post_entry`/`reverse_entry` di dalam `audit::in_audited_tx`, dan event E-08 yang dikembalikan ikut diteruskan (KEPUTUSAN-705). Berkas pemanggil terdaftar di `audit-event-coverage.toml` dengan kode E08 dan test kelengkapan (arch-check `audit-coverage`). `source_id` di `ledger::new_entry` = `id` baris buatan server, tidak pernah dari masukan klien (KEPUTUSAN-709, TD-166). `ledger-store` dipasang tanpa fitur `testing` di `[dependencies]` (arch-check `test-feature`).
 - [ ] `bash scripts/verify.sh` hijau, tanpa `--no-verify`; backlog dan `docs/traceability.md` diperbarui di task yang sama.
 
 ## 12. Pengukuran kecepatan awal (RT-24)

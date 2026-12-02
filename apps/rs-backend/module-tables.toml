@@ -68,12 +68,10 @@ tables = [
   "tax_rate",
 ]
 
-# A13 jurnal berpasangan (US-803 irisan 1, CR-047): modul Pembayaran (docs/04-arsitektur.md §3 "Adaptor PG, notifikasi
-# PG, jurnal, ..."; kode modul 08). Aturan keseimbangan dan pembalik di crates/ledger (tanpa SQL); SQL di repository
-# modul payment (irisan 2).
-# A12 notifikasi payment gateway (US-802 slice 1, CR-047) di modul yang sama.
+# A12 notifikasi payment gateway (US-802 slice 1, CR-047): modul Pembayaran (kode modul 08). Tabel jurnal A13 TIDAK
+# di sini: dimiliki crate ledger-store (lihat [crates.ledger-store] di bawah, KEPUTUSAN-704).
 [modules.payment]
-tables = ["journal_account", "journal_entry", "journal_line", "payment_gateway_notification"]
+tables = ["payment_gateway_notification"]
 
 # Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login
 # rs_audit_reader_login), tanpa tabel database aplikasi.
@@ -107,3 +105,9 @@ tables = ["data_key", "data_key_retention_anchor"]
 # platform-jobs"); modul platform dan modul lain memakai API crate itu.
 [crates.platform-jobs]
 tables = ["job"]
+
+# A13 jurnal berpasangan (US-803, ADR-015 butir 4; KEPUTUSAN-704): satu-satunya penulis tabel jurnal adalah crate
+# ledger-store, sehingga SQL jurnal di modul mana pun (termasuk payment) ditolak test arsitektur. Aturan jurnal di
+# crates/ledger (tanpa SQL).
+[crates.ledger-store]
+tables = ["journal_account", "journal_entry", "journal_line"]

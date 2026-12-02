@@ -34,8 +34,8 @@ SELECT pg_temp.uji_nol('A13 trigger persis per tabel (penolak T, kunci kolom ide
   ARRAY(SELECT format('%s: %s', v.t, coalesce(g.k, '<tanpa trigger>'))
           FROM (VALUES
             ('journal_account', 'tg_journal_account_immutable_identity'),
-            ('journal_entry', 'tg_journal_entry_balanced,tg_journal_entry_reject_truncate,tg_journal_entry_reject_ud'),
-            ('journal_line', 'tg_journal_line_balanced,tg_journal_line_reject_truncate,tg_journal_line_reject_ud')) v(t, harap)
+            ('journal_entry', 'tg_journal_entry_balanced,tg_journal_entry_reject_truncate,tg_journal_entry_reject_ud,tg_journal_entry_server_time'),
+            ('journal_line', 'tg_journal_line_balanced,tg_journal_line_reject_truncate,tg_journal_line_reject_ud,tg_journal_line_server_time')) v(t, harap)
           LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
                               WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) g ON true
          WHERE g.k IS DISTINCT FROM v.harap));
@@ -64,6 +64,22 @@ SELECT pg_temp.uji_nol('A13 fungsi keseimbangan: plpgsql, milik rs_migration, EX
     SELECT 1 FROM pg_proc p
      WHERE p.oid = to_regprocedure('app.fn_journal_entry_balanced()')
        AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql')
+       AND p.proowner = 'rs_migration'::regrole AND p.proacl IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner))));
+-- tgtype 7 = ROW | BEFORE | INSERT.
+SELECT pg_temp.uji_nol('A13 trigger jam server: BEFORE INSERT FOR EACH ROW, aktif, tanpa argumen, fungsi app.fn_journal_server_time',
+  ARRAY(SELECT format('%s.%s', v.t, v.n)
+          FROM (VALUES ('app.journal_entry', 'tg_journal_entry_server_time'), ('app.journal_line', 'tg_journal_line_server_time')) v(t, n)
+          LEFT JOIN pg_trigger g ON g.tgrelid = v.t::regclass AND g.tgname = v.n
+         WHERE g.oid IS NULL OR g.tgenabled <> 'O' OR g.tgtype <> 7 OR g.tgnargs <> 0
+            OR g.tgfoid <> to_regprocedure('app.fn_journal_server_time()')));
+SELECT pg_temp.uji_nol('A13 fungsi jam server: plpgsql, SECURITY INVOKER, search_path tetap, milik rs_migration, EXECUTE hanya pemilik',
+  ARRAY(SELECT 'fungsi tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+     WHERE p.oid = to_regprocedure('app.fn_journal_server_time()')
+       AND p.prorettype = 'trigger'::regtype AND NOT p.prosecdef
+       AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql')
+       AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
        AND p.proowner = 'rs_migration'::regrole AND p.proacl IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner))));
 SELECT pg_temp.uji_nol('A13 CHECK keseimbangan kepala dan nominal baris',
@@ -399,6 +415,31 @@ SELECT pg_temp.uji_tolak('A13 NEG relay audit membaca jurnal', 'rs_audit_relay_l
   $q$SELECT id FROM app.journal_entry$q$, '42501', 'permission denied for table journal_entry');
 SELECT pg_temp.uji_tolak('A13 NEG pekerja privasi membaca baris jurnal', 'rs_privacy_worker_login',
   $q$SELECT amount_idr FROM app.journal_line$q$, '42501', 'permission denied for table journal_line');
+-- created_at jam server (KEPUTUSAN-708, KEPUTUSAN-786): nilai yang dikirim pemanggil, mundur maupun maju, diganti
+-- now() (awal transaksi uji) untuk role aplikasi dan pemilik skema; occurred_at tidak disentuh.
+SELECT pg_temp.uji_boleh('A13 rs_api menulis jurnal dengan created_at buatan', 'rs_api',
+  $q$INSERT INTO app.journal_entry (id, created_at, entry_type, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1360', '2020-01-01 00:00+00', 'payment_received', '2026-12-04 09:00+07', 'Jam server (rs_api)', 50, 50, 'uji:a13:jam-60');
+     INSERT INTO app.journal_line (id, created_at, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1360001', '2020-01-01 00:00+00', '00000000-0000-7000-8000-0000000a1360', 1, '00000000-0000-7000-8000-0000000a1311', 'debit', 50, '2026-12-04 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1360002', '2099-01-01 00:00+00', '00000000-0000-7000-8000-0000000a1360', 2, '00000000-0000-7000-8000-0000000a1313', 'credit', 50, '2026-12-04 09:00+07')$q$);
+SELECT pg_temp.uji_boleh('A13 pemilik skema menulis jurnal dengan created_at buatan', 'rs_migration',
+  $q$INSERT INTO app.journal_entry (id, created_at, entry_type, occurred_at, description, total_debit_idr, total_credit_idr, idempotency_key)
+       VALUES ('00000000-0000-7000-8000-0000000a1361', '2020-01-01 00:00+00', 'payment_received', '2026-12-04 09:00+07', 'Jam server (pemilik)', 50, 50, 'uji:a13:jam-61');
+     INSERT INTO app.journal_line (id, created_at, journal_entry_id, line_no, journal_account_id, side, amount_idr, occurred_at) VALUES
+       ('00000000-0000-7000-8000-0000a1361001', '2020-01-01 00:00+00', '00000000-0000-7000-8000-0000000a1361', 1, '00000000-0000-7000-8000-0000000a1311', 'debit', 50, '2026-12-04 09:00+07'),
+       ('00000000-0000-7000-8000-0000a1361002', '2099-01-01 00:00+00', '00000000-0000-7000-8000-0000000a1361', 2, '00000000-0000-7000-8000-0000000a1313', 'credit', 50, '2026-12-04 09:00+07')$q$);
+SELECT pg_temp.uji_nol('A13 NEG created_at buatan diganti jam server di kepala dan baris (rs_api dan pemilik skema)',
+  ARRAY(SELECT format('%s %s: %s', t, id, created_at) FROM (
+          SELECT 'kepala' AS t, id, created_at, occurred_at FROM app.journal_entry
+           WHERE id IN ('00000000-0000-7000-8000-0000000a1360', '00000000-0000-7000-8000-0000000a1361')
+          UNION ALL
+          SELECT 'baris', id, created_at, occurred_at FROM app.journal_line
+           WHERE journal_entry_id IN ('00000000-0000-7000-8000-0000000a1360', '00000000-0000-7000-8000-0000000a1361')) x
+         WHERE created_at IS DISTINCT FROM now() OR occurred_at IS DISTINCT FROM '2026-12-04 09:00+07'::timestamptz)
+   || ARRAY(SELECT 'jumlah baris uji ' || count(*) FROM app.journal_line
+             WHERE journal_entry_id IN ('00000000-0000-7000-8000-0000000a1360', '00000000-0000-7000-8000-0000000a1361')
+            HAVING count(*) <> 4));
 ROLLBACK;
 
 DO $$

@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT line_no, journal_account_id, side, amount_idr FROM app.journal_line WHERE journal_entry_id = $1 ORDER BY line_no",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "line_no",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "journal_line",
+            "name": "line_no"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "journal_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "journal_line",
+            "name": "journal_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "side",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_line",
+            "name": "side"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "journal_line",
+            "name": "amount_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3deffdc4c9252d433855be05bd3b81a35356c01adc80f1fe5f7339ddb75e46b0"
+}

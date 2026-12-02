@@ -2,7 +2,11 @@
 //!
 //! Setiap berkas kode non-test di `apps/*/src` dan `crates/*/src` (di luar crate `audit` dan `arch-check`)
 //! yang menyebut kode event (`EventCode::E01` … `EventCode::E18`) atau menyusun event (`AuditEvent::new`)
-//! adalah pemancar. `audit-event-coverage.toml` di root mencatat setiap pemancar beserta kode event yang
+//! adalah pemancar. Pemanggil `ledger_store::post_entry`/`reverse_entry` juga dihitung pemancar E08: kedua
+//! fungsi itu mengembalikan event E-08 yang wajib diteruskan pemanggil ke `audit::in_audited_tx`
+//! (KEPUTUSAN-705, review keamanan US-803 irisan 2 M-2). Tandanya: berkas menyebut `ledger_store` (path,
+//! `use`, atau alias) dan token `post_entry`/`reverse_entry`. Batas: pemanggil lewat re-ekspor dari crate lain
+//! tidak dikenali (berkas re-ekspornya yang dihitung pemancar). `audit-event-coverage.toml` di root mencatat setiap pemancar beserta kode event yang
 //! disebutnya dan test integrasi yang memeriksa payload tersimpan dengan pemeriksa kelengkapan
 //! (`audit::check_payload`, PRD §7.2–§7.3). Temuan:
 //! - pemancar yang tidak terdaftar, atau kode event yang disebut tetapi tidak terdaftar (event baru tanpa
@@ -207,8 +211,22 @@ pub fn emitted_codes(src: &str) -> Option<BTreeSet<String>> {
             codes.insert(c.to_string());
         }
     }
+    if posts_journal(&code) {
+        codes.insert(LEDGER_POSTING_CODE.to_string());
+    }
     let builds = !find_tokens(&code, "AuditEvent::new").is_empty();
     (builds || !codes.is_empty()).then_some(codes)
+}
+
+/// Kode event yang dikembalikan `ledger_store::post_entry`/`reverse_entry` (KEPUTUSAN-705).
+const LEDGER_POSTING_CODE: &str = "E08";
+
+/// Berkas memanggil penulis jurnal `ledger_store` (`post_entry`/`reverse_entry`), langsung atau lewat `use`.
+fn posts_journal(code: &str) -> bool {
+    !find_tokens(code, "ledger_store").is_empty()
+        && ["post_entry", "reverse_entry"]
+            .iter()
+            .any(|f| !find_tokens(code, f).is_empty())
 }
 
 /// Mengosongkan item yang diberi `#[cfg(test)]` (modul/fungsi berbadan `{}` atau item diakhiri `;`).
