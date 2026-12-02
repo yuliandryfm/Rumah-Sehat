@@ -619,7 +619,7 @@ pub struct OtpRelayConfig {
     pub tls_cert_file: PathBuf,
     /// `OTP_RELAY_TLS_KEY_FILE`.
     pub tls_key_file: PathBuf,
-    /// `OTP_RELAY_GLOBAL_PER_MINUTE` (wajib: angka dipilih saat pemasangan).
+    /// `OTP_RELAY_GLOBAL_PER_MINUTE` (wajib: angka dipilih saat pemasangan; `1..=otp_relay::MAX_GLOBAL_PER_MINUTE`).
     pub global_per_minute: usize,
     /// `OPENBAO_ADDR`.
     pub openbao_addr: String,
@@ -677,7 +677,7 @@ impl OtpRelayConfig {
                 .map(StaticCodeSource::Kv)?,
         };
         let global_per_minute: usize = env.required("OTP_RELAY_GLOBAL_PER_MINUTE")?;
-        if !(1..=10_000).contains(&global_per_minute) {
+        if !(1..=otp_relay::MAX_GLOBAL_PER_MINUTE).contains(&global_per_minute) {
             return Err(ConfigError::invalid("OTP_RELAY_GLOBAL_PER_MINUTE"));
         }
         Ok(Self {
@@ -1121,6 +1121,11 @@ mod tests {
     fn otp_relay_accepts_only_the_intended_combinations() {
         let local = OtpRelayConfig::load(&otp_env(&[], &[])).unwrap();
         assert!(matches!(local.static_code, StaticCodeSource::Env(_)));
+        let top = OtpRelayConfig::load(&otp_env(&[("OTP_RELAY_GLOBAL_PER_MINUTE", "5000")], &[]));
+        assert_eq!(
+            top.unwrap().global_per_minute,
+            otp_relay::MAX_GLOBAL_PER_MINUTE
+        );
         assert!(!format!("{local:?}").contains("ZZ9ZZ9"));
         for env in ["local", "staging"] {
             let c =
@@ -1180,6 +1185,11 @@ mod tests {
             (vec![], vec!["OTP_STATIC_CODE"], "OTP_STATIC_CODE_KV_PATH"),
             (
                 vec![("OTP_RELAY_GLOBAL_PER_MINUTE", "0")],
+                vec![],
+                "OTP_RELAY_GLOBAL_PER_MINUTE",
+            ),
+            (
+                vec![("OTP_RELAY_GLOBAL_PER_MINUTE", "5001")],
                 vec![],
                 "OTP_RELAY_GLOBAL_PER_MINUTE",
             ),

@@ -18,7 +18,9 @@ mod sender;
 mod server;
 mod tls;
 
-pub use challenge::{Challenge, ChallengeRequest, Outcome, Purpose, Relay, RelayLimits};
+pub use challenge::{
+    Challenge, ChallengeRequest, MAX_IDEMPOTENCY_ENTRIES, Outcome, Purpose, Relay, RelayLimits,
+};
 pub use mac::{MacFields, MacKey, MacKeyError};
 pub use sender::{
     DemoEnv, InvalidStaticCode, OtpSender, SendOutcome, SenderMode, StaticSender, is_code_format,
@@ -34,3 +36,11 @@ pub const CODE_TTL_SECONDS: u64 = 300;
 /// sisa umur pada ulangan dihitung dari pembuatan pertama. Kontrak: Keycloak tidak boleh menyimpan ulangan sebagai
 /// tantangan baru (penghitung percobaan tidak boleh kembali ke nol); Keycloak selalu memakai kunci baru per kirim.
 pub const IDEMPOTENCY_SECONDS: u64 = CODE_TTL_SECONDS;
+/// Plafon `OTP_RELAY_GLOBAL_PER_MINUTE`. Entri idempotensi yang menetap hanya tantangan yang terbit, paling banyak
+/// anggaran global x umur entri (dalam menit); plafon ini menjaga jumlah itu di bawah [`MAX_IDEMPOTENCY_ENTRIES`]
+/// dengan sisa untuk permintaan yang sedang berjalan, sehingga peta tidak pernah penuh pada konfigurasi yang sah
+/// (review keamanan d3ae443, butir Info TD-159).
+pub const MAX_GLOBAL_PER_MINUTE: usize = 5_000;
+const _: () = assert!(
+    MAX_GLOBAL_PER_MINUTE * (IDEMPOTENCY_SECONDS as usize).div_ceil(60) < MAX_IDEMPOTENCY_ENTRIES
+);

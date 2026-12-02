@@ -294,3 +294,88 @@ impl<S: OtpSender> Relay<S> {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crypto::{SecretBytes, secret_bytes};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone, Default)]
+    struct Count(Arc<AtomicUsize>);
+
+    impl OtpSender for Count {
+        fn mode(&self) -> SenderMode {
+            SenderMode::Static
+        }
+        fn new_code(&self) -> Option<SecretBytes> {
+            Some(secret_bytes(b"ZZ9ZZ9".to_vec()))
+        }
+        async fn send(&self, _recipient: &LoginPhone, _code: &SecretBytes) -> SendOutcome {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            SendOutcome::Accepted
+        }
+    }
+
+    fn req() -> ChallengeRequest {
+        ChallengeRequest {
+            realm: REALM.into(),
+            account_ref: "01890000-0000-7000-8000-000000000001".into(),
+            recipient: "+6281234567890".into(),
+            purpose: Purpose::Login,
+            locale: "id".into(),
+        }
+    }
+
+    // trace: review keamanan d3ae443 butir Info (TD-159): peta idempotensi penuh = 503 tanpa tumbuh, tanpa kirim
+    #[tokio::test(start_paused = true)]
+    async fn full_idempotency_map_is_unavailable_and_does_not_grow() {
+        let sent = Count::default();
+        let limits = RelayLimits {
+            per_account: 100,
+            per_number: 100,
+            numbers_per_account: 3,
+            global_per_minute: 100,
+        };
+        let key = MacKey::new("k1", "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+        let relay = Relay::new(key, sent.clone(), limits).unwrap();
+        {
+            let now = Instant::now();
+            let mut entries = relay.entries.lock().unwrap();
+            for i in 0..MAX_IDEMPOTENCY_ENTRIES {
+                entries.insert(
+                    format!("{i:064x}"),
+                    Entry {
+                        fingerprint: [0; SHA256_LEN],
+                        created: now,
+                        challenge: None,
+                    },
+                );
+            }
+        }
+        let fresh = format!("{:064x}", u64::MAX);
+        for _ in 0..3 {
+            let o = relay.challenge(&fresh, &req()).await;
+            assert!(matches!(o, Outcome::Unavailable), "{}", o.class());
+            assert_eq!(relay.entries.lock().unwrap().len(), MAX_IDEMPOTENCY_ENTRIES);
+        }
+        assert_eq!(sent.0.load(Ordering::SeqCst), 0);
+        // Sesudah umur entri lewat, entri lama dibuang dan permintaan baru dilayani.
+        tokio::time::advance(Duration::from_secs(IDEMPOTENCY_SECONDS)).await;
+        let o = relay.challenge(&fresh, &req()).await;
+        assert!(
+            matches!(
+                o,
+                Outcome::Issued {
+                    replayed: false,
+                    ..
+                }
+            ),
+            "{}",
+            o.class()
+        );
+        assert_eq!(relay.entries.lock().unwrap().len(), 1);
+        assert_eq!(sent.0.load(Ordering::SeqCst), 1);
+    }
+}
