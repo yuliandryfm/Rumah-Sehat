@@ -395,12 +395,16 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
   test.each([
     ["kode sukses pada galat", 500, '{"metadata":{"rc":"0000","message":"Berhasil"},"data":{}}'],
     ["kode tidak cocok dengan status", 500, '{"metadata":{"rc":"3001","message":"Data tidak ditemukan"},"data":{}}'],
-    ["kode tidak terdaftar", 500, '{"metadata":{"rc":"8888","message":"rahasia"},"data":{}}'],
+    ["kode tidak terdaftar", 500, '{"metadata":{"rc":"8888","message":"rahasia"},"data":{}}'], // rc-uji-negatif
     ["pesan bukan teks", 500, '{"metadata":{"rc":"9001","message":7},"data":{}}'],
-    ["errors bukan daftar", 500, '{"metadata":{"rc":"9001","message":"x","errors":"rahasia"},"data":{}}'],
-    ["butir errors tidak lengkap", 500, '{"metadata":{"rc":"9001","message":"x","errors":[{"field":"a"}]},"data":{}}'],
-    ["3xx JSON", 302, '{"metadata":{"rc":"9001","message":"rahasia"},"data":{}}'],
-    ["isi melewati batas baca", 500, `{"metadata":{"rc":"9001","message":"x"},"data":{},"rahasia":"${"x".repeat(70_000)}"}`],
+    ["errors bukan daftar", 500, '{"metadata":{"rc":"9001","message":"Terjadi kesalahan pada sistem","errors":"rahasia"},"data":{}}'],
+    [
+      "butir errors tidak lengkap",
+      500,
+      '{"metadata":{"rc":"9001","message":"Terjadi kesalahan pada sistem","errors":[{"field":"a"}]},"data":{}}',
+    ],
+    ["3xx JSON", 302, '{"metadata":{"rc":"9001","message":"rahasia"},"data":{}}'], // rc-uji-negatif
+    ["isi melewati batas baca", 500, `{"metadata":{"rc":"9001","message":"Terjadi kesalahan pada sistem"},"data":{},"rahasia":"${"x".repeat(70_000)}"}`],
   ])("galat JSON upstream ditolak (%s) → isi bawaan BFF, status tetap", async (_n, status, body) => {
     const csrf = await login();
     api.next = { status, headers: { "content-type": "application/json" }, body };
