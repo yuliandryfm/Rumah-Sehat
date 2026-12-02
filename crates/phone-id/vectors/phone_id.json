@@ -43,5 +43,14 @@
 {"input": "+62081234567", "profile": "+62081234567", "login": null},
 {"input": "62081234567", "profile": null, "login": null},
 {"input": "0012345678", "profile": "+62012345678", "login": null},
-{"input": "006281234567", "profile": "+6206281234567", "login": null}
+{"input": "006281234567", "profile": "+6206281234567", "login": null},
+{"input": "0812345678901      \u00a0", "profile": null, "login": null, "login_error": "Digits"},
+{"input": "0812345678901       \u00a0", "profile": null, "login": null, "login_error": "TooLong"},
+{"input": "0812345678901      \u200b", "profile": null, "login": null, "login_error": "Digits"},
+{"input": "0812345678901       \u200b", "profile": null, "login": null, "login_error": "TooLong"},
+{"input": "\uff0b6281234567890", "profile": null, "login": null, "login_error": "Prefix"},
+{"input": "0812\u22123456\u22127890", "profile": null, "login": null, "login_error": "Digits"},
+{"input": "0812345678901      \ud835\udfce", "profile": null, "login": null, "login_error": "Digits"},
+{"input": "0812345678901       \ud835\udfce", "profile": null, "login": null, "login_error": "TooLong"},
+{"input": "\ud835\udfce81234567890", "profile": null, "login": null, "login_error": "Prefix"}
 ]

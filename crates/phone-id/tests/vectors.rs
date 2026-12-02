@@ -2,8 +2,19 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use phone_id::{
-    LoginPhoneError, ProfilePhoneError, is_login_stored_form, normalize_login, normalize_profile,
+    LoginPhone, LoginPhoneError, ProfilePhoneError, is_login_stored_form, normalize_login,
+    normalize_profile,
 };
+
+fn error_class(name: &str) -> Option<LoginPhoneError> {
+    match name {
+        "Prefix" => Some(LoginPhoneError::Prefix),
+        "Digits" => Some(LoginPhoneError::Digits),
+        "TrunkZero" => Some(LoginPhoneError::TrunkZero),
+        "TooLong" => Some(LoginPhoneError::TooLong),
+        _ => None,
+    }
+}
 
 fn vectors() -> Vec<serde_json::Value> {
     let v: serde_json::Value =
@@ -62,12 +73,39 @@ fn shared_vectors() {
             v["profile"].as_str(),
             "profil {input:?}"
         );
+        let login = normalize_login(input);
         assert_eq!(
-            normalize_login(input).ok().as_deref(),
+            login.as_ref().ok().map(LoginPhone::expose),
             v["login"].as_str(),
             "kode masuk {input:?}"
         );
+        // Kelas galat dikunci untuk vektor batas: panjang dihitung per code point, bukan unit UTF-16 (temuan 2).
+        if let Some(e) = v.get("login_error").and_then(|e| e.as_str()) {
+            let want = error_class(e).expect("kelas galat di vektor tidak dikenal");
+            assert_eq!(login, Err(want), "kelas galat {input:?}");
+        }
     }
+}
+
+// trace: ADR-032 butir 6 (vektor Unicode dan di luar BMP di batas 20 karakter, temuan review keamanan 2)
+#[test]
+fn shared_vectors_cover_unicode_boundary() {
+    let all = vectors();
+    let has = |cp: char| {
+        all.iter()
+            .any(|v| v.get("login_error").is_some() && v["input"].as_str().unwrap().contains(cp))
+    };
+    for cp in ['\u{00A0}', '\u{200B}', '\u{FF0B}', '\u{2212}', '\u{1D7CE}'] {
+        assert!(has(cp), "vektor U+{:04X} hilang", cp as u32);
+    }
+    let astral_at_limit = all.iter().any(|v| {
+        let i = v["input"].as_str().unwrap();
+        i.chars().count() == 20 && i.encode_utf16().count() == 21
+    });
+    assert!(
+        astral_at_limit,
+        "vektor 20 code point / 21 unit UTF-16 hilang"
+    );
 }
 
 // trace: US-105 AC1a (ekstraksi tidak mengubah perilaku, termasuk kelas galat)
@@ -86,12 +124,14 @@ fn login_rule_only_emits_one_stored_form() {
     let check = |i: &str| {
         let login = normalize_login(i);
         if let Ok(l) = &login {
-            assert!(is_login_stored_form(l), "{i:?}");
-            assert_eq!(normalize_login(l).as_ref(), Ok(l), "idempoten {i:?}");
-            assert_eq!(normalize_profile(l).as_ref(), Ok(l), "{i:?}");
+            let e = l.expose();
+            assert!(is_login_stored_form(e), "{i:?}");
+            assert_eq!(normalize_login(e).as_ref(), Ok(l), "idempoten {i:?}");
+            assert_eq!(LoginPhone::from_stored(e).as_ref(), Some(l), "{i:?}");
+            assert_eq!(normalize_profile(e).as_deref(), Ok(e), "{i:?}");
         }
         if let (Ok(p), Ok(l)) = (normalize_profile(i), login) {
-            assert_eq!(p, l, "{i:?}");
+            assert_eq!(p, l.expose(), "{i:?}");
         }
     };
     for v in vectors() {
@@ -142,4 +182,21 @@ fn stored_form_is_strict() {
         assert!(!is_login_stored_form(bad), "{bad:?}");
     }
     assert!(is_login_stored_form("+6281234567890"));
+    for bad in ["", "081234567890", "+62081234567", "+62 81234567"] {
+        assert!(LoginPhone::from_stored(bad).is_none(), "{bad:?}");
+    }
+}
+
+// trace: ADR-032 butir 5 baris "Log", ADR-005 (temuan review keamanan 1: nomor lengkap tidak keluar lewat format)
+#[test]
+fn login_phone_is_masked_in_debug_and_display() {
+    let p = normalize_login("0812-3456-7890").unwrap();
+    assert_eq!(p.expose(), "+6281234567890");
+    assert_eq!(p.last4(), "7890");
+    assert_eq!(p.to_string(), "***7890");
+    assert_eq!(format!("{p:?}"), "LoginPhone(***7890)");
+    let wrapped = format!("{:?} {:#?} {}", Some(&p), [&p], p);
+    for leak in ["81234567890", "+62812", "0812"] {
+        assert!(!wrapped.contains(leak), "{leak} bocor: {wrapped}");
+    }
 }

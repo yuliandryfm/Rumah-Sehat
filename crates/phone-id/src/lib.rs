@@ -52,6 +52,41 @@ impl std::fmt::Display for LoginPhoneError {
 
 impl std::error::Error for LoginPhoneError {}
 
+/// Nomor kode masuk dalam bentuk simpan. `Debug` dan `Display` hanya menampilkan 4 digit terakhir (ADR-032 butir 5
+/// baris "Log", ADR-005); nomor lengkap hanya lewat [`LoginPhone::expose`], yang dipanggil di tempat nomor memang
+/// harus keluar (kirim pesan, simpan atribut, bahan MAC). Tidak ada `Serialize` agar nomor tidak ikut log terstruktur.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct LoginPhone(String);
+
+impl LoginPhone {
+    /// Membungkus nilai yang sudah dalam bentuk simpan (misalnya atribut yang dibaca kembali); `None` bila bukan.
+    pub fn from_stored(value: &str) -> Option<Self> {
+        is_login_stored_form(value).then(|| Self(value.to_owned()))
+    }
+
+    /// Nomor lengkap `+62...`. Jangan diteruskan ke log, metrik, atau pesan galat.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+
+    /// Empat digit terakhir, untuk log dan tampilan tersamar.
+    pub fn last4(&self) -> &str {
+        self.0.get(self.0.len().saturating_sub(4)..).unwrap_or("")
+    }
+}
+
+impl std::fmt::Display for LoginPhone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "***{}", self.last4())
+    }
+}
+
+impl std::fmt::Debug for LoginPhone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LoginPhone(***{})", self.last4())
+    }
+}
+
 fn strip(input: &str, separators: &[char]) -> String {
     input.chars().filter(|c| !separators.contains(c)).collect()
 }
@@ -74,7 +109,7 @@ pub fn normalize_profile(input: &str) -> Result<String, ProfilePhoneError> {
 }
 
 /// Nomor kode masuk (ADR-032 butir 6): spasi, `-`, `.`, `(`, `)` dibuang; awalan `+62`, `62`, atau `0`.
-pub fn normalize_login(input: &str) -> Result<String, LoginPhoneError> {
+pub fn normalize_login(input: &str) -> Result<LoginPhone, LoginPhoneError> {
     if input.chars().count() > MAX_LOGIN_INPUT_CHARS {
         return Err(LoginPhoneError::TooLong);
     }
@@ -95,7 +130,7 @@ pub fn normalize_login(input: &str) -> Result<String, LoginPhoneError> {
     if !valid_rest(rest) {
         return Err(LoginPhoneError::Digits);
     }
-    Ok(format!("{COUNTRY_PREFIX}{rest}"))
+    Ok(LoginPhone(format!("{COUNTRY_PREFIX}{rest}")))
 }
 
 /// Benar bila `value` sudah dalam bentuk simpan nomor kode masuk.
