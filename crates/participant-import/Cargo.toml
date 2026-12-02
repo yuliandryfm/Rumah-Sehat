@@ -1,0 +1,17 @@
+[package]
+name = "participant-import"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Pengurai unggahan daftar peserta (US-1907 slice 1, T1; ADR-028 butir 6). Murni, tanpa I/O; tanpa dependensi luar
+# baru (time 0.3.55 [SRC-177] sudah ada di Cargo.lock). XLSX belum didukung (KEPUTUSAN-720).
+[dependencies]
+crypto = { path = "../crypto" }
+csv-safe = { path = "../csv-safe" }
+foundation = { path = "../foundation" }
+time = { version = "=0.3.55", default-features = false, features = ["std"] }
+
+# Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
+[lints]
+workspace = true

@@ -1285,6 +1285,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "participant-import"
+version = "0.1.0"
+dependencies = [
+ "crypto",
+ "csv-safe",
+ "foundation",
+ "time",
+]
+
+[[package]]
 name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

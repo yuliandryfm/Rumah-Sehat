@@ -367,6 +367,21 @@ mod tests {
         }
     }
 
+    include!("../../../../../crates/participant-import/tests/cases/names.rs");
+
+    // trace: US-105 AC1a, US-1907 AC6 (KEPUTUSAN-775); kembarannya di crates/participant-import (TD-141)
+    #[test]
+    fn name_rule_matches_the_cases_shared_with_participant_import() {
+        check_name_rule(|s| {
+            normalize_name("full_name", s, "Nama lengkap").map_err(|e| match e.code.as_str() {
+                "required" => "required",
+                "out_of_range" => "out_of_range",
+                "invalid_format" => "invalid_format",
+                _ => "lain",
+            })
+        });
+    }
+
     // trace: TC-US-105-16, TC-US-105-20 (US-105 AC1a tanggal lahir, AC1b usia minimum)
     #[test]
     fn birth_date_boundaries() {
