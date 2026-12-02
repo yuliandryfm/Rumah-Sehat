@@ -1,0 +1,30 @@
+# infra/caddy/snippets/keycloak.caddy
+# KEPUTUSAN-788, TD-170 (A32-T9 memasang rute Keycloak di Caddyfile host).
+#
+# Rute ke Keycloak. Setiap reverse_proxy ke Keycloak WAJIB lewat snippet ini, supaya header W3C Trace Context
+# kiriman klien (`traceparent`, `tracestate`) tidak pernah sampai ke Keycloak. Alasannya GHSA-ccrj-gw8r-854m:
+# opentelemetry-api 1.62.0 di Keycloak 26.8.2 memakan CPU kuadratik saat mengurai `tracestate` (diperbaiki di
+# 1.67.0); pengecualian osv-scanner untuk ID ini bergantung pada mitigasi ini (osv-scanner.toml, KEPUTUSAN-788).
+# Hapus pembuangan header hanya bersama pencabutan pengecualian itu (TD-170).
+#
+# Caddyfile host belum ada di repo, dan compose lokal (infra/local/compose.yaml) tidak memakai Caddy di depan
+# Keycloak; rute dibuat task deploy (A32-T9, docs/05-stack.md). Pemakaian di Caddyfile host:
+#
+#   import snippets/keycloak.caddy
+#
+#   <host Keycloak> {
+#   	import keycloak_proxy <upstream keycloak, mis. keycloak:8080>
+#   }
+#
+# Sintaks: `header_up -Nama` menghapus header permintaan sebelum diteruskan ke upstream [SRC-1595]; snippet
+# `(nama)` + `import nama <arg>` dengan placeholder `{args[0]}` [SRC-902]. Divalidasi dengan `caddy adapt` image
+# caddy:2.11.9 (docs/05-stack.md) pada 2026-12-02 dengan Caddyfile contoh di atas: hasilnya satu handler
+# reverse_proxy dengan `headers.request.delete` = [traceparent, tracestate]. Test teks:
+# `web/scripts/caddy-keycloak.test.ts`.
+
+(keycloak_proxy) {
+	reverse_proxy {args[0]} {
+		header_up -traceparent
+		header_up -tracestate
+	}
+}
