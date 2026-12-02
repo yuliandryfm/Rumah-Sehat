@@ -18,8 +18,8 @@
 
 use foundation::{Idr, Uuid, new_id};
 use ledger::{
-    EntryDraft, EntryKind, EntryType, IdempotencyKey, JournalError, Line, LineDraft, PostedEntry,
-    Side, new_entry, reversal_of,
+    EntryDraft, EntryKind, EntryType, JournalError, Line, LineDraft, PostedEntry, Side, new_entry,
+    reversal_of,
 };
 use observability::EnvSource;
 use sqlx::postgres::PgPoolOptions;
@@ -109,14 +109,21 @@ async fn accounts(db: &PgPool) -> Accounts {
     }
 }
 
-fn key(prefix: &str) -> IdempotencyKey {
-    IdempotencyKey::new(format!("uji:{prefix}:{}", new_id())).unwrap()
-}
-
 async fn insert_header(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     d: &EntryDraft,
+) -> Result<u64, sqlx::Error> {
+    insert_header_keyed(tx, id, d, d.idempotency_key().as_str()).await
+}
+
+/// Kepala dengan kunci pilihan test: pustaka hanya membentuk satu kunci per jurnal asal (KEPUTUSAN-709), jadi
+/// pembalik kedua dengan kunci lain hanya dapat ditulis di luar pustaka.
+async fn insert_header_keyed(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    d: &EntryDraft,
+    key: &str,
 ) -> Result<u64, sqlx::Error> {
     sqlx::query(
         "INSERT INTO journal_entry (id, entry_type, reverses_journal_entry_id, occurred_at, description, \
@@ -129,7 +136,7 @@ async fn insert_header(
     .bind(d.occurred_at())
     .bind(d.description())
     .bind(d.total().get())
-    .bind(d.idempotency_key().as_str())
+    .bind(key)
     .execute(&mut **tx)
     .await
     .map(|r| r.rows_affected())
@@ -171,7 +178,7 @@ async fn post(db: &PgPool, d: &EntryDraft) -> Result<Uuid, sqlx::Error> {
 
 async fn read_posted(db: &PgPool, id: Uuid) -> PostedEntry {
     let h = sqlx::query(
-        "SELECT entry_type, reverses_journal_entry_id, total_debit_idr FROM journal_entry WHERE id = $1",
+        "SELECT entry_type, reverses_journal_entry_id, total_debit_idr, occurred_at FROM journal_entry WHERE id = $1",
     )
     .bind(id)
     .fetch_one(db)
@@ -201,6 +208,7 @@ async fn read_posted(db: &PgPool, id: Uuid) -> PostedEntry {
     PostedEntry {
         id,
         kind,
+        occurred_at: h.get(3),
         total: Idr::new(h.get(2)),
         lines,
     }
@@ -225,9 +233,9 @@ async fn entry_count(db: &PgPool, id: Uuid) -> i64 {
 fn payment_draft(a: &Accounts) -> EntryDraft {
     new_entry(
         EntryType::PaymentReceived,
+        new_id(),
         AT,
         "Pembayaran diterima (uji)",
-        key("payment"),
         &[
             LineDraft::debit(a.patient_funds, Idr::new(110_000)),
             LineDraft::credit(a.partner_share, Idr::new(100_000)),
@@ -250,7 +258,7 @@ async fn balanced_entry_and_its_reversal_commit_and_round_trip() {
     assert_eq!(stored.total, Idr::new(110_000));
     assert_eq!(stored.lines, draft.lines());
 
-    let rev = reversal_of(&stored, LATER, "Koreksi pembayaran (uji)", key("reversal")).unwrap();
+    let rev = reversal_of(&stored, LATER, "Koreksi pembayaran (uji)").unwrap();
     let rev_id = post(&db, &rev).await.unwrap();
     let stored_rev = read_posted(&db, rev_id).await;
     assert_eq!(stored_rev.kind, EntryKind::Reversal { of: id });
@@ -277,12 +285,16 @@ async fn balanced_entry_and_its_reversal_commit_and_round_trip() {
 
     // Pembalik atas pembalik ditolak pustaka (KEPUTUSAN-702).
     assert_eq!(
-        reversal_of(&stored_rev, LATER, "x", key("rr")).unwrap_err(),
+        reversal_of(&stored_rev, LATER, "x").unwrap_err(),
         JournalError::ReversalOfReversal { entry_id: rev_id }
     );
     // Pembalik kedua atas jurnal yang sama ditolak index unik (satu pembalik per jurnal).
-    let second = reversal_of(&stored, LATER, "Koreksi kedua (uji)", key("reversal2")).unwrap();
-    let e = post(&db, &second).await.unwrap_err();
+    let second = reversal_of(&stored, LATER, "Koreksi kedua (uji)").unwrap();
+    let mut tx = db.begin().await.unwrap();
+    let key = format!("uji:pembalik-kedua:{}", new_id());
+    let e = insert_header_keyed(&mut tx, new_id(), &second, &key)
+        .await
+        .unwrap_err();
     assert_db_error(&e, "23505", "uqp_journal_entry_reverses_journal_entry_id");
 }
 
@@ -315,7 +327,7 @@ async fn rounding_residue_written_around_the_library_is_rejected_at_commit() {
         LineDraft::credit(a.margin_revenue, Idr::new(33_333)),
     ];
     assert_eq!(
-        new_entry(EntryType::SplitReported, AT, "x", key("r"), &lines).unwrap_err(),
+        new_entry(EntryType::SplitReported, new_id(), AT, "x", &lines).unwrap_err(),
         JournalError::Unbalanced {
             debit: Idr::new(100_000),
             credit: Idr::new(99_999)
@@ -323,9 +335,9 @@ async fn rounding_residue_written_around_the_library_is_rejected_at_commit() {
     );
     let header = new_entry(
         EntryType::SplitReported,
+        new_id(),
         AT,
         "Pembagian dana (uji)",
-        key("split"),
         &[
             LineDraft::debit(a.patient_funds, Idr::new(100_000)),
             LineDraft::credit(a.partner_share, Idr::new(100_000)),
@@ -561,15 +573,15 @@ async fn reversals_written_around_the_library_are_rejected_at_commit() {
     // Pustaka menerima PostedEntry apa pun (field publik): akun yang salah dimuat hanya tertangkap database.
     let mut wrong = stored.clone();
     wrong.lines[1].account_id = a.margin_revenue;
-    let draft = reversal_of(&wrong, LATER, "Uji", key("salah")).unwrap();
+    let draft = reversal_of(&wrong, LATER, "Uji").unwrap();
     let e = post(&db, &draft).await.unwrap_err();
     assert_db_error(&e, "23514", "journal_reversal_mismatch");
     // Slot satu-satunya pembalik tidak termakan oleh percobaan yang ditolak.
-    let good = reversal_of(&stored, LATER, "Uji", key("benar")).unwrap();
+    let good = reversal_of(&stored, LATER, "Uji").unwrap();
     let rev_id = post(&db, &good).await.unwrap();
     let mut disguised = read_posted(&db, rev_id).await;
     disguised.kind = EntryKind::Original(EntryType::PaymentReceived);
-    let draft = reversal_of(&disguised, LATER, "Uji", key("rr")).unwrap();
+    let draft = reversal_of(&disguised, LATER, "Uji").unwrap();
     let e = post(&db, &draft).await.unwrap_err();
     assert_db_error(&e, "23514", "journal_reversal_of_reversal");
 }

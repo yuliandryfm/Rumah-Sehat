@@ -15,7 +15,10 @@
 //!   tidak dapat berubah setelah dibaca, jadi pemeriksaan ini tidak bersaing. "Satu pembalik per jurnal" dijaga
 //!   index unik parsial di database.
 //! - keterangan jurnal hanya teks konstan dari kode (`&'static str`), sehingga data pribadi dari masukan
-//!   pengguna tidak dapat masuk ke kolom `description` ("tanpa data pribadi", DD A13.2) (KEPUTUSAN-703).
+//!   pengguna tidak dapat masuk ke kolom `description` ("tanpa data pribadi", DD A13.2) (KEPUTUSAN-703);
+//! - kunci idempotensi hanya dibentuk pustaka dari jenis jurnal + UUID kejadian sumber (`<entry_type>:<uuid>`;
+//!   pembalik: `reversal:<id jurnal asal>`), tidak pernah dari teks pemanggil atau klien (KEPUTUSAN-709);
+//! - pembalik tidak boleh bertanggal sebelum jurnal asal (gagal-tertutup sampai KEPUTUSAN-708 diputuskan).
 //!
 //! Kode akun dan bagan akun tidak ada di pustaka ini: baris merujuk ID akun dari tabel master
 //! `journal_account` (kode akun [TIDAK DIKETAHUI], TD-130).
@@ -29,6 +32,8 @@ use time::OffsetDateTime;
 pub const DESCRIPTION_MAX_CHARS: usize = 500;
 /// Panjang maksimum kunci idempotensi (CHECK `ck_journal_entry_idempotency_key_length`).
 pub const IDEMPOTENCY_KEY_MAX_CHARS: usize = 200;
+// Kunci terpanjang: jenis jurnal terpanjang + ':' + 36 karakter UUID, jauh di bawah batas.
+const _: () = assert!("platform_obligation_recorded".len() + 1 + 36 <= IDEMPOTENCY_KEY_MAX_CHARS);
 /// Jumlah baris maksimum satu jurnal: `journal_line.line_no` bertipe `smallint` dan dimulai dari 1.
 pub const MAX_LINES: usize = i16::MAX as usize;
 
@@ -149,11 +154,17 @@ pub enum JournalError {
     Overflow,
     /// Jumlah baris melebihi [`MAX_LINES`].
     TooManyLines(usize),
-    /// Keterangan kosong atau melebihi [`DESCRIPTION_MAX_CHARS`].
+    /// Keterangan kosong, memuat NUL (ditolak PostgreSQL), atau melebihi [`DESCRIPTION_MAX_CHARS`].
     InvalidDescription,
     /// Jurnal yang hendak dibalik adalah jurnal pembalik (KEPUTUSAN-702).
     ReversalOfReversal {
         /// ID jurnal pembalik yang hendak dibalik.
+        entry_id: Uuid,
+    },
+    /// Waktu pembalik mendahului waktu jurnal asal (gagal-tertutup; aturan bisnisnya `[TIDAK DIKETAHUI]`,
+    /// KEPUTUSAN-708).
+    ReversalBeforeOriginal {
+        /// ID jurnal asal.
         entry_id: Uuid,
     },
     /// Jurnal asal yang dibaca tidak konsisten (baris tidak seimbang atau tidak sama dengan total kepala).
@@ -181,6 +192,9 @@ impl fmt::Display for JournalError {
             Self::ReversalOfReversal { entry_id } => {
                 write!(f, "jurnal pembalik {entry_id} tidak dapat dibalik")
             }
+            Self::ReversalBeforeOriginal { entry_id } => {
+                write!(f, "pembalik mendahului jurnal asal {entry_id}")
+            }
             Self::InconsistentOriginal { entry_id } => {
                 write!(f, "jurnal asal {entry_id} tidak konsisten")
             }
@@ -196,35 +210,16 @@ impl From<MoneyError> for JournalError {
     }
 }
 
-/// Galat kunci idempotensi.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InvalidIdempotencyKey;
-
-impl fmt::Display for InvalidIdempotencyKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("kunci idempotensi jurnal tidak sah")
-    }
-}
-
-impl std::error::Error for InvalidIdempotencyKey {}
-
 /// Kunci idempotensi jurnal (`journal_entry.idempotency_key`, UQ): job yang diulang tidak membuat jurnal
-/// ganda. Dibentuk pemanggil dari identitas kejadian (misalnya jenis + ID tangkapan pembayaran). Hanya ASCII
-/// grafis (tanpa spasi dan karakter kendali), 1..=[`IDEMPOTENCY_KEY_MAX_CHARS`] karakter.
+/// ganda. Hanya dibentuk pustaka: `<entry_type>:<uuid kejadian sumber>` untuk jurnal asal ([`new_entry`]) dan
+/// `reversal:<id jurnal asal>` untuk pembalik ([`reversal_of`]), sehingga tidak dapat memuat teks bebas dan satu
+/// kejadian sumber hanya punya satu kunci per jenis (KEPUTUSAN-709).
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct IdempotencyKey(String);
 
 impl IdempotencyKey {
-    /// Memvalidasi dan membungkus kunci.
-    pub fn new(key: impl Into<String>) -> Result<Self, InvalidIdempotencyKey> {
-        let key = key.into();
-        if key.is_empty()
-            || key.len() > IDEMPOTENCY_KEY_MAX_CHARS
-            || !key.bytes().all(|b| b.is_ascii_graphic())
-        {
-            return Err(InvalidIdempotencyKey);
-        }
-        Ok(Self(key))
+    fn of(entry_type: &str, source_id: Uuid) -> Self {
+        Self(format!("{entry_type}:{source_id}"))
     }
 
     /// Nilai kolom database.
@@ -353,43 +348,51 @@ pub struct PostedEntry {
     pub id: Uuid,
     /// Jenis jurnal tersimpan.
     pub kind: EntryKind,
+    /// `occurred_at` tersimpan.
+    pub occurred_at: OffsetDateTime,
     /// `total_debit_idr` (= `total_credit_idr`, CHECK kepala).
     pub total: Idr,
     /// Baris tersimpan, urut `line_no`.
     pub lines: Vec<Line>,
 }
 
-/// Membentuk draf jurnal asal yang seimbang dari baris masukan.
+/// Membentuk draf jurnal asal yang seimbang dari baris masukan. `source_id` = UUID kejadian sumber (misalnya ID
+/// tangkapan pembayaran atau refund); kunci idempotensi `<entry_type>:<source_id>` dibentuk dari sini.
 pub fn new_entry(
     entry_type: EntryType,
+    source_id: Uuid,
     occurred_at: OffsetDateTime,
     description: &'static str,
-    idempotency_key: IdempotencyKey,
     lines: &[LineDraft],
 ) -> Result<EntryDraft, JournalError> {
     build(
         EntryKind::Original(entry_type),
         occurred_at,
         description,
-        idempotency_key,
+        IdempotencyKey::of(entry_type.as_str(), source_id),
         lines,
     )
 }
 
 /// Membentuk draf jurnal pembalik atas `original`: baris sama dengan sisi terbalik, urutan sama, total sama
-/// (ADR-004, AB-26, AB-31). `occurred_at` = waktu koreksi, bukan waktu jurnal asal.
+/// (ADR-004, AB-26, AB-31). `occurred_at` = waktu koreksi, bukan waktu jurnal asal. Kunci idempotensi
+/// `reversal:<id jurnal asal>`: satu jurnal hanya punya satu pembalik, jadi percobaan ulang selalu berkunci sama.
 ///
-/// Ditolak bila `original` sendiri jurnal pembalik ([`JournalError::ReversalOfReversal`], KEPUTUSAN-702) atau
-/// bila baris yang dibaca tidak seimbang atau tidak sama dengan total kepala
+/// Ditolak bila `original` sendiri jurnal pembalik ([`JournalError::ReversalOfReversal`], KEPUTUSAN-702), bila
+/// `occurred_at` mendahului jurnal asal ([`JournalError::ReversalBeforeOriginal`]), atau bila baris yang dibaca tidak seimbang atau tidak sama dengan total kepala
 /// ([`JournalError::InconsistentOriginal`]; seharusnya mustahil karena lapis 1-2 database).
 pub fn reversal_of(
     original: &PostedEntry,
     occurred_at: OffsetDateTime,
     description: &'static str,
-    idempotency_key: IdempotencyKey,
 ) -> Result<EntryDraft, JournalError> {
     if let EntryKind::Reversal { .. } = original.kind {
         return Err(JournalError::ReversalOfReversal {
+            entry_id: original.id,
+        });
+    }
+    if occurred_at < original.occurred_at {
+        return Err(JournalError::ReversalBeforeOriginal {
             entry_id: original.id,
         });
     }
@@ -421,7 +424,7 @@ pub fn reversal_of(
         EntryKind::Reversal { of: original.id },
         occurred_at,
         description,
-        idempotency_key,
+        IdempotencyKey::of(REVERSAL_ENTRY_TYPE, original.id),
         &mirrored,
     )
 }
@@ -434,7 +437,10 @@ fn build(
     lines: &[LineDraft],
 ) -> Result<EntryDraft, JournalError> {
     let trimmed = description.trim();
-    if trimmed.is_empty() || description.chars().count() > DESCRIPTION_MAX_CHARS {
+    if trimmed.is_empty()
+        || description.contains('\0')
+        || description.chars().count() > DESCRIPTION_MAX_CHARS
+    {
         return Err(JournalError::InvalidDescription);
     }
     if lines.len() > MAX_LINES {
@@ -528,6 +534,10 @@ impl fmt::Debug for JournalError {
                 .debug_struct("ReversalOfReversal")
                 .field("entry_id", entry_id)
                 .finish(),
+            Self::ReversalBeforeOriginal { entry_id } => f
+                .debug_struct("ReversalBeforeOriginal")
+                .field("entry_id", entry_id)
+                .finish(),
             Self::InconsistentOriginal { entry_id } => f
                 .debug_struct("InconsistentOriginal")
                 .field("entry_id", entry_id)
@@ -581,6 +591,7 @@ impl fmt::Debug for PostedEntry {
         f.debug_struct("PostedEntry")
             .field("id", &self.id)
             .field("kind", &self.kind)
+            .field("occurred_at", &self.occurred_at)
             .field("total", &Redacted)
             .field("lines", &self.lines)
             .finish()
@@ -599,9 +610,7 @@ mod tests {
         Uuid::from_u128(n)
     }
 
-    fn key(s: &str) -> IdempotencyKey {
-        IdempotencyKey::new(s).unwrap()
-    }
+    const SRC: Uuid = Uuid::from_u128(0x5c);
 
     fn payment_lines() -> Vec<LineDraft> {
         vec![
@@ -615,6 +624,7 @@ mod tests {
         PostedEntry {
             id: Uuid::from_u128(id),
             kind: draft.kind(),
+            occurred_at: draft.occurred_at(),
             total: draft.total(),
             lines: draft.lines().to_vec(),
         }
@@ -624,9 +634,9 @@ mod tests {
     fn balanced_entry_is_numbered_and_totalled() {
         let d = new_entry(
             EntryType::PaymentReceived,
+            SRC,
             AT,
             "Pembayaran diterima",
-            key("payment_received:1"),
             &payment_lines(),
         )
         .unwrap();
@@ -635,7 +645,10 @@ mod tests {
         assert_eq!(d.kind().reverses(), None);
         assert_eq!(d.occurred_at(), AT);
         assert_eq!(d.description(), "Pembayaran diterima");
-        assert_eq!(d.idempotency_key().as_str(), "payment_received:1");
+        assert_eq!(
+            d.idempotency_key().as_str(),
+            "payment_received:00000000-0000-0000-0000-00000000005c"
+        );
         let nos: Vec<i16> = d.lines().iter().map(|l| l.line_no).collect();
         assert_eq!(nos, vec![1, 2, 3]);
         assert_eq!(d.lines()[1].side, Side::Credit);
@@ -649,7 +662,7 @@ mod tests {
             LineDraft::debit(acc(1), Idr::new(100)),
             LineDraft::credit(acc(2), Idr::new(99)),
         ];
-        let e = new_entry(EntryType::SplitReported, AT, "x", key("k"), &lines).unwrap_err();
+        let e = new_entry(EntryType::SplitReported, SRC, AT, "x", &lines).unwrap_err();
         assert_eq!(
             e,
             JournalError::Unbalanced {
@@ -669,7 +682,7 @@ mod tests {
             LineDraft::credit(acc(3), Idr::new(33_333)),
             LineDraft::credit(acc(4), Idr::new(33_333)),
         ];
-        let e = new_entry(EntryType::SplitReported, AT, "x", key("k"), &lines).unwrap_err();
+        let e = new_entry(EntryType::SplitReported, SRC, AT, "x", &lines).unwrap_err();
         assert_eq!(
             e,
             JournalError::Unbalanced {
@@ -684,18 +697,18 @@ mod tests {
             LineDraft::credit(acc(3), Idr::new(33_333)),
             LineDraft::credit(acc(4), Idr::new(33_333)),
         ];
-        assert!(new_entry(EntryType::SplitReported, AT, "x", key("k"), &fixed).is_ok());
+        assert!(new_entry(EntryType::SplitReported, SRC, AT, "x", &fixed).is_ok());
     }
 
     #[test]
     fn empty_and_one_sided_are_rejected() {
         assert_eq!(
-            new_entry(EntryType::RefundCreated, AT, "x", key("k"), &[]).unwrap_err(),
+            new_entry(EntryType::RefundCreated, SRC, AT, "x", &[]).unwrap_err(),
             JournalError::NoLines
         );
         let only_debit = [LineDraft::debit(acc(1), Idr::new(5))];
         assert_eq!(
-            new_entry(EntryType::RefundCreated, AT, "x", key("k"), &only_debit).unwrap_err(),
+            new_entry(EntryType::RefundCreated, SRC, AT, "x", &only_debit).unwrap_err(),
             JournalError::MissingSide(Side::Credit)
         );
         let only_credit = [
@@ -703,7 +716,7 @@ mod tests {
             LineDraft::credit(acc(2), Idr::new(5)),
         ];
         assert_eq!(
-            new_entry(EntryType::RefundCreated, AT, "x", key("k"), &only_credit).unwrap_err(),
+            new_entry(EntryType::RefundCreated, SRC, AT, "x", &only_credit).unwrap_err(),
             JournalError::MissingSide(Side::Debit)
         );
     }
@@ -717,7 +730,7 @@ mod tests {
                 LineDraft::credit(acc(3), Idr::new(10)),
             ];
             assert_eq!(
-                new_entry(EntryType::RefundCreated, AT, "x", key("k"), &lines).unwrap_err(),
+                new_entry(EntryType::RefundCreated, SRC, AT, "x", &lines).unwrap_err(),
                 JournalError::NonPositiveAmount {
                     index: 1,
                     amount: Idr::new(bad)
@@ -735,7 +748,7 @@ mod tests {
             LineDraft::credit(acc(3), Idr::new(1)),
         ];
         assert_eq!(
-            new_entry(EntryType::PaymentReceived, AT, "x", key("k"), &lines).unwrap_err(),
+            new_entry(EntryType::PaymentReceived, SRC, AT, "x", &lines).unwrap_err(),
             JournalError::Overflow
         );
         // Tepat i64::MAX di kedua sisi masih sah (muat di bigint).
@@ -745,7 +758,7 @@ mod tests {
             LineDraft::credit(acc(3), Idr::new(1)),
         ];
         assert_eq!(
-            new_entry(EntryType::PaymentReceived, AT, "x", key("k"), &max)
+            new_entry(EntryType::PaymentReceived, SRC, AT, "x", &max)
                 .unwrap()
                 .total(),
             Idr::new(i64::MAX)
@@ -759,11 +772,11 @@ mod tests {
             LineDraft::debit(acc(1), Idr::new(1)),
             MAX_LINES - 1,
         ));
-        let ok = new_entry(EntryType::SplitReported, AT, "x", key("k"), &lines).unwrap();
+        let ok = new_entry(EntryType::SplitReported, SRC, AT, "x", &lines).unwrap();
         assert_eq!(ok.lines().last().unwrap().line_no, i16::MAX);
         lines.push(LineDraft::debit(acc(1), Idr::new(1)));
         assert_eq!(
-            new_entry(EntryType::SplitReported, AT, "x", key("k"), &lines).unwrap_err(),
+            new_entry(EntryType::SplitReported, SRC, AT, "x", &lines).unwrap_err(),
             JournalError::TooManyLines(MAX_LINES + 1)
         );
     }
@@ -771,41 +784,59 @@ mod tests {
     #[test]
     fn description_must_be_non_blank_and_bounded() {
         let lines = payment_lines();
-        for bad in ["", "   "] {
+        for bad in ["", "   ", "a\0b"] {
             assert_eq!(
-                new_entry(EntryType::PaymentReceived, AT, bad, key("k"), &lines).unwrap_err(),
+                new_entry(EntryType::PaymentReceived, SRC, AT, bad, &lines).unwrap_err(),
                 JournalError::InvalidDescription
             );
         }
         let long: &'static str = Box::leak("a".repeat(DESCRIPTION_MAX_CHARS + 1).into_boxed_str());
         assert_eq!(
-            new_entry(EntryType::PaymentReceived, AT, long, key("k"), &lines).unwrap_err(),
+            new_entry(EntryType::PaymentReceived, SRC, AT, long, &lines).unwrap_err(),
             JournalError::InvalidDescription
         );
         let edge: &'static str = Box::leak("é".repeat(DESCRIPTION_MAX_CHARS).into_boxed_str());
-        assert!(new_entry(EntryType::PaymentReceived, AT, edge, key("k"), &lines).is_ok());
+        assert!(new_entry(EntryType::PaymentReceived, SRC, AT, edge, &lines).is_ok());
     }
 
+    // trace: KEPUTUSAN-709
     #[test]
-    fn idempotency_key_validation() {
-        assert!(
-            IdempotencyKey::new("payment_received:0192f0c4-0000-7000-8000-000000000001").is_ok()
+    fn idempotency_keys_are_derived_from_type_and_source_only() {
+        let lines = payment_lines();
+        let a = new_entry(EntryType::RefundCreated, SRC, AT, "x", &lines).unwrap();
+        let b = new_entry(EntryType::RefundCreated, SRC, LATER, "y", &lines).unwrap();
+        let c = new_entry(EntryType::RefundSucceeded, SRC, AT, "x", &lines).unwrap();
+        // Kejadian sumber sama = kunci sama walau isi lain (isi lain = konflik idempotensi di repository).
+        assert_eq!(a.idempotency_key(), b.idempotency_key());
+        assert_ne!(a.idempotency_key(), c.idempotency_key());
+        let r = reversal_of(&posted(&a, 0x77), LATER, "z").unwrap();
+        assert_eq!(
+            r.idempotency_key().as_str(),
+            "reversal:00000000-0000-0000-0000-000000000077"
         );
-        assert!(IdempotencyKey::new("a".repeat(IDEMPOTENCY_KEY_MAX_CHARS)).is_ok());
-        for bad in [
-            String::new(),
-            "a".repeat(IDEMPOTENCY_KEY_MAX_CHARS + 1),
-            "dengan spasi".into(),
-            "tab\tkey".into(),
-            "baris\nbaru".into(),
-            "non-ascii-é".into(),
-        ] {
-            assert_eq!(
-                IdempotencyKey::new(bad.clone()),
-                Err(InvalidIdempotencyKey),
-                "{bad:?}"
-            );
+        for t in EntryType::ALL {
+            let k = new_entry(t, Uuid::max(), AT, "x", &lines).unwrap();
+            let k = k.idempotency_key().as_str();
+            assert!(k.len() <= IDEMPOTENCY_KEY_MAX_CHARS);
+            assert!(k.bytes().all(|b| b.is_ascii_graphic()), "{k}");
         }
+    }
+
+    // trace: KEPUTUSAN-708 (gagal-tertutup sampai diputuskan)
+    #[test]
+    fn reversal_before_original_is_rejected_and_same_instant_is_accepted() {
+        let p = posted(
+            &new_entry(EntryType::RefundCreated, SRC, AT, "x", &payment_lines()).unwrap(),
+            9,
+        );
+        let early = AT - time::Duration::microseconds(1);
+        assert_eq!(
+            reversal_of(&p, early, "y").unwrap_err(),
+            JournalError::ReversalBeforeOriginal {
+                entry_id: Uuid::from_u128(9)
+            }
+        );
+        assert!(reversal_of(&p, AT, "y").is_ok());
     }
 
     // trace: US-803 AC3 (koreksi sebagai entri pembalik), ADR-004
@@ -813,14 +844,14 @@ mod tests {
     fn reversal_mirrors_original_lines() {
         let orig = new_entry(
             EntryType::PaymentReceived,
+            SRC,
             AT,
             "Pembayaran diterima",
-            key("payment_received:1"),
             &payment_lines(),
         )
         .unwrap();
         let p = posted(&orig, 77);
-        let rev = reversal_of(&p, LATER, "Koreksi pembayaran", key("reversal:77")).unwrap();
+        let rev = reversal_of(&p, LATER, "Koreksi pembayaran").unwrap();
         assert_eq!(
             rev.kind(),
             EntryKind::Reversal {
@@ -843,18 +874,11 @@ mod tests {
     // trace: US-803 AC3, KEPUTUSAN-702
     #[test]
     fn reversal_of_a_reversal_is_rejected() {
-        let orig = new_entry(
-            EntryType::RefundCreated,
-            AT,
-            "x",
-            key("a"),
-            &payment_lines(),
-        )
-        .unwrap();
-        let rev = reversal_of(&posted(&orig, 1), LATER, "y", key("b")).unwrap();
+        let orig = new_entry(EntryType::RefundCreated, SRC, AT, "x", &payment_lines()).unwrap();
+        let rev = reversal_of(&posted(&orig, 1), LATER, "y").unwrap();
         let posted_rev = posted(&rev, 2);
         assert_eq!(
-            reversal_of(&posted_rev, LATER, "z", key("c")).unwrap_err(),
+            reversal_of(&posted_rev, LATER, "z").unwrap_err(),
             JournalError::ReversalOfReversal {
                 entry_id: Uuid::from_u128(2)
             }
@@ -863,45 +887,26 @@ mod tests {
 
     #[test]
     fn inconsistent_original_is_rejected() {
-        let orig = new_entry(
-            EntryType::RefundCreated,
-            AT,
-            "x",
-            key("a"),
-            &payment_lines(),
-        )
-        .unwrap();
+        let orig = new_entry(EntryType::RefundCreated, SRC, AT, "x", &payment_lines()).unwrap();
         let inconsistent = JournalError::InconsistentOriginal {
             entry_id: Uuid::from_u128(5),
         };
         // Total kepala tidak sama dengan baris.
         let mut p = posted(&orig, 5);
         p.total = Idr::new(1);
-        assert_eq!(
-            reversal_of(&p, LATER, "y", key("b")).unwrap_err(),
-            inconsistent
-        );
+        assert_eq!(reversal_of(&p, LATER, "y").unwrap_err(), inconsistent);
         // Baris hilang (tidak seimbang).
         let mut p = posted(&orig, 5);
         p.lines.pop();
-        assert_eq!(
-            reversal_of(&p, LATER, "y", key("b")).unwrap_err(),
-            inconsistent
-        );
+        assert_eq!(reversal_of(&p, LATER, "y").unwrap_err(), inconsistent);
         // Nomor baris tidak berurutan.
         let mut p = posted(&orig, 5);
         p.lines.swap(0, 1);
-        assert_eq!(
-            reversal_of(&p, LATER, "y", key("b")).unwrap_err(),
-            inconsistent
-        );
+        assert_eq!(reversal_of(&p, LATER, "y").unwrap_err(), inconsistent);
         // Tanpa baris.
         let mut p = posted(&orig, 5);
         p.lines.clear();
-        assert_eq!(
-            reversal_of(&p, LATER, "y", key("b")).unwrap_err(),
-            inconsistent
-        );
+        assert_eq!(reversal_of(&p, LATER, "y").unwrap_err(), inconsistent);
     }
 
     #[test]
@@ -926,14 +931,7 @@ mod tests {
             LineDraft::debit(acc(1), Idr::new(N)),
             LineDraft::credit(acc(2), Idr::new(N)),
         ];
-        let d = new_entry(
-            EntryType::PaymentReceived,
-            AT,
-            "x",
-            key("kunci-rahasia"),
-            &lines,
-        )
-        .unwrap();
+        let d = new_entry(EntryType::PaymentReceived, SRC, AT, "x", &lines).unwrap();
         let e = posted(&d, 1);
         let idr = Idr::new(N);
         for text in [
@@ -959,7 +957,7 @@ mod tests {
             ),
         ] {
             assert!(!text.contains("987"), "{text}");
-            assert!(!text.contains("kunci-rahasia"), "{text}");
+            assert!(!text.contains("00000000005c"), "{text}");
             assert!(text.contains("[REDACTED]"), "{text}");
         }
         for e in [
@@ -969,6 +967,7 @@ mod tests {
             JournalError::TooManyLines(2),
             JournalError::InvalidDescription,
             JournalError::ReversalOfReversal { entry_id: acc(1) },
+            JournalError::ReversalBeforeOriginal { entry_id: acc(1) },
             JournalError::InconsistentOriginal { entry_id: acc(1) },
         ] {
             assert!(!format!("{e:?}").is_empty());
@@ -994,6 +993,9 @@ mod tests {
             JournalError::ReversalOfReversal {
                 entry_id: Uuid::nil(),
             },
+            JournalError::ReversalBeforeOriginal {
+                entry_id: Uuid::nil(),
+            },
             JournalError::InconsistentOriginal {
                 entry_id: Uuid::nil(),
             },
@@ -1005,6 +1007,5 @@ mod tests {
             JournalError::from(MoneyError::Overflow),
             JournalError::Overflow
         );
-        assert!(!InvalidIdempotencyKey.to_string().is_empty());
     }
 }
