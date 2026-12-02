@@ -65,7 +65,7 @@ impl ErrorRenderer for Renderer {
         let body = error.to_error_body(correlation_id, "https://d.example/problems");
         (
             error.http_status(),
-            [(CONTENT_TYPE, "application/problem+json")],
+            [(CONTENT_TYPE, "application/json")],
             serde_json::to_vec(&body).unwrap(),
         )
             .into_response()
@@ -106,7 +106,7 @@ fn not_found() -> Response {
         CommonError::NotFound.to_error_body(CorrelationId::default(), "https://d.example/problems");
     (
         CommonError::NotFound.http_status(),
-        [(CONTENT_TYPE, "application/problem+json")],
+        [(CONTENT_TYPE, "application/json")],
         serde_json::to_vec(&body).unwrap(),
     )
         .into_response()

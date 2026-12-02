@@ -1,0 +1,35 @@
+{
+    "service": {
+        "id": "VIRTUAL_ACCOUNT"
+    },
+    "acquirer": {
+        "id": "BANK_MANDIRI"
+    },
+    "channel": {
+        "id": "VIRTUAL_ACCOUNT_BANK_MANDIRI"
+    },
+    "transaction": {
+        "status": "SUCCESS",
+        "date": "2021-01-27T07:24:50Z",
+        "original_request_id": "aa000000-0a00-000a-0000-a0aa0a0aa004"
+    },
+    "order": {
+        "invoice_number": "INV-20210124-0001",
+        "amount": 150000
+    },
+    "virtual_account_info": {
+        "virtual_account_number": "0000000000000021"
+    },
+    "virtual_account_payment": {
+        "identifier": [
+            {
+                "name": "TRANSACTION_ID",
+                "value": "0000005"
+            },
+            {
+                "name": "CHANNEL_ID",
+                "value": "001"
+            }
+        ]
+    }
+}

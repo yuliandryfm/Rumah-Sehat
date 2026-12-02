@@ -48,6 +48,19 @@ impl HmacSha256Key {
         })
     }
 
+    /// Membuat kunci dari rahasia yang **diterbitkan pihak ketiga** untuk memverifikasi tanda tangan pesannya
+    /// (misalnya Secret Key DOKU untuk notifikasi HTTP, US-802; KEPUTUSAN-691). Panjang rahasia ditentukan
+    /// penerbitnya dan tidak dapat kita naikkan, sehingga batas [`HMAC_MIN_KEY_LEN`] tidak diterapkan; rahasia
+    /// kosong tetap ditolak. Jangan dipakai untuk kunci milik Ruang Sehat sendiri (pakai [`Self::new`]).
+    pub fn for_external_secret(key_bytes: &[u8]) -> Result<Self, CryptoError> {
+        if key_bytes.is_empty() {
+            return Err(CryptoError::InvalidKey);
+        }
+        Ok(Self {
+            key: hmac::Key::new(hmac::HMAC_SHA256, key_bytes),
+        })
+    }
+
     /// Tag HMAC-SHA256 atas `data`.
     pub fn sign(&self, data: &[u8]) -> [u8; SHA256_LEN] {
         let tag = hmac::sign(&self.key, data);
@@ -148,6 +161,28 @@ mod tests {
             Some(CryptoError::InvalidKey)
         );
         assert_eq!(HmacSha256Key::new(&[]).err(), Some(CryptoError::InvalidKey));
+    }
+
+    #[test]
+    fn external_secret_accepts_short_keys_matching_rfc4231_case_2() {
+        // RFC 4231 test case 2: kunci "Jefe" (4 byte), data "what do ya want for nothing?".
+        let k = HmacSha256Key::for_external_secret(b"Jefe").unwrap();
+        let data = b"what do ya want for nothing?";
+        let expected = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+        assert_eq!(hex(&k.sign(data)), expected);
+        assert!(k.verify(data, &unhex(expected)).is_ok());
+        assert_eq!(
+            k.verify(b"lain", &unhex(expected)),
+            Err(CryptoError::DecryptionFailed)
+        );
+    }
+
+    #[test]
+    fn external_secret_rejects_empty_key() {
+        assert_eq!(
+            HmacSha256Key::for_external_secret(&[]).err(),
+            Some(CryptoError::InvalidKey)
+        );
     }
 
     #[test]

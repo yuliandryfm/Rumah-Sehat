@@ -1,20 +1,20 @@
-import { createBackofficeClient } from "@rs/api-client";
+import { createBackofficeClient, RC, bacaData, bacaItems } from "@rs/api-client";
 import { galat, BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
 import type { JenisLayanan, JenisPaket, LayananRekanan, RekananPilihan } from "./model.ts";
 
 export type { Gagal, Hasil };
 
 /** Kode 403 BFF untuk penolakan CSRF/Origin (`web/packages/bff-auth/src/http.ts`): bukan soal sub-peran. */
-export const KODE_CSRF_DITOLAK = "4030101";
+export const KODE_CSRF_DITOLAK = RC.csrfDitolak;
 /** 403 dari middleware: hanya Super Admin yang menulis master (KEPUTUSAN-577). */
 export const PESAN_MASTER_HANYA_SUPER_ADMIN =
   "Hanya Super Admin yang dapat menambah, mengubah, atau menghapus jenis layanan.";
 /** 409: kode jenis layanan sudah dipakai. */
-export const KODE_KODE_DIPAKAI = "4090501";
+export const KODE_KODE_DIPAKAI = RC.kodeLayananDipakai;
 /** 409: harga berubah bersamaan dengan permintaan lain. */
-export const KODE_HARGA_BERUBAH = "4090502";
+export const KODE_HARGA_BERUBAH = RC.hargaBerubah;
 /** 409: jenis layanan masih dipilih rekanan, tidak dapat dihapus. */
-export const KODE_JENIS_MASIH_DIPILIH = "4090503";
+export const KODE_JENIS_MASIH_DIPILIH = RC.layananMasihDipilih;
 
 const PESAN_KODE: Record<string, string> = {
   [KODE_CSRF_DITOLAK]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
@@ -78,7 +78,7 @@ export function buatKlienKatalog(csrfToken: string, opsi: OpsiKlien = {}): Klien
     headers: { "x-csrf-token": csrfToken },
     ...(fetchBff === undefined ? {} : { fetch: (r: Request) => fetchBff(r) }),
   });
-  const kerjakan = async <T>(p: Promise<Respons>, ambil: (data: unknown) => T): Promise<Hasil<T>> => {
+  const kerjakan = async <T>(p: Promise<Respons>, ambil: (data: unknown, r: Respons) => T): Promise<Hasil<T>> => {
     let r: Respons;
     try {
       r = await p;
@@ -86,10 +86,8 @@ export function buatKlienKatalog(csrfToken: string, opsi: OpsiKlien = {}): Klien
       return galatKatalog(503, null);
     }
     if (!r.response.ok) return galatKatalog(r.response.status, r.error);
-    const amplop = (typeof r.data === "object" && r.data !== null ? r.data : {}) as { data?: unknown };
-    return { ok: true, data: ambil(amplop.data) };
+    return { ok: true, data: ambil(bacaData(r.data), r) };
   };
-  const daftar = (d: unknown): readonly unknown[] => (Array.isArray(d) ? (d as unknown[]) : []);
   const isian = (i: IsianJenisLayanan) => ({
     name: i.name.trim(),
     description: i.description.trim() === "" ? null : i.description.trim(),
@@ -99,7 +97,7 @@ export function buatKlienKatalog(csrfToken: string, opsi: OpsiKlien = {}): Klien
     params: { path: { partner_id: partnerId, service_type_id: jenisId } },
   });
   return {
-    daftarJenis: () => kerjakan(c.GET("/backoffice/v1/service-types"), (d) => daftar(d) as readonly JenisLayanan[]),
+    daftarJenis: () => kerjakan(c.GET("/backoffice/v1/service-types"), (_d, r) => bacaItems(r.data) as readonly JenisLayanan[]),
     buatJenis: (kode, i) =>
       kerjakan(c.POST("/backoffice/v1/service-types", { body: { code: kode.trim(), ...isian(i) } }), (d) => d as JenisLayanan),
     ubahJenis: (id, i) =>
@@ -115,11 +113,11 @@ export function buatKlienKatalog(csrfToken: string, opsi: OpsiKlien = {}): Klien
         }),
         (d) => d as { removed: boolean },
       ),
-    daftarRekanan: () => kerjakan(c.GET("/backoffice/v1/partners"), (d) => daftar(d) as readonly RekananPilihan[]),
+    daftarRekanan: () => kerjakan(c.GET("/backoffice/v1/partners"), (_d, r) => bacaItems(r.data) as readonly RekananPilihan[]),
     layananRekanan: (partnerId) =>
       kerjakan(
         c.GET("/backoffice/v1/partners/{partner_id}/services", { params: { path: { partner_id: partnerId } } }),
-        (d) => daftar(d) as readonly LayananRekanan[],
+        (_d, r) => bacaItems(r.data) as readonly LayananRekanan[],
       ),
     isiLayanan: (partnerId, jenisId, hargaIdr, pesertaMin, pesertaMaks, onsite) =>
       kerjakan(

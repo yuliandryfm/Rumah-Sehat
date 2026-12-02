@@ -1,7 +1,7 @@
 //! Perakitan aplikasi HTTP: router berkebijakan (KEPUTUSAN-127, crate `authz`), validasi token (`authn`)
 //! dan resolver akun, middleware korelasi (KEPUTUSAN-123), dan penolakan berformat envelope.
 
-use crate::http_support::{FORWARDED_FOR_HEADER, TrustedProxies};
+use crate::http_support::{EnvelopeRenderer, FORWARDED_FOR_HEADER, TrustedProxies};
 use crate::modules::audit_log;
 use crate::modules::audit_log::api::AuditLogReader;
 use crate::modules::catalog;
@@ -19,6 +19,7 @@ use crate::modules::profile;
 use crate::modules::profile::api::IdentityServices;
 use crate::openapi::{BackofficeApiDoc, CorporateApiDoc, OpsApiDoc, PatientApiDoc, PublicApiDoc};
 use crate::rate_limit::{RateBudget, RateLimiter};
+use crate::response_guard::response_guard;
 use authn::AuthState;
 use authz::{
     ClientIp, DenialSink, EndpointKey, EnforcedRouter, Enforcement, Policy, PolicyRouter,
@@ -358,7 +359,7 @@ async fn client_ip_middleware(
 /// - `PolicyRouter::finish` memeriksa saat start bahwa setiap rute punya kebijakan, kebijakan dapat
 ///   dipenuhi, dan realm yang dibutuhkan diterima validator token (galat = start gagal); lalu memasang
 ///   middleware penegak: rute tidak dikenal, metode tidak diizinkan, atau rute tanpa kebijakan dijawab
-///   `404` envelope (`4040001`). Registry `docs/05-response-codes.md` tidak memuat kode 405, dan 404 tidak
+///   `404` envelope (`3001`). Registry `docs/05-response-codes.md` tidak memuat kode 405, dan 404 tidak
 ///   membedakan "tidak ada" dari "tidak boleh" (KU-03).
 /// - Endpoint terautentikasi memakai `auth` (validasi token realm `admin` untuk backoffice dan realm `pasien`
 ///   untuk `/patient/v1`), `resolver` dan
@@ -366,7 +367,7 @@ async fn client_ip_middleware(
 /// - Endpoint HR perusahaan memakai pembaca keanggotaan aktif modul `corporate` di atas pool aplikasi
 ///   ([`CorporateDirectory`], F1-T100, ADR-028 butir 1).
 /// - Middleware korelasi dan IP klien dipasang terakhir dengan `EnforcedRouter::layer`, sehingga membungkus
-///   penegak dan `MatchedPath` tersedia. Router hasil `finish` tertutup untuk penambahan rute (TD-15).
+///   penegak dan `MatchedPath` tersedia. Penangan galat global (`response_guard`, ADR-034) berada di antaranya. Router hasil `finish` tertutup untuk penambahan rute (TD-15).
 pub fn build_router(
     state: AppState,
     auth: AuthState,
@@ -376,6 +377,7 @@ pub fn build_router(
 ) -> Result<EnforcedRouter, PolicySetupError> {
     let corporate = Arc::new(CorporateDirectory::new(state.pool().clone()));
     let proxies = Arc::clone(&state.trusted_proxies);
+    let renderer = EnvelopeRenderer::new(state.problem_type_base());
     let (router, _spec) = all_routes().finish(
         Enforcement::new(auth, resolver, sessions, denials).with_corporate_scopes(corporate),
     )?;
@@ -384,6 +386,10 @@ pub fn build_router(
         .layer(axum::middleware::from_fn_with_state(
             proxies,
             client_ip_middleware,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            renderer,
+            response_guard,
         ))
         .layer(axum::middleware::from_fn(correlation_middleware)))
 }

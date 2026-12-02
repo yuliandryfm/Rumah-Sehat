@@ -28,7 +28,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Readiness: semua dependensi terdaftar siap. Gagal dengan 503 (`5030001`) bila ada yang tidak siap. */
+        /** Readiness: semua dependensi terdaftar siap. Gagal dengan 503 (`9003`) bila ada yang tidak siap. */
         get: operations["health_ready"];
         put?: never;
         post?: never;
@@ -42,35 +42,30 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Objek kosong: `data` pada respons galat. */
+        EmptyData: Record<string, never>;
         /**
-         * @description Bentuk dokumentasi respons galat (RFC 9457 yang kompatibel dengan ADR-023 butir 3). Isi sebenarnya
-         *     dibangun `envelope::ErrorBody`; test `tests/openapi_schema_drift.rs` menjaga keduanya sama.
+         * @description Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test
+         *     `tests/openapi_schema_drift.rs` menjaga keduanya sama.
          */
         ErrorEnvelope: {
-            /**
-             * @description UUID korelasi permintaan; selalu ada pada galat.
-             * @example 01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f
-             */
-            correlation_id: string;
+            data: components["schemas"]["EmptyData"];
+            metadata: components["schemas"]["ErrorMetadata"];
+        };
+        /** @description `metadata` respons galat. */
+        ErrorMetadata: {
             /** @description Galat per isian; hanya pada galat validasi. */
             errors?: components["schemas"]["FieldErrorSchema"][];
-            /** @description Pola rute (bukan URL dengan ID). */
-            instance?: string;
             /**
-             * @description Kode 7 digit `HHHMMCC` (docs/05-response-codes.md).
-             * @example 4040001
-             */
-            response_code: string;
-            /**
-             * @description Deskripsi Bahasa Indonesia untuk kode itu.
+             * @description Pesan Bahasa Indonesia untuk kode itu.
              * @example Data tidak ditemukan
              */
-            response_description: string;
+            message: string;
             /**
-             * @description URI jenis masalah: `<awalan>/<response_code>`.
-             * @example https://problems.ruang-sehat.invalid/4040001
+             * @description Kode respons 4 digit (docs/05-response-codes.md).
+             * @example 3001
              */
-            type: string;
+            rc: string;
         };
         /** @description Satu galat per isian (`errors[]`), sama dengan `envelope::FieldError`. */
         FieldErrorSchema: {
@@ -95,33 +90,32 @@ export interface components {
             status: components["schemas"]["HealthStatus"];
         };
         /**
-         * @description Bentuk dokumentasi respons sukses kesehatan (ADR-023 butir 1). Dipakai hanya untuk skema
+         * @description Bentuk dokumentasi respons sukses kesehatan (ADR-034 butir 1). Dipakai hanya untuk skema
          *     OpenAPI; isi sebenarnya dibangun `envelope::Success`. Test `tests/openapi_schema_drift.rs`
          *     menjaga keduanya tetap sama.
          */
         HealthEnvelope: {
-            /**
-             * @description UUID korelasi permintaan.
-             * @example 01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f
-             */
-            correlation_id?: string;
             data: components["schemas"]["HealthData"];
-            /**
-             * @description Kode 7 digit `HHHMMCC` (docs/05-response-codes.md).
-             * @example 2000000
-             */
-            response_code: string;
-            /**
-             * @description Deskripsi Bahasa Indonesia untuk kode itu.
-             * @example Berhasil
-             */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Status kesehatan.
          * @enum {string}
          */
         HealthStatus: "ok";
+        /** @description `metadata` respons sukses. */
+        SuccessMetadata: {
+            /**
+             * @description Pesan Bahasa Indonesia.
+             * @example Berhasil
+             */
+            message: string;
+            /**
+             * @description Selalu `0000` pada respons sukses; beda 200/201/202 hanya di status HTTP.
+             * @example 0000
+             */
+            rc: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -148,12 +142,13 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f",
                      *       "data": {
                      *         "status": "ok"
                      *       },
-                     *       "response_code": "2000000",
-                     *       "response_description": "Berhasil"
+                     *       "metadata": {
+                     *         "message": "Berhasil",
+                     *         "rc": "0000"
+                     *       }
                      *     }
                      */
                     "application/json": components["schemas"]["HealthEnvelope"];
@@ -178,12 +173,13 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f",
                      *       "data": {
                      *         "status": "ok"
                      *       },
-                     *       "response_code": "2000000",
-                     *       "response_description": "Berhasil"
+                     *       "metadata": {
+                     *         "message": "Berhasil",
+                     *         "rc": "0000"
+                     *       }
                      *     }
                      */
                     "application/json": components["schemas"]["HealthEnvelope"];
@@ -197,13 +193,14 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f",
-                     *       "response_code": "5030001",
-                     *       "response_description": "Layanan sedang tidak tersedia",
-                     *       "type": "https://problems.ruang-sehat.invalid/5030001"
+                     *       "data": {},
+                     *       "metadata": {
+                     *         "message": "Layanan sedang tidak tersedia",
+                     *         "rc": "9003"
+                     *       }
                      *     }
                      */
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

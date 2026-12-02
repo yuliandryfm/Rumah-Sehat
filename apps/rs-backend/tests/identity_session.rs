@@ -3,8 +3,8 @@
 //! (role runtime `rs_api`) dan Valkey 9.1.3 efemeral dari image `infra/local/compose.yaml`. Tanpa database
 //! atau Docker, test GAGAL.
 //!
-//! Skenario: KU-10 (akun nonaktif → `4010002` pada permintaan pertama setelah aksi), US-103 AC5 (sesi
-//! dicabut → `4010001`), perubahan peran, RT-18 (Valkey mati, beku, atau kehilangan isi → PostgreSQL),
+//! Skenario: KU-10 (akun nonaktif → `2004` pada permintaan pertama setelah aksi), US-103 AC5 (sesi
+//! dicabut → `2001`), perubahan peran, RT-18 (Valkey mati, beku, atau kehilangan isi → PostgreSQL),
 //! PostgreSQL dan Valkey sama-sama mati → `503` (gagal-tertutup).
 
 #![allow(
@@ -154,7 +154,7 @@ impl ErrorRenderer for Renderer {
         let body = error.to_error_body(correlation_id, "https://d.example/problems");
         (
             error.http_status(),
-            [(CONTENT_TYPE, "application/problem+json")],
+            [(CONTENT_TYPE, "application/json")],
             serde_json::to_vec(&body).unwrap(),
         )
             .into_response()
@@ -270,7 +270,7 @@ struct Resp {
 
 impl Resp {
     fn code(&self) -> String {
-        serde_json::from_str::<Value>(&self.body).unwrap_or(Value::Null)["response_code"]
+        serde_json::from_str::<Value>(&self.body).unwrap_or(Value::Null)["metadata"]["rc"]
             .as_str()
             .unwrap_or_default()
             .to_string()
@@ -355,13 +355,13 @@ async fn deactivated_account_is_rejected_on_first_request_after_refresh() {
     dir.refresh_account(Realm::Pasien, &sub).await.unwrap();
     let r = get(addr, "/patient/v1/me", &t).await;
     assert_eq!(r.status, 401);
-    assert_eq!(r.code(), "4010002");
+    assert_eq!(r.code(), "2004");
 
-    // Akun belum aktif → 4010001 (bukan layar "Akun nonaktif").
+    // Akun belum aktif → 2001 (bukan layar "Akun nonaktif").
     set_status(&pool, id, "pending_activation").await;
     dir.refresh_account(Realm::Pasien, &sub).await.unwrap();
     let r = get(addr, "/patient/v1/me", &t).await;
-    assert_eq!((r.status, r.code().as_str()), (401, "4010001"));
+    assert_eq!((r.status, r.code().as_str()), (401, "2001"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -391,7 +391,7 @@ async fn revoked_session_is_rejected_on_next_request_and_other_sessions_continue
     .await
     .unwrap();
     let r = get(addr, "/patient/v1/me", &ta).await;
-    assert_eq!((r.status, r.code().as_str()), (401, "4010001"));
+    assert_eq!((r.status, r.code().as_str()), (401, "2001"));
     assert_eq!(get(addr, "/patient/v1/me", &tb).await.status, 200);
     assert_eq!(revocation_rows(&pool, &sid_a).await, 1);
     // Salinan Valkey ber-TTL sampai pencabutan berakhir.
@@ -405,7 +405,7 @@ async fn revoked_session_is_rejected_on_next_request_and_other_sessions_continue
     // Akun nonaktif yang sesinya juga dicabut tetap melihat layar "Akun nonaktif".
     set_status(&pool, id, "inactive").await;
     dir.refresh_account(Realm::Pasien, &sub).await.unwrap();
-    assert_eq!(get(addr, "/patient/v1/me", &ta).await.code(), "4010002");
+    assert_eq!(get(addr, "/patient/v1/me", &ta).await.code(), "2004");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -432,7 +432,7 @@ async fn role_change_takes_effect_after_refresh() {
     add_role(&pool, id, "content").await;
     dir.refresh_account(Realm::Admin, &sub).await.unwrap();
     let r = get(addr, "/backoffice/v1/verifications", &t).await;
-    assert_eq!((r.status, r.code().as_str()), (403, "4030001"));
+    assert_eq!((r.status, r.code().as_str()), (403, "2003"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -460,7 +460,7 @@ async fn revocation_survives_valkey_content_loss_and_cache_is_rebuilt() {
 
     vk.flush_all(); // setara restart Valkey tanpa persistensi
     let r = get(addr, "/patient/v1/me", &t).await;
-    assert_eq!((r.status, r.code().as_str()), (401, "4010001"));
+    assert_eq!((r.status, r.code().as_str()), (401, "2001"));
     // Penanda dan salinan dibangun ulang di latar belakang.
     let mut rebuilt = false;
     for _ in 0..50 {
@@ -512,7 +512,7 @@ async fn failed_cache_publish_forces_database_path() {
     assert_eq!(published, Err(IdentityError::CacheUnavailable));
     // Proses ini langsung menolak lewat daftar tunggu, walaupun Valkey belum memuat sid itu.
     let r = get(addr, "/patient/v1/me", &t).await;
-    assert_eq!((r.status, r.code().as_str()), (401, "4010001"));
+    assert_eq!((r.status, r.code().as_str()), (401, "2001"));
     // Percobaan ulang di latar belakang menyalin pencabutan, sehingga proses API lain yang memakai Valkey
     // yang sama juga menolak.
     let mut copied = false;
@@ -531,7 +531,7 @@ async fn failed_cache_publish_forces_database_path() {
     let other = directory(pool.clone(), vk.client(OP_SEHAT));
     let addr_other = spawn(&keys, other).await;
     let r = get(addr_other, "/patient/v1/me", &t).await;
-    assert_eq!((r.status, r.code().as_str()), (401, "4010001"));
+    assert_eq!((r.status, r.code().as_str()), (401, "2001"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -553,7 +553,7 @@ async fn valkey_down_or_frozen_falls_back_to_database() {
         &sub_inactive,
         &format!("sid-{}", random_hex(6)),
     );
-    assert_eq!(get(addr, "/patient/v1/me", &ti).await.code(), "4010002");
+    assert_eq!(get(addr, "/patient/v1/me", &ti).await.code(), "2004");
     // Pencabutan tercatat walaupun penyalinan ke Valkey gagal; pemeriksaan lewat PostgreSQL.
     assert_eq!(
         revoke(
@@ -568,7 +568,7 @@ async fn valkey_down_or_frozen_falls_back_to_database() {
         Err(IdentityError::CacheUnavailable)
     );
     assert_eq!(revocation_rows(&pool, &sid).await, 1);
-    assert_eq!(get(addr, "/patient/v1/me", &t).await.code(), "4010001");
+    assert_eq!(get(addr, "/patient/v1/me", &t).await.code(), "2001");
 
     // Valkey beku: tetap dijawab dalam batas waktu operasi, dengan hasil yang benar.
     let vk = ValkeyContainer::start();
@@ -580,7 +580,7 @@ async fn valkey_down_or_frozen_falls_back_to_database() {
     let r = get(addr2, "/patient/v1/me", &t).await;
     let elapsed = started.elapsed();
     vk.unpause();
-    assert_eq!(r.code(), "4010001");
+    assert_eq!(r.code(), "2001");
     assert!(elapsed < Duration::from_millis(1500), "{elapsed:?}");
 }
 
@@ -599,7 +599,7 @@ async fn database_and_valkey_both_down_fail_closed_with_503() {
         &token(&keys.pasien, "pasien", "s", "sid"),
     )
     .await;
-    assert_eq!((r.status, r.code().as_str()), (503, "5030001"));
+    assert_eq!((r.status, r.code().as_str()), (503, "9003"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -701,5 +701,5 @@ async fn resolver_ignores_soft_deleted_accounts_and_corrupt_cache_values() {
             .trim(),
         "0"
     );
-    assert_eq!(get(addr, "/patient/v1/me", &t).await.code(), "4010001");
+    assert_eq!(get(addr, "/patient/v1/me", &t).await.code(), "2001");
 }

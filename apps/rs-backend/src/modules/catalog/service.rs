@@ -11,15 +11,17 @@
 
 use super::domain::{self, Margin, PackageKind};
 use super::error::CatalogError;
-use super::repo::{self, CatalogRow, OfferRow, PartnerRow, PriceTerms, ServiceTypeRow};
+use super::pricing::{EffectiveTaxRate, TaxRateError};
+use super::repo::{self, CatalogRow, OfferRow, PartnerRow, PriceTerms, ServiceTypeRow, TaxRateRow};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value,
 };
 use authz::{AdminSubRole, CorporateClientStatus, CorporateScope, Principal};
 use foundation::{Clock, Idr, Uuid, new_id};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use std::net::IpAddr;
+use time::OffsetDateTime;
 
 /// Daftar izin before/after objek `service_type` di audit (ADR-009 butir 7): nama dan deskripsi hanya nama
 /// field (teks bebas admin tidak masuk audit).
@@ -132,7 +134,7 @@ fn unchanged_is_ok(r: Result<(), CatalogError>) -> Result<(), CatalogError> {
 
 /// Pertahanan berlapis (T1): penulisan master, pilihan layanan, dan harga rekanan hanya Super Admin
 /// (KEPUTUSAN-577, KEPUTUSAN-578). Kebijakan statis di middleware sudah menolak yang lain; pemeriksaan ini menjaga
-/// bila use case kelak dipanggil dari rute lain. Gagal = `403` `4030001` yang sama, tanpa menyebut alasan.
+/// bila use case kelak dipanggil dari rute lain. Gagal = `403` `2003` yang sama, tanpa menyebut alasan.
 fn super_admin_gate(held: impl Fn(AdminSubRole) -> bool) -> Result<(), CatalogError> {
     if held(AdminSubRole::SuperAdmin) {
         Ok(())
@@ -647,6 +649,32 @@ pub(super) async fn corporate_catalog(
     }
     let rows = repo::catalog_rows(deps.pool).await?;
     Ok(rows.into_iter().filter_map(to_item).collect())
+}
+
+// ---------------------------------------------------------------- tarif pajak (EN-24)
+
+/// Baris `tax_rate` menjadi tarif berlaku. Kolom di luar CHECK database (tidak seharusnya terjadi) = galat internal,
+/// bukan tarif tebakan (gagal-tertutup, KEPUTUSAN-682).
+fn to_effective_tax_rate(row: TaxRateRow) -> Result<EffectiveTaxRate, TaxRateError> {
+    let id = row.id;
+    EffectiveTaxRate::from_columns(id, row.tax_code, row.rate_bp, row.effective_from).ok_or_else(
+        || {
+            tracing::error!(tax_rate_id = %id, "tax_rate_row_invalid");
+            TaxRateError::Catalog(CatalogError::Internal("tax_rate_row_invalid"))
+        },
+    )
+}
+
+/// Tarif PPN PB-21 yang berlaku pada instan `at` (DD A6.8). Tanpa baris berlaku = [`TaxRateError::NotSet`], tidak pernah 0%
+/// (KEPUTUSAN-673 butir 5, KEPUTUSAN-682).
+pub(super) async fn effective_tax_rate(
+    conn: &mut PgConnection,
+    at: OffsetDateTime,
+) -> Result<EffectiveTaxRate, TaxRateError> {
+    let row = repo::effective_tax_rate(conn, at)
+        .await?
+        .ok_or(TaxRateError::NotSet)?;
+    to_effective_tax_rate(row)
 }
 
 #[cfg(test)]

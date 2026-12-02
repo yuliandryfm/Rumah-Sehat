@@ -1,25 +1,46 @@
-// Respons HTTP BFF: envelope ADR-023 dengan kode dari registry docs/05-response-codes.md (coding-standards
+// Respons HTTP BFF: envelope ADR-034 dengan kode dari registry docs/05-response-codes.md (coding-standards
 // §3.5: galat BFF sendiri memakai envelope dan kode dari registry yang sama), header keamanan, ID korelasi
 // (coding-standards §4.2), dan cookie `__Host-` (SRC-408).
 
 import { randomUUID } from "node:crypto";
 
-/** Kode yang dipakai BFF. Test `codes.test.ts` memastikan setiap kode terdaftar dengan deskripsi sama. */
+/** Kode yang dipakai BFF. Test `codes.test.ts` memastikan setiap kode terdaftar dengan pesan sama. */
 export const BFF_CODES = {
-  ok: { code: "2000000", http: 200, description: "Berhasil" },
-  badRequest: { code: "4000001", http: 400, description: "Permintaan tidak dapat dibaca" },
-  unauthenticated: { code: "4010001", http: 401, description: "Belum login atau sesi berakhir" },
-  csrfRejected: { code: "4030101", http: 403, description: "Permintaan tidak dapat diverifikasi" },
-  notFound: { code: "4040001", http: 404, description: "Data tidak ditemukan" },
-  tooLarge: { code: "4130001", http: 413, description: "Berkas terlalu besar" },
-  internal: { code: "5000001", http: 500, description: "Terjadi kesalahan pada sistem" },
-  unavailable: { code: "5030001", http: 503, description: "Layanan sedang tidak tersedia" },
+  ok: { rc: "0000", http: 200, message: "Berhasil" },
+  badRequest: { rc: "1003", http: 400, message: "Permintaan tidak dapat dibaca" },
+  unauthenticated: { rc: "2001", http: 401, message: "Belum login atau sesi berakhir" },
+  forbidden: { rc: "2003", http: 403, message: "Tidak diizinkan" },
+  csrfRejected: { rc: "2005", http: 403, message: "Permintaan tidak dapat diverifikasi" },
+  notFound: { rc: "3001", http: 404, message: "Data tidak ditemukan" },
+  tooLarge: { rc: "1005", http: 413, message: "Permintaan atau berkas terlalu besar" },
+  unsupportedType: { rc: "1004", http: 415, message: "Jenis berkas tidak didukung" },
+  validation: { rc: "1001", http: 422, message: "Data tidak valid" },
+  statusConflict: { rc: "3005", http: 409, message: "Konflik status" },
+  upstreamBadGateway: { rc: "4002", http: 502, message: "Layanan pihak ketiga tidak merespons dengan benar" },
+  upstreamTimeout: { rc: "4001", http: 504, message: "Layanan pihak ketiga melewati batas waktu" },
+  rateLimited: { rc: "1006", http: 429, message: "Terlalu banyak permintaan" },
+  internal: { rc: "9001", http: 500, message: "Terjadi kesalahan pada sistem" },
+  unavailable: { rc: "9003", http: 503, message: "Layanan sedang tidak tersedia" },
 } as const;
 
-export type BffCode = (typeof BFF_CODES)[keyof typeof BFF_CODES];
+/** Kode untuk galat upstream tanpa isi JSON, menurut status HTTP-nya. */
+export const UPSTREAM_CODES: Readonly<Record<number, BffCode>> = {
+  400: BFF_CODES.badRequest,
+  401: BFF_CODES.unauthenticated,
+  403: BFF_CODES.forbidden,
+  404: BFF_CODES.notFound,
+  409: BFF_CODES.statusConflict,
+  413: BFF_CODES.tooLarge,
+  415: BFF_CODES.unsupportedType,
+  422: BFF_CODES.validation,
+  429: BFF_CODES.rateLimited,
+  500: BFF_CODES.internal,
+  502: BFF_CODES.upstreamBadGateway,
+  503: BFF_CODES.unavailable,
+  504: BFF_CODES.upstreamTimeout,
+};
 
-/** Awalan URI `type` RFC 9457; sama dengan bawaan backend (`DEFAULT_PROBLEM_TYPE_BASE`). */
-export const DEFAULT_PROBLEM_TYPE_BASE = "https://problems.ruang-sehat.invalid";
+export type BffCode = (typeof BFF_CODES)[keyof typeof BFF_CODES];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -40,38 +61,153 @@ export function baseHeaders(correlationId: string): Headers {
   });
 }
 
-export function problem(code: BffCode, correlationId: string, typeBase: string, setCookies: readonly string[] = []): Response {
-  const headers = baseHeaders(correlationId);
-  headers.set("Content-Type", "application/problem+json");
-  for (const c of setCookies) {
-    headers.append("Set-Cookie", c);
-  }
-  return new Response(
-    JSON.stringify({
-      type: `${typeBase.replace(/\/+$/, "")}/${code.code}`,
-      response_code: code.code,
-      response_description: code.description,
-      correlation_id: correlationId,
-    }),
-    { status: code.http, headers },
-  );
-}
-
-export function success(data: unknown, correlationId: string, setCookies: readonly string[] = []): Response {
+/** Satu-satunya pembentuk isi respons BFF. ID korelasi hanya di header (ADR-034 butir 4). */
+function envelope(code: BffCode, data: object, correlationId: string, setCookies: readonly string[]): Response {
   const headers = baseHeaders(correlationId);
   headers.set("Content-Type", "application/json");
   for (const c of setCookies) {
     headers.append("Set-Cookie", c);
   }
-  return new Response(
-    JSON.stringify({
-      response_code: BFF_CODES.ok.code,
-      response_description: BFF_CODES.ok.description,
-      data,
-      correlation_id: correlationId,
-    }),
-    { status: 200, headers },
-  );
+  return new Response(JSON.stringify({ metadata: { rc: code.rc, message: code.message }, data }), { status: code.http, headers });
+}
+
+export function problem(code: BffCode, correlationId: string, setCookies: readonly string[] = []): Response {
+  return envelope(code, {}, correlationId, setCookies);
+}
+
+export function success(data: object, correlationId: string, setCookies: readonly string[] = []): Response {
+  return envelope(BFF_CODES.ok, data, correlationId, setCookies);
+}
+
+/**
+ * Status HTTP dan pesan setiap kode galat di registry docs/05-response-codes.md (`codes.test.ts` membandingkan dua
+ * arah). Galat upstream hanya diteruskan bila kodenya terdaftar untuk status itu, dan pesannya selalu dari tabel ini.
+ */
+export const ERROR_CODES: Readonly<Record<string, { readonly http: number; readonly message: string }>> = {
+  "1001": { http: 422, message: "Data tidak valid" },
+  "1003": { http: 400, message: "Permintaan tidak dapat dibaca" },
+  "1004": { http: 415, message: "Jenis berkas tidak didukung" },
+  "1005": { http: 413, message: "Permintaan atau berkas terlalu besar" },
+  "1006": { http: 429, message: "Terlalu banyak permintaan" },
+  "2001": { http: 401, message: "Belum login atau sesi berakhir" },
+  "2003": { http: 403, message: "Tidak diizinkan" },
+  "2004": { http: 401, message: "Akun nonaktif" },
+  "2005": { http: 403, message: "Permintaan tidak dapat diverifikasi" },
+  "2006": { http: 403, message: "Akun ini belum diizinkan mengelola master jenis layanan" },
+  "3001": { http: 404, message: "Data tidak ditemukan" },
+  "3005": { http: 409, message: "Konflik status" },
+  "3006": { http: 409, message: "Kunci idempotensi sudah dipakai dengan isi berbeda" },
+  "3101": { http: 409, message: "Aksi atas akun sendiri tidak diizinkan" },
+  "3102": { http: 409, message: "Super Admin aktif terakhir tidak dapat dicabut" },
+  "3103": { http: 409, message: "Auditor aktif terakhir tidak dapat dicabut" },
+  "3104": { http: 409, message: "Versi teks persetujuan sudah berganti" },
+  "3105": { http: 409, message: "HR aktif terakhir perusahaan tidak dapat dinonaktifkan" },
+  "3106": { http: 409, message: "Teks persetujuan telah berubah. Muat ulang teks persetujuan lalu setujui kembali" },
+  "3110": { http: 409, message: "NIB sudah terdaftar. Hubungi Layanan Pelanggan bila perusahaan ini belum pernah didaftarkan" },
+  "3111": { http: 409, message: "Email HR sudah dipakai akun lain di realm korporat" },
+  "3112": { http: 409, message: "Dokumen perusahaan hanya dapat dikelola saat perusahaan menunggu verifikasi atau ditolak" },
+  "3113": { http: 409, message: "Dokumen perusahaan belum lengkap. NIB, NPWP, dan bukti kewenangan wajib ada sebelum disetujui" },
+  "3114": { http: 409, message: "Pengajuan perusahaan berubah sejak Anda membukanya. Muat ulang detail lalu putuskan kembali" },
+  "3115": { http: 409, message: "Lengkapi dokumen NIB, NPWP, dan bukti kewenangan sebelum mengajukan ulang" },
+  "3116": { http: 409, message: "NIB sudah dipakai perusahaan Aktif lain. Pengajuan ini tidak dapat disetujui" },
+  "3201": { http: 409, message: "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan" },
+  "3202": { http: 409, message: "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda." },
+  "3203": { http: 409, message: "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable." },
+  "3204": { http: 409, message: "Pengajuan sudah diputuskan" },
+  "3205": { http: 409, message: "Pengajuan ini tidak dapat Anda putuskan (pemisahan tugas). Pengajuan diputuskan Verifikator lain." },
+  "3206": { http: 409, message: "Konfirmasi data diri Anda terlebih dahulu sebelum melanjutkan" },
+  "3501": { http: 409, message: "Kode jenis layanan sudah dipakai" },
+  "3502": { http: 409, message: "Harga rekanan untuk layanan ini baru saja berubah. Muat ulang lalu ulangi" },
+  "3503": { http: 409, message: "Jenis layanan masih dipilih rekanan. Cabut pilihan layanan di rekanan lebih dulu" },
+  "3701": { http: 409, message: "Tiket sudah selesai lebih dari 7 hari dan tidak dapat dibuka kembali. Ajukan tiket baru" },
+  "3702": { http: 403, message: "Penerusan tiket ke rekanan belum diaktifkan" },
+  "4001": { http: 504, message: "Layanan pihak ketiga melewati batas waktu" },
+  "4002": { http: 502, message: "Layanan pihak ketiga tidak merespons dengan benar" },
+  "9001": { http: 500, message: "Terjadi kesalahan pada sistem" },
+  "9003": { http: 503, message: "Layanan sedang tidak tersedia" },
+};
+
+/** Batas `errors[]` galat upstream yang diteruskan; di luar batas isi diganti isi bawaan BFF. */
+export const UPSTREAM_ERRORS_LIMITS = {
+  count: 200,
+  field: /^[A-Za-z0-9_$.[\]-]{1,100}$/,
+  code: /^[a-z0-9_]{1,64}$/,
+  messageLength: 500,
+} as const;
+
+// Karakter kontrol C0, DEL, C1, dan pemisah baris/paragraf Unicode tidak pernah diteruskan di pesan isian.
+// Semua karakter itu satu unit UTF-16, jadi pemeriksaan per unit cukup.
+function hasUnsafeChar(s: string): boolean {
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029) return true;
+  }
+  return false;
+}
+
+/** Batas baca isi galat upstream; lebih besar dianggap bukan envelope. */
+export const MAX_UPSTREAM_ERROR_BYTES = 64 * 1024;
+
+const isText = (v: unknown): v is string => typeof v === "string";
+
+/**
+ * Isi galat upstream yang dibangun ulang hanya dari `metadata.rc` dan `metadata.errors` (`field`, `message`, `code`),
+ * atau `null` bila isi bukan envelope ADR-034 yang sah untuk `status`: kode harus terdaftar untuk status itu (`0000`
+ * tidak pernah), pesan berupa teks, dan setiap butir `errors` lengkap dan di dalam [`UPSTREAM_ERRORS_LIMITS`]. Pesan
+ * diganti pesan registry untuk kode itu (pesan backend juga statis per kode, jadi tidak ada yang hilang). Kunci lain
+ * tidak pernah diteruskan.
+ */
+export function rebuildEnvelopeError(body: string, status: number): string | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  const m = (v as { metadata?: unknown } | null)?.metadata;
+  if (typeof m !== "object" || m === null) return null;
+  const { rc, message, errors } = m as { rc?: unknown; message?: unknown; errors?: unknown };
+  if (!isText(rc) || !/^[0-9]{4}$/.test(rc) || !isText(message) || message === "") return null;
+  const registered = Object.hasOwn(ERROR_CODES, rc) ? ERROR_CODES[rc] : undefined;
+  if (registered?.http !== status) return null;
+  const metadata: { rc: string; message: string; errors?: { field: string; message: string; code: string }[] } = {
+    rc,
+    message: registered.message,
+  };
+  if (errors !== undefined) {
+    if (!Array.isArray(errors) || errors.length > UPSTREAM_ERRORS_LIMITS.count) return null;
+    const list: { field: string; message: string; code: string }[] = [];
+    for (const e of errors as unknown[]) {
+      const { field, message: msg, code } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
+      if (!isText(field) || !isText(msg) || !isText(code)) return null;
+      if (!UPSTREAM_ERRORS_LIMITS.field.test(field) || !UPSTREAM_ERRORS_LIMITS.code.test(code)) return null;
+      if (msg === "" || msg.length > UPSTREAM_ERRORS_LIMITS.messageLength || hasUnsafeChar(msg)) return null;
+      list.push({ field, message: msg, code });
+    }
+    metadata.errors = list;
+  }
+  return JSON.stringify({ metadata, data: {} });
+}
+
+/**
+ * Isi pengganti untuk galat upstream tanpa envelope (isi bawaan proxy atau kerangka, ADR-034). Status upstream
+ * dipertahankan dengan kode yang terdaftar untuk status itu; 405 menjadi 404 (KU-03). Status tanpa baris di
+ * registry memakai kode galat umum.
+ */
+export function upstreamProblem(upstreamStatus: number, headers: Headers): Response {
+  const status = upstreamStatus === 405 ? 404 : upstreamStatus;
+  const code = UPSTREAM_CODES[status] ?? (status < 500 && status >= 400 ? BFF_CODES.badRequest : BFF_CODES.internal);
+  return upstreamError(JSON.stringify({ metadata: { rc: code.rc, message: code.message }, data: {} }), status, headers);
+}
+
+/** Respons galat upstream berisi `body` (envelope yang dibentuk BFF) dengan header berkas dibuang. */
+export function upstreamError(body: string, status: number, headers: Headers): Response {
+  const out = new Headers(headers);
+  out.set("Content-Type", "application/json");
+  for (const h of ["Content-Disposition", "Content-Language", "ETag", "Last-Modified"]) {
+    out.delete(h);
+  }
+  return new Response(body, { status, headers: out });
 }
 
 export function redirect(location: string, correlationId: string, setCookies: readonly string[] = []): Response {

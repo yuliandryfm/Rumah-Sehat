@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplop, amplopGalat } from "@rs/api-client/testing";
 import { describe, expect, test } from "vitest";
 import { buatKlienDaftar, galatDaftar } from "./klien.ts";
 import { ISIAN_KOSONG, badanPermintaan, langkahDari, periksaLangkah, type Isian } from "./model.ts";
@@ -51,13 +53,13 @@ describe("validasi klien pendaftaran (US-1901 AC3; Q6; server tetap penentu)", (
 });
 
 describe("galat respons (tanpa isi mentah)", () => {
-  test("409 4090106 → teks berubah; 422 → pesan per isian dari errors[]; 429; 503", () => {
-    expect(galatDaftar(409, { response_code: "4090106" }).pesan).toMatch(/Teks persetujuan telah berubah/);
-    const g = galatDaftar(422, { response_code: "4220001", errors: [{ field: "npwp", code: "invalid_format", message: "NPWP harus 16 angka" }] });
+  test("409 3106 → teks berubah; 422 → pesan per isian dari errors[]; 429; 503", () => {
+    expect(galatDaftar(409, amplopGalat(RC.teksPersetujuanBerubah)).pesan).toMatch(/Teks persetujuan telah berubah/);
+    const g = galatDaftar(422, amplopGalat(RC.dataTidakValid, [{ field: "npwp", code: "invalid_format", message: "NPWP harus 16 angka" }]));
     expect(g.isian).toEqual({ npwp: "NPWP harus 16 angka" });
     expect(galatDaftar(429, {}).pesan).toMatch(/Terlalu banyak permintaan/);
     expect(galatDaftar(503, {}).pesan).toMatch(/tidak dapat diproses/);
-    expect(galatDaftar(500, { response_description: "<b>rincian internal</b>" }).pesan).not.toContain("rincian");
+    expect(galatDaftar(500, { metadata: { message: "<b>rincian internal</b>" } }).pesan).not.toContain("rincian");
   });
 });
 
@@ -69,11 +71,7 @@ describe("klien pendaftaran publik (Q30 = C): langsung ke API publik di asal yan
       const teks = r.url.endsWith("/consent-text");
       return Promise.resolve(
         new Response(
-          JSON.stringify({
-            response_code: teks ? "2000000" : "2020000",
-            response_description: "x",
-            data: teks ? { consent_text_version_id: VERSI } : { status: "processing", message: "Pesan seragam server" },
-          }),
+          JSON.stringify(amplop(teks ? { consent_text_version_id: VERSI } : { status: "processing", message: "Pesan seragam server" })),
           { status: teks ? 200 : 202, headers: { "content-type": "application/json" } },
         ),
       );

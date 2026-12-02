@@ -333,10 +333,16 @@ where
     }
 
     fn on_record(&self, id: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
+        // Nilai pemanggil diformat sebelum ekstensi span dikunci: `Debug` yang panic atau menulis log akan mengunci
+        // span yang sama lewat `on_event`.
+        let mut new = Fields::default();
+        values.record(&mut new);
         if let Some(span) = ctx.span(id) {
             let mut ext = span.extensions_mut();
             if let Some(fields) = ext.get_mut::<Fields>() {
-                values.record(fields);
+                for (k, v) in new.0 {
+                    fields.put(&k, v);
+                }
             }
         }
     }

@@ -5,7 +5,7 @@
 //! - `clock`: jam sistem langsung (KEPUTUSAN-131, §5.7). Belt-and-braces di samping clippy.
 //! - `env`: pembacaan variabel lingkungan langsung (KEPUTUSAN-132, §6).
 //! - `aws-lc`: pemakaian aws-lc-rs di luar crate `crypto` (KEPUTUSAN-74).
-//! - `response-code`: pembuatan `ResponseCode` di luar `envelope` dan `error.rs` modul.
+//! - `response-code`: pembuatan `ResponseCode` di luar `envelope` (ADR-034).
 //! - `print`: `println!`/`eprintln!`/`dbg!` di kode non-test (log lewat tracing, §4.1).
 //! - `log-debug`, `log-field`, `instrument`: pola log terlarang (§4.1, ADR-010 butir 1).
 //! - `audit-outbox`: penyebutan `audit_outbox`/`rme_audit_outbox` di luar crate `audit` (ADR-009 butir 2).
@@ -81,15 +81,7 @@ fn is_test_path(file: &str) -> bool {
 }
 
 fn is_response_code_site(file: &str) -> bool {
-    if file.starts_with("crates/envelope/src/") || is_test_path(file) {
-        return true;
-    }
-    // apps/<app>/src/modules/<modul>/error.rs
-    let parts: Vec<&str> = file.split('/').collect();
-    matches!(
-        parts.as_slice(),
-        ["apps", _, "src", "modules", _, "error.rs"]
-    )
+    file.starts_with("crates/envelope/src/") || is_test_path(file)
 }
 
 /// Memeriksa semua berkas `.rs` di `apps/` dan `crates/` (temuan sebelum pengecualian).
@@ -160,7 +152,7 @@ pub fn check_source_text(file: &str, src: &str) -> Vec<Finding> {
                     file,
                     line_of(code, off),
                     tok,
-                    "ResponseCode hanya dibuat di crate envelope dan error.rs modul (coding-standards §3.2)",
+                    "ResponseCode hanya dibuat di crate envelope (ADR-034, coding-standards §3.2)",
                 ));
             }
         }

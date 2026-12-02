@@ -3,7 +3,7 @@
 //! uji, resolver akun dan penjaga sesi di atas PostgreSQL), PostgreSQL efemeral (role runtime `rs_api`),
 //! SeaweedFS dan Valkey efemeral (untuk pengajuan identitas yang menjadi prasyarat AC3).
 //!
-//! Skenario: alur baca/simpan profil (AC1), validasi per field (AC1a, AC1b, `4220001`), simpan tanpa
+//! Skenario: alur baca/simpan profil (AC1), validasi per field (AC1a, AC1b, `1001`), simpan tanpa
 //! perubahan tanpa event, simpan paralel, alamat jamak dengan tepat satu alamat utama (AC2) termasuk dua
 //! permintaan bersamaan, soft delete (KU-04), perubahan nama/tanggal lahir mengembalikan identitas
 //! "Disetujui" ke "Menunggu verifikasi" (AC3), audit E-10/E-16 tanpa data pribadi, dan lima skenario
@@ -134,7 +134,7 @@ struct Endpoint {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"]
+    r.json()["metadata"]["rc"]
         .as_str()
         .unwrap_or_default()
         .to_string()
@@ -326,9 +326,11 @@ async fn profile_is_read_saved_and_unchanged_save_writes_no_event() {
         )
         .await;
     assert_eq!(r.json()["data"]["phone"], Value::Null, "{}", r.body);
+    common::assert_sukses("GET", "/patient/v1/profile");
+    common::assert_sukses("PUT", "/patient/v1/profile");
 }
 
-// trace: US-105 AC1a, AC1b, KU-01 (TC-US-105-2, -15, -16, -17, -20: pelanggaran per field dengan 4220001,
+// trace: US-105 AC1a, AC1b, KU-01 (TC-US-105-2, -15, -16, -17, -20: pelanggaran per field dengan 1001,
 // semua sekaligus; tidak ada efek samping; nilai tidak dipantulkan)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn profile_validation_rejects_each_field_without_side_effects() {
@@ -345,8 +347,8 @@ async fn profile_validation_rejects_each_field_without_side_effects() {
         )
         .await;
     assert_eq!(r.status, 422, "{}", r.body);
-    assert_eq!(code(&r), "4220001");
-    let fields: Vec<String> = r.json()["errors"]
+    assert_eq!(code(&r), "1001");
+    let fields: Vec<String> = r.json()["metadata"]["errors"]
         .as_array()
         .unwrap()
         .iter()
@@ -382,7 +384,10 @@ async fn profile_validation_rejects_each_field_without_side_effects() {
             )
             .await;
         assert_eq!(r.status, 422, "{}", r.body);
-        assert_eq!(r.json()["errors"][0]["code"], "below_minimum_age");
+        assert_eq!(
+            r.json()["metadata"]["errors"][0]["code"],
+            "below_minimum_age"
+        );
     }
     let tomorrow = today + time::Duration::days(1);
     let r = f
@@ -404,7 +409,7 @@ async fn profile_validation_rejects_each_field_without_side_effects() {
         let r = f.send("PUT", PROFILE, &t, Some(&body)).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (422, "4220001"),
+            (422, "1001"),
             "{body}: {}",
             r.body
         );
@@ -520,12 +525,7 @@ async fn name_or_birth_date_change_returns_approved_identity_to_pending() {
             Some(&json!({})),
         )
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
 
     // Selama menunggu, perubahan lain tidak membuat permintaan baru (Verifikator melihat data terbaru).
     let r = f
@@ -600,7 +600,7 @@ async fn addresses_keep_exactly_one_default_and_soft_delete() {
     body["is_default"] = json!(false);
     let r = f.add_address(&t, &body).await;
     assert_eq!(r.status, 201, "{}", r.body);
-    assert_eq!(code(&r), "2010000");
+    assert_eq!(code(&r), "0000");
     let list = items(&r);
     assert_eq!((list.len(), default_count(&list)), (1, 1));
     let a1: Uuid = list[0]["id"].as_str().unwrap().parse().unwrap();
@@ -646,13 +646,8 @@ async fn addresses_keep_exactly_one_default_and_soft_delete() {
     let r = f
         .send("PUT", &format!("{ADDRESSES}/{a2}"), &t, Some(&put))
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (422, "4220001"),
-        "{}",
-        r.body
-    );
-    assert_eq!(r.json()["errors"][0]["field"], "is_default");
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "is_default");
     assert_eq!(db_default_count(f.pool(), p.account_id).await, 1);
 
     // Hapus alamat utama: alamat aktif tertua (alamat satu) menjadi utama; baris hanya soft delete.
@@ -681,7 +676,7 @@ async fn addresses_keep_exactly_one_default_and_soft_delete() {
         let r = f
             .send(method, &format!("{ADDRESSES}/{a2}"), &t, body.as_ref())
             .await;
-        assert_eq!((r.status, code(&r).as_str()), (404, "4040001"), "{method}");
+        assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{method}");
     }
     // Hapus semua: daftar kosong, tidak ada alamat utama.
     for a in list {
@@ -725,6 +720,10 @@ async fn addresses_keep_exactly_one_default_and_soft_delete() {
             "{all}"
         );
     }
+    common::assert_sukses("GET", "/patient/v1/addresses");
+    common::assert_sukses("POST", "/patient/v1/addresses");
+    common::assert_sukses("PUT", "/patient/v1/addresses/{address_id}");
+    common::assert_sukses("DELETE", "/patient/v1/addresses/{address_id}");
 }
 
 // trace: US-105 AC1a (TC-US-105-18: batas alamat; semua galat per field sekaligus), AC2 (batas teknis)
@@ -743,13 +742,8 @@ async fn address_validation_and_limit() {
             }),
         )
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (422, "4220001"),
-        "{}",
-        r.body
-    );
-    let fields: Vec<String> = r.json()["errors"]
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
+    let fields: Vec<String> = r.json()["metadata"]["errors"]
         .as_array()
         .unwrap()
         .iter()
@@ -783,13 +777,11 @@ async fn address_validation_and_limit() {
         assert_eq!(r.status, 201, "alamat ke-{i}: {}", r.body);
     }
     let r = f.add_address(&t, &address_body("Alamat Berlebih")).await;
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
     assert_eq!(
-        (r.status, code(&r).as_str()),
-        (422, "4220001"),
-        "{}",
-        r.body
+        r.json()["metadata"]["errors"][0]["code"],
+        "too_many_addresses"
     );
-    assert_eq!(r.json()["errors"][0]["code"], "too_many_addresses");
     assert_eq!(db_default_count(f.pool(), p.account_id).await, 1);
 }
 
@@ -855,8 +847,8 @@ async fn foreign_address_is_not_found_identically_and_audited() {
             let r = f
                 .send(method, &format!("{ADDRESSES}/{target}"), &tb, body.as_ref())
                 .await;
-            assert_eq!((r.status, code(&r).as_str()), (404, "4040001"), "{method}");
-            seen.push((method, r.status, r.json()["response_description"].clone()));
+            assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{method}");
+            seen.push((method, r.status, r.json()["metadata"]["message"].clone()));
         }
     }
     assert_eq!(seen[0], seen[2], "PUT: ID asing = ID tidak ada");
@@ -864,7 +856,7 @@ async fn foreign_address_is_not_found_identically_and_audited() {
     let r = f
         .send("DELETE", &format!("{ADDRESSES}/bukan-uuid"), &tb, None)
         .await;
-    assert_eq!((r.status, code(&r).as_str()), (404, "4040001"));
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"));
 
     // Alamat A utuh; daftar B kosong.
     let r = f.send("GET", ADDRESSES, &ta, None).await;
@@ -941,11 +933,11 @@ async fn every_endpoint_rejects_missing_and_invalid_tokens() {
     for e in endpoints(address) {
         let r = f.call(&e, None).await;
         assert_eq!(r.status, 401, "tanpa token {} {}", e.method, e.path);
-        assert_eq!(code(&r), "4010001");
+        assert_eq!(code(&r), "2001");
         for (why, tok) in &invalid {
             let r = f.call(&e, Some(tok)).await;
             assert_eq!(r.status, 401, "{why} {} {}: {}", e.method, e.path, r.body);
-            assert_eq!(code(&r), "4010001", "{why}");
+            assert_eq!(code(&r), "2001", "{why}");
         }
     }
     // Tidak ada efek: alamat dan profil utuh.
@@ -956,7 +948,7 @@ async fn every_endpoint_rejects_missing_and_invalid_tokens() {
     );
 }
 
-// trace: coding-standards §7.3 butir 3, 4 (akun nonaktif → 4010002, sesi dicabut → 4010001, token admin
+// trace: coding-standards §7.3 butir 3, 4 (akun nonaktif → 2004, sesi dicabut → 2001, token admin
 // pada endpoint pasien → 401), KU-10, US-103 AC5
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn inactive_account_revoked_session_and_admin_are_rejected() {
@@ -1002,7 +994,7 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
         let r = f.call(&e, Some(&f.token(&inactive))).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010002"),
+            (401, "2004"),
             "{} {}",
             e.method,
             e.path
@@ -1010,7 +1002,7 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
         let r = f.call(&e, Some(&revoked_token)).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010001"),
+            (401, "2001"),
             "{} {}",
             e.method,
             e.path
@@ -1018,7 +1010,7 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
         let r = f.call(&e, Some(&admin_token)).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010001"),
+            (401, "2001"),
             "admin {} {}",
             e.method,
             e.path
@@ -1063,7 +1055,7 @@ async fn registration_profile_is_flagged_unconfirmed_and_confirmed_once_with_cor
         .await;
     assert_eq!(
         (r.status, code(&r).as_str()),
-        (401, "4010001"),
+        (401, "2001"),
         "belum aktif: {}",
         r.body
     );
@@ -1139,7 +1131,7 @@ async fn registration_profile_is_flagged_unconfirmed_and_confirmed_once_with_cor
             Some(&confirm_body("Nama Lain", "1980-01-01")),
         )
         .await;
-    assert_eq!((again.status, code(&again).as_str()), (409, "4090001"));
+    assert_eq!((again.status, code(&again).as_str()), (409, "3005"));
     let r = f.send("GET", PROFILE, &t, None).await;
     assert_eq!(r.json()["data"]["full_name"], "Siti Dikoreksi");
     assert_eq!(
@@ -1166,6 +1158,7 @@ async fn registration_profile_is_flagged_unconfirmed_and_confirmed_once_with_cor
             "{sql}"
         );
     }
+    common::assert_sukses("POST", "/patient/v1/profile/confirmation");
 }
 
 // trace: US-101 AC1d (konfirmasi hanya untuk akun pemanggil; identitas sudah diajukan = koreksi nama/tanggal
@@ -1199,8 +1192,8 @@ async fn confirmation_is_per_account_and_correction_is_refused_after_identity_wa
     };
     assert_eq!(f.call(&probe, None).await.status, 401);
 
-    // Identitas hanya dapat diajukan SETELAH konfirmasi (pagar 4090206, KEPUTUSAN-536), maka pasien yang
-    // identitasnya sudah disetujui selalu sudah terkonfirmasi: konfirmasi ulang = 409 (4090001), data tidak berubah.
+    // Identitas hanya dapat diajukan SETELAH konfirmasi (pagar 3206, KEPUTUSAN-536), maka pasien yang
+    // identitasnya sudah disetujui selalu sudah terkonfirmasi: konfirmasi ulang = 409 (3005), data tidak berubah.
     let (_p, t) = approved_patient(&f).await;
     let r = f
         .send(
@@ -1210,12 +1203,7 @@ async fn confirmation_is_per_account_and_correction_is_refused_after_identity_wa
             Some(&confirm_body("Nama Berubah", "1990-01-01")),
         )
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
     let r = f.send("GET", PROFILE, &t, None).await;
     assert_eq!(r.json()["data"]["confirmation_status"], "confirmed");
     assert_eq!(r.json()["data"]["full_name"], "Pasien Sintetis");
@@ -1223,7 +1211,7 @@ async fn confirmation_is_per_account_and_correction_is_refused_after_identity_wa
 }
 
 // trace: US-101 AC1d, US-106 (KEPUTUSAN-536; PRD AC1d "belum terkonfirmasi"): selama data diri pendaftaran belum
-// dikonfirmasi, pengajuan identitas dan slot unggah foto KTP ditolak di sisi server dengan 4090206 tanpa efek (tanpa
+// dikonfirmasi, pengajuan identitas dan slot unggah foto KTP ditolak di sisi server dengan 3206 tanpa efek (tanpa
 // kuota terpakai, tanpa pengajuan); sesudah konfirmasi aksi yang sama lolos pagar. Penerima layanan asing tetap 404.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn identity_actions_are_refused_until_the_registration_profile_is_confirmed() {
@@ -1240,7 +1228,7 @@ async fn identity_actions_are_refused_until_the_registration_profile_is_confirme
     let slot = f.env.uploaded_slot(p.account_id).await;
     let submit_body = json!({ "nik": nik, "upload_slot_id": slot.hyphenated().to_string() });
 
-    // Belum terkonfirmasi: kedua aksi 409 / 4090206.
+    // Belum terkonfirmasi: kedua aksi 409 / 3206.
     for (path, body) in [
         (submit_path.as_str(), &submit_body),
         (slot_path, &slot_body),
@@ -1248,7 +1236,7 @@ async fn identity_actions_are_refused_until_the_registration_profile_is_confirme
         let r = f.send("POST", path, &t, Some(body)).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (409, "4090206"),
+            (409, "3206"),
             "{path}: {}",
             r.body
         );

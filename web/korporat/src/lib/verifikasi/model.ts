@@ -7,7 +7,7 @@ import type { JenisDokumen, Ringkasan, StatusVerifikasi } from "./klien.ts";
  * kebenaran (jenis berkas diperiksa dari isinya, ukuran, kelengkapan, dan status).
  */
 
-/** Status yang dapat tampil: dua dari `GET /v1/corporate/documents`, `active` dari 409 `4090112`. */
+/** Status yang dapat tampil: dua dari `GET /v1/corporate/documents`, `active` dari 409 `3112`. */
 export type StatusTampil = StatusVerifikasi | "active";
 
 export const LABEL_STATUS: Record<StatusTampil, { readonly label: string; readonly tone: BadgeTone }> = {

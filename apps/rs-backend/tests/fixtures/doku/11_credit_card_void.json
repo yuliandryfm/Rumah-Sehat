@@ -1,0 +1,29 @@
+{
+  "order": {
+    "invoice_number": "irminsul_subscription_fee",
+    "amount": 5000
+  },
+  "customer": {
+    "name": "Pembayar Sintetis",
+    "email": "pembayar.sintetis@example.test"
+  },
+  "transaction": {
+    "status": "VOIDED",
+    "date": "2026-06-17T11:34:38Z",
+    "original_request_id": "BO-000001"
+  },
+  "service": {
+    "id": "CREDIT_CARD"
+  },
+  "acquirer": {
+    "id": "BANK_CIMB"
+  },
+  "channel": {
+    "id": "CREDIT_CARD"
+  },
+  "card_payment": {
+    "masked_card_number": "000000******0000",
+    "response_code": "00",
+    "response_message": "Transaction Has Been Successfully Void"
+  }
+}

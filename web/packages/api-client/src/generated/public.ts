@@ -162,12 +162,8 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons pendaftaran. */
         CorporateRegistrationAcceptedEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["CorporateRegistrationAcceptedDto"];
-            /** @example 2020000 */
-            response_code: string;
-            /** @example Diterima */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Isian pendaftaran perusahaan. Tanpa password: password diatur lewat tautan aktivasi email (KEPUTUSAN-303). */
         CorporateRegistrationRequest: {
@@ -225,35 +221,30 @@ export interface components {
              */
             office_phone: string;
         };
+        /** @description Objek kosong: `data` pada respons galat. */
+        EmptyData: Record<string, never>;
         /**
-         * @description Bentuk dokumentasi respons galat (RFC 9457 yang kompatibel dengan ADR-023 butir 3). Isi sebenarnya
-         *     dibangun `envelope::ErrorBody`; test `tests/openapi_schema_drift.rs` menjaga keduanya sama.
+         * @description Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test
+         *     `tests/openapi_schema_drift.rs` menjaga keduanya sama.
          */
         ErrorEnvelope: {
-            /**
-             * @description UUID korelasi permintaan; selalu ada pada galat.
-             * @example 01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f
-             */
-            correlation_id: string;
+            data: components["schemas"]["EmptyData"];
+            metadata: components["schemas"]["ErrorMetadata"];
+        };
+        /** @description `metadata` respons galat. */
+        ErrorMetadata: {
             /** @description Galat per isian; hanya pada galat validasi. */
             errors?: components["schemas"]["FieldErrorSchema"][];
-            /** @description Pola rute (bukan URL dengan ID). */
-            instance?: string;
             /**
-             * @description Kode 7 digit `HHHMMCC` (docs/05-response-codes.md).
-             * @example 4040001
-             */
-            response_code: string;
-            /**
-             * @description Deskripsi Bahasa Indonesia untuk kode itu.
+             * @description Pesan Bahasa Indonesia untuk kode itu.
              * @example Data tidak ditemukan
              */
-            response_description: string;
+            message: string;
             /**
-             * @description URI jenis masalah: `<awalan>/<response_code>`.
-             * @example https://problems.ruang-sehat.invalid/4040001
+             * @description Kode respons 4 digit (docs/05-response-codes.md).
+             * @example 3001
              */
-            type: string;
+            rc: string;
         };
         /** @description Satu galat per isian (`errors[]`), sama dengan `envelope::FieldError`. */
         FieldErrorSchema: {
@@ -278,13 +269,6 @@ export interface components {
          * @enum {string}
          */
         LinkTargetType: "article" | "service" | "partner" | "product";
-        /** @description Pagination cursor `meta` (ADR-023 butir 1), sama dengan `envelope::Meta`. */
-        MetaSchema: {
-            /** @description Apakah masih ada data setelah halaman ini. */
-            has_more: boolean;
-            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
-            next_cursor?: string | null;
-        };
         /** @description Konten situs yang sedang tayang (tanpa status editorial, pelaku, atau data pribadi; US-1801 AC5). */
         PublicContentDto: {
             /** @description Markdown yang lolos aturan render aman (F1-T111); dirender tanpa HTML mentah. */
@@ -306,22 +290,21 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons satu konten publik. */
         PublicContentEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["PublicContentDto"];
-            /** @example 2000000 */
-            response_code: string;
-            /** @example Berhasil */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        PublicContentListData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["PublicContentDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
         };
         /** @description Bentuk dokumentasi respons daftar konten publik. */
         PublicContentListEnvelope: {
-            correlation_id?: string;
-            data: components["schemas"]["PublicContentDto"][];
-            meta: components["schemas"]["MetaSchema"];
-            /** @example 2000000 */
-            response_code: string;
-            /** @example Berhasil */
-            response_description: string;
+            data: components["schemas"]["PublicContentListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Gambar konten tayang; disajikan endpoint gambar publik backend (bukan bucket publik, ADR-027 butir 5). */
         PublicImageDto: {
@@ -342,14 +325,14 @@ export interface components {
             /** @description Slot teks. */
             slot: components["schemas"]["TextSlot"];
         };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        PublicSiteTextListData: {
+            items: components["schemas"]["PublicSiteTextDto"][];
+        };
         /** @description Bentuk dokumentasi respons teks situs tayang. */
         PublicSiteTextListEnvelope: {
-            correlation_id?: string;
-            data: components["schemas"]["PublicSiteTextDto"][];
-            /** @example 2000000 */
-            response_code: string;
-            /** @example Berhasil */
-            response_description: string;
+            data: components["schemas"]["PublicSiteTextListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Kontak Ruang Sehat. */
         RegistrationConsentContactDto: {
@@ -399,18 +382,27 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons teks persetujuan. */
         RegistrationConsentTextEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["RegistrationConsentTextDto"];
-            /** @example 2000000 */
-            response_code: string;
-            /** @example Berhasil */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Halaman situs tujuan (BR-130, `ck_cms_content_site_page`).
          * @enum {string}
          */
         SitePage: "home" | "about" | "services" | "for_business" | "partners" | "articles" | "contact" | "download_app" | "privacy_terms";
+        /** @description `metadata` respons sukses. */
+        SuccessMetadata: {
+            /**
+             * @description Pesan Bahasa Indonesia.
+             * @example Berhasil
+             */
+            message: string;
+            /**
+             * @description Selalu `0000` pada respons sukses; beda 200/201/202 hanya di status HTTP.
+             * @example 0000
+             */
+            rc: string;
+        };
         /**
          * @description Slot teks situs (CR-043, `ck_cms_content_text_slot`). Isian per slot: [`TextSlot::fields`].
          * @enum {string}
@@ -453,7 +445,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Batas laju terlampaui. */
@@ -462,7 +454,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Galat tak terduga. */
@@ -471,7 +463,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Object storage tidak tersedia. */
@@ -480,7 +472,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -492,7 +484,7 @@ export interface operations {
                 site_page?: components["schemas"]["SitePage"];
                 /** @description Jenis konten. */
                 content_type?: components["schemas"]["ContentType"];
-                /** @description Cursor dari `meta.next_cursor` halaman sebelumnya (UUID). */
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */
                 limit?: number;
@@ -518,7 +510,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Batas laju terlampaui. */
@@ -527,7 +519,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Galat tak terduga. */
@@ -536,7 +528,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -568,7 +560,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Batas laju terlampaui. */
@@ -577,7 +569,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Galat tak terduga. */
@@ -586,7 +578,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -618,7 +610,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Batas laju terlampaui. */
@@ -627,7 +619,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Galat tak terduga. */
@@ -636,7 +628,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -665,7 +657,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Galat tak terduga. */
@@ -674,7 +666,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -707,16 +699,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 4090106: teks persetujuan telah berubah; muat ulang teks lalu setujui kembali. */
+            /** @description 3106: teks persetujuan telah berubah; muat ulang teks lalu setujui kembali. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Badan bukan application/json. */
@@ -725,7 +717,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Isian tidak valid per field, atau persetujuan wajib tidak dicentang. */
@@ -734,7 +726,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Batas laju terlampaui. */
@@ -743,7 +735,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
@@ -752,7 +744,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Teks persetujuan belum tersedia atau layanan tidak tersedia. */
@@ -761,7 +753,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -790,7 +782,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Galat tak terduga. */
@@ -799,7 +791,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Belum ada versi teks final yang berlaku atau layanan tidak tersedia. */
@@ -808,7 +800,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -107,7 +109,7 @@ describe("EditorKonten: teks situs", () => {
 
   test("galat per isian dari API tampil di isian terkait sebagai teks (bukan HTML); isian lain tidak ikut galat", async () => {
     const pesan = "Hanya teks polos <b>tebal</b>";
-    const ubah = vi.fn(() => gagal(422, { errors: [{ field: "text_fields.title", code: "html_not_allowed", message: pesan }] }));
+    const ubah = vi.fn(() => gagal(422, amplopGalat(RC.dataTidakValid, [{ field: "text_fields.title", code: "html_not_allowed", message: pesan }])));
     render(<EditorKonten csrfToken="c" kontenId={ID} klien={klienUji({ ubah })} />);
     await screen.findByLabelText("Slot teks");
     fireEvent.click(screen.getByRole("button", { name: "Simpan draf" }));

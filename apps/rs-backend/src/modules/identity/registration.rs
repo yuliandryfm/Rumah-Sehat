@@ -11,7 +11,7 @@
 //!
 //! Urutan [`register_patient`], semuanya sebelum transaksi dibuka tanpa efek: (1) validasi isian per field (422,
 //! tidak bergantung pada terdaftar-tidaknya email); (2) teks persetujuan yang berlaku dan pilihan butir (409
-//! `4090104` bila versi berganti, 422 bila butir wajib tidak dipilih).
+//! `3104` bila versi berganti, 422 bila butir wajib tidak dipilih).
 //!
 //! Satu transaksi `audit::in_audited_tx`: (a) `register_pending_account` (kunci advisory (realm, email) PERTAMA,
 //! email diperiksa belum dipakai akun belum terhapus, akun `pending_provisioning`, niat `create_user`, job
@@ -79,7 +79,7 @@ static ACCOUNT_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical("account", &[])
 pub struct PatientRegistrationGuard {
     /// Batas laju pendaftaran (per sumber, per /48, global; terdistribusi bila Valkey dipasang).
     pub register_limiter: DistributedLimiter,
-    /// Batas laju kirim ulang verifikasi: lebih dari batas per sumber dijawab `4290001` (AC2b).
+    /// Batas laju kirim ulang verifikasi: lebih dari batas per sumber dijawab `1006` (AC2b).
     pub resend_limiter: DistributedLimiter,
     /// Waktu respons minimum (900 ms sejak permintaan diterima, AC3, KEPUTUSAN-201 butir 3).
     pub min_response: Duration,

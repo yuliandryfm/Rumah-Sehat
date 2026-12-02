@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ruang Sehat: API aplikasi pasien",
-    "description": "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-023.",
+    "description": "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-034.",
     "version": "0.1.0"
   },
   "paths": {
@@ -27,7 +27,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -37,7 +37,7 @@
           "404": {
             "description": "Akun belum memiliki profil.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -47,7 +47,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -91,7 +91,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -101,7 +101,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -111,7 +111,7 @@
           "404": {
             "description": "Akun belum memiliki profil.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -121,7 +121,7 @@
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -129,9 +129,9 @@
             }
           },
           "422": {
-            "description": "Isian tidak valid per field (4220001), atau jumlah alamat melebihi batas.",
+            "description": "Isian tidak valid per field (1001), atau jumlah alamat melebihi batas.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -141,7 +141,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -161,7 +161,7 @@
         "tags": [
           "profile"
         ],
-        "summary": "Ubah alamat milik pemanggil (penggantian penuh). `is_default = true` menjadikannya utama; `false` pada\nalamat utama ditolak (`4220001`, field `is_default`). ID alamat yang tidak ada dan milik pasien lain\ndijawab `404` yang sama (KU-03) dan dicatat sebagai event E-10 gagal.",
+        "summary": "Ubah alamat milik pemanggil (penggantian penuh). `is_default = true` menjadikannya utama; `false` pada\nalamat utama ditolak (`1001`, field `is_default`). ID alamat yang tidak ada dan milik pasien lain\ndijawab `404` yang sama (KU-03) dan dicatat sebagai event E-10 gagal.",
         "operationId": "address_update",
         "parameters": [
           {
@@ -198,7 +198,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -208,7 +208,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -218,7 +218,7 @@
           "404": {
             "description": "Alamat tidak ada atau bukan milik akun ini (KU-03).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -228,7 +228,7 @@
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -236,9 +236,9 @@
             }
           },
           "422": {
-            "description": "Isian tidak valid per field (4220001).",
+            "description": "Isian tidak valid per field (1001).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -248,7 +248,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -293,7 +293,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -303,7 +303,7 @@
           "404": {
             "description": "Alamat tidak ada atau bukan milik akun ini (KU-03).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -313,7 +313,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -360,7 +360,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -370,7 +370,7 @@
           "404": {
             "description": "Penerima layanan tidak ada atau bukan milik akun ini (KU-03).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -380,7 +380,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -437,7 +437,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -447,7 +447,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -457,7 +457,7 @@
           "404": {
             "description": "Penerima layanan atau slot unggah tidak ada atau bukan milik akun ini (KU-03).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -465,9 +465,9 @@
             }
           },
           "409": {
-            "description": "4090201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 4090202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 4090206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d).",
+            "description": "3201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 3202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 },
@@ -475,21 +475,21 @@
                   "nik_unavailable": {
                     "summary": "NIK tidak dapat dipakai",
                     "value": {
-                      "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f",
-                      "instance": "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions",
-                      "response_code": "4090202",
-                      "response_description": "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda.",
-                      "type": "https://problems.ruang-sehat.invalid/4090202"
+                      "data": {},
+                      "metadata": {
+                        "message": "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda.",
+                        "rc": "3202"
+                      }
                     }
                   },
                   "submission_locked": {
                     "summary": "Masih menunggu verifikasi",
                     "value": {
-                      "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f",
-                      "instance": "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions",
-                      "response_code": "4090201",
-                      "response_description": "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan",
-                      "type": "https://problems.ruang-sehat.invalid/4090201"
+                      "data": {},
+                      "metadata": {
+                        "message": "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan",
+                        "rc": "3201"
+                      }
                     }
                   }
                 }
@@ -499,7 +499,7 @@
           "413": {
             "description": "Berkas melebihi 5.242.880 byte.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -509,7 +509,7 @@
           "415": {
             "description": "Jenis berkas menurut isinya bukan JPG/PNG, atau badan bukan JSON.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -517,9 +517,9 @@
             }
           },
           "422": {
-            "description": "NIK bukan 16 digit angka (4220001), slot tidak valid, atau berkas belum diunggah.",
+            "description": "NIK bukan 16 digit angka (1001), slot tidak valid, atau berkas belum diunggah.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -529,7 +529,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -576,7 +576,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -586,7 +586,7 @@
           "404": {
             "description": "Penerima layanan tidak ada atau bukan milik akun ini (KU-03).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -594,9 +594,9 @@
             }
           },
           "409": {
-            "description": "Tidak ada pengajuan dokumen yang menunggu, atau keputusan Verifikator tersimpan lebih dulu (4090001).",
+            "description": "Tidak ada pengajuan dokumen yang menunggu, atau keputusan Verifikator tersimpan lebih dulu (3005).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -606,7 +606,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -632,7 +632,7 @@
           {
             "name": "cursor",
             "in": "query",
-            "description": "Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
             "required": false,
             "schema": {
               "type": "string",
@@ -666,7 +666,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -676,7 +676,7 @@
           "422": {
             "description": "Parameter tidak valid.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -686,7 +686,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -730,7 +730,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -740,7 +740,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -750,7 +750,7 @@
           "404": {
             "description": "Akun belum memiliki data pasien.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -760,7 +760,7 @@
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -770,7 +770,7 @@
           "422": {
             "description": "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -778,9 +778,9 @@
             }
           },
           "429": {
-            "description": "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).",
+            "description": "Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -790,7 +790,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -837,7 +837,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -847,7 +847,7 @@
           "404": {
             "description": "Tiket tidak ada atau bukan milik akun ini (KU-03).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -857,7 +857,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -877,7 +877,7 @@
         "tags": [
           "complaint"
         ],
-        "summary": "Pasien membalas tiketnya (US-1103 AC2). Tiket \"Menunggu pasien\" kembali \"Diproses\". Tiket \"Selesai\" dibuka\nkembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3); lewat dari itu `4091101`.",
+        "summary": "Pasien membalas tiketnya (US-1103 AC2). Tiket \"Menunggu pasien\" kembali \"Diproses\". Tiket \"Selesai\" dibuka\nkembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3); lewat dari itu `3701`.",
         "operationId": "complaint_reply",
         "parameters": [
           {
@@ -914,7 +914,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -924,7 +924,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -934,7 +934,7 @@
           "404": {
             "description": "Tiket tidak ada atau bukan milik akun ini (KU-03).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -942,9 +942,9 @@
             }
           },
           "409": {
-            "description": "4091101: tiket sudah selesai lebih dari 7 hari; ajukan tiket baru (US-1104 AC3). 4090001: status berubah bersamaan.",
+            "description": "3701: tiket sudah selesai lebih dari 7 hari; ajukan tiket baru (US-1104 AC3). 3005: status berubah bersamaan.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -954,7 +954,7 @@
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -964,7 +964,7 @@
           "422": {
             "description": "Teks kosong atau lebih dari 2000 karakter.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -972,9 +972,9 @@
             }
           },
           "429": {
-            "description": "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).",
+            "description": "Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -984,7 +984,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1020,7 +1020,7 @@
           "429": {
             "description": "Batas laju terlampaui.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1030,7 +1030,7 @@
           "500": {
             "description": "Galat tak terduga.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1040,7 +1040,7 @@
           "503": {
             "description": "Belum ada versi teks yang berlaku atau layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1081,7 +1081,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1091,7 +1091,7 @@
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1101,7 +1101,7 @@
           "422": {
             "description": "Format email tidak valid.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1109,9 +1109,9 @@
             }
           },
           "429": {
-            "description": "Lebih dari batas per alamat IP (4290001).",
+            "description": "Lebih dari batas per alamat IP (1006).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1121,7 +1121,7 @@
           "500": {
             "description": "Galat tak terduga.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1131,7 +1131,7 @@
           "503": {
             "description": "Layanan tidak tersedia; coba lagi.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1172,7 +1172,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1182,7 +1182,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1190,9 +1190,9 @@
             }
           },
           "409": {
-            "description": "4090206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation.",
+            "description": "3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1202,7 +1202,7 @@
           "413": {
             "description": "Ukuran melebihi 5.242.880 byte.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1212,7 +1212,7 @@
           "415": {
             "description": "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1222,7 +1222,7 @@
           "422": {
             "description": "Isian tidak valid.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1230,9 +1230,9 @@
             }
           },
           "429": {
-            "description": "Kuota slot unggah per akun terlampaui (4290001).",
+            "description": "Kuota slot unggah per akun terlampaui (1006).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1242,7 +1242,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1278,7 +1278,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1288,7 +1288,7 @@
           "404": {
             "description": "Akun belum memiliki profil.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1298,7 +1298,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1342,7 +1342,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1352,7 +1352,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1362,7 +1362,7 @@
           "404": {
             "description": "Akun belum memiliki profil.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1370,9 +1370,9 @@
             }
           },
           "409": {
-            "description": "Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (4090001).",
+            "description": "Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (3005).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1382,7 +1382,7 @@
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1390,9 +1390,9 @@
             }
           },
           "422": {
-            "description": "Isian tidak valid per field (4220001): nama, tanggal lahir (sah, rentang, usia minimum), jenis kelamin, nomor HP.",
+            "description": "Isian tidak valid per field (1001): nama, tanggal lahir (sah, rentang, usia minimum), jenis kelamin, nomor HP.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1402,7 +1402,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1422,7 +1422,7 @@
         "tags": [
           "profile"
         ],
-        "summary": "Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,\nKEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =\nunconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (4090001); koreksi nama\natau tanggal lahir saat identitas sudah diajukan juga `409` sebagai pengaman, tetapi keadaan itu tidak dapat terjadi\nlewat API karena pengajuan identitas menunggu konfirmasi (`4090206`).",
+        "summary": "Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,\nKEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =\nunconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (3005); koreksi nama\natau tanggal lahir saat identitas sudah diajukan juga `409` sebagai pengaman, tetapi keadaan itu tidak dapat terjadi\nlewat API karena pengajuan identitas menunggu konfirmasi (`3206`).",
         "operationId": "profile_confirm",
         "requestBody": {
           "content": {
@@ -1448,7 +1448,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1458,7 +1458,7 @@
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1468,7 +1468,7 @@
           "404": {
             "description": "Akun belum memiliki profil.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1476,9 +1476,9 @@
             }
           },
           "409": {
-            "description": "Sudah terkonfirmasi (4090001). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 4090001 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (4090206).",
+            "description": "Sudah terkonfirmasi (3005). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 3005 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (3206).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1488,7 +1488,7 @@
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1496,9 +1496,9 @@
             }
           },
           "422": {
-            "description": "Isian tidak valid per field (4220001).",
+            "description": "Isian tidak valid per field (1001).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1508,7 +1508,7 @@
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1555,7 +1555,7 @@
           "400": {
             "description": "Badan permintaan tidak dapat dibaca.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1563,9 +1563,9 @@
             }
           },
           "409": {
-            "description": "Versi teks persetujuan sudah berganti; muat ulang teks (4090104).",
+            "description": "Versi teks persetujuan sudah berganti; muat ulang teks (3104).",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1575,7 +1575,7 @@
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1585,7 +1585,7 @@
           "422": {
             "description": "Isian tidak valid atau persetujuan wajib tidak dipilih.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1595,7 +1595,7 @@
           "429": {
             "description": "Batas laju per alamat IP terlampaui.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1605,7 +1605,7 @@
           "500": {
             "description": "Galat tak terduga.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1615,7 +1615,7 @@
           "503": {
             "description": "Layanan tidak tersedia; coba lagi.",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
                 }
@@ -1693,24 +1693,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons daftar alamat setelah tambah (201).",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/AddressListDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2010000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil dibuat"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -1733,24 +1724,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons daftar alamat (200).",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/AddressListDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -2045,26 +2027,17 @@
       },
       "ConsentTextEnvelope": {
         "type": "object",
-        "description": "Bentuk dokumentasi respons teks persetujuan (ADR-023 butir 1); isi sebenarnya `envelope::Success`.",
+        "description": "Bentuk dokumentasi respons teks persetujuan (ADR-034 butir 1); isi sebenarnya `envelope::Success`.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/ConsentTextDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -2089,21 +2062,34 @@
         },
         "additionalProperties": false
       },
+      "EmptyData": {
+        "type": "object",
+        "description": "Objek kosong: `data` pada respons galat."
+      },
       "ErrorEnvelope": {
         "type": "object",
-        "description": "Bentuk dokumentasi respons galat (RFC 9457 yang kompatibel dengan ADR-023 butir 3). Isi sebenarnya\ndibangun `envelope::ErrorBody`; test `tests/openapi_schema_drift.rs` menjaga keduanya sama.",
+        "description": "Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test\n`tests/openapi_schema_drift.rs` menjaga keduanya sama.",
         "required": [
-          "type",
-          "response_code",
-          "response_description",
-          "correlation_id"
+          "metadata",
+          "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string",
-            "description": "UUID korelasi permintaan; selalu ada pada galat.",
-            "example": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+          "data": {
+            "$ref": "#/components/schemas/EmptyData"
           },
+          "metadata": {
+            "$ref": "#/components/schemas/ErrorMetadata"
+          }
+        }
+      },
+      "ErrorMetadata": {
+        "type": "object",
+        "description": "`metadata` respons galat.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
           "errors": {
             "type": "array",
             "items": {
@@ -2111,24 +2097,16 @@
             },
             "description": "Galat per isian; hanya pada galat validasi."
           },
-          "instance": {
+          "message": {
             "type": "string",
-            "description": "Pola rute (bukan URL dengan ID)."
-          },
-          "response_code": {
-            "type": "string",
-            "description": "Kode 7 digit `HHHMMCC` (docs/05-response-codes.md).",
-            "example": "4040001"
-          },
-          "response_description": {
-            "type": "string",
-            "description": "Deskripsi Bahasa Indonesia untuk kode itu.",
+            "description": "Pesan Bahasa Indonesia untuk kode itu.",
             "example": "Data tidak ditemukan"
           },
-          "type": {
+          "rc": {
             "type": "string",
-            "description": "URI jenis masalah: `<awalan>/<response_code>`.",
-            "example": "https://problems.ruang-sehat.invalid/4040001"
+            "description": "Kode respons 4 digit (docs/05-response-codes.md).",
+            "example": "3001",
+            "pattern": "^[0-9]{4}$"
           }
         }
       },
@@ -2224,24 +2202,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons status identitas.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/IdentityDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -2302,26 +2271,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "MetaSchema": {
-        "type": "object",
-        "description": "Pagination cursor `meta` (ADR-023 butir 1), sama dengan `envelope::Meta`.",
-        "required": [
-          "has_more"
-        ],
-        "properties": {
-          "has_more": {
-            "type": "boolean",
-            "description": "Apakah masih ada data setelah halaman ini."
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
-          }
-        }
       },
       "NameValueDto": {
         "type": "object",
@@ -2407,24 +2356,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons detail tiket pasien.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/PatientTicketDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -2485,24 +2425,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons profil.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/ProfileDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -2522,26 +2453,17 @@
       },
       "RegistrationAcceptedEnvelope": {
         "type": "object",
-        "description": "Bentuk dokumentasi respons pendaftaran diterima (ADR-023 butir 1).",
+        "description": "Bentuk dokumentasi respons pendaftaran diterima (ADR-034 butir 1).",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/RegistrationAcceptedDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2020000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Diterima untuk diproses"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -2633,24 +2555,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons balasan pasien.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/ReplyDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2010000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil dibuat"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -2706,24 +2619,36 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons pengajuan.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/SubmissionDto"
           },
-          "response_code": {
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "SuccessMetadata": {
+        "type": "object",
+        "description": "`metadata` respons sukses.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
+          "message": {
             "type": "string",
-            "example": "2010000"
+            "description": "Pesan Bahasa Indonesia.",
+            "example": "Berhasil"
           },
-          "response_description": {
+          "rc": {
             "type": "string",
-            "example": "Berhasil dibuat"
+            "description": "Selalu `0000` pada respons sukses; beda 200/201/202 hanya di status HTTP.",
+            "example": "0000",
+            "pattern": "^[0-9]{4}$"
           }
         }
       },
@@ -2760,24 +2685,43 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons pembuatan tiket.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/TicketCreatedDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2010000"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "TicketListData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
           },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil dibuat"
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
           }
         }
       },
@@ -2785,31 +2729,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons daftar ringkasan tiket.",
         "required": [
-          "response_code",
-          "response_description",
-          "data",
-          "meta"
+          "metadata",
+          "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TicketSummaryDto"
-            }
+            "$ref": "#/components/schemas/TicketListData"
           },
-          "meta": {
-            "$ref": "#/components/schemas/MetaSchema"
-          },
-          "response_code": {
-            "type": "string",
-            "example": "2000000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -2949,24 +2877,15 @@
         "type": "object",
         "description": "Bentuk dokumentasi respons slot unggah.",
         "required": [
-          "response_code",
-          "response_description",
+          "metadata",
           "data"
         ],
         "properties": {
-          "correlation_id": {
-            "type": "string"
-          },
           "data": {
             "$ref": "#/components/schemas/UploadSlotDto"
           },
-          "response_code": {
-            "type": "string",
-            "example": "2010000"
-          },
-          "response_description": {
-            "type": "string",
-            "example": "Berhasil dibuat"
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       }

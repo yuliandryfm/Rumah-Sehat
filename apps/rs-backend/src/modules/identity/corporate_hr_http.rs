@@ -12,7 +12,7 @@ use super::corporate_hr_service::{HrDeactivated, HrMemberView};
 use super::error::IdentityError;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::{AccountStatus, CorporateScope, Policy, PolicyRouter};
 use axum::Extension;
 use axum::extract::rejection::JsonRejection;
@@ -152,44 +152,28 @@ pub(super) struct HrInvitationAcceptedDto {
     status: &'static str,
 }
 
-/// Bentuk dokumentasi respons undangan HR.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct HrInvitationAcceptedEnvelope {
-    #[schema(example = "2020000")]
-    response_code: String,
-    #[schema(example = "Diterima untuk diproses")]
-    response_description: String,
-    data: HrInvitationAcceptedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons undangan HR.
+    HrInvitationAcceptedEnvelope {
+        data: HrInvitationAcceptedDto,
+        accepted
+    }
+);
 
-/// Bentuk dokumentasi respons daftar anggota HR.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct HrMembersEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<HrMemberDto>,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar anggota HR.
+    HrMembersEnvelope {
+        items: HrMemberDto,
+        HrMembersData
+    }
+);
 
-/// Bentuk dokumentasi respons penonaktifan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct HrDeactivatedEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: HrDeactivatedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons penonaktifan.
+    HrDeactivatedEnvelope {
+        data: HrDeactivatedDto
+    }
+);
 
 fn fail(state: &AppState, cid: CorrelationId, e: IdentityError) -> Response {
     if matches!(e, IdentityError::Database | IdentityError::Audit) {
@@ -206,6 +190,14 @@ fn ok<T: Serialize>(cid: CorrelationId, d: T) -> Response {
     r
 }
 
+/// Daftar tanpa paginasi.
+fn list<T: Serialize>(cid: CorrelationId, d: Vec<T>) -> Response {
+    let mut r = ApiSuccess(Success::list(d).with_correlation_id(cid)).into_response();
+    r.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
 /// Anggota HR perusahaan pemanggil, termasuk undangan yang belum diaktivasi (US-1904 AC2).
 #[utoipa::path(
     get,
@@ -215,9 +207,9 @@ fn ok<T: Serialize>(cid: CorrelationId, d: T) -> Response {
     security(("bearer" = [])),
     responses(
         (status = 200, description = "Anggota HR perusahaan pemanggil.", body = HrMembersEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn list_members(
@@ -226,7 +218,7 @@ async fn list_members(
     scope: CorporateScope,
 ) -> Response {
     match state.corporate_hr().list_members(&scope).await {
-        Ok(v) => ok(
+        Ok(v) => list(
             cid,
             v.into_iter().map(HrMemberDto::from).collect::<Vec<_>>(),
         ),
@@ -245,12 +237,12 @@ async fn list_members(
     params(("corporate_member_id" = String, Path, description = "ID keanggotaan HR (UUID).")),
     responses(
         (status = 200, description = "Dinonaktifkan.", body = HrDeactivatedEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut (termasuk pemanggil yang baru saja dinonaktifkan HR lain).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Keanggotaan tidak ada, sudah dicabut, atau milik perusahaan lain.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090101: HR menonaktifkan dirinya sendiri. 4090105: HR aktif terakhir perusahaan. 4090001: akun sudah nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut (termasuk pemanggil yang baru saja dinonaktifkan HR lain).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Keanggotaan tidak ada, sudah dicabut, atau milik perusahaan lain.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3101: HR menonaktifkan dirinya sendiri. 3105: HR aktif terakhir perusahaan. 3005: akun sudah nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn deactivate_member(
@@ -297,13 +289,13 @@ fn body_error(e: &JsonRejection) -> IdentityError {
     request_body(content = HrInvitationRequest, content_type = "application/json"),
     responses(
         (status = 202, description = "Undangan diterima untuk diproses.", body = HrInvitationAcceptedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut (termasuk pemanggil yang baru saja dinonaktifkan HR lain).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Email tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut (termasuk pemanggil yang baru saja dinonaktifkan HR lain).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Email tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn invite_member(

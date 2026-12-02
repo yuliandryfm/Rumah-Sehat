@@ -39,7 +39,10 @@ async fn success_body_matches_health_envelope_schema() {
         .await
         .json();
     assert_eq!(keys(&body), keys(&s["properties"]));
-    assert!(required(&s).is_subset(&keys(&body)));
+    assert_eq!(required(&s), keys(&body));
+    let m = schema("SuccessMetadata");
+    assert_eq!(keys(&body["metadata"]), keys(&m["properties"]));
+    assert_eq!(required(&m), keys(&body["metadata"]));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -47,19 +50,15 @@ async fn error_body_matches_error_envelope_schema() {
     let s = schema("ErrorEnvelope");
     let addr = common::spawn(vec![]).await;
     let body = common::request(addr, "GET", "/tidak-ada", &[]).await.json();
-    // Isi nyata tanpa `errors` dan `instance` (opsional); semua kunci nyata ada di skema,
-    // dan semua kunci wajib di skema ada di isi nyata.
-    assert!(keys(&body).is_subset(&keys(&s["properties"])));
+    assert_eq!(keys(&body), keys(&s["properties"]));
     assert_eq!(required(&s), keys(&body));
-    let optional: BTreeSet<_> = keys(&s["properties"])
-        .difference(&required(&s))
+    // `metadata` nyata tanpa `errors` (opsional); semua kunci wajib di skema ada di isi nyata.
+    let m = schema("ErrorMetadata");
+    assert_eq!(required(&m), keys(&body["metadata"]));
+    let optional: BTreeSet<_> = keys(&m["properties"])
+        .difference(&required(&m))
         .cloned()
         .collect();
-    assert_eq!(
-        optional,
-        ["errors", "instance"]
-            .iter()
-            .map(|x| x.to_string())
-            .collect()
-    );
+    assert_eq!(optional, BTreeSet::from(["errors".to_string()]));
+    assert_eq!(body["data"], serde_json::json!({}));
 }

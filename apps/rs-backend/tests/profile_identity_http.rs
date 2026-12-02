@@ -4,8 +4,8 @@
 //! `ClientIp` dari peer TCP, E-05 hasil gagal lewat `AuditDenialRecorder`), PostgreSQL efemeral
 //! (`scripts/db-ephemeral.sh`, role runtime `rs_api`), SeaweedFS dan Valkey efemeral (Docker).
 //!
-//! Skenario: alur pengajuan, kode modul `02` (`4090201`, `4090202`), validasi NIK (`4220001`), slot unggah
-//! (`4130001`, `4150001`), dan lima skenario penolakan per endpoint (coding-standards §7.3): tanpa token;
+//! Skenario: alur pengajuan, kode modul `02` (`3201`, `3202`), validasi NIK (`1001`), slot unggah
+//! (`1005`, `1004`), dan lima skenario penolakan per endpoint (coding-standards §7.3): tanpa token;
 //! token realm lain, audience salah, issuer salah, algoritma di luar daftar izin, kedaluwarsa; akun
 //! nonaktif dan sesi dicabut; peran lain (token admin) ditolak; penerima layanan milik akun lain → 404
 //! dengan E-05 hasil gagal. Tanpa variabel database atau Docker, test GAGAL (tidak dilewati).
@@ -174,7 +174,7 @@ fn submission(nik: &str, slot: Uuid) -> Value {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"]
+    r.json()["metadata"]["rc"]
         .as_str()
         .unwrap_or_default()
         .to_string()
@@ -232,7 +232,7 @@ async fn e05_failures(relay: &PgPool, subject: Uuid) -> i64 {
     0
 }
 
-// trace: US-106 AC1, AC5 (alur HTTP: ajukan → Menunggu verifikasi → pengajuan kedua ditolak 4090201 →
+// trace: US-106 AC1, AC5 (alur HTTP: ajukan → Menunggu verifikasi → pengajuan kedua ditolak 3201 →
 // batal → status kembali), AB-05
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn submit_status_lock_and_cancel_over_http() {
@@ -251,7 +251,7 @@ async fn submit_status_lock_and_cancel_over_http() {
     let slot = f.env.uploaded_slot(p.account_id).await;
     let r = f.post(&submit_path(cr), &t, &submission(&nik, slot)).await;
     assert_eq!(r.status, 201, "{}", r.body);
-    assert_eq!(code(&r), "2010000");
+    assert_eq!(code(&r), "0000");
     assert_eq!(r.json()["data"]["status"], "pending");
     assert!(!r.body.contains(&nik), "NIK tidak pernah ada di respons");
 
@@ -269,12 +269,12 @@ async fn submit_status_lock_and_cancel_over_http() {
         .post(&submit_path(cr), &t, &submission(&synthetic_nik(), slot2))
         .await;
     assert_eq!(r.status, 409, "{}", r.body);
-    assert_eq!(code(&r), "4090201");
+    assert_eq!(code(&r), "3201");
     assert_eq!(
-        r.json()["response_description"],
+        r.json()["metadata"]["message"],
         "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan"
     );
-    assert_eq!(r.header("content-type"), Some("application/problem+json"));
+    assert_eq!(r.header("content-type"), Some("application/json"));
 
     let r = f.post(&cancel_path(cr), &t, &json!({})).await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -284,10 +284,22 @@ async fn submit_status_lock_and_cancel_over_http() {
     // Tidak ada lagi yang dapat dibatalkan: konflik status umum.
     let r = f.post(&cancel_path(cr), &t, &json!({})).await;
     assert_eq!(r.status, 409, "{}", r.body);
-    assert_eq!(code(&r), "4090001");
+    assert_eq!(code(&r), "3005");
+    common::assert_sukses(
+        "GET",
+        "/patient/v1/care-recipients/{care_recipient_id}/identity",
+    );
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions",
+    );
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions/cancel",
+    );
 }
 
-// trace: US-106 AC2 (NIK bukan 16 digit → 4220001 dengan pesan "NIK harus 16 digit angka"), KU-01
+// trace: US-106 AC2 (NIK bukan 16 digit → 1001 dengan pesan "NIK harus 16 digit angka"), KU-01
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn invalid_nik_and_body_are_rejected() {
     let _g = SERIAL.lock().await;
@@ -304,9 +316,12 @@ async fn invalid_nik_and_body_are_rejected() {
         let slot = f.env.uploaded_slot(p.account_id).await;
         let r = f.post(&submit_path(cr), &t, &submission(bad, slot)).await;
         assert_eq!(r.status, 422, "{bad}: {}", r.body);
-        assert_eq!(code(&r), "4220001");
-        assert_eq!(r.json()["errors"][0]["field"], "nik");
-        assert_eq!(r.json()["errors"][0]["message"], "NIK harus 16 digit angka");
+        assert_eq!(code(&r), "1001");
+        assert_eq!(r.json()["metadata"]["errors"][0]["field"], "nik");
+        assert_eq!(
+            r.json()["metadata"]["errors"][0]["message"],
+            "NIK harus 16 digit angka"
+        );
         assert!(
             bad.is_empty() || !r.body.contains(bad),
             "nilai NIK tidak dipantulkan"
@@ -320,12 +335,7 @@ async fn invalid_nik_and_body_are_rejected() {
             &json!({ "nik": synthetic_nik(), "upload_slot_id": Uuid::nil().hyphenated().to_string(), "extra": 1 }),
         )
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (422, "4220001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
     let r = f
         .post(
             &submit_path(cr),
@@ -334,10 +344,10 @@ async fn invalid_nik_and_body_are_rejected() {
         )
         .await;
     assert_eq!(r.status, 422, "{}", r.body);
-    assert_eq!(r.json()["errors"][0]["field"], "upload_slot_id");
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "upload_slot_id");
 }
 
-// trace: US-106 AC4 (NIK pemilik akun lain → 4090202 dengan pesan umum; pengajuan tidak disimpan)
+// trace: US-106 AC4 (NIK pemilik akun lain → 3202 dengan pesan umum; pengajuan tidak disimpan)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn owner_nik_in_use_returns_general_message() {
     let _g = SERIAL.lock().await;
@@ -371,9 +381,9 @@ async fn owner_nik_in_use_returns_general_message() {
         )
         .await;
     assert_eq!(r.status, 409, "{}", r.body);
-    assert_eq!(code(&r), "4090202");
+    assert_eq!(code(&r), "3202");
     assert_eq!(
-        r.json()["response_description"],
+        r.json()["metadata"]["message"],
         "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda."
     );
     let r = f
@@ -397,7 +407,7 @@ async fn owner_nik_in_use_returns_general_message() {
     assert_eq!(r.status, 201, "{}", r.body);
 }
 
-// trace: US-106 AC3, review F1-T61 N3 (slot unggah: jenis bukan JPG/PNG → 4150001, > 5.242.880 byte → 4130001,
+// trace: US-106 AC3, review F1-T61 N3 (slot unggah: jenis bukan JPG/PNG → 1004, > 5.242.880 byte → 1005,
 // tepat 5.242.880 byte diterima)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ktp_upload_slot_checks_declared_type_and_size() {
@@ -429,12 +439,7 @@ async fn ktp_upload_slot_checks_declared_type_and_size() {
             &json!({ "content_type": "image/png", "size_bytes": 5_242_881 }),
         )
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (413, "4130001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (413, "1005"), "{}", r.body);
     let r = f
         .post(
             SLOT_PATH,
@@ -442,12 +447,7 @@ async fn ktp_upload_slot_checks_declared_type_and_size() {
             &json!({ "content_type": "application/pdf", "size_bytes": 1024 }),
         )
         .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (415, "4150001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (415, "1004"), "{}", r.body);
     let r = request_json(
         f.addr,
         "POST",
@@ -466,16 +466,12 @@ async fn ktp_upload_slot_checks_declared_type_and_size() {
         assert_eq!(r.status, 201, "permintaan ke-{i}: {}", r.body);
     }
     let r = f.post(SLOT_PATH, &t, &ok).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (429, "4290001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"), "{}", r.body);
     // Akun lain tidak terpengaruh.
     let other = new_patient(&f.env.pool).await;
     let r = f.post(SLOT_PATH, &f.patient_token(&other), &ok).await;
     assert_eq!(r.status, 201, "{}", r.body);
+    common::assert_sukses("POST", "/patient/v1/ktp-photos/upload-slots");
 }
 
 // trace: coding-standards §7.3 butir 1, 2 (tanpa token; realm lain, audience salah, issuer salah,
@@ -526,11 +522,11 @@ async fn every_endpoint_rejects_missing_and_invalid_tokens() {
     for e in endpoints(p.owner_care_recipient_id, slot) {
         let r = f.call(&e, None).await;
         assert_eq!(r.status, 401, "tanpa token {} {}", e.method, e.path);
-        assert_eq!(code(&r), "4010001");
+        assert_eq!(code(&r), "2001");
         for (why, tok) in &invalid {
             let r = f.call(&e, Some(tok)).await;
             assert_eq!(r.status, 401, "{why} {} {}: {}", e.method, e.path, r.body);
-            assert_eq!(code(&r), "4010001", "{why}");
+            assert_eq!(code(&r), "2001", "{why}");
         }
     }
     // Tidak ada efek: pengajuan tidak tersimpan.
@@ -540,7 +536,7 @@ async fn every_endpoint_rejects_missing_and_invalid_tokens() {
     );
 }
 
-// trace: coding-standards §7.3 butir 3, 4 (akun nonaktif → 4010002, sesi dicabut → 4010001, akun admin
+// trace: coding-standards §7.3 butir 3, 4 (akun nonaktif → 2004, sesi dicabut → 2001, akun admin
 // pada endpoint pasien ditolak; realm pasien hanya memuat akun pasien sehingga "peran lain" = token admin
 // → 401, bukan 403), KU-10, US-103 AC5
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -585,7 +581,7 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
         let r = f.call(&e, Some(&f.patient_token(&inactive))).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010002"),
+            (401, "2004"),
             "{} {}",
             e.method,
             e.path
@@ -596,7 +592,7 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
         let r = f.call(&e, Some(&revoked_token)).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010001"),
+            (401, "2001"),
             "{} {}",
             e.method,
             e.path
@@ -607,7 +603,7 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
         let r = f.call(&e, Some(&revoked_token)).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010001"),
+            (401, "2001"),
             "{} {}",
             e.method,
             e.path
@@ -615,7 +611,7 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
         let r = f.call(&e, Some(&admin_token)).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010001"),
+            (401, "2001"),
             "admin {} {}",
             e.method,
             e.path
@@ -638,7 +634,7 @@ async fn foreign_care_recipient_is_not_found_and_audited() {
             let r = f.call(&e, Some(&t)).await;
             assert_eq!(
                 (r.status, code(&r).as_str()),
-                (404, "4040001"),
+                (404, "3001"),
                 "{} {}",
                 e.method,
                 e.path
@@ -649,7 +645,7 @@ async fn foreign_care_recipient_is_not_found_and_audited() {
     let r = f
         .get("/patient/v1/care-recipients/bukan-uuid/identity", &t)
         .await;
-    assert_eq!((r.status, code(&r).as_str()), (404, "4040001"));
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"));
     assert!(
         e05_failures(&f.relay, b.owner_care_recipient_id).await >= 1,
         "percobaan atas data sensitif milik orang lain tercatat E-05 hasil gagal"

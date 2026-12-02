@@ -359,7 +359,7 @@ pub(super) async fn current_price(
 /// Harga baru berlaku segera: `effective_from = clock_timestamp()`. Dipanggil setelah `lock_offer` (baris pilihan
 /// layanan terkunci), dan hanya menyisip bila belum ada baris harga yang belum terhapus dengan waktu berlaku sama
 /// atau lebih baru dari instan ini (mis. harga bertanggal mendatang, atau perubahan lain pada instan yang sama).
-/// `false` = tidak disisip; pemanggil menjawab `409` `4090502` (review DBA F-01, KEPUTUSAN-570).
+/// `false` = tidak disisip; pemanggil menjawab `409` `3502` (review DBA F-01, KEPUTUSAN-570).
 pub(super) async fn insert_price(
     conn: &mut PgConnection,
     id: Uuid,
@@ -459,5 +459,34 @@ pub(super) async fn catalog_rows(pool: &PgPool) -> Result<Vec<CatalogRow>, sqlx:
            ORDER BY st.package_kind, st.name, p.display_name, o.id"#,
     )
     .fetch_all(pool)
+    .await
+}
+
+// ---------------------------------------------------------------- tarif pajak (EN-24, DD A6.8)
+
+/// Baris `tax_rate` (M berlaku-mulai, KEPUTUSAN-680, KEPUTUSAN-738).
+pub(super) struct TaxRateRow {
+    pub(super) id: Uuid,
+    pub(super) tax_code: String,
+    pub(super) rate_bp: i32,
+    pub(super) effective_from: OffsetDateTime,
+}
+
+/// Tarif yang berlaku pada instan `at` (DD §0.8 butir 1): baris belum terhapus dengan `effective_from <= at`
+/// terbesar; index `uqp_tax_rate_effective_from` melayani urutan ini. Tanpa baris = `None`, yang menjadi galat `NotSet`
+/// di service (KEPUTUSAN-682). Menerima koneksi untuk mesin harga US-801; satu transaksi READ COMMITTED belum satu snapshot
+/// (TD-123).
+pub(super) async fn effective_tax_rate(
+    conn: &mut PgConnection,
+    at: OffsetDateTime,
+) -> Result<Option<TaxRateRow>, sqlx::Error> {
+    sqlx::query_as!(
+        TaxRateRow,
+        "SELECT id, tax_code, rate_bp, effective_from \
+         FROM app.tax_rate WHERE deleted_at IS NULL AND effective_from <= $1 \
+         ORDER BY effective_from DESC LIMIT 1",
+        at,
+    )
+    .fetch_optional(&mut *conn)
     .await
 }

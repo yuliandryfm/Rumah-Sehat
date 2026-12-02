@@ -1,6 +1,6 @@
 //! Handler modul `identity` untuk API pasien tanpa login (`/patient/v1`): pendaftaran (F1-T50) dan kirim ulang
 //! tautan verifikasi email (F1-T51). Handler membaca
-//! permintaan, memanggil satu fungsi use case, dan memetakan hasil ke envelope ADR-023.
+//! permintaan, memanggil satu fungsi use case, dan memetakan hasil ke envelope ADR-034.
 
 use super::error::RegistrationError;
 use super::policy;
@@ -8,7 +8,7 @@ use super::rate::{Decision as PatientRateDecision, DistributedLimiter, Scope as 
 use super::registration::{self as use_case, NewPatientRegistration, PatientRegistrationDeps};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::PolicyRouter;
 use axum::Extension;
 use axum::extract::rejection::JsonRejection;
@@ -137,18 +137,13 @@ pub(super) struct RegistrationAcceptedDto {
     next_step: &'static str,
 }
 
-/// Bentuk dokumentasi respons pendaftaran diterima (ADR-023 butir 1).
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct RegistrationAcceptedEnvelope {
-    #[schema(example = "2020000")]
-    response_code: String,
-    #[schema(example = "Diterima untuk diproses")]
-    response_description: String,
-    data: RegistrationAcceptedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons pendaftaran diterima (ADR-034 butir 1).
+    RegistrationAcceptedEnvelope {
+        data: RegistrationAcceptedDto,
+        accepted
+    }
+);
 
 pub(super) fn fail(state: &AppState, cid: CorrelationId, e: RegistrationError) -> Response {
     ApiFailure::new(e, cid, state.problem_type_base()).into_response()
@@ -182,13 +177,13 @@ pub(super) fn body_error(e: &JsonRejection) -> RegistrationError {
     request_body(content = RegistrationRequest, content_type = "application/json"),
     responses(
         (status = 202, description = "Diterima: periksa email (email baru maupun terdaftar, tidak dibedakan).", body = RegistrationAcceptedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Versi teks persetujuan sudah berganti; muat ulang teks (4090104).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid atau persetujuan wajib tidak dipilih.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas laju per alamat IP terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia; coba lagi.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Versi teks persetujuan sudah berganti; muat ulang teks (3104).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid atau persetujuan wajib tidak dipilih.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas laju per alamat IP terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia; coba lagi.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn register(
@@ -297,12 +292,12 @@ async fn limited(limiter: &DistributedLimiter, addr: &ClientAddr, route: &'stati
     request_body(content = ResendVerificationRequest, content_type = "application/json"),
     responses(
         (status = 202, description = "Diterima: periksa email (sama untuk email terdaftar atau tidak).", body = RegistrationAcceptedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Format email tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Lebih dari batas per alamat IP (4290001).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia; coba lagi.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Format email tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Lebih dari batas per alamat IP (1006).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia; coba lagi.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn resend_verification(

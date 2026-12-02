@@ -126,8 +126,8 @@ Tidak ada bab yang seluruhnya "Tidak berlaku": setiap bab punya sasaran di stack
 | Validasi skema masukan | Kontrak OpenAPI 3.1 dibangkitkan utoipa dan dibandingkan dengan berkas `openapi/`; Schemathesis terhadap backend lokal (KEPUTUSAN-82 langkah 3, KEPUTUSAN-83 `[SRC-168]` `[SRC-148]`). Pesan rekanan divalidasi skema dan ditolak seluruhnya bila satu bagian salah (ADR-014 butir 4). Galat per isian di `errors` (ADR-023 butir 1) | `rs-backend`, `rme-backend` | VS-3, VS-1 | Dirancang |
 | Penolakan field tak dikenal (mass assignment) | Tipe permintaan eksplisit per endpoint (serde `[SRC-167]`). Usulan U-02: field tak dikenal ditolak; atribut serde yang dipakai diverifikasi Tahap 8 | `rs-backend` | RK, VS-1 | Tertunda Tahap 8 |
 | Harga, nominal, waktu | Harga dihitung dan dikunci di server; nominal pembayaran = total terkunci; waktu dari jam server (ADR-015 butir 1, 3, 5; ADR-016 butir 3; ADR-017 butir 5) | `rs-backend` (Pemesanan, Pembayaran) | VS-1 (test negatif T1), T10 | Dirancang |
-| Transisi status | Transisi divalidasi terhadap tabel transisi; konflik → `4090001` (ADR-008; KEPUTUSAN-84) | `rs-backend` | VS-1 | Dirancang |
-| Idempotensi dan balapan | Kunci idempotensi 7 hari dengan hash isi (`4090002`); antrean job `FOR UPDATE SKIP LOCKED` `[SRC-36]`, job tunggal `pg_try_advisory_lock` `[SRC-234]` (KEPUTUSAN-74); refund satu per pesanan lewat partial unique index (PG-04) | `rs-backend`, crate `platform-jobs`, PG | VS-1, VS-2 | Dirancang |
+| Transisi status | Transisi divalidasi terhadap tabel transisi; konflik → `3005` (ADR-008; KEPUTUSAN-84) | `rs-backend` | VS-1 | Dirancang |
+| Idempotensi dan balapan | Kunci idempotensi 7 hari dengan hash isi (`3006`); antrean job `FOR UPDATE SKIP LOCKED` `[SRC-36]`, job tunggal `pg_try_advisory_lock` `[SRC-234]` (KEPUTUSAN-74); refund satu per pesanan lewat partial unique index (PG-04) | `rs-backend`, crate `platform-jobs`, PG | VS-1, VS-2 | Dirancang |
 | Anti-otomasi | Batas laju aplikasi di Valkey (ADR-007 butir 6; pola INCR+EXPIRE atomik `[SRC-75]`), per rekanan (ADR-014 butir 3), halaman verifikasi resep per sumber dan global (ADR-012 butir 3); batas per IP di Caddy (modul diverifikasi Tahap 8, KEPUTUSAN-78). Batas pesanan "Menunggu pembayaran" per akun belum ada (M-11) | `rs-backend`, Caddy, Valkey | VS-1, T10 | Dirancang sebagian; M-11 butuh keputusan user |
 
 **Celah terbuka V2:** (1) M-11 nilai batas adalah keputusan bisnis; (2) modul batas laju Caddy belum terverifikasi, dan tanpa WAF terkelola batas per IP bergantung padanya (CR-012, N-03); (3) alamat IP klien yang sampai ke Caddy lewat LB NEO `[TIDAK DIKETAHUI]` (N-04), padahal batas laju per sumber membutuhkannya.
@@ -154,8 +154,8 @@ Tidak ada bab yang seluruhnya "Tidak berlaku": setiap bab punya sasaran di stack
 
 | Area kontrol | Kontrol desain | Komponen | Verifikasi | Status |
 | --- | --- | --- | --- | --- |
-| Kontrak dan format | OpenAPI per API di `openapi/` sebagai kontrak; envelope `response_code` dengan 3 digit pertama = kode HTTP; galat `application/problem+json` (ADR-022, ADR-023, KEPUTUSAN-83, -84 `[SRC-47]`) | `rs-backend`, `rme-backend`, crate `envelope` | VS-3 | Dirancang |
-| Isi galat | Tanpa stack trace, query, data pribadi, rahasia; 404 untuk objek terlarang (ADR-023 butir 5, ADR-012 butir 4) | crate `envelope` | VS-1, VS-3, T10 | Dirancang |
+| Kontrak dan format | OpenAPI per API di `openapi/` sebagai kontrak; envelope `metadata` + `data` dengan `rc` terdaftar; galat `application/json` (ADR-022, ADR-034, KEPUTUSAN-83, -84 `[SRC-47]`) | `rs-backend`, `rme-backend`, crate `envelope` | VS-3 | Dirancang |
+| Isi galat | Tanpa stack trace, query, data pribadi, rahasia; 404 untuk objek terlarang (ADR-034, ADR-012 butir 4) | crate `envelope` | VS-1, VS-3, T10 | Dirancang |
 | Namespace per kanal | Namespace API dan audience terpisah per kanal (ADR-006 butir 5, WEB-06); Swagger tidak di production | `rs-backend` | VS-1 (test negatif per realm/klien, ADR-011 butir 8) | Dirancang |
 | WebSocket | Autentikasi saat koneksi dibuka, otorisasi per langganan kanal, putus saat token kedaluwarsa atau pencabutan, cadangan `LISTEN/NOTIFY` dan cek ulang 60 detik (ADR-016 butir 1 `[SRC-74]`); didokumentasikan AsyncAPI 3.1.0 (KEPUTUSAN-83 `[SRC-147]`); Caddy meneruskan WebSocket `[SRC-237]`. Usulan U-04: batas ukuran pesan dan laju per koneksi | `realtime`, Caddy | VS-1 (test KU-10), T10 | Dirancang; U-04 Tertunda Tahap 8 |
 | Webhook keluar | HMAC-SHA256 atas stempel waktu dan isi, rahasia per rekanan, tolak > 5 menit, `event_id` unik (ADR-014 butir 3–4 `[SRC-46]`) | `rs-backend` (Gateway integrasi) | VS-1, skenario uji rekanan (ADR-014 butir 8, H-08) | Dirancang |
@@ -170,7 +170,7 @@ Tidak ada bab yang seluruhnya "Tidak berlaku": setiap bab punya sasaran di stack
 
 | Area kontrol | Kontrol desain | Komponen | Verifikasi | Status |
 | --- | --- | --- | --- | --- |
-| Jenis, ukuran, nama | Foto JPG/PNG ≤ 5 MB, PDF ≤ 10 MB (NFR-SEC-08); jenis dari isi, bukan header; nama objek UUID; berkas baru dapat dirujuk setelah lolos validasi (ADR-018 butir 2 `[SRC-50]`); `4130001`/`4150001` (KEPUTUSAN-84) | `rs-backend` (Platform berkas) | VS-1, T10 | Dirancang |
+| Jenis, ukuran, nama | Foto JPG/PNG ≤ 5 MB, PDF ≤ 10 MB (NFR-SEC-08); jenis dari isi, bukan header; nama objek UUID; berkas baru dapat dirujuk setelah lolos validasi (ADR-018 butir 2 `[SRC-50]`); `1005`/`1004` (KEPUTUSAN-84) | `rs-backend` (Platform berkas) | VS-1, T10 | Dirancang |
 | Pembatasan URL unggah | ADR-018 butir 2 meminta URL unggah dibatasi jenis dan ukuran "sejauh kemampuan penyedia". NOS: URL bertanda tangan terverifikasi untuk `get_object`; dukungan PUT/POST bertanda tangan tidak dinyatakan `[SRC-98]` → `[TIDAK DIKETAHUI]` | NOS, `rs-backend` | KF, VS-1 (test integrasi staging) | Tertunda Tahap 8 |
 | Penimpaan setelah validasi | Salin ke kunci final yang tidak pernah punya URL unggah, cocokkan checksum (M-21) | `rs-backend` | VS-1 | Tertunda Tahap 8 (revisi ADR-018 butir 2) |
 | Metadata gambar | Dekode dan kode ulang foto (ADR-018 butir 2). Pustaka gambar Rust belum dipilih `[TIDAK DIKETAHUI]` | `rs-backend` | VS-1 | Tertunda Tahap 8 |
@@ -358,7 +358,7 @@ Tidak ada bab yang seluruhnya "Tidak berlaku": setiap bab punya sasaran di stack
 | Redaksi | Daftar tolak (password, token, `Authorization`, cookie, NIK, rekening, body, nilai sesi, parameter tanda tangan URL, kode verifikasi resep) dan test pola (ADR-010 butir 1, 5 `[SRC-83]`, M-31 d) | Semua proses | VS-4 | Dirancang |
 | Log akses manusia ke infrastruktur | Audit device OpenBao → security log, string di-hash HMAC-SHA256 bersalt (KEPUTUSAN-79 `[SRC-226]`). Jalur `sys/seal`, `sys/unseal`, `sys/init` tidak diaudit `[SRC-226]` → usulan U-13; peringatan cakupan HMAC dibaca penuh sebelum diandalkan | OpenBao, Ops | KF, review prosedur | Dirancang; U-13 Tertunda |
 | Event IdP | Event Keycloak disimpan 7 hari, diambil tiap menit ke outbox audit dan security log; peringatan > 5 menit (ADR-011 butir 10 `[SRC-73]`) | `worker`, Keycloak | VS-1 | Dirancang |
-| Galat | Envelope dengan `correlation_id`, tanpa stack trace (ADR-023 butir 1, 5) | crate `envelope` | VS-3 | Dirancang |
+| Galat | Envelope `metadata` + `data` tanpa stack trace; `correlation_id` hanya di header `X-Correlation-Id` (ADR-034 butir 4) | crate `envelope` | VS-3 | Dirancang |
 | Peringatan | Metrik dan aturan (laju galat, umur outbox, jeda relay, keterlambatan event Keycloak, sertifikat, disk, replikasi, umur backup); Alertmanager ke email lewat SES; pemeriksa ketersediaan dari Hostinger (KEPUTUSAN-80); penguncian beruntun nakes/admin (M-14) dan volume E-05 tak wajar (H-02) terbuka | Ops | KF, uji peringatan | Dirancang; satu kanal peringatan (N-17) |
 | Waktu | NTP (chrony) di setiap host; sumber dan perangkat diverifikasi Tahap 8 (KEPUTUSAN-78, menggantikan layanan waktu penyedia di ADR-009 butir 6) | Host | KF, metrik selisih `recorded_at − occurred_at` (ADR-009 butir 6) | Tertunda Tahap 8 |
 

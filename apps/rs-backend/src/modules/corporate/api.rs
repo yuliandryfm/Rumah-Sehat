@@ -242,10 +242,10 @@ pub struct CorporateDetailView {
     /// Waktu pengajuan terakhir.
     pub submitted_at: OffsetDateTime,
     /// Jenis dokumen aktif (`authority_proof`, `nib`, `npwp`); lengkap bila ketiganya ada (persetujuan ditolak
-    /// `4090113` bila belum, F1-T102).
+    /// `3113` bila belum, F1-T102).
     pub documents: Vec<&'static str>,
     /// Token versi pengajuan (putaran + dokumen aktif, KEPUTUSAN-415); wajib dikirim kembali saat menyetujui atau
-    /// menolak (`4090114` bila dokumen diganti atau data dikoreksi dan diajukan ulang sejak detail dilihat).
+    /// menolak (`3114` bila dokumen diganti atau data dikoreksi dan diajukan ulang sejak detail dilihat).
     pub documents_version: String,
     /// Kode alasan penolakan putaran berjalan (hanya bila `rejected`).
     pub rejection_reason: Option<String>,
@@ -254,7 +254,7 @@ pub struct CorporateDetailView {
     /// Setuju/tolak tersedia (masih menunggu verifikasi).
     pub can_decide: bool,
     /// NIB yang sama dipakai perusahaan lain yang belum terhapus, status apa pun (CR-035, Q10 = B2). Persetujuan
-    /// ditolak `4090116` bila salah satunya Aktif.
+    /// ditolak `3116` bila salah satunya Aktif.
     pub nib_used_by_other_company: bool,
     /// Field yang dikoreksi HR pada putaran berjalan dibandingkan putaran sebelumnya, beserta nilai sebelumnya
     /// (CR-040, Q34 = A). Kosong bila putaran ini bukan pengajuan ulang dengan data yang berubah.
@@ -499,8 +499,8 @@ pub async fn confirm_corporate_document(
 }
 
 /// US-1902 AC3 (F1-T102b, TD-47 a): HR perusahaan Ditolak mengajukan ulang; status kembali "Menunggu
-/// verifikasi" putaran berikutnya dan pengajuan masuk antrean lagi. Dokumen wajib lengkap (`4090115`);
-/// perusahaan Menunggu verifikasi `4090001`, Aktif `4090112`. E-10 `corporate_verification_resubmitted`.
+/// verifikasi" putaran berikutnya dan pengajuan masuk antrean lagi. Dokumen wajib lengkap (`3115`);
+/// perusahaan Menunggu verifikasi `3005`, Aktif `3112`. E-10 `corporate_verification_resubmitted`.
 pub async fn resubmit_corporate_verification(
     deps: &CorporateDocuments<'_>,
     scope: &CorporateScope,

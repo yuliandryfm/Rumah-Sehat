@@ -205,7 +205,7 @@ impl Fixture {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"]
+    r.json()["metadata"]["rc"]
         .as_str()
         .unwrap_or_default()
         .to_string()
@@ -249,7 +249,7 @@ async fn whole_queue(f: &Fixture, token: &str) -> Vec<String> {
         let r = f.get(&path, token).await;
         assert_eq!(r.status, 200, "{}", r.body);
         let j = r.json();
-        for item in j["data"].as_array().unwrap() {
+        for item in j["data"]["items"].as_array().unwrap() {
             assert!(item.get("nik").is_none(), "antrean hanya 4 digit terakhir");
             out.push(
                 item["identity_verification_request_id"]
@@ -258,8 +258,8 @@ async fn whole_queue(f: &Fixture, token: &str) -> Vec<String> {
                     .to_string(),
             );
         }
-        if j["meta"]["has_more"] == true {
-            cursor = Some(j["meta"]["next_cursor"].as_str().unwrap().to_string());
+        if j["data"]["has_more"] == true {
+            cursor = Some(j["data"]["next_cursor"].as_str().unwrap().to_string());
         } else {
             break;
         }
@@ -378,6 +378,19 @@ async fn queue_detail_photo_and_approve() {
     let raw = serde_json::to_string(&body.after_values).unwrap()
         + &serde_json::to_string(&body.before_values).unwrap();
     assert!(!raw.contains(nik.as_str()), "NIK lengkap tidak masuk audit");
+    common::assert_sukses("GET", "/backoffice/v1/identity-verifications");
+    common::assert_sukses(
+        "GET",
+        "/backoffice/v1/identity-verifications/{identity_verification_request_id}",
+    );
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/identity-verifications/{identity_verification_request_id}/document-photo-url",
+    );
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/identity-verifications/{identity_verification_request_id}/approve",
+    );
 }
 
 // trace: US-201 AC3, AC3a (tujuh kode alasan hasil migrasi data, keterangan terenkripsi tampil utuh ke
@@ -391,14 +404,14 @@ async fn reject_reasons_and_note_rules() {
 
     let r = f.get(REASONS, &t).await;
     assert_eq!(r.status, 200, "{}", r.body);
-    let codes: Vec<String> = r.json()["data"]
+    let codes: Vec<String> = r.json()["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
         .map(|x| x["code"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(codes, SEVEN, "tepat tujuh kode, urutan PRD");
-    assert_eq!(r.json()["data"][5]["label"], GENERAL_TEXT);
+    assert_eq!(r.json()["data"]["items"][5]["label"], GENERAL_TEXT);
     // TC-US-201-21: tidak ada endpoint ubah daftar alasan.
     for m in ["POST", "PUT", "PATCH", "DELETE"] {
         let r = request(f.addr, m, REASONS, &[&format!("Authorization: Bearer {t}")]).await;
@@ -423,7 +436,7 @@ async fn reject_reasons_and_note_rules() {
         let r = f.reject(&t, id, b).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (422, "4220001"),
+            (422, "1001"),
             "{b}: {}",
             r.body
         );
@@ -480,10 +493,15 @@ async fn reject_reasons_and_note_rules() {
             assert!(s["rejection_note"].is_null());
         }
     }
+    common::assert_sukses("GET", "/backoffice/v1/identity-verification-reasons");
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/identity-verifications/{identity_verification_request_id}/reject",
+    );
 }
 
 // trace: US-201 AC5, AB-36 (dua Verifikator memutuskan bersamaan: hanya keputusan pertama tersimpan, yang
-// kedua 4090204 dan E-07 hasil gagal; keputusan setelahnya juga ditolak), TC-US-201-12, -13
+// kedua 3204 dan E-07 hasil gagal; keputusan setelahnya juga ditolak), TC-US-201-12, -13
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn first_decision_wins() {
     let _g = SERIAL.lock().await;
@@ -499,9 +517,9 @@ async fn first_decision_wins() {
     statuses.sort_unstable();
     assert_eq!(statuses, [200, 409], "{} / {}", r1.body, r2.body);
     let loser = if r1.status == 409 { &r1 } else { &r2 };
-    assert_eq!(code(loser), "4090204");
+    assert_eq!(code(loser), "3204");
     assert_eq!(
-        loser.json()["response_description"],
+        loser.json()["metadata"]["message"],
         "Pengajuan sudah diputuskan"
     );
     let winner_status = if r1.status == 200 {
@@ -512,7 +530,7 @@ async fn first_decision_wins() {
     assert_eq!(request_status(&f, id).await, winner_status);
 
     let r = f.approve(&tb, id).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090204"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3204"));
     assert_eq!(request_status(&f, id).await, winner_status);
 
     let events = audit_events("e_07", cr).await;
@@ -533,7 +551,7 @@ async fn first_decision_wins() {
     );
 }
 
-// trace: US-201 AC7, UP-40 (NIK sudah disetujui sebagai pemilik akun lain: persetujuan ditolak 4090203,
+// trace: US-201 AC7, UP-40 (NIK sudah disetujui sebagai pemilik akun lain: persetujuan ditolak 3203,
 // status tetap menunggu, E-07 gagal; lalu tolak nik_unavailable → teks umum ke pasien; dua persetujuan
 // NIK sama bersamaan → tepat satu disetujui; anggota keluarga boleh), TC-US-201-14, -17
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -549,14 +567,9 @@ async fn owner_nik_held_by_other_account() {
     assert_eq!(f.approve(&t, ida).await.status, 200);
 
     let r = f.approve(&t, idb).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3203"), "{}", r.body);
     assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090203"),
-        "{}",
-        r.body
-    );
-    assert_eq!(
-        r.json()["response_description"],
+        r.json()["metadata"]["message"],
         "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable."
     );
     assert_eq!(request_status(&f, idb).await, "pending");
@@ -591,12 +604,12 @@ async fn owner_nik_held_by_other_account() {
     got.sort();
     assert_eq!(
         got[0],
-        (200, "2000000".to_string()),
+        (200, "0000".to_string()),
         "{} / {}",
         r1.body,
         r2.body
     );
-    assert_eq!(got[1], (409, "4090203".to_string()));
+    assert_eq!(got[1], (409, "3203".to_string()));
     let approved = [request_status(&f, idc).await, request_status(&f, idd).await];
     assert_eq!(approved.iter().filter(|s| *s == "approved").count(), 1);
 }
@@ -672,7 +685,7 @@ async fn call(f: &Fixture, e: &(&str, String, Option<Value>), token: Option<&str
 }
 
 // trace: US-201 AC6, KU-03, KU-10, coding-standards §7.3 (tanpa token, token realm pasien → 401; setiap
-// sub-peran selain Verifikator termasuk Super Admin → 403; akun nonaktif → 4010002; sesi dicabut → 401;
+// sub-peran selain Verifikator termasuk Super Admin → 403; akun nonaktif → 2004; sesi dicabut → 401;
 // ID tidak ada atau bukan UUID → 404; tidak ada efek), TC-US-201-15, -18
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn access_is_denied_to_everyone_but_active_verifiers() {
@@ -687,7 +700,7 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
         let r = call(&f, &e, None).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010001"),
+            (401, "2001"),
             "{} {}",
             e.0,
             e.1
@@ -695,7 +708,7 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
         let r = call(&f, &e, Some(&f.patient_token(&p))).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010001"),
+            (401, "2001"),
             "pasien {} {}",
             e.0,
             e.1
@@ -711,7 +724,7 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
             let r = call(&f, &e, Some(&tok)).await;
             assert_eq!(
                 (r.status, code(&r).as_str()),
-                (403, "4030001"),
+                (403, "2003"),
                 "{role:?} {} {}",
                 e.0,
                 e.1
@@ -731,7 +744,7 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
         let r = call(&f, &e, Some(&f.admin_token(&sub))).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010002"),
+            (401, "2004"),
             "{} {}",
             e.0,
             e.1
@@ -765,7 +778,7 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
         let r = call(&f, &e, Some(&revoked_token)).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (401, "4010001"),
+            (401, "2001"),
             "{} {}",
             e.0,
             e.1
@@ -794,21 +807,17 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
             ),
         ] {
             let r = call(&f, &(m, path.clone(), body), Some(&t)).await;
-            assert_eq!(
-                (r.status, code(&r).as_str()),
-                (404, "4040001"),
-                "{m} {path}"
-            );
+            assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{m} {path}");
         }
     }
     let r = f.get(&format!("{BASE}?cursor=bukan-uuid"), &t).await;
-    assert_eq!((r.status, code(&r).as_str()), (422, "4220001"));
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"));
     let r = f.get(&format!("{BASE}?limit=101"), &t).await;
-    assert_eq!((r.status, code(&r).as_str()), (422, "4220001"));
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"));
 }
 
 // trace: US-201 AC8, KEPUTUSAN-294 (Verifikator yang NIK stafnya = NIK pemilik akun pasien tidak dapat
-// memutuskan pengajuan akun itu: tombol tidak tersedia, API 4090205, status tetap, E-07 gagal beraktor
+// memutuskan pengajuan akun itu: tombol tidak tersedia, API 3205, status tetap, E-07 gagal beraktor
 // Verifikator; Verifikator lain dapat; berlaku juga untuk anggota keluarga dan lintas versi kunci blind index;
 // Verifikator tanpa NIK staf tidak dapat memutuskan apa pun), TC-US-201-24, -25, -27
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -835,15 +844,15 @@ async fn verifier_cannot_decide_own_account() {
     assert_eq!(r.json()["data"]["can_decide"], true);
     let denied = |r: &Resp| (r.status, code(r));
     let r = f.approve(&tv, first).await;
-    assert_eq!(denied(&r), (409, "4090205".to_string()), "{}", r.body);
+    assert_eq!(denied(&r), (409, "3205".to_string()), "{}", r.body);
     assert_eq!(
-        r.json()["response_description"],
+        r.json()["metadata"]["message"],
         "Pengajuan ini tidak dapat Anda putuskan (pemisahan tugas). Pengajuan diputuskan Verifikator lain."
     );
     let r = f
         .reject(&tv, first, &json!({ "reason_code": "photo_unreadable" }))
         .await;
-    assert_eq!(denied(&r), (409, "4090205".to_string()), "{}", r.body);
+    assert_eq!(denied(&r), (409, "3205".to_string()), "{}", r.body);
     assert_eq!(
         request_status(&f, first).await,
         "pending",
@@ -856,14 +865,14 @@ async fn verifier_cannot_decide_own_account() {
     // Pengajuan baru P dengan NIK lain: NIK pemilik akun yang disetujui tetap NIK staf V.
     let second = f.submit(&p, cr, &synthetic_nik()).await;
     let r = f.approve(&tv, second).await;
-    assert_eq!(denied(&r), (409, "4090205".to_string()), "{}", r.body);
+    assert_eq!(denied(&r), (409, "3205".to_string()), "{}", r.body);
     // Anggota keluarga di akun P juga tidak dapat diputuskan V.
     let family = new_family_member(&f.env.pool, p.account_id).await;
     let fam = f.submit(&p, family, &synthetic_nik()).await;
     let r = f
         .reject(&tv, fam, &json!({ "reason_code": "photo_unreadable" }))
         .await;
-    assert_eq!(denied(&r), (409, "4090205".to_string()), "{}", r.body);
+    assert_eq!(denied(&r), (409, "3205".to_string()), "{}", r.body);
     assert_eq!(f.approve(&tw, fam).await.status, 200);
 
     let events = audit_events("e_07", cr).await;
@@ -901,7 +910,7 @@ async fn verifier_cannot_decide_own_account() {
     let r = f.get(&format!("{BASE}/{pending}"), &tn).await;
     assert_eq!(r.json()["data"]["can_decide"], false);
     let r = f.approve(&tn, pending).await;
-    assert_eq!(denied(&r), (409, "4090205".to_string()), "{}", r.body);
+    assert_eq!(denied(&r), (409, "3205".to_string()), "{}", r.body);
     assert_eq!(request_status(&f, pending).await, "pending");
 
     // Pemilik akun R baru mengajukan NIK staf V3 (masih pending, belum ada NIK disetujui): pengajuan
@@ -915,7 +924,7 @@ async fn verifier_cannot_decide_own_account() {
     let r = f.get(&format!("{BASE}/{fam}"), &tv3).await;
     assert_eq!(r.json()["data"]["can_decide"], false);
     let r = f.approve(&tv3, fam).await;
-    assert_eq!(denied(&r), (409, "4090205".to_string()), "{}", r.body);
+    assert_eq!(denied(&r), (409, "3205".to_string()), "{}", r.body);
     assert_eq!(request_status(&f, fam).await, "pending");
     assert_eq!(f.approve(&tw, fam).await.status, 200);
     assert_eq!(request_status(&f, owner_pending).await, "pending");

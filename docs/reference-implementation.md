@@ -43,7 +43,7 @@ Berkas modul `profile` dan perannya:
 - Seluruh perubahan status memanggil `status_flow::transition` di dalam transaksi `in_audited_tx` (contoh: `verification.rs`, fungsi `approve`, memakai `IvrStatusStore` dari `repo.rs`).
 - Modul menyediakan dua hal saja: `impl TransitionRules<VerificationStatus> for VerificationRules` (`domain.rs`) dan `impl StatusStore<VerificationStatus> for IvrStatusStore` (`repo.rs`). Pustaka tidak memuat SQL.
 - Langkah (a)-(e) dan perilaku kalah bersaing (`Appended::Lost` → evaluasi ulang, `MAX_ATTEMPTS = 3`, `TransitionError::{NotAllowed, Contended, ProjectionMismatch}`) didokumentasikan di komentar modul `crates/status-flow/src/lib.rs`. `INSERT` event wajib `ON CONFLICT ON CONSTRAINT ... DO NOTHING`.
-- Pemetaan galat di `verification.rs` (`T::ProjectionMismatch => ProfileError::ProjectionMismatch`): proyeksi menyimpang membatalkan transaksi dan mencatat kejadian keamanan; `NotAllowed` menjadi `4090204` (keputusan pertama yang berlaku, `ALREADY_DECIDED` di `error.rs`).
+- Pemetaan galat di `verification.rs` (`T::ProjectionMismatch => ProfileError::ProjectionMismatch`): proyeksi menyimpang membatalkan transaksi dan mencatat kejadian keamanan; `NotAllowed` menjadi `3204` (keputusan pertama yang berlaku, `ALREADY_DECIDED` di `error.rs`).
 - Dilarang: `UPDATE` langsung kolom status di luar `IvrStatusStore`.
 
 ## 4. Audit (ADR-009)
@@ -60,7 +60,7 @@ Berkas modul `profile` dan perannya:
 - **Kebijakan per endpoint** di `policy.rs`: `Policy::patient()` untuk pasien, `Policy::rs_admin(&[AdminSubRole::Verifier])` untuk Verifikator (Super Admin tidak otomatis berhak).
 - **Relasi objek** (KU-03): `care_recipient_owner` (`api.rs`) membaca pemilik; `authz::care_recipient_access` memutuskan dan menghasilkan bukti `authz::OwnedCareRecipient` (`crates/authz/src/object.rs`), yang menjadi syarat fungsi yang menyentuh data penerima layanan (`owned_recipient` di `service.rs`). ID tidak ada dan milik orang lain memakai query yang sama dan menghasilkan `NotFound` (404) yang tidak dapat dibedakan.
 - **IP klien**: `authz::ClientIp` dipasang dari alamat peer TCP; dibaca handler lewat ekstraktor di `http_support.rs`.
-- **Pemisahan tugas** Verifikator memutuskan pengajuannya sendiri: `SelfDecisionGuard::may_decide` (`self_decision.rs`), `4090205`.
+- **Pemisahan tugas** Verifikator memutuskan pengajuannya sendiri: `SelfDecisionGuard::may_decide` (`self_decision.rs`), `3205`.
 
 ## 6. Enkripsi NIK dan blind index (ADR-013)
 
@@ -72,12 +72,12 @@ Berkas modul `profile` dan perannya:
 ## 7. Batas laju Valkey, gagal-tertutup
 
 - Batas NIK berlapis (per akun, per NIK lintas akun, per IP, peringatan global) di `service.rs`: `LimitKeys`, `is_held`, pencatat penolakan; konstanta ambang di `domain.rs` (`NIK_REJECTIONS_BEFORE_HOLD`, `NIK_HOLD`, `NIK_REJECTION_WINDOW`).
-- Gagal-tertutup: Valkey tidak tersedia → `ProfileError::Database` (503), bukan dilewati; penghitung yang sudah mencapai ambang menahan walau kunci penahanan gagal ditulis. Tertahan memakai pesan umum `4090202` sama dengan NIK bentrok (anti-enumerasi) dan memanggil `observability::security::rate_limited`.
+- Gagal-tertutup: Valkey tidak tersedia → `ProfileError::Database` (503), bukan dilewati; penghitung yang sudah mencapai ambang menahan walau kunci penahanan gagal ditulis. Tertahan memakai pesan umum `3202` sama dengan NIK bentrok (anti-enumerasi) dan memanggil `observability::security::rate_limited`.
 - Test: `valkey_unavailable_fails_closed`, `counter_at_threshold_holds_even_without_hold_key`, `three_rejections_hold_the_account_and_hold_skips_validation` di `profile_identity_submission.rs`.
 
 ## 8. Kode respons
 
-- Kode modul didefinisikan sebagai `const ... = ResponseCode::new(...)` hanya di `error.rs` modul (lint arch-check membatasi `ResponseCode::new` ke crate `envelope` dan `error.rs`). Contoh: `4090201`-`4090205` di `profile/error.rs`.
+- Semua kode didefinisikan sekali di `crates/envelope/src/code.rs` (modul `codes`); lint arch-check menolak `ResponseCode::new` di tempat lain (ADR-034). `error.rs` modul hanya memetakan varian ke konstanta itu. Contoh: `3201`-`3206`.
 - Setiap kode baru wajib terdaftar di `docs/05-response-codes.md`; `apps/rs-backend/tests/openapi_response_codes.rs` memeriksa semua spesifikasi OpenAPI memakai kode terdaftar dengan status HTTP dan deskripsi yang cocok.
 - OpenAPI di `openapi/*.json` dihasilkan dari kode (langkah `openapi-sinkron` di `scripts/verify.sh`, test `openapi_sync.rs`, `openapi_schema_drift.rs`); jangan menyunting tangan.
 

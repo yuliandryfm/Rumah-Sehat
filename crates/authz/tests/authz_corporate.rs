@@ -130,7 +130,7 @@ impl ErrorRenderer for Renderer {
         let body = error.to_error_body(correlation_id, "https://d.example/problems");
         (
             error.http_status(),
-            [(CONTENT_TYPE, "application/problem+json")],
+            [(CONTENT_TYPE, "application/json")],
             serde_json::to_vec(&body).unwrap(),
         )
             .into_response()
@@ -310,7 +310,7 @@ struct Resp {
 
 impl Resp {
     fn code(&self) -> Value {
-        serde_json::from_str::<Value>(&self.body).unwrap_or(Value::Null)["response_code"].clone()
+        serde_json::from_str::<Value>(&self.body).unwrap_or(Value::Null)["metadata"]["rc"].clone()
     }
 }
 
@@ -528,7 +528,7 @@ async fn korporat_tokens_and_other_realm_tokens_are_rejected_both_ways() {
     ] {
         let path = path.replace("{id}", &uuid(0xA1).to_string());
         let r = call(addr, &path, Some(t)).await;
-        assert_eq!((r.status, r.code()), (401, json!("4010001")), "{path}");
+        assert_eq!((r.status, r.code()), (401, json!("2001")), "{path}");
     }
     // Token korporat cacat: tanpa token, audience lain, issuer lain, kedaluwarsa, ditandatangani kunci
     // realm lain.
@@ -565,7 +565,7 @@ async fn korporat_tokens_and_other_realm_tokens_are_rejected_both_ways() {
     ];
     for t in bad {
         let r = call(addr, "/v1/corporate/company", t.as_deref()).await;
-        assert_eq!((r.status, r.code()), (401, json!("4010001")));
+        assert_eq!((r.status, r.code()), (401, json!("2001")));
     }
     // Endpoint publik di namespace korporat tetap terbuka.
     assert_eq!(
@@ -635,7 +635,7 @@ async fn hr_sees_only_own_company_and_foreign_objects_are_indistinguishable_404(
     )
     .await;
     let garbage = call(addr, "/v1/corporate/members/bukan-uuid", Some(&a)).await;
-    assert_eq!((foreign.status, foreign.code()), (404, json!("4040001")));
+    assert_eq!((foreign.status, foreign.code()), (404, json!("3001")));
     // Isi identik: milik perusahaan lain tidak dapat dibedakan dari tidak ada (KU-03).
     assert_eq!(foreign.body, missing.body);
     assert_eq!(foreign.body, garbage.body);
@@ -698,7 +698,7 @@ async fn membership_and_company_status_are_enforced_on_every_request() {
             let r = call(addr, path, Some(&a)).await;
             assert_eq!(
                 (r.status, r.code()),
-                (403, json!("4030001")),
+                (403, json!("2003")),
                 "{path} {status}"
             );
         }
@@ -715,21 +715,21 @@ async fn membership_and_company_status_are_enforced_on_every_request() {
     dir.set_membership(uuid(0x11), company_a(), CorporateClientStatus::Inactive);
     for path in ["/v1/corporate/company", member_a.as_str()] {
         let r = call(addr, path, Some(&a)).await;
-        assert_eq!((r.status, r.code()), (401, json!("4010002")), "{path}");
+        assert_eq!((r.status, r.code()), (401, json!("2004")), "{path}");
     }
 
     // Keanggotaan dipindah ke perusahaan B: cakupan berikutnya B, objek A menjadi 404 (tanpa cache).
     dir.set_membership(uuid(0x11), company_b(), CorporateClientStatus::Active);
     assert_eq!(call(addr, &member_b, Some(&a)).await.status, 200);
     let r = call(addr, &member_a, Some(&a)).await;
-    assert_eq!((r.status, r.code()), (404, json!("4040001")));
+    assert_eq!((r.status, r.code()), (404, json!("3001")));
 
     // Keanggotaan dicabut: 401 seketika.
     dir.memberships.lock().unwrap().clear();
     let r = call(addr, "/v1/corporate/company", Some(&a)).await;
-    assert_eq!((r.status, r.code()), (401, json!("4010001")));
+    assert_eq!((r.status, r.code()), (401, json!("2001")));
 
-    // Akun HR nonaktif: 401 4010002 sebelum keanggotaan dibaca.
+    // Akun HR nonaktif: 401 2004 sebelum keanggotaan dibaca.
     hr(
         &dir,
         "hr-a",
@@ -746,7 +746,7 @@ async fn membership_and_company_status_are_enforced_on_every_request() {
     );
     let before = *dir.membership_calls.lock().unwrap();
     let r = call(addr, "/v1/corporate/company", Some(&a)).await;
-    assert_eq!((r.status, r.code()), (401, json!("4010002")));
+    assert_eq!((r.status, r.code()), (401, json!("2004")));
     assert_eq!(*dir.membership_calls.lock().unwrap(), before);
 
     // Pembaca keanggotaan gagal: 503, tidak pernah dilewatkan.
@@ -760,7 +760,7 @@ async fn membership_and_company_status_are_enforced_on_every_request() {
     *dir.membership_failing.lock().unwrap() = true;
     for path in ["/v1/corporate/company", member_a.as_str()] {
         let r = call(addr, path, Some(&a)).await;
-        assert_eq!((r.status, r.code()), (503, json!("5030001")), "{path}");
+        assert_eq!((r.status, r.code()), (503, json!("9003")), "{path}");
     }
 }
 
@@ -780,6 +780,6 @@ async fn scope_extractor_outside_corporate_endpoints_fails_closed() {
     let patient = token(&keys.pasien, "pasien", "pasien");
     // Handler non-HR yang meminta CorporateScope: 500 tanpa data, bukan cakupan kosong.
     let r = call(addr, "/patient/v1/corporate-scope", Some(&patient)).await;
-    assert_eq!((r.status, r.code()), (500, json!("5000001")));
+    assert_eq!((r.status, r.code()), (500, json!("9001")));
     assert_eq!(*dir.membership_calls.lock().unwrap(), 0);
 }

@@ -8,7 +8,7 @@ export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElemen
   /** Teks bantuan di bawah isian. */
   hint?: string;
   /**
-   * Pesan galat dari `errors[].message` respons API (ADR-023). Harus menyebut cara memperbaiki
+   * Pesan galat dari `errors[].message` respons API (ADR-034). Harus menyebut cara memperbaiki
    * (SC 3.3.1). Ada nilai berarti isian galat.
    */
   error?: string;

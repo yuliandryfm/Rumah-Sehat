@@ -7,41 +7,6 @@ use crate::modules::platform::api::FileError;
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
 
-/// US-106 AC5: pengajuan baru saat pengajuan sebelumnya masih menunggu verifikasi.
-const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
-    "4090201",
-    "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan",
-);
-
-/// US-106 AC4: pesan umum yang sama untuk registri NIK pemilik akun bentrok dan batas berlapis.
-const NIK_UNAVAILABLE: ResponseCode = ResponseCode::new(
-    "4090202",
-    "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda.",
-);
-
-/// US-201 AC7: persetujuan pemilik akun dengan NIK yang sudah disetujui sebagai pemilik akun lain.
-const OWNER_NIK_TAKEN: ResponseCode = ResponseCode::new(
-    "4090203",
-    "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable.",
-);
-
-/// US-201 AC5: keputusan atas pengajuan yang sudah diputuskan (keputusan pertama yang berlaku).
-const ALREADY_DECIDED: ResponseCode = ResponseCode::new("4090204", "Pengajuan sudah diputuskan");
-
-/// US-201 AC8: pemisahan tugas; Verifikator tidak memutuskan pengajuan akun pasiennya sendiri, dan
-/// Verifikator tanpa NIK staf tidak memutuskan apa pun (KEPUTUSAN-294). Pesan sama untuk kedua sebab.
-const SEPARATION_OF_DUTIES: ResponseCode = ResponseCode::new(
-    "4090205",
-    "Pengajuan ini tidak dapat Anda putuskan (pemisahan tugas). Pengajuan diputuskan Verifikator lain.",
-);
-
-/// US-101 AC1d (KEPUTUSAN-536): aksi pasien yang bergantung pada data diri pendaftaran ditolak sampai pasien
-/// mengonfirmasinya (`POST /patient/v1/profile/confirmation`).
-const PROFILE_NOT_CONFIRMED: ResponseCode = ResponseCode::new(
-    "4090206",
-    "Konfirmasi data diri Anda terlebih dahulu sebelum melanjutkan",
-);
-
 /// Galat use case profil dan verifikasi identitas.
 #[derive(Debug)]
 pub enum ProfileError {
@@ -118,14 +83,14 @@ impl ApiError for ProfileError {
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::NotFound => codes::NOT_FOUND,
             Self::Validation(_) => codes::INVALID,
-            Self::SubmissionLocked => SUBMISSION_LOCKED,
-            Self::NikUnavailable => NIK_UNAVAILABLE,
+            Self::SubmissionLocked => codes::SUBMISSION_LOCKED,
+            Self::NikUnavailable => codes::NIK_UNAVAILABLE,
             // US-108 (anggota keluarga) belum punya endpoint; kodenya didaftarkan task itu.
             Self::DuplicateNikInAccount | Self::TransitionConflict => codes::STATUS_CONFLICT,
-            Self::AlreadyDecided => ALREADY_DECIDED,
-            Self::OwnerNikTaken => OWNER_NIK_TAKEN,
-            Self::SeparationOfDuties => SEPARATION_OF_DUTIES,
-            Self::ProfileNotConfirmed => PROFILE_NOT_CONFIRMED,
+            Self::AlreadyDecided => codes::ALREADY_DECIDED,
+            Self::OwnerNikTaken => codes::OWNER_NIK_TAKEN,
+            Self::SeparationOfDuties => codes::SEPARATION_OF_DUTIES,
+            Self::ProfileNotConfirmed => codes::PROFILE_NOT_CONFIRMED,
             Self::ProjectionMismatch | Self::Internal(_) => codes::INTERNAL,
             Self::File(e) => e.response_code(),
             Self::RateLimited => codes::RATE_LIMITED,
@@ -149,24 +114,24 @@ mod tests {
     #[test]
     fn errors_map_to_registered_codes() {
         let cases = [
-            (ProfileError::BadRequest, "4000001"),
-            (ProfileError::UnsupportedMediaType, "4150001"),
-            (ProfileError::NotFound, "4040001"),
-            (ProfileError::Validation(vec![]), "4220001"),
-            (ProfileError::SubmissionLocked, "4090201"),
-            (ProfileError::NikUnavailable, "4090202"),
-            (ProfileError::DuplicateNikInAccount, "4090001"),
-            (ProfileError::TransitionConflict, "4090001"),
-            (ProfileError::OwnerNikTaken, "4090203"),
-            (ProfileError::AlreadyDecided, "4090204"),
-            (ProfileError::SeparationOfDuties, "4090205"),
-            (ProfileError::ProfileNotConfirmed, "4090206"),
-            (ProfileError::ProjectionMismatch, "5000001"),
-            (ProfileError::File(FileError::TooLarge), "4130001"),
-            (ProfileError::File(FileError::UnsupportedType), "4150001"),
-            (ProfileError::RateLimited, "4290001"),
-            (ProfileError::Database, "5030001"),
-            (ProfileError::Internal("x"), "5000001"),
+            (ProfileError::BadRequest, "1003"),
+            (ProfileError::UnsupportedMediaType, "1004"),
+            (ProfileError::NotFound, "3001"),
+            (ProfileError::Validation(vec![]), "1001"),
+            (ProfileError::SubmissionLocked, "3201"),
+            (ProfileError::NikUnavailable, "3202"),
+            (ProfileError::DuplicateNikInAccount, "3005"),
+            (ProfileError::TransitionConflict, "3005"),
+            (ProfileError::OwnerNikTaken, "3203"),
+            (ProfileError::AlreadyDecided, "3204"),
+            (ProfileError::SeparationOfDuties, "3205"),
+            (ProfileError::ProfileNotConfirmed, "3206"),
+            (ProfileError::ProjectionMismatch, "9001"),
+            (ProfileError::File(FileError::TooLarge), "1005"),
+            (ProfileError::File(FileError::UnsupportedType), "1004"),
+            (ProfileError::RateLimited, "1006"),
+            (ProfileError::Database, "9003"),
+            (ProfileError::Internal("x"), "9001"),
         ];
         for (e, code) in cases {
             assert_eq!(e.response_code().as_str(), code);

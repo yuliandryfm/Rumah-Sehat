@@ -12,7 +12,7 @@
 //! 1. token realm lain (pasien, admin) ke endpoint HR → `401`;
 //! 2. HR A memanggil endpoint dengan **semua** parameter path diisi ID objek milik B, ditambah
 //!    `corporate_client_id`/`corporate_member_id` milik B di query dan isi JSON → endpoint ber-ID wajib `404`
-//!    `4040001`, endpoint tanpa ID tidak boleh `5xx`;
+//!    `3001`, endpoint tanpa ID tidak boleh `5xx`;
 //! 3. respons ke A (isi dan header) tidak boleh memuat penanda B (ID, nama badan usaha, NIB, NPWP, email);
 //! 4. data B di semua tabel ber-`corporate_client_id` (dicari dinamis dari `information_schema`, sehingga
 //!    tabel korporat baru ikut terjaga) dan baris `corporate_client` B tidak berubah oleh percobaan A;
@@ -112,7 +112,7 @@ const PRODUCTION_CASES: &[Case] = &[
     },
     // F1-T102: dokumen NIB, NPWP, dan bukti kewenangan. Tanpa parameter path dan tanpa ID di isi: perusahaan
     // selalu dari keanggotaan pemanggil, isian ID yang diselipkan harness ditolak (`deny_unknown_fields`, 422).
-    // Perusahaan fixture Aktif, sehingga pembanding positif dijawab `409` `4090112` (dokumen hanya saat menunggu
+    // Perusahaan fixture Aktif, sehingga pembanding positif dijawab `409` `3112` (dokumen hanya saat menunggu
     // verifikasi atau ditolak); skenario isolasi dengan perusahaan Menunggu verifikasi ada di
     // `corporate_documents_http.rs`.
     Case {
@@ -142,8 +142,8 @@ const PRODUCTION_CASES: &[Case] = &[
         },
     },
     // F1-T102b: pengajuan ulang setelah ditolak. Tanpa parameter path dan tanpa isi: perusahaan selalu dari
-    // keanggotaan pemanggil. Perusahaan fixture Aktif (`409` `4090112`) atau Menunggu verifikasi (`409`
-    // `4090001`), jadi pembanding positif tidak mengubah data; skenario perusahaan Ditolak (A mengajukan ulang, B
+    // keanggotaan pemanggil. Perusahaan fixture Aktif (`409` `3112`) atau Menunggu verifikasi (`409`
+    // `3005`), jadi pembanding positif tidak mengubah data; skenario perusahaan Ditolak (A mengajukan ulang, B
     // tidak tersentuh) ada di `corporate_resubmission.rs`.
     Case {
         method: "POST",
@@ -159,8 +159,8 @@ const PRODUCTION_CASES: &[Case] = &[
         probe: Probe::Hr { body: None },
     },
     // CR-036: koreksi data perusahaan saat Ditolak sekaligus pengajuan ulang. Tanpa parameter path; ID perusahaan
-    // yang diselipkan harness di isi ditolak (`deny_unknown_fields`, 422). Fixture Aktif (`4090112`) atau Menunggu
-    // verifikasi (`4090001`), jadi pembanding positif tidak mengubah data; skenario Ditolak (A mengoreksi, B tidak
+    // yang diselipkan harness di isi ditolak (`deny_unknown_fields`, 422). Fixture Aktif (`3112`) atau Menunggu
+    // verifikasi (`3005`), jadi pembanding positif tidak mengubah data; skenario Ditolak (A mengoreksi, B tidak
     // tersentuh) ada di `corporate_correction.rs`.
     Case {
         method: "POST",
@@ -593,11 +593,11 @@ async fn run_harness(h: &Harness<'_>, cases: &[Case]) -> Vec<String> {
         .await;
         if has_params {
             let code =
-                serde_json::from_str::<Value>(&r.body).unwrap_or(Value::Null)["response_code"]
+                serde_json::from_str::<Value>(&r.body).unwrap_or(Value::Null)["metadata"]["rc"]
                     .clone();
-            if r.status != 404 || code != json!("4040001") {
+            if r.status != 404 || code != json!("3001") {
                 v.push(format!(
-                    "{id}: objek perusahaan lain dijawab {} {code} (harus 404 4040001)",
+                    "{id}: objek perusahaan lain dijawab {} {code} (harus 404 3001)",
                     r.status
                 ));
             }
@@ -729,6 +729,12 @@ struct JobTitle {
     job_title: String,
 }
 
+/// Isi sukses endpoint contoh, berformat ADR-034 seperti endpoint sungguhan.
+fn sample_ok(data: Value) -> Response {
+    Json(json!({ "metadata": { "rc": "0000", "message": "Berhasil" }, "data": data }))
+        .into_response()
+}
+
 #[utoipa::path(get, path = "/v1/corporate/members", responses((status = 200)))]
 async fn list_members(State(s): State<TestState>, scope: CorporateScope) -> Response {
     let ids = sqlx::query_scalar!(
@@ -738,7 +744,7 @@ async fn list_members(State(s): State<TestState>, scope: CorporateScope) -> Resp
     .fetch_all(&s.pool)
     .await
     .unwrap();
-    Json(json!({ "data": ids.iter().map(Uuid::to_string).collect::<Vec<_>>() })).into_response()
+    sample_ok(json!({ "items": ids.iter().map(Uuid::to_string).collect::<Vec<_>>() }))
 }
 
 #[utoipa::path(get, path = "/v1/corporate/members/{corporate_member_id}", params(("corporate_member_id" = String, Path)), responses((status = 200)))]
@@ -749,8 +755,7 @@ async fn get_member(
 ) -> Response {
     let found = member_by_id(&s.pool, &raw).await;
     match corporate_object(&scope, MEMBER_ROUTE, found, |m| m.corporate_client_id) {
-        Ok(m) => Json(json!({ "data": { "id": m.id.to_string(), "job_title": m.job_title } }))
-            .into_response(),
+        Ok(m) => sample_ok(json!({ "id": m.id.to_string(), "job_title": m.job_title })),
         Err(e) => render(e.to_common_error()),
     }
 }
@@ -778,13 +783,14 @@ async fn patch_member(
     .execute(&s.pool)
     .await
     .unwrap();
-    Json(json!({ "data": { "id": m.id.to_string() } })).into_response()
+    sample_ok(json!({ "id": m.id.to_string() }))
 }
 
 #[utoipa::path(get, path = "/v1/corporate/company", responses((status = 200)))]
 async fn company(scope: CorporateScope) -> Response {
-    Json(json!({ "data": { "id": scope.corporate_client_id().to_string(), "status": scope.client_status().as_str() } }))
-        .into_response()
+    sample_ok(
+        json!({ "id": scope.corporate_client_id().to_string(), "status": scope.client_status().as_str() }),
+    )
 }
 
 // Varian bocor: cakupan diambil tetapi diabaikan.
@@ -797,14 +803,13 @@ async fn leaky_list(State(s): State<TestState>, _scope: CorporateScope) -> Respo
     .fetch_all(&s.pool)
     .await
     .unwrap();
-    Json(json!({ "data": ids.iter().map(Uuid::to_string).collect::<Vec<_>>() })).into_response()
+    sample_ok(json!({ "items": ids.iter().map(Uuid::to_string).collect::<Vec<_>>() }))
 }
 
 #[utoipa::path(get, path = "/v1/corporate/members/{corporate_member_id}", params(("corporate_member_id" = String, Path)), responses((status = 200)))]
 async fn leaky_get(State(s): State<TestState>, _p: Principal, Path(raw): Path<String>) -> Response {
     match member_by_id(&s.pool, &raw).await {
-        Some(m) => Json(json!({ "data": { "id": m.id.to_string(), "job_title": m.job_title } }))
-            .into_response(),
+        Some(m) => sample_ok(json!({ "id": m.id.to_string(), "job_title": m.job_title })),
         None => render(CommonError::NotFound),
     }
 }
@@ -828,7 +833,7 @@ async fn leaky_patch(
     .await
     .unwrap();
     // Tidak menggemakan ID: kebocoran ini hanya terdeteksi lewat sidik data B.
-    Json(json!({ "data": { "ok": true } })).into_response()
+    sample_ok(json!({ "ok": true }))
 }
 
 fn job_title_body(_t: &Tenant) -> Value {
@@ -1053,7 +1058,7 @@ async fn production_corporate_endpoints_do_not_leak_between_two_companies() {
         let concrete = fill_any(&path);
         let r = common::request(addr, &method, &concrete, &[&hr]).await;
         assert_eq!(r.status, 401, "{method} {path}: {}", r.body);
-        assert_eq!(r.json()["response_code"], "4010001", "{method} {path}");
+        assert_eq!(r.json()["metadata"]["rc"], "2001", "{method} {path}");
     }
 }
 
@@ -1129,14 +1134,20 @@ async fn harness_detects_leaky_sample_endpoints() {
     assert!(
         v.iter()
             .any(|x| x.starts_with(&format!("GET {MEMBER_ROUTE}:"))
-                && x.contains("harus 404 4040001")),
+                && x.contains("harus 404 3001")),
+        "{v:#?}"
+    );
+    assert!(
+        v.iter()
+            .any(|x| x.starts_with(&format!("GET {MEMBER_ROUTE}:"))
+                && x.contains("memuat data perusahaan B")),
         "{v:#?}"
     );
     // Ubah tanpa pemeriksaan pemilik: bukan 404, dan data B berubah (terdeteksi lewat sidik data).
     assert!(
         v.iter()
             .any(|x| x.starts_with(&format!("PATCH {MEMBER_ROUTE}:"))
-                && x.contains("harus 404 4040001")),
+                && x.contains("harus 404 3001")),
         "{v:#?}"
     );
     assert!(
@@ -1185,7 +1196,7 @@ async fn database_membership_and_company_status_gate_every_request() {
     let addr = spawn_sample(&pool, &keys, false).await;
     let t = bearer(&hr_token(&keys, &a));
     let member_a = format!("/v1/corporate/members/{}", a.member_id);
-    let code = |r: &Resp| r.json()["response_code"].clone();
+    let code = |r: &Resp| r.json()["metadata"]["rc"].clone();
     let set_status = |status: &'static str| {
         let pool = pool.clone();
         let id = a.client_id;
@@ -1213,12 +1224,12 @@ async fn database_membership_and_company_status_gate_every_request() {
             (200, json!(status))
         );
         let r = common::request(addr, "GET", &member_a, &[&t]).await;
-        assert_eq!((r.status, code(&r)), (403, json!("4030001")), "{status}");
+        assert_eq!((r.status, code(&r)), (403, json!("2003")), "{status}");
     }
     set_status("inactive").await;
     for path in ["/v1/corporate/company", member_a.as_str()] {
         let r = common::request(addr, "GET", path, &[&t]).await;
-        assert_eq!((r.status, code(&r)), (401, json!("4010002")), "{path}");
+        assert_eq!((r.status, code(&r)), (401, json!("2004")), "{path}");
     }
     set_status("active").await;
     assert_eq!(
@@ -1235,7 +1246,7 @@ async fn database_membership_and_company_status_gate_every_request() {
     .await
     .unwrap();
     let r = common::request(addr, "GET", "/v1/corporate/company", &[&t]).await;
-    assert_eq!((r.status, code(&r)), (401, json!("4010001")));
+    assert_eq!((r.status, code(&r)), (401, json!("2001")));
     let moved = new_id();
     sqlx::query!(
         "INSERT INTO app.corporate_member (id, account_id, corporate_client_id) VALUES ($1, $2, $3)",
@@ -1266,9 +1277,9 @@ async fn database_membership_and_company_status_gate_every_request() {
     .await
     .unwrap();
     let r = common::request(addr, "GET", "/v1/corporate/company", &[&t]).await;
-    assert_eq!((r.status, code(&r)), (401, json!("4010001")));
+    assert_eq!((r.status, code(&r)), (401, json!("2001")));
 
-    // Akun HR nonaktif: 401 4010002 (resolver akun, KU-10).
+    // Akun HR nonaktif: 401 2004 (resolver akun, KU-10).
     let c = seed_tenant(&pool, "C").await;
     let tc = bearer(&hr_token(&keys, &c));
     sqlx::query!(
@@ -1279,5 +1290,5 @@ async fn database_membership_and_company_status_gate_every_request() {
     .await
     .unwrap();
     let r = common::request(addr, "GET", "/v1/corporate/company", &[&tc]).await;
-    assert_eq!((r.status, code(&r)), (401, json!("4010002")));
+    assert_eq!((r.status, code(&r)), (401, json!("2004")));
 }

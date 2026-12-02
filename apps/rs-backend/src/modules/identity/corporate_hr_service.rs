@@ -16,8 +16,8 @@
 //!
 //! **Penolakan sesi seketika (US-1904 AC5, KU-10).** Permintaan berikutnya HR yang dinonaktifkan ditolak
 //! oleh middleware `authz` tanpa menunggu Keycloak: keanggotaan aktif dibaca langsung dari PostgreSQL di
-//! setiap permintaan endpoint HR (`CorporateDirectory`, tanpa cache) → `401` `4010001`; status akun
-//! `inactive` → `401` `4010002` setelah cache akun ditimpa (paling lambat TTL cache bila penimpaan gagal).
+//! setiap permintaan endpoint HR (`CorporateDirectory`, tanpa cache) → `401` `2001`; status akun
+//! `inactive` → `401` `2004` setelah cache akun ditimpa (paling lambat TTL cache bila penimpaan gagal).
 //! Pencatatan `session_revocation` per sesi (F1-T33) tidak dipakai di sini: tabel itu dikunci per ID sesi
 //! Keycloak, dan sesi milik HR **lain** tidak diketahui backend (hanya sesi pemanggil yang ada di token).
 //! Pengakhiran sesi Keycloak menyusul lewat penyedia (butir 3).

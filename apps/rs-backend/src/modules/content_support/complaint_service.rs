@@ -754,7 +754,7 @@ pub(super) struct ReplyAccepted {
 
 /// US-1103 AC2 dan US-1104 AC3: pasien membalas tiketnya. Tiket "Menunggu pasien" kembali "Diproses"
 /// (KEPUTUSAN-561); tiket "Selesai" dibuka kembali (`closed → in_progress`, KEPUTUSAN-54) bila balasan datang
-/// paling lambat 7 hari sesudah penutupan menurut `Clock`; lewat dari itu `4091101` tanpa efek.
+/// paling lambat 7 hari sesudah penutupan menurut `Clock`; lewat dari itu `3701` tanpa efek.
 pub(super) async fn patient_reply(
     ctx: &Ctx<'_>,
     principal: &Principal,
@@ -1061,7 +1061,7 @@ pub(super) async fn forward_to_partner(
 }
 
 /// US-1104 AC2: Layanan Pelanggan mencatat tanggapan rekanan yang diterima di luar portal. Hanya untuk tiket
-/// yang sudah diteruskan (kalau belum: `4220001` galat isian `ticket`); tiket Selesai = `409`.
+/// yang sudah diteruskan (kalau belum: `1001` galat isian `ticket`); tiket Selesai = `409`.
 pub(super) async fn record_partner_response(
     ctx: &Ctx<'_>,
     principal: &Principal,

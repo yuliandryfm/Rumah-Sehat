@@ -176,7 +176,7 @@ async fn seeded_draft_text_has_seven_sections_contact_and_required_item() {
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.header("content-type"), Some("application/json"));
     let v = r.json();
-    assert_eq!(v["response_code"], "2000000");
+    assert_eq!(v["metadata"]["rc"], "0000");
     let d = &v["data"];
     assert_eq!(d["consent_text_version_id"], SEED_VERSION);
     assert_eq!(d["consent_type"], "patient_data_processing");
@@ -219,6 +219,7 @@ async fn seeded_draft_text_has_seven_sections_contact_and_required_item() {
     );
     // Tanpa cookie (endpoint publik).
     assert!(r.header("set-cookie").is_none());
+    common::assert_sukses("GET", "/patient/v1/consent-texts/current");
 }
 
 // trace: US-104 AC3
@@ -306,7 +307,7 @@ async fn malformed_content_or_version_without_required_item_is_not_served() {
     let addr = spawn(&pool, clock.clone(), common::roomy_limiter()).await;
     let r = get(addr).await;
     assert_eq!(r.status, 500, "{}", r.body);
-    assert_eq!(r.json()["response_code"], "5000001");
+    assert_eq!(r.json()["metadata"]["rc"], "9001");
     assert!(!r.body.contains("legal_basis") && !r.body.contains("sections"));
 
     let optional_only_at = datetime!(2093-01-01 00:00:00 UTC);
@@ -324,8 +325,9 @@ async fn no_effective_version_is_unavailable() {
     let addr = spawn(&pool, clock, common::roomy_limiter()).await;
     let r = get(addr).await;
     assert_eq!(r.status, 503, "{}", r.body);
-    assert_eq!(r.json()["response_code"], "5030001");
-    assert!(r.json()["correlation_id"].is_string());
+    assert_eq!(r.json()["metadata"]["rc"], "9003");
+    assert!(foundation::CorrelationId::parse(r.header("x-correlation-id").unwrap()).is_ok());
+    common::assert_gagal("GET", "/patient/v1/consent-texts/current");
 }
 
 #[tokio::test]
@@ -342,7 +344,7 @@ async fn consent_text_is_rate_limited_per_source() {
     assert_eq!(get(addr).await.status, 200);
     let r = get(addr).await;
     assert_eq!(r.status, 429, "{}", r.body);
-    assert_eq!(r.json()["response_code"], "4290001");
+    assert_eq!(r.json()["metadata"]["rc"], "1006");
 }
 
 // trace: KEPUTUSAN-289 (production tidak siap selama teks persetujuan berlaku masih draf)
@@ -505,7 +507,7 @@ async fn production_rejects_draft_text_on_endpoint_and_api_but_serves_final() {
     let addr = spawn_with(&pool, clock.clone(), common::roomy_limiter(), true).await;
     let r = get(addr).await;
     assert_eq!(r.status, 503, "{}", r.body);
-    assert_eq!(r.json()["response_code"], "5030001");
+    assert_eq!(r.json()["metadata"]["rc"], "9003");
     assert!(!r.body.contains("draf"), "{}", r.body);
     assert_eq!(
         get(spawn(&pool, clock.clone(), common::roomy_limiter()).await)

@@ -1,4 +1,4 @@
-import { createPublicClient, type PublicComponents } from "@rs/api-client";
+import { createPublicClient, RC, bacaData, bacaGalat, pesanPerIsian, type PublicComponents } from "@rs/api-client";
 import { badanPermintaan, type Isian } from "./model.ts";
 
 type S = PublicComponents["schemas"];
@@ -7,14 +7,14 @@ export type TeksPersetujuan = S["RegistrationConsentTextDto"];
 export type Diterima = S["CorporateRegistrationAcceptedDto"];
 
 /** Kode 409 versi teks persetujuan basi (docs/05-response-codes.md). */
-export const KODE_TEKS_BERUBAH = "4090106";
+export const KODE_TEKS_BERUBAH = RC.teksPersetujuanBerubah;
 
 export interface GagalDaftar {
   readonly ok: false;
   readonly status: number;
   readonly kode: string | null;
   readonly pesan: string;
-  /** Galat per isian dari 422 (`errors[]`): `field` → pesan server (Bahasa Indonesia, ADR-023). */
+  /** Galat per isian dari 422 (`errors[]`): `field` → pesan server (Bahasa Indonesia). */
   readonly isian: Readonly<Record<string, string>>;
 }
 export type HasilDaftar<T> = { readonly ok: true; readonly data: T } | GagalDaftar;
@@ -28,16 +28,11 @@ const PESAN_STATUS: Record<number, string> = {
 const PESAN_UMUM = "Pendaftaran belum terkirim. Isian Anda masih ada; coba lagi.";
 const PESAN_TERHUBUNG = "Gagal terhubung. Pendaftaran belum terkirim dan isian Anda masih ada. Periksa koneksi lalu coba lagi.";
 
-/** Galat dari envelope RFC 9457. Isi `response_description` mentah tidak ditampilkan; pesan per isian dari server. */
+/** Galat dari respons API (ADR-034). Isi pesan server mentah tidak ditampilkan; pesan per isian dari server. */
 export function galatDaftar(status: number, badan: unknown): GagalDaftar {
-  const b = (typeof badan === "object" && badan !== null ? badan : {}) as Partial<S["ErrorEnvelope"]>;
-  const kode = typeof b.response_code === "string" ? b.response_code : null;
-  const isian: Record<string, string> = {};
-  if (status === 422 && Array.isArray(b.errors)) {
-    for (const e of b.errors) {
-      if (typeof e.field === "string" && typeof e.message === "string" && !(e.field in isian)) isian[e.field] = e.message;
-    }
-  }
+  const g = bacaGalat(badan);
+  const kode = g.kode;
+  const isian = status === 422 ? pesanPerIsian(g) : {};
   const pesan = status === 409 && kode !== KODE_TEKS_BERUBAH ? PESAN_UMUM : (PESAN_STATUS[status] ?? PESAN_UMUM);
   return { ok: false, status, kode, pesan, isian };
 }
@@ -84,8 +79,7 @@ export function buatKlienDaftar(opsi: OpsiKlienDaftar = {}): KlienDaftar {
       return gagalTerhubung();
     }
     if (!r.response.ok) return galatDaftar(r.response.status, r.error);
-    const amplop = (typeof r.data === "object" && r.data !== null ? r.data : {}) as { data?: unknown };
-    return { ok: true, data: amplop.data as T };
+    return { ok: true, data: bacaData(r.data) as T };
   };
   return {
     teks: () =>

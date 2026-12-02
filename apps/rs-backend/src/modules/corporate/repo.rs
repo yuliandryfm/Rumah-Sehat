@@ -223,7 +223,7 @@ pub(super) async fn lock_client(
 }
 
 /// Ada perusahaan Aktif lain (belum terhapus) dengan NIB `nib` selain `corporate_client_id` (CR-035: persetujuan
-/// ditolak `4090116`). Penjaga terakhir untuk balapan dua persetujuan = `uqp_corporate_client_nib_active`.
+/// ditolak `3116`). Penjaga terakhir untuk balapan dua persetujuan = `uqp_corporate_client_nib_active`.
 pub(super) async fn other_active_client_with_nib(
     conn: &mut PgConnection,
     nib: &str,

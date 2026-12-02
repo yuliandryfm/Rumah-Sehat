@@ -1,6 +1,6 @@
 //! CR-035 (T1; keputusan user Q10 = B2, 2026-11-26; TD-45, TD-46): NIB unik hanya di antara perusahaan Aktif.
 //! Pengajuan dengan NIB yang sudah dipakai perusahaan lain masuk antrean Verifikator dengan penanda
-//! `nib_used_by_other_company` (antrean dan detail); persetujuan ditolak `409` `4090116` bila NIB sudah dipakai
+//! `nib_used_by_other_company` (antrean dan detail); persetujuan ditolak `409` `3116` bila NIB sudah dipakai
 //! perusahaan Aktif lain, termasuk dua persetujuan bersamaan (`uqp_corporate_client_nib_active`). Proses `api`
 //! lengkap terhadap PostgreSQL 18 sekali pakai (`scripts/db-ephemeral.sh`, role runtime `rs_api`). Tanpa variabel
 //! `RS_TEST_DB_*` test GAGAL. Data sintetis saja.
@@ -54,7 +54,7 @@ async fn queue_item(w: &World, verifier: &str, id: Uuid) -> Value {
         .verifier_get(verifier, &format!("{QUEUE}?limit=100&readiness=all"))
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
-    r.json()["data"]
+    r.json()["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -113,7 +113,7 @@ async fn queue_and_detail_flag_submissions_whose_nib_is_used_by_another_company(
     );
 }
 
-// trace: CR-035 (NIB unik hanya di antara perusahaan Aktif): persetujuan ditolak 4090116 tanpa efek dan tercatat
+// trace: CR-035 (NIB unik hanya di antara perusahaan Aktif): persetujuan ditolak 3116 tanpa efek dan tercatat
 // gagal; penolakan tetap boleh; pemilik NIB yang Ditolak/Nonaktif tidak menghalangi
 #[tokio::test(flavor = "multi_thread")]
 async fn approval_is_refused_when_the_nib_belongs_to_another_active_company() {
@@ -128,12 +128,7 @@ async fn approval_is_refused_when_the_nib_belongs_to_another_active_company() {
     );
 
     let r = w.decide(&verifier, newcomer.id, None).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090116"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3116"), "{}", r.body);
     assert!(
         !r.body.contains(&active.id.to_string()),
         "perusahaan lain tidak terbuka"
@@ -179,7 +174,7 @@ async fn approval_is_refused_when_the_nib_belongs_to_another_active_company() {
 }
 
 // trace: CR-035, US-1902 AC4 (negatif): dua persetujuan bersamaan atas dua pengajuan dengan NIB sama = tepat satu
-// perusahaan Aktif; yang kalah 409 4090116 tanpa efek (`uqp_corporate_client_nib_active`)
+// perusahaan Aktif; yang kalah 409 3116 tanpa efek (`uqp_corporate_client_nib_active`)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_approvals_of_two_submissions_with_one_nib_activate_exactly_one() {
     let w = plain_world().await;
@@ -200,7 +195,7 @@ async fn concurrent_approvals_of_two_submissions_with_one_nib_activate_exactly_o
         outcomes.sort();
         assert_eq!(
             outcomes,
-            [(200, "2000000".to_string()), (409, "4090116".to_string())],
+            [(200, "0000".to_string()), (409, "3116".to_string())],
             "{} | {}",
             ra.body,
             rb.body
@@ -225,9 +220,9 @@ async fn concurrent_approvals_of_two_submissions_with_one_nib_activate_exactly_o
 // trace: CR-035, US-1902 AC4 (negatif; review T1 keamanan L-1): jalur penjaga index unik dibuat deterministik.
 // Transaksi lain mengaktifkan A tanpa commit; persetujuan B lolos cek awal (A belum Aktif bagi transaksi B), lalu
 // UPDATE B menunggu entri index `uqp_corporate_client_nib_active` milik A. Setelah A di-commit, B mendapat 23505
-// yang dipetakan ke 409 4090116: tanpa catatan keputusan, status tetap, E-10 gagal `nib_in_use_by_active_company`
+// yang dipetakan ke 409 3116: tanpa catatan keputusan, status tetap, E-10 gagal `nib_in_use_by_active_company`
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn approval_waiting_on_an_uncommitted_activation_of_the_same_nib_gets_4090116() {
+async fn approval_waiting_on_an_uncommitted_activation_of_the_same_nib_gets_3116() {
     let w = plain_world().await;
     let verifier = insert_verifier(&w.app).await;
     let shared = digits(13);
@@ -273,12 +268,7 @@ async fn approval_waiting_on_an_uncommitted_activation_of_the_same_nib_gets_4090
     };
     let (r, ()) = tokio::join!(w.decide_with(&verifier, b.id, None, &vb), release);
 
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090116"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3116"), "{}", r.body);
     assert!(!r.body.contains(&shared), "NIB tidak digemakan");
     assert!(
         !r.body.contains(&a.id.to_string()),

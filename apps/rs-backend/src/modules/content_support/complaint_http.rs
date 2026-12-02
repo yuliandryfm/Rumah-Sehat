@@ -1,7 +1,7 @@
 //! Handler tiket keluhan: sisi pasien (`/patient/v1/complaints`, US-1103) dan sisi Layanan Pelanggan
 //! (`/backoffice/v1/complaints`, US-1104). Setiap rute berkebijakan (`policy.rs`); token, status akun, sesi, dan
 //! sub-peran ditegakkan middleware crate `authz` sebelum handler. Handler hanya mengurai DTO, memanggil satu
-//! fungsi service, dan memetakan hasil ke envelope ADR-023. Respons berisi teks pesan tidak boleh disimpan cache.
+//! fungsi service, dan memetakan hasil ke envelope ADR-034. Respons berisi teks pesan tidak boleh disimpan cache.
 
 use super::complaint_dto::{
     BodyRequest, ChangeStatusRequest, CreateComplaintRequest, ForwardRequest, MessageCreatedDto,
@@ -133,7 +133,7 @@ fn list_response(
         .collect::<Result<Vec<_>, _>>()
         .map_err(dto_error)?;
     Ok(no_store(
-        ApiSuccess(Success::ok(data).with_meta(meta).with_correlation_id(cid)).into_response(),
+        ApiSuccess(Success::page(data, meta).with_correlation_id(cid)).into_response(),
     ))
 }
 
@@ -159,13 +159,13 @@ macro_rules! tri {
     request_body(content = CreateComplaintRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Tiket dibuat; status Baru.", body = TicketCreatedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Akun belum memiliki data pasien.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun belum memiliki data pasien.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn patient_create(
@@ -199,9 +199,9 @@ async fn patient_create(
     params(PageParams),
     responses(
         (status = 200, description = "Daftar tiket milik pemanggil.", body = TicketListEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Parameter tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn patient_list(
@@ -227,9 +227,9 @@ async fn patient_list(
     params(("ticket_id" = String, Path, description = "ID tiket (UUID).")),
     responses(
         (status = 200, description = "Detail tiket.", body = PatientTicketEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Tiket tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Tiket tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn patient_detail(
@@ -250,7 +250,7 @@ async fn patient_detail(
 }
 
 /// Pasien membalas tiketnya (US-1103 AC2). Tiket "Menunggu pasien" kembali "Diproses". Tiket "Selesai" dibuka
-/// kembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3); lewat dari itu `4091101`.
+/// kembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3); lewat dari itu `3701`.
 #[utoipa::path(
     post,
     path = "/patient/v1/complaints/{ticket_id}/replies",
@@ -261,14 +261,14 @@ async fn patient_detail(
     request_body(content = BodyRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Balasan tersimpan.", body = ReplyEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Tiket tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4091101: tiket sudah selesai lebih dari 7 hari; ajukan tiket baru (US-1104 AC3). 4090001: status berubah bersamaan.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Teks kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Tiket tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3701: tiket sudah selesai lebih dari 7 hari; ajukan tiket baru (US-1104 AC3). 3005: status berubah bersamaan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Teks kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn patient_reply(
@@ -301,10 +301,10 @@ async fn patient_reply(
     params(QueueParams),
     responses(
         (status = 200, description = "Antrean tiket.", body = TicketListEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Parameter tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn staff_queue(
@@ -336,10 +336,10 @@ async fn staff_queue(
     params(("ticket_id" = String, Path, description = "ID tiket (UUID).")),
     responses(
         (status = 200, description = "Detail tiket.", body = StaffTicketEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn staff_detail(
@@ -367,14 +367,14 @@ async fn staff_detail(
     request_body(content = ChangeStatusRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Status berubah.", body = StatusChangedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Transisi status tidak sah dari status saat ini (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Status tujuan tidak dikenal.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Transisi status tidak sah dari status saat ini (3005).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Status tujuan tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn staff_change_status(
@@ -412,15 +412,15 @@ async fn staff_change_status(
     request_body(content = BodyRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Balasan tersimpan.", body = MessageCreatedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Tiket sudah Selesai (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Teks kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Tiket sudah Selesai (3005).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Teks kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn staff_reply(
@@ -459,15 +459,15 @@ async fn staff_reply(
     request_body(content = ForwardRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Tiket diteruskan.", body = MessageCreatedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan, atau penerusan ke rekanan belum diaktifkan di konfigurasi (4031101, bawaan mati; KEPUTUSAN-567).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Tiket sudah Selesai atau sudah diteruskan ke rekanan itu (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "ID rekanan bukan UUID, atau catatan kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan, atau penerusan ke rekanan belum diaktifkan di konfigurasi (3702, bawaan mati; KEPUTUSAN-567).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Tiket sudah Selesai atau sudah diteruskan ke rekanan itu (3005).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "ID rekanan bukan UUID, atau catatan kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn staff_forward(
@@ -511,15 +511,15 @@ async fn staff_forward(
     request_body(content = BodyRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Tanggapan rekanan tercatat.", body = MessageCreatedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "Tiket sudah Selesai (4090001).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Tiket belum diteruskan ke rekanan (galat isian ticket), atau teks kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Tiket sudah Selesai (3005).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Tiket belum diteruskan ke rekanan (galat isian ticket), atau teks kosong atau lebih dari 2000 karakter.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn staff_partner_response(

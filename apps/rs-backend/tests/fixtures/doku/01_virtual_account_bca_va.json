@@ -1,0 +1,39 @@
+{
+    "service": {
+        "id": "VIRTUAL_ACCOUNT"
+    },
+    "acquirer": {
+        "id": "BCA"
+    },
+    "channel": {
+        "id": "VIRTUAL_ACCOUNT_BCA"
+    },
+    "transaction": {
+        "status": "SUCCESS",
+        "date": "2021-01-27T03:24:23Z",
+        "original_request_id": "00000aaa-000a-0a00-aaa0-aaaaa00001aa"
+    },
+    "order": {
+        "invoice_number": "INV-20210124-0001",
+        "amount": 150000
+    },
+    "virtual_account_info": {
+        "virtual_account_number": "0000000000000005"
+    },
+    "virtual_account_payment": {
+        "identifer": [
+            {
+                "name": "REQUEST_ID",
+                "value": "0000004"
+            },
+            {
+                "name": "REFERENCE",
+                "value": "0000003"
+            },
+            {
+                "name": "CHANNEL_TYPE",
+                "value": "6010"
+            }
+        ]
+    }
+}

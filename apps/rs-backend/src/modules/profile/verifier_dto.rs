@@ -5,7 +5,7 @@
 use super::api::{DecisionView, QueueItemView, RejectionReasonView, VerificationDetailView};
 use super::dto::DtoError;
 use crate::modules::platform::api::DownloadTicket;
-use crate::openapi::MetaSchema;
+use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use time::OffsetDateTime;
@@ -33,7 +33,7 @@ fn date(d: time::Date) -> Result<String, DtoError> {
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub(super) struct QueueParams {
-    /// Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (UUID).
     #[param(
         pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     )]
@@ -92,19 +92,13 @@ impl QueueItemDto {
     }
 }
 
-/// Bentuk dokumentasi respons antrean.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct QueueEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<QueueItemDto>,
-    meta: MetaSchema,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons antrean.
+    QueueEnvelope {
+        page: QueueItemDto,
+        QueueData
+    }
+);
 
 /// Status permintaan verifikasi untuk Verifikator.
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
@@ -209,18 +203,12 @@ impl VerificationDetailDto {
     }
 }
 
-/// Bentuk dokumentasi respons detail.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct VerificationDetailEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: VerificationDetailDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons detail.
+    VerificationDetailEnvelope {
+        data: VerificationDetailDto
+    }
+);
 
 /// URL unduh foto dokumen berumur pendek (ADR-018 butir 3). URL adalah rahasia: jangan dicatat.
 // `Debug` manual menyamarkan URL (KEPUTUSAN-122).
@@ -257,18 +245,12 @@ impl DocumentPhotoDto {
     }
 }
 
-/// Bentuk dokumentasi respons URL foto.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct DocumentPhotoEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: DocumentPhotoDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons URL foto.
+    DocumentPhotoEnvelope {
+        data: DocumentPhotoDto
+    }
+);
 
 /// Penolakan (US-201 AC3, AC3a).
 // `Debug` manual tanpa isi keterangan (teks bebas, dapat memuat data pribadi; KEPUTUSAN-122).
@@ -316,18 +298,10 @@ impl DecisionDto {
     }
 }
 
-/// Bentuk dokumentasi respons keputusan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct DecisionEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: DecisionDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons keputusan.
+    DecisionEnvelope { data: DecisionDto }
+);
 
 /// Satu alasan penolakan (data migrasi, US-201 AC3).
 #[derive(Debug, Serialize, ToSchema)]
@@ -347,18 +321,13 @@ impl RejectionReasonDto {
     }
 }
 
-/// Bentuk dokumentasi respons daftar alasan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct RejectionReasonsEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<RejectionReasonDto>,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar alasan.
+    RejectionReasonsEnvelope {
+        items: RejectionReasonDto,
+        RejectionReasonsData
+    }
+);
 
 #[cfg(test)]
 mod tests {

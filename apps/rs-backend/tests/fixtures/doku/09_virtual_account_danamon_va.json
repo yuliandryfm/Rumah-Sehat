@@ -1,0 +1,56 @@
+{
+  "acquirer": {
+    "id": "BANK_DANAMON",
+    "name": "Bank Danamon"
+  },
+  "service": {
+    "id": "VIRTUAL_ACCOUNT",
+    "name": "Virtual Account"
+  },
+  "channel": {
+    "id": "VIRTUAL_ACCOUNT_BANK_DANAMON",
+    "name": "Virtual Account Bank Danamon"
+  },
+  "order": {
+    "invoice_number": "INV-1635748123946513",
+    "amount": 20000
+  },
+  "virtual_account_info": {
+    "virtual_account_number": "0000000000000023"
+  },
+  "virtual_account_payment": {
+    "reference_number": "AAAAa0aAAaAa0AAaaaAaaAAAa0aAA0AAaaa0AaAA",
+    "date": "20211206152845",
+    "identifier": [
+      {
+        "name": "USER_REF_NO",
+        "value": "AAAAa0aAAaAa0AAaaaAaaAAAa0aAA0AAaaa0AaAA"
+      },
+      {
+        "name": "PAY_ACCOUNT",
+        "value": "000000000016"
+      },
+      {
+        "name": "PAY_BANK",
+        "value": "Danamon"
+      },
+      {
+        "name": "PAY_DESC",
+        "value": "Payment Simulator for 0000000000000023"
+      },
+      {
+        "name": "PAY_AMOUNT",
+        "value": "20000"
+      },
+      {
+        "name": "BILL_AMOUNT",
+        "value": "20000"
+      }
+    ]
+  },
+  "transaction": {
+    "status": "SUCCESS",
+    "original_request_id": "a000a000-aa00-0a00-0a00-00000a0000a0",
+    "date": "2021-12-06T08:28:45Z"
+  }
+}

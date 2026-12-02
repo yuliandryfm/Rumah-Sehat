@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopGalat } from "@rs/api-client/testing";
 import { describe, expect, test } from "vitest";
 import { galatKoreksi } from "./klien.ts";
 import { badanKoreksi, galatServer, isianAwal, periksaKoreksi } from "./koreksi.ts";
@@ -36,9 +38,9 @@ describe("model koreksi data perusahaan (CR-036)", () => {
 
   test("galat server: hanya field koreksi yang dikenal; pesan per field dari errors[]", () => {
     expect(galatServer({ nib: "a", $: "b", status: "c" })).toEqual({ nib: "a" });
-    const g = galatKoreksi(422, { response_code: "4220001", errors: [{ field: "npwp", message: "m" }, { field: "npwp", message: "m2" }, { field: 1 }] });
-    expect(g).toMatchObject({ ok: false, status: 422, kode: "4220001", isian: { npwp: "m" } });
-    expect(galatKoreksi(429, { response_code: "4290001" }).pesan).toMatch(/Terlalu banyak percobaan pengajuan ulang/);
-    expect(galatKoreksi(409, { response_code: "4090115" }).pesan).toMatch(/Dokumen belum lengkap/);
+    const g = galatKoreksi(422, amplopGalat(RC.dataTidakValid, [{ field: "npwp", message: "m" }, { field: "npwp", message: "m2" }, { field: 1 }]));
+    expect(g).toMatchObject({ ok: false, status: 422, kode: RC.dataTidakValid, isian: { npwp: "m" } });
+    expect(galatKoreksi(429, amplopGalat(RC.terlaluBanyakPermintaan)).pesan).toMatch(/Terlalu banyak percobaan pengajuan ulang/);
+    expect(galatKoreksi(409, amplopGalat(RC.ajukanUlangBelumLengkap)).pesan).toMatch(/Dokumen belum lengkap/);
   });
 });

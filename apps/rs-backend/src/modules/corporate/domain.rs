@@ -123,7 +123,7 @@ pub(super) fn documents_complete<S: AsRef<str>>(kinds: &[S]) -> bool {
 /// dokumen aktif terurut. Penggantian dokumen selalu membuat baris baru (ID baru), dan pengajuan ulang, termasuk
 /// koreksi data perusahaan oleh HR (CR-036), selalu menaikkan putaran, sehingga token berubah pada setiap unggah,
 /// penggantian, pengajuan ulang, atau koreksi data. Verifikator mengirim token dari detail yang dilihatnya bersama
-/// keputusan; keputusan atas pengajuan yang berbeda dari yang dilihat ditolak (`4090114`). Nama field kontrak
+/// keputusan; keputusan atas pengajuan yang berbeda dari yang dilihat ditolak (`3114`). Nama field kontrak
 /// (`documents_version`) tetap supaya klien tidak berubah: token opaque yang dikirim balik apa adanya.
 pub(super) fn documents_version(submission_round: i32, ids: &[foundation::Uuid]) -> String {
     let mut sorted = ids.to_vec();
@@ -201,7 +201,7 @@ pub(super) fn parse_origin(code: &str) -> Option<&'static str> {
 /// dalam kursor (review T1 CR-035, DBA 3). Kursor lama yang hanya berisi ID membaca ulang `submitted_at`
 /// perusahaan itu saat halaman berikutnya diminta; bila perusahaan tersebut sempat diputuskan lalu diajukan
 /// ulang (`submitted_at` baru), pengajuan lain di antara dua waktu itu terlewati. Bagi klien, kursor ini
-/// tidak bermakna (opaque): cukup dikirim kembali apa adanya dari `meta.next_cursor`.
+/// tidak bermakna (opaque): cukup dikirim kembali apa adanya dari `data.next_cursor`.
 ///
 /// Bentuk teks: `<mikrodetik epoch Unix>.<UUID ber-tanda-hubung>`. PostgreSQL menyimpan `timestamptz`
 /// dalam mikrodetik, jadi pembulatan ke mikrodetik tidak menggeser posisi.
@@ -217,7 +217,7 @@ impl QueueCursor {
         Self { submitted_at, id }
     }
 
-    /// Teks kursor untuk `meta.next_cursor`.
+    /// Teks kursor untuk `data.next_cursor`.
     pub(super) fn encode(&self) -> String {
         format!(
             "{}.{}",

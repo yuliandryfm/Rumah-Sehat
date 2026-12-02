@@ -7,8 +7,7 @@ const CSRF = "c".repeat(43);
 function status(idleInMs: number, absoluteInMs: number, csrf = CSRF): Response {
   const now = Date.now();
   return Response.json({
-    response_code: "2000000",
-    response_description: "Berhasil",
+    metadata: { rc: "0000", message: "Berhasil" },
     data: {
       idle_expires_at: new Date(now + idleInMs).toISOString(),
       absolute_expires_at: new Date(now + absoluteInMs).toISOString(),

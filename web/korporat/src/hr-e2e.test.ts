@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplop as buatAmplop, amplopDaftar as buatDaftar, amplopGalat } from "@rs/api-client/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { cookieNames, createBffCore, createBffRoutes, loadBffConfig, type BffCore, type BffRoutes } from "@rs/bff-auth";
 import { BffBrowser, FakeApi, ORIGIN, expectNoSecrets, json } from "../../packages/bff-auth/src/testing/bff-harness.ts";
@@ -75,18 +77,19 @@ async function masuk(): Promise<KlienHr> {
   return buatKlienHr(csrf, { basis: `${ORIGIN}/bff`, fetch: jembatan as typeof fetch });
 }
 
-const amplop = (data: unknown) => JSON.stringify({ response_code: "2000000", response_description: "Berhasil", data });
+const amplop = (data: unknown) => JSON.stringify(buatAmplop(data));
+const amplopDaftar = (items: readonly unknown[]) => JSON.stringify(buatDaftar(items));
 const galatApi = (status: number, kode: string) => ({
   status,
-  headers: { "content-type": "application/problem+json" },
-  body: JSON.stringify({ type: `https://problems.ruang-sehat.invalid/${kode}`, response_code: kode, response_description: "x", correlation_id: "c" }),
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(amplopGalat(kode, undefined, "x")),
 });
 const sesiAda = (): boolean => browser.cookies.has(SID);
 
 describe("e2e web korporat: kelola HR lewat BFF (US-1904)", () => {
   test("daftar dan nonaktifkan diteruskan ke /v1/corporate/... dengan token sesi; token tidak sampai browser", async () => {
     const klien = await masuk();
-    api.next = { body: amplop([{ corporate_member_id: ID_B, email: "budi@perusahaan.example", status: "active", is_self: false }]) };
+    api.next = { body: amplopDaftar([{ corporate_member_id: ID_B, email: "budi@perusahaan.example", status: "active", is_self: false }]) };
     const d = await klien.daftar();
     expect(d.ok && d.data[0]?.email).toBe("budi@perusahaan.example");
     expect(api.last()?.path).toBe("/v1/corporate/members");
@@ -100,26 +103,26 @@ describe("e2e web korporat: kelola HR lewat BFF (US-1904)", () => {
     expectNoSecrets(browser.responses, op.issuedSecrets);
   });
 
-  test("negatif: HR aktif terakhir (409 4090105) sampai ke klien utuh dan sesi tetap hidup", async () => {
+  test("negatif: HR aktif terakhir (409 3105) sampai ke klien utuh dan sesi tetap hidup", async () => {
     const klien = await masuk();
-    api.next = galatApi(409, "4090105");
+    api.next = galatApi(409, RC.hrAktifTerakhir);
     const n = await klien.nonaktifkan(ID_B);
-    expect(n).toMatchObject({ ok: false, status: 409, kode: "4090105", pesan: "HR aktif terakhir tidak dapat dinonaktifkan." });
+    expect(n).toMatchObject({ ok: false, status: 409, kode: RC.hrAktifTerakhir, pesan: "HR aktif terakhir tidak dapat dinonaktifkan." });
     expect(sesiAda()).toBe(true);
   });
 
   test("negatif: perusahaan belum Aktif (403) sampai ke klien dan sesi tetap hidup (layar akses ditolak)", async () => {
     const klien = await masuk();
-    api.next = galatApi(403, "4030001");
+    api.next = galatApi(403, RC.tidakDiizinkan);
     expect(await klien.daftar()).toMatchObject({ ok: false, status: 403 });
     expect(sesiAda()).toBe(true);
   });
 
-  test("negatif: akun nonaktif (401 4010002) → kode sampai ke klien, sesi server dan cookie dihapus, permintaan berikutnya tidak diteruskan", async () => {
+  test("negatif: akun nonaktif (401 2004) → kode sampai ke klien, sesi server dan cookie dihapus, permintaan berikutnya tidak diteruskan", async () => {
     const klien = await masuk();
     const sid = browser.cookies.get(SID) ?? "";
-    api.next = galatApi(401, "4010002");
-    expect(await klien.daftar()).toMatchObject({ ok: false, status: 401, kode: "4010002" });
+    api.next = galatApi(401, RC.akunNonaktif);
+    expect(await klien.daftar()).toMatchObject({ ok: false, status: 401, kode: RC.akunNonaktif });
     expect(sesiAda()).toBe(false);
     expect(backend.keys().some((k) => k === core.sessions.key("s", sid))).toBe(false);
     const n = api.requests.length;

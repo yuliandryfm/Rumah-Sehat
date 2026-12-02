@@ -5,6 +5,7 @@
 use super::domain::PackageKind;
 use super::repo::{OfferRow, PartnerRow, ServiceTypeRow};
 use super::service::CatalogItem;
+use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -225,57 +226,49 @@ impl From<CatalogItem> for CatalogItemDto {
     }
 }
 
-// ---------------------------------------------------------------- bentuk dokumentasi respons (ADR-023)
+// ---------------------------------------------------------------- bentuk dokumentasi respons (ADR-034)
 
-macro_rules! envelope_doc {
-    ($(#[$m:meta])* $name:ident, $data:ty) => {
-        $(#[$m])*
-        #[derive(ToSchema)]
-        #[allow(dead_code)] // hanya untuk pembangkitan skema
-        pub(super) struct $name {
-            #[schema(example = "2000000")]
-            response_code: String,
-            #[schema(example = "Berhasil")]
-            response_description: String,
-            data: $data,
-            #[schema(nullable = false)]
-            correlation_id: Option<String>,
-        }
-    };
-}
-
-envelope_doc!(
+envelope_schema!(
     /// Respons satu jenis layanan.
-    ServiceTypeEnvelope,
-    ServiceTypeDto
+    ServiceTypeEnvelope {
+        data: ServiceTypeDto
+    }
 );
-envelope_doc!(
+envelope_schema!(
     /// Respons daftar jenis layanan.
-    ServiceTypeListEnvelope,
-    Vec<ServiceTypeDto>
+    ServiceTypeListEnvelope {
+        items: ServiceTypeDto,
+        ServiceTypeListData
+    }
 );
-envelope_doc!(
+envelope_schema!(
     /// Respons daftar rekanan.
-    PartnerListEnvelope,
-    Vec<PartnerDto>
+    PartnerListEnvelope {
+        items: PartnerDto,
+        PartnerListData
+    }
 );
-envelope_doc!(
+envelope_schema!(
     /// Respons satu layanan rekanan.
-    PartnerServiceEnvelope,
-    PartnerServiceDto
+    PartnerServiceEnvelope {
+        data: PartnerServiceDto
+    }
 );
-envelope_doc!(
+envelope_schema!(
     /// Respons daftar layanan rekanan.
-    PartnerServiceListEnvelope,
-    Vec<PartnerServiceDto>
+    PartnerServiceListEnvelope {
+        items: PartnerServiceDto,
+        PartnerServiceListData
+    }
 );
-envelope_doc!(
+envelope_schema!(
     /// Respons hapus lunak.
-    RemovedEnvelope,
-    RemovedDto
+    RemovedEnvelope { data: RemovedDto }
 );
-envelope_doc!(
+envelope_schema!(
     /// Respons katalog korporat.
-    CatalogEnvelope,
-    Vec<CatalogItemDto>
+    CatalogEnvelope {
+        items: CatalogItemDto,
+        CatalogData
+    }
 );

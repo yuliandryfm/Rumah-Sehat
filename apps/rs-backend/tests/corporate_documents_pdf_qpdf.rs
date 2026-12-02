@@ -438,12 +438,7 @@ async fn real_qpdf_in_the_full_upload_flow() {
     let (slot, provider) = w.slot_and_upload(&hr, "application/pdf", &bad).await;
     assert!((200..300).contains(&provider));
     let r = w.confirm(&hr, "nib", &slot).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (415, "4150001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (415, "1004"), "{}", r.body);
     assert_eq!(
         corporate_documents_support::active_kinds(&w.app, c.id).await,
         ["authority_proof"]

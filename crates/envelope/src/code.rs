@@ -1,124 +1,299 @@
-//! Tipe `ResponseCode`: string 7 digit `HHHMMCC` (ADR-023 butir 1, registry §1).
+//! Tipe `ResponseCode`: `metadata.rc` 4 digit beserta status HTTP dan pesannya (ADR-034 butir 8).
 
 use http::StatusCode;
 use serde::{Serialize, Serializer};
 
-/// Kode respons terdaftar beserta deskripsinya. Deskripsi sama untuk setiap kemunculan kode
-/// (registry §1), sehingga keduanya disimpan bersama. `HHH` adalah kode HTTP yang dikirim di
-/// header; konsistensinya dijamin karena status HTTP diturunkan dari kode ini.
+/// Kode respons terdaftar. Pesan sama untuk setiap kemunculan kode (ADR-034 butir 6) dan status HTTP melekat pada
+/// kode, sehingga ketiganya disimpan bersama dan tidak mungkin berbeda.
 ///
-/// Konstruksi hanya lewat [`ResponseCode::new`] (konstanta, divalidasi saat compile). Kode
-/// baru wajib ditambahkan ke `docs/05-response-codes.md` pada commit yang sama; test
-/// `tests/registry.rs` memeriksanya.
+/// Konstruksi hanya di [`codes`] (konstanta, divalidasi saat compile; `tests/registry.rs` menolak tempat lain). Kode
+/// baru wajib ditambahkan ke `docs/05-response-codes.md` pada commit yang sama; test yang sama memeriksanya.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ResponseCode {
-    code: &'static str,
-    description: &'static str,
+    rc: &'static str,
+    status: StatusCode,
+    message: &'static str,
 }
 
-/// Benar bila `s` terdiri dari tepat 7 digit ASCII dan digit pertamanya 2 sampai 5
-/// (kategori HTTP 2xx sampai 5xx).
+/// Benar bila `s` tepat 4 digit ASCII (`^[0-9]{4}$`).
 pub(crate) const fn is_valid_shape(s: &str) -> bool {
-    let mut rest = s.as_bytes();
-    let mut count = 0;
-    while let [b, tail @ ..] = rest {
-        if !b.is_ascii_digit() || (count == 0 && (*b < b'2' || *b > b'5')) {
-            return false;
-        }
-        count += 1;
-        rest = tail;
-    }
-    count == 7
+    matches!(
+        s.as_bytes(),
+        [b'0'..=b'9', b'0'..=b'9', b'0'..=b'9', b'0'..=b'9']
+    )
+}
+
+/// `rc` sukses satu-satunya (docs/API-STANDARD.md §2 aturan 1).
+pub(crate) const fn is_success_rc(s: &str) -> bool {
+    matches!(s.as_bytes(), b"0000")
 }
 
 impl ResponseCode {
-    /// Membuat kode dari literal. Bentuk salah menggagalkan compile bila dipakai di `const`.
-    pub const fn new(code: &'static str, description: &'static str) -> Self {
-        // Invarian yang terbukti saat compile bila dipakai di const/static (coding-standards §3.4).
+    /// Membuat kode dari literal. Bentuk salah, pesan kosong, status selain 2xx/4xx/5xx, atau `0000` pada status
+    /// galat (dan sebaliknya) menggagalkan compile bila dipakai di `const` (coding-standards §3.4).
+    pub const fn new(rc: &'static str, status: StatusCode, message: &'static str) -> Self {
+        assert!(is_valid_shape(rc), "rc harus 4 digit");
+        assert!(!message.is_empty(), "pesan tidak boleh kosong");
+        let http = status.as_u16();
         assert!(
-            is_valid_shape(code),
-            "response_code harus 7 digit, HTTP 2xx-5xx"
+            (http >= 200 && http < 300) || (http >= 400 && http < 600),
+            "status HTTP harus 2xx, 4xx, atau 5xx"
         );
-        assert!(!description.is_empty(), "deskripsi tidak boleh kosong");
-        Self { code, description }
+        assert!(
+            is_success_rc(rc) == (http < 300),
+            "0000 hanya untuk status 2xx, dan status 2xx hanya 0000"
+        );
+        Self {
+            rc,
+            status,
+            message,
+        }
     }
 
-    /// Kode 7 digit sebagai teks.
+    /// `metadata.rc` sebagai teks.
     pub const fn as_str(&self) -> &'static str {
-        self.code
+        self.rc
     }
 
-    /// Deskripsi Bahasa Indonesia (`response_description`).
-    pub const fn description(&self) -> &'static str {
-        self.description
+    /// `metadata.message` (Bahasa Indonesia).
+    pub const fn message(&self) -> &'static str {
+        self.message
     }
 
-    /// Kode HTTP dari tiga digit pertama.
-    pub fn http_status(&self) -> StatusCode {
-        let b = self.code.as_bytes();
-        let digit = |i: usize| u16::from(b.get(i).copied().unwrap_or(b'0').wrapping_sub(b'0'));
-        let n = digit(0) * 100 + digit(1) * 10 + digit(2);
-        StatusCode::from_u16(n).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+    /// Status HTTP untuk header.
+    pub const fn http_status(&self) -> StatusCode {
+        self.status
     }
 
-    /// Kode modul 2 digit (`MM`).
-    pub fn module(&self) -> &'static str {
-        self.code.get(3..5).unwrap_or_default()
-    }
-
-    /// Kode kasus 2 digit (`CC`).
-    pub fn case(&self) -> &'static str {
-        self.code.get(5..7).unwrap_or_default()
-    }
-
-    /// Benar bila kode ini sukses (HTTP 2xx).
-    pub fn is_success(&self) -> bool {
-        self.http_status().is_success()
+    /// Benar bila kode ini sukses (`0000`).
+    pub const fn is_success(&self) -> bool {
+        is_success_rc(self.rc)
     }
 }
 
 impl Serialize for ResponseCode {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(self.code)
+        s.serialize_str(self.rc)
     }
 }
 
-/// Kode umum modul `00` (registry §3).
+/// Seluruh kode respons, didefinisikan satu kali di sini (ADR-034 butir 8). Kode umum registry §3, kode modul §4.
 pub mod codes {
     use super::ResponseCode;
+    use http::StatusCode;
 
-    pub const OK: ResponseCode = ResponseCode::new("2000000", "Berhasil");
-    pub const CREATED: ResponseCode = ResponseCode::new("2010000", "Berhasil dibuat");
-    pub const ACCEPTED: ResponseCode = ResponseCode::new("2020000", "Diterima untuk diproses");
-    pub const BAD_REQUEST: ResponseCode =
-        ResponseCode::new("4000001", "Permintaan tidak dapat dibaca");
-    pub const UNAUTHENTICATED: ResponseCode =
-        ResponseCode::new("4010001", "Belum login atau sesi berakhir");
-    pub const ACCOUNT_INACTIVE: ResponseCode = ResponseCode::new("4010002", "Akun nonaktif");
-    pub const FORBIDDEN: ResponseCode = ResponseCode::new("4030001", "Tidak diizinkan");
-    pub const NOT_FOUND: ResponseCode = ResponseCode::new("4040001", "Data tidak ditemukan");
-    pub const STATUS_CONFLICT: ResponseCode = ResponseCode::new("4090001", "Konflik status");
+    pub const OK: ResponseCode = ResponseCode::new("0000", StatusCode::OK, "Berhasil");
+    pub const CREATED: ResponseCode = ResponseCode::new("0000", StatusCode::CREATED, "Berhasil");
+    pub const ACCEPTED: ResponseCode = ResponseCode::new("0000", StatusCode::ACCEPTED, "Berhasil");
+    pub const INVALID: ResponseCode =
+        ResponseCode::new("1001", StatusCode::UNPROCESSABLE_ENTITY, "Data tidak valid");
+    pub const BAD_REQUEST: ResponseCode = ResponseCode::new(
+        "1003",
+        StatusCode::BAD_REQUEST,
+        "Permintaan tidak dapat dibaca",
+    );
+    pub const UNSUPPORTED_MEDIA_TYPE: ResponseCode = ResponseCode::new(
+        "1004",
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "Jenis berkas tidak didukung",
+    );
+    pub const PAYLOAD_TOO_LARGE: ResponseCode = ResponseCode::new(
+        "1005",
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "Permintaan atau berkas terlalu besar",
+    );
+    pub const RATE_LIMITED: ResponseCode = ResponseCode::new(
+        "1006",
+        StatusCode::TOO_MANY_REQUESTS,
+        "Terlalu banyak permintaan",
+    );
+    pub const UNAUTHENTICATED: ResponseCode = ResponseCode::new(
+        "2001",
+        StatusCode::UNAUTHORIZED,
+        "Belum login atau sesi berakhir",
+    );
+    pub const FORBIDDEN: ResponseCode =
+        ResponseCode::new("2003", StatusCode::FORBIDDEN, "Tidak diizinkan");
+    pub const ACCOUNT_INACTIVE: ResponseCode =
+        ResponseCode::new("2004", StatusCode::UNAUTHORIZED, "Akun nonaktif");
+    pub const NOT_FOUND: ResponseCode =
+        ResponseCode::new("3001", StatusCode::NOT_FOUND, "Data tidak ditemukan");
+    pub const STATUS_CONFLICT: ResponseCode =
+        ResponseCode::new("3005", StatusCode::CONFLICT, "Konflik status");
     pub const IDEMPOTENCY_KEY_REUSED: ResponseCode = ResponseCode::new(
-        "4090002",
+        "3006",
+        StatusCode::CONFLICT,
         "Kunci idempotensi sudah dipakai dengan isi berbeda",
     );
-    pub const PAYLOAD_TOO_LARGE: ResponseCode =
-        ResponseCode::new("4130001", "Berkas terlalu besar");
-    pub const UNSUPPORTED_MEDIA_TYPE: ResponseCode =
-        ResponseCode::new("4150001", "Jenis berkas tidak didukung");
-    pub const INVALID: ResponseCode = ResponseCode::new("4220001", "Data tidak valid");
-    pub const RATE_LIMITED: ResponseCode =
-        ResponseCode::new("4290001", "Terlalu banyak permintaan");
-    pub const INTERNAL: ResponseCode =
-        ResponseCode::new("5000001", "Terjadi kesalahan pada sistem");
+    pub const UPSTREAM_TIMEOUT: ResponseCode = ResponseCode::new(
+        "4001",
+        StatusCode::GATEWAY_TIMEOUT,
+        "Layanan pihak ketiga melewati batas waktu",
+    );
     pub const UPSTREAM_BAD_GATEWAY: ResponseCode = ResponseCode::new(
-        "5020001",
+        "4002",
+        StatusCode::BAD_GATEWAY,
         "Layanan pihak ketiga tidak merespons dengan benar",
     );
-    pub const UNAVAILABLE: ResponseCode =
-        ResponseCode::new("5030001", "Layanan sedang tidak tersedia");
-    pub const UPSTREAM_TIMEOUT: ResponseCode =
-        ResponseCode::new("5040001", "Layanan pihak ketiga melewati batas waktu");
+    pub const INTERNAL: ResponseCode = ResponseCode::new(
+        "9001",
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Terjadi kesalahan pada sistem",
+    );
+    pub const UNAVAILABLE: ResponseCode = ResponseCode::new(
+        "9003",
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Layanan sedang tidak tersedia",
+    );
+
+    // Kode modul (registry §4).
+    /// CSRF/Origin ditolak; dipancarkan BFF, bukan API Rust.
+    pub const CSRF_REJECTED: ResponseCode = ResponseCode::new(
+        "2005",
+        StatusCode::FORBIDDEN,
+        "Permintaan tidak dapat diverifikasi",
+    );
+    /// Dihentikan (KEPUTUSAN-577); nomor tidak dipakai ulang.
+    pub const SERVICE_MASTER_FORBIDDEN: ResponseCode = ResponseCode::new(
+        "2006",
+        StatusCode::FORBIDDEN,
+        "Akun ini belum diizinkan mengelola master jenis layanan",
+    );
+    /// Admin mengubah sub-peran atau menonaktifkan akunnya sendiri (US-208 AC3, AC5).
+    pub const SELF_ACTION_REJECTED: ResponseCode = ResponseCode::new(
+        "3101",
+        StatusCode::CONFLICT,
+        "Aksi atas akun sendiri tidak diizinkan",
+    );
+    /// Super Admin aktif terakhir (US-208 AC2).
+    pub const LAST_SUPER_ADMIN: ResponseCode = ResponseCode::new(
+        "3102",
+        StatusCode::CONFLICT,
+        "Super Admin aktif terakhir tidak dapat dicabut",
+    );
+    /// Auditor aktif terakhir (US-208 AC7).
+    pub const LAST_AUDITOR: ResponseCode = ResponseCode::new(
+        "3103",
+        StatusCode::CONFLICT,
+        "Auditor aktif terakhir tidak dapat dicabut",
+    );
+    /// Versi teks persetujuan yang dikirim pendaftar bukan versi berlaku.
+    pub const CONSENT_OUTDATED: ResponseCode = ResponseCode::new(
+        "3104",
+        StatusCode::CONFLICT,
+        "Versi teks persetujuan sudah berganti",
+    );
+    /// HR aktif terakhir perusahaan (US-1904 AC2).
+    pub const LAST_ACTIVE_CORPORATE_HR: ResponseCode = ResponseCode::new(
+        "3105",
+        StatusCode::CONFLICT,
+        "HR aktif terakhir perusahaan tidak dapat dinonaktifkan",
+    );
+    /// Teks persetujuan pendaftaran perusahaan bukan versi berlaku (US-104 AC3, US-1901 AC1). Tidak berkaitan dengan
+    /// keberadaan akun atau NIB (bukan pembeda anti-enumerasi).
+    pub const REGISTRATION_CONSENT_OUTDATED: ResponseCode = ResponseCode::new(
+        "3106",
+        StatusCode::CONFLICT,
+        "Teks persetujuan telah berubah. Muat ulang teks persetujuan lalu setujui kembali",
+    );
+    /// NIB dipakai perusahaan Aktif lain saat Verifikator membuat perusahaan (US-1903 AC4, CR-035). Pesan umum: tanpa
+    /// nama atau data perusahaan lain.
+    pub const NIB_ALREADY_REGISTERED: ResponseCode = ResponseCode::new(
+        "3110",
+        StatusCode::CONFLICT,
+        "NIB sudah terdaftar. Hubungi Layanan Pelanggan bila perusahaan ini belum pernah didaftarkan",
+    );
+    /// Email HR pertama dipakai akun lain (US-1903 AC1). Hanya untuk Verifikator; undangan HR oleh HR memakai respons
+    /// seragam (ADR-030 butir 7, P30-2).
+    pub const HR_EMAIL_ALREADY_REGISTERED: ResponseCode = ResponseCode::new(
+        "3111",
+        StatusCode::CONFLICT,
+        "Email HR sudah dipakai akun lain di realm korporat",
+    );
+    /// Dokumen hanya dikelola HR saat Menunggu verifikasi atau Ditolak (US-1901 AC6, F1-T102).
+    pub const DOCUMENTS_NOT_MANAGEABLE: ResponseCode = ResponseCode::new(
+        "3112",
+        StatusCode::CONFLICT,
+        "Dokumen perusahaan hanya dapat dikelola saat perusahaan menunggu verifikasi atau ditolak",
+    );
+    /// Disetujui sebelum NIB, NPWP, dan bukti kewenangan lengkap (F1-T102).
+    pub const DOCUMENTS_INCOMPLETE: ResponseCode = ResponseCode::new(
+        "3113",
+        StatusCode::CONFLICT,
+        "Dokumen perusahaan belum lengkap. NIB, NPWP, dan bukti kewenangan wajib ada sebelum disetujui",
+    );
+    /// Pengajuan berubah sejak detail dilihat Verifikator (KEPUTUSAN-415); muat ulang lalu putuskan kembali.
+    pub const DOCUMENTS_CHANGED: ResponseCode = ResponseCode::new(
+        "3114",
+        StatusCode::CONFLICT,
+        "Pengajuan perusahaan berubah sejak Anda membukanya. Muat ulang detail lalu putuskan kembali",
+    );
+    /// HR mengajukan ulang padahal dokumen belum lengkap (US-1902 AC3, F1-T102b).
+    pub const RESUBMISSION_DOCUMENTS_INCOMPLETE: ResponseCode = ResponseCode::new(
+        "3115",
+        StatusCode::CONFLICT,
+        "Lengkapi dokumen NIB, NPWP, dan bukti kewenangan sebelum mengajukan ulang",
+    );
+    /// Persetujuan pengajuan yang NIB-nya dipakai perusahaan Aktif lain (CR-035). Pesan umum tanpa data perusahaan lain.
+    pub const NIB_IN_USE_BY_ACTIVE: ResponseCode = ResponseCode::new(
+        "3116",
+        StatusCode::CONFLICT,
+        "NIB sudah dipakai perusahaan Aktif lain. Pengajuan ini tidak dapat disetujui",
+    );
+    pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
+        "3201",
+        StatusCode::CONFLICT,
+        "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan",
+    );
+    pub const NIK_UNAVAILABLE: ResponseCode = ResponseCode::new(
+        "3202",
+        StatusCode::CONFLICT,
+        "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda.",
+    );
+    pub const OWNER_NIK_TAKEN: ResponseCode = ResponseCode::new(
+        "3203",
+        StatusCode::CONFLICT,
+        "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable.",
+    );
+    pub const ALREADY_DECIDED: ResponseCode =
+        ResponseCode::new("3204", StatusCode::CONFLICT, "Pengajuan sudah diputuskan");
+    pub const SEPARATION_OF_DUTIES: ResponseCode = ResponseCode::new(
+        "3205",
+        StatusCode::CONFLICT,
+        "Pengajuan ini tidak dapat Anda putuskan (pemisahan tugas). Pengajuan diputuskan Verifikator lain.",
+    );
+    pub const PROFILE_NOT_CONFIRMED: ResponseCode = ResponseCode::new(
+        "3206",
+        StatusCode::CONFLICT,
+        "Konfirmasi data diri Anda terlebih dahulu sebelum melanjutkan",
+    );
+    pub const SERVICE_CODE_TAKEN: ResponseCode = ResponseCode::new(
+        "3501",
+        StatusCode::CONFLICT,
+        "Kode jenis layanan sudah dipakai",
+    );
+    pub const PRICE_CHANGED_CONCURRENTLY: ResponseCode = ResponseCode::new(
+        "3502",
+        StatusCode::CONFLICT,
+        "Harga rekanan untuk layanan ini baru saja berubah. Muat ulang lalu ulangi",
+    );
+    pub const SERVICE_TYPE_IN_USE: ResponseCode = ResponseCode::new(
+        "3503",
+        StatusCode::CONFLICT,
+        "Jenis layanan masih dipilih rekanan. Cabut pilihan layanan di rekanan lebih dulu",
+    );
+    /// Balasan pasien atas tiket Selesai lebih dari 7 hari (US-1104 AC3).
+    pub const COMPLAINT_REOPEN_WINDOW_ELAPSED: ResponseCode = ResponseCode::new(
+        "3701",
+        StatusCode::CONFLICT,
+        "Tiket sudah selesai lebih dari 7 hari dan tidak dapat dibuka kembali. Ajukan tiket baru",
+    );
+    /// Penerusan tiket dimatikan lewat konfigurasi (US-1104 AC2, KEPUTUSAN-567).
+    pub const COMPLAINT_FORWARDING_DISABLED: ResponseCode = ResponseCode::new(
+        "3702",
+        StatusCode::FORBIDDEN,
+        "Penerusan tiket ke rekanan belum diaktifkan",
+    );
 
     /// Semua kode umum; test registry mencocokkannya dengan §3 dokumen (dua arah).
     pub const ALL: [ResponseCode; 18] = [
@@ -141,6 +316,36 @@ pub mod codes {
         UNAVAILABLE,
         UPSTREAM_TIMEOUT,
     ];
+
+    /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
+    pub const MODULE: [ResponseCode; 26] = [
+        CSRF_REJECTED,
+        SERVICE_MASTER_FORBIDDEN,
+        SELF_ACTION_REJECTED,
+        LAST_SUPER_ADMIN,
+        LAST_AUDITOR,
+        CONSENT_OUTDATED,
+        LAST_ACTIVE_CORPORATE_HR,
+        REGISTRATION_CONSENT_OUTDATED,
+        NIB_ALREADY_REGISTERED,
+        HR_EMAIL_ALREADY_REGISTERED,
+        DOCUMENTS_NOT_MANAGEABLE,
+        DOCUMENTS_INCOMPLETE,
+        DOCUMENTS_CHANGED,
+        RESUBMISSION_DOCUMENTS_INCOMPLETE,
+        NIB_IN_USE_BY_ACTIVE,
+        SUBMISSION_LOCKED,
+        NIK_UNAVAILABLE,
+        OWNER_NIK_TAKEN,
+        ALREADY_DECIDED,
+        SEPARATION_OF_DUTIES,
+        PROFILE_NOT_CONFIRMED,
+        SERVICE_CODE_TAKEN,
+        PRICE_CHANGED_CONCURRENTLY,
+        SERVICE_TYPE_IN_USE,
+        COMPLAINT_REOPEN_WINDOW_ELAPSED,
+        COMPLAINT_FORWARDING_DISABLED,
+    ];
 }
 
 #[cfg(test)]
@@ -149,43 +354,62 @@ mod tests {
 
     #[test]
     fn shape_validation() {
-        assert!(is_valid_shape("2000000"));
-        assert!(is_valid_shape("5040001"));
+        for good in ["0000", "1001", "9999"] {
+            assert!(is_valid_shape(good), "{good:?}");
+        }
         for bad in [
-            "",
-            "200000",
-            "20000000",
-            "1000000",
-            "6000000",
-            "2O00000",
-            "200000a",
-            " 2000000",
-            "2000000\n",
-            "４０４0001",
+            "", "000", "00000", "00a0", " 000", "000\n", "-001", "٠٠00", "4040001",
         ] {
             assert!(!is_valid_shape(bad), "{bad:?}");
         }
     }
 
     #[test]
+    #[should_panic(expected = "rc harus 4 digit")]
+    fn seven_digit_codes_are_rejected() {
+        let _ = ResponseCode::new("4040001", StatusCode::NOT_FOUND, "x");
+    }
+
+    #[test]
+    #[should_panic(expected = "0000 hanya")]
+    fn success_rc_with_error_status_is_rejected() {
+        let _ = ResponseCode::new("0000", StatusCode::NOT_FOUND, "x");
+    }
+
+    #[test]
+    #[should_panic(expected = "0000 hanya")]
+    fn error_rc_with_success_status_is_rejected() {
+        let _ = ResponseCode::new("3001", StatusCode::OK, "x");
+    }
+
+    #[test]
+    #[should_panic(expected = "status HTTP")]
+    fn redirect_status_is_rejected() {
+        let _ = ResponseCode::new("3001", StatusCode::FOUND, "x");
+    }
+
+    #[test]
     fn parts_and_status() {
         let c = codes::UPSTREAM_TIMEOUT;
-        assert_eq!(c.as_str(), "5040001");
+        assert_eq!(c.as_str(), "4001");
         assert_eq!(c.http_status(), StatusCode::GATEWAY_TIMEOUT);
-        assert_eq!(c.module(), "00");
-        assert_eq!(c.case(), "01");
+        assert_eq!(c.message(), "Layanan pihak ketiga melewati batas waktu");
         assert!(!c.is_success());
         assert!(codes::CREATED.is_success());
         assert_eq!(codes::CREATED.http_status(), StatusCode::CREATED);
     }
 
     #[test]
-    fn all_codes_unique_and_consistent() {
-        for (i, a) in codes::ALL.iter().enumerate() {
-            assert!(is_valid_shape(a.as_str()));
-            assert_eq!(a.module(), "00");
-            for b in codes::ALL.iter().skip(i + 1) {
-                assert_ne!(a.as_str(), b.as_str());
+    fn codes_are_unique_and_success_shares_one_rc_and_message() {
+        let all: Vec<_> = codes::ALL.iter().chain(&codes::MODULE).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert!(is_valid_shape(a.as_str()), "{}", a.as_str());
+            assert_eq!(a.as_str() == "0000", a.http_status().is_success());
+            if a.is_success() {
+                assert_eq!(a.message(), codes::OK.message());
+            }
+            for b in all.iter().skip(i + 1) {
+                assert!(a.as_str() != b.as_str() || a.is_success(), "{}", a.as_str());
             }
         }
     }
@@ -193,6 +417,6 @@ mod tests {
     #[test]
     fn serializes_as_string() {
         let s = serde_json::to_string(&codes::OK).unwrap();
-        assert_eq!(s, "\"2000000\"");
+        assert_eq!(s, "\"0000\"");
     }
 }
