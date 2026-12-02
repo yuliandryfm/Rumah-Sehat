@@ -80,6 +80,11 @@ tables = ["journal_account", "journal_entry", "journal_line", "payment_gateway_n
 [modules.audit_log]
 tables = []
 
+# Notifikasi (US-1001 slice 2; kode modul 10): antrean lewat crate platform-jobs, alamat penerima lewat api identity;
+# tabel A15.1-A15.3 belum dibuat (TD-137).
+[modules.notification]
+tables = []
+
 # reason_code (A6.7): data rujukan lintas modul tanpa pemetaan eksplisit di docs/04-arsitektur.md §3;
 # dimiliki platform (F1-T18), modul lain membacanya lewat api platform.
 [modules.platform]

@@ -23,6 +23,7 @@
 //! - Job berkala: [`AccountDirectory::purge_expired_revocations`]; saat start atau setelah isi Valkey
 //!   hilang: [`AccountDirectory::rebuild_revocation_cache`] (juga dipicu otomatis di latar belakang).
 
+use foundation::{Sensitive, Uuid};
 use observability::{ConfigError, EnvSource};
 use std::collections::HashMap;
 use std::num::NonZeroU64;
@@ -100,6 +101,25 @@ pub use super::registration_expiry::{
     EXPIRED_REASON, ExpirySettings, SweepReport, reader_lag_ok, run_expiry_sweep,
     sweep_if_reader_healthy, sweep_once,
 };
+
+/// Galat baca alamat penerima notifikasi (tanpa isi; alamat dan teks pustaka tidak diteruskan).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecipientLookupFailed;
+
+/// Alamat email pasien `account_id` untuk modul `notification` (US-1001); hanya baca. `None` bila akun tidak ada,
+/// bukan pasien, terhapus, dianonimkan, belum/tidak aktif, atau alamatnya bukan bentuk [`normalize_patient_email`]
+/// (gagal-tertutup).
+pub async fn patient_notification_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<Sensitive<String>>, RecipientLookupFailed> {
+    let email = super::idp_repo::active_patient_email(pool, account_id)
+        .await
+        .map_err(|_| RecipientLookupFailed)?;
+    Ok(email
+        .filter(|e| normalize_patient_email(e).as_deref() == Some(e.as_str()))
+        .map(Sensitive::new))
+}
 
 /// `client_id` bawaan klien layanan pembaca event di setiap realm (`infra/keycloak/realms/*.json`).
 pub const DEFAULT_EVENT_CLIENT_ID: &str = "rs-backend-event-reader";

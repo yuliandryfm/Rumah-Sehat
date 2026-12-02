@@ -385,7 +385,7 @@ Parameter diatur di backoffice. Setiap perubahan dicatat di audit trail sebagai 
 | PB-20 | Batas Keuangan menetapkan penyebab RF-18 sebelum berlaku penyebab platform | 3 hari kerja | Super Admin | `[UP-56]` |
 | PB-21 | Tarif PPN berlaku-mulai, dasar sesuai AB-10a (CR-013, `[KEPUTUSAN-776]`) | `[TIDAK DIKETAHUI]` (sisa PT-28) | Keuangan | `[DOK: backlog.md CR-013]` |
 | PB-22 | Usia minimum pemilik akun pasien (US-105 AC1b) | `[TIDAK DIKETAHUI]`: nilai dari jawaban legal L-08, atau diisi user sebelum go-live. Fase 1 memakai nilai uji | Super Admin | `[USER] C2-B14` (UP-77; T-12) `[SRC-15]` (Pasal 25, data anak) |
-| PB-23 | Batas berkas unggahan peserta: ukuran dan jumlah baris per berkas (CR-021) | `[TIDAK DIKETAHUI]`; nilai teknis awal diusulkan di task K2 | Super Admin | `[UP-82]` |
+| PB-23 | Batas berkas unggahan peserta: ukuran dan jumlah baris per berkas (CR-021) | Awal 2.000 baris dan 2 MB (2.097.152 byte) per berkas `[KEPUTUSAN-782]` | Super Admin | `[UP-82]` |
 | PB-24 | Masa berlaku tautan undangan peserta (CR-021) | `[TIDAK DIKETAHUI]` | Super Admin | `[UP-83]` |
 | PB-25 | Jatuh tempo invoice B2B bawaan (CR-021) | 14 hari; hari kalender atau hari kerja `[TIDAK DIKETAHUI]` (PT-63) | Keuangan | `[USER] C21-P3-3` |
 
