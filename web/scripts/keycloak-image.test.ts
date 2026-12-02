@@ -174,7 +174,8 @@ describe("konteks build (.dockerignore)", () => {
       "!themes/ruang-sehat/",
       "!themes/ruang-sehat-korporat/",
       "!providers/rs-wa-otp/pom.xml",
-      "!providers/rs-wa-otp/.mvn/",
+      "!providers/rs-wa-otp/.mvn/maven.config",
+      "!providers/rs-wa-otp/.mvn/checksums/",
       "!providers/rs-wa-otp/src/",
     ]);
   });
