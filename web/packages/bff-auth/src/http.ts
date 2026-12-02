@@ -80,17 +80,64 @@ export function success(data: object, correlationId: string, setCookies: readonl
 }
 
 /**
- * Galat upstream berformat ADR-034: JSON dengan `metadata.rc` empat digit. Isi JSON lain dianggap isi bawaan
- * proxy atau kerangka.
+ * Status HTTP setiap kode galat di registry docs/05-response-codes.md (`codes.test.ts` membandingkan dua arah).
+ * Galat upstream hanya diteruskan bila kodenya terdaftar untuk status itu.
  */
-export function isEnvelopeError(body: string): boolean {
+export const ERROR_RC_STATUS: Readonly<Record<string, number>> = {
+  ...Object.fromEntries(["1003"].map((rc) => [rc, 400])),
+  ...Object.fromEntries(["2001", "2004"].map((rc) => [rc, 401])),
+  ...Object.fromEntries(["2003", "2005", "2006", "3702"].map((rc) => [rc, 403])),
+  "3001": 404,
+  ...Object.fromEntries(
+    [
+      "3005", "3006", "3101", "3102", "3103", "3104", "3105", "3106", "3110", "3111", "3112", "3113", "3114", "3115",
+      "3116", "3201", "3202", "3203", "3204", "3205", "3206", "3501", "3502", "3503", "3701",
+    ].map((rc) => [rc, 409]),
+  ),
+  "1005": 413,
+  "1004": 415,
+  "1001": 422,
+  "1006": 429,
+  "9001": 500,
+  "4002": 502,
+  "9003": 503,
+  "4001": 504,
+};
+
+/** Batas baca isi galat upstream; lebih besar dianggap bukan envelope. */
+export const MAX_UPSTREAM_ERROR_BYTES = 64 * 1024;
+
+const isText = (v: unknown): v is string => typeof v === "string";
+
+/**
+ * Isi galat upstream yang dibangun ulang hanya dari `metadata.rc`, `metadata.message`, dan `metadata.errors`
+ * (`field`, `message`, `code`), atau `null` bila isi bukan envelope ADR-034 yang sah untuk `status`: kode harus
+ * terdaftar untuk status itu (`0000` tidak pernah), pesan berupa teks, dan setiap butir `errors` lengkap. Kunci lain
+ * tidak pernah diteruskan.
+ */
+export function rebuildEnvelopeError(body: string, status: number): string | null {
+  let v: unknown;
   try {
-    const v = JSON.parse(body) as { metadata?: { rc?: unknown } } | null;
-    const rc = v?.metadata?.rc;
-    return typeof rc === "string" && /^[0-9]{4}$/.test(rc);
+    v = JSON.parse(body);
   } catch {
-    return false;
+    return null;
   }
+  const m = (v as { metadata?: unknown } | null)?.metadata;
+  if (typeof m !== "object" || m === null) return null;
+  const { rc, message, errors } = m as { rc?: unknown; message?: unknown; errors?: unknown };
+  if (!isText(rc) || !/^[0-9]{4}$/.test(rc) || ERROR_RC_STATUS[rc] !== status || !isText(message) || message === "") return null;
+  const metadata: { rc: string; message: string; errors?: { field: string; message: string; code: string }[] } = { rc, message };
+  if (errors !== undefined) {
+    if (!Array.isArray(errors)) return null;
+    const list: { field: string; message: string; code: string }[] = [];
+    for (const e of errors as unknown[]) {
+      const { field, message: msg, code } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
+      if (!isText(field) || !isText(msg) || !isText(code)) return null;
+      list.push({ field, message: msg, code });
+    }
+    metadata.errors = list;
+  }
+  return JSON.stringify({ metadata, data: {} });
 }
 
 /**
@@ -98,16 +145,20 @@ export function isEnvelopeError(body: string): boolean {
  * dipertahankan dengan kode yang terdaftar untuk status itu; 405 menjadi 404 (KU-03). Status tanpa baris di
  * registry memakai kode galat umum.
  */
-export function upstreamProblem(upstreamStatus: number, headers: Headers, correlationId: string): Response {
+export function upstreamProblem(upstreamStatus: number, headers: Headers): Response {
   const status = upstreamStatus === 405 ? 404 : upstreamStatus;
   const code = UPSTREAM_CODES[status] ?? (status < 500 && status >= 400 ? BFF_CODES.badRequest : BFF_CODES.internal);
-  const r = problem(code, correlationId);
+  return upstreamError(JSON.stringify({ metadata: { rc: code.rc, message: code.message }, data: {} }), status, headers);
+}
+
+/** Respons galat upstream berisi `body` (envelope yang dibentuk BFF) dengan header berkas dibuang. */
+export function upstreamError(body: string, status: number, headers: Headers): Response {
   const out = new Headers(headers);
-  out.set("Content-Type", r.headers.get("Content-Type") ?? "application/json");
+  out.set("Content-Type", "application/json");
   for (const h of ["Content-Disposition", "Content-Language", "ETag", "Last-Modified"]) {
     out.delete(h);
   }
-  return new Response(r.body, { status, headers: out });
+  return new Response(body, { status, headers: out });
 }
 
 export function redirect(location: string, correlationId: string, setCookies: readonly string[] = []): Response {

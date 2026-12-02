@@ -392,6 +392,45 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
     expect(json(r.body)).toEqual({ metadata: { rc: "9001", message: "Terjadi kesalahan pada sistem" }, data: {} });
   });
 
+  test.each([
+    ["kode sukses pada galat", 500, '{"metadata":{"rc":"0000","message":"Berhasil"},"data":{}}'],
+    ["kode tidak cocok dengan status", 500, '{"metadata":{"rc":"3001","message":"Data tidak ditemukan"},"data":{}}'],
+    ["kode tidak terdaftar", 500, '{"metadata":{"rc":"8888","message":"rahasia"},"data":{}}'],
+    ["pesan bukan teks", 500, '{"metadata":{"rc":"9001","message":7},"data":{}}'],
+    ["errors bukan daftar", 500, '{"metadata":{"rc":"9001","message":"x","errors":"rahasia"},"data":{}}'],
+    ["butir errors tidak lengkap", 500, '{"metadata":{"rc":"9001","message":"x","errors":[{"field":"a"}]},"data":{}}'],
+    ["3xx JSON", 302, '{"metadata":{"rc":"9001","message":"rahasia"},"data":{}}'],
+    ["isi melewati batas baca", 500, `{"metadata":{"rc":"9001","message":"x"},"data":{},"rahasia":"${"x".repeat(70_000)}"}`],
+  ])("galat JSON upstream ditolak (%s) → isi bawaan BFF, status tetap", async (_n, status, body) => {
+    const csrf = await login();
+    api.next = { status, headers: { "content-type": "application/json" }, body };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(status);
+    expect(r.body).not.toContain("rahasia");
+    expect(json(r.body)).toEqual({ metadata: { rc: "9001", message: "Terjadi kesalahan pada sistem" }, data: {} });
+  });
+
+  test("galat JSON upstream dibangun ulang: hanya rc, message, dan errors (field, message, code) diteruskan", async () => {
+    const csrf = await login();
+    api.next = {
+      status: 422,
+      headers: { "content-type": "application/json; charset=utf-8", etag: '"x"' },
+      body: JSON.stringify({
+        metadata: { rc: "1001", message: "Data tidak valid", errors: [{ field: "nik", message: "NIK salah", code: "invalid", sql: "rahasia" }], trace: "rahasia" },
+        data: { rahasia: 1 },
+        stack: "rahasia",
+      }),
+    };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(422);
+    expect(json(r.body)).toEqual({
+      metadata: { rc: "1001", message: "Data tidak valid", errors: [{ field: "nik", message: "NIK salah", code: "invalid" }] },
+      data: {},
+    });
+    expect(r.res.headers.get("content-type")).toBe("application/json");
+    expect(r.res.headers.get("etag")).toBeNull();
+  });
+
   test("401 JSON bukan envelope → isi diganti dan sesi tetap diakhiri", async () => {
     const csrf = await login();
     api.next = { status: 401, headers: { "content-type": "application/json" }, body: "{}" };
@@ -409,7 +448,7 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
     expect(r.res.headers.get("content-type")).toBe("text/csv; charset=utf-8");
   });
 
-  test("envelope galat API Rust diteruskan apa adanya", async () => {
+  test("envelope galat API Rust yang sah diteruskan dengan isi sama", async () => {
     const csrf = await login();
     const envelope = '{"metadata":{"rc":"3001","message":"Data tidak ditemukan"},"data":{}}';
     api.next = { status: 404, headers: { "content-type": "application/json" }, body: envelope };

@@ -21,7 +21,7 @@ import {
   clearCookie,
   cookieNames,
   correlationIdOf,
-  isEnvelopeError,
+  MAX_UPSTREAM_ERROR_BYTES,
   problem,
   readCookie,
   redirect,
@@ -29,6 +29,8 @@ import {
   setCookie,
   success,
   type BffCode,
+  rebuildEnvelopeError,
+  upstreamError,
   upstreamProblem,
 } from "./http.ts";
 import { OidcError, type OidcClient } from "./oidc.ts";
@@ -139,6 +141,33 @@ async function readLimited(request: Request, limit: number): Promise<Uint8Array<
     off += c.byteLength;
   }
   return out;
+}
+
+/** Isi respons sebagai teks bila tidak lebih dari `limit` byte; lebih besar atau gagal dibaca = `null`. */
+async function readCapped(response: Response, limit: number): Promise<string | null> {
+  if (response.body === null) {
+    return "";
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+  } catch {
+    return null;
+  }
 }
 
 export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRoutesOptions): BffRoutes {
@@ -429,19 +458,17 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
     if (noBody) {
       await upstream.body?.cancel();
     }
-    if (!noBody && upstream.status >= 300 && !JSON_TYPE.test(upstream.headers.get("content-type") ?? "")) {
-      await upstream.body?.cancel();
-      logger?.error("bff_upstream_non_json_error", { status: String(upstream.status), correlation_id: cid });
-      return upstreamProblem(upstream.status, out, cid);
-    }
-    if (!noBody && upstream.status >= 400) {
-      // JSON belum tentu envelope: isi galat perantara bisa memuat rincian internal.
-      const body = await upstream.text().catch(() => "");
-      if (!isEnvelopeError(body)) {
+    if (!noBody && upstream.status >= 300) {
+      // Galat (dan 3xx) tidak pernah diteruskan mentah: isi dibangun ulang dari bidang envelope saja, sehingga isi
+      // galat perantara atau kunci tambahan tidak sampai ke browser.
+      const json = JSON_TYPE.test(upstream.headers.get("content-type") ?? "");
+      const body = json ? await readCapped(upstream, MAX_UPSTREAM_ERROR_BYTES) : (await upstream.body?.cancel(), "");
+      const rebuilt = body === null ? null : rebuildEnvelopeError(body, upstream.status);
+      if (rebuilt === null) {
         logger?.error("bff_upstream_not_envelope", { status: String(upstream.status), correlation_id: cid });
-        return upstreamProblem(upstream.status, out, cid);
+        return upstreamProblem(upstream.status, out);
       }
-      return new Response(body, { status: upstream.status, headers: out });
+      return upstreamError(rebuilt, upstream.status, out);
     }
     return new Response(noBody ? null : upstream.body, { status: upstream.status, headers: out });
   });

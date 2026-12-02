@@ -64,9 +64,9 @@ Sumber: `[DOK: API-STANDARD.md]` §3 dan tabel ADR-034. Kode katalog API-STANDAR
 | `1001` | 422 | Data tidak valid | Satu atau lebih isian gagal validasi (KU-01) | `errors` per isian |
 | `1006` | 429 | Terlalu banyak permintaan | Batas laju per pengguna, per klien rekanan, atau per IP terlampaui | — |
 | `9001` | 500 | Terjadi kesalahan pada sistem | Galat tak terduga di server. Isi tidak memuat stack trace, query, data pribadi, atau rahasia (ADR-023 butir 5) | — |
-| `4002` | 502 | Layanan pihak ketiga tidak merespons dengan benar | Rekanan atau penyedia mengembalikan respons tidak sah atau galat | — |
+| `4002` | 502 | Layanan pihak ketiga tidak merespons dengan benar | Layanan di belakang Ruang Sehat (rekanan, penyedia, atau perantara seperti proxy) mengembalikan respons tidak sah atau galat. Juga dipakai untuk 502 tanpa isi dari perantara, jadi kode ini tidak membuktikan bahwa pihak ketiga yang gagal | — |
 | `9003` | 503 | Layanan sedang tidak tersedia | Layanan Ruang Sehat/RME atau dependensinya sedang tidak tersedia atau dalam pemeliharaan | — |
-| `4001` | 504 | Layanan pihak ketiga melewati batas waktu | Panggilan sinkron ke rekanan atau penyedia habis waktu, misalnya cek ketersediaan sebelum bayar dengan batas 5 detik (ADR-014 butir 5, KU-08). Pembayaran tidak dibuat | — |
+| `4001` | 504 | Layanan pihak ketiga melewati batas waktu | Panggilan sinkron ke layanan di belakang Ruang Sehat habis waktu (rekanan, penyedia, atau perantara seperti proxy). Juga dipakai untuk 504 tanpa isi dari perantara: hasil permintaan yang mengubah data tidak diketahui, jadi klien tidak boleh menyimpulkan bahwa tidak ada yang dibuat. "Pembayaran tidak dibuat" hanya berlaku bila modul pembayaran sendiri yang menjawab, misalnya cek ketersediaan sebelum bayar dengan batas 5 detik (ADR-014 butir 5, KU-08) | — |
 
 Sumber kolom "Kapan dipakai": `[DOK: 03-prd.md]` (KU-01, KU-03, KU-08, AB-36), `[DOK: adr/ADR-012-otorisasi-dan-isolasi-data.md]`, `[DOK: adr/ADR-014-kontrak-integrasi-rekanan.md]`, `[DOK: adr/ADR-018-berkas-unggahan.md]`, `[DOK: adr/ADR-023-format-respons-api.md]`.
 

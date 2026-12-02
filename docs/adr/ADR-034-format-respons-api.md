@@ -42,8 +42,8 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |
 | `3702` baru | Penerusan tiket ke rekanan belum diaktifkan | `4031101` |
-| `4001` | Pihak ketiga melewati batas waktu | `5040001` |
-| `4002` | Pihak ketiga tidak merespons dengan benar | `5020001` |
+| `4001` | Layanan di belakang Ruang Sehat (pihak ketiga atau perantara) melewati batas waktu | `5040001` |
+| `4002` | Layanan di belakang Ruang Sehat (pihak ketiga atau perantara) tidak merespons dengan benar | `5020001` |
 | `9001` | Kesalahan pada sistem | `5000001` |
 | `9003` baru | Layanan sedang tidak tersedia | `5030001` |
 

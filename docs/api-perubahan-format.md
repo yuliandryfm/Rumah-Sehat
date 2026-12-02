@@ -44,8 +44,8 @@ Respons yang sebelumnya dapat tanpa isi kini berisi: galat tak terduga (500, `90
 | `3501`–`3503` | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` | Tiket tidak dapat dibuka kembali | `4091101` |
 | `3702` | Penerusan tiket ke rekanan belum diaktifkan | `4031101` |
-| `4001` | Pihak ketiga melewati batas waktu | `5040001` |
-| `4002` | Pihak ketiga tidak merespons dengan benar | `5020001` |
+| `4001` | Layanan di belakang Ruang Sehat (pihak ketiga atau perantara) melewati batas waktu; hasil permintaan tidak diketahui | `5040001` |
+| `4002` | Layanan di belakang Ruang Sehat (pihak ketiga atau perantara) tidak merespons dengan benar | `5020001` |
 | `9001` | Kesalahan pada sistem | `5000001` |
 | `9003` | Layanan sedang tidak tersedia | `5030001` |
 

@@ -393,7 +393,7 @@ Kode umum (rincian dan pesan di `docs/05-response-codes.md`):
 | Validasi gagal | 422 | `1001` + `errors` | KU-01 |
 | Batas laju | 429 | `1006` | |
 | Galat tak terduga | 500 | `9001` | Rinciannya hanya di log dengan ID korelasi yang sama |
-| Pihak ketiga membalas tidak benar / tidak tersedia / habis waktu | 502 / 503 / 504 | `4002` / `9003` / `4001` | KU-08 |
+| Layanan di belakang Ruang Sehat (pihak ketiga atau perantara) membalas tidak benar / tidak tersedia / habis waktu | 502 / 503 / 504 | `4002` / `9003` / `4001` | KU-08 |
 
 ### 3.4 Larangan
 

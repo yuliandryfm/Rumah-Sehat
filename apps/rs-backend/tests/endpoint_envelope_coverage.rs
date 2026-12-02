@@ -340,11 +340,28 @@ fn only_file_endpoints_are_exempt_from_the_success_envelope() {
     assert_eq!(without_failure, ["/health/live"]);
 }
 
-// trace: docs/API-STANDARD.md §5, KU-03 (tanpa token: jawaban sama persis di setiap endpoint yang butuh login)
+/// Status, header (tanpa ID korelasi dan tanggal, diurutkan), dan isi respons.
+type Comparable = (u16, Vec<(String, String)>, String);
+
+/// [`Comparable`] dari `r`, untuk dibandingkan antarendpoint.
+fn comparable(r: &common::Resp) -> Comparable {
+    let mut headers: Vec<(String, String)> = r
+        .headers
+        .iter()
+        .map(|(k, v)| (k.to_lowercase(), v.clone()))
+        .filter(|(k, _)| k != "x-correlation-id" && k != "date")
+        .collect();
+    headers.sort();
+    (r.status, headers, r.body.clone())
+}
+
+// trace: docs/API-STANDARD.md §5, KU-03. Endpoint ber-`security` di OpenAPI, tanpa token dan dengan token rusak:
+// status, header, dan isi sama persis di semua endpoint itu. Bahwa `security` cocok dengan kebijakan penegak tidak
+// diuji di sini (TD-154 e); penegakan per kebijakan diuji authz_policy.
 #[tokio::test(flavor = "current_thread")]
-async fn every_login_endpoint_answers_the_same_401_envelope_without_a_token() {
+async fn every_login_endpoint_answers_the_same_401_envelope_without_a_valid_token() {
     let addr = common::spawn(vec![]).await;
-    let mut first: Option<String> = None;
+    let mut first: Option<Comparable> = None;
     for s in specs().iter().filter(|s| s.login) {
         let (method, template) = &s.endpoint;
         let path: Vec<&str> = template
@@ -357,12 +374,15 @@ async fn every_login_endpoint_answers_the_same_401_envelope_without_a_token() {
                 }
             })
             .collect();
-        let r = common::request(addr, method, &path.join("/"), &[]).await;
-        common::assert_gagal(method, template);
-        assert_eq!(r.status, 401, "{method} {template}: {}", r.body);
-        assert_eq!(r.json()["metadata"]["rc"], "2001", "{method} {template}");
-        let body = first.get_or_insert_with(|| r.body.clone());
-        assert_eq!(*body, r.body, "{method} {template}");
+        for token in [None, Some("Authorization: Bearer bukan.token.sah")] {
+            let r = common::request(addr, method, &path.join("/"), token.as_slice()).await;
+            common::assert_gagal(method, template);
+            assert_eq!(r.status, 401, "{method} {template}: {}", r.body);
+            assert_eq!(r.json()["metadata"]["rc"], "2001", "{method} {template}");
+            let seen = comparable(&r);
+            let expected = first.get_or_insert_with(|| seen.clone());
+            assert_eq!(*expected, seen, "{method} {template} {token:?}");
+        }
     }
     assert!(first.is_some());
 }
