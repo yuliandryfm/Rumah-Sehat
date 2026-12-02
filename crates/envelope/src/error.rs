@@ -6,8 +6,8 @@ use foundation::CorrelationId;
 use http::StatusCode;
 
 /// Dipasang pada enum galat setiap modul. Varian menyatakan arti bisnis; trait ini
-/// memetakannya ke kode terdaftar. Status HTTP diturunkan dari `response_code`, sehingga
-/// 3 digit pertama kode dan header HTTP tidak mungkin berbeda (ADR-023 konsekuensi).
+/// memetakannya ke kode terdaftar. Status HTTP diturunkan dari kode itu, sehingga
+/// `metadata.rc` dan header HTTP tidak mungkin berbeda (ADR-034).
 ///
 /// Berbeda dari ilustrasi di coding-standards §3.2 (`http_and_code`): tidak ada metode yang
 /// mengembalikan pasangan, karena pasangan dapat tidak konsisten. Ilustrasi itu bertanda
@@ -26,7 +26,7 @@ pub trait ApiError {
         self.response_code().http_status()
     }
 
-    /// Membangun isi galat. Isi tidak pernah memuat teks galat sumber (ADR-023 butir 5).
+    /// Membangun isi galat. Isi tidak pernah memuat teks galat sumber (ADR-034).
     fn to_error_body(&self, correlation_id: CorrelationId, type_base: &str) -> ErrorBody {
         ErrorBody::new(self.response_code(), correlation_id, type_base)
             .with_errors(self.field_errors().to_vec())
@@ -103,21 +103,21 @@ mod tests {
 
     fn all() -> Vec<(CommonError, u16, &'static str)> {
         vec![
-            (CommonError::BadRequest, 400, "4000001"),
-            (CommonError::Unauthenticated, 401, "4010001"),
-            (CommonError::AccountInactive, 401, "4010002"),
-            (CommonError::Forbidden, 403, "4030001"),
-            (CommonError::NotFound, 404, "4040001"),
-            (CommonError::StatusConflict, 409, "4090001"),
-            (CommonError::IdempotencyKeyReused, 409, "4090002"),
-            (CommonError::PayloadTooLarge, 413, "4130001"),
-            (CommonError::UnsupportedMediaType, 415, "4150001"),
-            (CommonError::Validation(vec![]), 422, "4220001"),
-            (CommonError::RateLimited, 429, "4290001"),
-            (CommonError::Internal, 500, "5000001"),
-            (CommonError::UpstreamBadGateway, 502, "5020001"),
-            (CommonError::Unavailable, 503, "5030001"),
-            (CommonError::UpstreamTimeout, 504, "5040001"),
+            (CommonError::BadRequest, 400, "1003"),
+            (CommonError::Unauthenticated, 401, "2001"),
+            (CommonError::AccountInactive, 401, "2004"),
+            (CommonError::Forbidden, 403, "2003"),
+            (CommonError::NotFound, 404, "3001"),
+            (CommonError::StatusConflict, 409, "3005"),
+            (CommonError::IdempotencyKeyReused, 409, "3006"),
+            (CommonError::PayloadTooLarge, 413, "1005"),
+            (CommonError::UnsupportedMediaType, 415, "1004"),
+            (CommonError::Validation(vec![]), 422, "1001"),
+            (CommonError::RateLimited, 429, "1006"),
+            (CommonError::Internal, 500, "9001"),
+            (CommonError::UpstreamBadGateway, 502, "4002"),
+            (CommonError::Unavailable, 503, "9003"),
+            (CommonError::UpstreamTimeout, 504, "4001"),
         ]
     }
 
@@ -126,7 +126,7 @@ mod tests {
         for (e, http, code) in all() {
             assert_eq!(e.http_status().as_u16(), http, "{e:?}");
             assert_eq!(e.response_code().as_str(), code, "{e:?}");
-            assert!(e.response_code().as_str().starts_with(&http.to_string()));
+            assert_eq!(e.response_code().http_status().as_u16(), http, "{e:?}");
         }
     }
 

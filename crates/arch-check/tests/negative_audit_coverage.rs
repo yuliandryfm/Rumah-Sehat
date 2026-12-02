@@ -119,3 +119,58 @@ fn missing_or_invalid_registry_is_reported() {
     assert_eq!(f[0].detail, "missing");
     assert!(parse("checkers = []\nunknown = 1").is_err());
 }
+
+// trace: KEPUTUSAN-705 (review keamanan US-803 irisan 2 M-2)
+#[test]
+fn ledger_posting_callers_are_e08_emitters() {
+    let callers = [
+        "async fn pay(c: &mut PgConnection) { let p = ledger_store::post_entry(c, &ctx, &d).await?; }",
+        "use ledger_store::{post_entry, Posting};\nasync fn pay() { let p = post_entry(c, &ctx, &d).await?; }",
+        "use ledger_store as ls;\nasync fn undo() { ls::reverse_entry(c, &ctx, id, at, \"x\").await?; }",
+        "use ledger_store::*;\nasync fn undo() { reverse_entry(c, &ctx, id, at, \"x\").await?; }",
+    ];
+    for src in callers {
+        let (mut s, t) = maps(SRC);
+        s.insert(
+            "apps/x/src/modules/pay/service.rs".to_string(),
+            src.to_string(),
+        );
+        let f = check_inventory(&parse(&registry("")).unwrap(), &s, &t);
+        assert_eq!(f.len(), 1, "{src}: {f:?}");
+        assert_eq!(f[0].file, "apps/x/src/modules/pay/service.rs", "{src}");
+        assert_eq!(f[0].detail, "unregistered", "{src}");
+    }
+    // Terdaftar dengan E08 dan test pemeriksa: lolos. Terdaftar tanpa E08: kode E08 ditolak.
+    let caller = "apps/x/src/modules/pay/service.rs";
+    let src = "use ledger_store::post_entry;\nasync fn pay() { post_entry(c, &ctx, &d).await?; }";
+    let (mut s, t) = maps(SRC);
+    s.insert(caller.to_string(), src.to_string());
+    let ok = registry(&format!(
+        "[[emitter]]\nfile = \"{caller}\"\ncodes = [\"E08\"]\ntests = [\"{TEST_FILE}::covered\"]\n"
+    ));
+    assert!(check_inventory(&parse(&ok).unwrap(), &s, &t).is_empty());
+    let wrong = registry(&format!(
+        "[[emitter]]\nfile = \"{caller}\"\ncodes = [\"E10\"]\ntests = [\"{TEST_FILE}::covered\"]\n"
+    ));
+    let d: Vec<String> = check_inventory(&parse(&wrong).unwrap(), &s, &t)
+        .into_iter()
+        .map(|f| f.detail)
+        .collect();
+    assert!(d.contains(&"E08".to_string()), "{d:?}");
+    // Bukan pemanggil: menyebut ledger_store tanpa memposting, memposting fungsi lain bernama sama tanpa
+    // ledger_store, atau hanya di blok #[cfg(test)].
+    let not_callers = [
+        "use ledger_store::AccountPurpose;\nfn p() -> AccountPurpose { AccountPurpose::PatientFunds }",
+        "fn post_entry() {}\nfn f() { post_entry(); }",
+        "#[cfg(test)]\nmod tests { use ledger_store::post_entry; fn t() { post_entry(); } }",
+    ];
+    for src in not_callers {
+        let (mut s, t) = maps(SRC);
+        s.insert(
+            "apps/x/src/modules/pay/service.rs".to_string(),
+            src.to_string(),
+        );
+        let f = check_inventory(&parse(&registry("")).unwrap(), &s, &t);
+        assert!(f.is_empty(), "{src}: {f:?}");
+    }
+}

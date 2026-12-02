@@ -2,7 +2,7 @@
 //! layanan dan harga rekanan (CR-047 C8, KEPUTUSAN-547), dan katalog paket korporat untuk HR
 //! (`/v1/corporate/catalog`, US-1905). Penegakan token, status akun, peran, dan status perusahaan oleh middleware
 //! `authz` sebelum handler; handler hanya mengurai DTO, memanggil satu fungsi service, dan memetakan hasil ke
-//! envelope ADR-023.
+//! envelope ADR-034.
 
 use super::dto::{
     CatalogEnvelope, CatalogItemDto, DeleteRequest, PartnerDto, PartnerListEnvelope,
@@ -62,6 +62,11 @@ fn ok<T: Serialize>(cid: CorrelationId, data: T) -> Response {
     ApiSuccess(Success::ok(data).with_correlation_id(cid)).into_response()
 }
 
+/// Daftar tanpa paginasi.
+fn list<T: Serialize>(cid: CorrelationId, data: Vec<T>) -> Response {
+    ApiSuccess(Success::list(data).with_correlation_id(cid)).into_response()
+}
+
 /// Respons berisi harga dan data tarif: tidak boleh disimpan cache bersama atau peramban.
 fn no_store(mut r: Response) -> Response {
     r.headers_mut()
@@ -81,6 +86,7 @@ fn parse_id(raw: &str) -> Result<Uuid, CatalogError> {
 /// Galat pembacaan badan JSON. Teks galat serde tidak diteruskan (dapat memuat nilai masukan).
 fn body_error(e: &JsonRejection) -> CatalogError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => CatalogError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => CatalogError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => CatalogError::Validation(vec![FieldError::new(
             "$",
@@ -102,9 +108,9 @@ fn body_error(e: &JsonRejection) -> CatalogError {
     security(("bearer" = [])),
     responses(
         (status = 200, description = "Daftar jenis layanan.", body = ServiceTypeListEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Bukan admin Ruang Sehat.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan admin Ruang Sehat.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn list_service_types(
@@ -120,7 +126,7 @@ async fn list_service_types(
                 .collect::<Result<Vec<_>, _>>()
         });
     match r {
-        Ok(d) => ok(cid, d),
+        Ok(d) => list(cid, d),
         Err(e) => fail(&state, cid, e),
     }
 }
@@ -135,13 +141,14 @@ async fn list_service_types(
     request_body(content = ServiceTypeCreateRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Jenis layanan dibuat.", body = ServiceTypeEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090501: kode jenis layanan sudah dipakai.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3501: kode jenis layanan sudah dipakai.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn create_service_type(
@@ -177,13 +184,14 @@ async fn create_service_type(
     request_body(content = ServiceTypeUpdateRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Jenis layanan diperbarui.", body = ServiceTypeEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn update_service_type(
@@ -222,14 +230,15 @@ async fn update_service_type(
     request_body(content = DeleteRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Jenis layanan dihapus.", body = RemovedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090503: jenis layanan masih dipilih rekanan; cabut pilihan layanan lebih dulu.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Alasan tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3503: jenis layanan masih dipilih rekanan; cabut pilihan layanan lebih dulu.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Alasan tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn delete_service_type(
@@ -265,9 +274,9 @@ async fn delete_service_type(
     security(("bearer" = [])),
     responses(
         (status = 200, description = "Daftar rekanan.", body = PartnerListEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn list_partners(
@@ -276,7 +285,7 @@ async fn list_partners(
     _principal: Principal,
 ) -> Response {
     match service::list_partners(&deps(&state)).await {
-        Ok(rows) => ok(
+        Ok(rows) => list(
             cid,
             rows.into_iter().map(PartnerDto::from).collect::<Vec<_>>(),
         ),
@@ -294,10 +303,10 @@ async fn list_partners(
     params(("partner_id" = String, Path, description = "ID rekanan (UUID).")),
     responses(
         (status = 200, description = "Daftar layanan rekanan.", body = PartnerServiceListEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Rekanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Rekanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn list_partner_services(
@@ -315,7 +324,7 @@ async fn list_partner_services(
     }
     .await;
     match r {
-        Ok(d) => no_store(ok(cid, d)),
+        Ok(d) => no_store(list(cid, d)),
         Err(e) => fail(&state, cid, e),
     }
 }
@@ -336,14 +345,15 @@ async fn list_partner_services(
     request_body(content = PartnerServiceRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Pilihan layanan dan harga tersimpan.", body = PartnerServiceEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Rekanan atau jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090502: harga berubah bersamaan dengan permintaan lain; muat ulang lalu ulangi.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Harga di luar batas atau isian tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Rekanan atau jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3502: harga berubah bersamaan dengan permintaan lain; muat ulang lalu ulangi.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Harga di luar batas atau isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn set_partner_service(
@@ -397,13 +407,14 @@ async fn set_partner_service(
     request_body(content = DeleteRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Pilihan layanan dicabut.", body = RemovedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Rekanan atau pilihan layanan tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Alasan tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Rekanan atau pilihan layanan tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Alasan tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn remove_partner_service(
@@ -450,9 +461,9 @@ async fn remove_partner_service(
     security(("bearer" = [])),
     responses(
         (status = 200, description = "Katalog paket korporat.", body = CatalogEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn corporate_catalog(
@@ -461,7 +472,7 @@ async fn corporate_catalog(
     scope: CorporateScope,
 ) -> Response {
     match service::corporate_catalog(&deps(&state), &scope).await {
-        Ok(items) => no_store(ok(
+        Ok(items) => no_store(list(
             cid,
             items
                 .into_iter()

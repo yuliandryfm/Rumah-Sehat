@@ -2,7 +2,7 @@
 //! (coding-standards §1.2, §5.7): tanggal "hari ini" selalu diberikan pemanggil.
 //!
 //! Tabel validasi mengikuti PRD §3 US-105 AC1a `[KEPUTUSAN-194]`; setiap pelanggaran menjadi satu
-//! `FieldError` (kode galat `invalid_format`/`required`/`out_of_range`) untuk respons `4220001` (KU-01).
+//! `FieldError` (kode galat `invalid_format`/`required`/`out_of_range`) untuk respons `1001` (KU-01).
 
 use super::domain::IdentityStatus;
 use envelope::FieldError;
@@ -15,7 +15,7 @@ pub(super) const OWNER_MIN_AGE_YEARS: i32 = 17;
 /// US-105 AC1a: tanggal lahir tidak lebih dari 120 tahun sebelum hari ini.
 pub(super) const MAX_AGE_YEARS: i32 = 120;
 /// Jumlah alamat aktif maksimum per pasien. `[ASUMSI]` batas teknis pencegah penyalahgunaan; tidak ada
-/// angka di PRD (US-105 AC2 tidak membatasi). Terlampaui = `4220001` pada field `$`.
+/// angka di PRD (US-105 AC2 tidak membatasi). Terlampaui = `1001` pada field `$`.
 pub(super) const MAX_ADDRESSES: i64 = 20;
 /// Zona waktu alamat bila tidak diisi. `[ASUMSI]` WIB: DD A2.3 mewajibkan `time_zone` (nama IANA,
 /// ADR-017 butir 2) tetapi tabel AC1a tidak memuatnya, sehingga isian opsional dengan bawaan ini.

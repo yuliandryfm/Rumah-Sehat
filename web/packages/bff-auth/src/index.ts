@@ -4,7 +4,7 @@
 export { BFF_ENV, BffConfigError, isLoopbackHost, loadBffConfig, type BffConfig } from "./config.ts";
 export { createBffCore, type BffCore, type CreateBffCoreOptions } from "./core.ts";
 export { CSRF_FORM_FIELD, CSRF_HEADER, checkCsrf, type CsrfResult } from "./csrf.ts";
-export { BFF_CODES, DEFAULT_PROBLEM_TYPE_BASE, cookieNames, safeReturnPath, type CookieNames } from "./http.ts";
+export { BFF_CODES, cookieNames, safeReturnPath, type CookieNames } from "./http.ts";
 export { REFRESH_MARGIN_MS, freshTokens, type FreshTokens } from "./refresh.ts";
 export {
   createBffRoutes,

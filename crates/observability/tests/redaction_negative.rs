@@ -374,3 +374,35 @@ fn whitespace_variants_and_url_credentials_are_scrubbed() {
     );
     assert!(scrub_text("?state=abc").contains("state=abc"));
 }
+
+/// Nilai yang `Debug`-nya menulis log, seperti hook panic ketika `Debug` panic.
+struct LogsInDebug;
+
+impl std::fmt::Debug for LogsInDebug {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        tracing::info!("log dari Debug");
+        f.write_str("nilai")
+    }
+}
+
+// trace: CR-050 I-1 (nilai span diformat sebelum ekstensi span dikunci; dulu mengunci diri)
+#[test]
+fn recording_a_span_value_that_logs_does_not_deadlock() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (app, _) = capture(LogLevel::Info, || {
+            let span = tracing::info_span!("s", v = tracing::field::Empty);
+            let _entered = span.enter();
+            span.record("v", tracing::field::debug(&LogsInDebug));
+            tracing::info!("sesudah");
+        });
+        let _ = tx.send(app);
+    });
+    let app = rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("record mengunci diri");
+    let lines: Vec<_> = app.lines().collect();
+    assert_eq!(lines.len(), 2, "{app}");
+    assert!(lines[0].contains("log dari Debug"), "{app}");
+    assert!(lines[1].contains("\"v\":\"nilai\""), "{app}");
+}

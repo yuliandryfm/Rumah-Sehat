@@ -36,7 +36,7 @@ export interface paths {
         get?: never;
         /**
          * Ubah alamat milik pemanggil (penggantian penuh). `is_default = true` menjadikannya utama; `false` pada
-         *     alamat utama ditolak (`4220001`, field `is_default`). ID alamat yang tidak ada dan milik pasien lain
+         *     alamat utama ditolak (`1001`, field `is_default`). ID alamat yang tidak ada dan milik pasien lain
          *     dijawab `404` yang sama (KU-03) dan dicatat sebagai event E-10 gagal.
          */
         put: operations["address_update"];
@@ -157,7 +157,7 @@ export interface paths {
         put?: never;
         /**
          * Pasien membalas tiketnya (US-1103 AC2). Tiket "Menunggu pasien" kembali "Diproses". Tiket "Selesai" dibuka
-         *     kembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3); lewat dari itu `4091101`.
+         *     kembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3); lewat dari itu `3701`.
          */
         post: operations["complaint_reply"];
         delete?: never;
@@ -261,9 +261,9 @@ export interface paths {
         /**
          * Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d, `[USER]` S1,
          *     KEPUTUSAN-524). Selama belum dikonfirmasi, `GET /patient/v1/profile` menjawab `confirmation_status =
-         *     unconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (4090001); koreksi nama
+         *     unconfirmed`. Hanya untuk akun pemanggil (tanpa ID di path). Sekali: kedua kalinya `409` (3005); koreksi nama
          *     atau tanggal lahir saat identitas sudah diajukan juga `409` sebagai pengaman, tetapi keadaan itu tidak dapat terjadi
-         *     lewat API karena pengajuan identitas menunggu konfirmasi (`4090206`).
+         *     lewat API karena pengajuan identitas menunggu konfirmasi (`3206`).
          */
         post: operations["profile_confirm"];
         delete?: never;
@@ -319,12 +319,8 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons daftar alamat setelah tambah (201). */
         AddressListCreatedEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["AddressListDto"];
-            /** @example 2010000 */
-            response_code: string;
-            /** @example Berhasil dibuat */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Daftar alamat aktif: alamat utama pertama, lalu urutan dibuat. Tepat satu `is_default` bila tidak
@@ -335,12 +331,8 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons daftar alamat (200). */
         AddressListEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["AddressListDto"];
-            /** @example 2000000 */
-            response_code: string;
-            /** @example Berhasil */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Tambah atau ubah alamat (US-105 AC1a, AC2). Pada ubah (`PUT`) semua field dikirim ulang. */
         AddressRequest: {
@@ -487,14 +479,10 @@ export interface components {
             /** @example 0.1-draf */
             version_label: string;
         };
-        /** @description Bentuk dokumentasi respons teks persetujuan (ADR-023 butir 1); isi sebenarnya `envelope::Success`. */
+        /** @description Bentuk dokumentasi respons teks persetujuan (ADR-034 butir 1); isi sebenarnya `envelope::Success`. */
         ConsentTextEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["ConsentTextDto"];
-            /** @example 2000000 */
-            response_code: string;
-            /** @example Berhasil */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Pengajuan tiket (US-1103 AC1). Pesanan terkait dan lampiran foto belum didukung (AC bertahap). */
         CreateComplaintRequest: {
@@ -506,35 +494,30 @@ export interface components {
             /** @description Kategori: layanan, pembayaran, akun, atau lainnya. */
             category: components["schemas"]["Category"];
         };
+        /** @description Objek kosong: `data` pada respons galat. */
+        EmptyData: Record<string, never>;
         /**
-         * @description Bentuk dokumentasi respons galat (RFC 9457 yang kompatibel dengan ADR-023 butir 3). Isi sebenarnya
-         *     dibangun `envelope::ErrorBody`; test `tests/openapi_schema_drift.rs` menjaga keduanya sama.
+         * @description Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test
+         *     `tests/openapi_schema_drift.rs` menjaga keduanya sama.
          */
         ErrorEnvelope: {
-            /**
-             * @description UUID korelasi permintaan; selalu ada pada galat.
-             * @example 01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f
-             */
-            correlation_id: string;
+            data: components["schemas"]["EmptyData"];
+            metadata: components["schemas"]["ErrorMetadata"];
+        };
+        /** @description `metadata` respons galat. */
+        ErrorMetadata: {
             /** @description Galat per isian; hanya pada galat validasi. */
             errors?: components["schemas"]["FieldErrorSchema"][];
-            /** @description Pola rute (bukan URL dengan ID). */
-            instance?: string;
             /**
-             * @description Kode 7 digit `HHHMMCC` (docs/05-response-codes.md).
-             * @example 4040001
-             */
-            response_code: string;
-            /**
-             * @description Deskripsi Bahasa Indonesia untuk kode itu.
+             * @description Pesan Bahasa Indonesia untuk kode itu.
              * @example Data tidak ditemukan
              */
-            response_description: string;
+            message: string;
             /**
-             * @description URI jenis masalah: `<awalan>/<response_code>`.
-             * @example https://problems.ruang-sehat.invalid/4040001
+             * @description Kode respons 4 digit (docs/05-response-codes.md).
+             * @example 3001
              */
-            type: string;
+            rc: string;
         };
         /** @description Satu galat per isian (`errors[]`), sama dengan `envelope::FieldError`. */
         FieldErrorSchema: {
@@ -590,12 +573,8 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons status identitas. */
         IdentityEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["IdentityDto"];
-            /** @example 2000000 */
-            response_code: string;
-            /** @example Berhasil */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Status tampilan identitas (AB-05).
@@ -629,13 +608,6 @@ export interface components {
              */
             size_bytes: number;
         };
-        /** @description Pagination cursor `meta` (ADR-023 butir 1), sama dengan `envelope::Meta`. */
-        MetaSchema: {
-            /** @description Apakah masih ada data setelah halaman ini. */
-            has_more: boolean;
-            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
-            next_cursor?: string | null;
-        };
         /**
          * @description Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah
          *     (rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).
@@ -667,12 +639,8 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons detail tiket pasien. */
         PatientTicketEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["PatientTicketDto"];
-            /** @example 2000000 */
-            response_code: string;
-            /** @example Berhasil */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Profil pemilik akun. */
         ProfileDto: {
@@ -703,12 +671,8 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons profil. */
         ProfileEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["ProfileDto"];
-            /** @example 2000000 */
-            response_code: string;
-            /** @example Berhasil */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Hasil pendaftaran: sama untuk email baru dan email terdaftar (US-101 AC3). */
         RegistrationAcceptedDto: {
@@ -718,14 +682,10 @@ export interface components {
              */
             next_step: string;
         };
-        /** @description Bentuk dokumentasi respons pendaftaran diterima (ADR-023 butir 1). */
+        /** @description Bentuk dokumentasi respons pendaftaran diterima (ADR-034 butir 1). */
         RegistrationAcceptedEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["RegistrationAcceptedDto"];
-            /** @example 2020000 */
-            response_code: string;
-            /** @example Diterima untuk diproses */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Isian pendaftaran (US-101 AC1, US-104 AC2). Tanpa password: password dibuat lewat tautan aktivasi email
@@ -775,12 +735,8 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons balasan pasien. */
         ReplyEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["ReplyDto"];
-            /** @example 2010000 */
-            response_code: string;
-            /** @example Berhasil dibuat */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Permintaan kirim ulang tautan verifikasi email (US-101 AC2b). */
         ResendVerificationRequest: {
@@ -806,12 +762,21 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons pengajuan. */
         SubmissionEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["SubmissionDto"];
-            /** @example 2010000 */
-            response_code: string;
-            /** @example Berhasil dibuat */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `metadata` respons sukses. */
+        SuccessMetadata: {
+            /**
+             * @description Pesan Bahasa Indonesia.
+             * @example Berhasil
+             */
+            message: string;
+            /**
+             * @description Selalu `0000` pada respons sukses; beda 200/201/202 hanya di status HTTP.
+             * @example 0000
+             */
+            rc: string;
         };
         /** @description Tiket yang baru dibuat (US-1103 AC1). */
         TicketCreatedDto: {
@@ -829,22 +794,21 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons pembuatan tiket. */
         TicketCreatedEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["TicketCreatedDto"];
-            /** @example 2010000 */
-            response_code: string;
-            /** @example Berhasil dibuat */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        TicketListData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["TicketSummaryDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
         };
         /** @description Bentuk dokumentasi respons daftar ringkasan tiket. */
         TicketListEnvelope: {
-            correlation_id?: string;
-            data: components["schemas"]["TicketSummaryDto"][];
-            meta: components["schemas"]["MetaSchema"];
-            /** @example 2000000 */
-            response_code: string;
-            /** @example Berhasil */
-            response_description: string;
+            data: components["schemas"]["TicketListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Status tiket di kontrak: Baru, Diproses, Menunggu pasien, Selesai (US-1104 AC1).
@@ -915,12 +879,8 @@ export interface components {
         };
         /** @description Bentuk dokumentasi respons slot unggah. */
         UploadSlotEnvelope: {
-            correlation_id?: string;
             data: components["schemas"]["UploadSlotDto"];
-            /** @example 2010000 */
-            response_code: string;
-            /** @example Berhasil dibuat */
-            response_description: string;
+            metadata: components["schemas"]["SuccessMetadata"];
         };
     };
     responses: never;
@@ -955,7 +915,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Akun belum memiliki profil. */
@@ -964,7 +924,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -973,7 +933,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1006,7 +966,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
@@ -1015,7 +975,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Akun belum memiliki profil. */
@@ -1024,7 +984,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Badan bukan JSON. */
@@ -1033,16 +1002,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Isian tidak valid per field (4220001), atau jumlah alamat melebihi batas. */
+            /** @description Isian tidak valid per field (1001), atau jumlah alamat melebihi batas. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1051,7 +1020,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1087,7 +1056,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
@@ -1096,7 +1065,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Alamat tidak ada atau bukan milik akun ini (KU-03). */
@@ -1105,7 +1074,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Badan bukan JSON. */
@@ -1114,16 +1092,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Isian tidak valid per field (4220001). */
+            /** @description Isian tidak valid per field (1001). */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1132,7 +1110,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1164,7 +1142,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Alamat tidak ada atau bukan milik akun ini (KU-03). */
@@ -1173,7 +1151,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1182,7 +1160,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1214,7 +1192,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Penerima layanan tidak ada atau bukan milik akun ini (KU-03). */
@@ -1223,7 +1201,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1232,7 +1210,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1268,7 +1246,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
@@ -1277,7 +1255,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Penerima layanan atau slot unggah tidak ada atau bukan milik akun ini (KU-03). */
@@ -1286,25 +1264,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 4090201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 4090202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 4090206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d). */
+            /** @description 3201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 3202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d). */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Berkas melebihi 5.242.880 byte. */
+            /** @description Berkas melebihi 5.242.880 byte, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
             413: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Jenis berkas menurut isinya bukan JPG/PNG, atau badan bukan JSON. */
@@ -1313,16 +1291,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description NIK bukan 16 digit angka (4220001), slot tidak valid, atau berkas belum diunggah. */
+            /** @description NIK bukan 16 digit angka (1001), slot tidak valid, atau berkas belum diunggah. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1331,7 +1309,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1363,7 +1341,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Penerima layanan tidak ada atau bukan milik akun ini (KU-03). */
@@ -1372,16 +1350,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Tidak ada pengajuan dokumen yang menunggu, atau keputusan Verifikator tersimpan lebih dulu (4090001). */
+            /** @description Tidak ada pengajuan dokumen yang menunggu, atau keputusan Verifikator tersimpan lebih dulu (3005). */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1390,7 +1368,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1398,7 +1376,7 @@ export interface operations {
     complaint_list: {
         parameters: {
             query?: {
-                /** @description Cursor dari `meta.next_cursor` halaman sebelumnya (UUID). */
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */
                 limit?: number;
@@ -1424,7 +1402,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Parameter tidak valid. */
@@ -1433,7 +1411,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1442,7 +1420,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1475,7 +1453,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
@@ -1484,7 +1462,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Akun belum memiliki data pasien. */
@@ -1493,7 +1471,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Badan bukan JSON. */
@@ -1502,7 +1489,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter). */
@@ -1511,16 +1498,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
+            /** @description Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
             429: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1529,7 +1516,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1561,7 +1548,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Tiket tidak ada atau bukan milik akun ini (KU-03). */
@@ -1570,7 +1557,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1579,7 +1566,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1615,7 +1602,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
@@ -1624,7 +1611,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Tiket tidak ada atau bukan milik akun ini (KU-03). */
@@ -1633,16 +1620,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 4091101: tiket sudah selesai lebih dari 7 hari; ajukan tiket baru (US-1104 AC3). 4090001: status berubah bersamaan. */
+            /** @description 3701: tiket sudah selesai lebih dari 7 hari; ajukan tiket baru (US-1104 AC3). 3005: status berubah bersamaan. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Badan bukan JSON. */
@@ -1651,7 +1647,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Teks kosong atau lebih dari 2000 karakter. */
@@ -1660,16 +1656,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Batas penggunaan tercapai (4290001): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
+            /** @description Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
             429: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1678,7 +1674,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1707,7 +1703,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Galat tak terduga. */
@@ -1716,7 +1712,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Belum ada versi teks yang berlaku atau layanan tidak tersedia. */
@@ -1725,7 +1721,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1758,7 +1754,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Badan bukan JSON. */
@@ -1767,7 +1772,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Format email tidak valid. */
@@ -1776,16 +1781,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Lebih dari batas per alamat IP (4290001). */
+            /** @description Lebih dari batas per alamat IP (1006). */
             429: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Galat tak terduga. */
@@ -1794,7 +1799,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia; coba lagi. */
@@ -1803,7 +1808,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1836,7 +1841,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
@@ -1845,25 +1850,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 4090206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation. */
+            /** @description 3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Ukuran melebihi 5.242.880 byte. */
+            /** @description Ukuran melebihi 5.242.880 byte, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
             413: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Jenis bukan image/jpeg atau image/png, atau badan bukan JSON. */
@@ -1872,7 +1877,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Isian tidak valid. */
@@ -1881,16 +1886,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Kuota slot unggah per akun terlampaui (4290001). */
+            /** @description Kuota slot unggah per akun terlampaui (1006). */
             429: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1899,7 +1904,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1928,7 +1933,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Akun belum memiliki profil. */
@@ -1937,7 +1942,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -1946,7 +1951,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -1979,7 +1984,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
@@ -1988,7 +1993,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Akun belum memiliki profil. */
@@ -1997,16 +2002,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (4090001). */
+            /** @description Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (3005). */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Badan bukan JSON. */
@@ -2015,16 +2029,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Isian tidak valid per field (4220001): nama, tanggal lahir (sah, rentang, usia minimum), jenis kelamin, nomor HP. */
+            /** @description Isian tidak valid per field (1001): nama, tanggal lahir (sah, rentang, usia minimum), jenis kelamin, nomor HP. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -2033,7 +2047,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -2066,7 +2080,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif. */
@@ -2075,7 +2089,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Akun belum memiliki profil. */
@@ -2084,16 +2098,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Sudah terkonfirmasi (4090001). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 4090001 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (4090206). */
+            /** @description Sudah terkonfirmasi (3005). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 3005 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (3206). */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Badan bukan JSON. */
@@ -2102,16 +2125,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Isian tidak valid per field (4220001). */
+            /** @description Isian tidak valid per field (1001). */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia. */
@@ -2120,7 +2143,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -2153,16 +2176,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Versi teks persetujuan sudah berganti; muat ulang teks (4090104). */
+            /** @description Versi teks persetujuan sudah berganti; muat ulang teks (3104). */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Badan bukan JSON. */
@@ -2171,7 +2203,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Isian tidak valid atau persetujuan wajib tidak dipilih. */
@@ -2180,7 +2212,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Batas laju per alamat IP terlampaui. */
@@ -2189,7 +2221,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Galat tak terduga. */
@@ -2198,7 +2230,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Layanan tidak tersedia; coba lagi. */
@@ -2207,7 +2239,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

@@ -8,7 +8,7 @@ use super::complaint_service::{
     ForwardView, HistoryView, MessageView, PatientTicketView, ReplyAccepted, StaffTicketView,
     TicketCreated, TicketSummary,
 };
-use crate::openapi::MetaSchema;
+use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use time::OffsetDateTime;
@@ -59,49 +59,12 @@ impl From<TicketStatusDto> for TicketStatus {
     }
 }
 
-/// Envelope sukses untuk dokumentasi OpenAPI (isi sebenarnya dibangun `envelope::Success`).
-macro_rules! envelope {
-    ($(#[$m:meta])* $name:ident, $data:ty, $code:literal, $desc:literal) => {
-        $(#[$m])*
-        #[derive(ToSchema)]
-        #[allow(dead_code)] // hanya untuk pembangkitan skema
-        pub(super) struct $name {
-            #[schema(example = $code)]
-            response_code: String,
-            #[schema(example = $desc)]
-            response_description: String,
-            data: $data,
-            #[schema(nullable = false)]
-            correlation_id: Option<String>,
-        }
-    };
-}
-
-/// Envelope daftar dengan `meta` cursor.
-macro_rules! list_envelope {
-    ($(#[$m:meta])* $name:ident, $item:ty) => {
-        $(#[$m])*
-        #[derive(ToSchema)]
-        #[allow(dead_code)] // hanya untuk pembangkitan skema
-        pub(super) struct $name {
-            #[schema(example = "2000000")]
-            response_code: String,
-            #[schema(example = "Berhasil")]
-            response_description: String,
-            data: Vec<$item>,
-            meta: MetaSchema,
-            #[schema(nullable = false)]
-            correlation_id: Option<String>,
-        }
-    };
-}
-
 /// Halaman daftar.
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub(super) struct PageParams {
-    /// Cursor dari `meta.next_cursor` halaman sebelumnya (UUID).
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (UUID).
     #[param(
         pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     )]
@@ -118,7 +81,7 @@ pub(super) struct PageParams {
 pub(super) struct QueueParams {
     /// Filter status; tanpa filter = semua tiket yang belum Selesai.
     pub(super) status: Option<TicketStatusDto>,
-    /// Cursor dari `meta.next_cursor` halaman sebelumnya (opaque; berisi nilai baris terakhir halaman itu).
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque; berisi nilai baris terakhir halaman itu).
     pub(super) cursor: Option<String>,
     /// Jumlah item (1-100, bawaan 20).
     #[param(minimum = 1, maximum = 100)]
@@ -500,52 +463,51 @@ pub(super) struct MessageCreatedDto {
     pub(super) message_id: String,
 }
 
-envelope!(
+envelope_schema!(
     /// Bentuk dokumentasi respons pembuatan tiket.
-    TicketCreatedEnvelope,
-    TicketCreatedDto,
-    "2010000",
-    "Berhasil dibuat"
+    TicketCreatedEnvelope {
+        data: TicketCreatedDto,
+        created
+    }
 );
-envelope!(
+envelope_schema!(
     /// Bentuk dokumentasi respons detail tiket pasien.
-    PatientTicketEnvelope,
-    PatientTicketDto,
-    "2000000",
-    "Berhasil"
+    PatientTicketEnvelope {
+        data: PatientTicketDto
+    }
 );
-envelope!(
+envelope_schema!(
     /// Bentuk dokumentasi respons balasan pasien.
-    ReplyEnvelope,
-    ReplyDto,
-    "2010000",
-    "Berhasil dibuat"
+    ReplyEnvelope {
+        data: ReplyDto,
+        created
+    }
 );
-envelope!(
+envelope_schema!(
     /// Bentuk dokumentasi respons detail tiket untuk Layanan Pelanggan.
-    StaffTicketEnvelope,
-    StaffTicketDto,
-    "2000000",
-    "Berhasil"
+    StaffTicketEnvelope {
+        data: StaffTicketDto
+    }
 );
-envelope!(
+envelope_schema!(
     /// Bentuk dokumentasi respons perubahan status.
-    StatusChangedEnvelope,
-    StatusChangedDto,
-    "2000000",
-    "Berhasil"
+    StatusChangedEnvelope {
+        data: StatusChangedDto
+    }
 );
-envelope!(
+envelope_schema!(
     /// Bentuk dokumentasi respons pencatatan pesan staf.
-    MessageCreatedEnvelope,
-    MessageCreatedDto,
-    "2010000",
-    "Berhasil dibuat"
+    MessageCreatedEnvelope {
+        data: MessageCreatedDto,
+        created
+    }
 );
-list_envelope!(
+envelope_schema!(
     /// Bentuk dokumentasi respons daftar ringkasan tiket.
-    TicketListEnvelope,
-    TicketSummaryDto
+    TicketListEnvelope {
+        page: TicketSummaryDto,
+        TicketListData
+    }
 );
 
 #[cfg(test)]

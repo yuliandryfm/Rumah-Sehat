@@ -1,4 +1,4 @@
-import { createPublicClient } from "@rs/api-client";
+import { bacaDaftar, bacaData, bacaHalaman, createPublicClient } from "@rs/api-client";
 import { KontenTidakTersedia, type HalamanSitus, type HasilDaftar, type KlienKonten, type Konten, type OpsiDaftar, type TeksSitusApi } from "./tipe.ts";
 
 const BATAS_WAKTU_MS = 5000;
@@ -43,13 +43,13 @@ export function buatKlienKontenApi(baseUrl: string, fetchFn?: typeof fetch): Kli
       const data = await bungkus(() =>
         klien.GET("/v1/public/content/pages/{site_page}", { params: { path: { site_page: halaman } }, signal: sinyal() }),
       );
-      return data === null ? null : pastikanKonten(data.data);
+      return data === null ? null : pastikanKonten(bacaData(data));
     },
     async ambilItem(id: string): Promise<Konten | null> {
       const data = await bungkus(() =>
         klien.GET("/v1/public/content/items/{content_id}", { params: { path: { content_id: id } }, signal: sinyal() }),
       );
-      return data === null ? null : pastikanKonten(data.data);
+      return data === null ? null : pastikanKonten(bacaData(data));
     },
     async daftar(opsi: OpsiDaftar = {}): Promise<HasilDaftar> {
       const data = await bungkus(() =>
@@ -65,14 +65,16 @@ export function buatKlienKontenApi(baseUrl: string, fetchFn?: typeof fetch): Kli
           signal: sinyal(),
         }),
       );
-      if (data === null || !Array.isArray(data.data)) throw new KontenTidakTersedia("bentuk respons daftar konten tidak valid");
-      return { item: data.data.map(pastikanKonten), kursorBerikut: data.meta.next_cursor ?? null };
+      if (bacaDaftar(data) === null) throw new KontenTidakTersedia("bentuk respons daftar konten tidak valid");
+      const halaman = bacaHalaman<unknown>(data);
+      return { item: halaman.items.map(pastikanKonten), kursorBerikut: halaman.nextCursor };
     },
     async teksSitus(): Promise<TeksSitusApi[]> {
       const data = await bungkus(() => klien.GET("/v1/public/content/site-texts", { signal: sinyal() }));
       // 404 tidak terjadi untuk endpoint ini; bentuk yang salah dianggap galat (pemanggil memakai teks bawaan).
-      if (data === null || !Array.isArray(data.data)) throw new KontenTidakTersedia("bentuk respons teks situs tidak valid");
-      return data.data;
+      const items = bacaDaftar(data);
+      if (items === null) throw new KontenTidakTersedia("bentuk respons teks situs tidak valid");
+      return items as TeksSitusApi[];
     },
   };
 }

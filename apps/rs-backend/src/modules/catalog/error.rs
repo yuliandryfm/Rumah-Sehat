@@ -4,22 +4,6 @@
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
 
-/// `4090501`: kode jenis layanan sudah dipakai jenis layanan lain yang belum dihapus.
-pub const SERVICE_CODE_TAKEN: ResponseCode =
-    ResponseCode::new("4090501", "Kode jenis layanan sudah dipakai");
-/// `4090502`: harga rekanan untuk pilihan layanan itu berubah bersamaan dengan permintaan lain (dua perubahan pada
-/// instan yang sama). Pengguna memuat ulang lalu mengulang.
-pub const PRICE_CHANGED_CONCURRENTLY: ResponseCode = ResponseCode::new(
-    "4090502",
-    "Harga rekanan untuk layanan ini baru saja berubah. Muat ulang lalu ulangi",
-);
-
-/// `4090503`: jenis layanan tidak dapat dihapus selama masih dipilih rekanan (pilihan layanan belum dicabut).
-pub const SERVICE_TYPE_IN_USE: ResponseCode = ResponseCode::new(
-    "4090503",
-    "Jenis layanan masih dipilih rekanan. Cabut pilihan layanan di rekanan lebih dulu",
-);
-
 /// Galat use case katalog.
 #[derive(Debug)]
 pub enum CatalogError {
@@ -27,15 +11,17 @@ pub enum CatalogError {
     BadRequest,
     /// Badan permintaan tanpa `Content-Type: application/json` (415).
     UnsupportedMediaType,
+    /// Badan JSON melewati batas ukuran (413 `1005`, KEPUTUSAN-789).
+    PayloadTooLarge,
     /// Rekanan, jenis layanan, atau pilihan layanan tidak ada atau sudah dihapus (404).
     NotFound,
-    /// Pemanggil tidak berhak atas use case ini walau lolos middleware (403, `4030001`; pertahanan berlapis).
+    /// Pemanggil tidak berhak atas use case ini walau lolos middleware (403, `2003`; pertahanan berlapis).
     Forbidden,
-    /// Kode jenis layanan sudah dipakai (409, `4090501`).
+    /// Kode jenis layanan sudah dipakai (409, `3501`).
     ServiceCodeTaken,
-    /// Jenis layanan masih dipilih rekanan sehingga tidak dapat dihapus (409, `4090503`).
+    /// Jenis layanan masih dipilih rekanan sehingga tidak dapat dihapus (409, `3503`).
     ServiceTypeInUse,
-    /// Perubahan harga bersamaan (409, `4090502`).
+    /// Perubahan harga bersamaan (409, `3502`).
     PriceChangedConcurrently,
     /// Masukan tidak valid (422).
     Validation(Vec<FieldError>),
@@ -53,6 +39,7 @@ impl fmt::Display for CatalogError {
         match self {
             Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
+            Self::PayloadTooLarge => f.write_str("permintaan terlalu besar"),
             Self::NotFound => f.write_str("data tidak ditemukan"),
             Self::Forbidden => f.write_str("tidak diizinkan"),
             Self::ServiceCodeTaken => f.write_str("kode jenis layanan sudah dipakai"),
@@ -73,11 +60,12 @@ impl ApiError for CatalogError {
         match self {
             Self::BadRequest => codes::BAD_REQUEST,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::NotFound => codes::NOT_FOUND,
             Self::Forbidden => codes::FORBIDDEN,
-            Self::ServiceCodeTaken => SERVICE_CODE_TAKEN,
-            Self::PriceChangedConcurrently => PRICE_CHANGED_CONCURRENTLY,
-            Self::ServiceTypeInUse => SERVICE_TYPE_IN_USE,
+            Self::ServiceCodeTaken => codes::SERVICE_CODE_TAKEN,
+            Self::PriceChangedConcurrently => codes::PRICE_CHANGED_CONCURRENTLY,
+            Self::ServiceTypeInUse => codes::SERVICE_TYPE_IN_USE,
             Self::Validation(_) => codes::INVALID,
             Self::Unchanged => codes::INTERNAL,
             Self::Database => codes::UNAVAILABLE,
@@ -123,16 +111,17 @@ mod tests {
     #[test]
     fn errors_map_to_registered_codes() {
         let cases = [
-            (CatalogError::BadRequest, "4000001"),
-            (CatalogError::UnsupportedMediaType, "4150001"),
-            (CatalogError::NotFound, "4040001"),
-            (CatalogError::Forbidden, "4030001"),
-            (CatalogError::ServiceCodeTaken, "4090501"),
-            (CatalogError::PriceChangedConcurrently, "4090502"),
-            (CatalogError::ServiceTypeInUse, "4090503"),
-            (CatalogError::Validation(vec![]), "4220001"),
-            (CatalogError::Database, "5030001"),
-            (CatalogError::Internal("x"), "5000001"),
+            (CatalogError::BadRequest, "1003"),
+            (CatalogError::UnsupportedMediaType, "1004"),
+            (CatalogError::PayloadTooLarge, "1005"),
+            (CatalogError::NotFound, "3001"),
+            (CatalogError::Forbidden, "2003"),
+            (CatalogError::ServiceCodeTaken, "3501"),
+            (CatalogError::PriceChangedConcurrently, "3502"),
+            (CatalogError::ServiceTypeInUse, "3503"),
+            (CatalogError::Validation(vec![]), "1001"),
+            (CatalogError::Database, "9003"),
+            (CatalogError::Internal("x"), "9001"),
         ];
         for (e, code) in cases {
             assert_eq!(e.response_code().as_str(), code);

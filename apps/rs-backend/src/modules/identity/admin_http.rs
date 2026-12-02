@@ -2,7 +2,7 @@
 //! Setiap rute berkebijakan Super Admin (`policy::manage_admins`); token, status akun, sesi, dan sub-peran
 //! ditegakkan middleware `authz` sebelum handler, lalu use case membaca ulang hak Super Admin dari database di
 //! dalam transaksi berkunci (M-13). Handler hanya mengurai DTO, memanggil satu fungsi use case, dan memetakan
-//! hasil ke envelope ADR-023.
+//! hasil ke envelope ADR-034.
 //!
 //! Cakupan: daftar akun dan ganti sub-peran. Pembuatan akun dan penonaktifan lewat HTTP menunggu langkah 5
 //! ADR-030 (TD-26: `api` tidak boleh memegang klien `manage-users`); `AdminAccounts` untuk `api` dipasang
@@ -14,7 +14,7 @@ use super::error::IdentityError;
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use audit::{AuditContext, Source, SourceComponent};
 use authz::{AccountStatus, AdminSubRole, PolicyRouter, Principal};
 use axum::Extension;
@@ -173,31 +173,20 @@ pub(super) struct SubRolesChangedDto {
     revoked: Vec<SubRoleDto>,
 }
 
-/// Bentuk dokumentasi respons daftar akun admin.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct AdminAccountsEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: Vec<AdminAccountDto>,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar akun admin.
+    AdminAccountsEnvelope {
+        items: AdminAccountDto,
+        AdminAccountsData
+    }
+);
 
-/// Bentuk dokumentasi respons ganti sub-peran.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct SubRolesChangedEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: SubRolesChangedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons ganti sub-peran.
+    SubRolesChangedEnvelope {
+        data: SubRolesChangedDto
+    }
+);
 
 fn fail(state: &AppState, cid: CorrelationId, e: IdentityError) -> Response {
     if matches!(e, IdentityError::Database | IdentityError::Audit) {
@@ -214,6 +203,14 @@ fn ok<T: Serialize>(cid: CorrelationId, d: T) -> Response {
     r
 }
 
+/// Daftar tanpa paginasi.
+fn list<T: Serialize>(cid: CorrelationId, d: Vec<T>) -> Response {
+    let mut r = ApiSuccess(Success::list(d).with_correlation_id(cid)).into_response();
+    r.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
 /// Use case terpasang; tidak = `503` (gagal tertutup).
 fn accounts(state: &AppState) -> Result<&AdminAccounts, IdentityError> {
     state.admin_accounts().ok_or_else(|| {
@@ -224,6 +221,7 @@ fn accounts(state: &AppState) -> Result<&AdminAccounts, IdentityError> {
 
 fn body_error(e: &JsonRejection) -> IdentityError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => IdentityError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => IdentityError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => IdentityError::Invalid(vec![FieldError::new(
             "$",
@@ -243,9 +241,9 @@ fn body_error(e: &JsonRejection) -> IdentityError {
     security(("bearer" = [])),
     responses(
         (status = 200, description = "Semua akun admin yang belum dihapus.", body = AdminAccountsEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn list_admin_accounts(
@@ -259,7 +257,7 @@ async fn list_admin_accounts(
     };
     let caller = principal.account_id();
     match svc.list_admins(caller).await {
-        Ok(rows) => ok(
+        Ok(rows) => list(
             cid,
             rows.into_iter()
                 .map(|r| account_dto(r, caller))
@@ -282,15 +280,16 @@ async fn list_admin_accounts(
     request_body(content = ChangeSubRolesRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Sub-peran diganti.", body = SubRolesChangedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Akun admin tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090101: mengubah sub-peran akun sendiri. 4090103: Auditor aktif terakhir (4090102 tidak dapat terjadi di rute ini: pelaku selalu tetap Super Admin). 4090001: akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Sub-peran kosong, tidak berubah, Auditor digabung sub-peran lain, atau NIK staf tidak valid atau kurang.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun admin tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3101: mengubah sub-peran akun sendiri. 3103: Auditor aktif terakhir (3102 tidak dapat terjadi di rute ini: pelaku selalu tetap Super Admin). 3005: akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Sub-peran kosong, tidak berubah, Auditor digabung sub-peran lain, atau NIK staf tidak valid atau kurang.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn change_sub_roles(

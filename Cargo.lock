@@ -1073,6 +1073,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ledger-store"
+version = "0.1.0"
+dependencies = [
+ "audit",
+ "foundation",
+ "ledger",
+ "sqlx",
+ "time",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1520,6 +1531,7 @@ dependencies = [
  "hyper-util",
  "image",
  "ledger",
+ "ledger-store",
  "object-storage",
  "observability",
  "otp-relay",

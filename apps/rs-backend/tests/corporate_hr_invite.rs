@@ -242,7 +242,10 @@ impl World {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"].as_str().unwrap_or("").to_string()
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 fn new_email() -> String {
@@ -271,7 +274,7 @@ async fn active_hr_invites_a_colleague_bound_to_its_own_company() {
     let r = w.invite(&a, &mixed).await;
     assert_eq!(r.status, 202, "{}", r.body);
     assert_eq!(r.header("cache-control"), Some("no-store"));
-    assert_eq!(code(&r), "2020000");
+    assert_eq!(code(&r), "0000");
     assert_eq!(r.json()["data"], json!({ "status": "processing" }));
 
     let ids = w.account_by_email(&mixed).await;
@@ -405,7 +408,7 @@ async fn active_hr_invites_a_colleague_bound_to_its_own_company() {
     // Daftar: undangan tampil "diproses" untuk pemanggil; perusahaan lain tidak melihatnya.
     let list = w.get(&a, LIST).await;
     assert_eq!(list.status, 200, "{}", list.body);
-    let row = list.json()["data"]
+    let row = list.json()["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -417,6 +420,7 @@ async fn active_hr_invites_a_colleague_bound_to_its_own_company() {
     assert_eq!(row["is_self"], false);
     let foreign_list = w.get(&foreign, LIST).await;
     assert!(!foreign_list.body.contains(&mixed.to_lowercase()));
+    common::assert_sukses("POST", "/v1/corporate/member-invitations");
 }
 
 // trace: ADR-030 butir 7, P30-2 (KEPUTUSAN-303): email yang sudah dipakai dijawab SAMA dengan undangan baru,
@@ -594,9 +598,9 @@ async fn invitations_are_rejected_for_missing_tokens_other_realms_inactive_hr_an
         assert_eq!(r.status, 401, "{auth}: {}", r.body);
     }
     let r = w.invite(&inactive, &email).await;
-    assert_eq!((r.status, code(&r)), (401, "4010002".to_string()));
+    assert_eq!((r.status, code(&r)), (401, "2004".to_string()));
     let r = w.invite(&pending_hr, &email).await;
-    assert_eq!((r.status, code(&r)), (403, "4030001".to_string()));
+    assert_eq!((r.status, code(&r)), (403, "2003".to_string()));
     assert_eq!(
         w.counts(&[client, pending_client]).await,
         before,
@@ -627,7 +631,7 @@ async fn a_hr_deactivated_by_a_colleague_can_no_longer_invite() {
     let r = w.invite(&b, &email).await;
     assert_eq!(
         (r.status, code(&r)),
-        (401, "4010002".to_string()),
+        (401, "2004".to_string()),
         "{}",
         r.body
     );
@@ -705,7 +709,7 @@ async fn invalid_bodies_and_injected_company_ids_are_rejected_without_effect() {
         let r = common::request_json(w.addr, "POST", INVITE, &[&auth], &body).await;
         assert_eq!(
             (r.status, code(&r)),
-            (422, "4220001".to_string()),
+            (422, "1001".to_string()),
             "{body}: {}",
             r.body
         );
@@ -764,7 +768,7 @@ async fn provisioning_invitee_cannot_be_deactivated_until_the_worker_adopted_the
     let r = common::request(w.addr, "POST", &deactivate_path(member), &[&w.bearer(&a)]).await;
     assert_eq!(
         (r.status, code(&r)),
-        (409, "4090001".to_string()),
+        (409, "3005".to_string()),
         "{}",
         r.body
     );
@@ -795,7 +799,7 @@ async fn provisioning_invitee_cannot_be_deactivated_until_the_worker_adopted_the
     .await
     .unwrap();
     let list = w.get(&a, LIST).await;
-    let row = list.json()["data"]
+    let row = list.json()["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -805,4 +809,76 @@ async fn provisioning_invitee_cannot_be_deactivated_until_the_worker_adopted_the
     assert_eq!(row["status"], "pending_activation");
     let r = common::request(w.addr, "POST", &deactivate_path(member), &[&w.bearer(&a)]).await;
     assert_eq!(r.status, 200, "{}", r.body);
+}
+
+/// Batas badan JSON ekstraktor axum (`DefaultBodyLimit` bawaan, axum-core 0.5.6 `DEFAULT_LIMIT` = 2.097.152 byte).
+const JSON_LIMIT: usize = 2_097_152;
+
+/// `body` sebagai teks JSON yang diberi spasi di akhir hingga tepat `len` byte (spasi = whitespace JSON yang sah).
+fn padded(body: &Value, len: usize) -> Vec<u8> {
+    let mut b = body.to_string().into_bytes();
+    assert!(b.len() < len);
+    b.resize(len, b' ');
+    b
+}
+
+// trace: KEPUTUSAN-789, TD-151 (JSON melewati batas = 413 `1005`; galat baca lain tetap 400 `1003`), US-1904 AC1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_invitation_body_is_413_1005_without_effect_and_other_read_errors_stay_400() {
+    let w = world().await;
+    let client = insert_client(&w.app, "active").await;
+    let a = insert_hr(&w.app, client, "active").await;
+    let auth = w.bearer(&a);
+    let json_headers = [auth.as_str(), "Content-Type: application/json"];
+    let before = w.counts(&[client]).await;
+
+    // Satu byte melewati batas: 413, rc 1005, data kosong, tanpa efek.
+    let over = new_email();
+    let r = common::request_with_body(
+        w.addr,
+        "POST",
+        INVITE,
+        &json_headers,
+        Some(&padded(&json!({ "email": over }), JSON_LIMIT + 1)),
+    )
+    .await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (413, "1005".to_string()),
+        "{}",
+        r.body
+    );
+    assert_eq!(r.json()["data"], json!({}));
+    assert!(w.account_by_email(&over).await.is_empty());
+    assert_eq!(w.counts(&[client]).await, before, "tanpa efek");
+
+    // Tepat di batas: dibaca dan diproses seperti biasa.
+    let at = new_email();
+    let r = common::request_with_body(
+        w.addr,
+        "POST",
+        INVITE,
+        &json_headers,
+        Some(&padded(&json!({ "email": at }), JSON_LIMIT)),
+    )
+    .await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (202, "0000".to_string()),
+        "{}",
+        r.body
+    );
+    assert_eq!(w.account_by_email(&at).await.len(), 1);
+
+    // Negatif: JSON rusak tepat di batas tetap 400 `1003`, bukan 413.
+    let mut broken = b"{\"email\": ".to_vec();
+    broken.resize(JSON_LIMIT, b'x');
+    let r = common::request_with_body(w.addr, "POST", INVITE, &json_headers, Some(&broken)).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (400, "1003".to_string()),
+        "{}",
+        r.body
+    );
+    common::assert_gagal("POST", INVITE);
 }

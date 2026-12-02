@@ -8,10 +8,10 @@
 //! - [`CorporateScope`] hanya dibangun crate ini (field privat). Repository modul Korporat menerimanya
 //!   sebagai parameter wajib, sehingga tidak ada query data perusahaan tanpa cakupan (pola KEPUTUSAN-128,
 //!   seperti [`crate::OwnedCareRecipient`]).
-//! - Keputusan per permintaan ([`decide`]): tanpa keanggotaan aktif `401` `4010001`; perusahaan nonaktif
-//!   `401` `4010002` (US-1904 AC5, US-1916 AC2, KU-10: layar "Akun nonaktif"); perusahaan menunggu
+//! - Keputusan per permintaan ([`decide`]): tanpa keanggotaan aktif `401` `2001`; perusahaan nonaktif
+//!   `401` `2004` (US-1904 AC5, US-1916 AC2, KU-10: layar "Akun nonaktif"); perusahaan menunggu
 //!   verifikasi atau ditolak hanya lolos endpoint [`CorporateAccess::AnyVerificationState`] (US-1901 AC6),
-//!   endpoint lain `403` `4030001`.
+//!   endpoint lain `403` `2003`.
 //! - Objek milik perusahaan lain dijawab `404` identik dengan objek tidak ada ([`corporate_object`],
 //!   US-1904 AC3, KU-03), dan percobaannya dicatat di latar belakang (security log `access_denied`
 //!   `foreign_resource_id`).

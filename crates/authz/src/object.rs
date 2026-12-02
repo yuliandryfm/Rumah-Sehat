@@ -1,6 +1,6 @@
 //! Keputusan atas objek di tingkat service (ADR-012 butir 1 dan 4, KU-03, coding-standards §3.4, §5.4).
 //!
-//! Objek yang tidak boleh diakses dijawab persis seperti objek yang tidak ada (`404` `4040001`).
+//! Objek yang tidak boleh diakses dijawab persis seperti objek yang tidak ada (`404` `3001`).
 //! Percobaannya dicatat di latar belakang lewat [`crate::DenialSink`] (security log `access_denied`
 //! `foreign_resource_id`; data sensitif juga event audit E-05 hasil gagal), tanpa menambah waktu tanggap
 //! jalur penolakan (F1-T38, TD-15 Low).
@@ -183,7 +183,7 @@ pub fn care_recipient_access(
     Err(AuthzError::NotFound)
 }
 
-/// Penolakan aksi yang dikenal tetapi tidak diizinkan untuk peran pemanggil (`403` `4030001`), dengan
+/// Penolakan aksi yang dikenal tetapi tidak diizinkan untuk peran pemanggil (`403` `2003`), dengan
 /// security log `access_denied` (`role_not_allowed`). Untuk aturan peran yang hanya dapat diputuskan
 /// di service (misalnya pemisahan tugas ADR-012 butir 7). Keberadaan fungsinya tidak rahasia, jadi
 /// dicatat langsung.

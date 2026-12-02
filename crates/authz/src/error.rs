@@ -6,9 +6,9 @@ use std::fmt;
 /// Penolakan otorisasi di tingkat service (ADR-012 butir 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthzError {
-    /// Aksi dikenal tetapi peran tidak diizinkan → `403` `4030001`.
+    /// Aksi dikenal tetapi peran tidak diizinkan → `403` `2003`.
     Forbidden,
-    /// Objek tidak ada **atau** tidak boleh diakses → `404` `4040001` dengan isi identik (KU-03).
+    /// Objek tidak ada **atau** tidak boleh diakses → `404` `3001` dengan isi identik (KU-03).
     NotFound,
 }
 

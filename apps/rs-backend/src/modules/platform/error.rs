@@ -67,13 +67,13 @@ mod tests {
     #[test]
     fn errors_map_to_registered_codes() {
         let cases = [
-            (FileError::NotFound, "4040001"),
-            (FileError::TooLarge, "4130001"),
-            (FileError::UnsupportedType, "4150001"),
-            (FileError::Validation(vec![]), "4220001"),
-            (FileError::StorageUnavailable, "5030001"),
-            (FileError::Busy, "5030001"),
-            (FileError::Internal("x"), "5000001"),
+            (FileError::NotFound, "3001"),
+            (FileError::TooLarge, "1005"),
+            (FileError::UnsupportedType, "1004"),
+            (FileError::Validation(vec![]), "1001"),
+            (FileError::StorageUnavailable, "9003"),
+            (FileError::Busy, "9003"),
+            (FileError::Internal("x"), "9001"),
         ];
         for (e, code) in cases {
             assert_eq!(e.response_code().as_str(), code);

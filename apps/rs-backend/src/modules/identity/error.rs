@@ -1,33 +1,17 @@
 //! Galat modul `identity` dan pemetaannya ke kode terdaftar (coding-standards §3.2,
 //! docs/05-response-codes.md §3 dan §6 modul 01).
 //!
-//! Kode spesifik modul (F1-T65, US-208): `4090101` aksi atas akun sendiri (AC3, AC5), `4090102` Super Admin
-//! aktif terakhir (AC2), `4090103` Auditor aktif terakhir (AC7). Pemisahan tugas Auditor (AC6) memakai
-//! `4220001` dengan galat isian `sub_roles`/`auditor_exclusive`.
+//! Kode spesifik modul (F1-T65, US-208): `3101` aksi atas akun sendiri (AC3, AC5), `3102` Super Admin
+//! aktif terakhir (AC2), `3103` Auditor aktif terakhir (AC7). Pemisahan tugas Auditor (AC6) memakai
+//! `1001` dengan galat isian `sub_roles`/`auditor_exclusive`.
 //!
-//! F1-T107 (US-1904 AC2): HR menonaktifkan dirinya sendiri memakai `4090101` yang sama `[ASUMSI]`; HR aktif
-//! terakhir perusahaan `4090105`.
+//! F1-T107 (US-1904 AC2): HR menonaktifkan dirinya sendiri memakai `3101` yang sama `[ASUMSI]`; HR aktif
+//! terakhir perusahaan `3105`.
 
 use super::admin_domain::AdminRuleViolation;
 use super::corporate_hr_domain::HrRuleViolation;
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
-
-/// `4090101`: admin mengubah sub-peran atau menonaktifkan akunnya sendiri (US-208 AC3, AC5).
-pub const SELF_ACTION_REJECTED: ResponseCode =
-    ResponseCode::new("4090101", "Aksi atas akun sendiri tidak diizinkan");
-/// `4090102`: Super Admin aktif terakhir (US-208 AC2).
-pub const LAST_SUPER_ADMIN: ResponseCode =
-    ResponseCode::new("4090102", "Super Admin aktif terakhir tidak dapat dicabut");
-/// `4090103`: Auditor aktif terakhir (US-208 AC7).
-pub const LAST_AUDITOR: ResponseCode =
-    ResponseCode::new("4090103", "Auditor aktif terakhir tidak dapat dicabut");
-
-/// `4090105`: HR aktif terakhir perusahaan (US-1904 AC2).
-pub const LAST_ACTIVE_CORPORATE_HR: ResponseCode = ResponseCode::new(
-    "4090105",
-    "HR aktif terakhir perusahaan tidak dapat dinonaktifkan",
-);
 
 /// Galat use case identitas, sesi, dan akun admin.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +34,8 @@ pub enum IdentityError {
     BadRequest,
     /// Badan permintaan tanpa `Content-Type: application/json` (415).
     UnsupportedMediaType,
+    /// Badan JSON melewati batas ukuran (413 `1005`, KEPUTUSAN-789).
+    PayloadTooLarge,
     /// Keycloak menolak atau tidak dapat dihubungi (502). Perubahan yang sudah di-commit tetap berlaku;
     /// langkah Keycloak dicoba ulang (lihat dokumentasi use case).
     IdentityProvider,
@@ -69,6 +55,7 @@ impl fmt::Display for IdentityError {
             Self::Invalid(_) => f.write_str("isian tidak valid"),
             Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
+            Self::PayloadTooLarge => f.write_str("permintaan terlalu besar"),
             Self::IdentityProvider => f.write_str("Keycloak gagal"),
             Self::Audit => f.write_str("pencatatan audit gagal"),
         }
@@ -90,6 +77,7 @@ impl IdentityError {
             Self::Invalid(_) => "invalid",
             Self::BadRequest => "bad_request",
             Self::UnsupportedMediaType => "unsupported_media_type",
+            Self::PayloadTooLarge => "payload_too_large",
             Self::IdentityProvider => "identity_provider",
             Self::Audit => "audit",
         }
@@ -132,10 +120,11 @@ impl ApiError for IdentityError {
             Self::Invalid(_) => codes::INVALID,
             Self::BadRequest => codes::BAD_REQUEST,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::IdentityProvider => codes::UPSTREAM_BAD_GATEWAY,
             Self::HrRule(v) => match v {
-                HrRuleViolation::SelfDeactivation => SELF_ACTION_REJECTED,
-                HrRuleViolation::LastActiveHr => LAST_ACTIVE_CORPORATE_HR,
+                HrRuleViolation::SelfDeactivation => codes::SELF_ACTION_REJECTED,
+                HrRuleViolation::LastActiveHr => codes::LAST_ACTIVE_CORPORATE_HR,
                 HrRuleViolation::TargetInactive | HrRuleViolation::TargetProvisioning => {
                     codes::STATUS_CONFLICT
                 }
@@ -145,10 +134,10 @@ impl ApiError for IdentityError {
             },
             Self::AdminRule(v) => match v {
                 AdminRuleViolation::SelfRoleChange | AdminRuleViolation::SelfDeactivation => {
-                    SELF_ACTION_REJECTED
+                    codes::SELF_ACTION_REJECTED
                 }
-                AdminRuleViolation::LastSuperAdmin => LAST_SUPER_ADMIN,
-                AdminRuleViolation::LastAuditor => LAST_AUDITOR,
+                AdminRuleViolation::LastSuperAdmin => codes::LAST_SUPER_ADMIN,
+                AdminRuleViolation::LastAuditor => codes::LAST_AUDITOR,
                 AdminRuleViolation::ActorNotSuperAdmin => codes::FORBIDDEN,
                 AdminRuleViolation::TargetInactive
                 | AdminRuleViolation::SuperAdminExists
@@ -169,10 +158,6 @@ impl ApiError for IdentityError {
     }
 }
 
-/// Versi teks persetujuan yang dikirim pendaftar bukan versi berlaku (docs/05-response-codes.md §6, modul 01).
-pub const CONSENT_OUTDATED: ResponseCode =
-    ResponseCode::new("4090104", "Versi teks persetujuan sudah berganti");
-
 /// Galat pendaftaran pasien dan kirim ulang verifikasi (F1-T50, F1-T51).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RegistrationError {
@@ -180,11 +165,13 @@ pub enum RegistrationError {
     BadRequest,
     /// Badan bukan JSON (415).
     UnsupportedMediaType,
+    /// Badan JSON melewati batas ukuran (413 `1005`, KEPUTUSAN-789).
+    PayloadTooLarge,
     /// Batas laju per alamat IP (429).
     RateLimited,
     /// Isian tidak valid (422), termasuk persetujuan wajib tidak dipilih (US-101 AC4).
     Validation(Vec<FieldError>),
-    /// Versi teks persetujuan atau butirnya bukan milik versi berlaku (409 `4090104`); klien memuat ulang teks.
+    /// Versi teks persetujuan atau butirnya bukan milik versi berlaku (409 `3104`); klien memuat ulang teks.
     ConsentOutdated,
     /// Keycloak, database, atau teks persetujuan tidak tersedia (503); dapat dicoba lagi (KU-02).
     Unavailable,
@@ -195,6 +182,7 @@ impl fmt::Display for RegistrationError {
         f.write_str(match self {
             Self::BadRequest => "permintaan tidak dapat dibaca",
             Self::UnsupportedMediaType => "jenis media tidak didukung",
+            Self::PayloadTooLarge => "permintaan terlalu besar",
             Self::RateLimited => "batas laju",
             Self::Validation(_) => "data tidak valid",
             Self::ConsentOutdated => "versi teks persetujuan berganti",
@@ -210,9 +198,10 @@ impl ApiError for RegistrationError {
         match self {
             Self::BadRequest => codes::BAD_REQUEST,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::Validation(_) => codes::INVALID,
-            Self::ConsentOutdated => CONSENT_OUTDATED,
+            Self::ConsentOutdated => codes::CONSENT_OUTDATED,
             Self::Unavailable => codes::UNAVAILABLE,
         }
     }
@@ -232,12 +221,13 @@ mod tests {
     #[test]
     fn registration_errors_map_to_registered_codes() {
         for (e, code) in [
-            (RegistrationError::BadRequest, "4000001"),
-            (RegistrationError::UnsupportedMediaType, "4150001"),
-            (RegistrationError::RateLimited, "4290001"),
-            (RegistrationError::Validation(vec![]), "4220001"),
-            (RegistrationError::ConsentOutdated, "4090104"),
-            (RegistrationError::Unavailable, "5030001"),
+            (RegistrationError::BadRequest, "1003"),
+            (RegistrationError::UnsupportedMediaType, "1004"),
+            (RegistrationError::PayloadTooLarge, "1005"),
+            (RegistrationError::RateLimited, "1006"),
+            (RegistrationError::Validation(vec![]), "1001"),
+            (RegistrationError::ConsentOutdated, "3104"),
+            (RegistrationError::Unavailable, "9003"),
         ] {
             assert_eq!(e.response_code().as_str(), code);
         }
@@ -245,42 +235,43 @@ mod tests {
 
     #[test]
     fn errors_map_to_registered_codes() {
-        assert_eq!(IdentityError::Database.response_code().as_str(), "5030001");
+        assert_eq!(IdentityError::Database.response_code().as_str(), "9003");
         assert_eq!(
             IdentityError::CacheUnavailable.response_code().as_str(),
-            "5030001"
+            "9003"
         );
         assert_eq!(
             IdentityError::InvalidRevocation.response_code().as_str(),
-            "5000001"
+            "9001"
         );
         let code = |v: AdminRuleViolation| IdentityError::from(v).response_code().as_str();
-        assert_eq!(code(AdminRuleViolation::SelfRoleChange), "4090101");
-        assert_eq!(code(AdminRuleViolation::SelfDeactivation), "4090101");
-        assert_eq!(code(AdminRuleViolation::LastSuperAdmin), "4090102");
-        assert_eq!(code(AdminRuleViolation::LastAuditor), "4090103");
-        assert_eq!(code(AdminRuleViolation::ActorNotSuperAdmin), "4030001");
-        assert_eq!(code(AdminRuleViolation::TargetInactive), "4090001");
-        assert_eq!(code(AdminRuleViolation::AuditorNotExclusive), "4220001");
-        assert_eq!(IdentityError::NotFound.response_code().as_str(), "4040001");
+        assert_eq!(code(AdminRuleViolation::SelfRoleChange), "3101");
+        assert_eq!(code(AdminRuleViolation::SelfDeactivation), "3101");
+        assert_eq!(code(AdminRuleViolation::LastSuperAdmin), "3102");
+        assert_eq!(code(AdminRuleViolation::LastAuditor), "3103");
+        assert_eq!(code(AdminRuleViolation::ActorNotSuperAdmin), "2003");
+        assert_eq!(code(AdminRuleViolation::TargetInactive), "3005");
+        assert_eq!(code(AdminRuleViolation::AuditorNotExclusive), "1001");
+        assert_eq!(IdentityError::NotFound.response_code().as_str(), "3001");
         let hr = |v: HrRuleViolation| IdentityError::HrRule(v).response_code().as_str();
-        assert_eq!(hr(HrRuleViolation::SelfDeactivation), "4090101");
-        assert_eq!(hr(HrRuleViolation::LastActiveHr), "4090105");
-        assert_eq!(hr(HrRuleViolation::TargetInactive), "4090001");
-        assert_eq!(hr(HrRuleViolation::TargetProvisioning), "4090001");
+        assert_eq!(hr(HrRuleViolation::SelfDeactivation), "3101");
+        assert_eq!(hr(HrRuleViolation::LastActiveHr), "3105");
+        assert_eq!(hr(HrRuleViolation::TargetInactive), "3005");
+        assert_eq!(hr(HrRuleViolation::TargetProvisioning), "3005");
+        assert_eq!(IdentityError::BadRequest.response_code().as_str(), "1003");
         assert_eq!(
-            IdentityError::BadRequest.response_code().as_str(),
-            "4000001"
+            IdentityError::PayloadTooLarge.response_code().as_str(),
+            "1005"
         );
         assert_eq!(
             IdentityError::UnsupportedMediaType.response_code().as_str(),
-            "4150001"
+            "1004"
         );
-        assert_eq!(hr(HrRuleViolation::TargetNotFound), "4040001");
-        assert_eq!(hr(HrRuleViolation::ActorNotActive), "4010001");
+        assert_eq!(hr(HrRuleViolation::TargetNotFound), "3001");
+        assert_eq!(hr(HrRuleViolation::ActorNotActive), "2001");
         assert_eq!(
             IdentityError::IdentityProvider.response_code().as_str(),
-            "5020001"
+            "4002"
         );
     }
 
@@ -302,12 +293,13 @@ mod tests {
     #[test]
     fn specific_codes_belong_to_module_01_and_match_http() {
         for c in [
-            SELF_ACTION_REJECTED,
-            LAST_SUPER_ADMIN,
-            LAST_AUDITOR,
-            LAST_ACTIVE_CORPORATE_HR,
+            codes::SELF_ACTION_REJECTED,
+            codes::LAST_SUPER_ADMIN,
+            codes::LAST_AUDITOR,
+            codes::LAST_ACTIVE_CORPORATE_HR,
         ] {
-            assert!(c.as_str().starts_with("40901"), "{}", c.as_str());
+            assert!(c.as_str().starts_with("31"), "{}", c.as_str());
+            assert_eq!(c.http_status().as_u16(), 409, "{}", c.as_str());
         }
     }
 }

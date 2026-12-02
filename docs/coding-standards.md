@@ -81,7 +81,7 @@ Aturan:
 | Crate bersama | Tanggung jawab | Modul kritis |
 | --- | --- | --- |
 | `foundation` | `Clock`, `new_id()` UUIDv7, `Idr`, `CorrelationId`, `Sensitive<T>` | Tidak (tetapi `Sensitive<T>` dipakai modul T1) |
-| `envelope` | Tipe respons sukses/galat ADR-023, `ResponseCode`, trait pemetaan galat ke HTTP | Tidak |
+| `envelope` | Tipe respons sukses/galat ADR-034, `ResponseCode`, trait pemetaan galat ke HTTP | Tidak |
 | `authz` | Registri kebijakan per endpoint, evaluasi peran + relasi, tipe cakupan tenant | **T1** (ADR-012) |
 | `audit` | Tipe event E-01–E-17, masking, penulisan ke `audit_outbox`, logika relay dan hash berantai | **T1** (ADR-009) |
 | `crypto` | AES-256-GCM, HMAC-SHA256, SHA-256, RNG, wadah DEK, klien Transit OpenBao, cache DEK | **T1** (ADR-013) |
@@ -105,7 +105,7 @@ Tanggung jawab per lapis:
 
 | Lapis | Boleh | Dilarang |
 | --- | --- | --- |
-| **Handler** (`http.rs`) | Mengambil konteks autentikasi dari ekstraktor; deserialisasi dan validasi bentuk DTO (§5.1); memanggil satu fungsi service; memetakan hasil ke envelope ADR-023; anotasi OpenAPI (utoipa `[SRC-168]`) | SQL, membuka transaksi, logika bisnis, keputusan otorisasi relasi, memanggil modul lain langsung |
+| **Handler** (`http.rs`) | Mengambil konteks autentikasi dari ekstraktor; deserialisasi dan validasi bentuk DTO (§5.1); memanggil satu fungsi service; memetakan hasil ke envelope ADR-034; anotasi OpenAPI (utoipa `[SRC-168]`) | SQL, membuka transaksi, logika bisnis, keputusan otorisasi relasi, memanggil modul lain langsung |
 | **Service** (`service.rs`) | Validasi domain; pemeriksaan relasi lewat `authz`; satu transaksi per use case (§5.2); memanggil repository modulnya sendiri dan `api` modul lain; menulis event audit dan outbox; enkripsi/dekripsi lewat `crypto` | SQL langsung, membaca tabel modul lain, mengetahui tipe HTTP (status, header) |
 | **Repository** (`repo.rs`) | Query sqlx yang diperiksa saat compile `[SRC-166]`; memetakan baris ke tipe domain; filter default `deleted_at IS NULL` (ADR-003) | Logika bisnis, memanggil service, mengakses tabel milik modul lain |
 | **Domain** (`domain.rs`) | Tipe dan aturan murni (transisi status, perhitungan harga) tanpa I/O | I/O apa pun, jam sistem langsung (§5.7) |
@@ -116,7 +116,7 @@ Dependensi hanya mengalir ke bawah: handler → service → repository. Reposito
 
 Setiap modul bisnis di `docs/04-arsitektur.md` §3 menjadi satu modul Rust di `apps/rs-backend/src/modules/`. Nama modul bahasa Inggris snake_case `[KEPUTUSAN-111]`:
 
-| Modul arsitektur §3 | Modul Rust | Kode modul `response_code` `[KEPUTUSAN-84]` |
+| Modul arsitektur §3 | Modul Rust | Kode modul `rc` `[KEPUTUSAN-84]` |
 | --- | --- | --- |
 | Identitas dan akses | `identity` | 01 |
 | Profil dan verifikasi | `profile` | 02 |
@@ -227,7 +227,7 @@ mobile/
   packages/
     rs_api_client/              // klien API Dart hasil generate dari openapi/ (generator dipilih Tahap 8)
     rs_auth/                    // flutter_appauth + flutter_secure_storage + penyegaran token
-    rs_core/                    // pembacaan envelope ADR-023, pemetaan response_code, Clock, pembungkus crash report
+    rs_core/                    // pembacaan envelope ADR-034, pemetaan rc, Clock, pembungkus crash report
     rs_realtime/                // klien WebSocket (web_socket_channel) + penyambungan ulang
     rs_design/                  // komponen dan token desain (Tahap 6)
 ```
@@ -237,7 +237,7 @@ Nama paket bersama memakai awalan `rs_` `[KEPUTUSAN-116]`. Pustaka mengikuti `[K
 Aturan lapisan:
 
 - `presentation` hanya memanggil `data` lewat provider; **dilarang** memanggil `rs_api_client` atau dio langsung dari widget.
-- `data` adalah satu-satunya lapis yang tahu bentuk DTO API dan `response_code`.
+- `data` adalah satu-satunya lapis yang tahu bentuk DTO API dan `rc`.
 - Fitur di satu aplikasi **dilarang** mengimpor fitur lain secara langsung; yang dipakai bersama dipindah ke `packages/`.
 - Aplikasi pasien **dilarang** bergantung pada kode khusus tenaga kesehatan, dan sebaliknya (ADR-006 butir 3).
 
@@ -321,7 +321,7 @@ Mengikuti panduan gaya Effective Dart (diverifikasi Tahap 8): tipe UpperCamelCas
 | rme | `/rme/v1` (backend RME) |
 
 - Segmen path kata benda jamak kebab-case; parameter path dan query snake_case. Contoh: `GET /patient/v1/care-recipients/{care_recipient_id}`, `?cursor=...&limit=...` `[KEPUTUSAN-120]`.
-- Daftar memakai pagination cursor (`meta.next_cursor`, `meta.has_more`, ADR-023 butir 1).
+- Daftar dikirim sebagai `data.items`; pagination cursor di sampingnya (`data.next_cursor`, `data.has_more`, ADR-034 butir 3).
 
 ---
 
@@ -329,30 +329,29 @@ Mengikuti panduan gaya Effective Dart (diverifikasi Tahap 8): tipe UpperCamelCas
 
 ### 3.1 Envelope
 
-Semua respons HTTP memakai envelope ADR-023 butir 1: `response_code` (7 digit `HHHMMCC`), `response_description` (Bahasa Indonesia), `data` (sukses), `meta` (daftar), `errors` (validasi: `{ field, code, message }`), `correlation_id` (wajib di semua galat). Kode HTTP tetap dipakai di header dan 3 digit pertama `response_code` sama dengan kode HTTP (ADR-023 butir 2, konsekuensi). Galat memakai media type `application/problem+json` dengan member `type` RFC 9457 `[SRC-47]`; sukses `application/json` (ADR-023 butir 3). `type` = `https://<domain-dokumentasi>/problems/<response_code>` `[KEPUTUSAN-84]`.
+Semua respons HTTP, sukses dan galat, memakai envelope `docs/API-STANDARD.md` dan ADR-034: `{"metadata": {"rc", "message", "errors"?}, "data": {...}}`. `rc` string 4 digit (`0000` satu-satunya sukses), `message` Bahasa Indonesia, `errors` hanya pada validasi (`{ field, message, code }`), `data` selalu objek (`{}` pada galat). Status HTTP tetap dipakai di header dan melekat pada kode. Media type selalu `application/json`, kecuali berkas sukses. ID korelasi hanya di header `X-Correlation-Id`. Isi dibentuk hanya di crate `envelope` (dan `web/packages/bff-auth/src/http.ts` untuk galat BFF); `response_guard` menjamin galat kerangka dan panic ikut bentuk ini.
 
-Registry kode ada di **`docs/05-response-codes.md`** `[KEPUTUSAN-84]`. Kode yang tidak terdaftar di registry **dilarang** dipakai; `scripts/verify.sh` memeriksa setiap `response_code` di spesifikasi terdaftar dan konsisten dengan kode HTTP `[KEPUTUSAN-82]`. Kode spesifik modul ditambahkan story per story di Tahap 8 sebagai bagian Definition of Done; satu kode kasus tidak dipakai ulang untuk arti berbeda (ADR-023 butir 6).
+Registry kode ada di **`docs/05-response-codes.md`** `[KEPUTUSAN-84]`. Kode yang tidak terdaftar di registry **dilarang** dipakai; `scripts/verify.sh` memeriksa setiap `rc` di spesifikasi terdaftar dan konsisten dengan status HTTP, serta setiap respons memakai envelope `[KEPUTUSAN-82]`. Kode spesifik modul ditambahkan story per story di Tahap 8 sebagai bagian Definition of Done; satu kode kasus tidak dipakai ulang untuk arti berbeda (ADR-023 butir 6).
 
 Contoh sukses dan galat validasi:
 
 ```json
-{ "response_code": "2000600", "response_description": "Berhasil",
+{ "metadata": { "rc": "0000", "message": "Berhasil" },
   "data": { "patient_order_id": "0193...", "total_idr": 250000, "created_at": "2027-03-02T09:15:00+07:00" } }
 ```
 
 ```json
-{ "type": "https://<domain-dokumentasi>/problems/4220001",
-  "response_code": "4220001", "response_description": "Data tidak valid",
-  "errors": [ { "field": "chief_complaint", "code": "too_long", "message": "Keluhan maksimal 500 karakter" } ],
-  "correlation_id": "0193..." }
+{ "metadata": { "rc": "1001", "message": "Data tidak valid",
+    "errors": [ { "field": "chief_complaint", "message": "Keluhan maksimal 500 karakter", "code": "too_long" } ] },
+  "data": {} }
 ```
 
 ### 3.2 Tipe galat domain
 
 - Setiap modul punya satu enum galat di `error.rs`. Varian menyatakan **arti bisnis** (misalnya `InvalidTransition`, `PaymentAmountMismatch`), bukan kode HTTP.
 - Varian `Internal` membungkus sumber galat teknis untuk log; isinya **dilarang** sampai ke respons.
-- Pemetaan ke HTTP dan `response_code` dilakukan di satu tempat per modul lewat trait dari crate `envelope`, bukan di handler.
-- `ResponseCode::new` (dan alias `ResponseCode as ...`) hanya boleh muncul di crate `envelope` dan di `error.rs` modul (`apps/*/src/modules/*/error.rs`); di tempat lain (termasuk `http.rs`) test arsitektur menolaknya (F1-T12). Kode baru tetap wajib terdaftar di `docs/05-response-codes.md`.
+- Pemetaan ke HTTP dan `rc` dilakukan di satu tempat per modul lewat trait dari crate `envelope`, bukan di handler.
+- `ResponseCode::new` (dan alias `ResponseCode as ...`) hanya boleh muncul di crate `envelope` (ADR-034 butir 8); di tempat lain, termasuk `error.rs` modul, test arsitektur menolaknya (F1-T12, CR-050). Kode baru tetap wajib terdaftar di `docs/05-response-codes.md`.
 
 ```rust
 // Ilustrasi, API final di reference implementation Tahap 8
@@ -368,12 +367,12 @@ pub(super) enum OrderError {
 impl envelope::ApiError for OrderError {
     fn http_and_code(&self) -> (StatusCode, ResponseCode) {
         match self {
-            Self::NotFound => (StatusCode::NOT_FOUND, codes::NOT_FOUND),                 // 4040001
-            Self::Forbidden => (StatusCode::FORBIDDEN, codes::FORBIDDEN),                // 4030001
-            Self::InvalidTransition { .. } => (StatusCode::CONFLICT, codes::STATUS_CONFLICT), // 4090001
-            Self::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, codes::INVALID),   // 4220001
-            Self::PartnerTimeout => (StatusCode::GATEWAY_TIMEOUT, codes::UPSTREAM_TIMEOUT), // 5040001
-            Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, codes::INTERNAL),   // 5000001
+            Self::NotFound => (StatusCode::NOT_FOUND, codes::NOT_FOUND),                 // 3001
+            Self::Forbidden => (StatusCode::FORBIDDEN, codes::FORBIDDEN),                // 2003
+            Self::InvalidTransition { .. } => (StatusCode::CONFLICT, codes::STATUS_CONFLICT), // 3005
+            Self::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, codes::INVALID),   // 1001
+            Self::PartnerTimeout => (StatusCode::GATEWAY_TIMEOUT, codes::UPSTREAM_TIMEOUT), // 4001
+            Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, codes::INTERNAL),   // 9001
         }
     }
 }
@@ -381,21 +380,21 @@ impl envelope::ApiError for OrderError {
 
 ### 3.3 Pemetaan kasus umum
 
-Kode umum modul 00 dari `[KEPUTUSAN-84]` (rincian dan deskripsi di `docs/05-response-codes.md`):
+Kode umum (rincian dan pesan di `docs/05-response-codes.md`):
 
-| Situasi | HTTP | `response_code` | Catatan |
+| Situasi | HTTP | `rc` | Catatan |
 | --- | --- | --- | --- |
-| Body tidak dapat dibaca (JSON rusak) | 400 | `4000001` | |
-| Tanpa token, token tidak valid atau kedaluwarsa, sesi dicabut | 401 | `4010001` | Pesan umum, tanpa alasan rinci |
-| Aksi dikenal tetapi peran tidak diizinkan | 403 | `4030001` | ADR-012 butir 4 |
-| Objek tidak ada **atau tidak boleh diakses** | 404 | `4040001` | KU-03, ADR-012 butir 4, ADR-023 butir 5 |
-| Transisi status kalah atau tidak sah | 409 | `4090001` | AB-36, ADR-008 butir 3 |
-| Kunci idempotensi dipakai dengan isi berbeda | 409 | `4090002` | ADR-014 butir 4 |
-| Berkas terlalu besar / jenis tidak didukung | 413 / 415 | `4130001` / `4150001` | ADR-018 |
-| Validasi gagal | 422 | `4220001` + `errors` | KU-01 |
-| Batas laju | 429 | `4290001` | |
-| Galat tak terduga | 500 | `5000001` | Rinciannya hanya di log dengan `correlation_id` yang sama |
-| Pihak ketiga membalas tidak benar / tidak tersedia / habis waktu | 502 / 503 / 504 | `5020001` / `5030001` / `5040001` | KU-08 |
+| Body tidak dapat dibaca (JSON rusak) | 400 | `1003` | |
+| Tanpa token, token tidak valid atau kedaluwarsa, sesi dicabut | 401 | `2001` | Pesan umum, tanpa alasan rinci |
+| Aksi dikenal tetapi peran tidak diizinkan | 403 | `2003` | ADR-012 butir 4 |
+| Objek tidak ada **atau tidak boleh diakses** | 404 | `3001` | KU-03, ADR-012 butir 4 |
+| Transisi status kalah atau tidak sah | 409 | `3005` | AB-36, ADR-008 butir 3 |
+| Kunci idempotensi dipakai dengan isi berbeda | 409 | `3006` | ADR-014 butir 4 |
+| Permintaan atau berkas terlalu besar / jenis tidak didukung | 413 / 415 | `1005` / `1004` | ADR-018 |
+| Validasi gagal | 422 | `1001` + `errors` | KU-01 |
+| Batas laju | 429 | `1006` | |
+| Galat tak terduga | 500 | `9001` | Rinciannya hanya di log dengan ID korelasi yang sama |
+| Layanan di belakang Ruang Sehat (pihak ketiga atau perantara) membalas tidak benar / tidak tersedia / habis waktu | 502 / 503 / 504 | `4002` / `9003` / `4001` | KU-08 |
 
 ### 3.4 Larangan
 
@@ -407,7 +406,7 @@ Kode umum modul 00 dari `[KEPUTUSAN-84]` (rincian dan deskripsi di `docs/05-resp
 
 ### 3.5 Galat di Next.js dan Flutter
 
-- Klien membaca `response_code` untuk logika dan menampilkan `response_description` atau `errors[].message` ke pengguna (ADR-023 konsekuensi). **Dilarang** mengurai teks deskripsi untuk logika.
+- Klien membaca `metadata.rc` untuk logika dan menampilkan `metadata.message` atau `metadata.errors[].message` ke pengguna. **Dilarang** mengurai teks pesan untuk logika. Web membacanya hanya lewat `web/packages/api-client/src/amplop.ts`.
 - Route Handler BFF meneruskan envelope galat dari API Rust apa adanya. Galat BFF sendiri (misalnya CSRF gagal, sesi habis) memakai envelope dan kode dari registry yang sama.
 - Galat tak terduga di klien dilaporkan ke GlitchTip tanpa data pribadi `[KEPUTUSAN-80]`.
 
@@ -447,7 +446,7 @@ tracing::info!(
 - Header `X-Correlation-Id` `[KEPUTUSAN-123]`. Middleware API menerima nilai masuk hanya bila berbentuk UUID yang valid; bila tidak ada atau tidak valid, dibuat UUIDv7 baru. Dengan begitu nilai dari luar tidak dapat dipakai menyisipkan teks ke log.
 - Server Next.js meneruskan header ini ke API Rust; aplikasi mobile mengirim UUID baru per permintaan.
 - `correlation_id` ikut tersimpan di baris job, outbox, event audit (field "ID korelasi" PRD §7.2), dan header panggilan keluar ke rekanan, sehingga satu kejadian di audit trail, application log, dan security log dapat dihubungkan (ADR-010 butir 2).
-- Nilai yang sama dikembalikan di field `correlation_id` envelope galat (ADR-023 butir 1).
+- Nilai yang sama dikembalikan hanya di header `X-Correlation-Id`, tidak di isi respons (ADR-034 butir 4).
 
 ### 4.3 Security log
 
@@ -535,13 +534,13 @@ Aturan khusus:
 ### 5.2 Transaksi database
 
 - **Satu transaksi per use case**, dibuka di service. Repository menerima transaksi (`&mut Tx`), tidak membuka transaksi sendiri. Fungsi `api` modul lain yang menulis ikut transaksi pemanggil `[KEPUTUSAN-114]`.
-- **Jalur tulis status** (ADR-008 butir 2) wajib lewat pustaka status bersama yang dibuat sekali di reference implementation (ADR-008 konsekuensi): (a) baca `version` proyeksi; (b) validasi transisi terhadap tabel transisi PRD §3.6; (c) `INSERT` event dengan `version + 1`; (d) `UPDATE` proyeksi dengan syarat `version` lama; (e) tulis outbox audit E-09. Pelanggaran constraint unik `(<entitas>_id, version)` dievaluasi ulang dari status baru; bila tidak sah, transisi ditolak dengan `4090001` dan dicatat hasil gagal (ADR-008 butir 3, AB-36).
+- **Jalur tulis status** (ADR-008 butir 2) wajib lewat pustaka status bersama yang dibuat sekali di reference implementation (ADR-008 konsekuensi): (a) baca `version` proyeksi; (b) validasi transisi terhadap tabel transisi PRD §3.6; (c) `INSERT` event dengan `version + 1`; (d) `UPDATE` proyeksi dengan syarat `version` lama; (e) tulis outbox audit E-09. Pelanggaran constraint unik `(<entitas>_id, version)` dievaluasi ulang dari status baru; bila tidak sah, transisi ditolak dengan `3005` dan dicatat hasil gagal (ADR-008 butir 3, AB-36).
 - **Tabel transaksi, riwayat status, dan log**: hanya `INSERT`. Koreksi lewat entri pembalik (ADR-004). Kode **dilarang** mencoba `UPDATE`/`DELETE` atas tabel ini; database juga menolaknya lewat hak role dan trigger penolak (ADR-008).
 - **Data master**: soft delete dengan `deleted_at`, `deleted_by`, `delete_reason`; query default memfilter `deleted_at IS NULL`; delete dan restore dicatat E-16 (ADR-003).
 - **Outbox** (ADR-007 butir 3): baris `audit_outbox`, outbox integrasi keluar, dan outbox notifikasi ditulis di transaksi yang sama dengan perubahan bisnisnya. Payload outbox integrasi hanya berisi rujukan (jenis pesan + ID entitas), bukan isi klinis atau data pribadi teks terbuka.
 - **Tidak ada panggilan HTTP ke pihak ketiga** (payment gateway, rekanan, Keycloak, SES, Lalamove, OpenBao selain cache DEK) **selama transaksi database terbuka** `[KEPUTUSAN-125]`. Polanya: catat niat di transaksi (misalnya percobaan pembayaran beserta kunci idempotensinya **sebelum** penyedia dipanggil, ADR-015 butir 5), commit, panggil pihak ketiga, lalu catat hasil di transaksi baru atau lewat job.
 - **Idempotensi**:
-  - Pesan masuk rekanan yang mengubah data wajib membawa header `Idempotency-Key` `[KEPUTUSAN-126]`. Kunci disimpan 7 hari (kelas Operasional) bersama hash SHA-256 isi permintaan dan respons yang dikembalikan, dalam transaksi yang sama dengan perubahan bisnisnya. Kunci sama + isi sama → respons yang sama tanpa diproses ulang. Kunci sama + isi berbeda → `4090002` (ADR-014 butir 4).
+  - Pesan masuk rekanan yang mengubah data wajib membawa header `Idempotency-Key` `[KEPUTUSAN-126]`. Kunci disimpan 7 hari (kelas Operasional) bersama hash SHA-256 isi permintaan dan respons yang dikembalikan, dalam transaksi yang sama dengan perubahan bisnisnya. Kunci sama + isi sama → respons yang sama tanpa diproses ulang. Kunci sama + isi berbeda → `3006` (ADR-014 butir 4).
   - Pesan keluar membawa `event_id` unik (ADR-014 butir 4).
   - Pembuatan entitas dari klien yang dapat dikirim ulang memakai ID dari klien (UUIDv7), misalnya pesan chat (ADR-016 butir 2, KU-05).
   - Refund dieksekusi job dengan kunci idempotensi = ID refund (ADR-015 butir 6). Notifikasi payment gateway unik per ID kejadian penyedia (ADR-015 butir 5).
@@ -569,7 +568,7 @@ Aturan khusus:
 - **Validasi token** di backend: tanda tangan dengan daftar izin algoritma, issuer per realm, audience, masa berlaku (RFC 8725 `[SRC-79]`), dengan jsonwebtoken 12.0.0 `[SRC-169]`; JWKS realm di-cache `[KEPUTUSAN-74]`. Backend Ruang Sehat **menolak** token realm `rme`, dan backend RME hanya menerima realm `rme` (ADR-011 butir 3 dan 11). Backend juga memeriksa status akun dan daftar sesi yang dicabut; aksi berisiko membaca status langsung dari database (ADR-011 butir 8).
 - **Cakupan tenant dari sesi, bukan dari permintaan** (ADR-012 butir 5, ADR-014 butir 3): tipe `PartnerScope` dan `FasyankesScope` hanya dapat dibangun oleh crate `authz` dari konteks autentikasi yang sudah divalidasi. Fungsi repository untuk data per tenant **wajib** menerima tipe ini, bukan `Uuid` mentah, sehingga lupa membatasi tenant menjadi galat compile `[KEPUTUSAN-128]`. `partner_id` di body atau query **diabaikan** untuk otorisasi.
 - **RME**: selain pemeriksaan aplikasi, setiap transaksi memasang pengaturan sesi database `fasyankes_id` untuk RLS (ADR-012 butir 6). Mekanisme pengaturan lokal-transaksi diverifikasi ke dokumentasi PostgreSQL di Tahap 8. Jalur Operator RME memakai role database terpisah tanpa `SELECT` atas tabel klinis.
-- **Respons penolakan**: objek terlarang → 404 `4040001`; aksi dikenal tetapi tidak diizinkan → 403 `4030001` (ADR-012 butir 4). Penolakan atas data sensitif dicatat dengan hasil gagal (ADR-012 butir 2) dan masuk security log. Sejak F1-T38: keputusan objek lewat `authz::visible_object`/`visible_sensitive_object` dan relasi kepemilikan pasien lewat `authz::care_recipient_access` (pemilik dibaca `profile::api::care_recipient_owner`; bukti `OwnedCareRecipient` menjadi syarat fungsi data penerima layanan). Penolakan dicatat di luar jalur permintaan oleh `authz::DenialSink` (security log; data sensitif juga E-05 hasil gagal lewat `rs_backend::access_audit::AuditDenialRecorder`, dicoba ulang), sehingga `404` milik orang lain tidak lebih lambat dari `404` tidak ada (TD-15, test timing build release `crates/authz/tests/denial_timing_release.rs`). Event E-05 wajib membawa IP klien (`authz::ClientIp` dari middleware IP klien aplikasi); tanpa IP, event tidak dapat ditulis dan kegagalannya dicatat di application log.
+- **Respons penolakan**: objek terlarang → 404 `3001`; aksi dikenal tetapi tidak diizinkan → 403 `2003` (ADR-012 butir 4). Penolakan atas data sensitif dicatat dengan hasil gagal (ADR-012 butir 2) dan masuk security log. Sejak F1-T38: keputusan objek lewat `authz::visible_object`/`visible_sensitive_object` dan relasi kepemilikan pasien lewat `authz::care_recipient_access` (pemilik dibaca `profile::api::care_recipient_owner`; bukti `OwnedCareRecipient` menjadi syarat fungsi data penerima layanan). Penolakan dicatat di luar jalur permintaan oleh `authz::DenialSink` (security log; data sensitif juga E-05 hasil gagal lewat `rs_backend::access_audit::AuditDenialRecorder`, dicoba ulang), sehingga `404` milik orang lain tidak lebih lambat dari `404` tidak ada (TD-15, test timing build release `crates/authz/tests/denial_timing_release.rs`). Event E-05 wajib membawa IP klien (`authz::ClientIp` dari middleware IP klien aplikasi); tanpa IP, event tidak dapat ditulis dan kegagalannya dicatat di application log.
 - **WebSocket**: token, status akun, dan daftar pencabutan diperiksa saat koneksi dibuka; setiap langganan kanal diperiksa `authz`; koneksi diputus saat token kedaluwarsa atau sinyal penonaktifan diterima (ADR-016 butir 1). Pesan kanal didokumentasikan dengan AsyncAPI 3.1.0 `[SRC-147]` `[KEPUTUSAN-83]`.
 - **Pemisahan tugas** ADR-012 butir 7 (admin tidak mengubah perannya sendiri; Super Admin dan Admin Fasyankes terakhir tidak dapat dinonaktifkan) diuji sebagai aturan domain.
 - **Test penolakan wajib** untuk setiap endpoint baru (ADR-012 konsekuensi): lihat §7.3.
@@ -627,7 +626,7 @@ Mengikuti `[KEPUTUSAN-88]`, ADR-013 butir 8, ADR-021 butir 4:
 | --- | --- | --- | --- |
 | Unit | Domain murni: transisi status, perhitungan harga dan margin, masking audit, format ciphertext, validasi | `cargo test` | `[KEPUTUSAN-74]` |
 | Integrasi | Service + repository di PostgreSQL 18, Valkey, dan Keycloak sungguhan, dengan migrasi dan **role aplikasi** (bukan pemilik skema) sehingga hak tabel ikut teruji | testcontainers 0.28.0 | `[SRC-181]` `[KEPUTUSAN-74]` |
-| Kontrak | OpenAPI hasil generate identik dengan `openapi/`; Schemathesis terhadap backend efemeral; `response_code` terdaftar dan konsisten | utoipa, Schemathesis 4.33.4 | `[SRC-168]` `[SRC-148]` `[KEPUTUSAN-82]` |
+| Kontrak | OpenAPI hasil generate identik dengan `openapi/`; Schemathesis terhadap backend efemeral; `rc` terdaftar dan konsisten | utoipa, Schemathesis 4.33.4 | `[SRC-168]` `[SRC-148]` `[KEPUTUSAN-82]` |
 | Arsitektur | Batas modul (tabel per modul), pola logging terlarang, larangan `unwrap`, pemakai langsung aws-lc-rs, pemanggilan jam sistem | skrip di `scripts/verify.sh` | `[KEPUTUSAN-82]` |
 | Web unit | Logika BFF (sesi, CSRF, penerusan), komponen | Pustaka dipilih Tahap 8 | `[KEPUTUSAN-75]` |
 | E2E web | Alur utama per aplikasi web terhadap stack lokal | Playwright 1.65.1 | `[SRC-133]` |
@@ -663,7 +662,7 @@ Semua jenis di atas dijalankan oleh `scripts/verify.sh` sesuai rancangan `[KEPUT
 | Pustaka audit, relay, DB audit | Field terlarang tidak pernah masuk event (US-1501 AC2); gagal tulis outbox membatalkan aksi; gagal E-05 menolak akses; `UPDATE`/`DELETE`/`TRUNCATE` di `audit_event` ditolak; perubahan satu event terdeteksi verifikasi hash berantai; dua relay tidak berjalan bersamaan |
 | Enkripsi, kunci, pekerja privasi, retensi | `container_type` salah ditolak; ciphertext yang diubah atau dipindah baris gagal dibuka; DEK yang dimusnahkan tidak dapat dihidupkan kembali; role aplikasi tidak dapat menghapus DEK; retensi kosong tidak memproses apa pun (ADR-013 butir 6) |
 | Persetujuan dan hak subjek data | Akun tidak terbuat tanpa persetujuan, termasuk kompensasi bila langkah Keycloak gagal (ADR-011 butir 6); pengajuan tanpa autentikasi ulang ditolak |
-| Gateway Partner Integration API | Kredensial salah dicatat di security log; tanda tangan salah dan stempel waktu > 5 menit ditolak; kunci idempotensi dengan isi berbeda → `4090002`; `partner_id` di isi pesan diabaikan; satu bagian tidak valid menolak seluruh pesan; URL ke alamat privat/loopback/metadata ditolak; redirect tidak diikuti |
+| Gateway Partner Integration API | Kredensial salah dicatat di security log; tanda tangan salah dan stempel waktu > 5 menit ditolak; kunci idempotensi dengan isi berbeda → `3006`; `partner_id` di isi pesan diabaikan; satu bagian tidak valid menolak seluruh pesan; URL ke alamat privat/loopback/metadata ditolak; redirect tidak diikuti |
 | Berkas dokumen identitas dan klinis | Jenis palsu (isi tidak cocok ekstensi/header) ditolak; melebihi batas ukuran; PDF berkonten aktif ditolak; metadata foto terbuang; URL unduh tidak terbit tanpa izin dan E-05/E-12 |
 | Rekam medis RME dan SATUSEHAT | RLS lintas fasyankes; pengiriman ulang tidak menggandakan |
 | Migrasi dan hak role | Role aplikasi tidak bisa `UPDATE`/`DELETE` tabel T/R/L; trigger penolak aktif; `FORCE ROW LEVEL SECURITY` aktif di RME |
@@ -716,7 +715,7 @@ Mengikuti runbook `[DOK: .claude/skills/runbook/SKILL.md]`, `aturan-kerja.md` §
 - Dependensi mobile baru sudah direview perilaku jaringannya; build rilis lulus uji lalu lintas jaringan (ADR-021 butir 2).
 - Migrasi yang menyentuh DB audit, role, grant, trigger penolak, atau RLS sudah direview DBA dan keamanan (ADR-021 butir 4).
 - Spesifikasi OpenAPI diperbarui untuk endpoint baru atau berubah, dan contract test lulus (ADR-022).
-- Butir yang ditegaskan dokumen ini: endpoint baru punya kebijakan dan test penolakan (§5.4, §7.3); `response_code` baru terdaftar di `docs/05-response-codes.md` (§3.1); dependensi baru tercatat di `docs/sources.md` (§9).
+- Butir yang ditegaskan dokumen ini: endpoint baru punya kebijakan dan test penolakan (§5.4, §7.3); `rc` baru terdaftar di `docs/05-response-codes.md` (§3.1); dependensi baru tercatat di `docs/sources.md` (§9).
 
 ---
 
@@ -773,7 +772,7 @@ Dipakai `code-reviewer` bersama Definition of Done. Temuan wajib menyebut berkas
 - [ ] `correlation_id` diteruskan ke job, outbox, dan panggilan keluar (§4.2).
 
 **API**
-- [ ] Envelope ADR-023; `response_code` terdaftar di `docs/05-response-codes.md` dan 3 digit pertamanya sama dengan HTTP (§3).
+- [ ] Envelope ADR-034; `rc` terdaftar di `docs/05-response-codes.md` dengan status HTTP dan pesan yang sama (§3).
 - [ ] Spesifikasi OpenAPI di `openapi/` diperbarui dan identik dengan hasil generate (ADR-022).
 - [ ] Field snake_case bahasa Inggris; waktu ISO 8601 dengan offset; path sesuai §2.5.
 - [ ] Tidak ada stack trace, query, atau data pribadi di respons galat.
@@ -830,7 +829,7 @@ Untuk dicatat orkestrator di `docs/decision-log.md`. Semua adalah keputusan tekn
 | KEPUTUSAN-123 | Header `X-Correlation-Id`, diterima hanya bila UUID valid, selain itu dibuat UUIDv7 baru; diteruskan ke job, outbox, event audit, dan panggilan keluar | Menghubungkan tiga log (ADR-010 butir 2) tanpa membuka celah penyisipan teks ke log |
 | KEPUTUSAN-124 | Security log dipancarkan lewat fungsi khusus dengan field `log_stream = "security"` yang dirutekan agen ke tenant Loki `security` | Pemisahan aliran ADR-010 dengan satu mekanisme logging; perutean final di Tahap 8 Fase 1 (KEPUTUSAN-80) |
 | KEPUTUSAN-125 | Tidak ada panggilan HTTP ke pihak ketiga selama transaksi database terbuka | Mencegah kunci baris tertahan saat pihak ketiga lambat dan efek eksternal tanpa catatan bila transaksi batal; sejalan dengan ADR-015 butir 5 |
-| KEPUTUSAN-126 | Kunci idempotensi dikirim lewat header `Idempotency-Key`; disimpan bersama hash SHA-256 isi permintaan dan respons | ADR-014 butir 4 tidak menetapkan nama dan cara pembandingan; hash memungkinkan kode `4090002` tanpa menyimpan isi pesan |
+| KEPUTUSAN-126 | Kunci idempotensi dikirim lewat header `Idempotency-Key`; disimpan bersama hash SHA-256 isi permintaan dan respons | ADR-014 butir 4 tidak menetapkan nama dan cara pembandingan; hash memungkinkan kode `3006` (dulu `4090002`) tanpa menyimpan isi pesan |
 | KEPUTUSAN-127 | Route hanya didaftarkan lewat pembungkus router yang mewajibkan kebijakan, ditambah test saat start | Menegakkan default deny ADR-012 butir 1 secara mekanis |
 | KEPUTUSAN-128 | Tipe `PartnerScope`/`FasyankesScope` hanya dibangun `authz` dari konteks autentikasi dan wajib menjadi parameter repository data tenant | ADR-012 butir 5 ("`partner_id` dari sesi, bukan dari parameter") ditegakkan compiler |
 | KEPUTUSAN-129 | Hanya crate `crypto` yang bergantung langsung pada aws-lc-rs | Satu titik review untuk kode kriptografi T1; melengkapi "satu pustaka kripto" KEPUTUSAN-74 |

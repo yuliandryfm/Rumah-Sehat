@@ -10,7 +10,7 @@
 //!    sedang) menulis versi yang sama, PostgreSQL menunggu transaksi itu selesai lalu tidak menyisipkan
 //!    apa pun, dan transaksi pemanggil tetap dapat dipakai (tanpa galat 23505 yang membatalkan transaksi);
 //! 4. bila kalah ([`Appended::Lost`]): status baru dibaca ulang dan transisi **dievaluasi ulang** dari
-//!    status baru (AB-36). Tidak sah → [`TransitionError::NotAllowed`] (dipetakan pemanggil ke `4090001`
+//!    status baru (AB-36). Tidak sah → [`TransitionError::NotAllowed`] (dipetakan pemanggil ke `3005`
 //!    dan dicatat dengan hasil gagal di transaksi tersendiri); masih sah → dicoba lagi, paling banyak
 //!    [`MAX_ATTEMPTS`] kali, lalu [`TransitionError::Contended`];
 //! 5. (d) `UPDATE` proyeksi dengan syarat `version` lama (atau `INSERT` untuk versi 1)

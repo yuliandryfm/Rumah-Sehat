@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopDaftar, amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halaman from "../../app/(terautentikasi)/audit-log/page.tsx";
@@ -73,7 +75,7 @@ const detail = (o: Partial<DetailAudit> = {}): DetailAudit => ({
 });
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
-const gagal = (status: number, kode?: string) => Promise.resolve(galatAudit(status, kode === undefined ? {} : { response_code: kode }));
+const gagal = (status: number, kode?: string) => Promise.resolve(galatAudit(status, kode === undefined ? {} : amplopGalat(kode)));
 
 function klienUji(o: Partial<KlienAudit> = {}): KlienAudit {
   return {
@@ -305,7 +307,7 @@ describe("ekspor CSV (US-1503)", () => {
 
   test("ekspor ditolak (terlalu banyak baris) tampil sebagai pesan dan tidak menyimpan berkas", async () => {
     const simpan = vi.fn();
-    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ bolehEkspor: () => ok(true), ekspor: () => gagal(422, "4220001") })} simpanBerkas={simpan} />);
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ bolehEkspor: () => ok(true), ekspor: () => gagal(422, RC.dataTidakValid) })} simpanBerkas={simpan} />);
     fireEvent.click(await screen.findByRole("button", { name: "Ekspor CSV" }));
     expect(await screen.findByText("Ekspor gagal")).toBeTruthy();
     expect(simpan).not.toHaveBeenCalled();
@@ -322,7 +324,7 @@ describe("ekspor CSV (US-1503)", () => {
               status,
               headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="audit-log-20270301T010000Z.csv"' },
             })
-          : new Response(JSON.stringify({ response_code: "4220001" }), { status, headers: { "content-type": "application/problem+json" } }),
+          : new Response(JSON.stringify(amplopGalat(RC.dataTidakValid)), { status, headers: { "content-type": "application/json" } }),
       );
     }) as unknown as typeof fetch;
     const klien = buatKlienAudit("csrf-uji", { basis: "http://bff.test/bff", fetch: fetchUji });
@@ -354,7 +356,7 @@ describe("akses dan galat", () => {
   });
 
   test("403 karena CSRF bukan soal sub-peran", async () => {
-    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ daftar: () => gagal(403, "4030101") })} />);
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ daftar: () => gagal(403, RC.csrfDitolak) })} />);
     expect(await screen.findByText(/tidak dapat diverifikasi/)).toBeTruthy();
     expect(screen.queryByText("Tidak ada akses")).toBeNull();
   });
@@ -362,7 +364,7 @@ describe("akses dan galat", () => {
   test("503 dan 422 memakai teks dari status; isi respons tidak dicatat ke console", async () => {
     render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ daftar: () => gagal(503) })} />);
     expect(await screen.findByText(/Database audit sedang tidak tersedia/)).toBeTruthy();
-    expect(galatAudit(422, { response_code: "4220001", errors: [{ message: "NIK 3174012345678901" }] }).pesan).not.toContain("3174");
+    expect(galatAudit(422, amplopGalat(RC.dataTidakValid, [{ message: "NIK 3174012345678901" }])).pesan).not.toContain("3174");
     for (const s of Object.values(konsol)) expect(s).not.toHaveBeenCalled();
   });
 
@@ -393,7 +395,7 @@ describe("klien dan model", () => {
     const fetchUji = ((r: Request) => {
       dipanggil.push(r);
       return Promise.resolve(
-        new Response(JSON.stringify({ data: [], meta: { has_more: false, next_cursor: null } }), {
+        new Response(JSON.stringify(amplopDaftar([], { has_more: false, next_cursor: null })), {
           status: 200,
           headers: { "content-type": "application/json" },
         }),

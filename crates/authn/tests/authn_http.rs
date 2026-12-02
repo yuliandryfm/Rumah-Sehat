@@ -173,7 +173,9 @@ impl ErrorRenderer for EnvelopeRenderer {
         let body = error.to_error_body(correlation_id, "https://d.example/problems");
         (
             error.http_status(),
-            [(CONTENT_TYPE, "application/problem+json")],
+            [(CONTENT_TYPE, "application/json")],
+            // ID korelasi yang diterima renderer; isi respons tidak memuatnya (ADR-034 butir 4).
+            [("x-uji-rendered-cid", correlation_id.to_string())],
             serde_json::to_vec(&body).unwrap(),
         )
             .into_response()
@@ -215,6 +217,19 @@ async fn spawn_app(auth: Authenticator, with_middleware: bool) -> SocketAddr {
 }
 
 async fn get_raw(addr: SocketAddr, headers: &[String]) -> (u16, Value, String) {
+    let text = get_text(addr, headers).await;
+    let status: u16 = text.get(9..12).unwrap().parse().unwrap();
+    let body = text
+        .split("\r\n\r\n")
+        .nth(1)
+        .unwrap_or_default()
+        .to_string();
+    let json = serde_json::from_str(&body).unwrap_or(Value::Null);
+    (status, json, body)
+}
+
+/// Respons HTTP mentah (baris status, header, isi).
+async fn get_text(addr: SocketAddr, headers: &[String]) -> String {
     let mut s = TcpStream::connect(addr).await.unwrap();
     let mut req = String::from("GET /whoami HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
     for h in headers {
@@ -225,15 +240,7 @@ async fn get_raw(addr: SocketAddr, headers: &[String]) -> (u16, Value, String) {
     s.write_all(req.as_bytes()).await.unwrap();
     let mut buf = Vec::new();
     s.read_to_end(&mut buf).await.unwrap();
-    let text = String::from_utf8_lossy(&buf).into_owned();
-    let status: u16 = text.get(9..12).unwrap().parse().unwrap();
-    let body = text
-        .split("\r\n\r\n")
-        .nth(1)
-        .unwrap_or_default()
-        .to_string();
-    let json = serde_json::from_str(&body).unwrap_or(Value::Null);
-    (status, json, body)
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
 #[tokio::test]
@@ -270,8 +277,9 @@ async fn extractor_uses_middleware_context_and_rejects_others_uniformly() {
         h.push(format!("X-Correlation-Id: {cid}"));
         let (status, json, body) = get_raw(app, &h).await;
         assert_eq!(status, 401, "{h:?}");
-        assert_eq!(json["response_code"], "4010001");
-        assert_eq!(json["correlation_id"], cid);
+        assert_eq!(json["metadata"]["rc"], "2001");
+        let text = get_text(app, &h).await;
+        assert!(text.contains(&format!("\r\nx-uji-rendered-cid: {cid}\r\n")));
         assert!(!body.contains(&token));
         bodies.push(body);
     }
@@ -320,5 +328,5 @@ async fn middleware_returns_503_when_jwks_unavailable() {
     let token = key.sign(&claims()).unwrap();
     let (status, json, _) = get_raw(app, &[format!("Authorization: Bearer {token}")]).await;
     assert_eq!(status, 503);
-    assert_eq!(json["response_code"], "5030001");
+    assert_eq!(json["metadata"]["rc"], "9003");
 }

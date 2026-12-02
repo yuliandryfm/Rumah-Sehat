@@ -10,8 +10,8 @@
 //! - Respons: token tidak sah atau realm lain `401`, peran tidak diizinkan `403`, objek terlarang `404`
 //!   yang identik dengan objek tidak ada ([`visible_object`], ADR-012 butir 4, KU-03).
 //!
-//! - Status akun dan sesi yang dicabut (F1-T33, ADR-011 butir 8, KU-10): akun nonaktif `401` `4010002`
-//!   (layar "Akun nonaktif"), sesi dicabut `401` `4010001` ([`SessionGuard`]).
+//! - Status akun dan sesi yang dicabut (F1-T33, ADR-011 butir 8, KU-10): akun nonaktif `401` `2004`
+//!   (layar "Akun nonaktif"), sesi dicabut `401` `2001` ([`SessionGuard`]).
 //! - Relasi kepemilikan pasien atas penerima layanan ([`care_recipient_access`], bukti
 //!   [`OwnedCareRecipient`]) dan penolakan objek yang dicatat di latar belakang ([`DenialSink`]:
 //!   security log, dan untuk data sensitif event audit E-05 hasil gagal lewat [`DenialAuditor`]) tanpa

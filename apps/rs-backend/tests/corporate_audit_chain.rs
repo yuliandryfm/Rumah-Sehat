@@ -53,7 +53,7 @@ async fn corporate_events_are_clean_and_chained_in_the_audit_database() {
     let r = common::request(w.addr, "POST", RESUBMIT, &[&header]).await;
     assert_eq!(r.status, 200, "{}", r.body);
     let r = common::request(w.addr, "POST", RESUBMIT, &[&header]).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090001"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"));
     let r = w.decide(&verifier, c.id, None).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(client_status(&w.app, c.id).await, ("active".to_string(), 2));

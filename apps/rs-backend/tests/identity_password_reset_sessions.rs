@@ -5,7 +5,7 @@
 //! event `LOGOUT` per sesi yang dipancarkan Keycloak saat atur ulang (formulir tema mengirim
 //! `logout-sessions=on`, SRC-770) → pengambil event `rs-backend worker` (F1-T34) → `session_revocation` +
 //! salinan Valkey (F1-T33) → permintaan API berikutnya dengan token akses sesi lama yang belum kedaluwarsa
-//! dijawab `4010001`. Pengambil berjalan tiap 60 detik (bawaan), sehingga penolakan terjadi paling lambat satu
+//! dijawab `2001`. Pengambil berjalan tiap 60 detik (bawaan), sehingga penolakan terjadi paling lambat satu
 //! putaran setelah atur ulang, di dalam batas AC4d 2 menit.
 //!
 //! Skenario negatif: sesi akun lain tetap jalan; event dibaca ulang (tumpang-tindih) dan event duplikat tidak
@@ -374,7 +374,7 @@ impl ErrorRenderer for Renderer {
         let body = error.to_error_body(correlation_id, "https://d.example/problems");
         (
             error.http_status(),
-            [(CONTENT_TYPE, "application/problem+json")],
+            [(CONTENT_TYPE, "application/json")],
             serde_json::to_vec(&body).unwrap(),
         )
             .into_response()
@@ -468,14 +468,14 @@ async fn call(addr: SocketAddr, bearer: &str) -> (u16, String) {
     let text = String::from_utf8_lossy(&buf).into_owned();
     let status = text.get(9..12).unwrap().parse().unwrap();
     let body = text.split("\r\n\r\n").nth(1).unwrap_or_default();
-    let code = serde_json::from_str::<Value>(body).unwrap_or(Value::Null)["response_code"]
+    let code = serde_json::from_str::<Value>(body).unwrap_or(Value::Null)["metadata"]["rc"]
         .as_str()
         .unwrap_or_default()
         .to_string();
     (status, code)
 }
 
-const REJECTED: (u16, &str) = (401, "4010001");
+const REJECTED: (u16, &str) = (401, "2001");
 
 fn rejected(r: &(u16, String)) -> bool {
     (r.0, r.1.as_str()) == REJECTED

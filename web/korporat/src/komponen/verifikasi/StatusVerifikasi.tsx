@@ -57,7 +57,7 @@ export interface StatusVerifikasiProps {
  * unggah dan ganti lewat slot, unduh lewat URL berumur pendek, dan "Ajukan ulang" saat Ditolak. Saat Ditolak,
  * HR dapat mengoreksi data perusahaan di bagian "Ajukan ulang" (CR-036, Q20 = A, KEPUTUSAN-413): koreksi dikirim
  * bersama pengajuan ulang dalam satu aksi; NIB/NPWP tetap tersamar dan hanya diketik ulang bila dipilih diubah.
- * Status "Aktif" berasal dari 409 `4090112` (endpoint dokumen hanya melayani perusahaan yang belum Aktif).
+ * Status "Aktif" berasal dari 409 `3112` (endpoint dokumen hanya melayani perusahaan yang belum Aktif).
  * Semua keputusan di server; layar ini tidak menyimpan berkas atau isian di perangkat (DG D-K01).
  */
 export function StatusVerifikasi({ csrfToken, klien, arahkan }: StatusVerifikasiProps) {
@@ -116,7 +116,7 @@ export function StatusVerifikasi({ csrfToken, klien, arahkan }: StatusVerifikasi
     setInfo(null);
     setGalatAjukan(null);
     if (!r.complete) {
-      // Bantuan klien; server tetap menolak 4090115 bila dokumen belum lengkap.
+      // Bantuan klien; server tetap menolak 3115 bila dokumen belum lengkap.
       setGalatAjukan("Dokumen belum lengkap. Unggah ketiga dokumen terlebih dahulu, lalu ajukan ulang.");
       return;
     }

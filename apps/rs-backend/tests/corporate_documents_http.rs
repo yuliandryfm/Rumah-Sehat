@@ -353,16 +353,11 @@ async fn hr_uploads_three_documents_which_are_validated_stored_and_audited_witho
     let r = w.decide(&verifier, c.id, None).await;
     assert_eq!(r.status, 200, "{}", r.body);
     let r = w.slot(&hr, "image/png", 100).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090112"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3112"), "{}", r.body);
     let r = w
         .hr_post(&hr, DOWNLOADS, &json!({"document_kind": "nib"}))
         .await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090112"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3112"));
 
     // Audit: tiga E-10 sukses lengkap (jenis dokumen saja), tiga E-12 unduhan; tanpa isi, kunci objek,
     // checksum, penanda metadata, NIB, atau NPWP di payload mana pun milik perusahaan ini.
@@ -439,6 +434,9 @@ async fn hr_uploads_three_documents_which_are_validated_stored_and_audited_witho
             "outbox memuat {needle}"
         );
     }
+    common::assert_sukses("POST", "/v1/corporate/documents");
+    common::assert_sukses("POST", "/v1/corporate/document-upload-slots");
+    common::assert_sukses("POST", "/v1/corporate/document-download-urls");
 }
 
 // trace: ADR-018 butir 2 (jenis dari isi, bukan header/ekstensi), NFR-SEC-08, ADR-018 butir 6 (PDF berbahaya)
@@ -483,7 +481,7 @@ async fn rejected_content_is_removed_never_recorded_and_audited_as_failed_upload
         let r = w.confirm(&hr, "authority_proof", &slot).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (415, "4150001"),
+            (415, "1004"),
             "{name}: {}",
             r.body
         );
@@ -492,7 +490,7 @@ async fn rejected_content_is_removed_never_recorded_and_audited_as_failed_upload
         let again = w.confirm(&hr, "authority_proof", &slot).await;
         assert_eq!(
             (again.status, code(&again).as_str()),
-            (404, "4040001"),
+            (404, "3001"),
             "{name}"
         );
     }
@@ -581,12 +579,7 @@ async fn rejected_content_is_removed_never_recorded_and_audited_as_failed_upload
         .len();
     for _ in 0..2 {
         let r = w.confirm(&hr, "authority_proof", &slot).await;
-        assert_eq!(
-            (r.status, code(&r).as_str()),
-            (503, "5030001"),
-            "{}",
-            r.body
-        );
+        assert_eq!((r.status, code(&r).as_str()), (503, "9003"), "{}", r.body);
     }
     assert!(!slot_consumed(&w.app, &slot).await);
     assert_eq!(keys_under(&f.storage, "incoming/").await.len(), 1);
@@ -605,7 +598,7 @@ async fn rejected_content_is_removed_never_recorded_and_audited_as_failed_upload
     let r = w.confirm(&hr, "nib", "bukan-uuid").await;
     assert_eq!(r.status, 422, "{}", r.body);
     let r = w.confirm(&hr, "nib", &new_id().to_string()).await;
-    assert_eq!((r.status, code(&r).as_str()), (404, "4040001"));
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"));
 }
 
 // trace: US-1901 AC6 (perusahaan ditolak dapat memperbaiki), ADR-003 (penggantian = hapus lunak), KEPUTUSAN-290
@@ -769,6 +762,7 @@ async fn replacing_a_document_soft_deletes_the_old_one_and_concurrent_confirms_k
     .await
     .unwrap();
     assert_eq!(total, 3, "seed + dua konfirmasi bersamaan");
+    common::assert_sukses("GET", "/v1/corporate/documents");
 }
 
 // trace: ADR-018 butir 3 (URL unduh berumur pendek, kedaluwarsa ditolak penyedia)
@@ -908,7 +902,7 @@ async fn slot_quota_survives_cleanup_inside_the_window() {
         assert_eq!(r.status, 201, "slot ke-{} {}", i + 1, r.body);
     }
     let r = w.slot(&hr, "image/png", 1024).await;
-    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"));
     // Semua slot sudah lewat kedaluwarsa + jeda pembersihan, tetapi baru dibuat (di dalam jendela kuota 1 jam).
     sqlx::query!(
         "UPDATE app.upload_slot SET expires_at = now() - interval '16 minutes' WHERE owner_account_id = $1",
@@ -937,7 +931,7 @@ async fn slot_quota_survives_cleanup_inside_the_window() {
     let r = w.slot(&hr, "image/png", 1024).await;
     assert_eq!(
         (r.status, code(&r).as_str()),
-        (429, "4290001"),
+        (429, "1006"),
         "kuota tetap menolak"
     );
     // Setelah jendela lewat, baris dibersihkan dan kuota pulih.

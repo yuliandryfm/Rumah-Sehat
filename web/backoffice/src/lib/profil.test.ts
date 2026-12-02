@@ -1,4 +1,6 @@
 // trace: TD-89(a) (menu backoffice menurut sub-peran dari GET /backoffice/v1/me), KEPUTUSAN-621 (gagal-tertutup), KEPUTUSAN-622
+import { RC } from "@rs/api-client";
+import { amplop as buatAmplop, amplopGalat } from "@rs/api-client/testing";
 import { describe, expect, test } from "vitest";
 import { ITEM_NAV, SUB_PERAN, menuUntuk } from "./navigasi.ts";
 import { LABEL_SUB_PERAN, profilDariRespons } from "./profil.ts";
@@ -17,12 +19,7 @@ const API = new URL("http://api.internal:8080/");
 const CID = "0193a5e6-7f00-7abc-8def-0123456789ab";
 
 function amplop(email: string, subRoles: readonly string[]): unknown {
-  return {
-    response_code: "2000000",
-    response_description: "Berhasil",
-    data: { email, sub_roles: subRoles },
-    correlation_id: CID,
-  };
+  return buatAmplop({ email, sub_roles: subRoles });
 }
 
 interface Panggilan {
@@ -126,10 +123,15 @@ describe("ambilProfilAdmin (server BFF)", () => {
   });
 
   test("401 dibedakan dari galat lain: ditolak (upstream_401); 403, 404, 500, 503 → gagal", async () => {
-    const f401 = fetchPalsu(() => Promise.resolve(Response.json({ response_code: "4010001" }, { status: 401 })));
+    const f401 = fetchPalsu(() => Promise.resolve(Response.json(amplopGalat(RC.belumLogin), { status: 401 })));
     expect(await ambilProfilAdmin(deps({ fetch: f401.fetch }))).toEqual(DITOLAK_401);
-    for (const status of [403, 404, 500, 503]) {
-      const f = fetchPalsu(() => Promise.resolve(Response.json({ response_code: `${String(status)}0001` }, { status })));
+    for (const [status, rc] of [
+      [403, RC.tidakDiizinkan],
+      [404, RC.tidakDitemukan],
+      [500, "9001"],
+      [503, "9003"],
+    ] as const) {
+      const f = fetchPalsu(() => Promise.resolve(Response.json(amplopGalat(rc), { status })));
       expect(await ambilProfilAdmin(deps({ fetch: f.fetch }))).toEqual(GAGAL);
     }
   });

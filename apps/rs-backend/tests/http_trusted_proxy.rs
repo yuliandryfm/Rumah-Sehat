@@ -272,7 +272,7 @@ async fn registration_source_ips(
     let header = format!("X-Forwarded-For: {forwarded_for}");
     let r = common::request_json(addr, "POST", REGISTER, &[&header], &body).await;
     assert_eq!(r.status, 202, "{}", r.body);
-    let cid = r.json()["correlation_id"].as_str().unwrap().to_string();
+    let cid = r.header("x-correlation-id").unwrap().to_string();
     let events: Vec<Value> = sqlx::query_scalar!(
         r#"SELECT payload AS "payload!" FROM app.audit_outbox
                WHERE payload ->> 'correlation_id' = $1 ORDER BY occurred_at, id"#,

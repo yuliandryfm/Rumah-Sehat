@@ -1,6 +1,6 @@
-//! Envelope respons API ADR-023 dan registry `response_code` (docs/05-response-codes.md).
+//! Envelope respons API ADR-034 dan registry `rc` (docs/05-response-codes.md).
 //!
-//! Isi: [`ResponseCode`] dan [`codes`] (kode umum modul `00`), [`Success`], [`Meta`],
+//! Isi: [`ResponseCode`] dan [`codes`] (semua kode respons), [`Success`], [`ItemList`], [`ItemPage`], [`Meta`],
 //! [`ErrorBody`], [`FieldError`], trait [`ApiError`] (pemetaan galat ke HTTP dan kode), enum
 //! [`CommonError`], dan [`registry`] (pembaca tabel registry untuk pemeriksaan otomatis).
 //!
@@ -12,7 +12,8 @@ mod error;
 pub mod registry;
 
 pub use body::{
-    CONTENT_TYPE_JSON, CONTENT_TYPE_PROBLEM, ErrorBody, FieldError, Meta, Success, problem_type_uri,
+    CONTENT_TYPE_JSON, ErrorBody, FALLBACK_CONTENT_TYPE, FALLBACK_INTERNAL_BODY,
+    FALLBACK_NOT_FOUND_BODY, FieldError, ItemList, ItemPage, Meta, Success,
 };
 pub use code::{ResponseCode, codes};
 pub use error::{ApiError, CommonError};

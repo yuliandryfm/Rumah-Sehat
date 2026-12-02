@@ -1,19 +1,9 @@
 //! Galat domain modul `content_support` dan pemetaannya ke kode terdaftar (coding-standards §3.2,
 //! docs/05-response-codes.md). CMS memakai kode umum modul `00`; tiket keluhan (US-1103/US-1104) menambah
-//! satu kode modul `11` (`4091101`).
+//! satu kode modul `11` (`3701`).
 
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
-
-/// US-1104 AC3: balasan pasien atas tiket yang sudah Selesai lebih dari 7 hari tidak membuka tiket kembali.
-const COMPLAINT_REOPEN_WINDOW_ELAPSED: ResponseCode = ResponseCode::new(
-    "4091101",
-    "Tiket sudah selesai lebih dari 7 hari dan tidak dapat dibuka kembali. Ajukan tiket baru",
-);
-
-/// US-1104 AC2: penerusan tiket ke rekanan dimatikan lewat konfigurasi (KEPUTUSAN-567) sampai tabel partner dan FK ada.
-const COMPLAINT_FORWARDING_DISABLED: ResponseCode =
-    ResponseCode::new("4031101", "Penerusan tiket ke rekanan belum diaktifkan");
 
 /// Galat use case konten.
 #[derive(Debug)]
@@ -24,9 +14,9 @@ pub enum ContentError {
     NotFound,
     /// Transisi status tidak sah atau kalah balapan, atau versi halaman tetap lain bentrok (409).
     StatusConflict,
-    /// Pasien membalas tiket Selesai setelah jendela 7 hari (409, US-1104 AC3, `4091101`).
+    /// Pasien membalas tiket Selesai setelah jendela 7 hari (409, US-1104 AC3, `3701`).
     ComplaintReopenWindowElapsed,
-    /// Penerusan tiket ke rekanan tidak aktif (403, `4031101`, KEPUTUSAN-567).
+    /// Penerusan tiket ke rekanan tidak aktif (403, `3702`, KEPUTUSAN-567).
     ComplaintForwardingDisabled,
     /// Berkas gambar terlalu besar (413).
     PayloadTooLarge,
@@ -68,8 +58,8 @@ impl ApiError for ContentError {
             Self::BadRequest => codes::BAD_REQUEST,
             Self::NotFound => codes::NOT_FOUND,
             Self::StatusConflict => codes::STATUS_CONFLICT,
-            Self::ComplaintReopenWindowElapsed => COMPLAINT_REOPEN_WINDOW_ELAPSED,
-            Self::ComplaintForwardingDisabled => COMPLAINT_FORWARDING_DISABLED,
+            Self::ComplaintReopenWindowElapsed => codes::COMPLAINT_REOPEN_WINDOW_ELAPSED,
+            Self::ComplaintForwardingDisabled => codes::COMPLAINT_FORWARDING_DISABLED,
             Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::Validation(_) => codes::INVALID,
@@ -117,17 +107,17 @@ mod tests {
     #[test]
     fn errors_map_to_registered_codes() {
         let cases = [
-            (ContentError::BadRequest, "4000001"),
-            (ContentError::NotFound, "4040001"),
-            (ContentError::StatusConflict, "4090001"),
-            (ContentError::ComplaintReopenWindowElapsed, "4091101"),
-            (ContentError::ComplaintForwardingDisabled, "4031101"),
-            (ContentError::UnsupportedMediaType, "4150001"),
-            (ContentError::Validation(vec![]), "4220001"),
-            (ContentError::RateLimited, "4290001"),
-            (ContentError::PayloadTooLarge, "4130001"),
-            (ContentError::Unavailable, "5030001"),
-            (ContentError::Internal("x"), "5000001"),
+            (ContentError::BadRequest, "1003"),
+            (ContentError::NotFound, "3001"),
+            (ContentError::StatusConflict, "3005"),
+            (ContentError::ComplaintReopenWindowElapsed, "3701"),
+            (ContentError::ComplaintForwardingDisabled, "3702"),
+            (ContentError::UnsupportedMediaType, "1004"),
+            (ContentError::Validation(vec![]), "1001"),
+            (ContentError::RateLimited, "1006"),
+            (ContentError::PayloadTooLarge, "1005"),
+            (ContentError::Unavailable, "9003"),
+            (ContentError::Internal("x"), "9001"),
         ];
         for (e, code) in cases {
             assert_eq!(e.response_code().as_str(), code);

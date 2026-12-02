@@ -186,11 +186,14 @@ fn answer(r: &Resp) -> (u16, Value) {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"].as_str().unwrap_or("").to_string()
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 fn field_names(r: &Resp) -> Vec<String> {
-    let mut v: Vec<String> = r.json()["errors"]
+    let mut v: Vec<String> = r.json()["metadata"]["errors"]
         .as_array()
         .map(|a| {
             a.iter()
@@ -386,9 +389,9 @@ async fn registration_creates_pending_account_owner_recipient_consent_intent_and
     let f = Form::new();
     let r = w.register(&f.body()).await;
     assert_eq!(r.status, 202, "{}", r.body);
-    assert_eq!(code(&r), "2020000");
+    assert_eq!(code(&r), "0000");
     assert_eq!(r.json()["data"], json!({"next_step": "check_email"}));
-    let cid = r.json()["correlation_id"].as_str().unwrap().to_string();
+    let cid = r.header("x-correlation-id").unwrap().to_string();
 
     // Akun menunggu penyediaan: tanpa idp_subject; email belum diverifikasi (status belum aktif).
     let acc = sqlx::query!(
@@ -510,6 +513,7 @@ async fn registration_creates_pending_account_owner_recipient_consent_intent_and
         Some(cr.id.hyphenated().to_string().as_str()),
         "subjek E-13 = penerima layanan pemilik"
     );
+    common::assert_sukses("POST", "/patient/v1/registrations");
 }
 
 // trace: US-101 AC1 (KEPUTUSAN-303: password tidak lewat api)
@@ -612,10 +616,7 @@ async fn registered_email_is_indistinguishable_changes_nothing_and_is_audited_as
     assert_eq!(w.notice_jobs(account).await, 1, "kuota 1 per 60 detik");
     assert_eq!(w.activation_intents(account).await.len(), 1);
     // Penolakan tercatat E-04 hasil gagal (aktor sistem), tanpa email atau nama.
-    let cid = second.json()["correlation_id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let cid = second.header("x-correlation-id").unwrap().to_string();
     let events = w.events_by_correlation(&cid).await;
     assert_eq!(events.len(), 1, "{events:?}");
     audit_support::assert_corporate_events_clean(
@@ -710,11 +711,11 @@ async fn missing_consent_or_stale_version_is_rejected_without_any_row() {
     let mut b = f.body();
     b["consent_text_version_id"] = json!(new_id().to_string());
     let r = w.register(&b).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090104"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3104"));
     let mut b = f.body();
     b["accepted_consent_item_ids"] = json!([SEED_ITEM, new_id().to_string()]);
     let r = w.register(&b).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090104"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3104"));
     let mut b = f.body();
     // Butir yang bukan UUID = galat isian 422 (bukan 409): bentuknya salah, bukan butir versi lain.
     b["accepted_consent_item_ids"] = json!(["bukan-uuid"]);
@@ -753,7 +754,7 @@ async fn invalid_fields_are_reported_per_field_before_anything_is_written() {
     assert_eq!(r.status, 422);
     assert_eq!(field_names(&r), vec!["birth_date".to_string()]);
     assert!(
-        r.json()["errors"][0]["code"] == "below_minimum_age",
+        r.json()["metadata"]["errors"][0]["code"] == "below_minimum_age",
         "{}",
         r.body
     );
@@ -784,7 +785,7 @@ async fn invalid_fields_are_reported_per_field_before_anything_is_written() {
     assert_eq!(w.register(&b).await.status, 422);
 }
 
-// trace: US-101 AC3 (batas laju per alamat IP), AC2b (4290001)
+// trace: US-101 AC3 (batas laju per alamat IP), AC2b (1006)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn registration_and_resend_are_rate_limited_per_ip() {
     let w = world(Options {
@@ -796,12 +797,14 @@ async fn registration_and_resend_are_rate_limited_per_ip() {
         assert_eq!(w.register(&Form::new().body()).await.status, 202);
     }
     let r = w.register(&Form::new().body()).await;
-    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"));
     for _ in 0..2 {
         assert_eq!(w.resend("siapa@example.com").await.status, 202);
     }
     let r = w.resend("siapa@example.com").await;
-    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"));
+    common::assert_gagal("POST", "/patient/v1/registrations");
+    common::assert_gagal("POST", "/patient/v1/email-verifications");
 }
 
 // trace: US-101 AC2b (jawaban seragam; hanya akun belum terverifikasi; 1 per 60 detik per email)
@@ -869,6 +872,7 @@ async fn resend_is_uniform_and_queues_activation_only_for_unverified_account_wit
     assert_eq!(w.resend("bukan-email").await.status, 422);
     let long = format!("{}@example.com", "a".repeat(65));
     assert_eq!(answer(&w.resend(&long).await), answer(&unknown));
+    common::assert_sukses("POST", "/patient/v1/email-verifications");
 }
 
 // trace: US-101 AC2b (batas 5 per 60 menit per email), KEPUTUSAN-192
@@ -1213,4 +1217,105 @@ async fn sweeper_pauses_while_the_event_reader_is_unhealthy_and_resumes_when_it_
                 .unwrap();
         }
     }
+}
+
+/// Batas badan JSON ekstraktor axum (`DefaultBodyLimit` bawaan, axum-core 0.5.6 `DEFAULT_LIMIT` = 2.097.152 byte).
+const JSON_LIMIT: usize = 2_097_152;
+const AS_JSON: &[&str] = &["Content-Type: application/json"];
+
+/// `body` sebagai teks JSON yang diberi spasi di akhir hingga tepat `len` byte (spasi = whitespace JSON yang sah).
+fn padded(body: &Value, len: usize) -> Vec<u8> {
+    let mut b = body.to_string().into_bytes();
+    assert!(b.len() < len);
+    b.resize(len, b' ');
+    b
+}
+
+// trace: KEPUTUSAN-789, TD-151 (JSON melewati batas = 413 `1005`; galat baca lain tetap 400 `1003`), US-101 AC1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_json_is_413_1005_without_effect_and_other_read_errors_stay_400() {
+    let w = world(Options::quick()).await;
+    let post = |body: Vec<u8>, headers: &'static [&'static str]| {
+        let addr = w.addr;
+        async move { common::request_with_body(addr, "POST", REGISTER, headers, Some(&body)).await }
+    };
+
+    // Satu byte melewati batas: 413, rc 1005, data kosong, tanpa baris apa pun.
+    let over = Form::new();
+    let r = post(padded(&over.body(), JSON_LIMIT + 1), AS_JSON).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (413, "1005".to_string()),
+        "{}",
+        r.body
+    );
+    assert_eq!(r.json()["data"], json!({}));
+    assert_eq!(
+        r.json()["metadata"]["message"],
+        "Permintaan atau berkas terlalu besar"
+    );
+    assert_eq!(
+        w.counts(&over.email).await,
+        Counts {
+            accounts: 0,
+            patients: 0,
+            recipients: 0,
+            intents: 0,
+            jobs: 0,
+            consents: 0
+        }
+    );
+
+    // Tepat di batas: dibaca dan diproses seperti biasa.
+    let at = Form::new();
+    let r = post(padded(&at.body(), JSON_LIMIT), AS_JSON).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (202, "0000".to_string()),
+        "{}",
+        r.body
+    );
+    assert_eq!(w.counts(&at.email).await.accounts, 1);
+
+    // Negatif: galat yang bukan ukuran tidak menjadi 413.
+    // JSON rusak (kecil, dan besar tepat di batas) tetap 400 `1003`.
+    let r = post(b"{bukan json".to_vec(), AS_JSON).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (400, "1003".to_string()),
+        "{}",
+        r.body
+    );
+    let mut broken = b"{\"email\": ".to_vec();
+    broken.resize(JSON_LIMIT, b'x');
+    let r = post(broken, AS_JSON).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (400, "1003".to_string()),
+        "{}",
+        r.body
+    );
+    // Jenis media salah tetap 415 `1004`.
+    let r = post(
+        Form::new().body().to_string().into_bytes(),
+        &["Content-Type: text/plain"],
+    )
+    .await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (415, "1004".to_string()),
+        "{}",
+        r.body
+    );
+    // Isian bertipe salah tetap 422 `1001`.
+    let mut wrong = Form::new().body();
+    wrong["email"] = json!(42);
+    let r = post(wrong.to_string().into_bytes(), AS_JSON).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (422, "1001".to_string()),
+        "{}",
+        r.body
+    );
+    common::assert_gagal("POST", "/patient/v1/registrations");
 }

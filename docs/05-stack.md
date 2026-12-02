@@ -45,7 +45,7 @@ Bahasa backend dipilih user: Rust untuk backend Ruang Sehat dan backend RME mini
 
 **Struktur workspace Cargo** `[KEPUTUSAN-74]` `[KEPUTUSAN-89]`:
 - `apps/rs-backend`: satu binary Ruang Sehat dengan subcommand `api`, `realtime`, `worker`, `audit-relay`, `audit-verify`, `privacy-worker`; `apps/rme-backend`: `api`, `worker`, `audit-relay`, `audit-verify`, `privacy-worker`. Setiap subcommand adalah deployment dengan identitas OpenBao sendiri (ADR-025, review DBA Tahap 5).
-- `crates/`: pustaka bersama `audit`, `crypto`, `authz`, `envelope` (format respons ADR-023), `platform-jobs`, `integration-contract`, `test-support`. RME memakai pustaka ini lewat workspace, tanpa ketergantungan runtime ke Ruang Sehat (ADR-006 butir 2).
+- `crates/`: pustaka bersama `audit`, `crypto`, `authz`, `envelope` (format respons ADR-034), `platform-jobs`, `integration-contract`, `test-support`. RME memakai pustaka ini lewat workspace, tanpa ketergantungan runtime ke Ruang Sehat (ADR-006 butir 2).
 
 **Batas modul** (konsekuensi ADR-006) `[KEPUTUSAN-74]`: setiap modul bisnis Ruang Sehat (arsitektur §3) adalah modul Rust yang hanya mengekspos antarmuka publiknya. Tabel milik modul hanya diakses dari repository modul itu. Batas ini ditegakkan dengan visibilitas Rust (`pub(crate)`), checklist code review, dan test arsitektur di `scripts/verify.sh` yang memeriksa nama tabel di SQL per modul (§6).
 
@@ -157,7 +157,7 @@ Pengecualian data aplikasi dari cadangan perangkat dan penyembunyian layar di la
 | Format spesifikasi HTTP | OpenAPI 3.1 (hasil utoipa) | 3.1 | Apache-2.0 (spesifikasi) | Spesifikasi terbaru 3.2.1, tetapi pembangkit menghasilkan 3.1 | `[SRC-168]` `[SRC-145]` `[KEPUTUSAN-83]` |
 | UI interaktif | Swagger UI, hanya lokal dan staging | 5.35.0 | Apache-2.0 | Permintaan user (Swagger) | `[USER] T4-masukan` `[SRC-146]` |
 | Format spesifikasi WebSocket | AsyncAPI | 3.1.0 | Apache-2.0 | Menjawab ADR-022 butir 5 | `[SRC-147]` `[KEPUTUSAN-83]` |
-| Registry `response_code` | `docs/05-response-codes.md` | — | — | Menjawab ADR-023 butir 6 | `[KEPUTUSAN-84]` |
+| Registry `rc` | `docs/05-response-codes.md` | — | — | Menjawab ADR-023 butir 6, kini ADR-034 butir 8 | `[KEPUTUSAN-84]` |
 
 ### 1.8 Penyedia pihak ketiga
 
@@ -436,6 +436,7 @@ Sumber: `[KEPUTUSAN-81]`, `[USER] T5-Q6`, `[USER] T5-Q8`.
 6. **Migrasi berisiko**: migrasi yang menyentuh database audit, role, grant, trigger penolak, atau RLS wajib review DBA dan keamanan sebelum merge (ADR-021) `[KEPUTUSAN-81]`.
    - **Migrasi gagal membatalkan deploy** (review T1 CR-035, DBA; KEPUTUSAN-367): skrip deploy staging dan production menjalankan migrasi sebelum mengganti container aplikasi dan berhenti (tanpa `compose up`) bila satu migrasi pun gagal, sehingga kode baru tidak pernah berjalan di atas skema lama atau skema setengah jalan.
    - **Pasangan expand/contract yang wajib lengkap sebelum kode baru berjalan**: CR-035 (`20261126400000` expand + `20261126410000` contract, keunikan NIB hanya di antara perusahaan Aktif). Kode CR-035 tidak boleh berjalan di atas skema yang baru ter-expand: index lama `uqp_corporate_client_nib` masih ada, sehingga pendaftaran mandiri dengan NIB terdaftar gagal 23505 menjadi 500 dan membuka lagi oracle enumerasi NIB (TD-45). Skrip deploy memeriksa kedua versi tercatat di `_sqlx_migrations` sebelum mengganti container.
+   - **Backend dan web wajib dideploy bersama** untuk CR-050 (ADR-034): versi campuran menampilkan layar galat yang salah (misalnya akun nonaktif tampil sebagai sesi berakhir, CSRF tampil sebagai tidak diizinkan). Tidak ada akses yang terbuka karenanya. Halaman yang sedang terbuka harus dimuat ulang setelah deploy (review keamanan L-3, TD-154).
 7. **Proteksi branch `main`**: diatur user bila paket GitHub mendukung. Ini bukan pengaman utama; pengaman utamanya git hook commit hijau dan persetujuan production di sisi VPS `[KEPUTUSAN-81]`.
 8. **Aplikasi mobile**: build rilis bertanda tangan untuk Android dan iOS, dan tempat build iOS (runner macOS atau mesin lain), `[TIDAK DIKETAHUI]`, ditetapkan Tahap 8 Fase 1 atau Tahap 12. Kunci penandatangan disimpan di OpenBao `[KEPUTUSAN-88]`.
 
@@ -574,7 +575,7 @@ Rancangan saja. Skrip dibuat sungguhan di Tahap 8 Fase 1 `[KEPUTUSAN-82]`.
 | --- | --- | --- | --- |
 | 1 | Rust | `cargo fmt --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo sqlx prepare --check --workspace` (offline); `cargo test --workspace` (unit + integrasi dengan testcontainers PG18/Valkey/Keycloak, termasuk test isolasi tenant ADR-012 dan test negatif modul T1); `cargo deny check`; `cargo audit` | `[SRC-166]` `[SRC-181]` `[SRC-183]` `[SRC-184]` `[KEPUTUSAN-82]` |
 | 2 | Migrasi | Terapkan semua migrasi ke PostgreSQL 18 kosong untuk ketiga database; test hak role: role aplikasi tidak dapat `UPDATE`/`DELETE` tabel Transaksi/riwayat/Log, trigger penolak aktif, RLS `FORCE` di RME | `[KEPUTUSAN-82]` `[DOK: adr/ADR-008-kelas-data-dan-status-transaksi.md]` |
-| 3 | Kontrak API | Bangkitkan OpenAPI dari kode (utoipa) dan bandingkan dengan berkas di `openapi/` (harus identik); validasi spesifikasi; jalankan Schemathesis terhadap backend lokal efemeral dengan data sintetis; periksa setiap `response_code` di spesifikasi terdaftar di registry dan tiga digit pertamanya sama dengan kode HTTP | `[SRC-168]` `[SRC-148]` `[KEPUTUSAN-82]` `[DOK: adr/ADR-023-format-respons-api.md]` |
+| 3 | Kontrak API | Bangkitkan OpenAPI dari kode (utoipa) dan bandingkan dengan berkas di `openapi/` (harus identik); validasi spesifikasi; jalankan Schemathesis terhadap backend lokal efemeral dengan data sintetis; periksa setiap respons di spesifikasi memakai envelope ADR-034 dan setiap `rc`-nya terdaftar di registry untuk status HTTP itu | `[SRC-168]` `[SRC-148]` `[KEPUTUSAN-82]` `[DOK: adr/ADR-034-format-respons-api.md]` |
 | 4 | Test arsitektur | Batas modul (tabel per modul); larangan pola logging data terlarang (redaksi ADR-010); larangan `unwrap()` di jalur produksi (lint clippy) | `[KEPUTUSAN-82]` |
 | 5 | Web, per aplikasi Next.js | `pnpm install --frozen-lockfile`; `tsc --noEmit`; lint; test unit; `next build` | `[KEPUTUSAN-82]` |
 | 6 | Mobile | `dart format --set-exit-if-changed`; `flutter analyze`; `flutter test` | `[KEPUTUSAN-82]` |
@@ -613,7 +614,7 @@ ADR-022 `[KEPUTUSAN-83]`:
 - **WebSocket**: didokumentasikan dengan AsyncAPI 3.1.0 di `openapi/asyncapi/` `[SRC-147]`.
 - **Contract test**: Schemathesis 4.33.4 `[SRC-148]` (§6).
 - **Partner Integration API**: diterbitkan ke rekanan sebagai berkas statis, ditambah sandbox di staging (ADR-014 butir 8).
-- **Format respons dan kode**: envelope ADR-023 dan registry `docs/05-response-codes.md` `[KEPUTUSAN-84]`.
+- **Format respons dan kode**: envelope ADR-034 dan registry `docs/05-response-codes.md` `[KEPUTUSAN-84]`.
 - **Data contoh**: hanya data sintetis (ADR-022 butir 4).
 
 ---

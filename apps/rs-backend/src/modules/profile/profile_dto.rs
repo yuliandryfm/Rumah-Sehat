@@ -4,6 +4,7 @@
 
 use super::api::{AddressInput, AddressView, ProfileConfirmInput, ProfileInput, ProfileView};
 use super::dto::{DtoError, IdentityStatusDto};
+use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use time::format_description::well_known::Iso8601;
@@ -167,18 +168,10 @@ impl ProfileDto {
     }
 }
 
-/// Bentuk dokumentasi respons profil.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct ProfileEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: ProfileDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons profil.
+    ProfileEnvelope { data: ProfileDto }
+);
 
 /// Tambah atau ubah alamat (US-105 AC1a, AC2). Pada ubah (`PUT`) semua field dikirim ulang.
 #[derive(Deserialize, ToSchema)]
@@ -313,31 +306,20 @@ impl AddressListDto {
     }
 }
 
-/// Bentuk dokumentasi respons daftar alamat (200).
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct AddressListEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: AddressListDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar alamat (200).
+    AddressListEnvelope {
+        data: AddressListDto
+    }
+);
 
-/// Bentuk dokumentasi respons daftar alamat setelah tambah (201).
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct AddressListCreatedEnvelope {
-    #[schema(example = "2010000")]
-    response_code: String,
-    #[schema(example = "Berhasil dibuat")]
-    response_description: String,
-    data: AddressListDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar alamat setelah tambah (201).
+    AddressListCreatedEnvelope {
+        data: AddressListDto,
+        created
+    }
+);
 
 #[cfg(test)]
 mod tests {

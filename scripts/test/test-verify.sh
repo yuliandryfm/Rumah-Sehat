@@ -515,8 +515,8 @@ blok_cache_isi() {
   CACHE_UJI="$KERJA/cache-uji-isi"
   rm -rf "$CACHE_UJI"
   nyala_cache "$CACHE_UJI"
-  # Langkah yang dapat di-cache (jalankan_sidik); keycloak-provider menjadi yang ke-17 sejak A32-T1.
-  local JUMLAH_CACHE=17
+  # Langkah yang dapat di-cache (jalankan_sidik): 18 sejak ledger-store-gerbang dan keycloak-provider (A32-T1).
+  local JUMLAH_CACHE=18
   # Run pertama: semua langkah berjalan, cache masih kosong.
   r="$(fixture_baru cache-awal)"
   k="$(verify_di "$r" "$KERJA/cache-awal.log" "${NYALA[@]}")"
@@ -535,6 +535,7 @@ blok_cache_isi() {
     "dari cache sidik: ${JUMLAH_CACHE}\)" "^==> \[cargo-test\] LULUS \(cache, sidik [0-9a-f]{8}\)$" \
     "^  LULUS +schemathesis \(cache, sidik [0-9a-f]{8}\)$" "^  LULUS +web-build \(cache, sidik [0-9a-f]{8}\)$" \
     "^  LULUS +keycloak-provider \(cache, sidik [0-9a-f]{8}\)$" \
+    "^  LULUS +ledger-store-gerbang \(cache, sidik [0-9a-f]{8}\)$" \
     "^  LULUS +cargo-deny$" "^  LULUS +cargo-audit$" "^  LULUS +gitleaks$" "^  LULUS +osv-scanner$" "^  LULUS +web-install$"
 
   # Catatan cache rusak atau dibuat tangan dianggap tidak ada: cargo-fmt dikosongkan (terpotong), web-lint

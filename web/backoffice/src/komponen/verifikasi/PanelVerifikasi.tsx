@@ -1,5 +1,6 @@
 "use client";
 
+import { RC } from "@rs/api-client";
 import { Alert, Badge, Button, Card } from "@rs/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buatKlienVerifikasi, type Gagal, type KlienVerifikasi } from "../../lib/verifikasi/klien.ts";
@@ -26,9 +27,9 @@ export interface PanelVerifikasiProps {
   readonly klien?: KlienVerifikasi;
 }
 
-const KODE_PEMISAHAN_TUGAS = "4090205";
-const KODE_NIK_TERPAKAI = "4090203";
-const KODE_SUDAH_DIPUTUSKAN = "4090204";
+const KODE_PEMISAHAN_TUGAS = RC.pemisahanTugas;
+const KODE_NIK_TERPAKAI = RC.nikTerpakai;
+const KODE_SUDAH_DIPUTUSKAN = RC.sudahDiputuskan;
 
 function dokumen(t: string): string {
   return LABEL_DOKUMEN[t] ?? t.toUpperCase();

@@ -1,16 +1,18 @@
-//! Adaptor envelope ADR-023 ke axum. Crate `envelope` tidak bergantung pada framework HTTP
+//! Adaptor envelope ADR-034 ke axum. Crate `envelope` tidak bergantung pada framework HTTP
 //! (adaptor ada di lapisan aplikasi), sehingga tipe pembungkus ada di sini.
 //!
-//! Status HTTP selalu diturunkan dari `response_code` (envelope), jadi header dan tiga digit pertama
-//! kode tidak mungkin berbeda. Respons galat memakai `application/problem+json`, sukses
-//! `application/json` (ADR-023 butir 3).
+//! Status HTTP selalu diturunkan dari kode respons (envelope), jadi header dan `metadata.rc` tidak mungkin
+//! berbeda. Semua respons JSON, sukses dan galat, memakai `application/json` (ADR-034 butir 4).
 
 use axum::extract::FromRequestParts;
+use axum::extract::rejection::JsonRejection;
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use envelope::CommonError;
-use envelope::{ApiError, CONTENT_TYPE_JSON, CONTENT_TYPE_PROBLEM, Success};
+use envelope::{
+    ApiError, CONTENT_TYPE_JSON, FALLBACK_CONTENT_TYPE, FALLBACK_INTERNAL_BODY, Success,
+};
 use foundation::CorrelationId;
 use serde::Serialize;
 use std::convert::Infallible;
@@ -29,9 +31,17 @@ fn json_response<B: Serialize>(
             bytes,
         )
             .into_response(),
-        // Isi envelope hanya berisi tipe yang selalu dapat diserialisasi; cabang ini pertahanan
-        // terakhir dan sengaja tanpa isi supaya tidak membocorkan teks galat (ADR-023 butir 5).
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        // Isi envelope hanya berisi tipe yang selalu dapat diserialisasi; cabang ini pertahanan terakhir dengan
+        // isi tetap dari crate envelope, tanpa teks galat (ADR-034).
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static(FALLBACK_CONTENT_TYPE),
+            )],
+            FALLBACK_INTERNAL_BODY,
+        )
+            .into_response(),
     }
 }
 
@@ -41,6 +51,12 @@ pub struct ApiSuccess<T>(pub Success<T>);
 
 impl<T: Serialize> IntoResponse for ApiSuccess<T> {
     fn into_response(self) -> Response {
+        // Build debug dan test saja: `data` yang bukan objek adalah kesalahan pemrograman (ADR-034).
+        debug_assert!(
+            serde_json::to_value(&self.0)
+                .map_or(true, |v| v.get("data").is_some_and(|d| d.is_object())),
+            "data respons sukses harus berupa objek"
+        );
         json_response(self.0.http_status(), CONTENT_TYPE_JSON, &self.0)
     }
 }
@@ -69,7 +85,7 @@ impl<E: ApiError> IntoResponse for ApiFailure<E> {
         let body = self
             .error
             .to_error_body(self.correlation_id, &self.type_base);
-        json_response(body.http_status(), CONTENT_TYPE_PROBLEM, &body)
+        json_response(body.http_status(), CONTENT_TYPE_JSON, &body)
     }
 }
 
@@ -301,6 +317,13 @@ impl TrustedProxies {
     }
 }
 
+/// Badan JSON melewati batas ukuran ekstraktor axum (`DefaultBodyLimit`, bawaan 2.097.152 byte): dijawab 413
+/// `1005`, sama dengan berkas dan BFF (KEPUTUSAN-789, TD-151). Satu-satunya penolakan `JsonRejection` berstatus 413
+/// adalah `FailedToBufferBody::LengthLimitError` (axum-core 0.5.6), jadi galat baca lain tetap 400 `1003`.
+pub fn json_body_too_large(e: &JsonRejection) -> bool {
+    e.status() == StatusCode::PAYLOAD_TOO_LARGE
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,6 +343,37 @@ mod tests {
             .map(|l| HeaderValue::from_str(l).unwrap())
             .collect();
         p.client_ip(ip(peer), values.iter())
+    }
+
+    struct Unserializable;
+
+    impl Serialize for Unserializable {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("rahasia-serde"))
+        }
+    }
+
+    #[tokio::test]
+    async fn serialization_failure_still_answers_the_fixed_envelope() {
+        let r = json_response(StatusCode::OK, CONTENT_TYPE_JSON, &Unserializable);
+        assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(r.headers()[CONTENT_TYPE], FALLBACK_CONTENT_TYPE);
+        let body = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+        assert_eq!(&body[..], FALLBACK_INTERNAL_BODY.as_bytes());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn success_data_that_is_not_an_object_panics_in_debug() {
+        for data in ["[1]", "null", "\"x\"", "1"] {
+            let data: serde_json::Value = serde_json::from_str(data).unwrap();
+            let shown = data.to_string();
+            let r = std::panic::catch_unwind(|| ApiSuccess(Success::ok(data)).into_response());
+            assert!(r.is_err(), "{shown}");
+        }
+        let data = serde_json::Map::new();
+        let r = ApiSuccess(Success::ok(data)).into_response();
+        assert_eq!(r.status(), StatusCode::OK);
     }
 
     const CADDY: &str = "172.30.0.10";

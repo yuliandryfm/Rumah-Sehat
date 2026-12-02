@@ -1,5 +1,6 @@
 "use client";
 
+import { RC } from "@rs/api-client";
 import { Alert, Badge, Button, Card } from "@rs/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buatKlienPerusahaan, KODE_CSRF_DITOLAK, type Gagal, type KlienPerusahaan } from "../../lib/perusahaan/klien.ts";
@@ -29,8 +30,8 @@ export interface PanelPerusahaanProps {
   readonly klien?: KlienPerusahaan;
 }
 
-const KODE_SUDAH_DIPUTUSKAN = "4090001";
-const KODE_DOKUMEN_BERUBAH = "4090114";
+const KODE_SUDAH_DIPUTUSKAN = RC.konflikStatus;
+const KODE_DOKUMEN_BERUBAH = RC.dokumenBerubah;
 
 /**
  * Dokumen perusahaan (ADR-018 butir 3, US-1902 AC1). Hanya dari URL unduh bertanda tangan berumur pendek yang

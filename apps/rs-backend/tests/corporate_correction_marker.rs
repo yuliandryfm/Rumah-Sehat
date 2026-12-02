@@ -319,7 +319,7 @@ async fn non_verifiers_cannot_read_previous_values() {
         let sub = insert_admin(&w.app, role).await;
         let r = w.verifier_get(&sub, &path).await;
         assert_eq!(r.status, 403, "{role}: {}", r.body);
-        assert_eq!(corporate_documents_support::code(&r), "4030001", "{role}");
+        assert_eq!(corporate_documents_support::code(&r), "2003", "{role}");
         assert!(!r.body.contains(&old_name) && !r.body.contains("corrected_fields"));
     }
     let r = common::request(w.addr, "GET", &path, &[&w.hr_header(&hr)]).await;

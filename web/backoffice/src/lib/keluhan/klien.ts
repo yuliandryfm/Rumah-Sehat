@@ -1,4 +1,4 @@
-import { createBackofficeClient, type BackofficeComponents } from "@rs/api-client";
+import { createBackofficeClient, RC, bacaData, bacaGalat, bacaHalaman, type BackofficeComponents } from "@rs/api-client";
 import type { DetailKeluhan, ItemKeluhan, StatusTiket } from "./model.ts";
 
 type S = BackofficeComponents["schemas"];
@@ -13,11 +13,11 @@ export type Hasil<T> = { readonly ok: true; readonly data: T } | Gagal;
 
 export const BASIS_BFF = "/bff";
 
-/** Teks per `response_code` (docs/05-response-codes.md). Isi galat mentah tidak pernah ditampilkan. */
+/** Teks per kode respons (docs/05-response-codes.md). Isi galat mentah tidak pernah ditampilkan. */
 const PESAN_KODE: Record<string, string> = {
-  "4090001": "Tiket sudah Selesai, atau statusnya baru saja berubah. Muat ulang tiket lalu coba lagi.",
-  "4031101": "Penerusan tiket ke rekanan belum diaktifkan. Hubungi tim teknis bila penerusan diperlukan.",
-  "4290001": "Batas jumlah pesan pada tiket ini tercapai. Hubungi tim teknis bila perlu menambah pesan.",
+  [RC.konflikStatus]: "Tiket sudah Selesai, atau statusnya baru saja berubah. Muat ulang tiket lalu coba lagi.",
+  [RC.penerusanTiketNonaktif]: "Penerusan tiket ke rekanan belum diaktifkan. Hubungi tim teknis bila penerusan diperlukan.",
+  [RC.terlaluBanyakPermintaan]: "Batas jumlah pesan pada tiket ini tercapai. Hubungi tim teknis bila perlu menambah pesan.",
 };
 
 const PESAN_STATUS: Record<number, string> = {
@@ -31,13 +31,13 @@ const PESAN_STATUS: Record<number, string> = {
 };
 
 /**
- * Galat dari envelope RFC 9457 (ADR-023). Teks dipilih dari kode, bukan dari isi respons mentah, dan isi
+ * Galat dari respons API (ADR-034). Teks dipilih dari kode, bukan dari isi respons mentah, dan isi
  * galat tidak pernah dicatat ke console (bisa memuat data pasien).
  */
 export function galat(status: number, badan: unknown): Gagal {
-  const b = (typeof badan === "object" && badan !== null ? badan : {}) as Partial<S["ErrorEnvelope"]>;
-  const kode = typeof b.response_code === "string" ? b.response_code : null;
-  const belumDiteruskan = b.errors?.some((e) => e.field === "ticket" && e.code === "not_forwarded") === true;
+  const g = bacaGalat(badan);
+  const kode = g.kode;
+  const belumDiteruskan = g.errors.some((e) => e.field === "ticket" && e.code === "not_forwarded");
   const pesan = belumDiteruskan
     ? "Tiket belum diteruskan ke rekanan. Teruskan dulu sebelum mencatat tanggapan rekanan."
     : ((kode === null ? undefined : PESAN_KODE[kode]) ?? PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.");
@@ -87,8 +87,7 @@ export function buatKlienKeluhan(csrfToken: string, opsi: OpsiKlien = {}): Klien
       return galat(503, null);
     }
     if (!r.response.ok) return galat(r.response.status, r.error);
-    const amplop = (typeof r.data === "object" && r.data !== null ? r.data : {}) as { data?: unknown };
-    return { ok: true, data: ambil(amplop.data, r) };
+    return { ok: true, data: ambil(bacaData(r.data), r) };
   };
   const path = (id: string) => ({ params: { path: { ticket_id: id } } });
   return {
@@ -99,10 +98,7 @@ export function buatKlienKeluhan(csrfToken: string, opsi: OpsiKlien = {}): Klien
             query: { limit: 20, ...(status === undefined ? {} : { status }), ...(cursor === undefined ? {} : { cursor }) },
           },
         }),
-        (d, r) => {
-          const meta = (r.data as { meta?: S["MetaSchema"] }).meta ?? { has_more: false };
-          return { items: (d ?? []) as ItemKeluhan[], hasMore: meta.has_more, nextCursor: meta.next_cursor ?? null };
-        },
+        (_d, r) => bacaHalaman<ItemKeluhan>(r.data),
       ),
     detail: (id) => kerjakan(c.GET("/backoffice/v1/complaints/{ticket_id}", path(id)), (d) => d as DetailKeluhan),
     ubahStatus: (id, ke) =>

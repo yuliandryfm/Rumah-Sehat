@@ -406,6 +406,9 @@ fn test_features_in_production_dependencies_are_rejected() {
         // Tabel [features] yang menyalakan fitur test dependensi (dapat aktif lewat crate pemakai).
         "[features]\ndefault = [\"authn/testing\"]",
         "[features]\nx = [\"crypto?/test-keys\"]",
+        // Gerbang kolom rujukan jurnal (TD-131) hanya terbuka di test.
+        "[dependencies]\nledger-store = { path = \"../ledger-store\", features = [\"testing\"] }",
+        "[features]\nx = [\"ledger-store/testing\"]",
     ];
     for deps in bad {
         let r = Repo::new();
@@ -414,7 +417,8 @@ fn test_features_in_production_dependencies_are_rejected() {
         assert!(
             d.iter()
                 .any(|x| x.starts_with("apps/x/Cargo.toml|authn/testing")
-                    || x.starts_with("apps/x/Cargo.toml|crypto/test-keys")),
+                    || x.starts_with("apps/x/Cargo.toml|crypto/test-keys")
+                    || x.starts_with("apps/x/Cargo.toml|ledger-store/testing")),
             "lolos: {deps}: {d:?}"
         );
     }
@@ -434,6 +438,14 @@ fn test_features_in_production_dependencies_are_rejected() {
         &member("[features]\ndefault = [\"test-keys\"]\ntest-keys = []"),
     );
     assert!(details(&r).contains(&"crates/crypto/Cargo.toml|crypto/test-keys".to_string()));
+    let r = Repo::new();
+    r.put(
+        "crates/ledger-store/Cargo.toml",
+        &member("[features]\ndefault = [\"testing\"]\ntesting = []"),
+    );
+    assert!(
+        details(&r).contains(&"crates/ledger-store/Cargo.toml|ledger-store/testing".to_string())
+    );
     // Crate authn: dependensi crypto berfitur test-keys hanya opsional dan hanya lewat fitur `testing`.
     let r = Repo::new();
     r.put(
@@ -460,7 +472,7 @@ fn test_features_in_dev_dependencies_and_authn_testing_are_allowed() {
     );
     r.put(
         "apps/x/Cargo.toml",
-        "[package]\nname = \"x\"\n[dependencies]\nauthn = { path = \"../../crates/authn\" }\n[dev-dependencies]\nauthn = { path = \"../../crates/authn\", features = [\"testing\"] }\ncrypto = { path = \"../../crates/crypto\", features = [\"test-keys\"] }\n[lints]\nworkspace = true\n",
+        "[package]\nname = \"x\"\n[dependencies]\nauthn = { path = \"../../crates/authn\" }\nledger-store = { path = \"../../crates/ledger-store\" }\n[dev-dependencies]\nauthn = { path = \"../../crates/authn\", features = [\"testing\"] }\ncrypto = { path = \"../../crates/crypto\", features = [\"test-keys\"] }\nledger-store = { path = \"../../crates/ledger-store\", features = [\"testing\"] }\n[lints]\nworkspace = true\n",
     );
     assert!(details(&r).is_empty(), "{:?}", details(&r));
 }

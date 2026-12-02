@@ -134,7 +134,7 @@ fn unchanged_is_ok(r: Result<(), CatalogError>) -> Result<(), CatalogError> {
 
 /// Pertahanan berlapis (T1): penulisan master, pilihan layanan, dan harga rekanan hanya Super Admin
 /// (KEPUTUSAN-577, KEPUTUSAN-578). Kebijakan statis di middleware sudah menolak yang lain; pemeriksaan ini menjaga
-/// bila use case kelak dipanggil dari rute lain. Gagal = `403` `4030001` yang sama, tanpa menyebut alasan.
+/// bila use case kelak dipanggil dari rute lain. Gagal = `403` `2003` yang sama, tanpa menyebut alasan.
 fn super_admin_gate(held: impl Fn(AdminSubRole) -> bool) -> Result<(), CatalogError> {
     if held(AdminSubRole::SuperAdmin) {
         Ok(())

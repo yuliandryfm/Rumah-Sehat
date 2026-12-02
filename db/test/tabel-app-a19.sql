@@ -100,7 +100,9 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('payment_gateway_notification', 'tg_payment_gateway_notification_server_time'), -- US-802, jam server (KEPUTUSAN-672, 699)
                                              ('journal_account', 'tg_journal_account_immutable_identity'),    -- US-803, KEPUTUSAN-701
                                              ('journal_entry', 'tg_journal_entry_balanced'),                  -- US-803, DD A13.3 lapis 2 (KEPUTUSAN-700)
-                                             ('journal_line', 'tg_journal_line_balanced'))));                 -- US-803, DD A13.3 lapis 2 (KEPUTUSAN-700)
+                                             ('journal_line', 'tg_journal_line_balanced'),                    -- US-803, DD A13.3 lapis 2 (KEPUTUSAN-700)
+                                             ('journal_entry', 'tg_journal_entry_server_time'),               -- US-803, jam server (KEPUTUSAN-708, 786)
+                                             ('journal_line', 'tg_journal_line_server_time'))));              -- US-803, jam server (KEPUTUSAN-708, 786)
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;

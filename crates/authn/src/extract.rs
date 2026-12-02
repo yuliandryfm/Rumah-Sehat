@@ -7,7 +7,7 @@
 //! kesalahan pemrograman → `500`, tidak pernah dilewatkan. Dengan begitu tidak ada jalur yang memperoleh
 //! [`AuthContext`] tanpa resolver akun (KU-10).
 //!
-//! Respons galat dibentuk aplikasi lewat [`ErrorRenderer`] (envelope ADR-023 dan `problem_type_base`
+//! Respons galat dibentuk aplikasi lewat [`ErrorRenderer`] (envelope ADR-034 dan `problem_type_base`
 //! milik aplikasi), karena crate `envelope` sengaja tidak bergantung pada framework HTTP.
 
 use crate::context::AuthContext;
@@ -15,10 +15,10 @@ use crate::error::AuthError;
 use crate::verify::Authenticator;
 use axum::extract::{FromRequestParts, MatchedPath};
 use axum::http::StatusCode;
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use envelope::CommonError;
+use envelope::{CommonError, FALLBACK_CONTENT_TYPE, FALLBACK_INTERNAL_BODY};
 use foundation::CorrelationId;
 use std::sync::Arc;
 
@@ -41,7 +41,7 @@ impl RequestRenderer {
 }
 
 /// Respons `500` untuk ekstraktor yang tidak menemukan konteks dari middleware penegak: envelope bila
-/// [`RequestRenderer`] terpasang, status polos bila tidak (middleware sama sekali tidak terpasang).
+/// [`RequestRenderer`] terpasang, isi galat tetap bila tidak (middleware sama sekali tidak terpasang).
 pub fn missing_context_response(parts: &Parts) -> Response {
     let correlation_id = parts
         .extensions
@@ -50,7 +50,12 @@ pub fn missing_context_response(parts: &Parts) -> Response {
         .unwrap_or_default();
     match parts.extensions.get::<RequestRenderer>() {
         Some(r) => r.0.render(CommonError::Internal, correlation_id),
-        None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        None => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [(CONTENT_TYPE, FALLBACK_CONTENT_TYPE)],
+            FALLBACK_INTERNAL_BODY,
+        )
+            .into_response(),
     }
 }
 

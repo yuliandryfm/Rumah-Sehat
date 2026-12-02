@@ -1,4 +1,4 @@
-import { createKorporatClient, type KorporatComponents } from "@rs/api-client";
+import { createKorporatClient, bacaItems, type KorporatComponents } from "@rs/api-client";
 import { BASIS_BFF, galat, type Gagal, type Hasil, type OpsiKlien } from "../hr/klien.ts";
 
 type S = KorporatComponents["schemas"];
@@ -36,8 +36,7 @@ export function buatKlienKatalog(csrfToken: string, opsi: OpsiKlien = {}): Klien
         return galat(503, null);
       }
       if (!r.response.ok) return galat(r.response.status, r.error);
-      const amplop = (typeof r.data === "object" && r.data !== null ? r.data : {}) as { data?: unknown };
-      return { ok: true, data: Array.isArray(amplop.data) ? (amplop.data as ButirKatalog[]) : [] };
+      return { ok: true, data: bacaItems(r.data) as readonly ButirKatalog[] };
     },
   };
 }

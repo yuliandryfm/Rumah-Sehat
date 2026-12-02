@@ -5,6 +5,8 @@ import type { paths as OpsPaths } from "./generated/ops.ts";
 
 import type { paths as PublicPaths } from "./generated/public.ts";
 
+export { RC, bacaDaftar, bacaData, bacaGalat, bacaHalaman, bacaItems, pesanPerIsian } from "./amplop.ts";
+export type { GalatApi, GalatIsianApi, HalamanApi } from "./amplop.ts";
 export type { BackofficePaths };
 export type { components as BackofficeComponents } from "./generated/backoffice.ts";
 export type { KorporatPaths, OpsPaths, PublicPaths };

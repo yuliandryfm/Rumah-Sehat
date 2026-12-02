@@ -9,7 +9,7 @@ use super::api::{self as corporate, CorporateError, NewCorporateRegistration, Re
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use crate::rate_limit::Verdict;
 use authz::PolicyRouter;
 use axum::Extension;
@@ -149,18 +149,13 @@ pub(super) struct CorporateRegistrationAcceptedDto {
     message: &'static str,
 }
 
-/// Bentuk dokumentasi respons pendaftaran.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct CorporateRegistrationAcceptedEnvelope {
-    #[schema(example = "2020000")]
-    response_code: String,
-    #[schema(example = "Diterima")]
-    response_description: String,
-    data: CorporateRegistrationAcceptedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons pendaftaran.
+    CorporateRegistrationAcceptedEnvelope {
+        data: CorporateRegistrationAcceptedDto,
+        accepted
+    }
+);
 
 /// Satu bagian teks persetujuan.
 #[derive(Debug, Serialize, ToSchema)]
@@ -215,18 +210,12 @@ pub(super) struct RegistrationConsentTextDto {
     items: Vec<RegistrationConsentItemDto>,
 }
 
-/// Bentuk dokumentasi respons teks persetujuan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct RegistrationConsentTextEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: RegistrationConsentTextDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons teks persetujuan.
+    RegistrationConsentTextEnvelope {
+        data: RegistrationConsentTextDto
+    }
+);
 
 impl RegistrationConsentTextDto {
     fn from_text(
@@ -270,6 +259,7 @@ impl RegistrationConsentTextDto {
 
 fn body_error(e: &JsonRejection) -> CorporateError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => CorporateError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => CorporateError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => CorporateError::Validation(vec![FieldError::new(
             "$",
@@ -348,13 +338,14 @@ fn to_input(req: CorporateRegistrationRequest) -> Result<NewCorporateRegistratio
     request_body(content = CorporateRegistrationRequest, content_type = "application/json"),
     responses(
         (status = 202, description = "Permintaan diterima; jawaban sama untuk pendaftaran baru dan NIB atau email yang sudah terdaftar.", body = CorporateRegistrationAcceptedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090106: teks persetujuan telah berubah; muat ulang teks lalu setujui kembali.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid per field, atau persetujuan wajib tidak dicentang.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Teks persetujuan belum tersedia atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3106: teks persetujuan telah berubah; muat ulang teks lalu setujui kembali.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid per field, atau persetujuan wajib tidak dicentang.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Teks persetujuan belum tersedia atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn register_corporate_client(
@@ -411,9 +402,9 @@ async fn register_corporate_client(
     operation_id = "corporate_registration_consent_text",
     responses(
         (status = 200, description = "Versi teks yang berlaku.", body = RegistrationConsentTextEnvelope, content_type = "application/json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Belum ada versi teks final yang berlaku atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Belum ada versi teks final yang berlaku atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn registration_consent_text(
