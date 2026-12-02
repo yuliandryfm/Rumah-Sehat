@@ -51,7 +51,7 @@ SELECT pg_temp.uji_nol('A13 kunci kolom identitas akun: BEFORE UPDATE ROW dengan
   ARRAY(SELECT 'tg_journal_account_immutable_identity'
           FROM (SELECT 1) d LEFT JOIN pg_trigger g
             ON g.tgrelid = 'app.journal_account'::regclass AND g.tgname = 'tg_journal_account_immutable_identity'
-         WHERE g.oid IS NULL OR g.tgtype <> 19 OR g.tgfoid <> 'app.fn_catalog_immutable_columns'::regproc
+         WHERE g.oid IS NULL OR g.tgenabled <> 'O' OR g.tgtype <> 19 OR g.tgfoid <> 'app.fn_catalog_immutable_columns'::regproc
             OR string_to_array(regexp_replace(encode(g.tgargs, 'escape'), '\\000$', ''), '\000')
                IS DISTINCT FROM ARRAY['code', 'account_class', 'normal_side', 'purpose_code', 'partner_id']));
 SELECT pg_temp.uji_nol('A13 fungsi keseimbangan: SECURITY INVOKER, search_path tetap, EXECUTE tidak untuk PUBLIC',

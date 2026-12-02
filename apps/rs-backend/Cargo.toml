@@ -37,6 +37,8 @@ crypto = { path = "../../crates/crypto" }
 # email-relay (F1-T36, ADR-026): relay SMTP di crate email-relay, adaptor SES v2 di crate ses.
 email-relay = { path = "../../crates/email-relay" }
 ses = { path = "../../crates/ses" }
+# Templat email transaksional (US-1001 slice 2, KEPUTUSAN-710): crate internal tanpa dependensi.
+email-template = { path = "../../crates/email-template" }
 # sqlx 0.9.1 [SRC-165][SRC-510]: fitur sama dengan crate audit/platform-jobs (tanpa TLS di pustaka).
 sqlx = { version = "=0.9.1", default-features = false, features = ["postgres", "macros", "runtime-tokio", "uuid", "time", "json"] }
 # F1-T92: `formatting`/`parsing` untuk waktu ISO 8601/RFC 3339 dengan offset di API CMS (ADR-017 butir 1);
@@ -60,6 +62,9 @@ http = "=1.5.0"
 http-body-util = { version = "=0.1.5", default-features = false }
 hyper = { version = "=1.12.0", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
+# Modul payment (US-802 slice 1): digest dan tanda tangan notifikasi DOKU dikodekan base64 standar [SRC-1122].
+# base64 0.23.1 sudah ada di Cargo.lock (crypto, authn, ses) [SRC-483]; tanpa crate baru.
+base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 # Token uji dari kunci uji (coding-standards §7.2; F1-T30, F1-T33); fitur `testing` hanya lewat

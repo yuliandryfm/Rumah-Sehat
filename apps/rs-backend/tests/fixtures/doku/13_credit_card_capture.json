@@ -1,0 +1,52 @@
+{
+  "order": {
+    "invoice_number": "test_capture",
+    "amount": 200
+  },
+  "customer": {
+    "name": "Pembayar Sintetis",
+    "email": "pembayar.sintetis@example.test"
+  },
+  "transaction": {
+    "type": "CAPTURE",
+    "status": "SUCCESS",
+    "date": "2026-07-06T07:34:55Z",
+    "original_request_id": "00004"
+  },
+  "service": {
+    "id": "CREDIT_CARD"
+  },
+  "acquirer": {
+    "id": "BRI"
+  },
+  "channel": {
+    "id": "CREDIT_CARD",
+    "name": "Credit Card"
+  },
+  "additional_info": {
+    "override_notification_url": "https://another.example.com/payments/notifications",
+  },
+  "card_payment": {
+    "masked_card_number": "000000******0000",
+    "approval_code": "000018",
+    "response_code": "00",
+    "response_message": "Approved",
+    "issuer": "PT BANK RAKYAT INDONESIA (PERSERO) Tbk",
+    "identifier": [
+      {
+        "name": "Acquirer",
+        "value": "BRI"
+      },
+      {
+        "name": "MID",
+        "value": "00000002"
+      }
+    ],
+    "brand": "VISA",
+    "authentication_id": "",
+    "three_d_secure_status": "FALSE"
+  },
+  "verification": {
+    "status": "NA"
+  }
+}

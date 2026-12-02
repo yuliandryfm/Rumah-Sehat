@@ -1,0 +1,38 @@
+{
+    "service":{
+        "id":"EMONEY"
+    },
+    "acquirer":{
+        "id":"OVO"
+    },
+    "channel":{
+        "id":"EMONEY_OVO"
+    },
+    "customer":{
+        "id":"000000006"
+    },
+    "order":{
+        "invoice_number":"INV-20210124-0001"
+    },
+    "transaction":{
+        "status":"REFUNDED",
+        "date":"2021-06-11T02:17:59Z",
+        "original_request_id":"0aa0000-0aa0-00a0-a0a0-a0aa0a0a7aaa"
+    },
+    "ovo_payment": {
+        "ovo_id":"00000000000000"
+    },
+    "refund": {
+        "id": "000000000000000000000000000007",
+        "amount": 6000,
+        "ovo_cash": 5000,
+        "ovo_point": 1000,
+        "reason": "Cancel Order",
+        "response_code": OVO123213,
+        "response_message": Blablabla
+    },
+    "additional_info":{
+        "message":"no additional info",
+        "test":"test"
+    }
+}

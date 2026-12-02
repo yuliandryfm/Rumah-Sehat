@@ -102,7 +102,7 @@ if [ "$VERSI_AKTIF" != "$SQLX_VERSI" ]; then
 fi
 # Test per tabel database ruang_sehat (struktur khusus + perilaku role sungguhan), satu berkas per
 # task migrasi (F1-T16 dst.). Daftar eksplisit: berkas yang hilang GAGAL, tidak dilewati diam-diam.
-TEST_TABEL_APP="db/test/tabel-app-a1.sql db/test/tabel-app-a19.sql db/test/tabel-app-a2.sql db/test/tabel-app-a3.sql db/test/tabel-app-a15.sql db/test/tabel-app-a16.sql db/test/tabel-app-a20.sql db/test/tabel-app-a5.sql db/test/tabel-app-a13.sql"
+TEST_TABEL_APP="db/test/tabel-app-a1.sql db/test/tabel-app-a19.sql db/test/tabel-app-a2.sql db/test/tabel-app-a3.sql db/test/tabel-app-a15.sql db/test/tabel-app-a16.sql db/test/tabel-app-a20.sql db/test/tabel-app-a5.sql db/test/tabel-app-a6.sql db/test/tabel-app-a13.sql"
 # Test per tabel database audit (F1-T21 dst.), dijalankan ke ruang_sehat_audit dan rme_audit.
 TEST_TABEL_AUDIT="db/test/tabel-audit-b.sql"
 for f in db/test/lib.sql db/test/katalog.sql db/test/util-app.sql db/test/kelas-app.sql \
@@ -551,6 +551,18 @@ ALTER ROUTINE app . $f_n2() RENAME TO x;" "$fn_n2"
 DROP FUNCTION app.fn_x(), app.$f_n2() CASCADE;" "$drop_n2"
     kasus "N2 DROP $f_n2 tetap ditolak di berkas util" app 20990101000000_util_n2l.sql "$PENJAGA_APP
 DROP ROUTINE app.$f_n2() CASCADE;" "$drop_n2"
+    # Positif: migrasi util yang direview tetap dapat mengganti fungsi penjaga (§11.4).
+    no=$((no + 1))
+    d="$KERJA/statis-neg-$no"
+    mkdir -p "$d"
+    printf '%s\n' "$PENJAGA_APP
+CREATE OR REPLACE FUNCTION app.$f_n2() RETURNS trigger LANGUAGE plpgsql AS \$f\$ BEGIN RETURN NULL; END \$f\$;" >"$d/20990101000000_util_n2m.sql"
+    t="$(temuan_statis "$d" app)"
+    if [ -z "$t" ]; then
+      tandai lulus "POS statis: N2 CREATE OR REPLACE $f_n2 di berkas util tidak ditolak"
+    else
+      tandai gagal "POS statis: N2 CREATE OR REPLACE $f_n2 di berkas util ditolak: $t"
+    fi
   done
   # Penjaga urutan berkas lanjutan (butir 3b): dua berkas, berkas kedua rusak.
   kasus_lanjutan "berkas lanjutan tanpa pemeriksaan urutan" "$PENJAGA_APP" "penjaga lanjutan tanpa pemeriksaan urutan"

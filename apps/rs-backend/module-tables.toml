@@ -57,6 +57,7 @@ tables = [
 # KEPUTUSAN-548): modul Katalog (kode modul 05, docs/05-response-codes.md). `partner` dan `margin_rule` dibuat sebagai
 # dependensi sesuai DD; pendaftaran rekanan (US-205) dan pengaturan margin (US-809) menulisnya lewat modul ini atau
 # memecah kepemilikan di task masing-masing.
+# A6.8 tax_rate (EN-24, CR-013, KEPUTUSAN-683): tarif pajak PB-21 dibaca mesin harga modul ini; endpoint tulis US-812 AC4.
 [modules.catalog]
 tables = [
   "partner",
@@ -64,17 +65,24 @@ tables = [
   "service_type",
   "partner_service_offer",
   "partner_service_price",
+  "tax_rate",
 ]
 
 # A13 jurnal berpasangan (US-803 irisan 1, CR-047): modul Pembayaran (docs/04-arsitektur.md §3 "Adaptor PG, notifikasi
 # PG, jurnal, ..."; kode modul 08). Aturan keseimbangan dan pembalik di crates/ledger (tanpa SQL); SQL di repository
 # modul payment (irisan 2).
+# A12 notifikasi payment gateway (US-802 slice 1, CR-047) di modul yang sama.
 [modules.payment]
-tables = ["journal_account", "journal_entry", "journal_line"]
+tables = ["journal_account", "journal_entry", "journal_line", "payment_gateway_notification"]
 
 # Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login
 # rs_audit_reader_login), tanpa tabel database aplikasi.
 [modules.audit_log]
+tables = []
+
+# Notifikasi (US-1001 slice 2; kode modul 10): antrean lewat crate platform-jobs, alamat penerima lewat api identity;
+# tabel A15.1-A15.3 belum dibuat (TD-137).
+[modules.notification]
 tables = []
 
 # reason_code (A6.7): data rujukan lintas modul tanpa pemetaan eksplisit di docs/04-arsitektur.md §3;
