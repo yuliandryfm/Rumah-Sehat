@@ -5,6 +5,7 @@
 //! berbeda. Semua respons JSON, sukses dan galat, memakai `application/json` (ADR-034 butir 4).
 
 use axum::extract::FromRequestParts;
+use axum::extract::rejection::JsonRejection;
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
@@ -314,6 +315,13 @@ impl TrustedProxies {
         }
         leftmost_trusted
     }
+}
+
+/// Badan JSON melewati batas ukuran ekstraktor axum (`DefaultBodyLimit`, bawaan 2.097.152 byte): dijawab 413
+/// `1005`, sama dengan berkas dan BFF (KEPUTUSAN-789, TD-151). Satu-satunya penolakan `JsonRejection` berstatus 413
+/// adalah `FailedToBufferBody::LengthLimitError` (axum-core 0.5.6), jadi galat baca lain tetap 400 `1003`.
+pub fn json_body_too_large(e: &JsonRejection) -> bool {
+    e.status() == StatusCode::PAYLOAD_TOO_LARGE
 }
 
 #[cfg(test)]

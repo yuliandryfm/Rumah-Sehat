@@ -86,6 +86,7 @@ fn parse_id(raw: &str) -> Result<Uuid, CatalogError> {
 /// Galat pembacaan badan JSON. Teks galat serde tidak diteruskan (dapat memuat nilai masukan).
 fn body_error(e: &JsonRejection) -> CatalogError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => CatalogError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => CatalogError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => CatalogError::Validation(vec![FieldError::new(
             "$",
@@ -141,6 +142,7 @@ async fn list_service_types(
     responses(
         (status = 201, description = "Jenis layanan dibuat.", body = ServiceTypeEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3501: kode jenis layanan sudah dipakai.", body = ErrorEnvelope, content_type = "application/json"),
@@ -183,6 +185,7 @@ async fn create_service_type(
     responses(
         (status = 200, description = "Jenis layanan diperbarui.", body = ServiceTypeEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
@@ -228,6 +231,7 @@ async fn update_service_type(
     responses(
         (status = 200, description = "Jenis layanan dihapus.", body = RemovedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
@@ -342,6 +346,7 @@ async fn list_partner_services(
     responses(
         (status = 200, description = "Pilihan layanan dan harga tersimpan.", body = PartnerServiceEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Rekanan atau jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
@@ -403,6 +408,7 @@ async fn set_partner_service(
     responses(
         (status = 200, description = "Pilihan layanan dicabut.", body = RemovedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Rekanan atau pilihan layanan tidak ada.", body = ErrorEnvelope, content_type = "application/json"),

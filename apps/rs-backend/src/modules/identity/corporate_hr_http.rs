@@ -267,6 +267,7 @@ async fn deactivate_member(
 
 fn body_error(e: &JsonRejection) -> IdentityError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => IdentityError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => IdentityError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => IdentityError::Invalid(vec![FieldError::new(
             "$",
@@ -290,6 +291,7 @@ fn body_error(e: &JsonRejection) -> IdentityError {
     responses(
         (status = 202, description = "Undangan diterima untuk diproses.", body = HrInvitationAcceptedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut (termasuk pemanggil yang baru saja dinonaktifkan HR lain).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),

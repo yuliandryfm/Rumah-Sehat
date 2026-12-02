@@ -711,6 +711,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {

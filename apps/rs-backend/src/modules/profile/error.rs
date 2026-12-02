@@ -14,6 +14,8 @@ pub enum ProfileError {
     BadRequest,
     /// Badan permintaan tanpa `Content-Type: application/json` (415, F1-T61).
     UnsupportedMediaType,
+    /// Badan JSON melewati batas ukuran (413 `1005`, KEPUTUSAN-789).
+    PayloadTooLarge,
     /// Penerima layanan atau pengajuan tidak ada **atau** tidak boleh diakses (404, KU-03).
     NotFound,
     /// Masukan tidak valid (422), misalnya NIK bukan 16 digit (US-106 AC2).
@@ -55,6 +57,7 @@ impl fmt::Display for ProfileError {
         match self {
             Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
+            Self::PayloadTooLarge => f.write_str("permintaan terlalu besar"),
             Self::NotFound => f.write_str("data tidak ditemukan"),
             Self::Validation(_) => f.write_str("data tidak valid"),
             Self::SubmissionLocked => f.write_str("pengajuan masih menunggu verifikasi"),
@@ -81,6 +84,7 @@ impl ApiError for ProfileError {
         match self {
             Self::BadRequest => codes::BAD_REQUEST,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::NotFound => codes::NOT_FOUND,
             Self::Validation(_) => codes::INVALID,
             Self::SubmissionLocked => codes::SUBMISSION_LOCKED,
@@ -116,6 +120,7 @@ mod tests {
         let cases = [
             (ProfileError::BadRequest, "1003"),
             (ProfileError::UnsupportedMediaType, "1004"),
+            (ProfileError::PayloadTooLarge, "1005"),
             (ProfileError::NotFound, "3001"),
             (ProfileError::Validation(vec![]), "1001"),
             (ProfileError::SubmissionLocked, "3201"),

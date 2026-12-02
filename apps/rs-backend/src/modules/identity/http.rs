@@ -152,6 +152,7 @@ pub(super) fn fail(state: &AppState, cid: CorrelationId, e: RegistrationError) -
 /// Galat pembacaan badan JSON; teks galat serde tidak diteruskan (dapat memuat nilai masukan, termasuk password).
 pub(super) fn body_error(e: &JsonRejection) -> RegistrationError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => RegistrationError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => RegistrationError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => RegistrationError::Validation(vec![FieldError::new(
             "$",
@@ -178,6 +179,7 @@ pub(super) fn body_error(e: &JsonRejection) -> RegistrationError {
     responses(
         (status = 202, description = "Diterima: periksa email (email baru maupun terdaftar, tidak dibedakan).", body = RegistrationAcceptedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "Versi teks persetujuan sudah berganti; muat ulang teks (3104).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid atau persetujuan wajib tidak dipilih.", body = ErrorEnvelope, content_type = "application/json"),
@@ -293,6 +295,7 @@ async fn limited(limiter: &DistributedLimiter, addr: &ClientAddr, route: &'stati
     responses(
         (status = 202, description = "Diterima: periksa email (sama untuk email terdaftar atau tidak).", body = RegistrationAcceptedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Format email tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 429, description = "Lebih dari batas per alamat IP (1006).", body = ErrorEnvelope, content_type = "application/json"),

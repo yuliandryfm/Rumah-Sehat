@@ -134,6 +134,7 @@ envelope_schema!(
 
 fn body_error(e: &JsonRejection) -> CorporateError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => CorporateError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => CorporateError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => CorporateError::Validation(vec![FieldError::new(
             "$",
@@ -163,6 +164,7 @@ fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
     responses(
         (status = 201, description = "Perusahaan Aktif dibuat; undangan HR diproses.", body = CorporateClientCreatedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3110: NIB sudah dipakai perusahaan Aktif (US-1903 AC4, diubah CR-035). 3111: email HR sudah dipakai akun lain di realm korporat.", body = ErrorEnvelope, content_type = "application/json"),

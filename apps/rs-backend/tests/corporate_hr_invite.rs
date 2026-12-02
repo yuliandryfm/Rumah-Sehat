@@ -810,3 +810,75 @@ async fn provisioning_invitee_cannot_be_deactivated_until_the_worker_adopted_the
     let r = common::request(w.addr, "POST", &deactivate_path(member), &[&w.bearer(&a)]).await;
     assert_eq!(r.status, 200, "{}", r.body);
 }
+
+/// Batas badan JSON ekstraktor axum (`DefaultBodyLimit` bawaan, axum-core 0.5.6 `DEFAULT_LIMIT` = 2.097.152 byte).
+const JSON_LIMIT: usize = 2_097_152;
+
+/// `body` sebagai teks JSON yang diberi spasi di akhir hingga tepat `len` byte (spasi = whitespace JSON yang sah).
+fn padded(body: &Value, len: usize) -> Vec<u8> {
+    let mut b = body.to_string().into_bytes();
+    assert!(b.len() < len);
+    b.resize(len, b' ');
+    b
+}
+
+// trace: KEPUTUSAN-789, TD-151 (JSON melewati batas = 413 `1005`; galat baca lain tetap 400 `1003`), US-1904 AC1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_invitation_body_is_413_1005_without_effect_and_other_read_errors_stay_400() {
+    let w = world().await;
+    let client = insert_client(&w.app, "active").await;
+    let a = insert_hr(&w.app, client, "active").await;
+    let auth = w.bearer(&a);
+    let json_headers = [auth.as_str(), "Content-Type: application/json"];
+    let before = w.counts(&[client]).await;
+
+    // Satu byte melewati batas: 413, rc 1005, data kosong, tanpa efek.
+    let over = new_email();
+    let r = common::request_with_body(
+        w.addr,
+        "POST",
+        INVITE,
+        &json_headers,
+        Some(&padded(&json!({ "email": over }), JSON_LIMIT + 1)),
+    )
+    .await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (413, "1005".to_string()),
+        "{}",
+        r.body
+    );
+    assert_eq!(r.json()["data"], json!({}));
+    assert!(w.account_by_email(&over).await.is_empty());
+    assert_eq!(w.counts(&[client]).await, before, "tanpa efek");
+
+    // Tepat di batas: dibaca dan diproses seperti biasa.
+    let at = new_email();
+    let r = common::request_with_body(
+        w.addr,
+        "POST",
+        INVITE,
+        &json_headers,
+        Some(&padded(&json!({ "email": at }), JSON_LIMIT)),
+    )
+    .await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (202, "0000".to_string()),
+        "{}",
+        r.body
+    );
+    assert_eq!(w.account_by_email(&at).await.len(), 1);
+
+    // Negatif: JSON rusak tepat di batas tetap 400 `1003`, bukan 413.
+    let mut broken = b"{\"email\": ".to_vec();
+    broken.resize(JSON_LIMIT, b'x');
+    let r = common::request_with_body(w.addr, "POST", INVITE, &json_headers, Some(&broken)).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (400, "1003".to_string()),
+        "{}",
+        r.body
+    );
+    common::assert_gagal("POST", INVITE);
+}

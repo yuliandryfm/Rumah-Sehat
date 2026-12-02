@@ -34,6 +34,8 @@ pub enum IdentityError {
     BadRequest,
     /// Badan permintaan tanpa `Content-Type: application/json` (415).
     UnsupportedMediaType,
+    /// Badan JSON melewati batas ukuran (413 `1005`, KEPUTUSAN-789).
+    PayloadTooLarge,
     /// Keycloak menolak atau tidak dapat dihubungi (502). Perubahan yang sudah di-commit tetap berlaku;
     /// langkah Keycloak dicoba ulang (lihat dokumentasi use case).
     IdentityProvider,
@@ -53,6 +55,7 @@ impl fmt::Display for IdentityError {
             Self::Invalid(_) => f.write_str("isian tidak valid"),
             Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
+            Self::PayloadTooLarge => f.write_str("permintaan terlalu besar"),
             Self::IdentityProvider => f.write_str("Keycloak gagal"),
             Self::Audit => f.write_str("pencatatan audit gagal"),
         }
@@ -74,6 +77,7 @@ impl IdentityError {
             Self::Invalid(_) => "invalid",
             Self::BadRequest => "bad_request",
             Self::UnsupportedMediaType => "unsupported_media_type",
+            Self::PayloadTooLarge => "payload_too_large",
             Self::IdentityProvider => "identity_provider",
             Self::Audit => "audit",
         }
@@ -116,6 +120,7 @@ impl ApiError for IdentityError {
             Self::Invalid(_) => codes::INVALID,
             Self::BadRequest => codes::BAD_REQUEST,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::IdentityProvider => codes::UPSTREAM_BAD_GATEWAY,
             Self::HrRule(v) => match v {
                 HrRuleViolation::SelfDeactivation => codes::SELF_ACTION_REJECTED,
@@ -160,6 +165,8 @@ pub enum RegistrationError {
     BadRequest,
     /// Badan bukan JSON (415).
     UnsupportedMediaType,
+    /// Badan JSON melewati batas ukuran (413 `1005`, KEPUTUSAN-789).
+    PayloadTooLarge,
     /// Batas laju per alamat IP (429).
     RateLimited,
     /// Isian tidak valid (422), termasuk persetujuan wajib tidak dipilih (US-101 AC4).
@@ -175,6 +182,7 @@ impl fmt::Display for RegistrationError {
         f.write_str(match self {
             Self::BadRequest => "permintaan tidak dapat dibaca",
             Self::UnsupportedMediaType => "jenis media tidak didukung",
+            Self::PayloadTooLarge => "permintaan terlalu besar",
             Self::RateLimited => "batas laju",
             Self::Validation(_) => "data tidak valid",
             Self::ConsentOutdated => "versi teks persetujuan berganti",
@@ -190,6 +198,7 @@ impl ApiError for RegistrationError {
         match self {
             Self::BadRequest => codes::BAD_REQUEST,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::Validation(_) => codes::INVALID,
             Self::ConsentOutdated => codes::CONSENT_OUTDATED,
@@ -214,6 +223,7 @@ mod tests {
         for (e, code) in [
             (RegistrationError::BadRequest, "1003"),
             (RegistrationError::UnsupportedMediaType, "1004"),
+            (RegistrationError::PayloadTooLarge, "1005"),
             (RegistrationError::RateLimited, "1006"),
             (RegistrationError::Validation(vec![]), "1001"),
             (RegistrationError::ConsentOutdated, "3104"),
@@ -249,6 +259,10 @@ mod tests {
         assert_eq!(hr(HrRuleViolation::TargetInactive), "3005");
         assert_eq!(hr(HrRuleViolation::TargetProvisioning), "3005");
         assert_eq!(IdentityError::BadRequest.response_code().as_str(), "1003");
+        assert_eq!(
+            IdentityError::PayloadTooLarge.response_code().as_str(),
+            "1005"
+        );
         assert_eq!(
             IdentityError::UnsupportedMediaType.response_code().as_str(),
             "1004"

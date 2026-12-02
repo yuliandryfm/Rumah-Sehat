@@ -414,6 +414,7 @@ fn dto_error(_: DtoError) -> CorporateError {
 
 fn body_error(e: &JsonRejection) -> CorporateError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => CorporateError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => CorporateError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => CorporateError::Validation(vec![FieldError::new(
             "$",
@@ -468,7 +469,7 @@ async fn list_documents(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3112: perusahaan sudah Aktif; dokumen hanya dikelola saat menunggu verifikasi atau ditolak.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 413, description = "Ukuran melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Ukuran melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF), atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Jenis bukan image/jpeg, image/png, atau application/pdf, PDF belum didukung server, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 429, description = "Kuota slot unggah per akun terlampaui (1006).", body = ErrorEnvelope, content_type = "application/json"),
@@ -516,7 +517,7 @@ async fn create_slot(
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Slot unggah tidak ada, kedaluwarsa, sudah dipakai, atau milik akun lain (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3112: perusahaan sudah Aktif; dokumen hanya dikelola saat menunggu verifikasi atau ditolak.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 413, description = "Berkas melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Berkas melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF), atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Jenis berkas menurut isinya bukan JPG, PNG, atau PDF aman (PDF berkonten aktif, terenkripsi, atau rusak ditolak), atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Jenis dokumen atau ID slot tidak valid, atau berkas belum diunggah.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
@@ -574,6 +575,7 @@ async fn confirm_document(
     responses(
         (status = 200, description = "URL unduh berumur pendek.", body = DocumentUrlEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Dokumen jenis itu belum diunggah.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3112: perusahaan sudah Aktif; dokumen hanya dikelola saat menunggu verifikasi atau ditolak.", body = ErrorEnvelope, content_type = "application/json"),
@@ -724,6 +726,7 @@ impl CompanyCorrectionRequest {
     responses(
         (status = 200, description = "Data perusahaan dikoreksi dan pengajuan diajukan ulang; status terbaru (Menunggu verifikasi, putaran naik satu, profil hasil koreksi).", body = DocumentsOverviewEnvelope, content_type = "application/json"),
         (status = 400, description = "Isi permintaan bukan JSON yang dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3005: pengajuan tidak berstatus Ditolak (masih menunggu verifikasi, termasuk pengajuan ulang ganda); 3112: perusahaan sudah Aktif; 3115: dokumen NIB, NPWP, dan bukti kewenangan belum lengkap. Data tidak berubah.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Isi permintaan bukan `application/json`.", body = ErrorEnvelope, content_type = "application/json"),

@@ -221,6 +221,7 @@ fn accounts(state: &AppState) -> Result<&AdminAccounts, IdentityError> {
 
 fn body_error(e: &JsonRejection) -> IdentityError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => IdentityError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => IdentityError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => IdentityError::Invalid(vec![FieldError::new(
             "$",
@@ -280,6 +281,7 @@ async fn list_admin_accounts(
     responses(
         (status = 200, description = "Sub-peran diganti.", body = SubRolesChangedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Akun admin tidak ada.", body = ErrorEnvelope, content_type = "application/json"),

@@ -663,6 +663,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Isi permintaan bukan `application/json`. */
             415: {
                 headers: {
@@ -768,6 +777,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {
@@ -855,7 +873,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Ukuran melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF). */
+            /** @description Ukuran melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF), atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -1007,7 +1025,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Berkas melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF). */
+            /** @description Berkas melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF), atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -1096,6 +1114,15 @@ export interface operations {
             };
             /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

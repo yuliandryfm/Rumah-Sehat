@@ -118,6 +118,16 @@
               }
             }
           },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
@@ -217,6 +227,16 @@
           },
           "404": {
             "description": "Alamat tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
             "content": {
               "application/json": {
                 "schema": {
@@ -497,7 +517,7 @@
             }
           },
           "413": {
-            "description": "Berkas melebihi 5.242.880 byte.",
+            "description": "Berkas melebihi 5.242.880 byte, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
             "content": {
               "application/json": {
                 "schema": {
@@ -757,6 +777,16 @@
               }
             }
           },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
@@ -951,6 +981,16 @@
               }
             }
           },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
@@ -1088,6 +1128,16 @@
               }
             }
           },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
@@ -1200,7 +1250,7 @@
             }
           },
           "413": {
-            "description": "Ukuran melebihi 5.242.880 byte.",
+            "description": "Ukuran melebihi 5.242.880 byte, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1379,6 +1429,16 @@
               }
             }
           },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
@@ -1485,6 +1545,16 @@
               }
             }
           },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Badan bukan JSON.",
             "content": {
@@ -1564,6 +1634,16 @@
           },
           "409": {
             "description": "Versi teks persetujuan sudah berganti; muat ulang teks (3104).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
             "content": {
               "application/json": {
                 "schema": {
