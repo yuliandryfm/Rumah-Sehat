@@ -512,7 +512,7 @@ blok_cache_isi() {
   CACHE_UJI="$KERJA/cache-uji-isi"
   rm -rf "$CACHE_UJI"
   nyala_cache "$CACHE_UJI"
-  local JUMLAH_CACHE=16
+  local JUMLAH_CACHE=17
   # Run pertama: semua langkah berjalan, cache masih kosong.
   r="$(fixture_baru cache-awal)"
   k="$(verify_di "$r" "$KERJA/cache-awal.log" "${NYALA[@]}")"
@@ -530,7 +530,7 @@ blok_cache_isi() {
   nilai "cache-run-ketiga-dari-cache" 0 "$k" "$KERJA/cache-ketiga.log" "HASIL: HIJAU" \
     "dari cache sidik: ${JUMLAH_CACHE}\)" "^==> \[cargo-test\] LULUS \(cache, sidik [0-9a-f]{8}\)$" \
     "^  LULUS +schemathesis \(cache, sidik [0-9a-f]{8}\)$" "^  LULUS +web-build \(cache, sidik [0-9a-f]{8}\)$" \
-    "^  LULUS +cargo-deny$" "^  LULUS +cargo-audit$" "^  LULUS +gitleaks$" "^  LULUS +osv-scanner$" "^  LULUS +web-install$"
+    "^  LULUS +ledger-store-gerbang \(cache, sidik [0-9a-f]{8}\)$" "^  LULUS +cargo-deny$" "^  LULUS +cargo-audit$" "^  LULUS +gitleaks$" "^  LULUS +osv-scanner$" "^  LULUS +web-install$"
 
   # Catatan cache rusak atau dibuat tangan dianggap tidak ada: cargo-fmt dikosongkan (terpotong), web-lint
   # diganti berkas tulisan tangan berformat benar tetapi MAC salah, web-test diganti berkas kosong hasil touch
