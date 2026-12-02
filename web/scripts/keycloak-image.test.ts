@@ -66,14 +66,20 @@ function periksaDockerfile(teks: string, mavenImage: string, jar: string): strin
   const salinJar = ins.findIndex((i) => /^COPY --from=provider .* \/opt\/keycloak\/providers\/rs-wa-otp\.jar$/.test(i));
   const build = ins.findIndex((i) => i === "RUN /opt/keycloak/bin/kc.sh build");
   if (salinJar < 0 || build < 0 || salinJar > build) galat.push("JAR provider wajib disalin sebelum kc.sh build");
-  if (!ins.includes("COPY --chmod=644 keycloak.conf /opt/keycloak/conf/keycloak.conf")) galat.push("keycloak.conf tidak disalin");
+  if (!ins.includes("COPY keycloak.conf /opt/keycloak/conf/keycloak.conf")) galat.push("keycloak.conf tidak disalin");
   if (awalAkhir >= 0) {
     const akhir = ins.slice(awalAkhir + 1);
-    const acuan = ["COPY --from=builder /opt/keycloak/ /opt/keycloak/", 'ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]'];
+    const acuan = [
+      "COPY --from=builder /opt/keycloak/ /opt/keycloak/",
+      "USER root",
+      "RUN chown root:root /opt/keycloak && chmod 755 /opt/keycloak",
+      "USER 1000",
+      'ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]',
+    ];
     if (JSON.stringify(akhir) !== JSON.stringify(acuan)) galat.push(`tahap akhir di luar acuan: ${JSON.stringify(akhir)}`);
   }
   const user = ins.filter((i) => /^USER\s/i.test(i));
-  if (user.at(-1) !== "USER 1000") galat.push("tahap builder wajib kembali ke USER 1000");
+  if (user.at(-1) !== "USER 1000") galat.push("image akhir wajib berjalan sebagai USER 1000");
   return galat;
 }
 
@@ -117,7 +123,7 @@ describe("Dockerfile image Keycloak kustom", () => {
     }, "sebelum kc.sh build"],
     ["tahap akhir menambah instruksi", (t: string) => t.replace('ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]', 'USER root\nENTRYPOINT ["/opt/keycloak/bin/kc.sh"]'), "tahap akhir di luar acuan"],
     ["rahasia di ENV", (t: string) => t.replace("ENV KC_HEALTH_ENABLED=true", "ENV KC_HEALTH_ENABLED=true\nENV KC_DB_PASSWORD=x"), "rahasia di ENV"],
-    ["builder tetap root", (t: string) => t.replace(/^USER 1000$/m, ""), "USER 1000"],
+    ["image akhir tetap root", (t: string) => t.replace(/^USER 1000$/m, ""), "USER 1000"],
   ])("merah: %s", (_nama, ubah, pesan) => {
     const diubah = ubah(dockerfile);
     expect(diubah).not.toBe(dockerfile);
@@ -151,7 +157,7 @@ describe("pemakai image", () => {
 
   test.each([
     ["image dasar kembali", (t: string) => t.replace("    image: ruang-sehat/keycloak:lokal\n", `    image: ${KEYCLOAK}\n`)],
-    ["tema dipasang volume", (t: string) => t.replace('    command: ["start-dev"]\n', '    command: ["start-dev"]\n    volumes:\n      - ../keycloak/themes/ruang-sehat:/opt/keycloak/themes/ruang-sehat:ro\n')],
+    ["tema dipasang volume", (t: string) => t.replace("    pull_policy: build\n", "    pull_policy: build\n    volumes:\n      - ../keycloak/themes/ruang-sehat:/opt/keycloak/themes/ruang-sehat:ro\n")],
     ["build dibuang", (t: string) => t.replace("    build:\n      context: ../keycloak\n      dockerfile: Dockerfile\n", "")],
   ])("merah: %s", (_nama, ubah) => {
     const diubah = ubah(compose);
