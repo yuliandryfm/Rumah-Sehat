@@ -12,6 +12,9 @@ const akar = fileURLToPath(new URL("../../", import.meta.url));
 const baca = (p: string): string => readFileSync(join(akar, p), "utf8");
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/;
+const KUNCI =
+  "RUN chown -R root:root /opt/keycloak && chmod -R go-w /opt/keycloak && chown -R 1000:0 /opt/keycloak/data && " +
+  "chmod -R u+rwX,g+rwX /opt/keycloak/data";
 const KEYCLOAK = "quay.io/keycloak/keycloak:26.8.2";
 
 /** Baris instruksi Dockerfile tanpa komentar; baris lanjutan `\` digabung. */
@@ -67,6 +70,26 @@ function periksaDockerfile(teks: string, mavenImage: string, jar: string): strin
   const build = ins.findIndex((i) => i === "RUN /opt/keycloak/bin/kc.sh build");
   if (salinJar < 0 || build < 0 || salinJar > build) galat.push("JAR provider wajib disalin sebelum kc.sh build");
   if (!ins.includes("COPY keycloak.conf /opt/keycloak/conf/keycloak.conf")) galat.push("keycloak.conf tidak disalin");
+  for (const tema of ["ruang-sehat", "ruang-sehat-korporat"]) {
+    if (!ins.includes(`COPY themes/${tema} /opt/keycloak/themes/${tema}`)) galat.push(`tema ${tema} tidak disalin`);
+  }
+  const env = ins.filter((i) => /^ENV\s/i.test(i));
+  if (JSON.stringify(env) !== JSON.stringify(["ENV KC_DB=postgres", "ENV KC_HEALTH_ENABLED=true"])) {
+    galat.push(`opsi build di luar acuan: ${JSON.stringify(env)}`);
+  }
+  // Setiap --from= menunjuk tahap yang didefinisikan atau image ber-digest (temuan F3 review keamanan 5f487ea).
+  const tahap = new Set(from.map((f) => f[3]).filter((n): n is string => n !== undefined));
+  for (const i of ins) {
+    for (const m of i.matchAll(/--from=(\S+)/g)) {
+      const sumber = m[1] ?? "";
+      if (!tahap.has(sumber) && !DIGEST.test(sumber)) galat.push(`--from tanpa tahap atau digest: ${sumber}`);
+    }
+  }
+  // Penguncian distribusi sesudah build, sebagai root (F1 review keamanan 5f487ea, KEPUTUSAN-792).
+  const kunci = ins.indexOf(KUNCI);
+  if (kunci < 0 || ins[kunci - 1] !== "USER root" || kunci < build) {
+    galat.push("penguncian /opt/keycloak sesudah kc.sh build sebagai root tidak ada");
+  }
   if (awalAkhir >= 0) {
     const akhir = ins.slice(awalAkhir + 1);
     const acuan = [
@@ -93,6 +116,8 @@ function periksaCompose(teks: string): string[] {
     if (!blok.includes(wajib)) galat.push(`layanan keycloak tanpa: ${wajib.trim()}`);
   }
   if (/\/opt\/keycloak\/(conf|themes|providers)/.test(blok)) galat.push("volume menimpa isi image Keycloak");
+  const perintah = '    command: ["start", "--optimized", "--http-enabled=true", "--hostname-strict=false"]\n';
+  if (!blok.includes(perintah) || blok.includes("start-dev\"")) galat.push("layanan keycloak bukan start --optimized");
   return galat;
 }
 
@@ -124,6 +149,12 @@ describe("Dockerfile image Keycloak kustom", () => {
     ["tahap akhir menambah instruksi", (t: string) => t.replace('ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]', 'USER root\nENTRYPOINT ["/opt/keycloak/bin/kc.sh"]'), "tahap akhir di luar acuan"],
     ["rahasia di ENV", (t: string) => t.replace("ENV KC_HEALTH_ENABLED=true", "ENV KC_HEALTH_ENABLED=true\nENV KC_DB_PASSWORD=x"), "rahasia di ENV"],
     ["image akhir tetap root", (t: string) => t.replace(/^USER 1000$/m, ""), "USER 1000"],
+    ["opsi build basis data dibuang", (t: string) => t.replace("ENV KC_DB=postgres\n", ""), "opsi build di luar acuan"],
+    ["opsi build kesehatan dibuang", (t: string) => t.replace("ENV KC_HEALTH_ENABLED=true\n", ""), "opsi build di luar acuan"],
+    ["tema korporat tidak disalin", (t: string) => t.replace("COPY themes/ruang-sehat-korporat /opt/keycloak/themes/ruang-sehat-korporat\n", ""), "tema ruang-sehat-korporat"],
+    ["penguncian dibuang", (t: string) => t.replace("    && chmod -R go-w /opt/keycloak \\\n", ""), "penguncian /opt/keycloak"],
+    ["penguncian sebelum kc.sh build", (t: string) => t.replace("RUN /opt/keycloak/bin/kc.sh build\n", "").replace("    && chmod -R u+rwX,g+rwX /opt/keycloak/data\n", "    && chmod -R u+rwX,g+rwX /opt/keycloak/data\nUSER 1000\nRUN /opt/keycloak/bin/kc.sh build\n"), "penguncian /opt/keycloak"],
+    ["COPY dari image jarak jauh tanpa digest", (t: string) => t.replace("RUN /opt/keycloak/bin/kc.sh build\n", "COPY --from=docker.io/x/y:latest /a /opt/keycloak/providers/\nRUN /opt/keycloak/bin/kc.sh build\n"), "--from tanpa tahap atau digest"],
   ])("merah: %s", (_nama, ubah, pesan) => {
     const diubah = ubah(dockerfile);
     expect(diubah).not.toBe(dockerfile);
@@ -159,6 +190,7 @@ describe("pemakai image", () => {
     ["image dasar kembali", (t: string) => t.replace("    image: ruang-sehat/keycloak:lokal\n", `    image: ${KEYCLOAK}\n`)],
     ["tema dipasang volume", (t: string) => t.replace("    pull_policy: build\n", "    pull_policy: build\n    volumes:\n      - ../keycloak/themes/ruang-sehat:/opt/keycloak/themes/ruang-sehat:ro\n")],
     ["build dibuang", (t: string) => t.replace("    build:\n      context: ../keycloak\n      dockerfile: Dockerfile\n", "")],
+    ["kembali ke start-dev", (t: string) => t.replace('    command: ["start", "--optimized", "--http-enabled=true", "--hostname-strict=false"]\n', '    command: ["start-dev"]\n')],
   ])("merah: %s", (_nama, ubah) => {
     const diubah = ubah(compose);
     expect(diubah).not.toBe(compose);
@@ -170,5 +202,8 @@ describe("pemakai image", () => {
     expect(skrip).toContain('docker build --iidfile "$KERJA/kc-image.id" -f "$DOCKERFILE_KC" "$ROOT/infra/keycloak"');
     expect(skrip).not.toMatch(/:\/opt\/keycloak\/(conf\/keycloak\.conf|themes|providers)/);
     expect(skrip).not.toContain("baca_image quay.io/keycloak/keycloak");
+    expect(skrip).toContain('"$IMG_KC" start --optimized --http-enabled=true --hostname-strict=false');
+    expect(skrip).not.toContain("start-dev");
+    expect(skrip).toContain('tulis="$(find $k -path $k/data -prune -o -writable -print)"');
   });
 });
