@@ -2,7 +2,7 @@
 // yang sama (coding-standards §3.5; registry §5 butir 3–4).
 
 import { describe, expect, test } from "vitest";
-import { BFF_CODES, ERROR_RC_STATUS, UPSTREAM_CODES } from "./http.ts";
+import { BFF_CODES, ERROR_CODES, UPSTREAM_CODES } from "./http.ts";
 import { registry } from "./testing/registry.ts";
 
 describe("kode respons BFF", () => {
@@ -21,9 +21,10 @@ describe("kode respons BFF", () => {
     expect(reg.get(c.rc)?.http).toEqual([Number(status)]);
   });
 
-  test("ERROR_RC_STATUS sama dengan semua kode galat di registry, dua arah", () => {
-    const galat = [...reg.entries()].filter(([rc]) => rc !== "0000").map(([rc, b]) => [rc, b.http]);
-    expect(Object.entries(ERROR_RC_STATUS).map(([rc, s]) => [rc, [s]]).sort()).toEqual(galat.sort());
+  test("ERROR_CODES sama dengan semua kode galat di registry (status dan pesan), dua arah", () => {
+    const galat = [...reg.entries()].filter(([rc]) => rc !== "0000").map(([rc, b]) => [rc, b.http, b.message]);
+    expect(galat.length).toBeGreaterThan(0);
+    expect(Object.entries(ERROR_CODES).map(([rc, c]) => [rc, [c.http], c.message]).sort()).toEqual(galat.sort());
   });
 
   test("setiap status galat di registry punya kode galat upstream", () => {

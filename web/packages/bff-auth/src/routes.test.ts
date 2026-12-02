@@ -414,6 +414,52 @@ describe("Route Handler bff/[...path] dan CSRF (trace: ADR-011 butir 7, WEB-04)"
     expect(json(r.body)).toEqual({ metadata: { rc: "9001", message: "Terjadi kesalahan pada sistem" }, data: {} });
   });
 
+  test("pesan galat upstream diganti pesan registry untuk kodenya", async () => {
+    const csrf = await login();
+    const body = '{"metadata":{"rc":"3001","message":"rahasia: baris 12 tabel akun"},"data":{}}'; // rc-uji-negatif
+    api.next = { status: 404, headers: { "content-type": "application/json" }, body };
+    const r = await bffGet("/bff/v1/admin/akun/9", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(404);
+    expect(json(r.body)).toEqual({ metadata: { rc: "3001", message: "Data tidak ditemukan" }, data: {} });
+  });
+
+  const isian = (e: Record<string, unknown>): Record<string, unknown> => ({ field: "nik", message: "NIK salah", code: "invalid", ...e });
+  test.each([
+    ["terlalu banyak butir", Array.from({ length: 201 }, () => isian({}))],
+    ["field berisi spasi", [isian({ field: "nik lengkap" })]],
+    ["field berisi tanda kurung sudut", [isian({ field: "<script>" })]],
+    ["field terlalu panjang", [isian({ field: "a".repeat(101) })]],
+    ["code huruf besar", [isian({ code: "Invalid" })]],
+    ["code berisi tanda hubung", [isian({ code: "too-long" })]],
+    ["pesan kosong", [isian({ message: "" })]],
+    ["pesan terlalu panjang", [isian({ message: "a".repeat(501) })]],
+    ["pesan berisi baris baru", [isian({ message: "baris\nrahasia" })]],
+    ["pesan berisi pemisah baris Unicode", [isian({ message: `baris${String.fromCharCode(0x2028)}rahasia` })]],
+    ["pesan berisi karakter kontrol C1", [isian({ message: `baris${String.fromCharCode(0x85)}rahasia` })]],
+  ])("errors[] upstream di luar batas (%s) → isi bawaan BFF", async (_n, errors) => {
+    const csrf = await login();
+    api.next = {
+      status: 422,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ metadata: { rc: "1001", message: "Data tidak valid", errors }, data: {} }),
+    };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(422);
+    expect(json(r.body)).toEqual({ metadata: { rc: "1001", message: "Data tidak valid" }, data: {} });
+  });
+
+  test("errors[] upstream di dalam batas diteruskan, termasuk field `$` dan jalur bertanda kurung", async () => {
+    const csrf = await login();
+    const errors = [isian({ field: "$" }), isian({ field: "addresses[0].city", message: "a".repeat(500) }), ...Array.from({ length: 198 }, () => isian({}))];
+    api.next = {
+      status: 422,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ metadata: { rc: "1001", message: "Data tidak valid", errors }, data: {} }),
+    };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect((json(r.body)["metadata"] as { errors: unknown[] }).errors).toEqual(errors);
+  });
+
   test("galat JSON upstream dibangun ulang: hanya rc, message, dan errors (field, message, code) diteruskan", async () => {
     const csrf = await login();
     api.next = {

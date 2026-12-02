@@ -39,11 +39,17 @@ function sources(dir: string, out: string[] = []): string[] {
 
 const isTest = (path: string): boolean => /\.test\.tsx?$/.test(path) || path.includes("/testing/");
 
-/** Pelanggaran di satu berkas: kode harfiah di luar berkas konstanta, kode tidak terdaftar, pesan berbeda. */
+/** Jumlah kode yang diperiksa di test (supaya pemeriksa yang tidak menemukan apa pun ketahuan). */
+let checkedInTests = 0;
+
+/**
+ * Pelanggaran di satu berkas: kode harfiah di luar berkas konstanta, kode tidak terdaftar, pesan berbeda. Penanda
+ * kasus negatif hanya berlaku di berkas test.
+ */
 export function violations(path: string, text: string, reg: ReturnType<typeof registry>): string[] {
   const out: string[] = [];
   text.split("\n").forEach((line, i) => {
-    if (line.includes(NEGATIVE)) return;
+    if (isTest(path) && line.includes(NEGATIVE)) return;
     const at = `${path}:${String(i + 1)}`;
     if (!isTest(path)) {
       // Komentar boleh menyebut kode (dokumentasi); yang dilarang kode di ekspresi.
@@ -55,6 +61,7 @@ export function violations(path: string, text: string, reg: ReturnType<typeof re
     const q = String.raw`\\?["'\x60]`;
     for (const m of line.matchAll(new RegExp(String.raw`(?:\brc${q}?\s*:\s*|amplopGalat\(\s*)${q}(\d{4})${q}`, "g"))) {
       const rc = m[1] ?? "";
+      checkedInTests += 1;
       if (!reg.has(rc)) out.push(`${at}: kode ${rc} tidak terdaftar`);
     }
     for (const m of line.matchAll(new RegExp(String.raw`\brc${q}?\s*:\s*${q}(\d{4})${q}\s*,\s*${q}?message${q}?\s*:\s*${q}([^"'\x60\\]*)${q}`, "g"))) {
@@ -69,17 +76,26 @@ export function violations(path: string, text: string, reg: ReturnType<typeof re
 describe("kode respons di web", () => {
   const reg = registry();
 
+  test("registry dan RC tidak kosong", () => {
+    expect(reg.size).toBeGreaterThan(10);
+    expect(Object.keys(RC).length).toBeGreaterThan(0);
+  });
+
   test.each(Object.entries(RC))("RC.%s (%s) terdaftar", (_n, rc) => {
     expect(reg.has(rc)).toBe(true);
   });
 
   test("tidak ada kode harfiah di luar berkas konstanta, dan kode serta pesan di test sama dengan registry", () => {
-    const found = sources(WEB)
+    const files = sources(WEB)
       .map((p) => relative(WEB, p))
       // Berkas ini sendiri dilewati: test dirinya memuat penyimpangan sebagai data uji.
-      .filter((p) => !CONSTANT_FILES.includes(p) && p !== "packages/api-client/src/kode-respons.test.ts")
-      .flatMap((p) => violations(p, readFileSync(join(WEB, p), "utf8"), reg));
+      .filter((p) => !CONSTANT_FILES.includes(p) && p !== "packages/api-client/src/kode-respons.test.ts");
+    expect(files.filter((p) => isTest(p)).length).toBeGreaterThan(10);
+    expect(files.filter((p) => !isTest(p)).length).toBeGreaterThan(10);
+    checkedInTests = 0;
+    const found = files.flatMap((p) => violations(p, readFileSync(join(WEB, p), "utf8"), reg));
     expect(found).toEqual([]);
+    expect(checkedInTests).toBeGreaterThan(10);
   });
 
   test("pemeriksa menangkap setiap jenis penyimpangan", () => {
@@ -93,5 +109,8 @@ describe("kode respons di web", () => {
     expect(violations("a/x.test.ts", String.raw`'{"rc":"3001","message":"Data hilang"}'`, reg)).toHaveLength(1);
     expect(violations("a/x.test.ts", '{ rc: "3001", message: "Data tidak ditemukan" }', reg)).toEqual([]);
     expect(violations("a/x.test.ts", `{ rc: "8888" } // ${NEGATIVE}`, reg)).toEqual([]);
+    // Penanda di kode non-test tidak membebaskan apa pun.
+    expect(violations("a/klien.ts", `if (kode === "3112") {} // ${NEGATIVE}`, reg)).toHaveLength(1);
+    expect(violations("a/testing/x.ts", `{ rc: "8888" } // ${NEGATIVE}`, reg)).toEqual([]);
   });
 });

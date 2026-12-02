@@ -80,29 +80,70 @@ export function success(data: object, correlationId: string, setCookies: readonl
 }
 
 /**
- * Status HTTP setiap kode galat di registry docs/05-response-codes.md (`codes.test.ts` membandingkan dua arah).
- * Galat upstream hanya diteruskan bila kodenya terdaftar untuk status itu.
+ * Status HTTP dan pesan setiap kode galat di registry docs/05-response-codes.md (`codes.test.ts` membandingkan dua
+ * arah). Galat upstream hanya diteruskan bila kodenya terdaftar untuk status itu, dan pesannya selalu dari tabel ini.
  */
-export const ERROR_RC_STATUS: Readonly<Record<string, number>> = {
-  ...Object.fromEntries(["1003"].map((rc) => [rc, 400])),
-  ...Object.fromEntries(["2001", "2004"].map((rc) => [rc, 401])),
-  ...Object.fromEntries(["2003", "2005", "2006", "3702"].map((rc) => [rc, 403])),
-  "3001": 404,
-  ...Object.fromEntries(
-    [
-      "3005", "3006", "3101", "3102", "3103", "3104", "3105", "3106", "3110", "3111", "3112", "3113", "3114", "3115",
-      "3116", "3201", "3202", "3203", "3204", "3205", "3206", "3501", "3502", "3503", "3701",
-    ].map((rc) => [rc, 409]),
-  ),
-  "1005": 413,
-  "1004": 415,
-  "1001": 422,
-  "1006": 429,
-  "9001": 500,
-  "4002": 502,
-  "9003": 503,
-  "4001": 504,
+export const ERROR_CODES: Readonly<Record<string, { readonly http: number; readonly message: string }>> = {
+  "1001": { http: 422, message: "Data tidak valid" },
+  "1003": { http: 400, message: "Permintaan tidak dapat dibaca" },
+  "1004": { http: 415, message: "Jenis berkas tidak didukung" },
+  "1005": { http: 413, message: "Permintaan atau berkas terlalu besar" },
+  "1006": { http: 429, message: "Terlalu banyak permintaan" },
+  "2001": { http: 401, message: "Belum login atau sesi berakhir" },
+  "2003": { http: 403, message: "Tidak diizinkan" },
+  "2004": { http: 401, message: "Akun nonaktif" },
+  "2005": { http: 403, message: "Permintaan tidak dapat diverifikasi" },
+  "2006": { http: 403, message: "Akun ini belum diizinkan mengelola master jenis layanan" },
+  "3001": { http: 404, message: "Data tidak ditemukan" },
+  "3005": { http: 409, message: "Konflik status" },
+  "3006": { http: 409, message: "Kunci idempotensi sudah dipakai dengan isi berbeda" },
+  "3101": { http: 409, message: "Aksi atas akun sendiri tidak diizinkan" },
+  "3102": { http: 409, message: "Super Admin aktif terakhir tidak dapat dicabut" },
+  "3103": { http: 409, message: "Auditor aktif terakhir tidak dapat dicabut" },
+  "3104": { http: 409, message: "Versi teks persetujuan sudah berganti" },
+  "3105": { http: 409, message: "HR aktif terakhir perusahaan tidak dapat dinonaktifkan" },
+  "3106": { http: 409, message: "Teks persetujuan telah berubah. Muat ulang teks persetujuan lalu setujui kembali" },
+  "3110": { http: 409, message: "NIB sudah terdaftar. Hubungi Layanan Pelanggan bila perusahaan ini belum pernah didaftarkan" },
+  "3111": { http: 409, message: "Email HR sudah dipakai akun lain di realm korporat" },
+  "3112": { http: 409, message: "Dokumen perusahaan hanya dapat dikelola saat perusahaan menunggu verifikasi atau ditolak" },
+  "3113": { http: 409, message: "Dokumen perusahaan belum lengkap. NIB, NPWP, dan bukti kewenangan wajib ada sebelum disetujui" },
+  "3114": { http: 409, message: "Pengajuan perusahaan berubah sejak Anda membukanya. Muat ulang detail lalu putuskan kembali" },
+  "3115": { http: 409, message: "Lengkapi dokumen NIB, NPWP, dan bukti kewenangan sebelum mengajukan ulang" },
+  "3116": { http: 409, message: "NIB sudah dipakai perusahaan Aktif lain. Pengajuan ini tidak dapat disetujui" },
+  "3201": { http: 409, message: "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan" },
+  "3202": { http: 409, message: "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda." },
+  "3203": { http: 409, message: "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable." },
+  "3204": { http: 409, message: "Pengajuan sudah diputuskan" },
+  "3205": { http: 409, message: "Pengajuan ini tidak dapat Anda putuskan (pemisahan tugas). Pengajuan diputuskan Verifikator lain." },
+  "3206": { http: 409, message: "Konfirmasi data diri Anda terlebih dahulu sebelum melanjutkan" },
+  "3501": { http: 409, message: "Kode jenis layanan sudah dipakai" },
+  "3502": { http: 409, message: "Harga rekanan untuk layanan ini baru saja berubah. Muat ulang lalu ulangi" },
+  "3503": { http: 409, message: "Jenis layanan masih dipilih rekanan. Cabut pilihan layanan di rekanan lebih dulu" },
+  "3701": { http: 409, message: "Tiket sudah selesai lebih dari 7 hari dan tidak dapat dibuka kembali. Ajukan tiket baru" },
+  "3702": { http: 403, message: "Penerusan tiket ke rekanan belum diaktifkan" },
+  "4001": { http: 504, message: "Layanan pihak ketiga melewati batas waktu" },
+  "4002": { http: 502, message: "Layanan pihak ketiga tidak merespons dengan benar" },
+  "9001": { http: 500, message: "Terjadi kesalahan pada sistem" },
+  "9003": { http: 503, message: "Layanan sedang tidak tersedia" },
 };
+
+/** Batas `errors[]` galat upstream yang diteruskan; di luar batas isi diganti isi bawaan BFF. */
+export const UPSTREAM_ERRORS_LIMITS = {
+  count: 200,
+  field: /^[A-Za-z0-9_$.[\]-]{1,100}$/,
+  code: /^[a-z0-9_]{1,64}$/,
+  messageLength: 500,
+} as const;
+
+// Karakter kontrol C0, DEL, C1, dan pemisah baris/paragraf Unicode tidak pernah diteruskan di pesan isian.
+// Semua karakter itu satu unit UTF-16, jadi pemeriksaan per unit cukup.
+function hasUnsafeChar(s: string): boolean {
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029) return true;
+  }
+  return false;
+}
 
 /** Batas baca isi galat upstream; lebih besar dianggap bukan envelope. */
 export const MAX_UPSTREAM_ERROR_BYTES = 64 * 1024;
@@ -110,9 +151,10 @@ export const MAX_UPSTREAM_ERROR_BYTES = 64 * 1024;
 const isText = (v: unknown): v is string => typeof v === "string";
 
 /**
- * Isi galat upstream yang dibangun ulang hanya dari `metadata.rc`, `metadata.message`, dan `metadata.errors`
- * (`field`, `message`, `code`), atau `null` bila isi bukan envelope ADR-034 yang sah untuk `status`: kode harus
- * terdaftar untuk status itu (`0000` tidak pernah), pesan berupa teks, dan setiap butir `errors` lengkap. Kunci lain
+ * Isi galat upstream yang dibangun ulang hanya dari `metadata.rc` dan `metadata.errors` (`field`, `message`, `code`),
+ * atau `null` bila isi bukan envelope ADR-034 yang sah untuk `status`: kode harus terdaftar untuk status itu (`0000`
+ * tidak pernah), pesan berupa teks, dan setiap butir `errors` lengkap dan di dalam [`UPSTREAM_ERRORS_LIMITS`]. Pesan
+ * diganti pesan registry untuk kode itu (pesan backend juga statis per kode, jadi tidak ada yang hilang). Kunci lain
  * tidak pernah diteruskan.
  */
 export function rebuildEnvelopeError(body: string, status: number): string | null {
@@ -125,14 +167,21 @@ export function rebuildEnvelopeError(body: string, status: number): string | nul
   const m = (v as { metadata?: unknown } | null)?.metadata;
   if (typeof m !== "object" || m === null) return null;
   const { rc, message, errors } = m as { rc?: unknown; message?: unknown; errors?: unknown };
-  if (!isText(rc) || !/^[0-9]{4}$/.test(rc) || ERROR_RC_STATUS[rc] !== status || !isText(message) || message === "") return null;
-  const metadata: { rc: string; message: string; errors?: { field: string; message: string; code: string }[] } = { rc, message };
+  if (!isText(rc) || !/^[0-9]{4}$/.test(rc) || !isText(message) || message === "") return null;
+  const registered = Object.hasOwn(ERROR_CODES, rc) ? ERROR_CODES[rc] : undefined;
+  if (registered?.http !== status) return null;
+  const metadata: { rc: string; message: string; errors?: { field: string; message: string; code: string }[] } = {
+    rc,
+    message: registered.message,
+  };
   if (errors !== undefined) {
-    if (!Array.isArray(errors)) return null;
+    if (!Array.isArray(errors) || errors.length > UPSTREAM_ERRORS_LIMITS.count) return null;
     const list: { field: string; message: string; code: string }[] = [];
     for (const e of errors as unknown[]) {
       const { field, message: msg, code } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
       if (!isText(field) || !isText(msg) || !isText(code)) return null;
+      if (!UPSTREAM_ERRORS_LIMITS.field.test(field) || !UPSTREAM_ERRORS_LIMITS.code.test(code)) return null;
+      if (msg === "" || msg.length > UPSTREAM_ERRORS_LIMITS.messageLength || hasUnsafeChar(msg)) return null;
       list.push({ field, message: msg, code });
     }
     metadata.errors = list;
