@@ -83,7 +83,7 @@ async fn https_contract_and_logs_without_secrets() {
     let settings = ServerSettings {
         max_connections: 8,
         connection_timeout: Duration::from_secs(5),
-        unauthorized_log_interval: Duration::from_millis(100),
+        summary_log_interval: Duration::from_millis(100),
     };
     let server = tokio::spawn(serve(listener, tls, relay, bearer, settings));
 

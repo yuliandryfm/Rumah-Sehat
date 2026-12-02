@@ -340,7 +340,7 @@ fn run_otp_relay(config: OtpRelayConfig) -> ExitCode {
         let settings = otp_relay::ServerSettings {
             max_connections: 64,
             connection_timeout: Duration::from_secs(10),
-            unauthorized_log_interval: Duration::from_secs(60),
+            summary_log_interval: Duration::from_secs(60),
         };
         tokio::select! {
             () = otp_relay::serve(parts.listener, parts.tls, parts.relay, parts.bearer, settings) => {}

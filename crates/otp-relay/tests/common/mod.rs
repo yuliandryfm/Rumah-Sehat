@@ -42,8 +42,8 @@ impl Drop for Pki {
     }
 }
 
-/// Satu permintaan HTTPS mentah; mengembalikan status dan seluruh jawaban.
-pub async fn raw(pki: &Pki, port: u16, request: &str) -> (u16, String) {
+/// Koneksi TLS ke relay yang sudah selesai jabat tangan; belum ada byte HTTP yang dikirim.
+pub async fn connect(pki: &Pki, port: u16) -> tokio_rustls::client::TlsStream<TcpStream> {
     let mut roots = rustls::RootCertStore::empty();
     roots
         .add(CertificateDer::from_pem_file(pki.path("cert.pem")).unwrap())
@@ -54,10 +54,15 @@ pub async fn raw(pki: &Pki, port: u16, request: &str) -> (u16, String) {
         .with_root_certificates(roots)
         .with_no_client_auth();
     let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    let mut s = tokio_rustls::TlsConnector::from(Arc::new(config))
+    tokio_rustls::TlsConnector::from(Arc::new(config))
         .connect(ServerName::try_from("localhost").unwrap(), tcp)
         .await
-        .unwrap();
+        .unwrap()
+}
+
+/// Satu permintaan HTTPS mentah; mengembalikan status dan seluruh jawaban.
+pub async fn raw(pki: &Pki, port: u16, request: &str) -> (u16, String) {
+    let mut s = connect(pki, port).await;
     s.write_all(request.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     // Server boleh menutup tanpa close_notify; yang dinilai hanya isi yang sudah diterima.

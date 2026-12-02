@@ -61,6 +61,11 @@ impl BearerKey {
     }
 }
 
+/// Batas waktu membaca header HTTP sesudah TLS. Jabat tangan tidak menuntut sertifikat klien, jadi slot koneksi
+/// yang sudah lolos TLS hanya dapat ditahan selama ini sebelum token diperiksa (temuan N2 review keamanan
+/// a283bd5).
+pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Batas server.
 #[derive(Debug, Clone, Copy)]
 pub struct ServerSettings {
@@ -68,24 +73,89 @@ pub struct ServerSettings {
     pub max_connections: usize,
     /// Batas waktu satu koneksi, dari TLS sampai jawaban.
     pub connection_timeout: Duration,
-    /// Selang ringkasan permintaan tanpa token yang sah: satu baris security log berisi jumlahnya per selang,
-    /// bukan satu baris per permintaan (temuan S2). Jumlah selang terakhir yang belum diringkas hilang saat
-    /// relay berhenti.
-    pub unauthorized_log_interval: Duration,
+    /// Selang ringkasan kejadian sebelum autentikasi: permintaan tanpa token yang sah (satu baris security log)
+    /// dan koneksi yang ditutup tanpa jawaban (satu baris app log), masing-masing berisi jumlah per kelas per
+    /// selang, bukan satu baris per permintaan atau koneksi (temuan S2 review d3ae443, N2 review a283bd5).
+    /// Jumlah selang terakhir yang belum diringkas hilang saat relay berhenti.
+    pub summary_log_interval: Duration,
+}
+
+/// Penghitung kejadian sebelum autentikasi sejak ringkasan terakhir. Tidak ada alamat, header, atau isi
+/// permintaan yang disimpan; hanya jumlah.
+#[derive(Default)]
+struct Counters {
+    /// Permintaan tanpa token yang sah (jawaban 401).
+    unauthorized: AtomicU64,
+    /// `accept()` gagal.
+    accept_failed: AtomicU64,
+    /// Koneksi ditolak karena [`ServerSettings::max_connections`] penuh.
+    connection_limit: AtomicU64,
+    /// Jabat tangan TLS gagal.
+    tls_handshake_failed: AtomicU64,
+    /// Jabat tangan TLS melewati [`TLS_HANDSHAKE_TIMEOUT`].
+    tls_handshake_timeout: AtomicU64,
+    /// Koneksi melewati [`ServerSettings::connection_timeout`].
+    timeout: AtomicU64,
+    /// Galat HTTP, termasuk header yang melewati [`HEADER_READ_TIMEOUT`].
+    http_error: AtomicU64,
+}
+
+fn count(c: &AtomicU64) {
+    c.fetch_add(1, Ordering::Relaxed);
+}
+
+fn take(c: &AtomicU64) -> u64 {
+    c.swap(0, Ordering::Relaxed)
+}
+
+impl Counters {
+    /// Satu baris per jenis log bila ada kejadian; penghitung kembali nol.
+    fn flush(&self, interval: Duration) {
+        let interval_s = interval.as_secs().max(1);
+        let unauthorized = take(&self.unauthorized);
+        if unauthorized > 0 {
+            observability::security::mfa_challenge_unauthorized(unauthorized, interval_s);
+        }
+        let accept_failed = take(&self.accept_failed);
+        let connection_limit = take(&self.connection_limit);
+        let tls_handshake_failed = take(&self.tls_handshake_failed);
+        let tls_handshake_timeout = take(&self.tls_handshake_timeout);
+        let timeout = take(&self.timeout);
+        let http_error = take(&self.http_error);
+        if accept_failed > 0 || connection_limit > 0 {
+            tracing::warn!(
+                accept_failed,
+                connection_limit,
+                tls_handshake_failed,
+                tls_handshake_timeout,
+                timeout,
+                http_error,
+                interval_s,
+                "challenge_relay_connections_closed"
+            );
+        } else if tls_handshake_failed > 0
+            || tls_handshake_timeout > 0
+            || timeout > 0
+            || http_error > 0
+        {
+            tracing::info!(
+                accept_failed,
+                connection_limit,
+                tls_handshake_failed,
+                tls_handshake_timeout,
+                timeout,
+                http_error,
+                interval_s,
+                "challenge_relay_connections_closed"
+            );
+        }
+    }
 }
 
 struct Shared<S: OtpSender> {
     relay: Relay<S>,
     bearer: BearerKey,
-    /// Permintaan tanpa token yang sah sejak ringkasan terakhir.
-    unauthorized: AtomicU64,
-}
-
-fn flush_unauthorized<S: OtpSender>(shared: &Shared<S>, interval: Duration) {
-    let count = shared.unauthorized.swap(0, Ordering::Relaxed);
-    if count > 0 {
-        observability::security::mfa_challenge_unauthorized(count, interval.as_secs().max(1));
-    }
+    counters: Counters,
 }
 
 /// Menerima koneksi sampai future ini dibatalkan.
@@ -99,42 +169,39 @@ pub async fn serve<S: OtpSender>(
     let shared = Arc::new(Shared {
         relay,
         bearer,
-        unauthorized: AtomicU64::new(0),
+        counters: Counters::default(),
     });
     let connections = Arc::new(Semaphore::new(settings.max_connections));
-    let mut summary = tokio::time::interval(settings.unauthorized_log_interval);
+    let mut summary = tokio::time::interval(settings.summary_log_interval);
     summary.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     summary.tick().await;
     loop {
         let accepted = tokio::select! {
             _ = summary.tick() => {
-                flush_unauthorized(&shared, settings.unauthorized_log_interval);
+                shared.counters.flush(settings.summary_log_interval);
                 continue;
             }
             accepted = listener.accept() => accepted,
         };
         let Ok((tcp, _peer)) = accepted else {
-            tracing::warn!("challenge_relay_accept_failed");
+            count(&shared.counters.accept_failed);
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
         };
         let Ok(permit) = Arc::clone(&connections).try_acquire_owned() else {
-            tracing::warn!(
-                class = "connection_limit",
-                "challenge_relay_connection_closed"
-            );
+            count(&shared.counters.connection_limit);
             drop(tcp);
             continue;
         };
         let shared = Arc::clone(&shared);
         let tls = tls.clone();
         tokio::spawn(async move {
-            let handled = connection(tcp, tls, shared);
+            let handled = connection(tcp, tls, Arc::clone(&shared));
             if tokio::time::timeout(settings.connection_timeout, handled)
                 .await
                 .is_err()
             {
-                tracing::info!(class = "timeout", "challenge_relay_connection_closed");
+                count(&shared.counters.timeout);
             }
             drop(permit);
         });
@@ -145,34 +212,29 @@ async fn connection<S: OtpSender>(tcp: TcpStream, tls: TlsAcceptor, shared: Arc<
     let stream = match tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, tls.accept(tcp)).await {
         Ok(Ok(stream)) => stream,
         Ok(Err(_)) => {
-            tracing::info!(
-                class = "tls_handshake_failed",
-                "challenge_relay_connection_closed"
-            );
+            count(&shared.counters.tls_handshake_failed);
             return;
         }
         Err(_) => {
-            tracing::info!(
-                class = "tls_handshake_timeout",
-                "challenge_relay_connection_closed"
-            );
+            count(&shared.counters.tls_handshake_timeout);
             return;
         }
     };
+    let counted = Arc::clone(&shared);
     let service = service_fn(move |req| {
         let shared = Arc::clone(&shared);
         async move { Ok::<_, Infallible>(handle(&shared, req).await) }
     });
     let served = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
-        .header_read_timeout(Duration::from_secs(5))
+        .header_read_timeout(HEADER_READ_TIMEOUT)
         .keep_alive(false)
         .max_buf_size(16 * 1024)
         .serve_connection(TokioIo::new(stream), service)
         .await;
     if served.is_err() {
-        // Galat hyper tidak dicatat isinya: dapat memuat potongan permintaan.
-        tracing::info!(class = "http_error", "challenge_relay_connection_closed");
+        // Galat hyper tidak dicatat isinya: dapat memuat potongan permintaan. Hanya dihitung.
+        count(&counted.counters.http_error);
     }
 }
 
@@ -218,7 +280,7 @@ async fn handle<S: OtpSender>(shared: &Shared<S>, req: Request<Incoming>) -> Res
     // Token diperiksa sebelum rute dan badan dibaca.
     // Tanpa token yang sah: hanya dihitung; satu ringkasan per selang (temuan S2), bukan satu baris per permintaan.
     if !shared.bearer.accepts(req.headers()) {
-        shared.unauthorized.fetch_add(1, Ordering::Relaxed);
+        count(&shared.counters.unauthorized);
         return error(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     if req.uri().path() != PATH || req.uri().query().is_some() || req.method() != Method::POST {
