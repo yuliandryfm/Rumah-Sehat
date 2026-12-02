@@ -29,7 +29,14 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   fi
 fi
 
-OUTPUT="$(bash "$VERIFY" 2>&1)"
+# Lewat antrean rs-antre lajur 1 (lajur commit/merge di checkout utama), supaya tidak bentrok dengan verifikasi
+# commit yang sedang berjalan di checkout yang sama (KEPUTUSAN-790 [USER] 2026-12-02). Pemeriksaannya sama.
+ANTRE="$HOME/.local/bin/rs-antre"
+if [ -x "$ANTRE" ]; then
+  OUTPUT="$(RS_ANTRE_SLOT=1 "$ANTRE" bash "$VERIFY" 2>&1)"
+else
+  OUTPUT="$(bash "$VERIFY" 2>&1)"
+fi
 STATUS=$?
 
 if [ $STATUS -ne 0 ]; then
