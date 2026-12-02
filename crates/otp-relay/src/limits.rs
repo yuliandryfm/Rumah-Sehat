@@ -3,6 +3,10 @@
 //! Kunci akun dan nomor adalah HMAC-SHA256 dengan kunci acak per proses, sehingga peta tidak memuat nomor. Semua
 //! batas diperiksa dulu baru dicatat: permintaan yang ditolak tidak menghabiskan kuota lain. Waktu monoton
 //! (`tokio::time::Instant`).
+//!
+//! Anggaran per nomor dipisah per kelas (KEPUTUSAN-785, temuan S1 review keamanan d3ae443): `enroll` (nomor belum
+//! terverifikasi) dan `login`/`reset` (nomor terverifikasi). Kiriman `enroll` dari akun mana pun tidak mengurangi
+//! kuota login pemilik nomor.
 
 use crate::mac::frame;
 use crypto::{CryptoError, HmacSha256Key, SHA256_LEN, fill_random};
@@ -25,7 +29,7 @@ pub const MAX_TRACKED: usize = 50_000;
 pub struct LimitSettings {
     /// Kirim per akun per 15 menit.
     pub per_account: usize,
-    /// Kirim per nomor per 24 jam.
+    /// Kirim per nomor per 24 jam, per kelas (`enroll` terpisah dari `login`/`reset`).
     pub per_number: usize,
     /// Nomor berbeda per akun per 24 jam (pendaftaran dan ubah nomor).
     pub numbers_per_account: usize,
@@ -126,7 +130,12 @@ impl RateLimiter {
         let account = self
             .key
             .sign(&frame(&[b"account", realm.as_bytes(), account.as_bytes()]));
-        let number = self.key.sign(&frame(&[b"number", number.as_bytes()]));
+        // Kelas anggaran per nomor: pendaftaran terpisah dari login/reset (S1). `enrolled` memakai kunci kelas
+        // pendaftaran, satu-satunya kelas yang mengisi peta itu.
+        let class: &[u8] = if binds_number { b"enroll" } else { b"verified" };
+        let number = self
+            .key
+            .sign(&frame(&[b"number", class, number.as_bytes()]));
         let Ok(mut guard) = self.state.lock() else {
             return Decision::Busy;
         };
@@ -280,6 +289,34 @@ mod tests {
         }
         tokio::time::advance(GLOBAL_WINDOW).await;
         assert_eq!(l.check("korporat", "b", N, false), Decision::Allow);
+    }
+
+    // trace: KEPUTUSAN-785 (S1: anggaran per nomor dipisah enroll vs login/reset)
+    #[tokio::test(start_paused = true)]
+    async fn enroll_budget_is_separate_from_login_and_reset() {
+        let l = limiter(100, 10, 100, 1000);
+        for i in 0..10 {
+            assert_eq!(
+                l.check("korporat", &format!("p{i}"), N, true),
+                Decision::Allow
+            );
+        }
+        assert_eq!(
+            l.check("korporat", "p10", N, true),
+            Decision::Limited(86_400)
+        );
+        // Kuota login/reset pemilik nomor utuh: 10 kiriman.
+        for i in 0..10 {
+            assert_eq!(
+                l.check("korporat", &format!("hr{i}"), N, false),
+                Decision::Allow
+            );
+        }
+        // login dan reset berbagi satu kelas.
+        assert_eq!(
+            l.check("korporat", "hr", N, false),
+            Decision::Limited(86_400)
+        );
     }
 
     #[test]

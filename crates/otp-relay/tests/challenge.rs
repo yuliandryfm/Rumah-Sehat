@@ -270,3 +270,40 @@ async fn distinct_number_limit_covers_enroll_only() {
             .await,
     );
 }
+
+fn req_as(account: &str, purpose: Purpose) -> ChallengeRequest {
+    ChallengeRequest {
+        account_ref: account.into(),
+        ..req(purpose, NUMBER)
+    }
+}
+
+// trace: KEPUTUSAN-785 (S1 review keamanan d3ae443): akun lain tidak dapat menghabiskan kuota login pemilik nomor
+#[tokio::test]
+async fn enroll_from_other_accounts_cannot_exhaust_the_owners_login_quota() {
+    let r = relay(Fake::new(SendOutcome::Accepted));
+    let attackers = [
+        "01890000-0000-7000-8000-0000000000a1",
+        "01890000-0000-7000-8000-0000000000a2",
+        "01890000-0000-7000-8000-0000000000a3",
+    ];
+    let mut i = 0;
+    // Dua akun penyerang, masing-masing 5 kiriman enroll (batas per akun), ke nomor terverifikasi korban.
+    for a in &attackers[..2] {
+        for _ in 0..5 {
+            i += 1;
+            issued(r.challenge(&idem(i), &req_as(a, Purpose::Enroll)).await);
+        }
+    }
+    // Anggaran enroll nomor itu habis, juga untuk akun penyerang ketiga.
+    i += 1;
+    let o = r
+        .challenge(&idem(i), &req_as(attackers[2], Purpose::Enroll))
+        .await;
+    assert!(matches!(o, Outcome::Limited(_)), "{}", o.class());
+    // Login dan reset pemilik nomor tetap terkirim.
+    for p in [Purpose::Login, Purpose::Reset, Purpose::Login] {
+        i += 1;
+        issued(r.challenge(&idem(i), &req_as(ACCOUNT, p)).await);
+    }
+}
