@@ -4,7 +4,9 @@ Modul kritis T1 (`CLAUDE.md`, ADR-011). Perubahan manual lewat konsol admin dila
 
 | Berkas | Isi |
 | --- | --- |
+| `Dockerfile`, `.dockerignore` | Image Keycloak kustom (A32-T2, ADR-032 butir 11, KEPUTUSAN-791): lihat bagian "Image kustom" |
 | `keycloak.conf` | Konfigurasi server: parameter Argon2 19456 KB / 2 iterasi / paralelisme 1 `[SRC-526]` `[SRC-527]` |
+| `providers/rs-wa-otp/` | Provider Java login WhatsApp HR (ADR-032, ADR-035); dibangun dan diuji langkah verify `keycloak-provider` |
 | `realms/pasien.json`, `realms/admin.json` | Realm `pasien` dan `admin` untuk keycloak-config-cli 6.5.1 `[SRC-520]` |
 | `test/keycloak_check.py`, `test/kc_http.py` | Test konfigurasi (Admin REST) dan perilaku (OIDC, halaman login), pustaka standar Python 3 |
 | `themes/ruang-sehat/login/` | Tema login Ruang Sehat (F1-T35): lihat bagian "Tema login" |
@@ -17,13 +19,24 @@ Modul kritis T1 (`CLAUDE.md`, ADR-011). Perubahan manual lewat konsol admin dila
 Menerapkan dan menguji:
 
 ```sh
-docker compose -f infra/local/compose.yaml up -d --wait keycloak
+docker compose -f infra/local/compose.yaml up -d --wait keycloak   # pull_policy: build membangun ulang image bila sumber berubah
 docker compose -f infra/local/compose.yaml --profile alat run --rm keycloak-config   # terapkan saja
 bash scripts/keycloak-check.sh compose     # terapkan + test ke Keycloak compose (gagal bila tidak sehat)
 bash scripts/keycloak-check.sh ephemeral   # Keycloak sekali pakai, untuk CI/verify
 ```
 
 Mode `ephemeral` menguji jalur email ADR-026 end-to-end tanpa AWS: Keycloak (realm apa adanya, STARTTLS ke `email-relay:2525`) → `rs-backend email-relay` (dibangun `cargo build`, sertifikat dari CA uji yang dibangkitkan `openssl` saat test) → `SesTiruan.java` (HTTPS, memvalidasi SigV4). Kunci akses contoh fiktif AWS dibaca relay dari OpenBao dev sekali pakai. Semua kontainer bantu berbagi namespace jaringan Keycloak (hanya 127.0.0.1). Mode `compose` tetap memakai penangkap SMTP tanpa TLS lewat fixture realm sementara, karena Keycloak compose tidak memuat CA uji.
+
+## Image kustom (A32-T2)
+
+`Dockerfile` tiga tahap mengikuti panduan resmi "Running Keycloak in a container" `[SRC-996]`: (1) JAR provider `rs-wa-otp` dibangun dengan image Maven dan daftar checksum terkunci yang sama dengan langkah verify `keycloak-provider` (ADR-035; test provider dijalankan verify, tidak diulang di build image); (2) JAR, `keycloak.conf`, dan kedua tema disalin sebelum `kc.sh build` dengan opsi build `KC_DB=postgres` dan `KC_HEALTH_ENABLED=true`; (3) hasil build disalin ke image dasar yang sama, entrypoint `kc.sh`. Kedua image dasar dipin digest; pin Keycloak di sini satu-satunya di repo (dibaca juga oleh test integrasi BFF dan kontainer bantu `keycloak-check`). Konteks build dibatasi daftar izin `.dockerignore` (dari `.mvn` hanya `maven.config` dan `checksums/`).
+
+**Penguncian (KEPUTUSAN-792).** Image dasar memberi uid 1000 dan grup 0 (pengguna `keycloak`) izin tulis atas seluruh distribusi. Di image ini, sesudah `kc.sh build`, seluruh `/opt/keycloak` termasuk direktori itu sendiri milik root tanpa izin tulis grup dan lainnya, kecuali `data/` (milik 1000:0, dapat ditulis). Pengguna `keycloak` tidak dapat mengubah, mengganti nama, atau menambah berkas di `providers`, `conf`, `themes`, `lib` (termasuk hasil augmentasi `lib/quarkus`), dan `bin`. Akibatnya image hanya dapat dijalankan `start --optimized`: `start-dev` menulis ulang `lib/quarkus` saat start dan gagal (AccessDeniedException).
+
+- Compose lokal (`keycloak`, image `ruang-sehat/keycloak:lokal`, `pull_policy: build`, sehingga setiap `up` membangun ulang bila sumber berubah) dan `keycloak-check.sh ephemeral` menjalankan `start --optimized --http-enabled=true --hostname-strict=false`. HTTP dan `hostname-strict=false` hanya argumen lokal, tidak dibakukan di image. Tidak ada volume yang menimpa `conf`, `themes`, atau `providers`.
+- `keycloak-check` mode ephemeral membangun image saat test, merujuknya lewat ID image (bukan tag), lalu memeriksa isinya: uid 1000, JAR provider ada dan tercatat "(Persisted)" di `kc.sh show-config`, opsi build basis data dan kesehatan, kedua tema ada, `find /opt/keycloak -path /opt/keycloak/data -prune -o -writable -print` kosong, JAR/konfigurasi/tema tidak dapat ditulis, `providers`/`conf`/`themes`/`lib`/`bin` tidak dapat diganti nama. PostgreSQL sekali pakai menjadi pemilik namespace jaringan; Keycloak dan kontainer bantu bergabung ke namespace itu.
+- Rencana, belum ada: opsi runtime staging dan production (hostname, header proxy di belakang Caddy, TLS) di A32-T9/EN-15; build image di CI, pemindaian Trivy/osv, push GHCR, rujukan digest, dan tanda tangan cosign di EN-15 untuk semua image (KEPUTUSAN-791, TD-171).
+- Build image butuh jaringan ke Maven Central (artefak diperiksa daftar checksum) dan registry image dasar.
 
 ## Isi kedua realm
 
@@ -121,7 +134,7 @@ Sisa risiko: perubahan manual di konsol admin di antara dua pemeriksaan drift. P
 
 ## Belum diketahui dan temuan terbuka
 
-- Pemaketan tema untuk production (JAR dengan `META-INF/keycloak-themes.json` di `providers/`, SRC-630) dan nilai cache tema di luar `start-dev`: ditetapkan bersama skrip deploy `[TIDAK DIKETAHUI]`; lokal dan CI memasang direktori tema ke `/opt/keycloak/themes/ruang-sehat`.
+- Pemaketan tema untuk production (JAR dengan `META-INF/keycloak-themes.json` di `providers/`, SRC-630) dan nilai cache tema: ditetapkan bersama skrip deploy `[TIDAK DIKETAHUI]`; sejak A32-T2 tema disalin sebagai direktori ke image kustom (`Dockerfile`), dan hanya test integrasi BFF yang memasangnya ke image dasar.
 - Tema belum diuji dengan peramban sungguhan (kontras, reflow 320 px, pembaca layar): hanya DOM, header, dan aset yang diuji otomatis; uji manual `[TIDAK DIKETAHUI]`.
 
 - Daftar kata sandi umum/bocor dan lisensinya untuk kebijakan "Password blacklist" (KEPUTUSAN-188) `[TIDAK DIKETAHUI]`; kebijakan `passwordBlacklist` belum dipasang.

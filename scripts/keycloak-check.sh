@@ -13,7 +13,9 @@
 #       infra/local/.env. GAGAL bila Keycloak tidak berjalan atau belum sehat. Ini juga cara menerapkan
 #       realm di lingkungan lokal.
 #   bash scripts/keycloak-check.sh ephemeral [rinci]
-#       Kontainer Keycloak sekali pakai (image dan konfigurasi server sama dengan compose, DB dev-file),
+#       Kontainer Keycloak sekali pakai dari image kustom infra/keycloak/Dockerfile yang dibangun saat test (A32-T2,
+#       KEPUTUSAN-791; image dan konfigurasi server sama dengan compose), dijalankan `start --optimized` dengan
+#       PostgreSQL sekali pakai sebagai pemilik namespace jaringan (KEPUTUSAN-792),
 #       port acak di 127.0.0.1, kredensial admin dan secret klien acak sekali pakai. Untuk CI/verify.
 #       Email realm berjalan end-to-end lewat relay ADR-026 sungguhan (F1-T36): Keycloak → STARTTLS ke
 #       `email-relay` (rs-backend email-relay, sertifikat dari CA uji yang dibangkitkan saat test, dipercaya
@@ -54,11 +56,12 @@ SINK=""
 RELAY=""
 BAO=""
 KC_EPHEMERAL=""
+PG_EPHEMERAL=""
 KERJA="$(mktemp -d)"
 
 bersihkan() {
   local c
-  for c in "$RELAY" "$SINK" "$BAO" "$KC_EPHEMERAL"; do
+  for c in "$RELAY" "$SINK" "$BAO" "$KC_EPHEMERAL" "$PG_EPHEMERAL"; do
     if [ -n "$c" ]; then docker rm -f "$c" >/dev/null 2>&1 || true; fi
   done
   rm -rf "$KERJA"
@@ -87,14 +90,22 @@ done
 baca_image() { # baca_image <awalan repo>
   sed -n "s|^[[:space:]]*image:[[:space:]]*\($1:[^[:space:]]*@sha256:[0-9a-f]*\)[[:space:]]*$|\1|p" "$COMPOSE_FILE" | sed -n '1p'
 }
-IMG_KC="$(baca_image quay.io/keycloak/keycloak)"
+# Image Keycloak (A32-T2, KEPUTUSAN-791): image kustom dibangun dari infra/keycloak/Dockerfile di mode ephemeral
+# (di bawah); kontainer bantu Java (penangkap SMTP, tiruan SES) memakai image dasar, yaitu baris FROM terakhir
+# Dockerfile (tag@digest, satu-satunya pin Keycloak di repo).
+DOCKERFILE_KC="$ROOT/infra/keycloak/Dockerfile"
+IMG_KC_DASAR="$(sed -n 's|^FROM[[:space:]]\{1,\}\(quay\.io/keycloak/keycloak:[^[:space:]@]*@sha256:[0-9a-f]\{64\}\)[[:space:]]*$|\1|p' "$DOCKERFILE_KC" | sed -n '$p')"
 IMG_CLI="$(baca_image adorsys/keycloak-config-cli)"
 # Mode ephemeral: OpenBao dev untuk kunci SES relay; image postgres (Debian, glibc >= 2.38) hanya sebagai
 # lingkungan jalan biner relay hasil `cargo build` (biner butuh glibc 2.38; image Keycloak memuat 2.34).
 IMG_BAO="$(baca_image openbao/openbao)"
 IMG_PG="$(sed -n 's|^[[:space:]]*image:[[:space:]]*\(postgres:[^[:space:]]*@sha256:[0-9a-f]*\)[[:space:]]*$|\1|p' "$COMPOSE_FILE" | sed -n '1p')"
-if [ -z "$IMG_KC" ] || [ -z "$IMG_CLI" ] || [ -z "$IMG_BAO" ] || [ -z "$IMG_PG" ]; then
-  echo "image keycloak/keycloak-config-cli/openbao/postgres (tag@digest) tidak terbaca dari $COMPOSE_FILE" >&2
+if [ -z "$IMG_CLI" ] || [ -z "$IMG_BAO" ] || [ -z "$IMG_PG" ]; then
+  echo "image keycloak-config-cli/openbao/postgres (tag@digest) tidak terbaca dari $COMPOSE_FILE" >&2
+  exit 1
+fi
+if [ -z "$IMG_KC_DASAR" ]; then
+  echo "image dasar quay.io/keycloak/keycloak (tag@digest) tidak terbaca dari $DOCKERFILE_KC" >&2
   exit 1
 fi
 
@@ -117,6 +128,8 @@ acak() { python3 -c 'import secrets; print(secrets.token_urlsafe(32))'; }
 if [ "$MODE" = "compose" ]; then
   COMPOSE=(docker compose -f "$COMPOSE_FILE")
   KC="$("${COMPOSE[@]}" ps -q keycloak 2>/dev/null || true)"
+  # Kontainer bantu berbagi namespace jaringan kontainer Keycloak compose.
+  NS="$KC"
   if [ -z "$KC" ]; then
     echo "GAGAL: Keycloak compose tidak berjalan. Jalankan dulu:" >&2
     echo "  docker compose -f $COMPOSE_FILE up -d --wait" >&2
@@ -148,6 +161,10 @@ if [ "$MODE" = "compose" ]; then
 else
   KC_EPHEMERAL="rs-kc-ephemeral-$$-$RANDOM"
   KC="$KC_EPHEMERAL"
+  # Pemilik namespace jaringan: PostgreSQL basis data Keycloak (image terkunci hanya `start --optimized` dengan
+  # KC_DB=postgres, KEPUTUSAN-792). Keycloak dan semua kontainer bantu bergabung ke namespace itu.
+  PG_EPHEMERAL="rs-kc-pg-$$-$RANDOM"
+  NS="$PG_EPHEMERAL"
   export KC_CHECK_ADMIN_USER="admin-uji"
   KC_CHECK_ADMIN_PASSWORD="$(acak)"
   export KC_CHECK_ADMIN_PASSWORD
@@ -212,21 +229,80 @@ else
     cat "$KERJA/pki.log" >&2
     exit 1
   fi
-  echo "==> Keycloak ephemeral ($IMG_KC)"
+  echo "==> membangun image Keycloak kustom (infra/keycloak/Dockerfile)"
+  # Dirujuk lewat ID image hasil build (sha256), bukan tag: build paralel dari worktree lain tidak dapat menimpanya.
+  if ! docker build --iidfile "$KERJA/kc-image.id" -f "$DOCKERFILE_KC" "$ROOT/infra/keycloak" >"$KERJA/kc-build.log" 2>&1; then
+    echo "GAGAL: build image Keycloak kustom gagal; log terakhir:" >&2
+    tail -n 40 "$KERJA/kc-build.log" >&2
+    exit 1
+  fi
+  IMG_KC="$(cat "$KERJA/kc-image.id")"
+  echo "==> isi image Keycloak kustom"
+  # Provider terpasang dan tercatat di build; seluruh /opt/keycloak kecuali data/ tidak dapat ditulis, diganti nama,
+  # atau ditambah pengguna keycloak (KEPUTUSAN-792); opsi build basis data dan kesehatan dibakukan (`kc.sh show-config`,
+  # "(Persisted)").
+  if ! docker run --rm --network none --entrypoint sh "$IMG_KC" -euc '
+    k=/opt/keycloak
+    [ "$(id -u)" = 1000 ] || { echo "pengguna bukan uid 1000" >&2; exit 1; }
+    [ -f $k/providers/rs-wa-otp.jar ] || { echo "JAR provider tidak ada" >&2; exit 1; }
+    for d in $k/themes/ruang-sehat/login $k/themes/ruang-sehat-korporat/login; do
+      [ -d "$d" ] || { echo "tema tidak ada: $d" >&2; exit 1; }
+    done
+    tulis="$(find $k -path $k/data -prune -o -writable -print)"
+    [ -z "$tulis" ] || { echo "dapat ditulis: $tulis" >&2; exit 1; }
+    [ -w $k/data ] || { echo "data/ tidak dapat ditulis" >&2; exit 1; }
+    for f in $k/providers/rs-wa-otp.jar $k/conf/keycloak.conf $k/themes/ruang-sehat/login/theme.properties \
+      $k/providers/.uji-tulis $k/conf/.uji-tulis $k/themes/.uji-tulis $k/.uji-tulis; do
+      if touch "$f" 2>/dev/null; then echo "$f dapat ditulis" >&2; exit 1; fi
+    done
+    for d in providers conf themes/ruang-sehat lib bin; do
+      if mv "$k/$d" "$k/$d.uji" 2>/dev/null; then echo "$d dapat diganti nama" >&2; exit 1; fi
+      [ -d "$k/$d" ] || { echo "$d hilang sesudah uji ganti nama" >&2; exit 1; }
+    done
+    konfig="$($k/bin/kc.sh show-config 2>/dev/null)"
+    for baris in "kc.db =  postgres (Persisted)" "kc.health-enabled =  true (Persisted)" "kc.optimized =  true (Persisted)"; do
+      printf "%s\n" "$konfig" | grep -qF "$baris" || { echo "show-config tanpa: $baris" >&2; exit 1; }
+    done
+    printf "%s\n" "$konfig" | grep -qE "kc\.provider\.file\.rs-wa-otp\.jar\.last-modified = +[0-9]+ \(Persisted\)" ||
+      { echo "provider tidak tercatat di build" >&2; exit 1; }
+  ' >"$KERJA/kc-image-isi.log" 2>&1; then
+    echo "GAGAL: isi image Keycloak kustom di luar acuan:" >&2
+    cat "$KERJA/kc-image-isi.log" >&2
+    exit 1
+  fi
+  echo "==> PostgreSQL basis data Keycloak sekali pakai ($IMG_PG)"
+  KC_DB_PASSWORD="$(acak)"
+  export KC_DB_PASSWORD
+  # Pemilik namespace jaringan: port Keycloak dipublikasikan di sini; `email-relay` diarahkan ke 127.0.0.1 namespace.
+  POSTGRES_PASSWORD="$KC_DB_PASSWORD" docker run -d --name "$PG_EPHEMERAL" -p 127.0.0.1::8080 \
+    --add-host email-relay:127.0.0.1 -e POSTGRES_PASSWORD -e POSTGRES_USER=keycloak -e POSTGRES_DB=keycloak \
+    "$IMG_PG" -c listen_addresses=127.0.0.1 >/dev/null
+  siap=""
+  for _ in $(seq 1 60); do
+    if docker exec "$PG_EPHEMERAL" pg_isready -h 127.0.0.1 -U keycloak -d keycloak >/dev/null 2>&1; then
+      siap=1
+      break
+    fi
+    sleep 1
+  done
+  if [ -z "$siap" ]; then
+    echo "GAGAL: PostgreSQL Keycloak ephemeral tidak siap" >&2
+    docker logs --tail 20 "$PG_EPHEMERAL" >&2 || true
+    exit 1
+  fi
+  echo "==> Keycloak ephemeral ($IMG_KC, start --optimized)"
   # Nilai rahasia diteruskan lewat `-e NAMA` (diambil dari lingkungan), tidak muncul di argumen proses.
-  # `email-relay` diarahkan ke 127.0.0.1 namespace Keycloak (relay di kontainer yang berbagi namespace itu);
   # CA uji dipercaya lewat conf/truststores, tls-hostname-verifier tetap DEFAULT (KEPUTUSAN-231, SRC-301).
+  # HTTP dan hostname-strict=false hanya di sini dan di compose lokal, tidak dibakukan di image (KEPUTUSAN-792).
   KC_BOOTSTRAP_ADMIN_USERNAME="$KC_CHECK_ADMIN_USER" KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_CHECK_ADMIN_PASSWORD" \
-    docker run -d --name "$KC" -p 127.0.0.1::8080 --add-host email-relay:127.0.0.1 \
+    docker run -d --name "$KC" --network "container:$NS" \
     -e KC_BOOTSTRAP_ADMIN_USERNAME -e KC_BOOTSTRAP_ADMIN_PASSWORD \
+    -e KC_DB_URL=jdbc:postgresql://127.0.0.1:5432/keycloak -e KC_DB_USERNAME=keycloak -e KC_DB_PASSWORD \
     -e KC_TRUSTSTORE_PATHS=/opt/keycloak/conf/truststores \
-    -v "$ROOT/infra/keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro" \
-    -v "$ROOT/infra/keycloak/themes/ruang-sehat:/opt/keycloak/themes/ruang-sehat:ro" \
-    -v "$ROOT/infra/keycloak/themes/ruang-sehat-korporat:/opt/keycloak/themes/ruang-sehat-korporat:ro" \
     -e RS_KC_KORPORAT_DAFTAR_URL=http://127.0.0.1:3002/daftar \
     -v "$PKI/ca.pem:/opt/keycloak/conf/truststores/rs-uji-ca.pem:ro" \
-    "$IMG_KC" start-dev >/dev/null
-  PORT="$(docker port "$KC" 8080/tcp | sed -n 's/^127\.0\.0\.1:\([0-9]*\)$/\1/p' | sed -n '1p')"
+    "$IMG_KC" start --optimized --http-enabled=true --hostname-strict=false >/dev/null
+  PORT="$(docker port "$NS" 8080/tcp | sed -n 's/^127\.0\.0\.1:\([0-9]*\)$/\1/p' | sed -n '1p')"
   if [ -z "$PORT" ]; then
     echo "GAGAL: port Keycloak ephemeral tidak terbaca" >&2
     exit 1
@@ -252,7 +328,7 @@ PY
   echo "==> menerapkan realm (keycloak-config-cli $IMG_CLI)"
   # shellcheck disable=SC2086 # daftar nama variabel sengaja dipecah menjadi beberapa -e
   if ! KEYCLOAK_USER="$KC_CHECK_ADMIN_USER" KEYCLOAK_PASSWORD="$KC_CHECK_ADMIN_PASSWORD" \
-    docker run --rm --network "container:$KC" \
+    docker run --rm --network "container:$NS" \
     -v "$ROOT/infra/keycloak/realms:/config:ro" \
     -e KEYCLOAK_URL=http://127.0.0.1:8080 -e KEYCLOAK_USER -e KEYCLOAK_PASSWORD \
     -e KEYCLOAK_AVAILABILITYCHECK_ENABLED=true -e KEYCLOAK_AVAILABILITYCHECK_TIMEOUT=120s \
@@ -284,9 +360,9 @@ if [ "$MODE" = "compose" ]; then
   # sementara di keycloak_check.py). Jalur relay end-to-end hanya di mode ephemeral.
   echo "==> penangkap SMTP uji (namespace jaringan Keycloak, 127.0.0.1:$SINK_PORT)"
   SINK="rs-kc-smtp-sink-$$-$RANDOM"
-  docker run -d --name "$SINK" --network "container:$KC" \
+  docker run -d --name "$SINK" --network "container:$NS" \
     -v "$ROOT/infra/keycloak/test/SmtpSink.java:/sink/SmtpSink.java:ro" \
-    --entrypoint java "$IMG_KC" /sink/SmtpSink.java "$SINK_PORT" /tmp/mail >/dev/null
+    --entrypoint java "$IMG_KC_DASAR" /sink/SmtpSink.java "$SINK_PORT" /tmp/mail >/dev/null
   if ! tunggu_log "$SINK" "smtp-sink siap" 60; then
     echo "GAGAL: penangkap SMTP uji tidak siap" >&2
     docker logs --tail 20 "$SINK" >&2 || true
@@ -301,7 +377,7 @@ else
   BAO="rs-kc-openbao-$$-$RANDOM"
   BAO_TOKEN="$(acak)"
   export BAO_TOKEN
-  BAO_DEV_ROOT_TOKEN_ID="$BAO_TOKEN" docker run -d --name "$BAO" --network "container:$KC" --cap-add IPC_LOCK \
+  BAO_DEV_ROOT_TOKEN_ID="$BAO_TOKEN" docker run -d --name "$BAO" --network "container:$NS" --cap-add IPC_LOCK \
     -e BAO_DEV_ROOT_TOKEN_ID -e BAO_DEV_LISTEN_ADDRESS=127.0.0.1:8200 "$IMG_BAO" server -dev >/dev/null
   siap=""
   for _ in $(seq 1 60); do
@@ -320,10 +396,10 @@ else
   fi
   echo "==> tiruan SES HTTPS (namespace jaringan Keycloak, 127.0.0.1:$SES_PORT)"
   SINK="rs-kc-ses-tiruan-$$-$RANDOM"
-  SES_TIRUAN_P12_PASSWORD="$SES_P12_PASSWORD" docker run -d --name "$SINK" --network "container:$KC" --user "$UJI_UID" \
+  SES_TIRUAN_P12_PASSWORD="$SES_P12_PASSWORD" docker run -d --name "$SINK" --network "container:$NS" --user "$UJI_UID" \
     -e SES_TIRUAN_P12_PASSWORD -e SES_TIRUAN_KEY_ID -e SES_TIRUAN_SECRET \
     -v "$ROOT/infra/keycloak/test/SesTiruan.java:/t/SesTiruan.java:ro" -v "$PKI:/pki:ro" \
-    --entrypoint java "$IMG_KC" /t/SesTiruan.java "$SES_PORT" /pki/ses.p12 /tmp/mail /tmp/ses-json >/dev/null
+    --entrypoint java "$IMG_KC_DASAR" /t/SesTiruan.java "$SES_PORT" /pki/ses.p12 /tmp/mail /tmp/ses-json >/dev/null
   if ! tunggu_log "$SINK" "ses-tiruan siap" 60; then
     echo "GAGAL: tiruan SES tidak siap" >&2
     docker logs --tail 20 "$SINK" >&2 || true
@@ -334,7 +410,7 @@ else
   # diuji di crates/email-relay/tests/relay_smtp.rs.
   echo "==> relay email (rs-backend email-relay, namespace jaringan Keycloak, 127.0.0.1:$RS_KC_SMTP_PORT)"
   RELAY="rs-kc-email-relay-$$-$RANDOM"
-  OPENBAO_TOKEN="$BAO_TOKEN" docker run -d --name "$RELAY" --network "container:$KC" --user "$UJI_UID" \
+  OPENBAO_TOKEN="$BAO_TOKEN" docker run -d --name "$RELAY" --network "container:$NS" --user "$UJI_UID" \
     -v "$RELAY_BIN:/relay/rs-backend:ro" -v "$PKI:/pki:ro" \
     -e LOG_LEVEL=info -e DEPLOY_ENV=local -e EMAIL_RELAY_BIND="127.0.0.1:$RS_KC_SMTP_PORT" \
     -e EMAIL_RELAY_TLS_CERT_FILE=/pki/relay.pem -e EMAIL_RELAY_TLS_KEY_FILE=/pki/relay.key \

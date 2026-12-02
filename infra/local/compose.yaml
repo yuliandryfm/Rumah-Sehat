@@ -93,16 +93,22 @@ services:
     ports:
       - "127.0.0.1:${VALKEY_RME_PORT:-16380}:6379"
 
-  # Keycloak mode dev (start-dev). Konfigurasi server (parameter Argon2) dari infra/keycloak/keycloak.conf;
-  # realm sebagai kode (F1-T31) diterapkan layanan `keycloak-config` di bawah.
+  # Keycloak atas image kustom (A32-T2, KEPUTUSAN-791, KEPUTUSAN-792): infra/keycloak/Dockerfile memuat
+  # provider rs-wa-otp, keycloak.conf (parameter Argon2), dan tema; image dasar Keycloak dipin digest di Dockerfile.
+  # Perubahan tema, konfigurasi, atau provider butuh build ulang:
+  #   docker compose -f infra/local/compose.yaml up -d --build keycloak
+  # Realm sebagai kode (F1-T31) diterapkan layanan `keycloak-config` di bawah.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    build:
+      context: ../keycloak
+      dockerfile: Dockerfile
+    image: ruang-sehat/keycloak:lokal
+    pull_policy: build
     restart: unless-stopped
-    command: ["start-dev"]
-    volumes:
-      - ../keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro
-      - ../keycloak/themes/ruang-sehat:/opt/keycloak/themes/ruang-sehat:ro
-      - ../keycloak/themes/ruang-sehat-korporat:/opt/keycloak/themes/ruang-sehat-korporat:ro
+    # Image terkunci tidak dapat menjalankan start-dev (augmentasi ulang menulis lib/quarkus; KEPUTUSAN-792):
+    # mode produksi atas build yang sudah dibakukan. HTTP dan hostname-strict=false hanya untuk lokal, tidak
+    # pernah dibakukan di image.
+    command: ["start", "--optimized", "--http-enabled=true", "--hostname-strict=false"]
     depends_on:
       postgres-app:
         condition: service_healthy

@@ -1,5 +1,6 @@
 // Kontainer sekali pakai untuk test integrasi BFF (KHUSUS TEST). Pola sama dengan scripts/keycloak-check.sh
-// mode ephemeral: image dipin satu kali di infra/local/compose.yaml (tag@digest), port acak di 127.0.0.1,
+// mode ephemeral: image dipin satu kali di infra/local/compose.yaml (tag@digest; image dasar Keycloak di
+// infra/keycloak/Dockerfile sejak A32-T2), port acak di 127.0.0.1,
 // nilai rahasia diteruskan lewat `-e NAMA` dari lingkungan proses (tidak muncul di argumen), kontainer
 // selalu dihapus. Tanpa docker, test GAGAL dengan pesan jelas; tidak dilewati diam-diam.
 
@@ -17,6 +18,19 @@ export function composeImage(repo: string): string {
   const m = new RegExp(`^\\s*image:\\s*(${esc}:[^\\s@]+@sha256:[0-9a-f]{64})\\s*$`, "m").exec(compose);
   if (m?.[1] === undefined) {
     throw new Error(`image ${repo} (tag@digest) tidak ditemukan di infra/local/compose.yaml`);
+  }
+  return m[1];
+}
+
+/**
+ * Image dasar Keycloak (tag@digest) dari baris FROM infra/keycloak/Dockerfile (A32-T2, KEPUTUSAN-791): satu-satunya
+ * pin Keycloak di repo. Test BFF memakai image dasar dengan keycloak.conf dan tema dipasang, tanpa provider kustom.
+ */
+export function keycloakBaseImage(): string {
+  const dockerfile = readFileSync(`${REPO_ROOT}infra/keycloak/Dockerfile`, "utf8");
+  const m = /^FROM\s+(quay\.io\/keycloak\/keycloak:[^\s@]+@sha256:[0-9a-f]{64})\s*$/m.exec(dockerfile);
+  if (m?.[1] === undefined) {
+    throw new Error("image dasar quay.io/keycloak/keycloak (tag@digest) tidak ditemukan di infra/keycloak/Dockerfile");
   }
   return m[1];
 }

@@ -24,7 +24,8 @@ export default defineConfig({
       },
       {
         // Test integrasi BFF (F1-T41/F1-T42): Valkey, OpenBao, dan Keycloak sungguhan di kontainer sekali
-        // pakai (docker wajib; tanpa docker test GAGAL, tidak dilewati). Image dari infra/local/compose.yaml.
+        // pakai (docker wajib; tanpa docker test GAGAL, tidak dilewati). Image dari infra/local/compose.yaml dan
+        // (Keycloak dasar) infra/keycloak/Dockerfile.
         extends: true,
         test: {
           name: "integrasi",
