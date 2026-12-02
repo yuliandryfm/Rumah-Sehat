@@ -80,6 +80,7 @@ fn client_id(raw: &str) -> Result<Uuid, CorporateError> {
 
 fn body_error(e: &JsonRejection) -> CorporateError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => CorporateError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => CorporateError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => CorporateError::Validation(vec![FieldError::new(
             "$",
@@ -249,6 +250,7 @@ async fn document_url(
     responses(
         (status = 200, description = "Disetujui.", body = DecisionEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Perusahaan tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
@@ -300,6 +302,7 @@ async fn approve(
     responses(
         (status = 200, description = "Ditolak.", body = DecisionEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Perusahaan tidak ada.", body = ErrorEnvelope, content_type = "application/json"),

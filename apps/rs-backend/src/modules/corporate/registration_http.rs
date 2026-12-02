@@ -259,6 +259,7 @@ impl RegistrationConsentTextDto {
 
 fn body_error(e: &JsonRejection) -> CorporateError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => CorporateError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => CorporateError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => CorporateError::Validation(vec![FieldError::new(
             "$",
@@ -338,6 +339,7 @@ fn to_input(req: CorporateRegistrationRequest) -> Result<NewCorporateRegistratio
     responses(
         (status = 202, description = "Permintaan diterima; jawaban sama untuk pendaftaran baru dan NIB atau email yang sudah terdaftar.", body = CorporateRegistrationAcceptedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3106: teks persetujuan telah berubah; muat ulang teks lalu setujui kembali.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid per field, atau persetujuan wajib tidak dicentang.", body = ErrorEnvelope, content_type = "application/json"),

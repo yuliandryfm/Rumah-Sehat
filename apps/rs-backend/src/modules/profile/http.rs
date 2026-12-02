@@ -56,6 +56,7 @@ pub(super) fn care_recipient_id(raw: &str) -> Result<Uuid, ProfileError> {
 /// Galat pembacaan badan JSON. Teks galat serde tidak diteruskan (dapat memuat NIK).
 pub(super) fn body_error(e: &JsonRejection) -> ProfileError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => ProfileError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => ProfileError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => ProfileError::Validation(vec![FieldError::new(
             "$",
@@ -94,7 +95,7 @@ fn identity_response(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 413, description = "Ukuran melebihi 5.242.880 byte.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Ukuran melebihi 5.242.880 byte, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 429, description = "Kuota slot unggah per akun terlampaui (1006).", body = ErrorEnvelope, content_type = "application/json"),
@@ -190,7 +191,7 @@ async fn get_identity(
                 })))
             )
         ),
-        (status = 413, description = "Berkas melebihi 5.242.880 byte.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Berkas melebihi 5.242.880 byte, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Jenis berkas menurut isinya bukan JPG/PNG, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "NIK bukan 16 digit angka (1001), slot tidak valid, atau berkas belum diunggah.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")

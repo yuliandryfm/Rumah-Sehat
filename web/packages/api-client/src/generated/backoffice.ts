@@ -2013,6 +2013,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {
@@ -2626,6 +2635,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan JSON. */
             415: {
                 headers: {
@@ -2727,6 +2745,15 @@ export interface operations {
             };
             /** @description Tiket sudah Selesai (3005). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2842,6 +2869,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan JSON. */
             415: {
                 headers: {
@@ -2950,6 +2986,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan JSON. */
             415: {
                 headers: {
@@ -3028,7 +3073,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Ukuran melebihi 5 MiB. */
+            /** @description Ukuran melebihi 5 MiB, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -3177,6 +3222,15 @@ export interface operations {
             };
             /** @description Akun tanpa sub-peran Konten. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3342,6 +3396,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {
@@ -3500,6 +3563,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {
@@ -3599,7 +3671,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Berkas melebihi 5 MiB. */
+            /** @description Berkas melebihi 5 MiB, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -3775,6 +3847,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {
@@ -3855,6 +3936,15 @@ export interface operations {
             };
             /** @description 3110: NIB sudah dipakai perusahaan Aktif (US-1903 AC4, diubah CR-035). 3111: email HR sudah dipakai akun lain di realm korporat. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4142,6 +4232,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {
@@ -4295,6 +4394,15 @@ export interface operations {
             };
             /** @description 3005: pengajuan sudah diputuskan atau tidak lagi menunggu verifikasi; keputusan pertama yang berlaku (US-1902 AC4). 3114: pengajuan berubah sejak detail dilihat, yaitu dokumen diunggah atau diganti, atau data dikoreksi dan diajukan ulang oleh HR (token terikat putaran dan dokumen; F1-T102, KEPUTUSAN-415). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4695,6 +4803,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {
@@ -4949,6 +5066,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {
@@ -5034,6 +5160,15 @@ export interface operations {
             };
             /** @description Rekanan atau pilihan layanan tidak ada. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5175,6 +5310,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan bukan application/json. */
             415: {
                 headers: {
@@ -5258,6 +5402,15 @@ export interface operations {
             };
             /** @description Jenis layanan tidak ada atau sudah dihapus. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5357,6 +5510,15 @@ export interface operations {
             };
             /** @description 3503: jenis layanan masih dipilih rekanan; cabut pilihan layanan lebih dulu. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

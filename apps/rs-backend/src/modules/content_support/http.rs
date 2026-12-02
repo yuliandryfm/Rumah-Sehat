@@ -82,6 +82,7 @@ fn content_id(raw: &str) -> Result<Uuid, ContentError> {
 /// Galat pembacaan badan JSON. Teks galat serde tidak diteruskan (dapat memuat nilai masukan).
 fn body_error(e: &JsonRejection) -> ContentError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => ContentError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => ContentError::UnsupportedMediaType,
         JsonRejection::JsonDataError(_) => ContentError::Validation(vec![FieldError::new(
             "$",
@@ -200,6 +201,7 @@ async fn list(
     responses(
         (status = 201, description = "Draf dibuat.", body = ContentEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
@@ -262,6 +264,7 @@ async fn get_one(
     responses(
         (status = 200, description = "Draf diperbarui.", body = ContentEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Konten tidak ada atau terhapus.", body = ErrorEnvelope, content_type = "application/json"),
@@ -303,6 +306,7 @@ async fn update(
     responses(
         (status = 200, description = "Konten dijadwalkan.", body = ContentEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Konten tidak ada atau terhapus.", body = ErrorEnvelope, content_type = "application/json"),
@@ -382,6 +386,7 @@ async fn archive(
     responses(
         (status = 200, description = "Konten dihapus (soft delete).", body = DeletedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Konten tidak ada atau sudah terhapus.", body = ErrorEnvelope, content_type = "application/json"),
@@ -692,7 +697,7 @@ async fn public_item(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 413, description = "Ukuran melebihi 5 MiB.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Ukuran melebihi 5 MiB, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
@@ -742,7 +747,7 @@ async fn image_upload_slot(
         (status = 403, description = "Akun tanpa sub-peran Konten.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Konten atau slot tidak ada, kedaluwarsa, atau milik akun lain.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "Konten bukan draf.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 413, description = "Berkas melebihi 5 MiB.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Berkas melebihi 5 MiB, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Isi berkas bukan JPG/PNG yang sah, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Teks alternatif kosong atau berkas belum diunggah.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")

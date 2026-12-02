@@ -18,7 +18,7 @@ Tanggal: 2026-12-01. Untuk konsumen API: web, mobile developer (repositori terpi
 
 Tidak berubah: URL, status HTTP, nama field di dalam `data`, aturan bisnis, dan berkas sukses (CSV ekspor Audit Log, gambar konten publik). Teks persetujuan sudah memiliki `data.items` sendiri (butir persetujuan); itu isi objek, bukan daftar, dan tidak disarangkan lagi.
 
-Respons yang sebelumnya dapat tanpa isi kini berisi: galat tak terduga (500, `9001`), jalur tak dikenal dan metode salah (404, `3001`). Galat yang dijawab hyper sebelum router (header rusak atau terlalu besar) tetap tanpa isi (TD-152). Isi JSON melewati batas ukuran tetap 400 dengan `1003` (TD-151).
+Respons yang sebelumnya dapat tanpa isi kini berisi: galat tak terduga (500, `9001`), jalur tak dikenal dan metode salah (404, `3001`). Galat yang dijawab hyper sebelum router (header rusak atau terlalu besar) tetap tanpa isi (TD-152). Isi JSON melewati batas ukuran (2.097.152 byte) awalnya tetap 400 dengan `1003` (TD-151); sejak 2026-12-02 dijawab 413 dengan `1005`, sama dengan berkas dan BFF (KEPUTUSAN-789). Status 413 ditambahkan ke ke-36 operasi berbadan JSON di `openapi/`; tabel §4 menggambarkan keadaan saat CR-050 dan tidak memuat tambahan ini. JSON yang rusak tetap 400 `1003`.
 
 ## 2. Pemetaan kode
 

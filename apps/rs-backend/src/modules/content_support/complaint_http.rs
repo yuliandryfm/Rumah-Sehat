@@ -93,6 +93,7 @@ fn ticket_id(raw: &str) -> Result<Uuid, ContentError> {
 
 fn body_error(e: &JsonRejection) -> ContentError {
     match e {
+        e if crate::http_support::json_body_too_large(e) => ContentError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => ContentError::UnsupportedMediaType,
         // Teks galat serde tidak diteruskan (dapat memuat potongan teks pesan).
         JsonRejection::JsonDataError(_) => ContentError::Validation(vec![FieldError::new(
@@ -160,6 +161,7 @@ macro_rules! tri {
     responses(
         (status = 201, description = "Tiket dibuat; status Baru.", body = TicketCreatedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Akun belum memiliki data pasien.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
@@ -262,6 +264,7 @@ async fn patient_detail(
     responses(
         (status = 201, description = "Balasan tersimpan.", body = ReplyEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Tiket tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3701: tiket sudah selesai lebih dari 7 hari; ajukan tiket baru (US-1104 AC3). 3005: status berubah bersamaan.", body = ErrorEnvelope, content_type = "application/json"),
@@ -368,6 +371,7 @@ async fn staff_detail(
     responses(
         (status = 200, description = "Status berubah.", body = StatusChangedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
@@ -413,6 +417,7 @@ async fn staff_change_status(
     responses(
         (status = 201, description = "Balasan tersimpan.", body = MessageCreatedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
@@ -460,6 +465,7 @@ async fn staff_reply(
     responses(
         (status = 201, description = "Tiket diteruskan.", body = MessageCreatedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan, atau penerusan ke rekanan belum diaktifkan di konfigurasi (3702, bawaan mati; KEPUTUSAN-567).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
@@ -512,6 +518,7 @@ async fn staff_forward(
     responses(
         (status = 201, description = "Tanggapan rekanan tercatat.", body = MessageCreatedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Tiket tidak ada.", body = ErrorEnvelope, content_type = "application/json"),

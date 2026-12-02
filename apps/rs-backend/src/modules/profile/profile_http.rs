@@ -109,6 +109,7 @@ async fn profile_get(
     responses(
         (status = 200, description = "Profil tersimpan; status identitas sesudahnya.", body = ProfileEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (3005).", body = ErrorEnvelope, content_type = "application/json"),
@@ -146,6 +147,7 @@ async fn profile_update(
     responses(
         (status = 200, description = "Terkonfirmasi; profil sesudahnya (`confirmation_status = confirmed`).", body = ProfileEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "Sudah terkonfirmasi (3005). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 3005 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (3206).", body = ErrorEnvelope, content_type = "application/json"),
@@ -204,6 +206,7 @@ async fn addresses_list(
     responses(
         (status = 201, description = "Alamat ditambahkan; daftar alamat sesudahnya.", body = AddressListCreatedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
@@ -239,6 +242,7 @@ async fn address_create(
     responses(
         (status = 200, description = "Alamat tersimpan; daftar alamat sesudahnya.", body = AddressListEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Alamat tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),

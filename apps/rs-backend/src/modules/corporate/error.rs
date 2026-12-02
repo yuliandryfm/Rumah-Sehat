@@ -14,6 +14,8 @@ pub enum CorporateError {
     BadRequest,
     /// Badan permintaan tanpa `Content-Type: application/json` (415).
     UnsupportedMediaType,
+    /// Badan JSON melewati batas ukuran (413 `1005`, KEPUTUSAN-789).
+    PayloadTooLarge,
     /// Perusahaan atau dokumen tidak ada (404, KU-03).
     NotFound,
     /// Masukan tidak valid (422).
@@ -54,6 +56,7 @@ impl fmt::Display for CorporateError {
         match self {
             Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
+            Self::PayloadTooLarge => f.write_str("permintaan terlalu besar"),
             Self::NotFound => f.write_str("data tidak ditemukan"),
             Self::Validation(_) => f.write_str("data tidak valid"),
             Self::AlreadyDecided => f.write_str("pengajuan sudah diputuskan"),
@@ -83,6 +86,7 @@ impl ApiError for CorporateError {
         match self {
             Self::BadRequest => codes::BAD_REQUEST,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::NotFound => codes::NOT_FOUND,
             Self::Validation(_) => codes::INVALID,
             Self::AlreadyDecided => codes::STATUS_CONFLICT,
@@ -120,6 +124,7 @@ mod tests {
         let cases = [
             (CorporateError::BadRequest, "1003"),
             (CorporateError::UnsupportedMediaType, "1004"),
+            (CorporateError::PayloadTooLarge, "1005"),
             (CorporateError::NotFound, "3001"),
             (CorporateError::Validation(vec![]), "1001"),
             (CorporateError::AlreadyDecided, "3005"),

@@ -1218,3 +1218,104 @@ async fn sweeper_pauses_while_the_event_reader_is_unhealthy_and_resumes_when_it_
         }
     }
 }
+
+/// Batas badan JSON ekstraktor axum (`DefaultBodyLimit` bawaan, axum-core 0.5.6 `DEFAULT_LIMIT` = 2.097.152 byte).
+const JSON_LIMIT: usize = 2_097_152;
+const AS_JSON: &[&str] = &["Content-Type: application/json"];
+
+/// `body` sebagai teks JSON yang diberi spasi di akhir hingga tepat `len` byte (spasi = whitespace JSON yang sah).
+fn padded(body: &Value, len: usize) -> Vec<u8> {
+    let mut b = body.to_string().into_bytes();
+    assert!(b.len() < len);
+    b.resize(len, b' ');
+    b
+}
+
+// trace: KEPUTUSAN-789, TD-151 (JSON melewati batas = 413 `1005`; galat baca lain tetap 400 `1003`), US-101 AC1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_json_is_413_1005_without_effect_and_other_read_errors_stay_400() {
+    let w = world(Options::quick()).await;
+    let post = |body: Vec<u8>, headers: &'static [&'static str]| {
+        let addr = w.addr;
+        async move { common::request_with_body(addr, "POST", REGISTER, headers, Some(&body)).await }
+    };
+
+    // Satu byte melewati batas: 413, rc 1005, data kosong, tanpa baris apa pun.
+    let over = Form::new();
+    let r = post(padded(&over.body(), JSON_LIMIT + 1), AS_JSON).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (413, "1005".to_string()),
+        "{}",
+        r.body
+    );
+    assert_eq!(r.json()["data"], json!({}));
+    assert_eq!(
+        r.json()["metadata"]["message"],
+        "Permintaan atau berkas terlalu besar"
+    );
+    assert_eq!(
+        w.counts(&over.email).await,
+        Counts {
+            accounts: 0,
+            patients: 0,
+            recipients: 0,
+            intents: 0,
+            jobs: 0,
+            consents: 0
+        }
+    );
+
+    // Tepat di batas: dibaca dan diproses seperti biasa.
+    let at = Form::new();
+    let r = post(padded(&at.body(), JSON_LIMIT), AS_JSON).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (202, "0000".to_string()),
+        "{}",
+        r.body
+    );
+    assert_eq!(w.counts(&at.email).await.accounts, 1);
+
+    // Negatif: galat yang bukan ukuran tidak menjadi 413.
+    // JSON rusak (kecil, dan besar tepat di batas) tetap 400 `1003`.
+    let r = post(b"{bukan json".to_vec(), AS_JSON).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (400, "1003".to_string()),
+        "{}",
+        r.body
+    );
+    let mut broken = b"{\"email\": ".to_vec();
+    broken.resize(JSON_LIMIT, b'x');
+    let r = post(broken, AS_JSON).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (400, "1003".to_string()),
+        "{}",
+        r.body
+    );
+    // Jenis media salah tetap 415 `1004`.
+    let r = post(
+        Form::new().body().to_string().into_bytes(),
+        &["Content-Type: text/plain"],
+    )
+    .await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (415, "1004".to_string()),
+        "{}",
+        r.body
+    );
+    // Isian bertipe salah tetap 422 `1001`.
+    let mut wrong = Form::new().body();
+    wrong["email"] = json!(42);
+    let r = post(wrong.to_string().into_bytes(), AS_JSON).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (422, "1001".to_string()),
+        "{}",
+        r.body
+    );
+    common::assert_gagal("POST", "/patient/v1/registrations");
+}

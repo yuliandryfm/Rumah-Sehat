@@ -11,6 +11,8 @@ pub enum CatalogError {
     BadRequest,
     /// Badan permintaan tanpa `Content-Type: application/json` (415).
     UnsupportedMediaType,
+    /// Badan JSON melewati batas ukuran (413 `1005`, KEPUTUSAN-789).
+    PayloadTooLarge,
     /// Rekanan, jenis layanan, atau pilihan layanan tidak ada atau sudah dihapus (404).
     NotFound,
     /// Pemanggil tidak berhak atas use case ini walau lolos middleware (403, `2003`; pertahanan berlapis).
@@ -37,6 +39,7 @@ impl fmt::Display for CatalogError {
         match self {
             Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
+            Self::PayloadTooLarge => f.write_str("permintaan terlalu besar"),
             Self::NotFound => f.write_str("data tidak ditemukan"),
             Self::Forbidden => f.write_str("tidak diizinkan"),
             Self::ServiceCodeTaken => f.write_str("kode jenis layanan sudah dipakai"),
@@ -57,6 +60,7 @@ impl ApiError for CatalogError {
         match self {
             Self::BadRequest => codes::BAD_REQUEST,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::NotFound => codes::NOT_FOUND,
             Self::Forbidden => codes::FORBIDDEN,
             Self::ServiceCodeTaken => codes::SERVICE_CODE_TAKEN,
@@ -109,6 +113,7 @@ mod tests {
         let cases = [
             (CatalogError::BadRequest, "1003"),
             (CatalogError::UnsupportedMediaType, "1004"),
+            (CatalogError::PayloadTooLarge, "1005"),
             (CatalogError::NotFound, "3001"),
             (CatalogError::Forbidden, "2003"),
             (CatalogError::ServiceCodeTaken, "3501"),
