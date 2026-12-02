@@ -149,25 +149,15 @@ pub(super) fn parse_sex(input: &str) -> Result<&'static str, FieldError> {
 /// Nomor HP: spasi dan tanda hubung dibuang; awalan `+62` atau `0`; 8-13 digit setelah kode negara;
 /// disimpan sebagai `+62...`. Kepemilikan nomor tidak diverifikasi.
 pub(super) fn normalize_phone(name: &str, input: &str, label: &str) -> Result<String, FieldError> {
-    let cleaned: String = input.chars().filter(|c| !matches!(c, ' ' | '-')).collect();
-    let rest = cleaned
-        .strip_prefix("+62")
-        .or_else(|| cleaned.strip_prefix('0'))
-        .ok_or_else(|| {
-            field(
-                name,
-                "invalid_format",
-                &format!("{label} harus diawali +62 atau 0"),
-            )
-        })?;
-    if !rest.chars().all(|c| c.is_ascii_digit()) || !(8..=13).contains(&rest.len()) {
-        return Err(field(
-            name,
-            "invalid_format",
-            &format!("{label} harus berisi 8 sampai 13 digit setelah kode negara"),
-        ));
-    }
-    Ok(format!("+62{rest}"))
+    phone_id::normalize_profile(input).map_err(|e| {
+        let message = match e {
+            phone_id::ProfilePhoneError::Prefix => format!("{label} harus diawali +62 atau 0"),
+            phone_id::ProfilePhoneError::Digits => {
+                format!("{label} harus berisi 8 sampai 13 digit setelah kode negara")
+            }
+        };
+        field(name, "invalid_format", &message)
+    })
 }
 
 /// Teks wajib dengan batas panjang karakter (setelah dipangkas).
@@ -365,6 +355,21 @@ mod tests {
         for bad in ["", "   ", "Budi1", "Bu@di", "Budi#", &"a".repeat(101)] {
             assert_eq!(msg(n(bad)), "full_name", "{bad}");
         }
+    }
+
+    include!("../../../../../crates/participant-import/tests/cases/names.rs");
+
+    // trace: US-105 AC1a, US-1907 AC6 (KEPUTUSAN-775); kembarannya di crates/participant-import (TD-141)
+    #[test]
+    fn name_rule_matches_the_cases_shared_with_participant_import() {
+        check_name_rule(|s| {
+            normalize_name("full_name", s, "Nama lengkap").map_err(|e| match e.code.as_str() {
+                "required" => "required",
+                "out_of_range" => "out_of_range",
+                "invalid_format" => "invalid_format",
+                _ => "lain",
+            })
+        });
     }
 
     // trace: TC-US-105-16, TC-US-105-20 (US-105 AC1a tanggal lahir, AC1b usia minimum)

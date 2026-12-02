@@ -1285,6 +1285,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "participant-import"
+version = "0.1.0"
+dependencies = [
+ "crypto",
+ "csv-safe",
+ "foundation",
+ "time",
+]
+
+[[package]]
 name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1295,6 +1305,13 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "phone-id"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "pin-project-lite"
@@ -1465,10 +1482,12 @@ dependencies = [
  "authn",
  "authz",
  "axum",
+ "base64 0.23.1",
  "bytes",
  "crypto",
  "csv-safe",
  "email-relay",
+ "email-template",
  "envelope",
  "foundation",
  "http",
@@ -1479,6 +1498,7 @@ dependencies = [
  "ledger",
  "object-storage",
  "observability",
+ "phone-id",
  "platform-jobs",
  "pulldown-cmark",
  "serde",

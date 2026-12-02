@@ -244,6 +244,23 @@ pub(super) async fn live_patient_email(
     .map_err(map_db)
 }
 
+/// Email akun pasien yang boleh menerima notifikasi (US-1001): penyaring [`live_patient_email`] ditambah akun sudah
+/// diaktivasi (`active`) dan belum dianonimkan. Satu pernyataan, hanya SELECT; tidak pernah ditulis ke log.
+pub(super) async fn active_patient_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<String>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT email FROM app.account \
+          WHERE id = $1 AND idp_realm = 'pasien' AND account_type = 'patient' AND deleted_at IS NULL \
+            AND status = 'active' AND anonymized_at IS NULL",
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Email akun (salinan, KEPUTUSAN-45) untuk `POST users`/pencarian; dibaca saat dibutuhkan, tidak disalin ke niat
 /// atau job.
 pub(super) async fn account_email(
