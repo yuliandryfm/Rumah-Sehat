@@ -1,0 +1,168 @@
+// Test teks image Keycloak kustom (A32-T2, ADR-032 butir 11, KEPUTUSAN-791). Dijalankan tanpa Docker (verify/CI);
+// isi image hasil build diperiksa scripts/keycloak-check.sh mode ephemeral ("isi image Keycloak kustom").
+// Invarian: kedua image dasar dipin digest dan sama dengan pin lain di repo; provider dibangun dengan kunci checksum
+// ADR-035 yang sama dengan langkah verify; JAR ada sebelum `kc.sh build`; tahap akhir hanya hasil build; konteks
+// build dibatasi daftar izin; compose lokal dan keycloak-check memakai image ini tanpa menimpa isinya lewat volume.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, test } from "vitest";
+
+const akar = fileURLToPath(new URL("../../", import.meta.url));
+const baca = (p: string): string => readFileSync(join(akar, p), "utf8");
+
+const DIGEST = /@sha256:[0-9a-f]{64}$/;
+const KEYCLOAK = "quay.io/keycloak/keycloak:26.8.2";
+
+/** Baris instruksi Dockerfile tanpa komentar; baris lanjutan `\` digabung. */
+function instruksi(teks: string): string[] {
+  const hasil: string[] = [];
+  let kini = "";
+  for (const mentah of teks.split("\n")) {
+    const b = mentah.trim();
+    if (kini === "" && (b === "" || b.startsWith("#"))) continue;
+    if (b.endsWith("\\")) {
+      kini += `${b.slice(0, -1).trim()} `;
+      continue;
+    }
+    hasil.push((kini + b).trim());
+    kini = "";
+  }
+  return hasil;
+}
+
+/** Galat Dockerfile terhadap acuan; kosong bila sesuai. `mavenImage` adalah pin di keycloak-provider-check.sh. */
+function periksaDockerfile(teks: string, mavenImage: string, jar: string): string[] {
+  const galat: string[] = [];
+  const ins = instruksi(teks);
+  const from = ins.filter((i) => /^FROM\s/i.test(i)).map((i) => i.split(/\s+/));
+  if (from.length !== 3) galat.push(`jumlah FROM ${String(from.length)}, harus 3`);
+  for (const f of from) {
+    if (!DIGEST.test(f[1] ?? "")) galat.push(`FROM tanpa digest: ${f.join(" ")}`);
+  }
+  const kata = (tahap: number, ke: number): string => from[tahap]?.[ke] ?? "";
+  if (kata(0, 1) !== mavenImage || kata(0, 3) !== "provider") galat.push("tahap 1 bukan image Maven verify");
+  if (!kata(1, 1).startsWith(`${KEYCLOAK}@`) || kata(1, 3) !== "builder") galat.push("tahap 2 bukan Keycloak");
+  if (kata(2, 1) !== kata(1, 1) || (from[2] ?? []).length !== 2) galat.push("tahap akhir bukan image dasar yang sama");
+  for (const i of ins) {
+    if (/^(ADD|ARG|ONBUILD|VOLUME)\s/i.test(i)) galat.push(`instruksi terlarang: ${i}`);
+    if (/\b(curl|wget)\b/.test(i)) galat.push(`unduhan di luar Maven: ${i}`);
+    if (/^ENV\s/i.test(i) && /PASSWORD|SECRET|TOKEN|_KEY/i.test(i)) galat.push(`rahasia di ENV: ${i}`);
+    if (/-Daether\.|--settings|-Dmaven\.wagon|\s-o\s|--offline|-Dmaven\.resolver/.test(i)) {
+      galat.push(`opsi Maven yang dapat melonggarkan kunci checksum: ${i}`);
+    }
+  }
+  const mvn = ins.find((i) => i.includes(" mvn "));
+  for (const wajib of [
+    "unset MAVEN_OPTS MAVEN_ARGS MAVEN_CONFIG JAVA_TOOL_OPTIONS",
+    "--strict-checksums",
+    "-s /tmp/settings.xml -gs /tmp/settings.xml",
+    "-Dmaven.repo.local=/tmp/repo",
+    `cp target/${jar} /build/rs-wa-otp.jar`,
+  ]) {
+    if (!(mvn ?? "").includes(wajib)) galat.push(`build provider tanpa: ${wajib}`);
+  }
+  const awalAkhir = ins.findIndex((i) => i === from[2]?.join(" "));
+  const salinJar = ins.findIndex((i) => /^COPY --from=provider .* \/opt\/keycloak\/providers\/rs-wa-otp\.jar$/.test(i));
+  const build = ins.findIndex((i) => i === "RUN /opt/keycloak/bin/kc.sh build");
+  if (salinJar < 0 || build < 0 || salinJar > build) galat.push("JAR provider wajib disalin sebelum kc.sh build");
+  if (!ins.includes("COPY --chmod=644 keycloak.conf /opt/keycloak/conf/keycloak.conf")) galat.push("keycloak.conf tidak disalin");
+  if (awalAkhir >= 0) {
+    const akhir = ins.slice(awalAkhir + 1);
+    const acuan = ["COPY --from=builder /opt/keycloak/ /opt/keycloak/", 'ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]'];
+    if (JSON.stringify(akhir) !== JSON.stringify(acuan)) galat.push(`tahap akhir di luar acuan: ${JSON.stringify(akhir)}`);
+  }
+  const user = ins.filter((i) => /^USER\s/i.test(i));
+  if (user.at(-1) !== "USER 1000") galat.push("tahap builder wajib kembali ke USER 1000");
+  return galat;
+}
+
+/** Galat bagian layanan `keycloak` di compose lokal; kosong bila sesuai. */
+function periksaCompose(teks: string): string[] {
+  const galat: string[] = [];
+  if (teks.includes("quay.io/keycloak/keycloak")) galat.push("compose masih memakai image Keycloak dasar");
+  const m = /\n {2}keycloak:\n((?: {4}.*\n|\n)*)/.exec(teks);
+  const blok = m?.[1] ?? "";
+  for (const wajib of ["    build:\n      context: ../keycloak\n      dockerfile: Dockerfile\n", "    image: ruang-sehat/keycloak:lokal\n"]) {
+    if (!blok.includes(wajib)) galat.push(`layanan keycloak tanpa: ${wajib.trim()}`);
+  }
+  if (/\/opt\/keycloak\/(conf|themes|providers)/.test(blok)) galat.push("volume menimpa isi image Keycloak");
+  return galat;
+}
+
+const dockerfile = baca("infra/keycloak/Dockerfile");
+const pemeriksaProvider = baca("scripts/keycloak-provider-check.sh");
+const mavenImage = /^IMG="([^"]+)"$/m.exec(pemeriksaProvider)?.[1] ?? "";
+const pom = baca("infra/keycloak/providers/rs-wa-otp/pom.xml");
+const jar = `${/<artifactId>(rs-wa-otp)<\/artifactId>/.exec(pom)?.[1] ?? ""}-${/<artifactId>rs-wa-otp<\/artifactId>\s*<version>([^<]+)<\/version>/.exec(pom)?.[1] ?? ""}.jar`;
+
+describe("Dockerfile image Keycloak kustom", () => {
+  test("sesuai acuan dan memakai pin yang sama dengan langkah verify keycloak-provider", () => {
+    expect(mavenImage).toMatch(DIGEST);
+    expect(jar).toBe("rs-wa-otp-0.1.0.jar");
+    expect(periksaDockerfile(dockerfile, mavenImage, jar)).toEqual([]);
+  });
+
+  test.each([
+    ["digest image dasar dibuang", (t: string) => t.replace(/(FROM quay\.io\/keycloak\/keycloak:26\.8\.2)@sha256:[0-9a-f]{64}$/m, "$1"), "tahap akhir bukan image dasar yang sama"],
+    ["digest Maven berbeda dari verify", (t: string) => t.replace("99e61abc", "00e61abc"), "tahap 1 bukan image Maven verify"],
+    ["ADD unduhan", (t: string) => t.replace("RUN /opt/keycloak/bin/kc.sh build", "ADD https://contoh.invalid/x.jar /opt/keycloak/providers/\nRUN /opt/keycloak/bin/kc.sh build"), "instruksi terlarang"],
+    ["ARG", (t: string) => t.replace("ENV KC_DB=postgres", "ARG X\nENV KC_DB=postgres"), "instruksi terlarang"],
+    ["kunci checksum dimatikan", (t: string) => t.replace("--strict-checksums", "--strict-checksums -Daether.artifactResolver.postProcessor.trustedChecksums=false"), "melonggarkan"],
+    ["mode offline dari repositori bawaan", (t: string) => t.replace("--strict-checksums", "--strict-checksums -o"), "melonggarkan"],
+    ["settings kosong dibuang", (t: string) => t.replace(" -s /tmp/settings.xml -gs /tmp/settings.xml", ""), "build provider tanpa"],
+    ["JAR sesudah kc.sh build", (t: string) => {
+      const salin = /^COPY --from=provider .*$/m.exec(t)?.[0] ?? "";
+      return t.replace(`${salin}\n`, "").replace("RUN /opt/keycloak/bin/kc.sh build", `RUN /opt/keycloak/bin/kc.sh build\n${salin}`);
+    }, "sebelum kc.sh build"],
+    ["tahap akhir menambah instruksi", (t: string) => t.replace('ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]', 'USER root\nENTRYPOINT ["/opt/keycloak/bin/kc.sh"]'), "tahap akhir di luar acuan"],
+    ["rahasia di ENV", (t: string) => t.replace("ENV KC_HEALTH_ENABLED=true", "ENV KC_HEALTH_ENABLED=true\nENV KC_DB_PASSWORD=x"), "rahasia di ENV"],
+    ["builder tetap root", (t: string) => t.replace(/^USER 1000$/m, ""), "USER 1000"],
+  ])("merah: %s", (_nama, ubah, pesan) => {
+    const diubah = ubah(dockerfile);
+    expect(diubah).not.toBe(dockerfile);
+    expect(periksaDockerfile(diubah, mavenImage, jar).join("\n")).toContain(pesan);
+  });
+});
+
+describe("konteks build (.dockerignore)", () => {
+  test("daftar izin persis: hanya berkas yang disalin Dockerfile", () => {
+    const baris = baca("infra/keycloak/.dockerignore")
+      .split("\n")
+      .map((b) => b.trim())
+      .filter((b) => b !== "" && !b.startsWith("#"));
+    expect(baris).toEqual([
+      "*",
+      "!keycloak.conf",
+      "!themes/ruang-sehat/",
+      "!themes/ruang-sehat-korporat/",
+      "!providers/rs-wa-otp/pom.xml",
+      "!providers/rs-wa-otp/.mvn/",
+      "!providers/rs-wa-otp/src/",
+    ]);
+  });
+});
+
+describe("pemakai image", () => {
+  const compose = baca("infra/local/compose.yaml");
+  test("compose lokal membangun image kustom tanpa volume yang menimpa isinya", () => {
+    expect(periksaCompose(compose)).toEqual([]);
+  });
+
+  test.each([
+    ["image dasar kembali", (t: string) => t.replace("    image: ruang-sehat/keycloak:lokal\n", `    image: ${KEYCLOAK}\n`)],
+    ["tema dipasang volume", (t: string) => t.replace('    command: ["start-dev"]\n', '    command: ["start-dev"]\n    volumes:\n      - ../keycloak/themes/ruang-sehat:/opt/keycloak/themes/ruang-sehat:ro\n')],
+    ["build dibuang", (t: string) => t.replace("    build:\n      context: ../keycloak\n      dockerfile: Dockerfile\n", "")],
+  ])("merah: %s", (_nama, ubah) => {
+    const diubah = ubah(compose);
+    expect(diubah).not.toBe(compose);
+    expect(periksaCompose(diubah)).not.toEqual([]);
+  });
+
+  test("keycloak-check ephemeral membangun image ini dan tidak memasang konfigurasi atau tema di atasnya", () => {
+    const skrip = baca("scripts/keycloak-check.sh");
+    expect(skrip).toContain('docker build --iidfile "$KERJA/kc-image.id" -f "$DOCKERFILE_KC" "$ROOT/infra/keycloak"');
+    expect(skrip).not.toMatch(/:\/opt\/keycloak\/(conf\/keycloak\.conf|themes|providers)/);
+    expect(skrip).not.toContain("baca_image quay.io/keycloak/keycloak");
+  });
+});

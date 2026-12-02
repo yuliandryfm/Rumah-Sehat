@@ -5,7 +5,7 @@
 // OTP) meniru infra/keycloak/test/keycloak_check.py.
 
 import { createHmac, randomBytes } from "node:crypto";
-import { Container, REPO_ROOT, composeImage, dockerOk, randomSecret, waitFor } from "./containers.ts";
+import { Container, REPO_ROOT, composeImage, dockerOk, keycloakBaseImage, randomSecret, waitFor } from "./containers.ts";
 
 export const BACKOFFICE_REDIRECT = "http://127.0.0.1:3000/auth/callback";
 /** > Quick Login Check 1000 ms realm (KEPUTUSAN-190): kiriman kredensial lebih cepat memicu penguncian. */
@@ -29,7 +29,7 @@ export class EphemeralKeycloak {
     const adminPassword = randomSecret();
     const backofficeSecret = randomSecret();
     const container = Container.run({
-      image: composeImage("quay.io/keycloak/keycloak"),
+      image: keycloakBaseImage(),
       ports: [8080],
       env: { KC_BOOTSTRAP_ADMIN_USERNAME: "admin-uji", KC_BOOTSTRAP_ADMIN_PASSWORD: adminPassword },
       extra: [

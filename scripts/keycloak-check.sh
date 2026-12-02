@@ -13,7 +13,8 @@
 #       infra/local/.env. GAGAL bila Keycloak tidak berjalan atau belum sehat. Ini juga cara menerapkan
 #       realm di lingkungan lokal.
 #   bash scripts/keycloak-check.sh ephemeral [rinci]
-#       Kontainer Keycloak sekali pakai (image dan konfigurasi server sama dengan compose, DB dev-file),
+#       Kontainer Keycloak sekali pakai dari image kustom infra/keycloak/Dockerfile yang dibangun saat test (A32-T2,
+#       KEPUTUSAN-791; image dan konfigurasi server sama dengan compose, DB dev-file),
 #       port acak di 127.0.0.1, kredensial admin dan secret klien acak sekali pakai. Untuk CI/verify.
 #       Email realm berjalan end-to-end lewat relay ADR-026 sungguhan (F1-T36): Keycloak → STARTTLS ke
 #       `email-relay` (rs-backend email-relay, sertifikat dari CA uji yang dibangkitkan saat test, dipercaya
@@ -87,14 +88,22 @@ done
 baca_image() { # baca_image <awalan repo>
   sed -n "s|^[[:space:]]*image:[[:space:]]*\($1:[^[:space:]]*@sha256:[0-9a-f]*\)[[:space:]]*$|\1|p" "$COMPOSE_FILE" | sed -n '1p'
 }
-IMG_KC="$(baca_image quay.io/keycloak/keycloak)"
+# Image Keycloak (A32-T2, KEPUTUSAN-791): image kustom dibangun dari infra/keycloak/Dockerfile di mode ephemeral
+# (di bawah); kontainer bantu Java (penangkap SMTP, tiruan SES) memakai image dasar, yaitu baris FROM terakhir
+# Dockerfile (tag@digest, satu-satunya pin Keycloak di repo).
+DOCKERFILE_KC="$ROOT/infra/keycloak/Dockerfile"
+IMG_KC_DASAR="$(sed -n 's|^FROM[[:space:]]\{1,\}\(quay\.io/keycloak/keycloak:[^[:space:]@]*@sha256:[0-9a-f]\{64\}\)[[:space:]]*$|\1|p' "$DOCKERFILE_KC" | sed -n '$p')"
 IMG_CLI="$(baca_image adorsys/keycloak-config-cli)"
 # Mode ephemeral: OpenBao dev untuk kunci SES relay; image postgres (Debian, glibc >= 2.38) hanya sebagai
 # lingkungan jalan biner relay hasil `cargo build` (biner butuh glibc 2.38; image Keycloak memuat 2.34).
 IMG_BAO="$(baca_image openbao/openbao)"
 IMG_PG="$(sed -n 's|^[[:space:]]*image:[[:space:]]*\(postgres:[^[:space:]]*@sha256:[0-9a-f]*\)[[:space:]]*$|\1|p' "$COMPOSE_FILE" | sed -n '1p')"
-if [ -z "$IMG_KC" ] || [ -z "$IMG_CLI" ] || [ -z "$IMG_BAO" ] || [ -z "$IMG_PG" ]; then
-  echo "image keycloak/keycloak-config-cli/openbao/postgres (tag@digest) tidak terbaca dari $COMPOSE_FILE" >&2
+if [ -z "$IMG_CLI" ] || [ -z "$IMG_BAO" ] || [ -z "$IMG_PG" ]; then
+  echo "image keycloak-config-cli/openbao/postgres (tag@digest) tidak terbaca dari $COMPOSE_FILE" >&2
+  exit 1
+fi
+if [ -z "$IMG_KC_DASAR" ]; then
+  echo "image dasar quay.io/keycloak/keycloak (tag@digest) tidak terbaca dari $DOCKERFILE_KC" >&2
   exit 1
 fi
 
@@ -212,6 +221,38 @@ else
     cat "$KERJA/pki.log" >&2
     exit 1
   fi
+  echo "==> membangun image Keycloak kustom (infra/keycloak/Dockerfile)"
+  # Dirujuk lewat ID image hasil build (sha256), bukan tag: build paralel dari worktree lain tidak dapat menimpanya.
+  if ! docker build --iidfile "$KERJA/kc-image.id" -f "$DOCKERFILE_KC" "$ROOT/infra/keycloak" >"$KERJA/kc-build.log" 2>&1; then
+    echo "GAGAL: build image Keycloak kustom gagal; log terakhir:" >&2
+    tail -n 40 "$KERJA/kc-build.log" >&2
+    exit 1
+  fi
+  IMG_KC="$(cat "$KERJA/kc-image.id")"
+  echo "==> isi image Keycloak kustom"
+  # Provider terpasang dan tercatat di build; providers, conf, keycloak.conf, dan tema tidak dapat ditulis pengguna
+  # keycloak; opsi build basis data dan kesehatan dibakukan (`kc.sh show-config`, "(Persisted)").
+  if ! docker run --rm --network none --entrypoint sh "$IMG_KC" -euc '
+    [ "$(id -u)" = 1000 ] || { echo "pengguna bukan uid 1000" >&2; exit 1; }
+    [ -f /opt/keycloak/providers/rs-wa-otp.jar ] || { echo "JAR provider tidak ada" >&2; exit 1; }
+    for f in /opt/keycloak/providers/.uji-tulis /opt/keycloak/conf/.uji-tulis /opt/keycloak/conf/keycloak.conf; do
+      if touch "$f" 2>/dev/null; then echo "$f dapat ditulis" >&2; exit 1; fi
+    done
+    if find /opt/keycloak/themes/ruang-sehat /opt/keycloak/themes/ruang-sehat-korporat -perm /022 | grep -q .; then
+      echo "tema dapat ditulis grup atau lainnya" >&2
+      exit 1
+    fi
+    konfig="$(/opt/keycloak/bin/kc.sh show-config 2>/dev/null)"
+    for baris in "kc.db =  postgres (Persisted)" "kc.health-enabled =  true (Persisted)" "kc.optimized =  true (Persisted)"; do
+      printf "%s\n" "$konfig" | grep -qF "$baris" || { echo "show-config tanpa: $baris" >&2; exit 1; }
+    done
+    printf "%s\n" "$konfig" | grep -qE "kc\.provider\.file\.rs-wa-otp\.jar\.last-modified = +[0-9]+ \(Persisted\)" ||
+      { echo "provider tidak tercatat di build" >&2; exit 1; }
+  ' >"$KERJA/kc-image-isi.log" 2>&1; then
+    echo "GAGAL: isi image Keycloak kustom di luar acuan:" >&2
+    cat "$KERJA/kc-image-isi.log" >&2
+    exit 1
+  fi
   echo "==> Keycloak ephemeral ($IMG_KC)"
   # Nilai rahasia diteruskan lewat `-e NAMA` (diambil dari lingkungan), tidak muncul di argumen proses.
   # `email-relay` diarahkan ke 127.0.0.1 namespace Keycloak (relay di kontainer yang berbagi namespace itu);
@@ -220,9 +261,6 @@ else
     docker run -d --name "$KC" -p 127.0.0.1::8080 --add-host email-relay:127.0.0.1 \
     -e KC_BOOTSTRAP_ADMIN_USERNAME -e KC_BOOTSTRAP_ADMIN_PASSWORD \
     -e KC_TRUSTSTORE_PATHS=/opt/keycloak/conf/truststores \
-    -v "$ROOT/infra/keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro" \
-    -v "$ROOT/infra/keycloak/themes/ruang-sehat:/opt/keycloak/themes/ruang-sehat:ro" \
-    -v "$ROOT/infra/keycloak/themes/ruang-sehat-korporat:/opt/keycloak/themes/ruang-sehat-korporat:ro" \
     -e RS_KC_KORPORAT_DAFTAR_URL=http://127.0.0.1:3002/daftar \
     -v "$PKI/ca.pem:/opt/keycloak/conf/truststores/rs-uji-ca.pem:ro" \
     "$IMG_KC" start-dev >/dev/null
@@ -286,7 +324,7 @@ if [ "$MODE" = "compose" ]; then
   SINK="rs-kc-smtp-sink-$$-$RANDOM"
   docker run -d --name "$SINK" --network "container:$KC" \
     -v "$ROOT/infra/keycloak/test/SmtpSink.java:/sink/SmtpSink.java:ro" \
-    --entrypoint java "$IMG_KC" /sink/SmtpSink.java "$SINK_PORT" /tmp/mail >/dev/null
+    --entrypoint java "$IMG_KC_DASAR" /sink/SmtpSink.java "$SINK_PORT" /tmp/mail >/dev/null
   if ! tunggu_log "$SINK" "smtp-sink siap" 60; then
     echo "GAGAL: penangkap SMTP uji tidak siap" >&2
     docker logs --tail 20 "$SINK" >&2 || true
@@ -323,7 +361,7 @@ else
   SES_TIRUAN_P12_PASSWORD="$SES_P12_PASSWORD" docker run -d --name "$SINK" --network "container:$KC" --user "$UJI_UID" \
     -e SES_TIRUAN_P12_PASSWORD -e SES_TIRUAN_KEY_ID -e SES_TIRUAN_SECRET \
     -v "$ROOT/infra/keycloak/test/SesTiruan.java:/t/SesTiruan.java:ro" -v "$PKI:/pki:ro" \
-    --entrypoint java "$IMG_KC" /t/SesTiruan.java "$SES_PORT" /pki/ses.p12 /tmp/mail /tmp/ses-json >/dev/null
+    --entrypoint java "$IMG_KC_DASAR" /t/SesTiruan.java "$SES_PORT" /pki/ses.p12 /tmp/mail /tmp/ses-json >/dev/null
   if ! tunggu_log "$SINK" "ses-tiruan siap" 60; then
     echo "GAGAL: tiruan SES tidak siap" >&2
     docker logs --tail 20 "$SINK" >&2 || true
