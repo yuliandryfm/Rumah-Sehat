@@ -1,7 +1,8 @@
 // Test teks snippet Caddy rute Keycloak (KEPUTUSAN-788, TD-170). Dijalankan tanpa Docker dan tanpa biner caddy
 // (verify/CI). Menjaga invarian mitigasi GHSA-ccrj-gw8r-854m: setiap reverse_proxy di snippet membuang header
 // `traceparent` dan `tracestate` sebelum permintaan sampai ke Keycloak, dan tidak ada header lain yang
-// diteruskan atau ditimpa di sini.
+// diteruskan atau ditimpa di sini. Test ini tidak membuktikan snippet terpasang: Caddyfile host belum ada, dan
+// test yang menolak reverse_proxy ke Keycloak tanpa snippet ini menyusul di A32-T9 (TD-170 butir 5).
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

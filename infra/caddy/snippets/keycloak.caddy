@@ -1,8 +1,11 @@
 # infra/caddy/snippets/keycloak.caddy
 # KEPUTUSAN-788, TD-170 (A32-T9 memasang rute Keycloak di Caddyfile host).
 #
-# Rute ke Keycloak. Setiap reverse_proxy ke Keycloak WAJIB lewat snippet ini, supaya header W3C Trace Context
-# kiriman klien (`traceparent`, `tracestate`) tidak pernah sampai ke Keycloak. Alasannya GHSA-ccrj-gw8r-854m:
+# Rute ke Keycloak. Status: BELUM TERPASANG, belum melindungi apa pun (TD-170). Rancangannya: setiap
+# reverse_proxy ke Keycloak lewat snippet ini, supaya header W3C Trace Context kiriman klien (`traceparent`,
+# `tracestate`) tidak sampai ke Keycloak; A32-T9 memasangnya dan menambah test yang menolak reverse_proxy ke
+# Keycloak tanpa `import keycloak_proxy` (TD-170 butir 5). Jalur di luar Caddy (BFF, backend) tidak dilindungi
+# snippet ini: lihat TD-170 butir 6. Alasannya GHSA-ccrj-gw8r-854m:
 # opentelemetry-api 1.62.0 di Keycloak 26.8.2 memakan CPU kuadratik saat mengurai `tracestate` (diperbaiki di
 # 1.67.0); pengecualian osv-scanner untuk ID ini bergantung pada mitigasi ini (osv-scanner.toml, KEPUTUSAN-788).
 # Hapus pembuangan header hanya bersama pencabutan pengecualian itu (TD-170).
