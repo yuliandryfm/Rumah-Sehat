@@ -496,6 +496,7 @@ Alertmanager mengirim peringatan ke email tim teknis lewat SES `[KEPUTUSAN-80]`.
 | Permintaan Control Group OpenBao menunggu persetujuan | Setiap permintaan (OpenBao tidak memberi tahu approver) | `[SRC-253]` |
 | Root token OpenBao dibuat lewat `generate-root` | Setiap kejadian | `[SRC-252]` |
 | Perubahan konfigurasi realm Keycloak (admin event) | Setiap kejadian | `[DOK: adr/ADR-011-target-asvs-autentikasi-sesi-mfa.md]` butir 2 |
+| Batas kirim kode masuk tercapai sesudah password benar (security log `event_type=mfa_challenge`, `purpose=login`, `outcome=rate_limited`; relay hanya dipanggil sesudah password benar, jadi ini tanda password bocor) | Setiap kejadian | KEPUTUSAN-758 (review keamanan b83bd8c) |
 
 Ambang lain (jeda relay, umur outbox, umur backup, jeda replikasi, disk, sertifikat, node OpenBao tersegel) ditetapkan Tahap 8 `[KEPUTUSAN-80]`.
 

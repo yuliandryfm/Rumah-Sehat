@@ -43,6 +43,8 @@ pub enum Component {
     PrivacyWorker,
     /// `email-relay` (relay SMTP ke SES per host, ADR-026; F1-T36).
     EmailRelay,
+    /// `otp-relay` (relay kode masuk WhatsApp per host Keycloak, ADR-032; A32-T3).
+    OtpRelay,
     /// `bootstrap-super-admin` (perintah satu kali jalur administrasi, US-208 AC4; F1-T65).
     AdminBootstrap,
     /// `rme-backend api`.
@@ -68,6 +70,7 @@ impl Component {
             Self::AuditVerify => "audit-verify",
             Self::PrivacyWorker => "privacy-worker",
             Self::EmailRelay => "email-relay",
+            Self::OtpRelay => "otp-relay",
             Self::AdminBootstrap => "admin-bootstrap",
             Self::RmeApi => "rme-api",
             Self::RmeWorker => "rme-worker",

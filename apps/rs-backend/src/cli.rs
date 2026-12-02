@@ -1,13 +1,14 @@
 //! Pemilihan subcommand dan siklus hidup proses. Satu biner, satu argumen: nama subcommand.
 //!
 //! Semua subcommand berfungsi: `api`, `worker` (F1-T34: pengambil event Keycloak, kunci 7001002; antrean job
-//! menyusul di task pemakainya), `audit-relay` (F1-T24), `audit-verify` (F1-T25), dan `email-relay` (F1-T36,
-//! ADR-026).
+//! menyusul di task pemakainya), `audit-relay` (F1-T24), `audit-verify` (F1-T25), `email-relay` (F1-T36,
+//! ADR-026), dan `otp-relay` (A32-T3, ADR-032).
 
 use crate::access_audit::AuditDenialRecorder;
 use crate::app::{AppServices, AppState, build_router};
 use crate::config::{
-    ApiConfig, AuditRelayConfig, AuditVerifyConfig, EmailRelayConfig, WorkerConfig,
+    ApiConfig, AuditRelayConfig, AuditVerifyConfig, EmailRelayConfig, OtpRelayConfig,
+    OtpSenderKind, StaticCodeSource, WorkerConfig,
 };
 use crate::http_support::EnvelopeRenderer;
 use crate::modules::audit_log::api::{AuditLogReader, reader_pool};
@@ -43,8 +44,7 @@ use tokio::net::TcpListener;
 use valkey::{Valkey, ValkeyConfig};
 
 /// Teks bantuan.
-pub const USAGE: &str =
-    "pemakaian: rs-backend <api|worker|audit-relay|audit-verify|email-relay|bootstrap-super-admin>";
+pub const USAGE: &str = "pemakaian: rs-backend <api|worker|audit-relay|audit-verify|email-relay|otp-relay|bootstrap-super-admin>";
 
 /// Subcommand yang dikenal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +59,8 @@ pub enum Command {
     AuditVerify,
     /// Relay SMTP ke SES API v2 (F1-T36, ADR-026).
     EmailRelay,
+    /// Relay kode masuk WhatsApp untuk Keycloak (A32-T3, ADR-032).
+    OtpRelay,
     /// Bootstrap Super Admin pertama, perintah satu kali (F1-T65, US-208 AC4).
     BootstrapSuperAdmin,
 }
@@ -88,6 +90,7 @@ impl Command {
             "audit-relay" => Ok(Self::AuditRelay),
             "audit-verify" => Ok(Self::AuditVerify),
             "email-relay" => Ok(Self::EmailRelay),
+            "otp-relay" => Ok(Self::OtpRelay),
             "bootstrap-super-admin" => Ok(Self::BootstrapSuperAdmin),
             _ => Err(CliError::Unknown),
         }
@@ -101,6 +104,7 @@ impl Command {
             Self::AuditRelay => Component::AuditRelay,
             Self::AuditVerify => Component::AuditVerify,
             Self::EmailRelay => Component::EmailRelay,
+            Self::OtpRelay => Component::OtpRelay,
             Self::BootstrapSuperAdmin => Component::AdminBootstrap,
         }
     }
@@ -113,6 +117,7 @@ impl Command {
             Self::AuditRelay => "audit-relay",
             Self::AuditVerify => "audit-verify",
             Self::EmailRelay => "email-relay",
+            Self::OtpRelay => "otp-relay",
             Self::BootstrapSuperAdmin => "bootstrap-super-admin",
         }
     }
@@ -125,6 +130,7 @@ enum Loaded {
     AuditRelay(AuditRelayConfig),
     AuditVerify(AuditVerifyConfig),
     EmailRelay(Box<EmailRelayConfig>),
+    OtpRelay(Box<OtpRelayConfig>),
     BootstrapSuperAdmin(Box<crate::admin_bootstrap::BootstrapConfig>),
 }
 
@@ -136,6 +142,7 @@ impl Loaded {
             Command::AuditRelay => Self::AuditRelay(AuditRelayConfig::load(env)?),
             Command::AuditVerify => Self::AuditVerify(AuditVerifyConfig::load(env)?),
             Command::EmailRelay => Self::EmailRelay(Box::new(EmailRelayConfig::load(env)?)),
+            Command::OtpRelay => Self::OtpRelay(Box::new(OtpRelayConfig::load(env)?)),
             Command::BootstrapSuperAdmin => Self::BootstrapSuperAdmin(Box::new(
                 crate::admin_bootstrap::BootstrapConfig::load(env)?,
             )),
@@ -149,6 +156,7 @@ impl Loaded {
             Self::AuditRelay(c) => &c.base,
             Self::AuditVerify(c) => &c.base,
             Self::EmailRelay(c) => &c.base,
+            Self::OtpRelay(c) => &c.base,
             Self::BootstrapSuperAdmin(c) => &c.base,
         }
     }
@@ -187,6 +195,7 @@ pub fn run(args: &[String], env: &EnvSource) -> ExitCode {
         Loaded::AuditRelay(config) => run_audit_relay(config),
         Loaded::AuditVerify(config) => run_audit_verify(config),
         Loaded::EmailRelay(config) => run_email_relay(*config),
+        Loaded::OtpRelay(config) => run_otp_relay(*config),
         Loaded::BootstrapSuperAdmin(config) => crate::admin_bootstrap::run(*config),
     }
 }
@@ -308,6 +317,92 @@ fn run_email_relay(config: EmailRelayConfig) -> ExitCode {
         }
         tracing::info!("relay_stopped");
         ExitCode::SUCCESS
+    })
+}
+
+/// `otp-relay` (A32-T3, ADR-032): memuat TLS, token pembawa, dan `K_host` dari OpenBao KV saat start, lalu melayani
+/// HTTPS sampai SIGINT/SIGTERM. Galat start tidak mencetak nilai.
+fn run_otp_relay(config: OtpRelayConfig) -> ExitCode {
+    let Some(runtime) = runtime() else {
+        return ExitCode::FAILURE;
+    };
+    runtime.block_on(async move {
+        let parts = match otp_relay_parts(&config).await {
+            Ok(p) => p,
+            Err(stage) => {
+                tracing::error!(stage = stage, "challenge_relay_setup_failed");
+                return ExitCode::FAILURE;
+            }
+        };
+        let mode = match config.sender {
+            OtpSenderKind::Static => otp_relay::SenderMode::Static,
+        };
+        observability::security::mfa_relay_started(mode.as_str());
+        let settings = otp_relay::ServerSettings {
+            max_connections: 64,
+            connection_timeout: Duration::from_secs(10),
+            summary_log_interval: Duration::from_secs(60),
+        };
+        tokio::select! {
+            () = otp_relay::serve(parts.listener, parts.tls, parts.relay, parts.bearer, settings) => {}
+            () = shutdown_signal() => {}
+        }
+        tracing::info!("challenge_relay_stopped");
+        ExitCode::SUCCESS
+    })
+}
+
+struct OtpRelayParts {
+    tls: otp_relay::TlsAcceptor,
+    relay: otp_relay::Relay<otp_relay::StaticSender>,
+    bearer: otp_relay::BearerKey,
+    listener: TcpListener,
+}
+
+async fn otp_relay_parts(config: &OtpRelayConfig) -> Result<OtpRelayParts, &'static str> {
+    let tls =
+        otp_relay::server_tls(&config.tls_cert_file, &config.tls_key_file).map_err(|_| "tls")?;
+    let openbao = crypto::OpenBaoConfig {
+        address: config.openbao_addr.clone(),
+        token: config.openbao_token.clone(),
+        timeout: OPENBAO_TIMEOUT,
+    };
+    let mut kv = crypto::read_kv_secret(&openbao, &config.kv_mount, &config.kv_path)
+        .await
+        .map_err(|_| "openbao")?;
+    let bearer = kv
+        .take("bearer")
+        .and_then(|t| otp_relay::BearerKey::new(&t))
+        .ok_or("bearer_key")?;
+    let (key, id) = kv
+        .take("mac_key")
+        .zip(kv.take("mac_key_id"))
+        .ok_or("mac_key")?;
+    let key = otp_relay::MacKey::new(id.expose(), key.expose()).map_err(|_| "mac_key")?;
+    let code = match &config.static_code {
+        StaticCodeSource::Env(c) => c.clone(),
+        StaticCodeSource::Kv(path) => crypto::read_kv_secret(&openbao, &config.kv_mount, path)
+            .await
+            .map_err(|_| "openbao")?
+            .take("code")
+            .ok_or("static_sender")?,
+    };
+    let sender = otp_relay::StaticSender::new(config.demo_env, code.expose())
+        .map_err(|_| "static_sender")?;
+    // Angka ADR-032 butir 5; anggaran global dari konfigurasi.
+    let limits = otp_relay::RelayLimits {
+        per_account: 5,
+        per_number: 10,
+        numbers_per_account: 3,
+        global_per_minute: config.global_per_minute,
+    };
+    let relay = otp_relay::Relay::new(key, sender, limits).map_err(|_| "random")?;
+    let listener = TcpListener::bind(config.bind).await.map_err(|_| "bind")?;
+    Ok(OtpRelayParts {
+        tls,
+        relay,
+        bearer,
+        listener,
     })
 }
 
@@ -1039,6 +1134,7 @@ mod tests {
             Command::parse(&a(&["email-relay"])),
             Ok(Command::EmailRelay)
         );
+        assert_eq!(Command::parse(&a(&["otp-relay"])), Ok(Command::OtpRelay));
         assert_eq!(
             Command::parse(&a(&["bootstrap-super-admin"])),
             Ok(Command::BootstrapSuperAdmin)
@@ -1061,6 +1157,7 @@ mod tests {
             Command::AuditRelay,
             Command::AuditVerify,
             Command::EmailRelay,
+            Command::OtpRelay,
             Command::BootstrapSuperAdmin,
         ] {
             assert_eq!(Command::parse(&a(&[c.name()])), Ok(c));

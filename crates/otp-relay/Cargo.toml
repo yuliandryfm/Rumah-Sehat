@@ -1,0 +1,35 @@
+[package]
+name = "otp-relay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Relay kode masuk WhatsApp (A32-T3, ADR-032 butir 3-5; modul kritis T1). Tanpa crate baru: hyper 1.12.0 (fitur
+# server), hyper-util 0.1.21, http-body-util 0.1.5, bytes 1.12.2 [SRC-484], TLS rustls 0.23.46 + tokio-rustls
+# 0.26.6 [SRC-582], versi sama dengan Cargo.lock. Kripto hanya lewat crate `crypto` (KEPUTUSAN-129).
+[dependencies]
+foundation = { path = "../foundation" }
+crypto = { path = "../crypto" }
+observability = { path = "../observability" }
+phone-id = { path = "../phone-id" }
+base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
+bytes = { version = "=1.12.2", default-features = false, features = ["std"] }
+http = "=1.5.0"
+http-body-util = { version = "=0.1.5", default-features = false }
+hyper = { version = "=1.12.0", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
+serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+time = { version = "=0.3.55", default-features = false, features = ["std"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "macros", "net", "time", "io-util", "sync", "test-util"] }
+
+# Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
+[lints]
+workspace = true

@@ -424,7 +424,7 @@ impl AuditVerifyConfig {
     }
 }
 
-/// Lingkungan penerapan (`DEPLOY_ENV`) untuk `email-relay`: `local`, `staging`, atau `production`.
+/// Lingkungan penerapan (`DEPLOY_ENV`) untuk `email-relay` dan `otp-relay`: `local`, `staging`, atau `production`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeployEnv {
     /// Laptop developer dan test.
@@ -570,6 +570,130 @@ impl EmailRelayConfig {
             idle_timeout: std::time::Duration::from_secs(self.idle_timeout_secs),
             session_timeout: std::time::Duration::from_secs(self.session_timeout_secs),
         }
+    }
+}
+
+/// Pengirim kode relay (`OTP_SENDER`). Hanya `static` yang ada; `whatsapp` menyusul A32-T10 dan sampai saat itu
+/// menggagalkan start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OtpSenderKind {
+    /// Kode tetap demo.
+    Static,
+}
+
+impl std::str::FromStr for OtpSenderKind {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "static" => Ok(Self::Static),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Sumber kode tetap.
+#[derive(Debug, Clone)]
+pub enum StaticCodeSource {
+    /// `OTP_STATIC_CODE` (hanya `DEPLOY_ENV=local`).
+    Env(Sensitive<String>),
+    /// `OTP_STATIC_CODE_KV_PATH`: entri KV OpenBao, field `code`.
+    Kv(String),
+}
+
+/// Konfigurasi `rs-backend otp-relay` (A32-T3, ADR-032 butir 3-5). Penjaga kode tetap lapis 1: production selalu
+/// gagal start selama hanya ada pengirim `static`.
+#[derive(Debug, Clone)]
+pub struct OtpRelayConfig {
+    /// `LOG_LEVEL` (dan `HTTP_BIND`, tidak dipakai proses ini).
+    pub base: BaseConfig,
+    /// `DEPLOY_ENV` yang sudah dibuktikan bukan production.
+    pub demo_env: otp_relay::DemoEnv,
+    /// `OTP_SENDER` (wajib, tanpa bawaan).
+    pub sender: OtpSenderKind,
+    /// Sumber kode tetap.
+    pub static_code: StaticCodeSource,
+    /// `OTP_RELAY_BIND` (wajib).
+    pub bind: std::net::SocketAddr,
+    /// `OTP_RELAY_TLS_CERT_FILE`.
+    pub tls_cert_file: PathBuf,
+    /// `OTP_RELAY_TLS_KEY_FILE`.
+    pub tls_key_file: PathBuf,
+    /// `OTP_RELAY_GLOBAL_PER_MINUTE` (wajib: angka dipilih saat pemasangan; `1..=otp_relay::MAX_GLOBAL_PER_MINUTE`).
+    pub global_per_minute: usize,
+    /// `OPENBAO_ADDR`.
+    pub openbao_addr: String,
+    /// `OPENBAO_TOKEN` (rahasia).
+    pub openbao_token: Sensitive<String>,
+    /// `OTP_RELAY_KV_MOUNT` (bawaan `secret`).
+    pub kv_mount: String,
+    /// `OTP_RELAY_KV_PATH`: field `bearer`, `mac_key`, `mac_key_id`. Token pembawa hanya dipegang relay dan
+    /// Keycloak (KEPUTUSAN-757 syarat d; policy OpenBao A32-T9).
+    pub kv_path: String,
+}
+
+/// Nilai variabel bila ada; variabel kosong tetap dihitung ada.
+fn present(env: &EnvSource, name: &str) -> Option<Sensitive<String>> {
+    match env.required::<String>(name) {
+        Ok(v) => Some(Sensitive::new(v)),
+        Err(e) if e.kind() == ConfigErrorKind::Missing => None,
+        Err(_) => Some(Sensitive::new(String::new())),
+    }
+}
+
+impl OtpRelayConfig {
+    /// Memuat dari sumber; gagal cepat tanpa mencetak nilai.
+    pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
+        let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+        let from_env = present(env, "OTP_STATIC_CODE");
+        let from_kv = present(env, "OTP_STATIC_CODE_KV_PATH");
+        // Diperiksa sebelum hal lain: di production adanya variabel kode tetap saja sudah menggagalkan start.
+        let demo_env = match deploy_env {
+            DeployEnv::Local => otp_relay::DemoEnv::Local,
+            DeployEnv::Staging => otp_relay::DemoEnv::Staging,
+            DeployEnv::Production if from_env.is_some() => {
+                return Err(ConfigError::invalid("OTP_STATIC_CODE"));
+            }
+            DeployEnv::Production if from_kv.is_some() => {
+                return Err(ConfigError::invalid("OTP_STATIC_CODE_KV_PATH"));
+            }
+            DeployEnv::Production => return Err(ConfigError::invalid("OTP_SENDER")),
+        };
+        let sender: OtpSenderKind = env.required("OTP_SENDER")?;
+        let static_code = match (from_env, from_kv) {
+            (Some(code), None) if deploy_env == DeployEnv::Local => {
+                if !otp_relay::is_code_format(code.expose()) {
+                    return Err(ConfigError::invalid("OTP_STATIC_CODE"));
+                }
+                StaticCodeSource::Env(code)
+            }
+            (Some(_), _) => return Err(ConfigError::invalid("OTP_STATIC_CODE")),
+            (None, Some(path)) if !path.expose().is_empty() => {
+                StaticCodeSource::Kv(path.into_inner())
+            }
+            (None, Some(_)) => return Err(ConfigError::invalid("OTP_STATIC_CODE_KV_PATH")),
+            (None, None) => env
+                .required("OTP_STATIC_CODE_KV_PATH")
+                .map(StaticCodeSource::Kv)?,
+        };
+        let global_per_minute: usize = env.required("OTP_RELAY_GLOBAL_PER_MINUTE")?;
+        if !(1..=otp_relay::MAX_GLOBAL_PER_MINUTE).contains(&global_per_minute) {
+            return Err(ConfigError::invalid("OTP_RELAY_GLOBAL_PER_MINUTE"));
+        }
+        Ok(Self {
+            base: BaseConfig::load(env)?,
+            demo_env,
+            sender,
+            static_code,
+            bind: env.required("OTP_RELAY_BIND")?,
+            tls_cert_file: env.required("OTP_RELAY_TLS_CERT_FILE")?,
+            tls_key_file: env.required("OTP_RELAY_TLS_KEY_FILE")?,
+            global_per_minute,
+            openbao_addr: env.required("OPENBAO_ADDR")?,
+            openbao_token: env.required_secret("OPENBAO_TOKEN")?,
+            kv_mount: env.optional_or("OTP_RELAY_KV_MOUNT", "secret".to_string())?,
+            kv_path: env.required("OTP_RELAY_KV_PATH")?,
+        })
     }
 }
 
@@ -971,6 +1095,111 @@ mod tests {
         let c = WorkerConfig::load(&EnvSource::from_pairs(with_realm)).unwrap();
         assert!(c.idp.enabled());
         assert!(!format!("{c:?}").contains("token-uji-sintetis-worker"));
+    }
+
+    fn otp_env(set: &[(&'static str, &'static str)], drop: &[&str]) -> EnvSource {
+        let mut v = std::collections::BTreeMap::from([
+            ("DEPLOY_ENV", "local"),
+            ("OTP_SENDER", "static"),
+            ("OTP_STATIC_CODE", "ZZ9ZZ9"),
+            ("OTP_RELAY_BIND", "127.0.0.1:8444"),
+            ("OTP_RELAY_TLS_CERT_FILE", "/run/relay/cert.pem"),
+            ("OTP_RELAY_TLS_KEY_FILE", "/run/relay/key.pem"),
+            ("OTP_RELAY_GLOBAL_PER_MINUTE", "60"),
+            ("OPENBAO_ADDR", "http://openbao:8200"),
+            ("OPENBAO_TOKEN", "token-uji"),
+            ("OTP_RELAY_KV_PATH", "otp-relay/uji"),
+        ]);
+        v.extend(set.iter().copied());
+        v.retain(|k, _| !drop.contains(k));
+        EnvSource::from_pairs(v)
+    }
+
+    const KV: (&str, &str) = ("OTP_STATIC_CODE_KV_PATH", "otp-relay/kode-uji");
+
+    #[test]
+    fn otp_relay_accepts_only_the_intended_combinations() {
+        let local = OtpRelayConfig::load(&otp_env(&[], &[])).unwrap();
+        assert!(matches!(local.static_code, StaticCodeSource::Env(_)));
+        let top = OtpRelayConfig::load(&otp_env(&[("OTP_RELAY_GLOBAL_PER_MINUTE", "5000")], &[]));
+        assert_eq!(
+            top.unwrap().global_per_minute,
+            otp_relay::MAX_GLOBAL_PER_MINUTE
+        );
+        assert!(!format!("{local:?}").contains("ZZ9ZZ9"));
+        for env in ["local", "staging"] {
+            let c =
+                OtpRelayConfig::load(&otp_env(&[("DEPLOY_ENV", env), KV], &["OTP_STATIC_CODE"]));
+            assert!(matches!(c.unwrap().static_code, StaticCodeSource::Kv(_)));
+        }
+    }
+
+    // trace: ADR-032 butir 4 (penjaga lapis 1: kode tetap mustahil di production)
+    #[test]
+    fn otp_relay_never_starts_in_production() {
+        for (set, drop) in [
+            (vec![], vec![]),
+            (vec![KV], vec!["OTP_STATIC_CODE"]),
+            (vec![KV], vec![]),
+            (vec![], vec!["OTP_STATIC_CODE"]),
+            (vec![("OTP_STATIC_CODE", "")], vec![]),
+            (
+                vec![("OTP_STATIC_CODE_KV_PATH", "")],
+                vec!["OTP_STATIC_CODE"],
+            ),
+            (vec![("OTP_SENDER", "whatsapp")], vec![]),
+            (vec![("OTP_SENDER", "whatsapp")], vec!["OTP_STATIC_CODE"]),
+            (vec![], vec!["OTP_STATIC_CODE", "OTP_SENDER"]),
+        ] {
+            let mut set = set;
+            set.push(("DEPLOY_ENV", "production"));
+            let e = OtpRelayConfig::load(&otp_env(&set, &drop)).unwrap_err();
+            assert!(e.name().starts_with("OTP_S"), "{}", e.name());
+            assert!(!e.to_string().contains("ZZ9ZZ9"));
+        }
+    }
+
+    #[test]
+    fn otp_relay_fails_closed_by_variable_name() {
+        for (set, drop, name) in [
+            (vec![], vec!["DEPLOY_ENV"], "DEPLOY_ENV"),
+            (vec![("DEPLOY_ENV", "")], vec![], "DEPLOY_ENV"),
+            (vec![("DEPLOY_ENV", "Local")], vec![], "DEPLOY_ENV"),
+            (vec![("DEPLOY_ENV", "dev")], vec![], "DEPLOY_ENV"),
+            (vec![], vec!["OTP_SENDER"], "OTP_SENDER"),
+            (vec![("OTP_SENDER", "whatsapp")], vec![], "OTP_SENDER"),
+            (vec![("OTP_SENDER", "")], vec![], "OTP_SENDER"),
+            (vec![("DEPLOY_ENV", "staging")], vec![], "OTP_STATIC_CODE"),
+            (
+                vec![("DEPLOY_ENV", "staging"), KV],
+                vec![],
+                "OTP_STATIC_CODE",
+            ),
+            (vec![KV], vec![], "OTP_STATIC_CODE"),
+            (
+                vec![("OTP_STATIC_CODE", "zz9zz9")],
+                vec![],
+                "OTP_STATIC_CODE",
+            ),
+            (vec![("OTP_STATIC_CODE", "")], vec![], "OTP_STATIC_CODE"),
+            (vec![], vec!["OTP_STATIC_CODE"], "OTP_STATIC_CODE_KV_PATH"),
+            (
+                vec![("OTP_RELAY_GLOBAL_PER_MINUTE", "0")],
+                vec![],
+                "OTP_RELAY_GLOBAL_PER_MINUTE",
+            ),
+            (
+                vec![("OTP_RELAY_GLOBAL_PER_MINUTE", "5001")],
+                vec![],
+                "OTP_RELAY_GLOBAL_PER_MINUTE",
+            ),
+            (vec![], vec!["OTP_RELAY_KV_PATH"], "OTP_RELAY_KV_PATH"),
+            (vec![], vec!["OPENBAO_TOKEN"], "OPENBAO_TOKEN"),
+        ] {
+            let e = OtpRelayConfig::load(&otp_env(&set, &drop)).unwrap_err();
+            assert_eq!(e.name(), name);
+            assert!(!e.to_string().contains("ZZ9ZZ9"));
+        }
     }
 
     fn email_relay_env(extra: &[(&'static str, &'static str)]) -> EnvSource {

@@ -459,7 +459,9 @@ periksa_gitleaks() { # rahasia di riwayat HEAD, perubahan ter-stage, dan perubah
   gitleaks git --no-banner --redact --ignore-gitleaks-allow --config .gitleaks.toml --gitleaks-ignore-path .gitleaksignore --pre-commit . || return 1
 }
 
-periksa_osv_scanner() { # kerentanan pada setiap lockfile yang dilacak git (atau belum dilacak, tidak diabaikan)
+periksa_osv_scanner() { # kerentanan pada setiap lockfile dan pom.xml yang dilacak git (atau belum dilacak, tidak diabaikan)
+  # pom.xml (provider Keycloak, ADR-035; KEPUTUSAN-771 butir 2): dependensi Maven termasuk scope provided ikut
+  # dipindai; pengecualian hanya lewat osv-scanner.toml resmi (KEPUTUSAN-788).
   local berkas opsi liar asing
   alat_siap osv-scanner "$VERSI_OSV_SCANNER" || return 1
   # Konfigurasi resmi diberikan eksplisit (--config) supaya osv-scanner.toml di direktori lockfile tidak dimuat
@@ -488,7 +490,7 @@ periksa_osv_scanner() { # kerentanan pada setiap lockfile yang dilacak git (atau
     if [ -f "$berkas" ]; then
       opsi+=(--lockfile "$berkas")
     fi
-  done < <(git ls-files --cached --others --exclude-standard | grep -E '(^|/)(Cargo\.lock|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|pubspec\.lock)$' || true)
+  done < <(git ls-files --cached --others --exclude-standard | grep -E '(^|/)(Cargo\.lock|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|pubspec\.lock|pom\.xml)$' || true)
   if [ "${#opsi[@]}" -eq 0 ]; then
     echo "tidak ada lockfile yang dapat dipindai" >&2
     return 1
@@ -686,7 +688,7 @@ alat_sidik_siapkan() { # identitas dan versi alat yang dipakai langkah-langkah, 
   SIDIK_ALAT="$(
     # Path git tidak dicatat: git hook menaruh direktori exec-path git di depan PATH.
     for b in bash sh cargo rustc rustfmt cargo-clippy cargo-fmt cargo-sqlx sqlx node pnpm docker gitleaks \
-      osv-scanner cargo-deny cargo-audit psql sed awk grep sort tr cmp tee mktemp od base64 openssl curl; do
+      osv-scanner cargo-deny cargo-audit psql sed awk grep sort tr cmp tee mktemp od base64 openssl curl python3; do
       printf '%s=%s\n' "$b" "$(command -v "$b" 2>/dev/null || echo -)"
     done
     echo "bash: $BASH_VERSION"
@@ -701,6 +703,7 @@ alat_sidik_siapkan() { # identitas dan versi alat yang dipakai langkah-langkah, 
     docker version --format 'docker {{.Client.Version}} {{.Server.Version}}' 2>&1 || echo "docker: -"
     openssl version 2>&1 || echo "openssl: -"
     curl --version 2>&1 | sed -n '1p' || echo "curl: -"
+    python3 --version 2>&1 || echo "python3: -"
     # Konfigurasi di luar repo yang dimuat otomatis oleh cargo, npm/pnpm, dan git: isinya ikut sidik
     # (konservatif; CI menolak keberadaannya lewat runner bersih). Direktori induk repo ditelusuri sampai /.
     konfigurasi_luar_repo
@@ -1040,6 +1043,18 @@ if ada_pola "apps/*/module-tables.toml"; then
   jalankan_sidik "test-arsitektur" semua tanpa_env_git cargo test --locked -p arch-check
 else
   gagal "test-arsitektur" "apps/*/module-tables.toml (F1-T12) tidak ada"
+fi
+
+# --- Langkah 4b: Provider Keycloak Java (ADR-032 A32-T1, ADR-035, KEPUTUSAN-771, KEPUTUSAN-773) ---
+# Build dan test provider di image Maven ber-digest dengan daftar checksum SHA-512 terkunci, didahului
+# kontrol positif lalu uji merah (hash diubah, baris dihapus, daftar dihapus, POM diubah, bentuk daftar,
+# maven.config, isi .mvn). Butuh docker, python3, dan jaringan ke Maven Central dan Docker Hub. Kelas masukan
+# "semua": modul, kedua skrip, dan vektor uji bersama crates/phone-id dan crates/otp-relay (di-mount ke
+# kontainer). Sejak A32-T1 modulnya ada; hilangnya pom.xml GAGAL.
+if [ -f infra/keycloak/providers/rs-wa-otp/pom.xml ]; then
+  jalankan_sidik "keycloak-provider" semua tanpa_env_git bash scripts/test/test-keycloak-provider.sh
+else
+  gagal "keycloak-provider" "infra/keycloak/providers/rs-wa-otp/pom.xml (A32-T1) tidak ada"
 fi
 
 # --- Langkah 5: Web (§6 butir 5) ---

@@ -1,0 +1,17 @@
+[package]
+name = "phone-id"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Normalisasi nomor HP Indonesia ke bentuk simpan `+62...` (PRD US-105 AC1a, KEPUTUSAN-194; ADR-032 butir 6,
+# A32-T12). Satu inti aturan untuk profil pasien dan kode masuk WhatsApp. Tanpa dependensi runtime.
+[dependencies]
+
+[dev-dependencies]
+# Vektor uji bersama (Rust, kelak Java): vectors/phone_id.json.
+serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+
+# Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
+[lints]
+workspace = true

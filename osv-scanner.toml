@@ -1,5 +1,12 @@
 # Konfigurasi resmi osv-scanner 2.7.1 (F1-T06; review keamanan F1-T06 B-1). Diberikan eksplisit oleh
 # scripts/verify.sh lewat --config, sehingga osv-scanner.toml lain tidak dimuat otomatis; berkas
 # osv-scanner.toml lain di repo ditolak.
-# Sengaja kosong: tidak ada kerentanan yang diabaikan. Pengecualian ([[IgnoredVulns]] dengan id, reason, dan
-# ignoreUntil) hanya dengan alasan tertulis, tanggal kedaluwarsa, dan review keamanan.
+# Pengecualian ([[IgnoredVulns]] dengan id, reason, dan effectiveUntil) hanya dengan alasan tertulis, tanggal
+# kedaluwarsa, keputusan tercatat, dan review keamanan. Satu entri per ID; tanpa pola atau pengecualian paket.
+# Medan `effectiveUntil` (osv-scanner 2.7.1; `ignoreUntil` sudah usang dan memicu peringatan) [SRC-1594]:
+# sesudah tanggal itu pengecualian tidak berlaku lagi dan pemindaian kembali merah.
+
+[[IgnoredVulns]]
+id = "GHSA-ccrj-gw8r-854m"
+effectiveUntil = 2027-01-31
+reason = "KEPUTUSAN-788 (TD-170): io.opentelemetry:opentelemetry-api 1.62.0, CPU kuadratik saat mengurai header W3C tracestate, diperbaiki di 1.67.0. Terbawa transitif dari artefak Keycloak 26.8.2 ber-scope provided di infra/keycloak/providers/rs-wa-otp/pom.xml: bagian server Keycloak, tidak dikemas di JAR provider; 26.8.2 rilis Keycloak terbaru. Mitigasi direncanakan, belum terpasang sampai A32-T9: Caddy membuang header tracestate dan traceparent pada rute ke Keycloak (infra/caddy/snippets/keycloak.caddy), dan BFF/backend tidak meneruskan header itu ke Keycloak. Dicek ulang tiap rilis Keycloak; dicabut begitu Keycloak memakai opentelemetry-api >= 1.67.0."

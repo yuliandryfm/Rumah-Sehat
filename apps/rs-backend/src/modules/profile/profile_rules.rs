@@ -149,25 +149,15 @@ pub(super) fn parse_sex(input: &str) -> Result<&'static str, FieldError> {
 /// Nomor HP: spasi dan tanda hubung dibuang; awalan `+62` atau `0`; 8-13 digit setelah kode negara;
 /// disimpan sebagai `+62...`. Kepemilikan nomor tidak diverifikasi.
 pub(super) fn normalize_phone(name: &str, input: &str, label: &str) -> Result<String, FieldError> {
-    let cleaned: String = input.chars().filter(|c| !matches!(c, ' ' | '-')).collect();
-    let rest = cleaned
-        .strip_prefix("+62")
-        .or_else(|| cleaned.strip_prefix('0'))
-        .ok_or_else(|| {
-            field(
-                name,
-                "invalid_format",
-                &format!("{label} harus diawali +62 atau 0"),
-            )
-        })?;
-    if !rest.chars().all(|c| c.is_ascii_digit()) || !(8..=13).contains(&rest.len()) {
-        return Err(field(
-            name,
-            "invalid_format",
-            &format!("{label} harus berisi 8 sampai 13 digit setelah kode negara"),
-        ));
-    }
-    Ok(format!("+62{rest}"))
+    phone_id::normalize_profile(input).map_err(|e| {
+        let message = match e {
+            phone_id::ProfilePhoneError::Prefix => format!("{label} harus diawali +62 atau 0"),
+            phone_id::ProfilePhoneError::Digits => {
+                format!("{label} harus berisi 8 sampai 13 digit setelah kode negara")
+            }
+        };
+        field(name, "invalid_format", &message)
+    })
 }
 
 /// Teks wajib dengan batas panjang karakter (setelah dipangkas).

@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 default-run = "rs-backend"
 
-# Satu biner dengan subcommand api | worker | audit-relay | audit-verify | email-relay (KEPUTUSAN-89; `worker` =
+# Satu biner dengan subcommand api | worker | audit-relay | audit-verify | email-relay | otp-relay (KEPUTUSAN-89; `worker` =
 # pengambil event Keycloak sejak F1-T34; realtime dan privacy-worker menyusul di task masing-masing). Versi:
 # docs/05-stack.md §1.1 (axum 0.8.9 [SRC-163]; tokio 1.54.1 [SRC-162]; utoipa 6.0.0 [SRC-168]; serde 1.0.229
 # [SRC-167]; serde_json 1.0.154 [SRC-335];
@@ -18,6 +18,8 @@ observability = { path = "../../crates/observability" }
 audit = { path = "../../crates/audit" }
 audit-store = { path = "../../crates/audit-store" }
 csv-safe = { path = "../../crates/csv-safe" }
+# Normalisasi nomor HP (US-105 AC1a, ADR-032 butir 6, A32-T12).
+phone-id = { path = "../../crates/phone-id" }
 platform-jobs = { path = "../../crates/platform-jobs" }
 authn = { path = "../../crates/authn" }
 authz = { path = "../../crates/authz" }
@@ -36,6 +38,8 @@ object-storage = { path = "../../crates/object-storage" }
 crypto = { path = "../../crates/crypto" }
 # email-relay (F1-T36, ADR-026): relay SMTP di crate email-relay, adaptor SES v2 di crate ses.
 email-relay = { path = "../../crates/email-relay" }
+# otp-relay (A32-T3, ADR-032): relay kode masuk WhatsApp untuk Keycloak, pengirim `static` saja (KEPUTUSAN-753).
+otp-relay = { path = "../../crates/otp-relay" }
 ses = { path = "../../crates/ses" }
 # Templat email transaksional (US-1001 slice 2, KEPUTUSAN-710): crate internal tanpa dependensi.
 email-template = { path = "../../crates/email-template" }

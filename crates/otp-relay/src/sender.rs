@@ -1,0 +1,156 @@
+//! Port pengirim kode (ADR-032 butir 3 dan 4).
+
+use crypto::{SecretBytes, secret_bytes};
+use phone_id::LoginPhone;
+use std::future::Future;
+
+/// Panjang kode (karakter).
+pub const CODE_LEN: usize = 6;
+
+/// Kode contoh yang sudah tertulis di dokumen publik repo (ADR-032 butir 4, CR-041). Ditolak di staging: nilai
+/// staging wajib berbeda dari contoh dan diputar berkala (syarat pra-production 5, review keamanan b83bd8c).
+pub const PUBLISHED_EXAMPLE_CODES: &[&str] = &["A1B2C3"];
+
+/// Jenis pengirim yang dilaporkan ke Keycloak (`sender_mode`). Enum tertutup; `whatsapp` menyusul A32-T10.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SenderMode {
+    /// Kode tetap demo, tanpa pengiriman.
+    Static,
+}
+
+impl SenderMode {
+    /// Nilai kontrak.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Static => "static",
+        }
+    }
+}
+
+/// Hasil penyerahan kode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendOutcome {
+    /// Diterima.
+    Accepted,
+    /// Gagal sementara (503).
+    Temporary,
+    /// Nomor ditolak permanen (422).
+    Permanent,
+}
+
+/// Pengirim kode. Hanya menerima nomor dan kode, tanpa identitas atau tujuan (KEPUTUSAN-474).
+pub trait OtpSender: Send + Sync + 'static {
+    /// Jenis pengirim.
+    fn mode(&self) -> SenderMode;
+    /// Kode untuk tantangan baru; `None` = gagal sementara.
+    fn new_code(&self) -> Option<SecretBytes>;
+    /// Menyerahkan kode untuk `recipient`. Nomor lengkap hanya lewat `recipient.expose()`.
+    fn send(
+        &self,
+        recipient: &LoginPhone,
+        code: &SecretBytes,
+    ) -> impl Future<Output = SendOutcome> + Send;
+}
+
+/// Lingkungan yang boleh memakai kode tetap `[USER]` P32-6 A. Sengaja tanpa nilai production: adaptor `static` di
+/// production tidak dapat dinyatakan di kode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoEnv {
+    /// Laptop developer dan test.
+    Local,
+    /// Staging.
+    Staging,
+}
+
+/// Kode tetap tidak berformat `^[A-Z0-9]{6}$` (tanpa nilai).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidStaticCode;
+
+impl std::fmt::Display for InvalidStaticCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("kode tetap relay tidak valid")
+    }
+}
+
+impl std::error::Error for InvalidStaticCode {}
+
+/// `^[A-Z0-9]{6}$`.
+pub fn is_code_format(code: &str) -> bool {
+    code.len() == CODE_LEN
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// Adaptor kode tetap demo.
+pub struct StaticSender {
+    env: DemoEnv,
+    code: SecretBytes,
+}
+
+impl std::fmt::Debug for StaticSender {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "StaticSender({:?})", self.env)
+    }
+}
+
+impl StaticSender {
+    /// Membuat adaptor; kode wajib `^[A-Z0-9]{6}$`, dan di staging bukan kode contoh publik.
+    pub fn new(env: DemoEnv, code: &str) -> Result<Self, InvalidStaticCode> {
+        if !is_code_format(code)
+            || (env == DemoEnv::Staging && PUBLISHED_EXAMPLE_CODES.contains(&code))
+        {
+            return Err(InvalidStaticCode);
+        }
+        Ok(Self {
+            env,
+            code: secret_bytes(code.as_bytes().to_vec()),
+        })
+    }
+}
+
+impl OtpSender for StaticSender {
+    fn mode(&self) -> SenderMode {
+        SenderMode::Static
+    }
+
+    fn new_code(&self) -> Option<SecretBytes> {
+        Some(secret_bytes(self.code.expose().to_vec()))
+    }
+
+    async fn send(&self, _recipient: &LoginPhone, _code: &SecretBytes) -> SendOutcome {
+        SendOutcome::Accepted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // trace: ADR-032 butir 4 (format kode tetap), nilai tidak bocor di galat atau Debug
+    #[test]
+    fn static_code_format_is_enforced_without_leaking() {
+        for bad in [
+            "", "ZZ9ZZ", "ZZ9ZZ99", "zz9zz9", "ZZ9 Z9", "ZZ9ZZ\n", "ZZ9ZZ-", "ZZ9ZÉ",
+        ] {
+            let e = StaticSender::new(DemoEnv::Local, bad).err();
+            assert_eq!(e, Some(InvalidStaticCode), "{bad:?}");
+        }
+        let s = StaticSender::new(DemoEnv::Staging, "ZZ9ZZ9").unwrap();
+        assert!(!format!("{s:?}").contains("ZZ9"));
+        assert!(!InvalidStaticCode.to_string().contains("ZZ9"));
+    }
+
+    // trace: review keamanan b83bd8c, syarat pra-production 5 (kode contoh publik dilarang di staging)
+    #[test]
+    fn published_example_code_is_refused_in_staging() {
+        for code in PUBLISHED_EXAMPLE_CODES {
+            assert!(is_code_format(code));
+            assert_eq!(
+                StaticSender::new(DemoEnv::Staging, code).err(),
+                Some(InvalidStaticCode)
+            );
+            assert!(StaticSender::new(DemoEnv::Local, code).is_ok());
+        }
+    }
+}
