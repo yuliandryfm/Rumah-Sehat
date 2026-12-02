@@ -1,0 +1,26 @@
+[package]
+name = "ledger-store"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Satu-satunya penulis tabel jurnal A13 (`journal_account`, `journal_entry`, `journal_line`; KEPUTUSAN-704,
+# module-tables.toml `[crates.ledger-store]`). Aturan jurnal di crate `ledger` (tanpa SQL); crate ini menulis draf
+# di transaksi pemanggil (KEPUTUSAN-114) dan mengembalikan event E-08 (KEPUTUSAN-705). Modul kritis T1.
+# Versi sama dengan crate platform-jobs dan audit (docs/05-stack.md §1.1): sqlx 0.9.1 [SRC-165][SRC-510],
+# time 0.3.55 [SRC-177]. Tanpa dependensi baru di Cargo.lock.
+[features]
+# Membuka gerbang kolom rujukan (TD-131, KEPUTUSAN-707) HANYA untuk test terhadap database sekali pakai. Dipasang
+# lewat dev-dependencies, tidak pernah lewat [dependencies] biner (preseden fitur `testing` crate authn, TD-15).
+testing = []
+
+[dependencies]
+audit = { path = "../audit" }
+foundation = { path = "../foundation" }
+ledger = { path = "../ledger" }
+sqlx = { version = "=0.9.1", default-features = false, features = ["postgres", "macros", "runtime-tokio", "uuid", "time"] }
+time = { version = "=0.3.55", default-features = false, features = ["std"] }
+
+# Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
+[lints]
+workspace = true
