@@ -545,7 +545,7 @@ impl EmailRelayConfig {
             idle_timeout_secs: env.optional_or("EMAIL_RELAY_IDLE_TIMEOUT_SECS", 30)?,
             session_timeout_secs: env.optional_or("EMAIL_RELAY_SESSION_TIMEOUT_SECS", 120)?,
             ses_configuration_set: env.required("SES_CONFIGURATION_SET")?,
-            ses_timeout_ms: env.optional_or("SES_TIMEOUT_MS", 8_000)?,
+            ses_timeout_ms: ses_timeout_ms(env)?,
             ses_ca_file: env.optional_or(
                 "SES_CA_FILE",
                 PathBuf::from("/etc/ssl/certs/ca-certificates.crt"),
@@ -601,6 +601,39 @@ pub struct NoticeEmailConfig {
     /// (review keamanan S3). Tidak boleh sama dengan entri `email-relay` (`SES_CREDENTIALS_KV_PATH`) dan hanya dapat
     /// dibaca identitas OpenBao worker (`rs-worker.hcl`).
     pub ses_kv_path: String,
+    /// Notifikasi pasien (US-1001): `NOTICE_APP_LINK` (tujuan tombol) dan `NOTICE_SUPPORT_CONTACT` (kaki email).
+    /// Keduanya tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga pekerja notifikasi mati
+    /// (gagal-tertutup) dan job notifikasi tetap antre (KEPUTUSAN-716).
+    pub branding: Option<email_template::Branding>,
+}
+
+/// `SES_TIMEOUT_MS` (bawaan 8000): 1 ms sampai [`ses::MAX_TIMEOUT`] (9 detik), ditolak saat start bila di luar itu.
+fn ses_timeout_ms(env: &EnvSource) -> Result<u64, ConfigError> {
+    const NAME: &str = "SES_TIMEOUT_MS";
+    let ms: u64 = env.optional_or(NAME, 8_000)?;
+    if ms == 0 || std::time::Duration::from_millis(ms) > ses::MAX_TIMEOUT {
+        return Err(ConfigError::invalid(NAME));
+    }
+    Ok(ms)
+}
+
+/// `NOTICE_APP_LINK` dan `NOTICE_SUPPORT_CONTACT`: nilai yang diisi tetapi tidak valid ditolak saat start.
+fn notice_branding(env: &EnvSource) -> Result<Option<email_template::Branding>, ConfigError> {
+    const LINK: &str = "NOTICE_APP_LINK";
+    const CONTACT: &str = "NOTICE_SUPPORT_CONTACT";
+    let link = match env.optional_or(LINK, String::new())? {
+        v if v.is_empty() => None,
+        v => Some(email_template::AppLink::new(&v).map_err(|_| ConfigError::invalid(LINK))?),
+    };
+    let support = match env.optional_or(CONTACT, String::new())? {
+        v if v.is_empty() => None,
+        v => Some(
+            email_template::SupportContact::new(&v).map_err(|_| ConfigError::invalid(CONTACT))?,
+        ),
+    };
+    Ok(link
+        .zip(support)
+        .map(|(app_link, support)| email_template::Branding { app_link, support }))
 }
 
 /// Nama tampilan pengirim: ASCII tercetak tanpa karakter khusus header (`"`, `<`, `>`, `\`), 1-64 karakter.
@@ -671,7 +704,7 @@ impl NoticeEmailConfig {
             from_address: from.0,
             from_name: name.0,
             ses_configuration_set: env.required("NOTICE_SES_CONFIGURATION_SET")?,
-            ses_timeout_ms: env.optional_or("SES_TIMEOUT_MS", 8_000)?,
+            ses_timeout_ms: ses_timeout_ms(env)?,
             ses_ca_file: env.optional_or(
                 "SES_CA_FILE",
                 PathBuf::from("/etc/ssl/certs/ca-certificates.crt"),
@@ -682,6 +715,7 @@ impl NoticeEmailConfig {
             ses_kv_mount: env
                 .optional_or("NOTICE_SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
             ses_kv_path: notice_kv_path(env)?,
+            branding: notice_branding(env)?,
         }))
     }
 
@@ -978,6 +1012,8 @@ mod tests {
             ("EMAIL_RELAY_BIND", "semua"),
             ("DEPLOY_ENV", "dev"),
             ("SES_TIMEOUT_MS", "x"),
+            ("SES_TIMEOUT_MS", "0"),
+            ("SES_TIMEOUT_MS", "9001"),
         ] {
             let e = EmailRelayConfig::load(&email_relay_env(&[(k, v)])).unwrap_err();
             assert_eq!(
@@ -1276,6 +1312,80 @@ mod tests {
             let e = ApiConfig::load(&api_env(&[(k, bad)])).unwrap_err();
             assert_eq!(e.name(), k, "{k}={bad}");
         }
+    }
+
+    fn notice_env(extra: &[(&'static str, &'static str)]) -> EnvSource {
+        let mut v = vec![
+            ("DEPLOY_ENV", "local"),
+            ("NOTICE_EMAIL_FROM", "noreply@example.com"),
+            ("NOTICE_SES_CONFIGURATION_SET", "rs-notice"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:8200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis"),
+            ("NOTICE_SES_CREDENTIALS_KV_PATH", "rs/ses/notice-worker"),
+        ];
+        v.extend_from_slice(extra);
+        EnvSource::from_pairs(v)
+    }
+
+    // trace: US-1001 (KEPUTUSAN-716): tanpa tautan atau kontak tidak ada nilai bawaan dan pekerja notifikasi mati;
+    // konfigurasi email "sudah punya akun" tetap terbentuk.
+    #[test]
+    fn notification_branding_needs_both_values_and_has_no_default() {
+        let link = ("NOTICE_APP_LINK", "https://app.example.test/buka");
+        let contact = ("NOTICE_SUPPORT_CONTACT", "bantuan@example.test");
+        for (extra, enabled) in [
+            (vec![], false),
+            (vec![link], false),
+            (vec![contact], false),
+            (vec![link, contact], true),
+        ] {
+            let c = NoticeEmailConfig::load(&notice_env(&extra))
+                .unwrap()
+                .unwrap();
+            assert_eq!(c.branding.is_some(), enabled);
+        }
+        let without_from = EnvSource::from_pairs([link, contact]);
+        assert!(NoticeEmailConfig::load(&without_from).unwrap().is_none());
+    }
+
+    #[test]
+    fn ses_timeout_is_bounded_at_load() {
+        for ok in ["1", "9000"] {
+            let c = NoticeEmailConfig::load(&notice_env(&[("SES_TIMEOUT_MS", ok)]))
+                .unwrap()
+                .unwrap();
+            assert_eq!(c.ses_timeout_ms.to_string(), ok);
+        }
+        for bad in ["0", "9001", "30000", "18446744073709551615", "-1"] {
+            let e = NoticeEmailConfig::load(&notice_env(&[("SES_TIMEOUT_MS", bad)])).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, "SES_TIMEOUT_MS"),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_notification_branding_fails_fast_without_the_value() {
+        let contact = ("NOTICE_SUPPORT_CONTACT", "bantuan@example.test");
+        for bad in [
+            "http://app.example.test/rahasia",
+            "https://app.example.test/buka?token=rahasia",
+            "https://u:rahasia@app.example.test/",
+            "",
+        ] {
+            let e = NoticeEmailConfig::load(&notice_env(&[("NOTICE_APP_LINK", bad), contact]))
+                .unwrap_err();
+            assert_eq!(e.name(), "NOTICE_APP_LINK");
+            assert!(!format!("{e} {e:?}").contains("rahasia"));
+        }
+        let e = NoticeEmailConfig::load(&notice_env(&[
+            ("NOTICE_APP_LINK", "https://app.example.test/buka"),
+            ("NOTICE_SUPPORT_CONTACT", "  "),
+        ]))
+        .unwrap_err();
+        assert_eq!(e.name(), "NOTICE_SUPPORT_CONTACT");
     }
 
     #[test]

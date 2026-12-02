@@ -37,6 +37,8 @@ crypto = { path = "../../crates/crypto" }
 # email-relay (F1-T36, ADR-026): relay SMTP di crate email-relay, adaptor SES v2 di crate ses.
 email-relay = { path = "../../crates/email-relay" }
 ses = { path = "../../crates/ses" }
+# Templat email transaksional (US-1001 slice 2, KEPUTUSAN-710): crate internal tanpa dependensi.
+email-template = { path = "../../crates/email-template" }
 # sqlx 0.9.1 [SRC-165][SRC-510]: fitur sama dengan crate audit/platform-jobs (tanpa TLS di pustaka).
 sqlx = { version = "=0.9.1", default-features = false, features = ["postgres", "macros", "runtime-tokio", "uuid", "time", "json"] }
 # F1-T92: `formatting`/`parsing` untuk waktu ISO 8601/RFC 3339 dengan offset di API CMS (ADR-017 butir 1);

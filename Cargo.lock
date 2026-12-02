@@ -1470,6 +1470,7 @@ dependencies = [
  "crypto",
  "csv-safe",
  "email-relay",
+ "email-template",
  "envelope",
  "foundation",
  "http",
