@@ -37,7 +37,8 @@ final class ChallengeMac {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("HmacSHA256 tidak tersedia");
+            // Penyebab disertakan (kunci tidak sah atau algoritme tidak tersedia); pesan JCA tidak memuat isi kunci.
+            throw new IllegalStateException("HmacSHA256 gagal", e);
         }
     }
 

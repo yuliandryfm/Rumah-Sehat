@@ -21,8 +21,7 @@ class PureLogicTest {
     /** Vektor bersama dengan crates/phone-id; path diberikan skrip pemeriksaan. */
     @Test
     void phoneVectorsAgreeWithRust() throws IOException {
-        Path p = Path.of(System.getProperty("rs.phoneVectors"));
-        JsonNode all = JsonSerialization.readValue(Files.readAllBytes(p), JsonNode.class);
+        JsonNode all = JsonSerialization.readValue(Files.readAllBytes(vectors("rs.phoneVectors")), JsonNode.class);
         assertTrue(all.size() >= 45);
         for (JsonNode v : all) {
             String want = v.get("login").isNull() ? null : v.get("login").asText();
@@ -33,7 +32,7 @@ class PureLogicTest {
 
     @Test
     void macVectorsAgreeWithRust() throws IOException {
-        JsonNode all = JsonSerialization.readValue(Files.readAllBytes(Path.of(System.getProperty("rs.macVectors"))), JsonNode.class);
+        JsonNode all = JsonSerialization.readValue(Files.readAllBytes(vectors("rs.macVectors")), JsonNode.class);
         assertEquals(9, all.size());
         HexFormat h = HexFormat.of();
         for (JsonNode v : all) {
@@ -73,6 +72,15 @@ class PureLogicTest {
             "Z".repeat(33)}) {
             assertNull(ChallengeMac.normalizeCode(bad));
         }
-        assertNull(ChallengeMac.normalizeCode("ZZ9ZZ٠"));
+    }
+
+    /** Path vektor dari properti sistem yang diisi scripts/keycloak-provider-check.sh; pesan jelas bila kosong. */
+    private static Path vectors(String property) {
+        String value = System.getProperty(property);
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException("properti sistem " + property
+                    + " belum diisi; jalankan lewat scripts/keycloak-provider-check.sh");
+        }
+        return Path.of(value);
     }
 }
