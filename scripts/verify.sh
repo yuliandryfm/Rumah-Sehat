@@ -483,6 +483,14 @@ periksa_osv_scanner() { # kerentanan pada setiap lockfile dan pom.xml yang dilac
     echo "lockfile yang tidak dikenali verify.sh: $(printf '%s' "$asing" | tr '\n' ' '); perbarui scripts/verify.sh (perlu persetujuan user)" >&2
     return 1
   fi
+  # pom.xml hanya boleh ada di modul provider Keycloak: enricher transitif osv mengikuti registry yang ditulis di
+  # pom.xml, jadi pom.xml pihak ketiga di tempat lain ditolak, bukan dipindai (review keamanan N5, KEPUTUSAN-790).
+  asing="$(git ls-files --cached --others --exclude-standard | grep -E '(^|/)pom\.xml$' \
+    | grep -vE '^infra/keycloak/providers/[^/]+/pom\.xml$' || true)"
+  if [ -n "$asing" ]; then
+    echo "pom.xml di luar infra/keycloak/providers/<modul>/ ditolak: $(printf '%s' "$asing" | tr '\n' ' ')" >&2
+    return 1
+  fi
   # Daftar eksplisit dari git, bukan pemindaian rekursif: pemindai rekursif ikut menghormati .gitignore
   # di direktori induk repo (misalnya checkout utama yang mengabaikan .claude/worktrees/).
   opsi=()
@@ -490,7 +498,8 @@ periksa_osv_scanner() { # kerentanan pada setiap lockfile dan pom.xml yang dilac
     if [ -f "$berkas" ]; then
       opsi+=(--lockfile "$berkas")
     fi
-  done < <(git ls-files --cached --others --exclude-standard | grep -E '(^|/)(Cargo\.lock|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|pubspec\.lock|pom\.xml)$' || true)
+  done < <(git ls-files --cached --others --exclude-standard \
+    | grep -E '(^|/)(Cargo\.lock|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|pubspec\.lock)$|^infra/keycloak/providers/[^/]+/pom\.xml$' || true)
   if [ "${#opsi[@]}" -eq 0 ]; then
     echo "tidak ada lockfile yang dapat dipindai" >&2
     return 1
@@ -755,6 +764,14 @@ saring_kelas() { # saring_kelas <kelas>: cetak baris manifest yang termasuk kela
         kelas == "web" && ($1 ~ /^(crates|apps|db|\.sqlx|\.claude)\// || $1 ~ /^Cargo\.(toml|lock)$/) { next }
         $1 ~ /^docs\// { if (dirujuk($1)) print; next }
         { print }' "$rujukan" "$CACHE_TMP/manifest"
+      ;;
+    java)
+      # Provider Keycloak Java (ADR-035; KEPUTUSAN-790 [USER]): suite hanya membaca modul provider, kedua skrip
+      # uji, vektor uji bersama yang di-mount ke kontainer, dan skrip verifikasi ini. Alat dan lingkungan ikut
+      # sidik lewat alat_sidik_siapkan seperti kelas lain.
+      awk -F'\t' '$1 ~ /^(scripts\/verify\.sh|scripts\/keycloak-provider-check\.sh|scripts\/test\/test-keycloak-provider\.sh)$/ ||
+        $1 ~ /^(infra\/keycloak\/providers|crates\/phone-id\/vectors|crates\/otp-relay\/vectors)\// { print }' \
+        "$CACHE_TMP/manifest"
       ;;
     *)
       return 1
@@ -1052,7 +1069,7 @@ fi
 # "semua": modul, kedua skrip, dan vektor uji bersama crates/phone-id dan crates/otp-relay (di-mount ke
 # kontainer). Sejak A32-T1 modulnya ada; hilangnya pom.xml GAGAL.
 if [ -f infra/keycloak/providers/rs-wa-otp/pom.xml ]; then
-  jalankan_sidik "keycloak-provider" semua tanpa_env_git bash scripts/test/test-keycloak-provider.sh
+  jalankan_sidik "keycloak-provider" java tanpa_env_git bash scripts/test/test-keycloak-provider.sh
 else
   gagal "keycloak-provider" "infra/keycloak/providers/rs-wa-otp/pom.xml (A32-T1) tidak ada"
 fi
