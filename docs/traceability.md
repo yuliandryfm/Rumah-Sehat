@@ -423,4 +423,5 @@ Rantai audit: event korporat dipindahkan relay ke database audit dan diverifikas
 
 | Task | File kode / test |
 | --- | --- |
-| A32-T12 (bagian normalisasi) | `crates/phone-id/src/lib.rs`; `apps/rs-backend/src/modules/profile/profile_rules.rs` (ekstraksi `normalize_phone`, perilaku tetap); test `crates/phone-id/tests/vectors.rs`, vektor bersama `crates/phone-id/vectors/phone_id.json` |
+| A32-T12 (bagian normalisasi; commit b83bd8c, 6aef6b9) | `crates/phone-id/src/lib.rs` (`LoginPhone` tersamar, `expose()`); `apps/rs-backend/src/modules/profile/profile_rules.rs` (ekstraksi `normalize_phone`, perilaku tetap); test `crates/phone-id/tests/vectors.rs`, vektor bersama `crates/phone-id/vectors/phone_id.json` (termasuk vektor Unicode batas 20 karakter dengan `login_error`) |
+| A32-T3 (`otp-relay`, pengirim `static`) | `crates/otp-relay/src/{lib,challenge,limits,mac,sender,server,tls}.rs`; `apps/rs-backend/src/config.rs` (`OtpRelayConfig`, penjaga lapis 1), `apps/rs-backend/src/cli.rs` (`otp-relay`), `crates/observability/src/security.rs` (`mfa_challenge`, `mfa_relay_started`); test `crates/otp-relay/tests/{challenge,https,vectors}.rs`, `limits.rs`/`mac.rs`/`sender.rs` (unit), `config.rs::otp_relay_*`; vektor MAC bersama `crates/otp-relay/vectors/mac.json` |

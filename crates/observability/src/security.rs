@@ -291,6 +291,29 @@ pub fn email_recipient_rate_dropped(correlation_id: Uuid) {
     warn!(target: SECURITY_TARGET, event_type = "email_recipient_rate_dropped", relay_correlation_id = %correlation_id.hyphenated(), "security_event");
 }
 
+/// Permintaan tantangan faktor kedua di relay (A32-T3, ADR-032 butir 3). Semua teks dari daftar tertutup; tanpa
+/// kode, nomor, atau ID akun. Relay hanya dipanggil sesudah password benar, jadi `outcome=rate_limited` dengan
+/// `purpose=login` adalah dasar peringatan "password bocor" (KEPUTUSAN-758, docs/05-stack.md §4.3).
+pub fn mfa_challenge(
+    purpose: &'static str,
+    outcome: &'static str,
+    latency_ms: u64,
+    correlation_id: Uuid,
+) {
+    let id = correlation_id.hyphenated().to_string();
+    if matches!(outcome, "issued" | "replayed") {
+        info!(target: SECURITY_TARGET, event_type = "mfa_challenge", purpose = purpose, outcome = outcome, latency_ms = latency_ms, relay_correlation_id = %id, "security_event");
+    } else {
+        warn!(target: SECURITY_TARGET, event_type = "mfa_challenge", purpose = purpose, outcome = outcome, latency_ms = latency_ms, relay_correlation_id = %id, "security_event");
+    }
+}
+
+/// Relay menyala dengan pengirim `mode` (daftar tertutup). Kode tetap selalu dicatat sebagai peringatan (ADR-032
+/// butir 4).
+pub fn mfa_relay_started(mode: &'static str) {
+    warn!(target: SECURITY_TARGET, event_type = "mfa_relay_started", mode = mode, "security_event");
+}
+
 /// Penghitung kegagalan pencatatan event audit sejak proses mulai (US-1501 AC3 Fase 1, KEPUTUSAN-197:
 /// "menaikkan metrik penghitung"). Pengekspor metrik ke Prometheus belum ada (agen metrik
 /// `[TIDAK DIKETAHUI]`, docs/05-stack.md §4); nilainya dibaca lewat [`audit_write_failures_total`].

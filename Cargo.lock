@@ -1256,6 +1256,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "otp-relay"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "crypto",
+ "foundation",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "observability",
+ "phone-id",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1498,6 +1522,7 @@ dependencies = [
  "ledger",
  "object-storage",
  "observability",
+ "otp-relay",
  "phone-id",
  "platform-jobs",
  "pulldown-cmark",

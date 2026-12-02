@@ -127,11 +127,11 @@ Tingkat ketelitian: T1 (autentikasi, sesi, dan MFA; konfigurasi realm Keycloak; 
 
 | Butir | Isi |
 | --- | --- |
-| Permintaan | `POST /otp/v1/challenges`, header `Authorization: Bearer …` dan `Idempotency-Key` = SHA-256 atas (ID sesi autentikasi, tab, nomor urut tantangan). Badan: `realm`, `account_ref` (ID pengguna Keycloak), `recipient` (E.164), `purpose` (`login` / `enroll` / `change` / `reset`), `locale` |
-| Sukses | `201`: `salt`, `mac`, `key_id`, `expires_in_s`, `sender_mode` (`static` / `whatsapp`), `recipient_hint` (4 digit terakhir) |
+| Permintaan | `POST /otp/v1/challenges`, header `Authorization: Bearer …` dan `Idempotency-Key` = SHA-256 atas (ID sesi autentikasi, tab, nonce acak 16 byte per kirim) (KEPUTUSAN-760; semula nomor urut tantangan, yang berulang sesudah `resetFlow`). Badan: `realm`, `account_ref` (ID pengguna Keycloak), `recipient` (E.164), `purpose` (`login` / `enroll` / `change` / `reset`), `locale` |
+| Sukses | `201`: `challenge_id` (KEPUTUSAN-755), `salt`, `mac`, `key_id`, `expires_in_s`, `sender_mode` (`static` / `whatsapp`), `recipient_hint` (4 digit terakhir) |
 | Gagal | `401` token salah; `422` nomor ditolak permanen (format, bukan pengguna WhatsApp bila agen dapat mengetahuinya); `429` batas laju, dengan `retry_after_s`; `503` agen gagal sementara atau batas waktu |
 | Batas waktu | Keycloak → relay 7 detik. Gagal atau batas waktu menghasilkan pesan umum "Kode belum dapat dikirim, coba lagi", **tanpa jalan pintas** melewati faktor kedua (gagal-tertutup). Kode pemulihan tersedia hanya bagi HR yang membuatnya (butir 7.1) |
-| Idempotensi | Kunci yang sama dalam 10 menit mengembalikan hasil sama tanpa kirim ulang (cache memori per host). Kirim ulang oleh pengguna = tantangan baru dengan kunci baru |
+| Idempotensi | Kunci yang sama selama umur kode (5 menit; KEPUTUSAN-757, semula 10 menit) mengembalikan hasil sama tanpa kirim ulang (cache memori per host), dengan sisa umur dihitung dari pembuatan pertama. Klien tidak boleh menyimpan ulangan sebagai tantangan baru (hitungan percobaan tidak kembali ke nol). Kirim ulang oleh pengguna = tantangan baru dengan kunci baru |
 
 **Kontrak relay → agen WA** (adaptor `whatsapp`; agen dibangun kemudian):
 
@@ -188,7 +188,7 @@ Tingkat ketelitian: T1 (autentikasi, sesi, dan MFA; konfigurasi realm Keycloak; 
 
 **Aturan nomor belum terverifikasi (invarian, wajib diuji).** Nomor yang diketik di formulir, atau diketik ulang di layar koreksi, tetapi belum dibuktikan dengan kode:
 1. hanya boleh menjadi penerima tantangan `purpose=enroll` di `rs-wa-enroll`. Tidak untuk `login`, `change`, `reset`, pemberitahuan, pemasaran, atau tujuan lain;
-2. tidak dihitung sebagai faktor kedua: `configuredFor()` hanya melihat `rs_wa_phone` (terverifikasi), tidak pernah `rs_wa_phone_pending`. Selama belum terverifikasi, login password-saja ditolak dengan petunjuk membuka tautan di email (pendaftaran nomor hanya di sesi tautan), bukan diarahkan ke layar kode login;
+2. tidak dihitung sebagai faktor kedua: `configuredFor()` hanya melihat `rs_wa_phone` (terverifikasi), tidak pernah `rs_wa_phone_pending`. Selama belum terverifikasi, login password-saja ditolak dengan penolakan seragam yang tidak dapat dibedakan dari password salah (KEPUTUSAN-762, sejalan dengan US-103 AC2; menggantikan teks semula "dengan petunjuk membuka tautan di email", yang menjadi oracle password benar), bukan diarahkan ke layar kode login. Pendaftaran nomor hanya di sesi tautan; bantuan untuk HR ada di email aktivasi atau FAQ, bukan di layar login;
 3. tidak tampil di respons API, daftar anggota HR, backoffice, audit, atau log. Pengundang tidak dapat membacanya kembali setelah dikirim; yang tampil paling banyak 4 digit terakhir (ADR-005, ADR-010);
 4. tidak dipakai untuk pencarian, pencocokan, atau uji keunikan lintas akun (menghindari enumerasi nomor);
 5. dibuang bersama akun menunggu yang dibatalkan atau digagalkan lewat `idp_delete_orphan` (ADR-030), dan dihapus dari tabel penyangga setelah dipakai (di bawah).
@@ -226,7 +226,7 @@ Tingkat ketelitian: T1 (autentikasi, sesi, dan MFA; konfigurasi realm Keycloak; 
 
 **Pendaftaran nomor hanya di sesi tautan.**
 - Pendaftaran nomor pertama hanya boleh berjalan di sesi yang dibuka tautan aktivasi (atau tautan pemulihan, butir 7.3), bukan di login password biasa. Tanpa aturan ini, pemegang password saja dapat mengikat nomornya sendiri.
-- Akun yang password-nya sudah diatur tetapi nomornya belum terverifikasi (HR berhenti di tengah, atau tautan kedaluwarsa) diperlakukan seperti `rs_wa_reset_pending`: login password-saja ditolak dengan petunjuk membuka tautan di email. Tautan baru dikirim lewat jalur kirim ulang aktivasi yang ada (`api`, niat, `idp_send_activation`, batas laju US-101 AC2b), dengan prasyarat worker diperluas: pengguna belum punya `rs_wa_phone` terverifikasi. Apakah autentikator dapat mengirim tautan itu sendiri lewat email Keycloak `[TIDAK DIKETAHUI]`.
+- Akun yang password-nya sudah diatur tetapi nomornya belum terverifikasi (HR berhenti di tengah, atau tautan kedaluwarsa) diperlakukan seperti `rs_wa_reset_pending`: login password-saja ditolak seragam seperti password salah (KEPUTUSAN-762). Tautan baru dikirim lewat jalur kirim ulang aktivasi yang ada (`api`, niat, `idp_send_activation`, batas laju US-101 AC2b), dengan prasyarat worker diperluas: pengguna belum punya `rs_wa_phone` terverifikasi. Apakah autentikator dapat mengirim tautan itu sendiri lewat email Keycloak `[TIDAK DIKETAHUI]`.
 - "Ubah nomor WhatsApp" (AIA) hanya tersedia bila nomor terverifikasi sudah ada. Akun tanpa nomor terverifikasi tidak punya jalur itu.
 - Sisa risiko yang diterima: siapa pun yang menguasai email pada aktivasi pertama, **dan pada setiap pengiriman ulang tautan untuk akun yang nomornya belum terverifikasi**, dapat mendaftarkan nomornya. Apakah tautan aktivasi (termasuk kirim ulang) juga mengatur password, atau hanya `rs-wa-enroll` bila password sudah ada, `[TIDAK DIKETAHUI]`: ADR-030 butir 4 R1 mengusulkan tautan memuat `VERIFY_EMAIL` dan `UPDATE_PASSWORD`, dan bila itu berlaku kirim ulang berarti pemegang mailbox dapat menetapkan password sekaligus nomor. Kepercayaan awal pada email sama dengan pendaftaran TOTP sebelumnya, dibatasi batas laju kirim ulang (US-101 AC2b) dan verifikasi perusahaan oleh Verifikator. Keputusan isi tautan kirim ulang ditetapkan di A32-T5/A32-T14 dengan review keamanan.
 
