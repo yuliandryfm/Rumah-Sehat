@@ -16,6 +16,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
@@ -27,6 +28,10 @@ pub const PATH: &str = "/otp/v1/challenges";
 pub const MAX_BODY_BYTES: usize = 2048;
 /// Panjang minimum token pembawa.
 pub const MIN_BEARER_LEN: usize = 32;
+/// Batas waktu jabat tangan TLS. Koneksi yang lambat sebelum autentikasi dilepas jauh sebelum
+/// [`ServerSettings::connection_timeout`], agar slot koneksi tidak dapat ditahan murah (temuan S2 review keamanan
+/// d3ae443).
+pub const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// SHA-256 token pembawa: token mentah tidak disimpan.
 pub struct BearerKey([u8; SHA256_LEN]);
@@ -63,11 +68,24 @@ pub struct ServerSettings {
     pub max_connections: usize,
     /// Batas waktu satu koneksi, dari TLS sampai jawaban.
     pub connection_timeout: Duration,
+    /// Selang ringkasan permintaan tanpa token yang sah: satu baris security log berisi jumlahnya per selang,
+    /// bukan satu baris per permintaan (temuan S2). Jumlah selang terakhir yang belum diringkas hilang saat
+    /// relay berhenti.
+    pub unauthorized_log_interval: Duration,
 }
 
 struct Shared<S: OtpSender> {
     relay: Relay<S>,
     bearer: BearerKey,
+    /// Permintaan tanpa token yang sah sejak ringkasan terakhir.
+    unauthorized: AtomicU64,
+}
+
+fn flush_unauthorized<S: OtpSender>(shared: &Shared<S>, interval: Duration) {
+    let count = shared.unauthorized.swap(0, Ordering::Relaxed);
+    if count > 0 {
+        observability::security::mfa_challenge_unauthorized(count, interval.as_secs().max(1));
+    }
 }
 
 /// Menerima koneksi sampai future ini dibatalkan.
@@ -78,10 +96,24 @@ pub async fn serve<S: OtpSender>(
     bearer: BearerKey,
     settings: ServerSettings,
 ) {
-    let shared = Arc::new(Shared { relay, bearer });
+    let shared = Arc::new(Shared {
+        relay,
+        bearer,
+        unauthorized: AtomicU64::new(0),
+    });
     let connections = Arc::new(Semaphore::new(settings.max_connections));
+    let mut summary = tokio::time::interval(settings.unauthorized_log_interval);
+    summary.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    summary.tick().await;
     loop {
-        let Ok((tcp, _peer)) = listener.accept().await else {
+        let accepted = tokio::select! {
+            _ = summary.tick() => {
+                flush_unauthorized(&shared, settings.unauthorized_log_interval);
+                continue;
+            }
+            accepted = listener.accept() => accepted,
+        };
+        let Ok((tcp, _peer)) = accepted else {
             tracing::warn!("challenge_relay_accept_failed");
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
@@ -110,12 +142,22 @@ pub async fn serve<S: OtpSender>(
 }
 
 async fn connection<S: OtpSender>(tcp: TcpStream, tls: TlsAcceptor, shared: Arc<Shared<S>>) {
-    let Ok(stream) = tls.accept(tcp).await else {
-        tracing::info!(
-            class = "tls_handshake_failed",
-            "challenge_relay_connection_closed"
-        );
-        return;
+    let stream = match tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, tls.accept(tcp)).await {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(_)) => {
+            tracing::info!(
+                class = "tls_handshake_failed",
+                "challenge_relay_connection_closed"
+            );
+            return;
+        }
+        Err(_) => {
+            tracing::info!(
+                class = "tls_handshake_timeout",
+                "challenge_relay_connection_closed"
+            );
+            return;
+        }
     };
     let service = service_fn(move |req| {
         let shared = Arc::clone(&shared);
@@ -174,8 +216,9 @@ async fn handle<S: OtpSender>(shared: &Shared<S>, req: Request<Incoming>) -> Res
     let started = Instant::now();
     let correlation = new_id();
     // Token diperiksa sebelum rute dan badan dibaca.
+    // Tanpa token yang sah: hanya dihitung; satu ringkasan per selang (temuan S2), bukan satu baris per permintaan.
     if !shared.bearer.accepts(req.headers()) {
-        observability::security::mfa_challenge("none", "unauthorized", 0, correlation);
+        shared.unauthorized.fetch_add(1, Ordering::Relaxed);
         return error(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     if req.uri().path() != PATH || req.uri().query().is_some() || req.method() != Method::POST {

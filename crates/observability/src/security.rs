@@ -308,6 +308,13 @@ pub fn mfa_challenge(
     }
 }
 
+/// Ringkasan permintaan ke relay kode masuk tanpa token yang sah: `count` permintaan dalam selang `interval_s`
+/// detik. Satu baris per selang, bukan per permintaan, agar log tidak dapat dibanjiri sebelum autentikasi (temuan
+/// S2 review keamanan d3ae443). Tanpa alamat, header, atau isi permintaan.
+pub fn mfa_challenge_unauthorized(count: u64, interval_s: u64) {
+    warn!(target: SECURITY_TARGET, event_type = "mfa_challenge", purpose = "none", outcome = "unauthorized", count = count, interval_s = interval_s, "security_event");
+}
+
 /// Relay menyala dengan pengirim `mode` (daftar tertutup). Kode tetap selalu dicatat sebagai peringatan (ADR-032
 /// butir 4).
 pub fn mfa_relay_started(mode: &'static str) {

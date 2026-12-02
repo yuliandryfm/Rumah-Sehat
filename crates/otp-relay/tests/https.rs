@@ -7,81 +7,23 @@
     clippy::indexing_slicing
 )]
 
+mod common;
+
+use common::{Pki, raw};
 use foundation::Sensitive;
 use otp_relay::{
     BearerKey, DemoEnv, MAX_BODY_BYTES, MacKey, Relay, RelayLimits, ServerSettings, StaticSender,
     TlsSetupError, serve, server_tls,
 };
-use rustls_pki_types::pem::PemObject;
-use rustls_pki_types::{CertificateDer, ServerName};
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
 const BEARER: &str = "token-uji-0123456789-0123456789-abcdef";
 const KEY_B64: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 const ACCOUNT: &str = "01890000-0000-7000-8000-000000000001";
 const NUMBER: &str = "+6281234567890";
 const CODE: &str = "ZZ9ZZ9";
-
-struct Pki(PathBuf);
-
-impl Pki {
-    /// Sertifikat swatanda tangan EC P-256, SAN localhost, berlaku 1 hari.
-    fn generate() -> Self {
-        let mut rnd = [0u8; 8];
-        crypto::fill_random(&mut rnd).unwrap();
-        let tag: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
-        let dir = std::env::temp_dir().join(format!("rs-otp-relay-uji-{tag}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        let args = "req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.pem \
-                    -out cert.pem -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
-                    -addext basicConstraints=critical,CA:FALSE";
-        let out = Command::new("openssl")
-            .current_dir(&dir)
-            .args(args.split_whitespace())
-            .output()
-            .expect("openssl wajib ada");
-        assert!(out.status.success());
-        Self(dir)
-    }
-    fn path(&self, f: &str) -> PathBuf {
-        Path::new(&self.0).join(f)
-    }
-}
-
-impl Drop for Pki {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-async fn raw(pki: &Pki, port: u16, request: &str) -> (u16, String) {
-    let mut roots = rustls::RootCertStore::empty();
-    roots
-        .add(CertificateDer::from_pem_file(pki.path("cert.pem")).unwrap())
-        .unwrap();
-    let config = rustls::ClientConfig::builder_with_provider(crypto::tls_crypto_provider())
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    let mut s = tokio_rustls::TlsConnector::from(Arc::new(config))
-        .connect(ServerName::try_from("localhost").unwrap(), tcp)
-        .await
-        .unwrap();
-    s.write_all(request.as_bytes()).await.unwrap();
-    let mut out = Vec::new();
-    // Server boleh menutup tanpa close_notify; yang dinilai hanya isi yang sudah diterima.
-    let _ = s.read_to_end(&mut out).await;
-    let text = String::from_utf8(out).unwrap();
-    let status = text.split(' ').nth(1).unwrap().parse().unwrap();
-    (status, text)
-}
 
 fn body(realm: &str, extra: &str) -> String {
     format!(
@@ -141,6 +83,7 @@ async fn https_contract_and_logs_without_secrets() {
     let settings = ServerSettings {
         max_connections: 8,
         connection_timeout: Duration::from_secs(5),
+        unauthorized_log_interval: Duration::from_millis(100),
     };
     let server = tokio::spawn(serve(listener, tls, relay, bearer, settings));
 
@@ -226,6 +169,8 @@ async fn https_contract_and_logs_without_secrets() {
     assert_eq!(s, 429);
     assert!(t.contains("retry_after_s") && t.to_lowercase().contains("retry-after:"));
     all.push_str(&t);
+    // Ringkasan `unauthorized` ditulis per selang; tunggu satu selang lebih agar ringkasan terakhir tercatat.
+    tokio::time::sleep(Duration::from_millis(300)).await;
     server.abort();
 
     assert!(!all.contains(CODE) && !all.contains(NUMBER) && !all.contains(BEARER));

@@ -25,7 +25,7 @@ pub use mac::{MacFields, MacKey, MacKeyError};
 pub use sender::{
     DemoEnv, InvalidStaticCode, OtpSender, SendOutcome, SenderMode, StaticSender, is_code_format,
 };
-pub use server::{BearerKey, MAX_BODY_BYTES, ServerSettings, serve};
+pub use server::{BearerKey, MAX_BODY_BYTES, ServerSettings, TLS_HANDSHAKE_TIMEOUT, serve};
 pub use tls::{TlsSetupError, server_tls};
 pub use tokio_rustls::TlsAcceptor;
 
