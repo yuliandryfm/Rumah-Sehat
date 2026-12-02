@@ -1,7 +1,8 @@
 //! Pemeriksaan manifes dan konfigurasi clippy: larangan tidak boleh dilemahkan atau ditimpa per crate.
 //!
-//! Aturan `test-feature` (TD-15): fitur pembantu test (`authn/testing`, `crypto/test-keys`) tidak boleh
-//! ikut build produksi. Fitur itu hanya boleh dinyalakan lewat `[dev-dependencies]`; dependensi produksi
+//! Aturan `test-feature` (TD-15): fitur pembantu test (`authn/testing`, `crypto/test-keys`, dan
+//! `ledger-store/testing` yang membuka gerbang kolom rujukan jurnal TD-131) tidak boleh ikut build
+//! produksi. Fitur itu hanya boleh dinyalakan lewat `[dev-dependencies]`; dependensi produksi
 //! (`[dependencies]`, `[build-dependencies]`, `[target.*.…]`, `[workspace.dependencies]`) dan tabel
 //! `[features]` crate mana pun tidak boleh menyalakannya, dan fitur `default` crate pemiliknya tidak boleh
 //! memuatnya. Satu-satunya pengecualian: dependensi opsional `crypto` (fitur `test-keys`) milik crate
@@ -47,7 +48,12 @@ const CRYPTO_ONLY_DEPS: &[&str] = &["aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys"
 const VALKEY_ONLY_DEPS: &[&str] = &["redis"];
 
 /// Fitur pembantu test per paket: (paket, fitur). TD-15.
-pub const TEST_FEATURES: &[(&str, &str)] = &[("authn", "testing"), ("crypto", "test-keys")];
+/// `ledger-store/testing`: review keamanan US-803 irisan 2 (gerbang TD-131 hanya boleh terbuka di test).
+pub const TEST_FEATURES: &[(&str, &str)] = &[
+    ("authn", "testing"),
+    ("crypto", "test-keys"),
+    ("ledger-store", "testing"),
+];
 
 fn finding(file: &str, detail: &str, msg: impl Into<String>) -> Finding {
     Finding::new("manifest", file, 0, detail, msg)
