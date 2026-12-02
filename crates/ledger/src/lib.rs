@@ -358,6 +358,12 @@ pub struct PostedEntry {
 
 /// Membentuk draf jurnal asal yang seimbang dari baris masukan. `source_id` = UUID kejadian sumber (misalnya ID
 /// tangkapan pembayaran atau refund); kunci idempotensi `<entry_type>:<source_id>` dibentuk dari sini.
+///
+/// Syarat pemanggil (KEPUTUSAN-709, review keamanan US-803 irisan 2 L-1): `source_id` WAJIB `id` baris yang dibuat
+/// server di transaksi yang sama atau sebelumnya (misalnya `payment_capture.id`), tidak pernah dari body, path,
+/// query, atau header permintaan. Tipe `Uuid` tidak membuktikan asalnya; UUID dari klien memungkinkan pihak lain
+/// memakai kunci lebih dulu sehingga posting sah gagal `IdempotencyConflict`. Pengikatan ke kolom rujukan jurnal
+/// diperiksa di `ledger-store` saat kolom itu dibuat (TD-166).
 pub fn new_entry(
     entry_type: EntryType,
     source_id: Uuid,
