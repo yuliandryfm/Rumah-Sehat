@@ -19,7 +19,7 @@ Modul kritis T1 (`CLAUDE.md`, ADR-011). Perubahan manual lewat konsol admin dila
 Menerapkan dan menguji:
 
 ```sh
-docker compose -f infra/local/compose.yaml up -d --wait keycloak   # pull_policy: build membangun ulang image bila sumber berubah
+docker compose -f infra/local/compose.yaml up -d --wait keycloak   # pull_policy: build: image dibangun setiap up (SRC-1597)
 docker compose -f infra/local/compose.yaml --profile alat run --rm keycloak-config   # terapkan saja
 bash scripts/keycloak-check.sh compose     # terapkan + test ke Keycloak compose (gagal bila tidak sehat)
 bash scripts/keycloak-check.sh ephemeral   # Keycloak sekali pakai, untuk CI/verify
@@ -33,7 +33,7 @@ Mode `ephemeral` menguji jalur email ADR-026 end-to-end tanpa AWS: Keycloak (rea
 
 **Penguncian (KEPUTUSAN-792).** Image dasar memberi uid 1000 dan grup 0 (pengguna `keycloak`) izin tulis atas seluruh distribusi. Di image ini, sesudah `kc.sh build`, seluruh `/opt/keycloak` termasuk direktori itu sendiri milik root tanpa izin tulis grup dan lainnya, kecuali `data/` (milik 1000:0, dapat ditulis). Pengguna `keycloak` tidak dapat mengubah, mengganti nama, atau menambah berkas di `providers`, `conf`, `themes`, `lib` (termasuk hasil augmentasi `lib/quarkus`), dan `bin`. Akibatnya image hanya dapat dijalankan `start --optimized`: `start-dev` menulis ulang `lib/quarkus` saat start dan gagal (AccessDeniedException).
 
-- Compose lokal (`keycloak`, image `ruang-sehat/keycloak:lokal`, `pull_policy: build`, sehingga setiap `up` membangun ulang bila sumber berubah) dan `keycloak-check.sh ephemeral` menjalankan `start --optimized --http-enabled=true --hostname-strict=false`. HTTP dan `hostname-strict=false` hanya argumen lokal, tidak dibakukan di image. Tidak ada volume yang menimpa `conf`, `themes`, atau `providers`.
+- Compose lokal (`keycloak`, image `ruang-sehat/keycloak:lokal`, `pull_policy: build`: Compose membangun image pada setiap `up`, juga bila image sudah ada `[SRC-1597]`, jadi flag `--build` tidak diperlukan dan setiap `up` butuh jaringan ke Maven Central dan registry image dasar) dan `keycloak-check.sh ephemeral` menjalankan `start --optimized --http-enabled=true --hostname-strict=false`. HTTP dan `hostname-strict=false` hanya argumen lokal, tidak dibakukan di image. Tidak ada volume yang menimpa `conf`, `themes`, atau `providers`.
 - `keycloak-check` mode ephemeral membangun image saat test, merujuknya lewat ID image (bukan tag), lalu memeriksa isinya: uid 1000, JAR provider ada dan tercatat "(Persisted)" di `kc.sh show-config`, opsi build basis data dan kesehatan, kedua tema ada, `find /opt/keycloak -path /opt/keycloak/data -prune -o -writable -print` kosong, JAR/konfigurasi/tema tidak dapat ditulis, `providers`/`conf`/`themes`/`lib`/`bin` tidak dapat diganti nama. PostgreSQL sekali pakai menjadi pemilik namespace jaringan; Keycloak dan kontainer bantu bergabung ke namespace itu.
 - Rencana, belum ada: opsi runtime staging dan production (hostname, header proxy di belakang Caddy, TLS) di A32-T9/EN-15; build image di CI, pemindaian Trivy/osv, push GHCR, rujukan digest, dan tanda tangan cosign di EN-15 untuk semua image (KEPUTUSAN-791, TD-171).
 - Build image butuh jaringan ke Maven Central (artefak diperiksa daftar checksum) dan registry image dasar.

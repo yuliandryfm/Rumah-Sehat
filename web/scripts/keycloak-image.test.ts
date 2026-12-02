@@ -51,6 +51,9 @@ function periksaDockerfile(teks: string, mavenImage: string, jar: string): strin
     if (/^(ADD|ARG|ONBUILD|VOLUME)\s/i.test(i)) galat.push(`instruksi terlarang: ${i}`);
     if (/\b(curl|wget)\b/.test(i)) galat.push(`unduhan di luar Maven: ${i}`);
     if (/^ENV\s/i.test(i) && /PASSWORD|SECRET|TOKEN|_KEY/i.test(i)) galat.push(`rahasia di ENV: ${i}`);
+    // RUN --mount dapat memasang isi image lain lewat `from=` tanpa melewati aturan --from di bawah; tidak dipakai,
+    // jadi dilarang seluruhnya (catatan N2 review ulang A32-T2).
+    if (/(^|\s)--mount(=|\s)/.test(i)) galat.push(`RUN --mount terlarang: ${i}`);
     if (/-Daether\.|--settings|-Dmaven\.wagon|\s-o\s|--offline|-Dmaven\.resolver/.test(i)) {
       galat.push(`opsi Maven yang dapat melonggarkan kunci checksum: ${i}`);
     }
@@ -106,6 +109,21 @@ function periksaDockerfile(teks: string, mavenImage: string, jar: string): strin
   return galat;
 }
 
+/**
+ * Kunci keycloak.conf yang menyentuh HTTP, hostname, atau proxy; kosong bila tidak ada. Opsi itu hanya argumen lokal
+ * (KEPUTUSAN-792) atau milik A32-T9/EN-15 untuk staging dan production (TD-171), tidak pernah dibakukan di image
+ * lewat keycloak.conf yang disalin sebelum `kc.sh build` (catatan N1 review ulang A32-T2).
+ */
+function periksaKonfigurasi(teks: string): string[] {
+  return teks
+    .split("\n")
+    .map((b) => b.trim())
+    .filter((b) => b !== "" && !b.startsWith("#"))
+    .map((b) => (b.split("=")[0] ?? "").trim())
+    .filter((kunci) => /^(http|https|hostname|proxy)(-|$)/.test(kunci))
+    .map((kunci) => `opsi ${kunci} di keycloak.conf`);
+}
+
 /** Galat bagian layanan `keycloak` di compose lokal; kosong bila sesuai. */
 function periksaCompose(teks: string): string[] {
   const galat: string[] = [];
@@ -154,11 +172,35 @@ describe("Dockerfile image Keycloak kustom", () => {
     ["tema korporat tidak disalin", (t: string) => t.replace("COPY themes/ruang-sehat-korporat /opt/keycloak/themes/ruang-sehat-korporat\n", ""), "tema ruang-sehat-korporat"],
     ["penguncian dibuang", (t: string) => t.replace("    && chmod -R go-w /opt/keycloak \\\n", ""), "penguncian /opt/keycloak"],
     ["penguncian sebelum kc.sh build", (t: string) => t.replace("RUN /opt/keycloak/bin/kc.sh build\n", "").replace("    && chmod -R u+rwX,g+rwX /opt/keycloak/data\n", "    && chmod -R u+rwX,g+rwX /opt/keycloak/data\nUSER 1000\nRUN /opt/keycloak/bin/kc.sh build\n"), "penguncian /opt/keycloak"],
+    ["RUN --mount dari image lain", (t: string) => t.replace("RUN /opt/keycloak/bin/kc.sh build\n", "RUN --mount=type=bind,from=docker.io/x/y:latest,target=/m true\nRUN /opt/keycloak/bin/kc.sh build\n"), "RUN --mount terlarang"],
     ["COPY dari image jarak jauh tanpa digest", (t: string) => t.replace("RUN /opt/keycloak/bin/kc.sh build\n", "COPY --from=docker.io/x/y:latest /a /opt/keycloak/providers/\nRUN /opt/keycloak/bin/kc.sh build\n"), "--from tanpa tahap atau digest"],
   ])("merah: %s", (_nama, ubah, pesan) => {
     const diubah = ubah(dockerfile);
     expect(diubah).not.toBe(dockerfile);
     expect(periksaDockerfile(diubah, mavenImage, jar).join("\n")).toContain(pesan);
+  });
+});
+
+describe("keycloak.conf yang dibakukan di image", () => {
+  const konfigurasi = baca("infra/keycloak/keycloak.conf");
+  test("tanpa opsi HTTP, hostname, atau proxy", () => {
+    expect(periksaKonfigurasi(konfigurasi)).toEqual([]);
+  });
+
+  test.each([
+    ["http-enabled"],
+    ["http-port"],
+    ["https-port"],
+    ["hostname"],
+    ["hostname-strict"],
+    ["proxy-headers"],
+  ])("merah: %s", (kunci) => {
+    expect(periksaKonfigurasi(`${konfigurasi}\n${kunci}=x\n`)).toEqual([`opsi ${kunci} di keycloak.conf`]);
+    expect(periksaKonfigurasi(`${konfigurasi}\n  ${kunci} = x\n`)).toEqual([`opsi ${kunci} di keycloak.conf`]);
+  });
+
+  test("komentar dan opsi lain tidak ditolak", () => {
+    expect(periksaKonfigurasi("# http-enabled=true\nspi-events-listener--email--include-events=UPDATE_PASSWORD\n")).toEqual([]);
   });
 });
 

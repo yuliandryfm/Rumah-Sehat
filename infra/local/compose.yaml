@@ -95,8 +95,9 @@ services:
 
   # Keycloak atas image kustom (A32-T2, KEPUTUSAN-791, KEPUTUSAN-792): infra/keycloak/Dockerfile memuat
   # provider rs-wa-otp, keycloak.conf (parameter Argon2), dan tema; image dasar Keycloak dipin digest di Dockerfile.
-  # Perubahan tema, konfigurasi, atau provider butuh build ulang:
-  #   docker compose -f infra/local/compose.yaml up -d --build keycloak
+  # pull_policy: build: Compose membangun image pada setiap `up`, juga bila image sudah ada (docs/sources.md SRC-1597),
+  # sehingga perubahan tema, konfigurasi, atau provider ikut tanpa flag --build; setiap `up` butuh jaringan ke Maven
+  # Central dan registry image dasar.
   # Realm sebagai kode (F1-T31) diterapkan layanan `keycloak-config` di bawah.
   keycloak:
     build:

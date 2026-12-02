@@ -265,6 +265,11 @@ else
     done
     printf "%s\n" "$konfig" | grep -qE "kc\.provider\.file\.rs-wa-otp\.jar\.last-modified = +[0-9]+ \(Persisted\)" ||
       { echo "provider tidak tercatat di build" >&2; exit 1; }
+    # Opsi HTTP, hostname, dan proxy hanya argumen saat start, tidak pernah dibakukan di build (catatan N1 review
+    # ulang A32-T2; test teks web/scripts/keycloak-image.test.ts menjaga keycloak.conf).
+    if printf "%s\n" "$konfig" | grep -E "kc\.(http|https|hostname|proxy)(-[a-z0-9.-]*)? = .*\(Persisted\)" >&2; then
+      echo "opsi HTTP/hostname/proxy dibakukan di build" >&2; exit 1
+    fi
   ' >"$KERJA/kc-image-isi.log" 2>&1; then
     echo "GAGAL: isi image Keycloak kustom di luar acuan:" >&2
     cat "$KERJA/kc-image-isi.log" >&2
