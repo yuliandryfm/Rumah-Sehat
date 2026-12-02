@@ -1,7 +1,7 @@
 //! Handler perusahaan dibuatkan Verifikator (`POST /backoffice/v1/corporate-clients`, F1-T105; US-1903).
 //! Kebijakan: sub-peran Verifikator (`policy.rs`); token, status akun, sesi, dan sub-peran ditegakkan
 //! middleware crate `authz` sebelum handler (sub-peran lain `403`, realm lain termasuk HR realm `korporat`
-//! `401`). Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-023;
+//! `401`). Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-034;
 //! teks galat pustaka (serde, sqlx) tidak pernah diteruskan karena isian memuat NPWP (Terbatas) dan email.
 
 use super::api::{
@@ -11,7 +11,7 @@ use super::api::{
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::{PolicyRouter, Principal};
 use axum::Extension;
 use axum::extract::Json;
@@ -124,18 +124,13 @@ impl From<CreatedCorporateClientView> for CorporateClientCreatedDto {
     }
 }
 
-/// Bentuk dokumentasi respons pembuatan perusahaan.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct CorporateClientCreatedEnvelope {
-    #[schema(example = "2010000")]
-    response_code: String,
-    #[schema(example = "Berhasil dibuat")]
-    response_description: String,
-    data: CorporateClientCreatedDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons pembuatan perusahaan.
+    CorporateClientCreatedEnvelope {
+        data: CorporateClientCreatedDto,
+        created
+    }
+);
 
 fn body_error(e: &JsonRejection) -> CorporateError {
     match e {
@@ -167,14 +162,14 @@ fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
     request_body(content = CorporateClientCreateRequest, content_type = "application/json"),
     responses(
         (status = 201, description = "Perusahaan Aktif dibuat; undangan HR diproses.", body = CorporateClientCreatedEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090110: NIB sudah dipakai perusahaan Aktif (US-1903 AC4, diubah CR-035). 4090111: email HR sudah dipakai akun lain di realm korporat.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3110: NIB sudah dipakai perusahaan Aktif (US-1903 AC4, diubah CR-035). 3111: email HR sudah dipakai akun lain di realm korporat.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn create_corporate_client(

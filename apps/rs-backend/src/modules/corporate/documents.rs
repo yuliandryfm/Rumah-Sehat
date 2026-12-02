@@ -179,7 +179,7 @@ pub(super) async fn overview(
 
 /// Membaca profil, dokumen aktif, dan alasan penolakan perusahaan `client_id` lalu menyusun ringkasan. Dipakai
 /// juga di dalam transaksi yang mengunci baris perusahaan (respons konfirmasi dan pengajuan ulang dibangun dari
-/// data di dalam transaksi, review T1 F1-T102). Status di luar Menunggu verifikasi/Ditolak = `4090112`.
+/// data di dalam transaksi, review T1 F1-T102). Status di luar Menunggu verifikasi/Ditolak = `3112`.
 async fn read_overview(
     conn: &mut sqlx::PgConnection,
     client_id: Uuid,
@@ -532,11 +532,11 @@ pub(super) async fn confirm(
 /// Pengajuan ulang setelah ditolak (US-1902 AC3, F1-T102b, TD-47 a; keputusan user Q14=A): HR perusahaan
 /// Ditolak menekan "Ajukan ulang" setelah memperbaiki dokumen. Satu transaksi `in_audited_tx`: kunci baris
 /// perusahaan (berurutan dengan unggahan dokumen dan keputusan Verifikator yang mengunci baris yang sama), status
-/// diperiksa ulang (`domain::may_resubmit`), ketiga dokumen wajib ada (`4090115`, pola Q8), lalu status kembali
+/// diperiksa ulang (`domain::may_resubmit`), ketiga dokumen wajib ada (`3115`, pola Q8), lalu status kembali
 /// "Menunggu verifikasi" dengan `submission_round` + 1 dan `submitted_at` baru (`UPDATE ... WHERE status =
 /// 'rejected' AND submission_round = $n` wajib mengubah tepat satu baris), bersama E-10
 /// `corporate_verification_resubmitted` (status dan putaran; tanpa data perusahaan). Pengajuan ulang ganda (klik
-/// dua kali) = yang kedua `4090001` tanpa efek. Jalur status mengikuti pola keputusan Verifikator
+/// dua kali) = yang kedua `3005` tanpa efek. Jalur status mengikuti pola keputusan Verifikator
 /// (`verification.rs`: kolom status Master + kunci baris, bukan `status-flow`, karena skema F1-T98 tidak memakai
 /// pasangan `_status_event`/`_state`).
 ///
@@ -581,7 +581,7 @@ async fn resubmit_with(
     // Validasi isian koreksi: galat masukan (422), tanpa efek dan tanpa event aksi (bukan penolakan aturan).
     let correction = input.map(correction::validate).transpose()?;
     let corrected = correction.is_some();
-    // Gerbang cepat dari cakupan sesi: Aktif = 4090112 (seperti endpoint dokumen lain), Menunggu = 4090001.
+    // Gerbang cepat dari cakupan sesi: Aktif = 3112 (seperti endpoint dokumen lain), Menunggu = 3005.
     gate(scope)?;
     let context = audit_context(scope, ip);
     if !may_resubmit(scope.client_status()) {
@@ -733,8 +733,8 @@ async fn resubmit_with(
     }
 }
 
-/// Pengajuan ulang yang ditolak aturan (dokumen belum lengkap `4090115`, atau sudah diajukan/bukan Ditolak
-/// `4090001`): E-10 hasil gagal di transaksi tersendiri, dicoba ulang, tanpa mengubah jawaban (coding-standards
+/// Pengajuan ulang yang ditolak aturan (dokumen belum lengkap `3115`, atau sudah diajukan/bukan Ditolak
+/// `3005`): E-10 hasil gagal di transaksi tersendiri, dicoba ulang, tanpa mengubah jawaban (coding-standards
 /// §4.4 butir 3; F1-T109, KEPUTUSAN-383). Bila permintaan membawa koreksi data (CR-036), aksi koreksi juga
 /// tercatat gagal dengan alasan yang sama (KEPUTUSAN-411), tanpa field.
 async fn record_refused_resubmission(

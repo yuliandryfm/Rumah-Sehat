@@ -1,4 +1,4 @@
-import { createBackofficeClient } from "@rs/api-client";
+import { createBackofficeClient, RC, bacaData, bacaHalaman, bacaItems } from "@rs/api-client";
 import { galat, BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
 import type {
   AlasanTolakPerusahaan,
@@ -14,24 +14,24 @@ import type {
 export type { Gagal, Hasil };
 
 /** Kode 403 BFF untuk penolakan CSRF/Origin (`web/packages/bff-auth/src/http.ts`): bukan soal sub-peran. */
-export const KODE_CSRF_DITOLAK = "4030101";
+export const KODE_CSRF_DITOLAK = RC.csrfDitolak;
 
 /** Kode 409 pembuatan perusahaan (`docs/05-response-codes.md`, US-1903 AC1/AC4). */
-export const KODE_NIB_TERDAFTAR = "4090110";
-export const KODE_EMAIL_HR_DIPAKAI = "4090111";
+export const KODE_NIB_TERDAFTAR = RC.nibTerdaftar;
+export const KODE_EMAIL_HR_DIPAKAI = RC.emailHrDipakai;
 /** 409: persetujuan sebelum NIB, NPWP, dan bukti kewenangan lengkap (F1-T102). */
-export const KODE_DOKUMEN_BELUM_LENGKAP = "4090113";
+export const KODE_DOKUMEN_BELUM_LENGKAP = RC.dokumenBelumLengkap;
 /** 409: dokumen berubah sejak detail dilihat; muat ulang lalu putuskan kembali (F1-T102). */
-export const KODE_DOKUMEN_BERUBAH = "4090114";
+export const KODE_DOKUMEN_BERUBAH = RC.dokumenBerubah;
 /** 409: NIB sudah dipakai perusahaan Aktif lain; pengajuan tidak dapat disetujui (CR-035). */
-export const KODE_NIB_DIPAKAI_AKTIF = "4090116";
+export const KODE_NIB_DIPAKAI_AKTIF = RC.nibDipakaiAktif;
 
-/** Teks per `response_code` (409 `4090001` US-1902 AC4; 403 `4030101` dari BFF). */
+/** Teks per kode respons (409 `RC.konflikStatus` US-1902 AC4; 403 `RC.csrfDitolak` dari BFF). */
 const PESAN_KODE: Record<string, string> = {
   [KODE_CSRF_DITOLAK]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
   [KODE_NIB_TERDAFTAR]: "NIB sudah terdaftar. Hubungi Layanan Pelanggan bila perusahaan ini belum pernah didaftarkan.",
   [KODE_EMAIL_HR_DIPAKAI]: "Email HR sudah dipakai akun lain di portal perusahaan. Gunakan email HR yang lain.",
-  "4090001": "Pengajuan sudah diputuskan Verifikator lain. Keputusan pertama yang tersimpan yang berlaku.",
+  [RC.konflikStatus]: "Pengajuan sudah diputuskan Verifikator lain. Keputusan pertama yang tersimpan yang berlaku.",
   [KODE_DOKUMEN_BELUM_LENGKAP]: "Dokumen belum lengkap. NIB, NPWP, dan bukti kewenangan wajib ada sebelum disetujui.",
   [KODE_NIB_DIPAKAI_AKTIF]:
     "NIB sudah dipakai perusahaan Aktif lain, jadi pengajuan ini tidak dapat disetujui. Periksa kepemilikan NIB; bila tidak berhak, tolak dengan alasan yang sesuai.",
@@ -96,20 +96,16 @@ export function buatKlienPerusahaan(csrfToken: string, opsi: OpsiKlien = {}): Kl
       return galatPerusahaan(503, null);
     }
     if (!r.response.ok) return galatPerusahaan(r.response.status, r.error);
-    const amplop = (typeof r.data === "object" && r.data !== null ? r.data : {}) as { data?: unknown };
-    return { ok: true, data: ambil(amplop.data, r) };
+    return { ok: true, data: ambil(bacaData(r.data), r) };
   };
   const path = (id: string) => ({ params: { path: { corporate_client_id: id } } });
   return {
     antrean: (cursor) =>
       kerjakan(
         c.GET("/backoffice/v1/corporate-verifications", { params: { query: { limit: 20, ...(cursor === undefined ? {} : { cursor }) } } }),
-        (d, r) => {
-          const meta = (r.data as { meta?: { has_more: boolean; next_cursor?: string | null } }).meta ?? { has_more: false };
-          return { items: (d ?? []) as ItemAntreanPerusahaan[], hasMore: meta.has_more, nextCursor: meta.next_cursor ?? null };
-        },
+        (_d, r) => bacaHalaman<ItemAntreanPerusahaan>(r.data),
       ),
-    alasan: () => kerjakan(c.GET("/backoffice/v1/corporate-verification-reasons"), (d) => (d ?? []) as AlasanTolakPerusahaan[]),
+    alasan: () => kerjakan(c.GET("/backoffice/v1/corporate-verification-reasons"), (_d, r) => bacaItems(r.data) as readonly AlasanTolakPerusahaan[]),
     detail: (id) => kerjakan(c.GET("/backoffice/v1/corporate-verifications/{corporate_client_id}", path(id)), (d) => d as DetailPerusahaan),
     dokumenUrl: (id, jenis) =>
       kerjakan(

@@ -20,7 +20,7 @@ Hanya untuk kode server. Komponen klien tidak boleh mengimpor paket ini.
 
 | Berkas | Isi |
 | --- | --- |
-| `src/http.ts` | Envelope ADR-023 + kode registry (`4030101` baru di `docs/05-response-codes.md` §6), header `no-store`, ID korelasi, cookie `__Host-` `[SRC-408]` `[SRC-597]`, pengaman `return_to` |
+| `src/http.ts` | Envelope ADR-034 + kode registry (`2005` di `docs/05-response-codes.md` §6), header `no-store`, ID korelasi, cookie `__Host-` `[SRC-408]` `[SRC-597]`, pengaman `return_to` |
 | `src/csrf.ts` | Token synchronizer per sesi lewat header `X-CSRF-Token` (formulir keluar: field `csrf_token`), perbandingan waktu-konstan, ditambah pemeriksaan `Sec-Fetch-Site`/`Origin` `[SRC-595]` (KEPUTUSAN-269) |
 | `src/refresh.ts` | Penyegaran token akses di server, satu penyegar per sesi (kunci Valkey) |
 | `src/routes.ts` | Route Handler: `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/session` (status, tidak dihitung aktivitas), `POST /auth/session/extend` ("Tetap masuk"), dan `/bff/<path>` (proxy ke API Rust dengan Bearer di server) `[SRC-596]` |

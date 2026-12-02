@@ -1,11 +1,11 @@
-import { createBackofficeClient } from "@rs/api-client";
+import { createBackofficeClient, RC, bacaData, bacaGalat, bacaHalaman } from "@rs/api-client";
 import { BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
 import { queryDariFilter, type DetailAudit, type FilterAudit, type ItemAudit, type StatusSinkron } from "./model.ts";
 
 export type { Gagal, Hasil };
 
 /** Kode 403 BFF untuk penolakan CSRF/Origin (`web/packages/bff-auth/src/http.ts`): bukan soal sub-peran. */
-export const KODE_CSRF_DITOLAK = "4030101";
+export const KODE_CSRF_DITOLAK = RC.csrfDitolak;
 
 const PESAN_STATUS: Record<number, string> = {
   401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
@@ -17,12 +17,12 @@ const PESAN_STATUS: Record<number, string> = {
 };
 
 /**
- * Galat dari envelope RFC 9457 (ADR-023). Teks dipilih dari kode dan status, bukan dari isi respons mentah, dan isi
+ * Galat dari respons API (ADR-034). Teks dipilih dari kode dan status, bukan dari isi respons mentah, dan isi
  * galat tidak pernah dicatat ke console (isi audit log memuat ID aktor dan subjek data).
  */
 export function galatAudit(status: number, badan: unknown): Gagal {
-  const b = (typeof badan === "object" && badan !== null ? badan : {}) as { response_code?: unknown };
-  const kode = typeof b.response_code === "string" ? b.response_code : null;
+  const g = bacaGalat(badan);
+  const kode = g.kode;
   const pesan =
     kode === KODE_CSRF_DITOLAK
       ? "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi."
@@ -83,8 +83,7 @@ export function buatKlienAudit(csrfToken: string, opsi: OpsiKlien = {}): KlienAu
       return galatAudit(503, null);
     }
     if (!r.response.ok) return galatAudit(r.response.status, r.error);
-    const amplop = (typeof r.data === "object" && r.data !== null ? r.data : {}) as { data?: unknown };
-    return { ok: true, data: ambil(amplop.data, r) };
+    return { ok: true, data: ambil(bacaData(r.data), r) };
   };
   return {
     bolehEkspor: () => kerjakan(c.GET("/backoffice/v1/audit-export/access"), () => true),
@@ -114,10 +113,7 @@ export function buatKlienAudit(csrfToken: string, opsi: OpsiKlien = {}): KlienAu
             },
           },
         }),
-        (d, r) => {
-          const meta = (r.data as { meta?: { has_more: boolean; next_cursor?: string | null } }).meta ?? { has_more: false };
-          return { items: (d ?? []) as ItemAudit[], hasMore: meta.has_more, nextCursor: meta.next_cursor ?? null };
-        },
+        (_d, r) => bacaHalaman<ItemAudit>(r.data),
       ),
     detail: (id) => kerjakan(c.GET("/backoffice/v1/audit-events/{event_id}", { params: { path: { event_id: id } } }), (d) => d as DetailAudit),
     sinkron: () => kerjakan(c.GET("/backoffice/v1/audit-sync-status"), (d) => d as StatusSinkron),

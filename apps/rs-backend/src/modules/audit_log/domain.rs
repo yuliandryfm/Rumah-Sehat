@@ -182,7 +182,7 @@ pub(super) fn parse_filter(raw: &RawFilter) -> Result<EventFilter, Vec<FieldErro
     })
 }
 
-/// Teks kursor untuk `meta.next_cursor`: `<seq>.<event_id>`.
+/// Teks kursor untuk `data.next_cursor`: `<seq>.<event_id>`.
 pub(super) fn encode_cursor(c: &DescCursor) -> String {
     format!("{}.{}", c.seq, c.event_id.hyphenated())
 }

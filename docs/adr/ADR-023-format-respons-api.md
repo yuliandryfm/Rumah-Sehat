@@ -1,6 +1,6 @@
 # ADR-023: Envelope respons API dengan `response_code` 7 digit, dengan kode HTTP tetap dipakai
 
-Status: Diterima (gate Tahap 4, 2026-11-18 `[USER] T4-G5`)
+Status: Digantikan ADR-034 (KEPUTUSAN-739, CR-050, 2026-12-01). Semula: Diterima (gate Tahap 4, 2026-11-18 `[USER] T4-G5`)
 Tanggal: 2026-11-18
 
 ## Konteks

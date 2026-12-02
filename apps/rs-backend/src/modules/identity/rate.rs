@@ -1,5 +1,5 @@
 //! Batas laju terdistribusi pendaftaran pasien dan kirim ulang verifikasi (F1-T50/F1-T51; US-101 AC2b "lebih dari 30
-//! permintaan per 60 menit dari satu alamat IP dijawab `4290001`"; review keamanan S2, KEPUTUSAN-497).
+//! permintaan per 60 menit dari satu alamat IP dijawab `1006`"; review keamanan S2, KEPUTUSAN-497).
 //!
 //! Penghitung jendela tetap di Valkey (`incr_with_ttl`, pola kuota email `quota.rs`), sehingga batas berlaku untuk
 //! semua instans `api`. Tiga lapis per rute:

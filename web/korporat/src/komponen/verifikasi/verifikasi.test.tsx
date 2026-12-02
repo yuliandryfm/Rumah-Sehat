@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as halaman from "../../app/(terautentikasi)/verifikasi/page.tsx";
@@ -35,7 +37,7 @@ const ringkasan = (o: Partial<Ringkasan> = {}): Ringkasan => ({
 const DITOLAK = ringkasan({ status: "rejected", complete: true, rejection_reason: "authority_proof_insufficient", documents: DOK_LENGKAP });
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
-const gagal = (status: number, kode?: string) => Promise.resolve(galat(status, kode === undefined ? {} : { response_code: kode }));
+const gagal = (status: number, kode?: string) => Promise.resolve(galat(status, kode === undefined ? {} : amplopGalat(kode)));
 
 function klien(o: Partial<KlienVerifikasi> = {}, r: Ringkasan = ringkasan()): KlienVerifikasi {
   return {
@@ -225,12 +227,12 @@ describe("StatusVerifikasi: Ditolak dan ajukan ulang (KR-10, US-1902 AC3)", () =
   });
 
   test.each([
-    ["4090115", /Dokumen belum lengkap/],
-    ["4090001", /sudah menunggu verifikasi/],
-    ["4090112", /sudah Aktif/],
-    ["4030101", /Muat ulang halaman/],
+    [RC.ajukanUlangBelumLengkap, /Dokumen belum lengkap/],
+    [RC.konflikStatus, /sudah menunggu verifikasi/],
+    [RC.dokumenTidakDapatDikelola, /sudah Aktif/],
+    [RC.csrfDitolak, /Muat ulang halaman/],
   ])("negatif: server menolak %s → pesan di dekat tombol, layar tetap", async (kode, pesan) => {
-    const status = kode === "4030101" ? 403 : 409;
+    const status = kode === RC.csrfDitolak ? 403 : 409;
     render(<StatusVerifikasi csrfToken="t" klien={klien({ ajukanUlang: () => gagal(status, kode) }, DITOLAK)} />);
     fireEvent.click(await screen.findByRole("button", { name: "Ajukan ulang" }));
     const el = await screen.findByText(pesan);
@@ -241,7 +243,7 @@ describe("StatusVerifikasi: Ditolak dan ajukan ulang (KR-10, US-1902 AC3)", () =
 
   test("negatif: sesi berakhir saat mengajukan (401) → dialihkan ke /auth/login", async () => {
     const arahkan = vi.fn();
-    render(<StatusVerifikasi csrfToken="t" klien={klien({ ajukanUlang: () => gagal(401, "4010001") }, DITOLAK)} arahkan={arahkan} />);
+    render(<StatusVerifikasi csrfToken="t" klien={klien({ ajukanUlang: () => gagal(401, RC.belumLogin) }, DITOLAK)} arahkan={arahkan} />);
     fireEvent.click(await screen.findByRole("button", { name: "Ajukan ulang" }));
     await waitFor(() => {
       expect(arahkan).toHaveBeenCalledWith("/auth/login");
@@ -265,7 +267,7 @@ describe("StatusVerifikasi: keadaan lain", () => {
     ]);
   });
 
-  test("perusahaan Aktif (4090112 saat memuat) → badge Aktif dan tautan ke Beranda, tanpa isian unggah", async () => {
+  test("perusahaan Aktif (3112 saat memuat) → badge Aktif dan tautan ke Beranda, tanpa isian unggah", async () => {
     render(<StatusVerifikasi csrfToken="t" klien={klien({ muat: () => ok({ jenis: "aktif" as const }) })} />);
     expect(await screen.findByText("Perusahaan Anda sudah terverifikasi")).toBeDefined();
     expect(screen.getByText("Aktif")).toBeDefined();
@@ -286,8 +288,8 @@ describe("StatusVerifikasi: keadaan lain", () => {
     });
   });
 
-  test("negatif: akun nonaktif (401 4010002) → layar akun nonaktif", async () => {
-    render(<StatusVerifikasi csrfToken="t" klien={klien({ muat: () => gagal(401, "4010002") })} />);
+  test("negatif: akun nonaktif (401 2004) → layar akun nonaktif", async () => {
+    render(<StatusVerifikasi csrfToken="t" klien={klien({ muat: () => gagal(401, RC.akunNonaktif) })} />);
     expect(await screen.findByRole("heading", { level: 1, name: "Akun nonaktif" })).toBeDefined();
   });
 
@@ -420,7 +422,7 @@ describe("StatusVerifikasi: koreksi data perusahaan saat Ditolak (CR-036, Q20 = 
       Promise.resolve({
         ok: false as const,
         status: 422,
-        kode: "4220001",
+        kode: RC.dataTidakValid,
         pesan: "Ada data perusahaan yang perlu diperbaiki. Periksa pesan di setiap isian.",
         isian: { nib: "NIB harus tepat 13 angka", tidak_dikenal: "x" },
       }),
@@ -439,10 +441,10 @@ describe("StatusVerifikasi: koreksi data perusahaan saat Ditolak (CR-036, Q20 = 
   });
 
   test.each([
-    ["4090001", 409, /sudah menunggu verifikasi/],
-    ["4030101", 403, /Muat ulang halaman/],
+    [RC.konflikStatus, 409, /sudah menunggu verifikasi/],
+    [RC.csrfDitolak, 403, /Muat ulang halaman/],
   ])("negatif: koreksi ditolak server %s → pesan di dekat tombol, isian tetap", async (kode, status, pesan) => {
-    const koreksi = () => Promise.resolve({ ...galat(status, { response_code: kode }), isian: {} });
+    const koreksi = () => Promise.resolve({ ...galat(status, amplopGalat(kode)), isian: {} });
     render(<StatusVerifikasi csrfToken="t" klien={klien({ koreksiDanAjukanUlang: koreksi }, DITOLAK)} />);
     await screen.findByText("Pengajuan ditolak");
     fireEvent.change(isian("Telepon kantor"), { target: { value: "021-2222222" } });
@@ -453,7 +455,7 @@ describe("StatusVerifikasi: koreksi data perusahaan saat Ditolak (CR-036, Q20 = 
 
   test("negatif: sesi kedaluwarsa saat koreksi (401) → dialihkan ke /auth/login", async () => {
     const arahkan = vi.fn();
-    const koreksi = () => Promise.resolve({ ...galat(401, { response_code: "4010001" }), isian: {} });
+    const koreksi = () => Promise.resolve({ ...galat(401, amplopGalat(RC.belumLogin)), isian: {} });
     render(<StatusVerifikasi csrfToken="t" klien={klien({ koreksiDanAjukanUlang: koreksi }, DITOLAK)} arahkan={arahkan} />);
     await screen.findByText("Pengajuan ditolak");
     fireEvent.change(isian("Alamat kantor"), { target: { value: "Jl. Koreksi No. 2" } });

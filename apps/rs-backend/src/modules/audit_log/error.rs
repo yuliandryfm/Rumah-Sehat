@@ -59,11 +59,11 @@ mod tests {
     #[test]
     fn errors_map_to_registered_codes() {
         let cases = [
-            (AuditLogError::Validation(vec![]), "4220001"),
-            (AuditLogError::RateLimited, "4290001"),
-            (AuditLogError::NotFound, "4040001"),
-            (AuditLogError::Unavailable, "5030001"),
-            (AuditLogError::Internal("x"), "5000001"),
+            (AuditLogError::Validation(vec![]), "1001"),
+            (AuditLogError::RateLimited, "1006"),
+            (AuditLogError::NotFound, "3001"),
+            (AuditLogError::Unavailable, "9003"),
+            (AuditLogError::Internal("x"), "9001"),
         ];
         for (e, code) in cases {
             assert_eq!(e.response_code().as_str(), code);

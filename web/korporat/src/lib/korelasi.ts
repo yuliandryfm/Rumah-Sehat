@@ -6,7 +6,7 @@ export function idKorelasi(masuk: string | null): string {
 }
 
 /**
- * Kode referensi untuk layar galat (KEPUTUSAN-172, ADR-023): `correlation_id` bila ada pada galat,
+ * Kode referensi untuk layar galat (KEPUTUSAN-172, ADR-034): `correlation_id` bila ada pada galat,
  * selain itu `digest` galat Next.js (hanya galat render server; bukan `correlation_id` respons API).
  * Nilai disaring (huruf, angka, strip; 6-64 karakter) supaya tidak pernah menampilkan teks galat.
  */

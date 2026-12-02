@@ -7,7 +7,7 @@
 //! Skenario: pasien membuat tiket (status Baru, nomor `TK-YYMMDD-XXXXXX`, teks terenkripsi di database) dan
 //! hanya melihat tiketnya sendiri (tiket pasien lain = 404 identik dengan tiket tidak ada, juga untuk balasan
 //! dan cursor); antrean terlama lebih dulu dengan filter dan halaman; tabel transisi status (tidak sah = 409);
-//! pembukaan kembali tepat dalam 7 hari menurut Clock (lewat 1 detik = 4091101, tanpa efek); balasan pasien saat
+//! pembukaan kembali tepat dalam 7 hari menurut Clock (lewat 1 detik = 3701, tanpa efek); balasan pasien saat
 //! "Menunggu pasien"; balasan staf, penerusan ke rekanan, dan catatan tanggapan rekanan; pesan pasien tidak
 //! pernah terlihat rekanan (DB menolak, tampilan staf, pasien tidak melihat catatan rekanan); penolakan akses
 //! (tanpa token, realm lain, sub-peran selain Layanan Pelanggan termasuk Super Admin, semua endpoint); validasi
@@ -47,10 +47,10 @@ use valkey_support::ValkeyContainer;
 const T0: OffsetDateTime = datetime!(2027-01-10 03:00:00 UTC);
 const STAFF: &str = "/backoffice/v1/complaints";
 const OWN: &str = "/patient/v1/complaints";
-const NOT_FOUND: &str = "4040001";
-const CONFLICT: &str = "4090001";
-const WINDOW_ELAPSED: &str = "4091101";
-const INVALID: &str = "4220001";
+const NOT_FOUND: &str = "3001";
+const CONFLICT: &str = "3005";
+const WINDOW_ELAPSED: &str = "3701";
+const INVALID: &str = "1001";
 
 struct Fixture {
     pool: PgPool,
@@ -308,14 +308,14 @@ async fn e05_payloads(ticket: Uuid, action: &str) -> Vec<Value> {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"]
+    r.json()["metadata"]["rc"]
         .as_str()
         .unwrap_or_default()
         .to_string()
 }
 
 fn ids(r: &Resp) -> Vec<String> {
-    r.json()["data"]
+    r.json()["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -335,16 +335,16 @@ async fn whole_queue(f: &Fixture, token: &str, query: &str) -> Vec<(String, Stri
         let r = f.get(&path, token).await;
         assert_eq!(r.status, 200, "{}", r.body);
         let j = r.json();
-        for t in j["data"].as_array().unwrap() {
+        for t in j["data"]["items"].as_array().unwrap() {
             out.push((
                 t["ticket_id"].as_str().unwrap().to_string(),
                 t["status_changed_at"].as_str().unwrap().to_string(),
             ));
         }
-        if !j["meta"]["has_more"].as_bool().unwrap() {
+        if !j["data"]["has_more"].as_bool().unwrap() {
             return out;
         }
-        cursor = Some(j["meta"]["next_cursor"].as_str().unwrap().to_string());
+        cursor = Some(j["data"]["next_cursor"].as_str().unwrap().to_string());
     }
 }
 
@@ -437,6 +437,9 @@ async fn patient_creates_ticket_with_number_status_new_and_encrypted_text() {
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(ids(&r), [id.hyphenated().to_string()]);
     assert!(!r.body.contains("terpotong"));
+    common::assert_sukses("GET", "/patient/v1/complaints");
+    common::assert_sukses("POST", "/patient/v1/complaints");
+    common::assert_sukses("GET", "/patient/v1/complaints/{ticket_id}");
 }
 
 // trace: US-1103 AC1 (validasi), coding-standards §5.1
@@ -576,8 +579,8 @@ async fn patient_cannot_see_or_reply_to_another_patients_ticket() {
         .get(&format!("{OWN}?cursor={ticket}"), &f.patient_token(&b))
         .await;
     assert_eq!(r.status, 200);
-    assert_eq!(r.json()["data"], json!([]));
-    assert_eq!(r.json()["meta"]["has_more"], false);
+    assert_eq!(r.json()["data"]["items"], json!([]));
+    assert_eq!(r.json()["data"]["has_more"], false);
     // Bukti bahwa data uji membedakan: tanpa filter pasien pada subquery cursor (mutasi), query yang sama
     // mengembalikan tiket B. Jadi test di atas GAGAL bila filter itu dibuang.
     let leaked: i64 = sqlx::query_scalar(
@@ -670,10 +673,10 @@ async fn queue_lists_oldest_first_with_status_filter_and_pages() {
     // Halaman: limit=1 menghasilkan cursor yang bekerja.
     let r = f.get(&format!("{STAFF}?limit=1"), &staff).await;
     assert_eq!(r.status, 200);
-    assert_eq!(r.json()["data"].as_array().unwrap().len(), 1);
-    assert_eq!(r.json()["meta"]["has_more"], true);
+    assert_eq!(r.json()["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(r.json()["data"]["has_more"], true);
     // Antrean tanpa nama atau kontak pasien.
-    for t in r.json()["data"].as_array().unwrap() {
+    for t in r.json()["data"]["items"].as_array().unwrap() {
         let keys: Vec<&str> = t.as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(
             keys,
@@ -698,6 +701,7 @@ async fn queue_lists_oldest_first_with_status_filter_and_pages() {
         let r = f.get(&format!("{STAFF}?{q}"), &staff).await;
         assert_eq!((r.status, code(&r).as_str()), (422, INVALID), "{q}");
     }
+    common::assert_sukses("GET", "/backoffice/v1/complaints");
 }
 
 // trace: US-1104 AC1 (ubah status), KEPUTUSAN-54, KEPUTUSAN-561 (tabel transisi)
@@ -773,6 +777,8 @@ async fn staff_status_transitions_follow_the_table_and_record_history() {
     // Tiket yang tidak ada.
     let r = f.set_status(&staff, new_id(), "closed").await;
     assert_eq!((r.status, code(&r).as_str()), (404, NOT_FOUND));
+    common::assert_sukses("GET", "/backoffice/v1/complaints/{ticket_id}");
+    common::assert_sukses("POST", "/backoffice/v1/complaints/{ticket_id}/status");
 }
 
 // trace: US-1104 AC3 (balasan dalam 7 hari membuka kembali), KEPUTUSAN-54, KEPUTUSAN-562 (Clock, bukan now_utc)
@@ -863,6 +869,7 @@ async fn patient_reply_while_awaiting_patient_returns_the_ticket_to_the_queue() 
         assert_eq!((r.status, code(&r).as_str()), (422, INVALID));
     }
     assert_eq!(f.message_count(id).await, before);
+    common::assert_sukses("POST", "/patient/v1/complaints/{ticket_id}/replies");
 }
 
 // trace: US-1104 AC2 (teruskan ke rekanan tanpa data klinis; tanggapan rekanan dicatat Layanan Pelanggan),
@@ -886,7 +893,7 @@ async fn forwarding_carries_only_staff_written_notes_and_never_patient_text() {
         )
         .await;
     assert_eq!((r.status, code(&r).as_str()), (422, INVALID));
-    assert_eq!(r.json()["errors"][0]["field"], "ticket");
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "ticket");
 
     // Balasan staf biasa: terlihat pasien, tidak terlihat rekanan.
     let r = f
@@ -995,6 +1002,12 @@ async fn forwarding_carries_only_staff_written_notes_and_never_patient_text() {
             .await;
         assert_eq!((r.status, code(&r).as_str()), (409, CONFLICT), "{suffix}");
     }
+    common::assert_sukses("POST", "/backoffice/v1/complaints/{ticket_id}/forwards");
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/complaints/{ticket_id}/partner-responses",
+    );
+    common::assert_sukses("POST", "/backoffice/v1/complaints/{ticket_id}/replies");
 }
 
 // trace: KEPUTUSAN-53, ADR-008 (pertahanan di database): pesan pasien tidak dapat ditandai untuk rekanan
@@ -1217,9 +1230,9 @@ async fn endpoints_answer_503_when_the_keyring_is_not_installed() {
             &json!({ "category": "service", "body": "x" }),
         )
         .await;
-    assert_eq!((r.status, code(&r).as_str()), (503, "5030001"));
+    assert_eq!((r.status, code(&r).as_str()), (503, "9003"));
     let r = f.get(STAFF, &staff).await;
-    assert_eq!((r.status, code(&r).as_str()), (503, "5030001"));
+    assert_eq!((r.status, code(&r).as_str()), (503, "9003"));
     let n: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM app.complaint_ticket t JOIN app.patient p ON p.id = t.patient_id \
          WHERE p.account_id = $1",
@@ -1251,7 +1264,7 @@ async fn ticket_limits_are_enforced_per_patient_and_per_day() {
     let (b, _) = f.create(&p, "dua").await;
     // Tiket terbuka sudah 2: ditolak tanpa efek dan tanpa menaikkan penghitung harian.
     let r = f.post(OWN, &f.patient_token(&p), &body).await;
-    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"));
     // Pasien lain tidak terpengaruh.
     f.create(&other, "lain").await;
     // Menutup satu tiket membuka ruang; penghitung harian (3) kini habis sesudah tiket ketiga.
@@ -1259,7 +1272,7 @@ async fn ticket_limits_are_enforced_per_patient_and_per_day() {
     f.create(&p, "tiga").await;
     assert_eq!(f.set_status(&staff, b, "closed").await.status, 200);
     let r = f.post(OWN, &f.patient_token(&p), &body).await;
-    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"));
     let n: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM app.complaint_ticket WHERE patient_id = \
          (SELECT id FROM app.patient WHERE account_id = $1)",
@@ -1289,7 +1302,7 @@ async fn daily_reply_quota_is_enforced() {
     assert_eq!(f.patient_reply(&p, id, "dua").await.status, 201);
     // Balasan harian ketiga ditolak tanpa efek.
     let r = f.patient_reply(&p, id, "tiga").await;
-    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"));
     assert_eq!(f.message_count(id).await, 3);
 }
 
@@ -1310,7 +1323,7 @@ async fn limits_fail_closed_when_valkey_is_unavailable() {
             &json!({ "category": "service", "body": "x" }),
         )
         .await;
-    assert_eq!((r.status, code(&r).as_str()), (503, "5030001"));
+    assert_eq!((r.status, code(&r).as_str()), (503, "9003"));
     let n: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM app.complaint_ticket t JOIN app.patient p ON p.id = t.patient_id \
          WHERE p.account_id = $1",
@@ -1325,7 +1338,7 @@ async fn limits_fail_closed_when_valkey_is_unavailable() {
     let q = new_patient(&ok.pool).await;
     let (id, _) = ok.create(&q, "keluhan").await;
     let r = f.patient_reply(&q, id, "x").await;
-    assert_eq!((r.status, code(&r).as_str()), (503, "5030001"));
+    assert_eq!((r.status, code(&r).as_str()), (503, "9003"));
     assert_eq!(ok.message_count(id).await, 1);
     let r = f.get(STAFF, &staff).await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -1349,7 +1362,7 @@ async fn forwarding_is_refused_when_disabled_by_configuration() {
             &json!({ "partner_id": new_id().to_string(), "partner_note": "catatan" }),
         )
         .await;
-    assert_eq!((r.status, code(&r).as_str()), (403, "4031101"));
+    assert_eq!((r.status, code(&r).as_str()), (403, "3702"));
     let n: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM app.complaint_ticket_forward WHERE complaint_ticket_id = $1",
     )
@@ -1369,7 +1382,7 @@ async fn forwarding_is_refused_when_disabled_by_configuration() {
         )
         .await;
     assert_eq!(r.status, 403);
-    assert_ne!(code(&r), "4031101");
+    assert_ne!(code(&r), "3702");
 }
 
 // trace: DBA C-3, KEPUTUSAN-569 (cursor antrean = nilai baris terakhir; status baris terakhir berubah tidak melompati)
@@ -1401,8 +1414,11 @@ async fn queue_cursor_survives_a_status_change_of_the_last_row_of_a_page() {
         let r = f.get(&path, &staff).await;
         assert_eq!(r.status, 200, "{}", r.body);
         let j = r.json();
-        let first = j["data"][0]["ticket_id"].as_str().unwrap().to_string();
-        let next = j["meta"]["next_cursor"].as_str().map(str::to_string);
+        let first = j["data"]["items"][0]["ticket_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let next = j["data"]["next_cursor"].as_str().map(str::to_string);
         if first == mine[0] {
             break next.expect("masih ada halaman berikutnya");
         }
@@ -1503,7 +1519,7 @@ async fn staff_is_not_blocked_by_a_patient_filled_cap_and_rejected_replies_use_n
     assert_eq!(f.patient_reply(&p, id, "satu").await.status, 201);
     assert_eq!(f.patient_reply(&p, id, "dua").await.status, 201);
     let r = f.patient_reply(&p, id, "penuh").await;
-    assert_eq!((r.status, code(&r).as_str()), (429, "4290001"));
+    assert_eq!((r.status, code(&r).as_str()), (429, "1006"));
     // Sisi pasien penuh, tetapi staf tetap dapat membalas, meneruskan, dan mencatat tanggapan (batas sisi staf 3).
     let reply = |t: &str| json!({ "body": t });
     assert_eq!(
@@ -1525,7 +1541,7 @@ async fn staff_is_not_blocked_by_a_patient_filled_cap_and_rejected_replies_use_n
         .await;
     assert_eq!(
         (r.status, code(&r).as_str()),
-        (429, "4290001"),
+        (429, "1006"),
         "sisi staf punya batas sendiri"
     );
     let r = f.get(&format!("{STAFF}/{id}"), &staff).await;
@@ -1546,7 +1562,7 @@ async fn staff_is_not_blocked_by_a_patient_filled_cap_and_rejected_replies_use_n
     let r = f.patient_reply(&p, fresh, "sah 2").await;
     assert_eq!(
         (r.status, code(&r).as_str()),
-        (429, "4290001"),
+        (429, "1006"),
         "kuota 3 sudah terpakai"
     );
 }
@@ -1564,12 +1580,7 @@ async fn staff_open_without_client_ip_fails_closed_and_leaks_no_text() {
     let text = "Riwayat penyakit jantung RAHASIA-IP (sintetis)";
     let (id, _) = f.create(&p, text).await;
     let r = f.get(&format!("{STAFF}/{id}"), &staff).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (500, "5000001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (500, "9001"), "{}", r.body);
     assert!(!r.body.contains("RAHASIA-IP") && !r.body.contains("jantung"));
     assert!(e05_payloads(id, "complaint_ticket_opened").await.is_empty());
     // Antrean (tanpa isi) tidak memerlukan audit dan tetap berjalan.

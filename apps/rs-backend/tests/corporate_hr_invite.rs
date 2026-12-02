@@ -242,7 +242,10 @@ impl World {
 }
 
 fn code(r: &Resp) -> String {
-    r.json()["response_code"].as_str().unwrap_or("").to_string()
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 fn new_email() -> String {
@@ -271,7 +274,7 @@ async fn active_hr_invites_a_colleague_bound_to_its_own_company() {
     let r = w.invite(&a, &mixed).await;
     assert_eq!(r.status, 202, "{}", r.body);
     assert_eq!(r.header("cache-control"), Some("no-store"));
-    assert_eq!(code(&r), "2020000");
+    assert_eq!(code(&r), "0000");
     assert_eq!(r.json()["data"], json!({ "status": "processing" }));
 
     let ids = w.account_by_email(&mixed).await;
@@ -405,7 +408,7 @@ async fn active_hr_invites_a_colleague_bound_to_its_own_company() {
     // Daftar: undangan tampil "diproses" untuk pemanggil; perusahaan lain tidak melihatnya.
     let list = w.get(&a, LIST).await;
     assert_eq!(list.status, 200, "{}", list.body);
-    let row = list.json()["data"]
+    let row = list.json()["data"]["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -417,6 +420,7 @@ async fn active_hr_invites_a_colleague_bound_to_its_own_company() {
     assert_eq!(row["is_self"], false);
     let foreign_list = w.get(&foreign, LIST).await;
     assert!(!foreign_list.body.contains(&mixed.to_lowercase()));
+    common::assert_sukses("POST", "/v1/corporate/member-invitations");
 }
 
 // trace: ADR-030 butir 7, P30-2 (KEPUTUSAN-303): email yang sudah dipakai dijawab SAMA dengan undangan baru,
@@ -594,9 +598,9 @@ async fn invitations_are_rejected_for_missing_tokens_other_realms_inactive_hr_an
         assert_eq!(r.status, 401, "{auth}: {}", r.body);
     }
     let r = w.invite(&inactive, &email).await;
-    assert_eq!((r.status, code(&r)), (401, "4010002".to_string()));
+    assert_eq!((r.status, code(&r)), (401, "2004".to_string()));
     let r = w.invite(&pending_hr, &email).await;
-    assert_eq!((r.status, code(&r)), (403, "4030001".to_string()));
+    assert_eq!((r.status, code(&r)), (403, "2003".to_string()));
     assert_eq!(
         w.counts(&[client, pending_client]).await,
         before,
@@ -627,7 +631,7 @@ async fn a_hr_deactivated_by_a_colleague_can_no_longer_invite() {
     let r = w.invite(&b, &email).await;
     assert_eq!(
         (r.status, code(&r)),
-        (401, "4010002".to_string()),
+        (401, "2004".to_string()),
         "{}",
         r.body
     );
@@ -705,7 +709,7 @@ async fn invalid_bodies_and_injected_company_ids_are_rejected_without_effect() {
         let r = common::request_json(w.addr, "POST", INVITE, &[&auth], &body).await;
         assert_eq!(
             (r.status, code(&r)),
-            (422, "4220001".to_string()),
+            (422, "1001".to_string()),
             "{body}: {}",
             r.body
         );
@@ -764,7 +768,7 @@ async fn provisioning_invitee_cannot_be_deactivated_until_the_worker_adopted_the
     let r = common::request(w.addr, "POST", &deactivate_path(member), &[&w.bearer(&a)]).await;
     assert_eq!(
         (r.status, code(&r)),
-        (409, "4090001".to_string()),
+        (409, "3005".to_string()),
         "{}",
         r.body
     );
@@ -795,7 +799,7 @@ async fn provisioning_invitee_cannot_be_deactivated_until_the_worker_adopted_the
     .await
     .unwrap();
     let list = w.get(&a, LIST).await;
-    let row = list.json()["data"]
+    let row = list.json()["data"]["items"]
         .as_array()
         .unwrap()
         .iter()

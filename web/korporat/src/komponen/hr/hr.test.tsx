@@ -1,3 +1,5 @@
+import { RC } from "@rs/api-client";
+import { amplop, amplopDaftar, amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halamanKelola from "../../app/(terautentikasi)/kelola-hr/page.tsx";
@@ -27,7 +29,7 @@ const DAFTAR: AnggotaHr[] = [
 ];
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
-const gagal = (status: number, kode?: string) => Promise.resolve(galat(status, kode === undefined ? {} : { response_code: kode }));
+const gagal = (status: number, kode?: string) => Promise.resolve(galat(status, kode === undefined ? {} : amplopGalat(kode)));
 
 function klien(o: Partial<KlienHr> = {}): KlienHr {
   return {
@@ -110,8 +112,8 @@ describe("KelolaHr", () => {
     expect(await screen.findByText(/Akses sudah ditutup; sesi masuknya diakhiri menyusul/)).toBeDefined();
   });
 
-  test("negatif: HR aktif terakhir (409 4090105) → galat tampil, daftar tetap, tidak ada pesan berhasil", async () => {
-    const nonaktifkan = () => gagal(409, "4090105");
+  test("negatif: HR aktif terakhir (409 3105) → galat tampil, daftar tetap, tidak ada pesan berhasil", async () => {
+    const nonaktifkan = () => gagal(409, RC.hrAktifTerakhir);
     render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
     fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
@@ -123,9 +125,9 @@ describe("KelolaHr", () => {
     expect(screen.getByRole("button", { name: "Nonaktifkan Budi" })).toBeDefined();
   });
 
-  test("negatif: 409 4090101 (diri sendiri) dan 4090001 (sudah nonaktif) punya pesan sendiri; 4090001 memuat ulang daftar", async () => {
+  test("negatif: 409 3101 (diri sendiri) dan 3005 (sudah nonaktif) punya pesan sendiri; 3005 memuat ulang daftar", async () => {
     const daftar = vi.fn(() => ok(DAFTAR));
-    const kode = ["4090101", "4090001"];
+    const kode = [RC.aksiAkunSendiri, RC.konflikStatus];
     const pesan = ["Anda tidak dapat menonaktifkan akun Anda sendiri.", "Akun HR ini sudah nonaktif."];
     for (const [i, k] of kode.entries()) {
       render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(409, k), daftar })} />);
@@ -134,28 +136,28 @@ describe("KelolaHr", () => {
       expect((await screen.findByRole("alert")).textContent).toContain(pesan[i]);
       cleanup();
     }
-    // 2 render awal + 1 muat ulang pada 4090001.
+    // 2 render awal + 1 muat ulang pada 3005.
     expect(daftar).toHaveBeenCalledTimes(3);
   });
 
   test("negatif: 404 (anggota perusahaan lain/tidak ada) → 'Data tidak ditemukan' tanpa membocorkan alasan", async () => {
-    render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(404, "4040001") })} />);
+    render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(404, RC.tidakDitemukan) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
     fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Data tidak ditemukan.");
     expect(document.body.textContent).not.toMatch(/perusahaan lain|bukan milik/i);
   });
 
-  test("negatif: sesi dicabut atau akun dinonaktifkan HR lain saat aksi (401 4010002) → layar akun nonaktif", async () => {
-    render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(401, "4010002") })} />);
+  test("negatif: sesi dicabut atau akun dinonaktifkan HR lain saat aksi (401 2004) → layar akun nonaktif", async () => {
+    render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(401, RC.akunNonaktif) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
     fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Akun nonaktif" })).toBeDefined();
     expect(screen.queryByRole("table")).toBeNull();
   });
 
-  test("negatif: 403 4030101 (CSRF/Origin ditolak BFF) saat aksi → pesan muat ulang, bukan layar perusahaan belum aktif", async () => {
-    render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(403, "4030101") })} />);
+  test("negatif: 403 2005 (CSRF/Origin ditolak BFF) saat aksi → pesan muat ulang, bukan layar perusahaan belum aktif", async () => {
+    render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(403, RC.csrfDitolak) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
     fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Permintaan tidak dapat diverifikasi");
@@ -233,7 +235,7 @@ describe("Undang HR (US-1904 AC2)", () => {
   });
 
   test("422 dari server → galat pada isian, formulir tetap terbuka", async () => {
-    render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(422, "4220001") })} />);
+    render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(422, RC.dataTidakValid) })} />);
     await isiDanKirim(EMAIL);
     const kolom = await screen.findByLabelText("Email HR yang diundang");
     await waitFor(() => { expect(kolom.getAttribute("aria-invalid")).toBe("true"); });
@@ -241,21 +243,21 @@ describe("Undang HR (US-1904 AC2)", () => {
     expect(screen.queryByText(PESAN_UNDANGAN_DIPROSES)).toBeNull();
   });
 
-  test("403 4030101 (CSRF) → pesan muat ulang, bukan layar perusahaan belum aktif, tanpa pesan sukses", async () => {
-    render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(403, "4030101") })} />);
+  test("403 2005 (CSRF) → pesan muat ulang, bukan layar perusahaan belum aktif, tanpa pesan sukses", async () => {
+    render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(403, RC.csrfDitolak) })} />);
     await isiDanKirim(EMAIL);
     expect((await screen.findByRole("alert")).textContent).toContain("Permintaan tidak dapat diverifikasi");
     expect(screen.queryByRole("heading", { level: 1, name: "Menu ini belum dapat dipakai" })).toBeNull();
     expect(screen.queryByText(PESAN_UNDANGAN_DIPROSES)).toBeNull();
   });
 
-  test("401 4010002 → layar akun nonaktif; 401 lain → alihkan ke login", async () => {
-    render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(401, "4010002") })} />);
+  test("401 2004 → layar akun nonaktif; 401 lain → alihkan ke login", async () => {
+    render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(401, RC.akunNonaktif) })} />);
     await isiDanKirim(EMAIL);
     expect(await screen.findByRole("heading", { level: 1, name: "Akun nonaktif" })).toBeDefined();
     cleanup();
     const arahkan = vi.fn();
-    render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(401, "4010001") })} arahkan={arahkan} />);
+    render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(401, RC.belumLogin) })} arahkan={arahkan} />);
     await isiDanKirim(EMAIL);
     await waitFor(() => { expect(arahkan).toHaveBeenCalledWith("/auth/login"); });
   });
@@ -288,7 +290,7 @@ describe("Undang HR (US-1904 AC2)", () => {
     const fetchTiruan = vi.fn(async (r: Request) => {
       dipanggil.push(r);
       badan.push(await r.clone().text());
-      return new Response(JSON.stringify({ response_code: "2020000", data: { status: "processing" } }), {
+      return new Response(JSON.stringify(amplop({ status: "processing" })), {
         status: 202,
         headers: { "content-type": "application/json" },
       });
@@ -313,8 +315,8 @@ describe("klien HR", () => {
       dipanggil.push(r);
       return Promise.resolve(
         r.method === "GET"
-          ? respons(200, { response_code: "2000000", data: DAFTAR })
-          : respons(200, { response_code: "2000000", data: { corporate_member_id: ID_B, status: "inactive", identity_provider_synced: true } }),
+          ? respons(200, amplopDaftar(DAFTAR))
+          : respons(200, amplop({ corporate_member_id: ID_B, status: "inactive", identity_provider_synced: true })),
       );
     });
     const api = buatKlienHr("csrf-uji", { basis: "http://localhost/bff", fetch: fetchTiruan as unknown as typeof fetch });
@@ -333,7 +335,7 @@ describe("klien HR", () => {
     const h = await api.daftar();
     expect(h).toMatchObject({ ok: false, status: 503 });
     expect(JSON.stringify(h)).not.toContain("10.0.0.5");
-    expect(galat(409, { response_code: "4090105", response_description: "<script>x</script>" }).pesan).toBe("HR aktif terakhir tidak dapat dinonaktifkan.");
+    expect(galat(409, amplopGalat(RC.hrAktifTerakhir, undefined, "<script>x</script>")).pesan).toBe("HR aktif terakhir tidak dapat dinonaktifkan.");
     expect(galat(418, {}).pesan).toBe("Permintaan gagal. Coba lagi.");
   });
 });

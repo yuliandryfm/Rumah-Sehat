@@ -1,12 +1,12 @@
 //! Handler modul `privacy` untuk API pasien (`/patient/v1`, KEPUTUSAN-120). Handler hanya membaca permintaan,
-//! memanggil satu fungsi service, dan memetakan hasil ke envelope ADR-023.
+//! memanggil satu fungsi service, dan memetakan hasil ke envelope ADR-034.
 
 use super::error::PrivacyError;
 use super::policy;
 use super::service::{self, ActiveConsentText};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
-use crate::openapi::ErrorEnvelope;
+use crate::openapi::{ErrorEnvelope, envelope_schema};
 use crate::rate_limit::Verdict;
 use authz::PolicyRouter;
 use axum::Extension;
@@ -118,18 +118,12 @@ impl ConsentTextDto {
     }
 }
 
-/// Bentuk dokumentasi respons teks persetujuan (ADR-023 butir 1); isi sebenarnya `envelope::Success`.
-#[derive(ToSchema)]
-#[allow(dead_code)] // hanya untuk pembangkitan skema
-pub(super) struct ConsentTextEnvelope {
-    #[schema(example = "2000000")]
-    response_code: String,
-    #[schema(example = "Berhasil")]
-    response_description: String,
-    data: ConsentTextDto,
-    #[schema(nullable = false)]
-    correlation_id: Option<String>,
-}
+envelope_schema!(
+    /// Bentuk dokumentasi respons teks persetujuan (ADR-034 butir 1); isi sebenarnya `envelope::Success`.
+    ConsentTextEnvelope {
+        data: ConsentTextDto
+    }
+);
 
 fn fail(state: &AppState, cid: CorrelationId, e: PrivacyError) -> Response {
     if let PrivacyError::Internal(what) = &e {
@@ -147,9 +141,9 @@ fn fail(state: &AppState, cid: CorrelationId, e: PrivacyError) -> Response {
     operation_id = "consent_text_current",
     responses(
         (status = 200, description = "Versi teks yang berlaku.", body = ConsentTextEnvelope, content_type = "application/json"),
-        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Belum ada versi teks yang berlaku atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Belum ada versi teks yang berlaku atau layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn current_consent_text(

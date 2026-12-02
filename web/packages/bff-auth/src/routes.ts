@@ -17,11 +17,11 @@ import type { BffCore } from "./core.ts";
 import { CSRF_FORM_FIELD, checkCsrf } from "./csrf.ts";
 import {
   BFF_CODES,
-  DEFAULT_PROBLEM_TYPE_BASE,
   baseHeaders,
   clearCookie,
   cookieNames,
   correlationIdOf,
+  MAX_UPSTREAM_ERROR_BYTES,
   problem,
   readCookie,
   redirect,
@@ -29,6 +29,9 @@ import {
   setCookie,
   success,
   type BffCode,
+  rebuildEnvelopeError,
+  upstreamError,
+  upstreamProblem,
 } from "./http.ts";
 import { OidcError, type OidcClient } from "./oidc.ts";
 import { freshTokens } from "./refresh.ts";
@@ -78,7 +81,6 @@ export interface BffRoutesOptions {
   readonly upstreamTimeoutMs?: number;
   /** Batas badan permintaan yang diteruskan (byte). Bawaan 1 MiB; unggah berkas lewat URL presigned (ADR-018). */
   readonly maxBodyBytes?: number;
-  readonly problemTypeBase?: string;
   readonly logger?: BffLogger;
   /** Pengganti `fetch` untuk panggilan ke API Rust (test). */
   readonly fetch?: typeof fetch;
@@ -103,6 +105,7 @@ export interface BffRoutes {
 const FORWARD_REQUEST_HEADERS = ["accept", "content-type", "idempotency-key", "if-match", "if-none-match"];
 /** Header respons API Rust yang boleh diteruskan ke browser. `Set-Cookie` dan `Location` tidak pernah diteruskan. */
 const FORWARD_RESPONSE_HEADERS = ["content-type", "etag", "last-modified", "retry-after", "content-disposition"];
+const JSON_TYPE = /^application\/json\s*(;|$)/i;
 const SEGMENT = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]*$/;
 
 class BodyTooLarge extends Error {}
@@ -140,12 +143,38 @@ async function readLimited(request: Request, limit: number): Promise<Uint8Array<
   return out;
 }
 
+/** Isi respons sebagai teks bila tidak lebih dari `limit` byte; lebih besar atau gagal dibaca = `null`. */
+async function readCapped(response: Response, limit: number): Promise<string | null> {
+  if (response.body === null) {
+    return "";
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+  } catch {
+    return null;
+  }
+}
+
 export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRoutesOptions): BffRoutes {
   if (options.allowedApiPrefixes.length === 0 || options.allowedApiPrefixes.some((p) => !/^[a-z0-9]+\/([a-z0-9-]+\/)*$/.test(p))) {
     throw new RangeError("allowedApiPrefixes wajib berisi awalan berbentuk `v1/admin/`");
   }
   const mount = (options.proxyMountPath ?? "/bff").replace(/\/+$/, "");
-  const typeBase = options.problemTypeBase ?? DEFAULT_PROBLEM_TYPE_BASE;
   const timeoutMs = options.upstreamTimeoutMs ?? 15_000;
   const maxBody = options.maxBodyBytes ?? 1024 * 1024;
   const doFetch = options.fetch ?? fetch;
@@ -155,12 +184,12 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
   let logger: BffLogger | undefined = options.logger;
 
   const fail = (code: BffCode, cid: string, cookies: readonly string[] = []): Response =>
-    problem(code, cid, typeBase, cookies);
+    problem(code, cid, cookies);
 
   const withError = (path: string, reason: "failed" | "expired"): string =>
     `${path}${path.includes("?") ? "&" : "?"}auth_error=${reason}`;
 
-  /** Membungkus handler: galat infrastruktur tak terduga → 503 tanpa rincian (ADR-023 butir 5). */
+  /** Membungkus handler: galat infrastruktur tak terduga → 503 tanpa rincian (ADR-034). */
   const guard =
     (name: string, fn: (request: Request, core: BffCore, cid: string) => Promise<Response>): BffHandler =>
     async (request) => {
@@ -428,6 +457,18 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
     const noBody = [204, 205, 304].includes(upstream.status) || request.method === "HEAD";
     if (noBody) {
       await upstream.body?.cancel();
+    }
+    if (!noBody && upstream.status >= 300) {
+      // Galat (dan 3xx) tidak pernah diteruskan mentah: isi dibangun ulang dari bidang envelope saja, sehingga isi
+      // galat perantara atau kunci tambahan tidak sampai ke browser.
+      const json = JSON_TYPE.test(upstream.headers.get("content-type") ?? "");
+      const body = json ? await readCapped(upstream, MAX_UPSTREAM_ERROR_BYTES) : (await upstream.body?.cancel(), "");
+      const rebuilt = body === null ? null : rebuildEnvelopeError(body, upstream.status);
+      if (rebuilt === null) {
+        logger?.error("bff_upstream_not_envelope", { status: String(upstream.status), correlation_id: cid });
+        return upstreamProblem(upstream.status, out);
+      }
+      return upstreamError(rebuilt, upstream.status, out);
     }
     return new Response(noBody ? null : upstream.body, { status: upstream.status, headers: out });
   });

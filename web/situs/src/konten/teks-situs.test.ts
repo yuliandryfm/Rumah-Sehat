@@ -1,3 +1,4 @@
+import { amplopDaftar } from "@rs/api-client/testing";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,7 +102,7 @@ describe("klien API: teks situs", () => {
   const respons = (status: number, badan: unknown) => new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } });
 
   test("memanggil /v1/public/content/site-texts tanpa kredensial dan mengembalikan daftar slot", async () => {
-    const fetchTiruan = vi.fn<typeof fetch>(() => Promise.resolve(respons(200, { response_code: "2000000", response_description: "Berhasil", data: [BAND("security_banner")] })));
+    const fetchTiruan = vi.fn<typeof fetch>(() => Promise.resolve(respons(200, amplopDaftar([BAND("security_banner")]))));
     const hasil = await buatKlienKontenApi("http://api.test", fetchTiruan).teksSitus();
     expect(hasil).toEqual([BAND("security_banner")]);
     const req = fetchTiruan.mock.calls[0]?.[0] as Request | undefined;

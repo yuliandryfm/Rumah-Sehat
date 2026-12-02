@@ -1,0 +1,66 @@
+# ADR-034: Format respons API (`metadata` + `data`, `rc` 4 digit)
+
+Status: Diterima (2026-12-01, KEPUTUSAN-678; diubah KEPUTUSAN-735 dan KEPUTUSAN-739 `[USER]`)
+Tanggal: 2026-12-01
+Tingkat ketelitian: T1 (menyentuh penegak otorisasi, autentikasi, dan BFF)
+Mengganti: ADR-023 dan `docs/05-response-codes.md` untuk **seluruh** API, langsung di jalur yang ada (tanpa versi baru). ADR-023 menjadi "Digantikan" saat langkah kode selesai dan digabung.
+
+## Konteks
+
+User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Format lama (ADR-023) sudah dipakai 82 endpoint, web backoffice, web korporat, situs, dan paket mobile developer. Jalur API sudah berversi (`/patient/v1`, `/backoffice/v1`, `/v1/corporate`, `/v1/public`).
+
+## Keputusan
+
+1. Aturan format, isi, dan test mengikuti `docs/API-STANDARD.md`. Penyimpangan hanya yang tertulis di ADR ini.
+2. **Tanpa versi baru** (KEPUTUSAN-735, menggantikan rekomendasi `/v2` pada KEPUTUSAN-678). Format diganti di jalur yang ada; segmen `v1` di URL tetap, hanya isi responsnya berubah. `/health/*` ikut berubah, karena alasan mengecualikannya (tidak berversi) sudah tidak berlaku dan aturannya "every response". Semua konsumen di repo (BFF dan web) berubah di rangkaian yang sama, sehingga tidak ada keadaan setengah jadi yang dirilis.
+3. **Daftar.** Daftar ditulis `data.items`. Tujuh daftar berpaginasi memakai kursor: `data: { items, next_cursor, has_more }`, tanpa `page`, `per_page`, dan `total`, karena itu butuh mengubah query. Daftar tanpa paginasi hanya memuat `items`. Daftar kosong memuat `items: []`.
+4. **Galat.** Media type `application/json`. `type` dan `instance` (RFC 9457) dihapus. `correlation_id` tidak masuk isi; pelacakan lewat header `X-Correlation-Id`, yang sudah dikirim di setiap respons. `metadata.errors[]` memuat `field`, `message`, dan `code` (tambahan: layar keluhan backoffice memakainya).
+5. **Berkas.** Sukses ekspor CSV Audit Log dan gambar konten publik tetap berupa berkas; galatnya memakai format baru.
+6. **Bahasa.** `metadata.message` berbahasa Indonesia, sama untuk setiap kemunculan kode.
+7. **405** tetap dijawab 404 (KU-03).
+8. **Kode `rc`** adalah daftar di bawah, didefinisikan satu kali sebagai konstanta. Satu kode tidak dipakai untuk arti berbeda. Kode 409 tetap terpisah per kasus, karena layar web memilih teks dari kode.
+
+| `rc` | Arti | Kode `/v1` |
+| --- | --- | --- |
+| `0000` | Berhasil | `2000000`, `2010000`, `2020000` |
+| `1001` | Data tidak valid | `4220001` |
+| `1003` | Permintaan tidak dapat dibaca | `4000001` |
+| `1004` baru | Jenis berkas tidak didukung | `4150001` |
+| `1005` baru | Permintaan atau berkas terlalu besar | `4130001` |
+| `1006` baru | Terlalu banyak permintaan | `4290001` |
+| `2001` | Belum login atau sesi berakhir | `4010001` |
+| `2003` | Tidak diizinkan | `4030001` |
+| `2004` baru | Akun nonaktif | `4010002` |
+| `2005` baru | Permintaan tidak dapat diverifikasi (CSRF) | `4030101` |
+| `2006` baru | Akun belum diizinkan mengelola master jenis layanan | `4030501` |
+| `3001` | Data tidak ditemukan (juga objek terlarang dan 405, KU-03) | `4040001` |
+| `3005` baru | Konflik status | `4090001` |
+| `3006` baru | Kunci idempotensi dipakai dengan isi berbeda | `4090002` |
+| `3101`–`3106` baru | Akun dan HR, urutan sama | `4090101`–`4090106` |
+| `3110`–`3116` baru | Registrasi dan dokumen korporat, urutan sama | `4090110`–`4090116` |
+| `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
+| `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
+| `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |
+| `3702` baru | Penerusan tiket ke rekanan belum diaktifkan | `4031101` |
+| `4001` | Layanan di belakang Ruang Sehat (pihak ketiga atau perantara) melewati batas waktu | `5040001` |
+| `4002` | Layanan di belakang Ruang Sehat (pihak ketiga atau perantara) tidak merespons dengan benar | `5020001` |
+| `9001` | Kesalahan pada sistem | `5000001` |
+| `9003` baru | Layanan sedang tidak tersedia | `5030001` |
+
+   Arti yang ditegaskan user (KEPUTUSAN-778 `[USER]`): `1003` permintaan tidak dapat dibaca, `1006` batas laju, `2001` mencakup token tidak sah dan kedaluwarsa (`2002` tidak dipakai), `9003` juga untuk galat database. `1005` untuk setiap 413, berkas maupun JSON (KEPUTUSAN-779 `[USER]`).
+
+   Belum dipakai: `1002`, `2002`, `3002`, `3003`, `3004`, `4003`, `9002`, `9999`. Kode yang dipakai cabang lain yang belum digabung (pembayaran, notifikasi) ditambahkan saat migrasi modulnya.
+9. **Pelaksanaan**: langkah kode dikerjakan **sekarang** (KEPUTUSAN-739 `[USER]`, mengganti syarat menunggu pajak, pembayaran, jurnal, dan email; cabang-cabang itu menyesuaikan diri saat digabung); satu modul per commit; tanpa deploy, push, dan migrasi database. Urutan: pembantu respons, penangkap panic, dan fallback di jalur yang ada; lalu platform, identity, profile, corporate, catalog, content, audit; lalu BFF dan web; lalu test.
+
+## Alternatif yang ditolak
+
+- Versi baru `/v2` di samping `/v1` (rekomendasi Claude): ditolak user, tidak perlu versi.
+- Memetakan semua konflik ke `3002`: layar web kehilangan teks per kasus.
+- Menambah `total`: mengubah query, dilarang instruksi user.
+
+## Konsekuensi
+
+- Tidak ada dua format hidup berdampingan, jadi konsumen lama langsung tidak cocok: web (diubah bersama), dan mobile developer yang sudah menerima kontrak lama. Mobile developer **harus diberi tahu sebelum** kontrak `docs-mobile` disegarkan; waktunya diputuskan user.
+- Demo memakai versi lama sampai dibangun ulang. Deploy dan push tetap butuh perintah user.
+- Perilaku yang sekarang dapat keluar tanpa isi (panic, tiga fallback) mendapat isi.
+- Kontrak test `docs/05-response-codes.md` dan `openapi_respons` perlu diganti sesuai daftar `rc`, dengan pengetatan yang setara (tidak dilonggarkan).

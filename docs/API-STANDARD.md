@@ -2,7 +2,7 @@
 
 Source: the user's instruction in the terminal session, 2026-12-01. The rules below are the user's text, unchanged in meaning. Added by Claude: the status note, the headings, and the "Open points" section.
 
-> **Status: target, not implemented.** The running API follows ADR-023 and `docs/05-response-codes.md` (approved at gates 4 and 5). Where this document and ADR-023 disagree, the code keeps following ADR-023 until the user approves the replacement and the rollout (Phase 1 report, 2026-12-01). Agents must not implement this document from this file alone.
+> **Status: approved by the user on 2026-12-01 (KEPUTUSAN-678, 735 and 739, ADR-034), being implemented.** The format replaces the current one in place, without API versioning. Until the code work is merged, the running API follows ADR-023. Code work is done now on branch `api-standard` (KEPUTUSAN-739); the tax, payments, journal and email branches adapt when they are merged. ADR-034 lists the approved exceptions, which win over this file where they differ.
 
 ## 1. Target format
 
@@ -35,11 +35,11 @@ Every response, success or failure, has exactly this shape:
 | Range | Meaning | Codes |
 | --- | --- | --- |
 | `0000` | Success | `0000` success |
-| `1xxx` | Request / validation | `1001` invalid input, `1002` missing mandatory field, `1003` invalid format |
-| `2xxx` | Auth | `2001` invalid token, `2002` token expired, `2003` access denied |
+| `1xxx` | Request / validation | `1001` invalid input, `1002` missing mandatory field, `1003` request cannot be read (KEPUTUSAN-778), `1005` request or file too large, every 413 (KEPUTUSAN-779), `1006` rate limit exceeded (KEPUTUSAN-778) |
+| `2xxx` | Auth | `2001` invalid or expired token (KEPUTUSAN-778), `2002` not used, `2003` access denied |
 | `3xxx` | Business rule | `3001` data not found, `3002` duplicate data, `3003` insufficient balance, `3004` limit exceeded |
 | `4xxx` | Third party / upstream | `4001` upstream timeout, `4002` upstream rejected, `4003` upstream unavailable |
-| `9xxx` | System | `9001` internal error, `9002` database error, `9999` unknown error |
+| `9xxx` | System | `9001` internal error, `9002` not used, `9003` service unavailable, including database errors (KEPUTUSAN-778), `9999` unknown error |
 
 Define these once, as constants or an enum, in a single file. For an error case that fits none of them, propose a new code in the right range rather than reusing an existing one for a different meaning.
 
@@ -60,15 +60,6 @@ For every endpoint, on a success path and at least one failure path: `metadata.r
 - No deploy, push, or migration as part of this change. Small local commits, one module per commit.
 - Anything ambiguous is asked, not guessed.
 
-## 7. Open points (not decided)
+## 7. Resolved points
 
-These come from the Phase 1 inventory. None has been resolved, and none changes a rule above.
-
-| # | Open point |
-| --- | --- |
-| 1 | Replacing ADR-023 and the 44 registered `response_code` values needs the user's approval and an ADR. |
-| 2 | Rule 4 needs `page` and `total`; the 7 paginated lists use cursors (`next_cursor`, `has_more`) and have no total, and section 4 says queries do not change. |
-| 3 | 2 endpoints return files on success (audit export CSV, public content images), so their success bodies cannot be a JSON envelope. |
-| 4 | Existing payload elements with no place in this format: `correlation_id`, RFC 9457 `type` and `instance`, per-field `errors[].code`. |
-| 5 | Language of `metadata.message`: the running API answers in Indonesian (ADR-023 item 4), the example here is English. |
-| 6 | 405 is answered as 404 today, so that "does not exist" and "not allowed" cannot be told apart (KU-03). |
+All six open points from the Phase 1 report were decided by the user ("use your recommendation for all questions"): see ADR-034 (replaced in place without a new version, health included, cursor pagination, dropped fields, file endpoints, Indonesian messages, `application/json` errors, 404 for 405).

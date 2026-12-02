@@ -9,7 +9,7 @@ import { KODE_AKUN_NONAKTIF, KODE_CSRF_DITOLAK, type Gagal } from "../../lib/hr/
 const KONTAK_BELUM_ADA = "Hubungi Layanan Pelanggan Ruang Sehat.";
 
 /**
- * Layar akun nonaktif untuk pemegang sesi yang sah (KU-10, US-1904 AC5): hanya muncul dari 401 `4010002`.
+ * Layar akun nonaktif untuk pemegang sesi yang sah (KU-10, US-1904 AC5): hanya muncul dari 401 `2004`.
  * Jalur masuk memakai pesan seragam (`/akun-nonaktif` publik, UP-73), jadi status akun tidak bocor ke orang
  * yang belum berhasil masuk. Dirender di dalam `<main>` kerangka, bukan `<main>` sendiri.
  */
@@ -63,8 +63,8 @@ const arahkanBawaan = (url: string): void => {
 };
 
 /**
- * Memetakan galat akses ke layar: 401 `4010002` → akun nonaktif, 401 lain → alihkan ke login, 403 → perusahaan
- * belum aktif, kecuali 403 `4030101` (penolakan CSRF/Origin oleh BFF) yang ditampilkan pemanggil sebagai pesan biasa. Galat lain: `null` (pemanggil menampilkan pesan sendiri). Bukan kontrol akses (ADR-012).
+ * Memetakan galat akses ke layar: 401 `2004` → akun nonaktif, 401 lain → alihkan ke login, 403 → perusahaan
+ * belum aktif, kecuali 403 `2005` (penolakan CSRF/Origin oleh BFF) yang ditampilkan pemanggil sebagai pesan biasa. Galat lain: `null` (pemanggil menampilkan pesan sendiri). Bukan kontrol akses (ADR-012).
  */
 export function GalatAkses({ galat, arahkan = arahkanBawaan }: { galat: Gagal | null; arahkan?: (url: string) => void }) {
   if (galat === null) return null;

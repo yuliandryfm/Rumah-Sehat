@@ -1,4 +1,4 @@
-import { createKorporatClient, type KorporatComponents } from "@rs/api-client";
+import { createKorporatClient, RC, bacaData, bacaGalat, pesanPerIsian, type KorporatComponents } from "@rs/api-client";
 import { BASIS_BFF, KODE_CSRF_DITOLAK, galat as galatUmum, type Gagal, type Hasil } from "../hr/klien.ts";
 
 type S = KorporatComponents["schemas"];
@@ -11,13 +11,13 @@ export type StatusVerifikasi = S["VerificationStatusDto"];
 export type UrlUnduh = S["DocumentUrlDto"];
 
 /** Kode 409 (openapi/korporat.json; docs/05-response-codes.md). */
-export const KODE_SUDAH_AKTIF = "4090112";
-export const KODE_DOKUMEN_BELUM_LENGKAP = "4090115";
-export const KODE_SUDAH_MENUNGGU = "4090001";
+export const KODE_SUDAH_AKTIF = RC.dokumenTidakDapatDikelola;
+export const KODE_DOKUMEN_BELUM_LENGKAP = RC.ajukanUlangBelumLengkap;
+export const KODE_SUDAH_MENUNGGU = RC.konflikStatus;
 
 /**
- * Teks per `response_code` untuk layar dokumen dan pengajuan ulang. Dipisah dari teks Kelola HR karena kode
- * `4090001` di sana berarti "HR sudah nonaktif"; di sini "pengajuan sudah menunggu verifikasi".
+ * Teks per kode respons untuk layar dokumen dan pengajuan ulang. Dipisah dari teks Kelola HR karena kode
+ * `RC.konflikStatus` di sana berarti "HR sudah nonaktif"; di sini "pengajuan sudah menunggu verifikasi".
  */
 const PESAN_KODE: Record<string, string> = {
   [KODE_SUDAH_AKTIF]: "Perusahaan Anda sudah Aktif. Dokumen tidak dapat diubah lagi; muat ulang halaman untuk melihat status terbaru.",
@@ -35,7 +35,7 @@ const PESAN_STATUS: Record<number, string> = {
   429: "Terlalu banyak unggahan dalam waktu singkat. Coba lagi beberapa saat lagi.",
 };
 
-/** Galat dari envelope RFC 9457: kode dan status dari respons, teks dari tabel di atas lalu tabel umum. */
+/** Galat dari respons API (ADR-034): kode dan status dari respons, teks dari tabel di atas lalu tabel umum. */
 export function galat(status: number, badan: unknown): Gagal {
   const g = galatUmum(status, badan);
   const pesan = (g.kode === null ? undefined : PESAN_KODE[g.kode]) ?? PESAN_STATUS[status] ?? g.pesan;
@@ -50,7 +50,7 @@ export const gagalTerhubung = (): Gagal => ({
   pesan: "Gagal terhubung. Periksa koneksi Anda lalu coba lagi.",
 });
 
-/** Hasil memuat: ringkasan (Menunggu verifikasi/Ditolak) atau perusahaan sudah Aktif (409 `4090112`). */
+/** Hasil memuat: ringkasan (Menunggu verifikasi/Ditolak) atau perusahaan sudah Aktif (409 `RC.dokumenTidakDapatDikelola`). */
 export type Muatan = { readonly jenis: "dokumen"; readonly ringkasan: Ringkasan } | { readonly jenis: "aktif" };
 
 export interface KlienVerifikasi {
@@ -68,21 +68,15 @@ export interface KlienVerifikasi {
 
 export type BadanKoreksi = S["CompanyCorrectionRequest"];
 
-/** Galat koreksi: seperti [`Gagal`] ditambah pesan per field dari 422 (`errors[]`, ADR-023). */
+/** Galat koreksi: seperti [`Gagal`] ditambah pesan per field dari 422 (`errors[]`). */
 export interface GagalKoreksi extends Gagal {
   readonly isian: Readonly<Record<string, string>>;
 }
 
-/** Galat koreksi dari envelope RFC 9457: pesan per field dari server, teks umum dari tabel layar ini. */
+/** Galat koreksi dari respons API (ADR-034): pesan per field dari server, teks umum dari tabel layar ini. */
 export function galatKoreksi(status: number, badan: unknown): GagalKoreksi {
   const g = galat(status, badan);
-  const b = (typeof badan === "object" && badan !== null ? badan : {}) as { errors?: unknown };
-  const isian: Record<string, string> = {};
-  if (Array.isArray(b.errors)) {
-    for (const e of b.errors as { field?: unknown; message?: unknown }[]) {
-      if (typeof e.field === "string" && typeof e.message === "string" && !(e.field in isian)) isian[e.field] = e.message;
-    }
-  }
+  const isian = pesanPerIsian(bacaGalat(badan));
   const pesan =
     status === 422
       ? "Ada data perusahaan yang perlu diperbaiki. Periksa pesan di setiap isian."
@@ -129,8 +123,7 @@ export function buatKlienVerifikasi(csrfToken: string, opsi: OpsiKlienVerifikasi
       return gagalTerhubung();
     }
     if (!r.response.ok) return galat(r.response.status, r.error);
-    const amplop = (typeof r.data === "object" && r.data !== null ? r.data : {}) as { data?: unknown };
-    return { ok: true, data: ambil(amplop.data) };
+    return { ok: true, data: ambil(bacaData(r.data)) };
   };
   const ringkasan = (d: unknown) => d as Ringkasan;
   return {
@@ -183,8 +176,7 @@ export function buatKlienVerifikasi(csrfToken: string, opsi: OpsiKlienVerifikasi
         return { ...gagalTerhubung(), isian: {} };
       }
       if (!r.response.ok) return galatKoreksi(r.response.status, r.error);
-      const amplop = (typeof r.data === "object" && r.data !== null ? r.data : {}) as { data?: unknown };
-      return { ok: true, data: ringkasan(amplop.data) };
+      return { ok: true, data: ringkasan(bacaData(r.data)) };
     },
   };
 }

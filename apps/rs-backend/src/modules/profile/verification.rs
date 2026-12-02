@@ -17,21 +17,21 @@
 //!   membuka DEK NIK atau membuat DEK keterangan) dilakukan sebelum transaksi (KEPUTUSAN-125). Transaksi
 //!   teraudit mengunci baris penerima layanan (pengajuan, pembatalan, dan keputusan atas penerima layanan
 //!   yang sama berurutan), memeriksa status masih `pending`, lalu transisi lewat `status-flow` (keputusan
-//!   pertama menang, AB-36). Pihak yang kalah dijawab `4090204` dan tercatat E-07 hasil gagal di transaksi
+//!   pertama menang, AB-36). Pihak yang kalah dijawab `3204` dan tercatat E-07 hasil gagal di transaksi
 //!   tersendiri.
 //! - Persetujuan pemilik akun (UP-40, AC7): registri NIK pemilik akun dicocokkan dengan blind index semua
-//!   versi kunci aktif (TD-10) untuk penerima layanan **lain**; bentrok → `4090203` (pesan konflik ke
+//!   versi kunci aktif (TD-10) untuk penerima layanan **lain**; bentrok → `3203` (pesan konflik ke
 //!   Verifikator) dan E-07 hasil gagal `nik_unavailable`. Bila tidak bentrok, baris registri aktif penerima
 //!   layanan yang sama (NIK lama) di-soft-delete lalu baris baru disisipkan dengan blind index versi
 //!   terbaru. Dua persetujuan NIK yang sama bersamaan untuk dua akun: index unik parsial registri menolak
-//!   yang kedua (`4090203`).
+//!   yang kedua (`3203`).
 //! - Penolakan: kode alasan dari daftar tertutup (domain) **dan** harus ada aktif di `reason_code` konteks
 //!   `identity_rejection` (data migrasi, AC3). Keterangan dienkripsi dengan DEK baru wadah `status_note`
 //!   (DD §0.7: wadah = entitas induk riwayat status, yaitu permintaan verifikasi; satu permintaan hanya
 //!   punya satu event penolakan, jadi satu DEK per event keterangan), AAD = ID baris event.
 //! - Pemisahan tugas (AC8, KEPUTUSAN-294): sebelum setuju/tolak, [`SelfDecisionGuard`] (titik keputusan
 //!   tunggal, `self_decision.rs`) memeriksa NIK staf Verifikator terhadap NIK pemilik akun pasien. Ditolak =
-//!   `4090205`, status tidak berubah, E-07 hasil gagal `separation_of_duties`. Detail memakai penjaga yang
+//!   `3205`, status tidak berubah, E-07 hasil gagal `separation_of_duties`. Detail memakai penjaga yang
 //!   sama untuk `can_decide`.
 
 use super::api::{
@@ -371,7 +371,7 @@ async fn owner_request_nik(
         .map(Some)
 }
 
-/// US-201 AC8: titik keputusan tunggal pemisahan tugas sebelum keputusan apa pun. Ditolak = `4090205` dan
+/// US-201 AC8: titik keputusan tunggal pemisahan tugas sebelum keputusan apa pun. Ditolak = `3205` dan
 /// E-07 hasil gagal `separation_of_duties` dengan aktor Verifikator; status tidak berubah.
 async fn guard_decision(
     s: &IdentityServices,

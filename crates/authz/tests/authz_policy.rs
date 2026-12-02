@@ -194,7 +194,8 @@ fn render_common(error: CommonError) -> Response {
     let body = error.to_error_body(cid, "https://d.example/problems");
     (
         error.http_status(),
-        [(CONTENT_TYPE, "application/problem+json")],
+        [(CONTENT_TYPE, "application/json")],
+        [(RENDERED_CID, cid.to_string())],
         serde_json::to_vec(&body).unwrap(),
     )
         .into_response()
@@ -207,12 +208,16 @@ impl ErrorRenderer for Renderer {
         let body = error.to_error_body(correlation_id, "https://d.example/problems");
         (
             error.http_status(),
-            [(CONTENT_TYPE, "application/problem+json")],
+            [(CONTENT_TYPE, "application/json")],
+            [(RENDERED_CID, correlation_id.to_string())],
             serde_json::to_vec(&body).unwrap(),
         )
             .into_response()
     }
 }
+
+/// Header uji: ID korelasi yang diterima renderer (isi respons tidak memuatnya, ADR-034 butir 4).
+const RENDERED_CID: &str = "x-uji-rendered-cid";
 
 #[derive(Default)]
 struct MemResolver {
@@ -445,10 +450,17 @@ async fn spawn_with(keys: &Keys, resolver: Arc<MemResolver>, denials: DenialSink
 
 struct Resp {
     status: u16,
+    head: String,
     body: String,
 }
 
 impl Resp {
+    /// ID korelasi yang diterima pembentuk galat.
+    fn rendered_cid(&self) -> Option<&str> {
+        let prefix = format!("{RENDERED_CID}: ");
+        self.head.lines().find_map(|l| l.strip_prefix(&prefix))
+    }
+
     fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or(Value::Null)
     }
@@ -469,6 +481,11 @@ async fn call(addr: SocketAddr, method: &str, path: &str, bearer: Option<&str>) 
     let text = String::from_utf8_lossy(&buf).into_owned();
     Resp {
         status: text.get(9..12).unwrap().parse().unwrap(),
+        head: text
+            .split("\r\n\r\n")
+            .next()
+            .unwrap_or_default()
+            .to_string(),
         body: text
             .split("\r\n\r\n")
             .nth(1)
@@ -635,8 +652,8 @@ async fn default_deny_unknown_routes_and_methods_return_uniform_404() {
     let addr = spawn(&keys, Arc::new(MemResolver::default())).await;
     let unknown = call(addr, "GET", "/patient/v1/tidak-ada", None).await;
     assert_eq!(unknown.status, 404);
-    assert_eq!(unknown.json()["response_code"], "4040001");
-    assert_eq!(unknown.json()["correlation_id"], CID);
+    assert_eq!(unknown.json()["metadata"]["rc"], "3001");
+    assert_eq!(unknown.rendered_cid(), Some(CID));
     // Rute ada tetapi metode tidak terdaftar: tidak punya kebijakan → 404, handler tidak berjalan.
     let post = call(addr, "POST", "/patient/v1/me", None).await;
     assert_eq!(post.status, 404);
@@ -654,7 +671,7 @@ async fn handler_on_public_route_cannot_obtain_principal() {
     let addr = spawn(&keys, Arc::new(MemResolver::default())).await;
     let r = call(addr, "GET", "/public/v1/public-only", None).await;
     assert_eq!(r.status, 500);
-    assert_eq!(r.json()["response_code"], "5000001");
+    assert_eq!(r.json()["metadata"]["rc"], "9001");
     assert!(!r.body.contains("tidak boleh sampai sini"));
 }
 
@@ -678,8 +695,8 @@ async fn auth_context_extractor_on_public_route_is_500_even_with_valid_token() {
     ] {
         let r = call(addr, "GET", "/public/v1/context-only", bearer.as_deref()).await;
         assert_eq!(r.status, 500, "{bearer:?}");
-        assert_eq!(r.json()["response_code"], "5000001");
-        assert_eq!(r.json()["correlation_id"], CID);
+        assert_eq!(r.json()["metadata"]["rc"], "9001");
+        assert_eq!(r.rendered_cid(), Some(CID));
         assert!(!r.body.contains("tidak boleh sampai sini"));
     }
 }
@@ -734,7 +751,7 @@ async fn missing_invalid_or_other_realm_token_is_401() {
     for t in &cases {
         let r = call(addr, "GET", "/patient/v1/me", t.as_deref()).await;
         assert_eq!(r.status, 401, "{t:?}");
-        assert_eq!(r.json()["response_code"], "4010001");
+        assert_eq!(r.json()["metadata"]["rc"], "2001");
         bodies.push(r.body);
     }
     assert!(bodies.windows(2).all(|w| w[0] == w[1]));
@@ -751,7 +768,7 @@ async fn missing_invalid_or_other_realm_token_is_401() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn unknown_inactive_or_mismatched_account_is_401_and_resolver_failure_is_503() {
-    // trace: KU-10 (b): akun nonaktif → 4010002 (layar "Akun nonaktif"); lainnya 4010001.
+    // trace: KU-10 (b): akun nonaktif → 2004 (layar "Akun nonaktif"); lainnya 2001.
     let keys = keys();
     let resolver = Arc::new(MemResolver::default());
     resolver.add(
@@ -790,13 +807,9 @@ async fn unknown_inactive_or_mismatched_account_is_401_and_resolver_failure_is_5
         )
         .await;
         assert_eq!(r.status, 401, "{sub}");
-        let code = if sub == "inactive" {
-            "4010002"
-        } else {
-            "4010001"
-        };
-        assert_eq!(r.json()["response_code"], code, "{sub}");
-        assert_eq!(r.json()["correlation_id"], CID);
+        let code = if sub == "inactive" { "2004" } else { "2001" };
+        assert_eq!(r.json()["metadata"]["rc"], code, "{sub}");
+        assert_eq!(r.rendered_cid(), Some(CID));
     }
     *resolver.failing.lock().unwrap() = true;
     let r = call(
@@ -807,7 +820,7 @@ async fn unknown_inactive_or_mismatched_account_is_401_and_resolver_failure_is_5
     )
     .await;
     assert_eq!(r.status, 503);
-    assert_eq!(r.json()["response_code"], "5030001");
+    assert_eq!(r.json()["metadata"]["rc"], "9003");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -846,7 +859,7 @@ async fn revoked_session_is_401_inactive_status_wins_and_guard_failure_is_503() 
         .insert("sesi-dicabut".to_string());
     let r = call(addr, "GET", "/patient/v1/me", Some(&gone)).await;
     assert_eq!(r.status, 401);
-    assert_eq!(r.json()["response_code"], "4010001");
+    assert_eq!(r.json()["metadata"]["rc"], "2001");
     // Sesi lain akun yang sama tetap berjalan.
     assert_eq!(
         call(addr, "GET", "/patient/v1/me", Some(&live))
@@ -872,12 +885,12 @@ async fn revoked_session_is_401_inactive_status_wins_and_guard_failure_is_503() 
         )),
     )
     .await;
-    assert_eq!(r.json()["response_code"], "4010002");
+    assert_eq!(r.json()["metadata"]["rc"], "2004");
     // Penjaga sesi gagal → 503, tidak pernah dilewatkan.
     *resolver.guard_failing.lock().unwrap() = true;
     let r = call(addr, "GET", "/patient/v1/me", Some(&live)).await;
     assert_eq!(r.status, 503);
-    assert_eq!(r.json()["response_code"], "5030001");
+    assert_eq!(r.json()["metadata"]["rc"], "9003");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -924,8 +937,8 @@ async fn admin_sub_roles_are_enforced_without_implicit_superuser() {
         let r = call(addr, "GET", path, Some(&t(sub))).await;
         assert_eq!(r.status, status, "{path} {sub}");
         if status == 403 {
-            assert_eq!(r.json()["response_code"], "4030001");
-            assert_eq!(r.json()["correlation_id"], CID);
+            assert_eq!(r.json()["metadata"]["rc"], "2003");
+            assert_eq!(r.rendered_cid(), Some(CID));
         }
     }
     // Token admin ke endpoint pasien: realm lain → 401.
@@ -970,7 +983,7 @@ async fn foreign_object_is_indistinguishable_from_missing_and_logged() {
     let missing = call(addr, "GET", "/patient/v1/orders/o-404", Some(&t)).await;
     assert_eq!(foreign.status, 404);
     assert_eq!(missing.status, 404);
-    assert_eq!(foreign.json()["response_code"], "4040001");
+    assert_eq!(foreign.json()["metadata"]["rc"], "3001");
     // KU-03: isi respons identik untuk "milik orang lain" dan "tidak ada".
     assert_eq!(foreign.body, missing.body);
 
@@ -1036,7 +1049,7 @@ async fn care_recipient_ownership_is_enforced_and_sensitive_denials_are_audited(
     let foreign = call(addr, "GET", &path(uuid(0x23)), Some(&t)).await;
     let missing = call(addr, "GET", &path(uuid(0x99)), Some(&t)).await;
     assert_eq!(foreign.status, 404);
-    assert_eq!(foreign.json()["response_code"], "4040001");
+    assert_eq!(foreign.json()["metadata"]["rc"], "3001");
     assert_eq!(foreign.body, missing.body);
     // Tenaga kesehatan tanpa relasi: 404 dan tercatat.
     let nakes = call(
@@ -1241,7 +1254,7 @@ async fn owner_read_for_another_care_recipient_is_rejected() {
     )
     .await;
     assert_eq!(r.status, 404);
-    assert_eq!(r.json()["response_code"], "4040001");
+    assert_eq!(r.json()["metadata"]["rc"], "3001");
 }
 
 // ----- US-1504 AC1–AC2: tidak ada endpoint ubah/hapus audit (F1-T68) -----
@@ -1385,8 +1398,8 @@ async fn audit_modification_without_valid_token_is_401_and_logged() {
             for t in &cases {
                 let r = call(addr, method, path, t.as_deref()).await;
                 assert_eq!(r.status, 401, "{method} {path} {t:?}");
-                assert_eq!(r.json()["response_code"], "4010001");
-                assert_eq!(r.json()["correlation_id"], CID);
+                assert_eq!(r.json()["metadata"]["rc"], "2001");
+                assert_eq!(r.rendered_cid(), Some(CID));
                 n += 1;
             }
         }

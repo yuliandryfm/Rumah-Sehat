@@ -196,7 +196,7 @@ impl UploadPurpose {
     }
 }
 
-/// Alasan penolakan isi (dipetakan ke `4130001` / `4150001`).
+/// Alasan penolakan isi (dipetakan ke `1005` / `1004`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentRejection {
     /// Ukuran melebihi batas.

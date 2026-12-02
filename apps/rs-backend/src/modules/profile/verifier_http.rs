@@ -1,7 +1,7 @@
 //! Handler Verifikator (`/backoffice/v1`, KEPUTUSAN-120; reference implementation US-201, F1-T62). Setiap
 //! rute berkebijakan sub-peran Verifikator (`policy.rs`); token, status akun, sesi, dan sub-peran
 //! ditegakkan middleware crate `authz` sebelum handler (sub-peran lain → `403`, realm lain → `401`).
-//! Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-023.
+//! Handler hanya mengurai DTO, memanggil satu fungsi `api`, dan memetakan hasil ke envelope ADR-034.
 
 use super::api::{self as identity, ProfileError};
 use super::policy;
@@ -66,6 +66,11 @@ fn ok<T: serde::Serialize>(cid: CorrelationId, d: T) -> Response {
     no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response())
 }
 
+/// Daftar tanpa paginasi.
+fn list<T: serde::Serialize>(cid: CorrelationId, d: Vec<T>) -> Response {
+    no_store(ApiSuccess(Success::list(d).with_correlation_id(cid)).into_response())
+}
+
 /// ID di path yang bukan UUID = tidak ada (404).
 fn request_id(raw: &str) -> Result<Uuid, ProfileError> {
     Uuid::parse_str(raw).map_err(|_| ProfileError::NotFound)
@@ -97,10 +102,10 @@ fn dto_error(_: super::dto::DtoError) -> ProfileError {
     params(QueueParams),
     responses(
         (status = 200, description = "Antrean.", body = QueueEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Parameter tidak valid.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn queue(
@@ -145,8 +150,7 @@ async fn queue(
                 .collect::<Result<Vec<_>, _>>()
             {
                 Ok(d) => no_store(
-                    ApiSuccess(Success::ok(d).with_meta(meta).with_correlation_id(cid))
-                        .into_response(),
+                    ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response(),
                 ),
                 Err(e) => fail(&state, cid, dto_error(e)),
             }
@@ -165,10 +169,10 @@ async fn queue(
     params(("identity_verification_request_id" = String, Path, description = "ID permintaan verifikasi (UUID).")),
     responses(
         (status = 200, description = "Detail pengajuan.", body = VerificationDetailEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Pengajuan tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Pengajuan tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn detail(
@@ -201,10 +205,10 @@ async fn detail(
     params(("identity_verification_request_id" = String, Path, description = "ID permintaan verifikasi (UUID).")),
     responses(
         (status = 200, description = "URL unduh berumur pendek.", body = DocumentPhotoEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Pengajuan atau berkas tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Pengajuan atau berkas tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn document_photo_url(
@@ -237,28 +241,25 @@ async fn document_photo_url(
     params(("identity_verification_request_id" = String, Path, description = "ID permintaan verifikasi (UUID).")),
     responses(
         (status = 200, description = "Disetujui.", body = DecisionEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Pengajuan tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090203: NIK sudah disetujui sebagai pemilik akun lain; tolak dengan alasan nik_unavailable (US-201 AC7). 4090204: pengajuan sudah diputuskan (US-201 AC5). 4090205: pemisahan tugas, pengajuan akun pasien milik Verifikator sendiri atau Verifikator tanpa NIK staf (US-201 AC8).", body = ErrorEnvelope, content_type = "application/problem+json",
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Pengajuan tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3203: NIK sudah disetujui sebagai pemilik akun lain; tolak dengan alasan nik_unavailable (US-201 AC7). 3204: pengajuan sudah diputuskan (US-201 AC5). 3205: pemisahan tugas, pengajuan akun pasien milik Verifikator sendiri atau Verifikator tanpa NIK staf (US-201 AC8).", body = ErrorEnvelope, content_type = "application/json",
             examples(
                 ("owner_nik_taken" = (summary = "NIK dipegang pemilik akun lain", value = json!({
-                    "type": "https://problems.ruang-sehat.invalid/4090203",
-                    "response_code": "4090203",
-                    "response_description": "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable.",
-                    "instance": "/backoffice/v1/identity-verifications/{identity_verification_request_id}/approve",
-                    "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+                    "metadata": {
+                        "rc": "3203",
+                        "message": "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable."
+                    },
+                    "data": {}
                 }))),
                 ("already_decided" = (summary = "Sudah diputuskan", value = json!({
-                    "type": "https://problems.ruang-sehat.invalid/4090204",
-                    "response_code": "4090204",
-                    "response_description": "Pengajuan sudah diputuskan",
-                    "instance": "/backoffice/v1/identity-verifications/{identity_verification_request_id}/approve",
-                    "correlation_id": "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f"
+                    "metadata": {"rc": "3204", "message": "Pengajuan sudah diputuskan"},
+                    "data": {}
                 })))
             )
         ),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn approve(
@@ -291,14 +292,14 @@ async fn approve(
     request_body(content = RejectRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Ditolak.", body = DecisionEnvelope, content_type = "application/json"),
-        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 404, description = "Pengajuan tidak ada.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 409, description = "4090204: pengajuan sudah diputuskan (US-201 AC5). 4090205: pemisahan tugas (US-201 AC8).", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 422, description = "Alasan di luar daftar, keterangan wajib untuk other, atau lebih dari 500 karakter.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Pengajuan tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3204: pengajuan sudah diputuskan (US-201 AC5). 3205: pemisahan tugas (US-201 AC8).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Alasan di luar daftar, keterangan wajib untuk other, atau lebih dari 500 karakter.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn reject(
@@ -341,9 +342,9 @@ async fn reject(
     security(("bearer" = [])),
     responses(
         (status = 200, description = "Daftar alasan penolakan.", body = RejectionReasonsEnvelope, content_type = "application/json"),
-        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/problem+json"),
-        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/problem+json")
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn rejection_reasons(
@@ -352,7 +353,7 @@ async fn rejection_reasons(
     _principal: Principal,
 ) -> Response {
     match identity::identity_rejection_reasons(state.identity()).await {
-        Ok(v) => ok(
+        Ok(v) => list(
             cid,
             v.into_iter()
                 .map(RejectionReasonDto::from_view)

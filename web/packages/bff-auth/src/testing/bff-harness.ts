@@ -48,7 +48,7 @@ export class FakeApi {
           )) {
             res.setHeader(k, v);
           }
-          res.end(reply.body ?? JSON.stringify({ response_code: "2000000", response_description: "Berhasil", data: { ok: true } }));
+          res.end(reply.body ?? JSON.stringify({ metadata: { rc: "0000", message: "Berhasil" }, data: { ok: true } }));
         };
         if (reply.delayMs !== undefined) {
           setTimeout(send, reply.delayMs);

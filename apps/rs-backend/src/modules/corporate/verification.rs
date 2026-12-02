@@ -23,7 +23,7 @@
 //!   (`FOR UPDATE`), memeriksa status masih "Menunggu verifikasi" (`domain::may_decide`), menyisipkan
 //!   `corporate_verification_decision` untuk putaran berjalan (`ON CONFLICT DO NOTHING` atas UQ
 //!   `(corporate_client_id, submission_round)`: keputusan pertama menang, AB-36), memindahkan status, dan
-//!   menulis E-10 (PRD US-1902: "E-10 (keputusan)"). Pihak yang kalah dijawab `4090001` dan tercatat E-10
+//!   menulis E-10 (PRD US-1902: "E-10 (keputusan)"). Pihak yang kalah dijawab `3005` dan tercatat E-10
 //!   hasil gagal `already_decided` di transaksi tersendiri (AC4 "ditolak dan tercatat").
 //! - Status perusahaan berada di kolom `corporate_client.status` (Master, DD A20 Rincian K1) dengan riwayat
 //!   keputusan di tabel Transaksi `corporate_verification_decision`; skema F1-T98 tidak memakai pasangan
@@ -34,7 +34,7 @@
 //!   (ditulis jalur HR, F1-T101/F1-T103); keputusan putaran baru tidak terhalang keputusan putaran lama.
 //! - NIB (CR-035, keputusan user Q10 = B2): NIB unik hanya di antara perusahaan Aktif. Pengajuan dengan NIB yang
 //!   sudah dipakai perusahaan lain tetap masuk antrean dengan penanda `nib_used_by_other_company` (antrean dan
-//!   detail); persetujuan ditolak `4090116` bila NIB sudah dipakai perusahaan Aktif lain (diperiksa di transaksi
+//!   detail); persetujuan ditolak `3116` bila NIB sudah dipakai perusahaan Aktif lain (diperiksa di transaksi
 //!   keputusan, balapan dua persetujuan dijaga `uqp_corporate_client_nib_active`), tercatat E-10 hasil gagal
 //!   `nib_in_use_by_active_company`. Penolakan tetap boleh.
 //! - Penolakan: kode alasan dari daftar tertutup (`domain::RejectionReason`) **dan** aktif di `reason_code`
@@ -80,7 +80,7 @@ const NIB_IN_USE_REASON: &str = "nib_in_use_by_active_company";
 /// Keputusan ditolak karena pengajuan (dokumen atau putaran) berubah sejak dilihat Verifikator (F1-T109,
 /// KEPUTUSAN-382, KEPUTUSAN-415). Kode alasan tetap `documents_changed` agar riwayat audit konsisten.
 const DOCUMENTS_CHANGED_REASON: &str = "documents_changed";
-/// Persetujuan ditolak karena ketiga dokumen belum lengkap, `4090113` (F1-T109, KEPUTUSAN-382).
+/// Persetujuan ditolak karena ketiga dokumen belum lengkap, `3113` (F1-T109, KEPUTUSAN-382).
 const DOCUMENTS_INCOMPLETE_REASON: &str = "documents_incomplete";
 const REJECTED_ACTION: &str = "corporate_verification_rejected";
 /// E-05 pembukaan detail perusahaan berisi NPWP (CR-037).
@@ -491,7 +491,7 @@ async fn decide(
                 .map_err(db_error)?;
             // Keputusan terikat putaran dan versi dokumen yang dilihat Verifikator (review T1 F1-T102; review DBA
             // CR-036 B1, KEPUTUSAN-415): pengajuan yang diajukan ulang atau dikoreksi HR sejak detail dibuka
-            // (putaran baru, dokumen sama) ditolak `4090114`, sehingga data yang tidak pernah dilihat tidak disetujui.
+            // (putaran baru, dokumen sama) ditolak `3114`, sehingga data yang tidak pernah dilihat tidak disetujui.
             let current = domain::documents_version(
                 locked.submission_round,
                 &docs.iter().map(|d| d.id).collect::<Vec<_>>(),

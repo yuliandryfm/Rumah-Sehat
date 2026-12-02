@@ -1,5 +1,6 @@
 "use client";
 
+import { RC } from "@rs/api-client";
 import { Alert, Badge, Button, Card, Checkbox, TextField } from "@rs/ui";
 import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
 import { buatKlienAdmin, type Gagal, type KlienAdmin } from "../../lib/admin/klien.ts";
@@ -155,7 +156,7 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
     void ambil();
   }, [ambil]);
 
-  if (muat.s === "gagal" && muat.g.status === 403 && muat.g.kode !== "4030101") return <TanpaAkses />;
+  if (muat.s === "gagal" && muat.g.status === 403 && muat.g.kode !== RC.csrfDitolak) return <TanpaAkses />;
 
   return (
     <>

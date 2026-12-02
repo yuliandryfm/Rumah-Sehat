@@ -25,7 +25,7 @@ export interface BerandaProps {
 
 /**
  * Beranda HR (CR-039, Q32): satu hal, yaitu status perusahaan dan satu tombol langkah berikutnya (bukan dasbor
- * angka). Sumber data satu-satunya `GET /v1/corporate/documents` (status, kelengkapan dokumen; 409 `4090112` =
+ * angka). Sumber data satu-satunya `GET /v1/corporate/documents` (status, kelengkapan dokumen; 409 `3112` =
  * Aktif). Rincian status, dokumen, dan koreksi data tetap di `/verifikasi`, dicapai dari tombol ini. Tidak pernah
  * menampilkan data kesehatan peserta (BR-143). Otorisasi tetap di API (ADR-012).
  */

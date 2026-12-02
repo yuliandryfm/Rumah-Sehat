@@ -28,7 +28,7 @@ describe("createOpsClient", () => {
       baseUrl: "http://api.test",
       fetch: () =>
         Promise.resolve(
-          new Response(JSON.stringify({ correlation_id: "x", response_code: "5030001" }), {
+          new Response(JSON.stringify({ metadata: { rc: "9003", message: "Layanan sedang tidak tersedia" }, data: {} }), {
             status: 503,
             headers: { "content-type": "application/json" },
           }),

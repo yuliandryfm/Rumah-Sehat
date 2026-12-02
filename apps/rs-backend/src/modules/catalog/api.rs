@@ -9,9 +9,7 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 
 pub use super::domain::PackageKind;
-pub use super::error::{
-    CatalogError, PRICE_CHANGED_CONCURRENTLY, SERVICE_CODE_TAKEN, SERVICE_TYPE_IN_USE,
-};
+pub use super::error::CatalogError;
 pub use super::pricing::{EffectiveTaxRate, TaxRateError};
 
 /// Tarif PPN PB-21 yang berlaku pada instan `at` (DD A6.8, pola berlaku-mulai §0.8). Belum diatur Keuangan =

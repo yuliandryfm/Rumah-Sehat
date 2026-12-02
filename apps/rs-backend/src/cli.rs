@@ -180,6 +180,7 @@ pub fn run(args: &[String], env: &EnvSource) -> ExitCode {
         eprintln!("subscriber log global sudah terpasang");
         return ExitCode::FAILURE;
     }
+    crate::response_guard::install_panic_hook();
     match loaded {
         Loaded::Api(config) => run_api(*config),
         Loaded::Worker(config) => run_worker(*config),

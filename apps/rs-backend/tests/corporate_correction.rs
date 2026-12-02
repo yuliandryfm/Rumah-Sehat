@@ -243,6 +243,7 @@ async fn rejected_company_corrects_its_data_and_resubmits_in_one_audited_action(
             hr.email.as_str(),
         ],
     );
+    common::assert_sukses("POST", "/v1/corporate/company-corrections");
 }
 
 // trace: CR-036, KEPUTUSAN-411 (field tidak dikirim tidak berubah; nilai sama tidak dihitung koreksi)
@@ -287,17 +288,12 @@ async fn correction_is_refused_outside_rejected_or_without_complete_documents() 
     let w = plain_world().await;
     let (body, nib, npwp) = full_correction("N1");
 
-    // Menunggu verifikasi: 4090001, data tetap, E-10 gagal untuk koreksi dan pengajuan ulang.
+    // Menunggu verifikasi: 3005, data tetap, E-10 gagal untuk koreksi dan pengajuan ulang.
     let (p, hr_p) = company_with_hr(&w.app, "pending_verification").await;
     seed_all_documents(&w.app, p.id).await;
     let before = stored(&w.app, p.id).await;
     let r = correct(&w, &hr_p, &body).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
     assert_eq!(stored(&w.app, p.id).await, before);
     assert_eq!(
         client_status(&w.app, p.id).await,
@@ -324,18 +320,13 @@ async fn correction_is_refused_outside_rejected_or_without_complete_documents() 
         ],
     );
 
-    // Ditolak tanpa dokumen lengkap: 4090115, data tetap.
+    // Ditolak tanpa dokumen lengkap: 3115, data tetap.
     let (inc, hr_inc) = company_with_hr(&w.app, "rejected").await;
     seed_rejection(&w.app, inc.id, 1, hr_inc.account_id).await;
     seed_document(&w.app, inc.id, "nib").await;
     let before = stored(&w.app, inc.id).await;
     let r = correct(&w, &hr_inc, &body).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090115"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3115"), "{}", r.body);
     assert_eq!(stored(&w.app, inc.id).await, before);
     assert_eq!(
         client_status(&w.app, inc.id).await,
@@ -347,18 +338,18 @@ async fn correction_is_refused_outside_rejected_or_without_complete_documents() 
         assert_eq!(f[0]["outcome_reason_code"], "documents_incomplete");
     }
 
-    // Aktif: 4090112 (gerbang sesi, tanpa event aksi), data terverifikasi tidak berubah.
+    // Aktif: 3112 (gerbang sesi, tanpa event aksi), data terverifikasi tidak berubah.
     let (a, hr_a) = company_with_hr(&w.app, "active").await;
     let before = stored(&w.app, a.id).await;
     let r = correct(&w, &hr_a, &body).await;
-    assert_eq!((r.status, code(&r).as_str()), (409, "4090112"));
+    assert_eq!((r.status, code(&r).as_str()), (409, "3112"));
     assert_eq!(stored(&w.app, a.id).await, before);
     assert!(w.tenant_events("e_10", CORRECTED, a.id).await.is_empty());
 
     // Nonaktif, akun HR belum aktif, token realm lain, tanpa token: 401 tanpa efek.
     let (i, hr_i) = company_with_hr(&w.app, "inactive").await;
     let r = correct(&w, &hr_i, &body).await;
-    assert_eq!((r.status, code(&r).as_str()), (401, "4010002"));
+    assert_eq!((r.status, code(&r).as_str()), (401, "2004"));
     let (rc, _hr) = rejected_complete(&w.app).await;
     let before = stored(&w.app, rc.id).await;
     let pending_hr = insert_hr(&w.app, rc.id, "pending_provisioning").await;
@@ -383,7 +374,7 @@ async fn invalid_corrections_are_reported_per_field_without_effect() {
     let (c, hr) = rejected_complete(&w.app).await;
     let before = stored(&w.app, c.id).await;
     let fields_of = |r: &common::Resp| -> Vec<String> {
-        r.json()["errors"]
+        r.json()["metadata"]["errors"]
             .as_array()
             .unwrap()
             .iter()
@@ -403,12 +394,7 @@ async fn invalid_corrections_are_reported_per_field_without_effect() {
         }),
     )
     .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (422, "4220001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
     let mut f = fields_of(&r);
     f.sort();
     assert_eq!(
@@ -428,12 +414,7 @@ async fn invalid_corrections_are_reported_per_field_without_effect() {
 
     // Isian kosong: bukan koreksi.
     let r = correct(&w, &hr, &json!({})).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (422, "4220001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
     assert_eq!(fields_of(&r), ["$"]);
     // Field tidak dikenal (mis. status, ID perusahaan) ditolak.
     for extra in [
@@ -442,12 +423,7 @@ async fn invalid_corrections_are_reported_per_field_without_effect() {
         json!({ "office_phone": 123 }),
     ] {
         let r = correct(&w, &hr, &extra).await;
-        assert_eq!(
-            (r.status, code(&r).as_str()),
-            (422, "4220001"),
-            "{}",
-            r.body
-        );
+        assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
     }
     // Bukan JSON: 415.
     let r = common::request_with_body(
@@ -548,7 +524,7 @@ async fn concurrent_corrections_and_resubmissions_apply_exactly_once() {
         let (nib, r) = t.await.unwrap();
         match r.status {
             200 => winners.push(nib),
-            409 => assert_eq!(code(&r), "4090001", "{}", r.body),
+            409 => assert_eq!(code(&r), "3005", "{}", r.body),
             s => panic!("status tak terduga {s}: {}", r.body),
         }
     }
@@ -582,7 +558,7 @@ async fn concurrent_corrections_and_resubmissions_apply_exactly_once() {
 }
 
 // trace: CR-035/KEPUTUSAN-365 di jalur koreksi (Q10 B2): NIB yang dipakai perusahaan Aktif lain diproses sama
-// persis dengan NIB baru; penanda Verifikator dihitung saat dibaca dan persetujuan tetap ditolak 4090116
+// persis dengan NIB baru; penanda Verifikator dihitung saat dibaca dan persetujuan tetap ditolak 3116
 #[tokio::test(flavor = "multi_thread")]
 async fn correcting_to_a_nib_used_by_an_active_company_behaves_like_a_fresh_nib() {
     let w = plain_world().await;
@@ -613,8 +589,8 @@ async fn correcting_to_a_nib_used_by_an_active_company_behaves_like_a_fresh_nib(
     };
     assert_eq!(keys(&r_taken), keys(&r_fresh));
     assert_eq!(
-        r_taken.json()["response_code"],
-        r_fresh.json()["response_code"]
+        r_taken.json()["metadata"]["rc"],
+        r_fresh.json()["metadata"]["rc"]
     );
     assert_eq!(
         changed(&events(&w, CORRECTED, other.id, "success").await[0]),
@@ -626,7 +602,7 @@ async fn correcting_to_a_nib_used_by_an_active_company_behaves_like_a_fresh_nib(
         .await;
     assert_eq!(queue.status, 200, "{}", queue.body);
     let flag = |id: Uuid| {
-        queue.json()["data"]
+        queue.json()["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -638,12 +614,7 @@ async fn correcting_to_a_nib_used_by_an_active_company_behaves_like_a_fresh_nib(
     assert_eq!(flag(other.id), json!(false));
     // Keunikan di antara perusahaan Aktif tetap ditegakkan saat persetujuan.
     let r = w.decide(&verifier, taken.id, None).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090116"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3116"), "{}", r.body);
     assert_eq!(
         client_status(&w.app, taken.id).await,
         ("pending_verification".to_string(), 2)
@@ -665,17 +636,12 @@ async fn corrections_share_the_resubmission_rate_limit_per_hr_account() {
         } else {
             common::request(w.addr, "POST", RESUBMIT, &[&w.hr_header(&hr)]).await
         };
-        assert_eq!(
-            (r.status, code(&r).as_str()),
-            (409, "4090001"),
-            "{}",
-            r.body
-        );
+        assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
     }
     let limited = correct(&w, &hr, &json!({ "office_phone": "0214444444" })).await;
     assert_eq!(
         (limited.status, code(&limited).as_str()),
-        (429, "4290001"),
+        (429, "1006"),
         "{}",
         limited.body
     );
@@ -684,12 +650,7 @@ async fn corrections_share_the_resubmission_rate_limit_per_hr_account() {
     assert_eq!(events(&w, RESUBMITTED, c.id, "failure").await.len(), 9);
     assert_eq!(stored(&w.app, c.id).await.4, "0216666666");
     let r = correct(&w, &colleague, &json!({ "office_phone": "0213333333" })).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (409, "4090001"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
     // Halaman status HR menampilkan data hasil koreksi (US-1901 AC6).
     let r = w.hr_get(&hr, DOCUMENTS).await;
     assert_eq!(r.json()["data"]["company"]["office_phone"], "0216666666");
@@ -697,7 +658,7 @@ async fn corrections_share_the_resubmission_rate_limit_per_hr_account() {
 
 // trace: review DBA CR-036 B1 (KEPUTUSAN-415), US-1902 AC2/AC4: keputusan Verifikator terikat putaran yang dilihat.
 // Verifikator A membuka detail putaran 1, Verifikator B menolak, HR mengoreksi data (putaran 2, dokumen tidak
-// diganti), lalu A menyetujui dengan token lama: ditolak 409 4090114 tanpa efek; setelah memuat ulang (data hasil
+// diganti), lalu A menyetujui dengan token lama: ditolak 409 3114 tanpa efek; setelah memuat ulang (data hasil
 // koreksi tampil) keputusan dengan token baru berlaku.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_verifier_cannot_approve_data_corrected_after_the_detail_was_opened() {
@@ -722,12 +683,7 @@ async fn a_verifier_cannot_approve_data_corrected_after_the_detail_was_opened() 
 
     for reason in [None, Some("company_data_mismatch")] {
         let r = w.decide_with(&verifier_a, c.id, reason, &seen).await;
-        assert_eq!(
-            (r.status, code(&r).as_str()),
-            (409, "4090114"),
-            "{}",
-            r.body
-        );
+        assert_eq!((r.status, code(&r).as_str()), (409, "3114"), "{}", r.body);
         assert!(
             r.body.contains("Pengajuan perusahaan berubah"),
             "{}",

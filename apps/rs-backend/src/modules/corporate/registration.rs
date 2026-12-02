@@ -7,7 +7,7 @@
 //!
 //! Urutan, semuanya sebelum transaksi dibuka tanpa efek: (1) validasi isian per field (422, tidak bergantung pada
 //! keberadaan NIB atau email); (2) teks persetujuan HR yang berlaku diambil lewat `privacy::api` dengan
-//! `DraftPolicy` aplikasi (production menolak teks draf, 503) dan pilihan butir diperiksa (`4090106` bila versi
+//! `DraftPolicy` aplikasi (production menolak teks draf, 503) dan pilihan butir diperiksa (`3106` bila versi
 //! berganti, 422 bila butir wajib tidak dipilih).
 //!
 //! Satu transaksi `audit::in_audited_tx` (KEPUTUSAN-125: tanpa panggilan Keycloak; efeknya dijalankan worker IdP):
@@ -17,7 +17,7 @@
 //!    CONFIGURE_TOTP) dikirim worker setelah pengguna dibuat.
 //! 2. Perusahaan disisipkan `pending_verification` (`origin = self_registered`, putaran 1). NIB **tidak**
 //!    diperiksa terhadap perusahaan lain (CR-035, keputusan user Q10 = B2): NIB unik hanya di antara perusahaan
-//!    Aktif dan ditegakkan saat Verifikator menyetujui (`4090116`); pengajuan dengan NIB yang sudah dipakai
+//!    Aktif dan ditegakkan saat Verifikator menyetujui (`3116`); pengajuan dengan NIB yang sudah dipakai
 //!    perusahaan lain tampil di antrean dengan penanda `nib_used_by_other_company`.
 //! 3. Keanggotaan HR beserta jabatan, di transaksi yang sama (akun terikat ke perusahaan sejak awal).
 //! 4. Bukti persetujuan per butir (`privacy::api::record_granted_consent`, subjek `CorporateHr`) dan event.
@@ -29,7 +29,7 @@
 //! transaksi dibatalkan (nol efek: tanpa akun, niat, job, perusahaan, bukti persetujuan) dan use case
 //! mengembalikan hasil yang sama dengan pendaftaran baru; penolakan hanya tercatat di audit (E-10 hasil gagal,
 //! transaksi tersendiri, aktor `system`, objek = ID percobaan baru tanpa email di payload). Oracle email ini
-//! diterima user (Q7=A). Ini berbeda dari `4090110` dan `4090111` jalur Verifikator (`admin_create.rs`): di sana
+//! diterima user (Q7=A). Ini berbeda dari `3110` dan `3111` jalur Verifikator (`admin_create.rs`): di sana
 //! pemanggil staf berwenang yang terautentikasi dan perlu tahu penyebabnya; di sini pemanggil anonim.
 //!
 //! Pemberitahuan "Anda sudah punya akun" ke email terdaftar BELUM dikirim (jalur email aplikasi, modul Notifikasi,

@@ -342,11 +342,143 @@ pub async fn request_with_body(
         .filter_map(|l| l.split_once(':'))
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .collect();
-    Resp {
+    let r = Resp {
         status,
         headers,
         body: body.to_string(),
+    };
+    assert_envelope(method, path, &r);
+    r
+}
+
+/// Endpoint yang suksesnya berkas, dibaca dari `openapi/*.json` (respons 2xx tanpa `application/json`), dengan
+/// media type `media` yang tertulis di sana.
+fn is_file_endpoint(method: &str, path: &str, media: &str) -> bool {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../openapi");
+    std::fs::read_dir(dir).unwrap().any(|file| {
+        let file = file.unwrap().path();
+        if file.extension().is_none_or(|e| e != "json") {
+            return false;
+        }
+        let text = std::fs::read_to_string(file).unwrap();
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        doc["paths"].as_object().unwrap().iter().any(|(p, ops)| {
+            path_matches(p, path)
+                && ops[method.to_lowercase()]["responses"]
+                    .as_object()
+                    .is_some_and(|rs| {
+                        rs.iter().any(|(s, r)| {
+                            s.starts_with('2')
+                                && r["content"].get("application/json").is_none()
+                                && r["content"].get(media).is_some()
+                        })
+                    })
+        })
+    })
+}
+
+/// Setiap respons yang dilihat test memakai envelope ADR-034; hanya sukses endpoint berkas yang dikecualikan.
+pub fn assert_envelope(method: &str, path: &str, r: &Resp) {
+    let at = format!("{method} {path} {}: {}", r.status, r.body);
+    let media = r.header("content-type").unwrap_or_default();
+    let media = media.split(';').next().unwrap_or_default().trim();
+    if media != "application/json" {
+        assert!(
+            r.status < 300 && is_file_endpoint(method, path, media),
+            "respons tanpa envelope: {at}"
+        );
+        return;
     }
+    if method == "HEAD" {
+        return;
+    }
+    let v = r.json();
+    let keys = |v: &Value| -> Vec<String> {
+        let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    assert_eq!(keys(&v), ["data", "metadata"].map(String::from), "{at}");
+    let rc = v["metadata"]["rc"].as_str().expect("rc string");
+    assert!(
+        rc.len() == 4 && rc.bytes().all(|b| b.is_ascii_digit()),
+        "{at}"
+    );
+    assert_eq!(rc == "0000", r.status < 300, "{at}");
+    assert!(
+        v["metadata"]["message"]
+            .as_str()
+            .is_some_and(|m| !m.is_empty()),
+        "{at}"
+    );
+    assert!(v["data"].is_object(), "{at}");
+    for e in v["metadata"]
+        .get("errors")
+        .map_or(&[][..], |e| e.as_array().unwrap())
+    {
+        let field = keys(e);
+        assert_eq!(field.len(), 3, "{at}");
+        for k in ["field", "message", "code"] {
+            assert!(e[k].is_string(), "{at}");
+        }
+    }
+    if r.status >= 300 {
+        assert_eq!(v["data"], json!({}), "{at}");
+    }
+    for k in keys(&v["metadata"]) {
+        assert!(["rc", "message", "errors"].contains(&k.as_str()), "{at}");
+    }
+    // Isi tidak lagi memuat ID korelasi, jadi yang dijaga adalah header: ada dan berformat UUID.
+    assert!(
+        r.header("x-correlation-id")
+            .is_some_and(|h| foundation::CorrelationId::parse(h).is_ok()),
+        "{at}"
+    );
+    ENVELOPED.with_borrow_mut(|seen| seen.push((method.into(), path.into(), r.status)));
+}
+
+thread_local! {
+    /// Respons yang lolos `assert_envelope` di thread ini: metode, jalur, status. Isolasi antartest mengandaikan satu
+    /// thread per test (bawaan libtest); dengan `--test-threads=1` test berbagi thread dan catatan ini.
+    static ENVELOPED: std::cell::RefCell<Vec<(String, String, u16)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Test ini sudah menerima respons sukses dari `method path` (jalur OpenAPI) yang lolos `assert_envelope`.
+/// `tests/endpoint_envelope_coverage.rs` mewajibkan satu panggilan per endpoint.
+pub fn assert_sukses(method: &str, path: &str) {
+    assert_enveloped(method, path, |s| s < 300);
+}
+
+/// Seperti [`assert_sukses`], untuk respons galat.
+pub fn assert_gagal(method: &str, path: &str) {
+    assert_enveloped(method, path, |s| s >= 400);
+}
+
+/// Jalur galat endpoint `method path` yang tidak punya galat sendiri: `wrong_method` dijawab 404 (KU-03).
+pub fn assert_metode_salah(method: &str, path: &str, wrong_method: &str) {
+    assert_ne!(method, wrong_method);
+    assert_enveloped(wrong_method, path, |s| s == 404);
+}
+
+fn assert_enveloped(method: &str, path: &str, status: fn(u16) -> bool) {
+    let found = ENVELOPED.with_borrow(|seen| {
+        seen.iter()
+            .any(|(m, p, s)| m == method && path_matches(path, p) && status(*s))
+    });
+    assert!(
+        found,
+        "test ini tidak menerima respons itu dari {method} {path}"
+    );
+}
+
+fn path_matches(template: &str, path: &str) -> bool {
+    let path = path.split('?').next().unwrap_or(path);
+    template.split('/').count() == path.split('/').count()
+        && template
+            .split('/')
+            .zip(path.split('/'))
+            .all(|(t, p)| t == p || (t.starts_with('{') && !p.is_empty()))
 }
 
 /// Permintaan tanpa badan; mengembalikan status, header, dan isi mentah (untuk respons biner).
@@ -381,5 +513,11 @@ pub async fn request_raw(
         .filter_map(|l| l.split_once(':'))
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .collect();
-    (status, headers, body)
+    let r = Resp {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    };
+    assert_envelope(method, path, &r);
+    (status, r.headers, body)
 }
