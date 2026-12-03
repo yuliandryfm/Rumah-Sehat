@@ -4,12 +4,14 @@ import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 import org.keycloak.authentication.RequiredActionContext;
 import org.keycloak.authentication.RequiredActionProvider;
 import org.keycloak.common.util.Time;
 import org.keycloak.events.Errors;
 import org.keycloak.forms.login.LoginFormsProvider;
+import org.keycloak.models.Constants;
 import org.keycloak.models.DefaultActionTokenKey;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
@@ -41,7 +43,8 @@ import org.keycloak.sessions.AuthenticationSessionModel;
  * <p>Sesi tautan diakhiri Keycloak dengan halaman info tanpa sesi pengguna ({@code END_AFTER_REQUIRED_ACTIONS} token
  * aksi), sehingga login pertama selalu lewat rs-wa-gate dan rs-wa-otp-form (syarat A32-T6 butir 4). Di sesi lain
  * (cookie SSO, autentikasi ulang, atur ulang password) akun tanpa nomor terverifikasi atau yang sedang pemulihan
- * berhenti di halaman galat tanpa kelanjutan, sehingga tidak ada kode otorisasi (syarat A32-T6 butir 4 dan 5).
+ * berhenti di halaman galat tanpa kelanjutan, sehingga tidak ada kode otorisasi (syarat A32-T6 butir 4 dan 5), juga
+ * bila permintaan otorisasi membawa {@code kc_action=rs-wa-enroll} ({@link #dropKcAction}, KEPUTUSAN-802).
  *
  * <p>Halaman tidak pernah memuat nomor lengkap, hanya empat digit terakhir (KEPUTUSAN-772); nomor yang diketik tidak
  * dipantulkan kembali. Log dan event hanya memuat kelas alasan.
@@ -108,6 +111,7 @@ final class RsWaEnrollAction implements RequiredActionProvider {
     public void evaluateTriggers(RequiredActionContext ctx) {
         UserModel user = ctx.getUser();
         AuthenticationSessionModel as = ctx.getAuthenticationSession();
+        dropKcAction(as);
         if (user == null || as == null || as.getAuthNote(NOTE_MODE) != null) {
             return;
         }
@@ -127,6 +131,25 @@ final class RsWaEnrollAction implements RequiredActionProvider {
             }
             as.addRequiredAction(RsWaEnrollActionFactory.ID);
         }
+    }
+
+    /**
+     * KEPUTUSAN-802 (perbaikan F1 review keamanan b791857). Dipanggil pada setiap evaluasi pemicu, sebelum pengembalian
+     * dini mode. Keycloak 26.8.2 membaca catatan klien {@code kc_action} sesudah {@code evaluateRequiredActionTriggers};
+     * bila catatan itu {@code rs-wa-enroll}, aksi dijalankan sebagai AIA, ditolak karena {@code initiatedActionSupport}
+     * NOT_SUPPORTED, dimasukkan ke {@code ignoredActions}, lalu alur selesai dengan kode otorisasi walau mode BLOCKED
+     * ({@code AuthenticationManager.executeAction}, [SRC-1601]). Catatan dibuang di sini dengan status {@code error}
+     * (sama dengan yang dipasang Keycloak untuk AIA yang tidak didukung), sehingga aksi berjalan sebagai aksi wajib biasa
+     * dan penjaga mode berlaku. AIA tetap tidak didukung (TD-157).
+     */
+    static void dropKcAction(AuthenticationSessionModel as) {
+        if (as == null || !RsWaEnrollActionFactory.ID.equals(as.getClientNote(Constants.KC_ACTION))) {
+            return;
+        }
+        as.removeClientNote(Constants.KC_ACTION);
+        as.removeClientNote(Constants.KC_ACTION_PARAMETER);
+        as.removeClientNote(Constants.KC_ACTION_EXECUTING);
+        as.setClientNote(Constants.KC_ACTION_STATUS, RequiredActionContext.KcActionStatus.ERROR.name().toLowerCase(Locale.ROOT));
     }
 
     @Override

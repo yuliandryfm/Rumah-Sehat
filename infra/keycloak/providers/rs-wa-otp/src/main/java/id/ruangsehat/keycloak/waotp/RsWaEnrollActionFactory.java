@@ -18,7 +18,9 @@ import org.keycloak.provider.ProviderFactory;
  *
  * <p>{@link #isOneTimeAction} true: token aksi yang memuat aksi ini tidak dapat dipakai lagi sesudah alurnya selesai.
  * "Ubah nomor WhatsApp" lewat {@code kc_action} tidak didukung ({@code initiatedActionSupport} bawaan NOT_SUPPORTED,
- * TD-157).
+ * TD-157). NOT_SUPPORTED saja tidak menolak permintaan ber-{@code kc_action=rs-wa-enroll}: Keycloak melewati aksi lalu
+ * menerbitkan kode otorisasi. Penolakannya ada di {@link RsWaEnrollAction#dropKcAction} (KEPUTUSAN-802, koreksi
+ * KEPUTUSAN-799).
  */
 public final class RsWaEnrollActionFactory implements RequiredActionFactory {
     public static final String ID = "rs-wa-enroll";
@@ -66,7 +68,11 @@ public final class RsWaEnrollActionFactory implements RequiredActionFactory {
         return true;
     }
 
-    /** Tanpa konfigurasi (bukan max_auth_age bawaan): aksi tidak dapat dipanggil lewat kc_action. */
+    /**
+     * Tanpa konfigurasi: tidak ada {@code max_auth_age} sendiri, jadi berlaku bawaan Keycloak (300 detik) untuk
+     * autentikasi ulang permintaan ber-{@code kc_action}. Konfigurasi ini tidak mencegah {@code kc_action}; lihat
+     * {@link RsWaEnrollAction#dropKcAction}.
+     */
     @Override
     public List<ProviderConfigProperty> getConfigMetadata() {
         return List.of();

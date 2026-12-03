@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -125,6 +126,10 @@ final class HttpRelayClient implements RelayClient {
             Thread.currentThread().interrupt();
             return new Failed("interrupted");
         } catch (ExecutionException e) {
+            // Batas waktu permintaan (HttpRequest.timeout) dapat lebih dulu dari pending.get: tetap kelas "timeout".
+            if (e.getCause() instanceof HttpTimeoutException) {
+                return new Failed("timeout");
+            }
             return new Failed(e.getCause() instanceof TooLarge ? "body_too_large" : tls(e) ? "tls" : "transport");
         }
         return parse(res.statusCode(), res.headers().firstValue("content-type"), res.body());

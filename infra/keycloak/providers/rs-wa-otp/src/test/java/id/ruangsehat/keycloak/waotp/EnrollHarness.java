@@ -27,6 +27,7 @@ final class EnrollHarness {
     static final String PASSWORD = "Sandi-uji-" + "q".repeat(8);
 
     final Map<String, String> notes = new HashMap<>();
+    final Map<String, String> clientNotes = new HashMap<>();
     final Set<String> sessionActions = new LinkedHashSet<>();
     final Map<String, String> attrs = new HashMap<>();
     final MultivaluedHashMap<String, String> params = new MultivaluedHashMap<>();
@@ -62,6 +63,9 @@ final class EnrollHarness {
                 .on("getAuthNote", a -> notes.get((String) a[0]))
                 .on("setAuthNote", a -> notes.put((String) a[0], (String) a[1]))
                 .on("removeAuthNote", a -> notes.remove((String) a[0]))
+                .on("getClientNote", a -> clientNotes.get((String) a[0]))
+                .on("setClientNote", a -> clientNotes.put((String) a[0], (String) a[1]))
+                .on("removeClientNote", a -> clientNotes.remove((String) a[0]))
                 .on("getRequiredActions", a -> new LinkedHashSet<>(sessionActions))
                 .on("addRequiredAction", a -> sessionActions.add(String.valueOf(a[0])))
                 .on("removeRequiredAction", a -> sessionActions.remove(String.valueOf(a[0])))

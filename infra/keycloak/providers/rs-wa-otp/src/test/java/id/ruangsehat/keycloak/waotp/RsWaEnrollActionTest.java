@@ -52,6 +52,7 @@ class RsWaEnrollActionTest {
         "tautan tanpa UPDATE_PASSWORD tanpa pemulihan,true,rs-wa-enroll,true,false,false,BLOCKED",
         "tautan pemulihan,true,rs-wa-enroll,true,true,false,RECOVERY",
         "tautan pemulihan akun nonaktif,true,rs-wa-enroll,false,true,false,BLOCKED",
+        "tautan aktivasi akun nonaktif,true,UPDATE_PASSWORD rs-wa-enroll,false,false,false,BLOCKED",
         "aksi di sesi tanpa token,false,UPDATE_PASSWORD rs-wa-enroll,true,false,false,BLOCKED",
     })
     void modeTable(String name, boolean token, String actions, boolean enabled, boolean reset, boolean verified, String expected) {
@@ -92,6 +93,44 @@ class RsWaEnrollActionTest {
         // Walau rs-wa-enroll kini ada di sesi bersama ACTION_TOKEN_USER, mode tetap BLOCKED (ditetapkan sekali).
         action.evaluateTriggers(h.ctx);
         assertEquals(EnrollMode.BLOCKED.note(Fixtures.ACCOUNT), h.notes.get(RsWaEnrollAction.NOTE_MODE));
+    }
+
+    /**
+     * KEPUTUSAN-802 (F1 review keamanan b791857): catatan kc_action=rs-wa-enroll dibuang di setiap evaluasi, juga sesudah
+     * mode ditetapkan, sehingga Keycloak tidak menjalankan aksi sebagai AIA yang dilewati lalu menerbitkan kode.
+     */
+    @Test
+    void kcActionNoteIsDroppedOnEveryEvaluationAndBlockedPageShows() {
+        h.attrs.put(WaUser.ATTR_PHONE, Fixtures.PHONE);
+        h.attrs.put(WaUser.ATTR_RESET_PENDING, "niat-1");
+        h.clientNotes.put(org.keycloak.models.Constants.KC_ACTION, ID);
+        h.clientNotes.put(org.keycloak.models.Constants.KC_ACTION_PARAMETER, "x");
+        h.clientNotes.put(org.keycloak.models.Constants.KC_ACTION_EXECUTING, ID);
+        action.evaluateTriggers(h.ctx);
+        assertEquals(Map.of(org.keycloak.models.Constants.KC_ACTION_STATUS, "error"), h.clientNotes);
+        assertEquals(EnrollMode.BLOCKED.note(Fixtures.ACCOUNT), h.notes.get(RsWaEnrollAction.NOTE_MODE));
+        assertEquals(Set.of(ID), h.sessionActions);
+        // Mode sudah ditetapkan: catatan kc_action baru tetap dibuang (bukan sekali per sesi).
+        h.clientNotes.put(org.keycloak.models.Constants.KC_ACTION, ID);
+        action.evaluateTriggers(h.ctx);
+        assertNull(h.clientNotes.get(org.keycloak.models.Constants.KC_ACTION));
+        action.requiredActionChallenge(h.ctx);
+        assertBlocked();
+    }
+
+    @Test
+    void kcActionNoteDroppedForCompleteAccountAndOtherActionsUntouched() {
+        h.attrs.put(WaUser.ATTR_PHONE, Fixtures.PHONE);
+        h.clientNotes.put(org.keycloak.models.Constants.KC_ACTION, ID);
+        action.evaluateTriggers(h.ctx);
+        assertEquals(Map.of(org.keycloak.models.Constants.KC_ACTION_STATUS, "error"), h.clientNotes);
+        assertNull(h.notes.get(RsWaEnrollAction.NOTE_MODE));
+        assertTrue(h.sessionActions.isEmpty());
+        // kc_action lain bukan urusan rs-wa-enroll: tidak disentuh.
+        h.clientNotes.clear();
+        h.clientNotes.put(org.keycloak.models.Constants.KC_ACTION, "CONFIGURE_TOTP");
+        action.evaluateTriggers(h.ctx);
+        assertEquals(Map.of(org.keycloak.models.Constants.KC_ACTION, "CONFIGURE_TOTP"), h.clientNotes);
     }
 
     @Test
