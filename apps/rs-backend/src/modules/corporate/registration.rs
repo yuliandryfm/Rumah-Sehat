@@ -14,7 +14,7 @@
 //! 1. `register_hr_self_registration`: kunci advisory (realm, email) PERTAMA, email diperiksa belum dipakai akun
 //!    belum terhapus, akun HR `pending_provisioning` tanpa password (KEPUTUSAN-303 R1), niat `create_user` dan job
 //!    `idp_create_user` (tujuan `hr_self_registration`). Email aktivasi (VERIFY_EMAIL, UPDATE_PASSWORD,
-//!    CONFIGURE_TOTP) dikirim worker setelah pengguna dibuat.
+//!    rs-wa-enroll; A32-T6) dikirim worker setelah pengguna dibuat.
 //! 2. Perusahaan disisipkan `pending_verification` (`origin = self_registered`, putaran 1). NIB **tidak**
 //!    diperiksa terhadap perusahaan lain (CR-035, keputusan user Q10 = B2): NIB unik hanya di antara perusahaan
 //!    Aktif dan ditegakkan saat Verifikator menyetujui (`3116`); pengajuan dengan NIB yang sudah dipakai

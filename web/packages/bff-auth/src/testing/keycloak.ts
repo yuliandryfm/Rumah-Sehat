@@ -70,7 +70,9 @@ export class EphemeralKeycloak {
         KEYCLOAK_URL: "http://127.0.0.1:8080",
         KEYCLOAK_AVAILABILITYCHECK_ENABLED: "true",
         KEYCLOAK_AVAILABILITYCHECK_TIMEOUT: "120s",
-        IMPORT_FILES_LOCATIONS: "/config/*.json",
+        // Hanya realm `admin` yang dipakai test ini. Sejak A32-T6 realm `korporat` memakai autentikator provider
+        // `rs-wa-otp` yang tidak ada di image dasar Keycloak, jadi impor semua berkas gagal (keputusan orkestrator).
+        IMPORT_FILES_LOCATIONS: "/config/admin.json",
         IMPORT_VARSUBSTITUTION_ENABLED: "true",
         IMPORT_CACHE_ENABLED: "false",
         ...realmEnv,

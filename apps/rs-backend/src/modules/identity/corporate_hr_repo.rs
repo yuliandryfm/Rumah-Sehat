@@ -59,24 +59,16 @@ pub(super) async fn deactivate_hr(
     Ok(done.rows_affected() == 1)
 }
 
-/// Hasil percobaan aktivasi pertama akun HR.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum HrActivation {
-    /// `pending_activation` → `active`.
-    Activated,
-    /// Akun bukan HR yang menunggu aktivasi (bukan HR, `pending_provisioning`, sudah aktif, nonaktif, terhapus).
-    NotPending,
-    /// Akun HR menunggu aktivasi, tetapi login terjadi di luar masa berlaku tautan aktivasi terakhir yang
-    /// terkirim (atau tidak pernah ada tautan terkirim): tidak diaktifkan (US-1903 AC2, KEPUTUSAN-832).
-    LinkExpired,
-}
-
 /// Aktivasi pertama akun HR (TD-192): `pending_activation` → `active`, hanya akun `corporate_admin` realm
-/// `korporat` yang belum dihapus, dan hanya bila login (`at`) terjadi selama masih ada tautan aktivasi yang
-/// berlaku: niat `send_activation` realm `korporat` yang berhasil (`succeeded`) pada atau setelah
-/// `link_valid_after` (= `at` − masa berlaku tautan, KEPUTUSAN-832). Waktu berhasil niat dicatat worker setelah
-/// panggilan `execute-actions-email` selesai, jadi jendelanya paling longgar beberapa detik dibanding `exp`
-/// token aksi. Undangan yang kedaluwarsa lalu "dihidupkan" lewat atur ulang password tidak mengaktifkan akun.
+/// `korporat` yang belum dihapus. `false` bila akun bukan HR, belum diadopsi worker (`pending_provisioning`),
+/// sudah aktif (login berikutnya), nonaktif, atau terhapus.
+///
+/// Tanpa syarat waktu tautan (O5, KEPUTUSAN-848, menggantikan jendela 24 jam KEPUTUSAN-832): sejak A32-T6
+/// login `korporat` yang berhasil menuntut `rs_wa_phone` terverifikasi (`rs-wa-gate`, `rs-wa-account-guard`),
+/// dan nomor itu hanya diikat `rs-wa-enroll` di sesi tautan aktivasi/pemulihan selama token aksi berlaku.
+/// Undangan kedaluwarsa yang dicoba dihidupkan lewat "Lupa kata sandi" ditolak penjaga mode reset sebelum
+/// password dapat dipasang (keycloak-check skenario 8, TD-192 K1), jadi login berhasil = tautan selesai tepat
+/// waktu, kapan pun login pertama terjadi (TD-198).
 ///
 /// Satu `UPDATE` bersyarat: dua event login yang diproses bersamaan, atau aktivasi yang berbalapan dengan
 /// [`deactivate_hr`], menghasilkan paling banyak satu perubahan (READ COMMITTED mengevaluasi ulang `WHERE`
@@ -84,39 +76,16 @@ pub(super) enum HrActivation {
 pub(super) async fn activate_pending_hr(
     conn: &mut PgConnection,
     account_id: Uuid,
-    at: OffsetDateTime,
-    link_valid_after: OffsetDateTime,
-) -> Result<HrActivation, sqlx::Error> {
+    now: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!(
-        "UPDATE app.account a SET status = 'active', status_changed_at = $2, updated_at = $2 \
-         WHERE a.id = $1 AND a.account_type = 'corporate_admin' AND a.idp_realm = 'korporat' \
-           AND a.status = 'pending_activation' AND a.deleted_at IS NULL \
-           AND EXISTS (SELECT 1 FROM app.idp_provisioning_intent i \
-                         JOIN app.idp_provisioning_intent_status_event e \
-                           ON e.idp_provisioning_intent_id = i.id \
-                        WHERE i.account_id = a.id AND i.idp_realm = 'korporat' \
-                          AND i.operation = 'send_activation' AND e.to_status = 'succeeded' \
-                          AND e.created_at >= $3)",
+        "UPDATE app.account SET status = 'active', status_changed_at = $2, updated_at = $2 \
+         WHERE id = $1 AND account_type = 'corporate_admin' AND idp_realm = 'korporat' \
+           AND status = 'pending_activation' AND deleted_at IS NULL",
         account_id,
-        at,
-        link_valid_after,
+        now,
     )
-    .execute(&mut *conn)
+    .execute(conn)
     .await?;
-    if done.rows_affected() == 1 {
-        return Ok(HrActivation::Activated);
-    }
-    let pending = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM app.account
-             WHERE id = $1 AND account_type = 'corporate_admin' AND idp_realm = 'korporat'
-               AND status = 'pending_activation' AND deleted_at IS NULL) AS "e!""#,
-        account_id,
-    )
-    .fetch_one(conn)
-    .await?;
-    Ok(if pending {
-        HrActivation::LinkExpired
-    } else {
-        HrActivation::NotPending
-    })
+    Ok(done.rows_affected() == 1)
 }

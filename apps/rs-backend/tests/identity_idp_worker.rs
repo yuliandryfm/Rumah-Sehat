@@ -621,6 +621,20 @@ async fn create_user_adopts_after_crash_and_lease_loss_without_duplicates() {
     }
     assert!(saw_activation);
     assert_eq!(env.kc.count("POST", USERS), 1);
+    // A32-T6 (TD-182, KEPUTUSAN-843): pengguna HR dibuat tanpa required action tingkat pengguna; aksi aktivasi hanya
+    // lewat tautan email (aksi sesi token aksi), sehingga tidak ada UPDATE_PASSWORD yang berjalan di sesi lain.
+    let created: Vec<_> = env
+        .kc
+        .calls()
+        .into_iter()
+        .filter(|(m, p, _)| m == "POST" && p.ends_with(USERS))
+        .collect();
+    assert_eq!(created.len(), 1);
+    assert!(
+        created[0].2.get("requiredActions").is_none(),
+        "{:?}",
+        created[0].2
+    );
     let sends: Vec<_> = env
         .kc
         .calls()
@@ -636,7 +650,7 @@ async fn create_user_adopts_after_crash_and_lease_loss_without_duplicates() {
     );
     assert_eq!(
         sends[0].2,
-        json!(["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"])
+        json!(["VERIFY_EMAIL", "UPDATE_PASSWORD", "rs-wa-enroll"])
     );
     assert_eq!(env.intent_status(activation).await, "succeeded");
     let events = env.audit(p.account_id).await;

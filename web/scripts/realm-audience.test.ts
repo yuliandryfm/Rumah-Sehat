@@ -39,6 +39,9 @@ const KLIEN_LOGIN: Record<string, Record<string, Aturan>> = {
   korporat: { "rs-korporat-bff": { audiensEnv: "AUTH_CORPORATE_AUDIENCE" } },
 };
 
+// Mapper non-audience yang diizinkan per klien login; selain ini menggagalkan test (KEPUTUSAN A32-T6).
+const MAPPER_TAMBAHAN: Record<string, string[]> = { "korporat/rs-korporat-bff": ["oidc-amr-mapper"] };
+
 function envContoh(): Record<string, string> {
   const hasil: Record<string, string> = {};
   for (const baris of readFileSync(join(root, ".env.example"), "utf8").split("\n")) {
@@ -83,8 +86,13 @@ describe("audience mapper klien login di realm-as-code (CR-028, TD-176)", () => 
         expect(audiens, `${a.audiensEnv} di .env.example`).toMatch(/^rs-[a-z-]+-api$/);
         const k = klien(realm).find((c) => c.clientId === cid);
         expect(k, `${realm}/${cid} ada`).toBeDefined();
-        const pm = k?.protocolMappers ?? [];
-        expect(pm, `${realm}/${cid}: protocolMappers`).toHaveLength(1);
+        // Mapper selain audience hanya dari daftar izin per klien (A32-T6: amr korporat, diuji realm-korporat-mfa.test.ts).
+        const semua = k?.protocolMappers ?? [];
+        const izin = MAPPER_TAMBAHAN[`${realm}/${cid}`] ?? [];
+        expect(semua.filter((m) => m.protocolMapper !== "oidc-audience-mapper").map((m) => m.protocolMapper).sort(),
+          `${realm}/${cid}: mapper tambahan sesuai daftar izin`).toEqual([...izin].sort());
+        const pm = semua.filter((m) => m.protocolMapper === "oidc-audience-mapper");
+        expect(pm, `${realm}/${cid}: protocolMappers audience`).toHaveLength(1);
         expect(pm[0]?.name).toBe(`audience-${audiens}`);
         expect(pm[0]?.protocolMapper).toBe("oidc-audience-mapper");
         expect(pm[0]?.config).toEqual({

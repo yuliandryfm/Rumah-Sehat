@@ -1,5 +1,7 @@
 package id.ruangsehat.keycloak.waotp;
 
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.function.Function;
 
 /**
@@ -21,6 +23,19 @@ final class WaUser {
         ALLOW,
         NOT_ENROLLED,
         RESET_PENDING
+    }
+
+    /** Mode penjaga akun (konfigurasi eksekusi {@code rs-wa-guard-mode}, KEPUTUSAN-837). */
+    static final String GUARD_SESSION = "session";
+    static final String GUARD_RESET = "reset";
+
+    /** Keputusan penjaga akun; selain ALLOW = tolak. Nama huruf kecil menjadi detail event (tanpa nilai atribut). */
+    enum GuardDecision {
+        ALLOW,
+        NOT_ENROLLED,
+        RESET_PENDING,
+        RECOVERY_RECENT,
+        UNKNOWN_MODE
     }
 
     private WaUser() {}
@@ -62,5 +77,41 @@ final class WaUser {
             return GateDecision.RESET_PENDING;
         }
         return verifiedPhone(firstAttribute) == null ? GateDecision.NOT_ENROLLED : GateDecision.ALLOW;
+    }
+
+    /**
+     * Penjaga akun {@code rs-wa-account-guard} (B7, KEPUTUSAN-837): mode {@code session} menolak bila gerbang tidak
+     * ALLOW; mode {@code reset} juga menolak bila {@code rs_wa_recovery_bound_at} kurang dari {@link
+     * OtpPolicy#RECOVERY_RESET_BLOCK} lalu, di masa depan, atau tidak dapat dibaca; mode lain menolak (gagal-tertutup).
+     */
+    static GuardDecision guard(String mode, Function<String, String> firstAttribute, Instant now) {
+        if (!GUARD_SESSION.equals(mode) && !GUARD_RESET.equals(mode)) {
+            return GuardDecision.UNKNOWN_MODE;
+        }
+        switch (gate(firstAttribute)) {
+            case RESET_PENDING:
+                return GuardDecision.RESET_PENDING;
+            case NOT_ENROLLED:
+                return GuardDecision.NOT_ENROLLED;
+            default:
+                break;
+        }
+        if (GUARD_SESSION.equals(mode)) {
+            return GuardDecision.ALLOW;
+        }
+        String raw = firstAttribute.apply(ATTR_RECOVERY_BOUND_AT);
+        if (raw == null) {
+            return GuardDecision.ALLOW;
+        }
+        Instant bound;
+        try {
+            bound = Instant.parse(raw);
+        } catch (DateTimeParseException e) {
+            return GuardDecision.RECOVERY_RECENT;
+        }
+        if (bound.isAfter(now) || now.isBefore(bound.plus(OtpPolicy.RECOVERY_RESET_BLOCK))) {
+            return GuardDecision.RECOVERY_RECENT;
+        }
+        return GuardDecision.ALLOW;
     }
 }

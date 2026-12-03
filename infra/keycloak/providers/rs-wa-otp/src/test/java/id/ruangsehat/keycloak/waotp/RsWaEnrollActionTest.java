@@ -393,6 +393,69 @@ class RsWaEnrollActionTest {
         assertEquals(List.of("email_send_failed|notify_failed"), h.events.errors);
     }
 
+    // ------------------------------------------------- masa tenggang token aksi (O5, KEPUTUSAN-848, SRC-1638 c-i)
+
+    @Test
+    void codeEnteredAfterTheLinkExpiredDoesNotBind() {
+        sentToPending();
+        long now = (Time.currentTimeMillis() / 1000);
+        h.tokenKey(Fixtures.ACCOUNT, now - 1); // tautan dibuka sebelum kedaluwarsa, kode dimasukkan sesudahnya
+        h.post(RsWaEnrollAction.PARAM_CODE, Fixtures.CODE);
+        action.processAction(h.ctx);
+        assertNull(h.attrs.get(WaUser.ATTR_PHONE), "nomor tidak diikat sesudah token aksi kedaluwarsa");
+        assertEquals(Fixtures.PHONE, h.attrs.get(WaUser.ATTR_PHONE_PENDING));
+        assertTrue(h.notifier.calls.isEmpty(), "tanpa email pemberitahuan");
+        assertTrue(h.events.bound.isEmpty());
+        assertNull(h.notes.get(OtpEngine.NOTE_CHALLENGE), "tantangan dibuang");
+        assertEquals(RsWaEnrollAction.MSG_LINK_EXPIRED, h.formRec.last("setError")[0]);
+        assertTrue(h.formRec.called("createErrorPage"));
+        assertFalse(h.ctxRec.called("success"));
+        assertEquals(List.of("expired_code|link_expired"), h.events.errors);
+    }
+
+    @Test
+    void recoveryAfterTheLinkExpiredDoesNotBindAndKeepsResetPending() {
+        recoveryReady();
+        h.post(RsWaEnrollAction.PARAM_PASSWORD, EnrollHarness.PASSWORD);
+        action.processAction(h.ctx);
+        h.post(RsWaEnrollAction.PARAM_SEND, "1", RsWaEnrollAction.PARAM_PHONE, "0812-3456-7890");
+        action.processAction(h.ctx);
+        h.tokenKey(Fixtures.ACCOUNT, (Time.currentTimeMillis() / 1000) - 1);
+        h.post(RsWaEnrollAction.PARAM_CODE, Fixtures.CODE);
+        action.processAction(h.ctx);
+        assertNull(h.attrs.get(WaUser.ATTR_PHONE));
+        assertEquals("niat-1", h.attrs.get(WaUser.ATTR_RESET_PENDING));
+        assertNull(h.attrs.get(WaUser.ATTR_RECOVERY_BOUND_AT));
+        assertEquals(RsWaEnrollAction.MSG_LINK_EXPIRED, h.formRec.last("setError")[0]);
+    }
+
+    @Test
+    void sendAfterTheLinkExpiredDoesNotCallTheRelay() {
+        activationReady();
+        h.attrs.put(WaUser.ATTR_PHONE_PENDING, Fixtures.PHONE);
+        h.tokenKey(Fixtures.ACCOUNT, (Time.currentTimeMillis() / 1000) - 1);
+        h.post(RsWaEnrollAction.PARAM_SEND, "1");
+        action.processAction(h.ctx);
+        assertTrue(relay.requests.isEmpty());
+        assertEquals(RsWaEnrollAction.MSG_LINK_EXPIRED, h.formRec.last("setError")[0]);
+    }
+
+    @Test
+    void linkExpiryFollowsKeycloakAndFailsClosed() {
+        long now = (Time.currentTimeMillis() / 1000);
+        h.tokenKey(Fixtures.ACCOUNT, now);
+        assertFalse(RsWaEnrollAction.linkExpired(h.session, h.user, now), "tepat exp masih berlaku (Keycloak: now > exp)");
+        assertTrue(RsWaEnrollAction.linkExpired(h.session, h.user, now + 1));
+        h.tokenKey("pengguna-lain", now + 3600);
+        assertTrue(RsWaEnrollAction.linkExpired(h.session, h.user, now), "kunci milik pengguna lain");
+        h.notes.put(RsWaEnrollAction.NOTE_ACTION_TOKEN_KEY, "rusak");
+        assertTrue(RsWaEnrollAction.linkExpired(h.session, h.user, now), "kunci rusak");
+        h.notes.put(RsWaEnrollAction.NOTE_ACTION_TOKEN_KEY, "YQ.bukan-angka.x.y");
+        assertTrue(RsWaEnrollAction.linkExpired(h.session, h.user, now), "exp bukan angka");
+        h.notes.remove(RsWaEnrollAction.NOTE_ACTION_TOKEN_KEY);
+        assertTrue(RsWaEnrollAction.linkExpired(h.session, h.user, now), "tanpa kunci");
+    }
+
     // ------------------------------------------------------------------------------------------ pemulihan
 
     @Test
@@ -441,6 +504,93 @@ class RsWaEnrollActionTest {
         action.processAction(h.ctx);
         assertNull(h.notes.get(RsWaEnrollAction.NOTE_PASSWORD));
         assertEquals(RsWaEnrollAction.MSG_LOCKED, h.formRec.last("setError")[0]);
+    }
+
+    // ------------------------------------------------------------------- R1 A32-T6 (KEPUTUSAN-841): jalur token aksi
+
+    private static final String RC = RsWaEnrollAction.RECOVERY_CODES_ACTION;
+
+    @ParameterizedTest(name = "mode {0}: aksi pengguna dibuang = {1}")
+    @CsvSource({"RECOVERY,true", "BLOCKED,true", "ACTIVATION,false"})
+    void userLevelPasswordAndRecoveryCodeActionsDroppedOnlyInRecoveryAndBlocked(String mode, boolean dropped) {
+        h.userActions.addAll(List.of(UP, RC, "VERIFY_EMAIL"));
+        switch (mode) {
+            case "RECOVERY" -> {
+                h.attrs.put(WaUser.ATTR_RESET_PENDING, "niat-1");
+                h.link(ID);
+            }
+            case "ACTIVATION" -> h.link(UP, ID);
+            default -> h.link(UP); // atur ulang password akun tanpa nomor
+        }
+        action.evaluateTriggers(h.ctx);
+        assertEquals(EnrollMode.valueOf(mode).note(Fixtures.ACCOUNT), h.notes.get(RsWaEnrollAction.NOTE_MODE));
+        assertEquals(dropped ? Set.of("VERIFY_EMAIL") : Set.of(UP, RC, "VERIFY_EMAIL"), h.userActions);
+        assertEquals(dropped ? List.of("not_allowed|user_actions_dropped") : List.of(), h.events.errors);
+    }
+
+    @Test
+    void userActionsAddedLaterAreDroppedOnEveryEvaluationAndEventOnlyWhenSomethingDropped() {
+        recoveryReady();
+        assertEquals(List.of(), h.events.errors, "tanpa aksi pengguna tidak ada event");
+        h.userActions.add(UP); // dipasang admin di tengah sesi
+        action.evaluateTriggers(h.ctx);
+        assertEquals(Set.of(), h.userActions);
+        action.evaluateTriggers(h.ctx);
+        assertEquals(List.of("not_allowed|user_actions_dropped"), h.events.errors);
+    }
+
+    @Test
+    void recoveryStoresPasswordStampWithoutSecret() {
+        recoveryReady();
+        String stamp = h.notes.get(RsWaEnrollAction.NOTE_PASSWORD_STAMP);
+        assertEquals("kredensial-password-1@1700000000000", stamp);
+        assertFalse(stamp.contains(EnrollHarness.PASSWORD));
+    }
+
+    @Test
+    void passwordChangedBeforePasswordStepBlocksWithoutCheckingPassword() {
+        recoveryReady();
+        h.passwordCredential = EnrollHarness.credential("kredensial-password-2", 1_700_000_100_000L);
+        h.post(RsWaEnrollAction.PARAM_PASSWORD, EnrollHarness.PASSWORD);
+        action.processAction(h.ctx);
+        assertNull(h.notes.get(RsWaEnrollAction.NOTE_PASSWORD));
+        assertEquals(EnrollMode.BLOCKED.note(Fixtures.ACCOUNT), h.notes.get(RsWaEnrollAction.NOTE_MODE));
+        assertEquals(List.of("not_allowed|password_changed_in_session"), h.events.errors);
+        assertEquals(RsWaEnrollAction.MSG_BLOCKED, h.formRec.last("setError")[0]);
+        assertEquals("niat-1", h.attrs.get(WaUser.ATTR_RESET_PENDING));
+        // Sesi tetap BLOCKED pada permintaan berikutnya.
+        h.post(RsWaEnrollAction.PARAM_PASSWORD, EnrollHarness.PASSWORD);
+        action.processAction(h.ctx);
+        assertNull(h.notes.get(RsWaEnrollAction.NOTE_PASSWORD));
+    }
+
+    @Test
+    void passwordChangedAfterPasswordStepBlocksBindingAndKeepsResetPending() {
+        recoveryReady();
+        h.post(RsWaEnrollAction.PARAM_PASSWORD, EnrollHarness.PASSWORD);
+        action.processAction(h.ctx);
+        h.post(RsWaEnrollAction.PARAM_SEND, "1", RsWaEnrollAction.PARAM_PHONE, "+62 812 9876 5432");
+        action.processAction(h.ctx);
+        h.passwordCredential = EnrollHarness.credential("kredensial-password-1", 1_700_000_100_000L); // createdDate berubah
+        h.post(RsWaEnrollAction.PARAM_CODE, Fixtures.CODE);
+        action.processAction(h.ctx);
+        assertNull(h.attrs.get(WaUser.ATTR_PHONE), "nomor tidak terikat");
+        assertEquals("niat-1", h.attrs.get(WaUser.ATTR_RESET_PENDING));
+        assertNull(h.attrs.get(WaUser.ATTR_RECOVERY_BOUND_AT));
+        assertEquals(List.of(), h.notifier.calls);
+        assertEquals(List.of(), h.events.bound);
+        assertEquals(List.of("not_allowed|password_changed_in_session"), h.events.errors);
+    }
+
+    @Test
+    void recoveryWithoutPasswordCredentialIsBlockedAtPasswordStep() {
+        h.passwordCredential = null;
+        recoveryReady();
+        assertNull(h.notes.get(RsWaEnrollAction.NOTE_PASSWORD_STAMP));
+        h.post(RsWaEnrollAction.PARAM_PASSWORD, EnrollHarness.PASSWORD);
+        action.processAction(h.ctx);
+        assertNull(h.notes.get(RsWaEnrollAction.NOTE_PASSWORD));
+        assertEquals(List.of("not_allowed|password_changed_in_session"), h.events.errors);
     }
 
     // -------------------------------------------------------------------------------- rs-wa-otp-form, factory
