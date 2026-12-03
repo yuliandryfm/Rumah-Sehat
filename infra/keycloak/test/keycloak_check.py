@@ -2759,6 +2759,8 @@ TEKS_ENROLL_DITOLAK = "tidak dapat dipakai untuk mendaftarkan nomor WhatsApp"
 TEKS_ENROLL_TERKUNCI = "Terlalu banyak percobaan yang salah"
 # expiredActionMessage tema dasar Keycloak 26.8.2 (messages_id.properties), dipakai checkTokenWasNotUsedYet (SRC-1601).
 TEKS_TAUTAN_TERPAKAI = "Tindakan kedaluwarsa"
+# cookieNotFoundMessage tema dasar Keycloak 26.8.2: sesi autentikasi hilang dan tanpa cookie KC_RESTART (SRC-1603).
+TEKS_KUKI_TIDAK_ADA = "Kuki log masuk mulai ulang tidak ditemukan"
 
 
 def langkah_enroll(r):
@@ -2883,6 +2885,13 @@ def cek_wa_enroll(realm):
             r = buka(b, link)
             # KEPUTUSAN-759 (b): POST langsung ke rs-wa-enroll sebelum UPDATE_PASSWORD selesai tidak memanggil relay.
             f = k.Page(r.body).form("kc-passwd-update-form")
+            # N1 review ulang ee426e3: formulir aktivasi realm korporat mengirim logout-sessions=on tersembunyi (tanpa
+            # kotak pilihan). UpdatePassword lalu memanggil AuthenticatorUtil.logoutOtherSessions, yang juga menghapus
+            # sesi autentikasi lain milik pengguna, termasuk sesi tautan ganda (bagian 3b, TD-181, SRC-1603).
+            periksa(f is not None and f["inputs"].get("logout-sessions") == "on" and 'id="rs-logout-sessions"' in r.body
+                    and 'type="checkbox"' not in r.body,
+                    f"[{realm}] aktivasi: formulir ubah password mengirim logout-sessions=on tersembunyi",
+                    str(f["inputs"].get("logout-sessions") if f else None))
             if periksa(f is not None, f"[{realm}] aktivasi: ubah password tampil sebelum pendaftaran nomor"):
                 sebelum = jumlah_tantangan_relay()
                 u_aksi = urllib.parse.urlsplit(k.unescape(f["action"]))
@@ -2977,10 +2986,11 @@ def cek_wa_enroll(realm):
 
         # 3b. Kirim ulang dan dua sesi tautan (KEPUTUSAN-759 c, F3 review kode dan F2 review keamanan b791857).
         # Kirim ulang membuat token baru dan TIDAK mencabut token lama (KEPUTUSAN-803, SRC-1602): keduanya berlaku sampai
-        # exp masing-masing. Sesudah aktivasi selesai di satu sesi, tautan lama yang dibuka baru ditolak tanpa mengubah
-        # password. Sesi tautan lain yang sudah berada di formulir ubah password (dugaan F2 review keamanan) teramati
-        # ditolak rs-wa-enroll tanpa mengubah password; mekanisme Keycloak-nya belum dipastikan (TD-181), jadi asersi ini
-        # penjaga regresi perilaku teramati, bukan bukti jaminan.
+        # exp masing-masing. Sesudah aktivasi selesai di satu sesi, tautan lama yang dibuka baru ditolak rs-wa-enroll
+        # tanpa mengubah password. Sesi tautan lain yang sudah berada di formulir ubah password (dugaan F2 review
+        # keamanan) dihapus saat sesi A mengirim password: logout-sessions=on tersembunyi -> UpdatePassword ->
+        # AuthenticatorUtil.logoutOtherSessions -> removeRootAuthenticationSessionsByAuthenticatedUser (SRC-1603). Kiriman
+        # B lalu berakhir di cookie tidak ditemukan (atau mulai ulang login), bukan penolakan rs-wa-enroll (TD-181).
         nomor_ganda = nomor_uji()
         u = user("wae-ganda", terverifikasi=False, rs_wa_phone_pending=nomor_ganda)
         link_lama = tautan(u, ["VERIFY_EMAIL", "UPDATE_PASSWORD", ENROLL])
@@ -3020,14 +3030,18 @@ def cek_wa_enroll(realm):
             jeda_lama = time.time() - t_form_lama
             r_lama = lanjutkan(b_lama, r_lama, sandi_b)
             a = atribut(u)
-            galat = [(e.get("type"), e.get("error"), (e.get("details") or {}).get("reason"))
-                     for e in (ADMIN.get(f"{realm}/events?user={u.id}&max=10") or []) if e.get("error")][:3]
-            periksa(kode_klien(r_lama) is None and langkah_enroll(r_lama) is None and a.get("rs_wa_phone") == nomor_ganda
-                    and jumlah_tantangan_relay() == sebelum,
-                    f"[{realm}] sesi tautan lama sesudah aktivasi di sesi lain: tanpa code=, nomor tetap, relay diam",
-                    f"HTTP {r_lama.status}")
+            galat = [(e.get("type"), e.get("error")) for e in (ADMIN.get(f"{realm}/events?max=20") or [])
+                     if e.get("error")][:3]
+            isi_b = k.unescape(r_lama.body or "")
+            hasil_b = ("kuki" if r_lama.status == 400 and TEKS_KUKI_TIDAK_ADA in isi_b
+                       else "mulai ulang" if k.Page(r_lama.body).form("kc-form-login") is not None else None)
+            periksa(hasil_b is not None and TEKS_ENROLL_DITOLAK not in isi_b and kode_klien(r_lama) is None
+                    and langkah_enroll(r_lama) is None and a.get("rs_wa_phone") == nomor_ganda and jumlah_tantangan_relay() == sebelum,
+                    f"[{realm}] sesi tautan lama sesudah aktivasi di sesi lain: sesi autentikasinya sudah dihapus (cookie tidak ditemukan "
+                    f"atau mulai ulang), bukan penolakan rs-wa-enroll; nomor tetap, relay diam, tanpa code=",
+                    f"HTTP {r_lama.status} hasil={hasil_b} galat={pesan_galat(r_lama)!r}")
             print(f"  INFO [{realm}] sesi tautan lama: POST ubah password {jeda_lama:.0f} detik sesudah formulir dimuat, "
-                  f"HTTP {r_lama.status}, galat halaman {pesan_galat(r_lama)!r}, event galat {galat}")
+                  f"HTTP {r_lama.status}, hasil {hasil_b}, event galat realm terakhir {galat}")
             tanpa_sesi(b_lama, u, "sesi tautan lama sesudah aktivasi di sesi lain")
             _, code_b = login_wa(u, sandi_b)
             _, code_a = login_wa(u, sandi_a)
