@@ -324,6 +324,56 @@ fn event(
     .context(ctx))
 }
 
+/// Aksi E-10 aktivasi pertama akun HR (TD-192).
+pub(super) const ACTIVATE_ACTION: &str = "corporate_admin_account_activated";
+
+/// Aktivasi pertama akun HR saat login pertama yang berhasil di realm `korporat` (TD-192; pola aktivasi admin
+/// F1-T65 dan pasien F1-T50). Dipanggil pengambil event Keycloak di transaksi teraudit event login itu, sehingga
+/// perubahan status, tanda terima event, dan E-10 ter-commit atau batal bersama. Login hanya berhasil setelah
+/// tautan aktivasi dijalankan (password dan faktor kedua, KEPUTUSAN-759/762), jadi login pertama yang berhasil
+/// = aktivasi selesai (US-1903 AC1, US-1904 AC1, ADR-030 butir 5).
+///
+/// Mengembalikan E-10 [`ACTIVATE_ACTION`] (aktor = HR itu sendiri, objek = akunnya, `tenant` = perusahaan dari
+/// keanggotaan, KEPUTUSAN-381) bila akun berpindah dari `pending_activation` ke `active`; `Ok(None)` bila tidak
+/// ada perubahan ([`corporate_hr_repo::activate_pending_hr`]). Status perusahaan tidak disentuh: HR perusahaan
+/// Menunggu verifikasi atau Ditolak tetap dibatasi ke layar status (US-1901 AC6), perusahaan Nonaktif tetap
+/// ditolak middleware (US-1904 AC5).
+pub(super) async fn activate_on_first_login(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    tenant: Option<Uuid>,
+    context: &AuditContext,
+    at: time::OffsetDateTime,
+) -> Result<Option<AuditEvent>, super::admin_service::ActivationError> {
+    use super::admin_service::ActivationError;
+    if !corporate_hr_repo::activate_pending_hr(conn, account_id, at)
+        .await
+        .map_err(ActivationError::Db)?
+    {
+        return Ok(None);
+    }
+    let build = || -> Result<AuditEvent, Work> {
+        let event = AuditEvent::new(
+            EventCode::E10,
+            code(ACTIVATE_ACTION)?,
+            Actor::account(account_id, code("corporate_admin")?, Vec::new()),
+            ObjectRef::with_uuid(&CORPORATE_ADMIN_ACCOUNT_POLICY, account_id),
+        )
+        .outcome(Outcome::success())
+        .context(context)
+        .change(FieldChange::new(
+            "status",
+            Some(status_value(AccountStatus::PendingActivation)?),
+            Some(status_value(AccountStatus::Active)?),
+        ));
+        Ok(match tenant {
+            Some(t) => event.tenant(t),
+            None => event,
+        })
+    };
+    build().map(Some).map_err(|_| ActivationError::Audit)
+}
+
 impl CorporateHrAccounts {
     /// `directory` = resolver akun proses `api` (penimpaan cache setelah commit); `idp` = penyedia realm
     /// `korporat` ([`ProvisionerNotConfigured`] sampai pekerja ADR-030 dipasang).

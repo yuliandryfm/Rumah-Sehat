@@ -19,6 +19,7 @@
 )]
 
 mod audit_support;
+mod common;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -1543,4 +1544,374 @@ async fn other_realm_events_with_an_hr_subject_do_not_become_hr_events() {
         None,
         &[HR_EMAIL, kc_hr.as_str()],
     );
+}
+
+// ------------------------------------------------------------------------------------ TD-192 aktivasi HR
+
+/// Akun HR sintetis berstatus `status` (realm `korporat`), terikat lewat keanggotaan aktif ke perusahaan baru
+/// berstatus `company_status`. Mengembalikan (akun, perusahaan).
+async fn hr_in_company(
+    app: &PgPool,
+    subject: &str,
+    email: &str,
+    status: &str,
+    company_status: &str,
+) -> (Uuid, Uuid) {
+    let account = insert_account(app, "corporate_admin", "korporat", subject, email).await;
+    sqlx::query!(
+        "UPDATE app.account SET status = $2 WHERE id = $1",
+        account,
+        status
+    )
+    .execute(app)
+    .await
+    .unwrap();
+    let company = bind_hr(app, account, false).await;
+    sqlx::query!(
+        "UPDATE app.corporate_client SET status = $2 WHERE id = $1",
+        company,
+        company_status
+    )
+    .execute(app)
+    .await
+    .unwrap();
+    (account, company)
+}
+
+async fn account_status(app: &PgPool, id: Uuid) -> String {
+    sqlx::query_scalar!("SELECT status FROM app.account WHERE id = $1", id)
+        .fetch_one(app)
+        .await
+        .unwrap()
+}
+
+async fn company_status(app: &PgPool, id: Uuid) -> String {
+    sqlx::query_scalar!("SELECT status FROM app.corporate_client WHERE id = $1", id)
+        .fetch_one(app)
+        .await
+        .unwrap()
+}
+
+fn hr_login(t: i64, user: Option<&str>, err: Option<&str>, email: &str) -> Value {
+    let kind = if err.is_some() {
+        "LOGIN_ERROR"
+    } else {
+        "LOGIN"
+    };
+    let mut ev = kc_event(t, kind, user, err, login_details(email));
+    ev["clientId"] = json!("rs-korporat-bff");
+    ev
+}
+
+// trace: TD-192 (US-1903 AC1, US-1904 AC1/AC2, US-1901 AC6, ADR-030 butir 5, KEPUTUSAN-381/829): login pertama
+// yang berhasil di realm `korporat` mengaktifkan akun HR `pending_activation` dengan E-10
+// `corporate_admin_account_activated` (aktor HR itu, tenant = perusahaannya) di transaksi yang sama dengan E-01;
+// status perusahaan (Menunggu verifikasi) tidak berubah. Negatif: login gagal, login kedua (tanpa E-10 kedua),
+// event yang dibaca ulang di putaran berikutnya, akun nonaktif, akun terhapus, dan event realm `pasien`/`admin`
+// bersubjek akun HR tidak mengaktifkan apa pun.
+#[tokio::test]
+async fn first_korporat_login_activates_pending_hr_account_only() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let kc_pending = new_id().hyphenated().to_string();
+    let kc_failed = new_id().hyphenated().to_string();
+    let kc_inactive = new_id().hyphenated().to_string();
+    let kc_deleted = new_id().hyphenated().to_string();
+    let kc_cross = new_id().hyphenated().to_string();
+    let (pending, company) = hr_in_company(
+        &e.app,
+        &kc_pending,
+        HR_EMAIL,
+        "pending_activation",
+        "pending_verification",
+    )
+    .await;
+    let (failed, _) =
+        hr_in_company(&e.app, &kc_failed, HR_EMAIL, "pending_activation", "active").await;
+    let (inactive, _) = hr_in_company(&e.app, &kc_inactive, HR_EMAIL, "inactive", "active").await;
+    let (deleted, _) = hr_in_company(
+        &e.app,
+        &kc_deleted,
+        HR_EMAIL,
+        "pending_activation",
+        "active",
+    )
+    .await;
+    sqlx::query!(
+        "UPDATE app.account SET deleted_at = now(), deleted_by = id, delete_reason = 'uji_td_192' \
+         WHERE id = $1",
+        deleted
+    )
+    .execute(&e.app)
+    .await
+    .unwrap();
+    let (cross, _) =
+        hr_in_company(&e.app, &kc_cross, HR_EMAIL, "pending_activation", "active").await;
+
+    let t0 = ms(NOW) - 60_000;
+    let p = Some(kc_pending.as_str());
+    push(
+        &e.kc,
+        "korporat",
+        hr_login(t0, p, Some("invalid_user_credentials"), HR_EMAIL),
+    );
+    push(
+        &e.kc,
+        "korporat",
+        hr_login(
+            t0 + 1,
+            Some(kc_failed.as_str()),
+            Some("invalid_user_credentials"),
+            HR_EMAIL,
+        ),
+    );
+    push(
+        &e.kc,
+        "korporat",
+        hr_login(t0 + 2, Some(kc_inactive.as_str()), None, HR_EMAIL),
+    );
+    push(
+        &e.kc,
+        "korporat",
+        hr_login(t0 + 3, Some(kc_deleted.as_str()), None, HR_EMAIL),
+    );
+    push(&e.kc, "korporat", hr_login(t0 + 4, p, None, HR_EMAIL));
+    push(&e.kc, "korporat", hr_login(t0 + 5, p, None, HR_EMAIL));
+    // Subjek akun HR di realm lain: bukan akun HR, tidak diaktifkan.
+    push(
+        &e.kc,
+        "pasien",
+        hr_login(t0 + 6, Some(kc_cross.as_str()), None, HR_EMAIL),
+    );
+    push(
+        &e.kc,
+        "admin",
+        hr_login(t0 + 7, Some(kc_cross.as_str()), None, HR_EMAIL),
+    );
+
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(
+            &[IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Admin],
+            100,
+        ),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    );
+    puller.round(&mut l, &e.app, &clock).await.unwrap();
+    // Putaran kedua membaca ulang jendela tumpang-tindih: event yang sama tidak diproses lagi.
+    let later = FixedClock::new(NOW + time::Duration::seconds(30));
+    puller.round(&mut l, &e.app, &later).await.unwrap();
+    l.release().await.unwrap();
+
+    for (id, want) in [
+        (pending, "active"),
+        (failed, "pending_activation"),
+        (inactive, "inactive"),
+        (deleted, "pending_activation"),
+        (cross, "pending_activation"),
+    ] {
+        assert_eq!(account_status(&e.app, id).await, want, "{id}");
+    }
+    assert_eq!(
+        company_status(&e.app, company).await,
+        "pending_verification",
+        "aktivasi akun tidak mengubah status perusahaan"
+    );
+
+    let rows = outbox(&e.relay).await;
+    let activated = by_action(&rows, "corporate_admin_account_activated");
+    assert_eq!(
+        activated.len(),
+        1,
+        "hanya login pertama yang berhasil: {rows:?}"
+    );
+    let a = activated[0];
+    assert_eq!(a["event_code"], "e_10");
+    assert_eq!(a["object_id"], pending.to_string());
+    assert_eq!(a["actor_account_id"], pending.to_string());
+    assert_eq!(a["actor_account_type"], "corporate_admin");
+    assert_eq!(a["before_values"]["status"], "pending_activation");
+    assert_eq!(a["after_values"]["status"], "active");
+    assert_eq!(a["source_component"], "corporate_portal");
+    assert_eq!(a["source_ip"], "203.0.113.7");
+    let of_pending: Vec<Value> = rows
+        .iter()
+        .filter(|r| r["object_id"] == pending.to_string())
+        .cloned()
+        .collect();
+    assert_eq!(
+        of_pending.len(),
+        4,
+        "E-02, E-01, E-10, E-01: {of_pending:?}"
+    );
+    let tenant = company.to_string();
+    audit_support::assert_corporate_events_clean(
+        &of_pending,
+        &["e_01", "e_02", "e_10"],
+        Some(&tenant),
+        &[
+            HR_EMAIL,
+            TOKEN_ID,
+            REFRESH_TOKEN_ID,
+            SESSION_ID,
+            kc_pending.as_str(),
+        ],
+    );
+    // E-10 berwaktu sama dengan E-01 pemicunya (transaksi yang sama, waktu event Keycloak), bukan login kedua.
+    let trigger: Vec<&Value> = of_pending
+        .iter()
+        .filter(|r| r["action_name"] == "login" && r["occurred_at"] == a["occurred_at"])
+        .collect();
+    assert_eq!(trigger.len(), 1, "{of_pending:?}");
+    for other in [failed, inactive, deleted, cross] {
+        assert!(
+            rows.iter()
+                .filter(|r| r["object_id"] == other.to_string())
+                .all(|r| r["event_code"] != "e_10"),
+            "{other}"
+        );
+    }
+    assert!(!serde_json::to_string(&rows).unwrap().contains(HR_EMAIL));
+}
+
+// trace: TD-192 (KEPUTUSAN-830): aktivasi yang berbalapan dengan penonaktifan HR (US-1904 AC2) tidak pernah
+// mengaktifkan ulang akun. Transaksi penonaktifan memegang kunci baris akun saat pengambil memproses login
+// pertama; setelah penonaktifan commit, `UPDATE` aktivasi mengevaluasi ulang syaratnya dan tidak mengubah apa pun.
+#[tokio::test]
+async fn hr_activation_racing_a_deactivation_never_reactivates() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let kc_hr = new_id().hyphenated().to_string();
+    let (hr, _) = hr_in_company(&e.app, &kc_hr, HR_EMAIL, "pending_activation", "active").await;
+    push(
+        &e.kc,
+        "korporat",
+        hr_login(ms(NOW) - 60_000, Some(kc_hr.as_str()), None, HR_EMAIL),
+    );
+
+    let mut deactivation = e.app.begin().await.unwrap();
+    sqlx::query!(
+        "UPDATE app.account SET status = 'inactive', status_reason = 'deactivated_by_corporate_hr', \
+           status_changed_at = now() WHERE id = $1",
+        hr
+    )
+    .execute(&mut *deactivation)
+    .await
+    .unwrap();
+
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(&[IdpRealm::Korporat], 100),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    );
+    let (round, ()) = tokio::join!(puller.round(&mut l, &e.app, &clock), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        deactivation.commit().await.unwrap();
+    });
+    round.unwrap();
+    l.release().await.unwrap();
+
+    assert_eq!(account_status(&e.app, hr).await, "inactive");
+    let rows = outbox(&e.relay).await;
+    assert!(
+        by_action(&rows, "corporate_admin_account_activated").is_empty(),
+        "{rows:?}"
+    );
+    assert_eq!(by_action(&rows, "login").len(), 1, "E-01 tetap tercatat");
+}
+
+/// Proses `api` lengkap (router produksi, resolver akun dan keanggotaan sungguhan, tanpa Valkey) di atas `app`.
+async fn spawn_api(app: &PgPool) -> (SocketAddr, common::TestKeys) {
+    let keys = common::TestKeys::generate();
+    let files = Arc::new(common::unused_file_storage());
+    let state = rs_backend::app::AppState::new(
+        common::TYPE_BASE,
+        Vec::new(),
+        rs_backend::app::AppServices {
+            pool: app.clone(),
+            clock: Arc::new(foundation::SystemClock),
+            identity: common::unused_identity_services(app.clone(), Arc::clone(&files)),
+            files,
+            public_content_limit: common::roomy_limiter(),
+            public_image_limit: common::roomy_limiter(),
+            consent_text_limit: common::roomy_limiter(),
+            corporate_hr: common::corporate_hr(app.clone()),
+        },
+    );
+    let auth = common::auth_state(&keys, Arc::new(foundation::SystemClock));
+    let directory = common::account_directory(app.clone());
+    let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
+    (addr, keys)
+}
+
+// trace: TD-192 (US-1904 AC1/AC2/AC5, KEPUTUSAN-831): kelas cacat "fixture HR langsung `active`". HR berangkat
+// dari `pending_activation` seperti di stack nyata: sebelum login pertamanya terbaca, API HR menolak (401);
+// setelah pengambil event memproses login pertama, API HR yang sama dapat dipakai. HR perusahaan Nonaktif ikut
+// diaktifkan akunnya, tetapi perusahaan tidak diaktifkan ulang dan API HR tetap menolak.
+#[tokio::test]
+async fn pending_hr_reaches_the_corporate_api_only_after_the_first_login_is_recorded() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let (addr, keys) = spawn_api(&e.app).await;
+    let kc_hr = new_id().hyphenated().to_string();
+    let kc_closed = new_id().hyphenated().to_string();
+    let (hr, _) = hr_in_company(&e.app, &kc_hr, HR_EMAIL, "pending_activation", "active").await;
+    let (closed, closed_company) = hr_in_company(
+        &e.app,
+        &kc_closed,
+        FORMER_HR_EMAIL,
+        "pending_activation",
+        "inactive",
+    )
+    .await;
+    let members = |sub: &str| {
+        let h = format!(
+            "Authorization: Bearer {}",
+            common::token(
+                &keys.korporat,
+                common::KORPORAT_ISS,
+                common::KORPORAT_AUD,
+                sub
+            )
+        );
+        async move { common::request(addr, "GET", "/v1/corporate/members", &[&h]).await }
+    };
+
+    let before = members(&kc_hr).await;
+    assert_eq!(before.status, 401, "{}", before.body);
+
+    let t0 = ms(NOW) - 60_000;
+    push(
+        &e.kc,
+        "korporat",
+        hr_login(t0, Some(kc_hr.as_str()), None, HR_EMAIL),
+    );
+    push(
+        &e.kc,
+        "korporat",
+        hr_login(t0 + 1, Some(kc_closed.as_str()), None, FORMER_HR_EMAIL),
+    );
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(&[IdpRealm::Korporat], 100),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    );
+    puller.round(&mut l, &e.app, &clock).await.unwrap();
+    l.release().await.unwrap();
+
+    assert_eq!(account_status(&e.app, hr).await, "active");
+    let after = members(&kc_hr).await;
+    assert_eq!(after.status, 200, "{}", after.body);
+    assert!(after.body.contains(HR_EMAIL), "{}", after.body);
+
+    assert_eq!(account_status(&e.app, closed).await, "active");
+    assert_eq!(company_status(&e.app, closed_company).await, "inactive");
+    let denied = members(&kc_closed).await;
+    assert_eq!(denied.status, 401, "{}", denied.body);
 }
