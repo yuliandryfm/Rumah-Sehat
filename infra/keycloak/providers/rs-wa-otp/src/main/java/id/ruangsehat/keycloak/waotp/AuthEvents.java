@@ -13,6 +13,9 @@ interface AuthEvents {
     /** Galat pada event alur ({@code ctx.getEvent()}); {@code detailKey} null = tanpa detail. */
     void error(AuthenticationFlowContext ctx, UserModel user, String detailKey, String detailValue, String error);
 
+    /** Membuang detail dari event alur ({@code EventBuilder.removeDetail}). */
+    void removeDetail(AuthenticationFlowContext ctx, String key);
+
     /** Galat pada salinan event alur, sehingga event alur sendiri tidak berubah. */
     void errorCopy(AuthenticationFlowContext ctx, UserModel user, String detailKey, String detailValue, String error);
 
@@ -20,6 +23,11 @@ interface AuthEvents {
         @Override
         public void error(AuthenticationFlowContext ctx, UserModel user, String detailKey, String detailValue, String error) {
             emit(ctx.getEvent(), user, detailKey, detailValue, error);
+        }
+
+        @Override
+        public void removeDetail(AuthenticationFlowContext ctx, String key) {
+            ctx.getEvent().removeDetail(key);
         }
 
         @Override

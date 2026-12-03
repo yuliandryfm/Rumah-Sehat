@@ -101,10 +101,18 @@ final class Fakes {
         final List<String> errors = new ArrayList<>();
         final List<String> copies = new ArrayList<>();
         final List<UserModel> users = new ArrayList<>();
+        /** Urutan panggilan: "remove:<kunci>" dan "error:<galat>". */
+        final List<String> order = new ArrayList<>();
+
+        @Override
+        public void removeDetail(AuthenticationFlowContext ctx, String key) {
+            order.add("remove:" + key);
+        }
 
         @Override
         public void error(AuthenticationFlowContext ctx, UserModel user, String key, String value, String error) {
             users.add(user);
+            order.add("error:" + error);
             errors.add(error + (key == null ? "" : "|" + key + "=" + value));
         }
 

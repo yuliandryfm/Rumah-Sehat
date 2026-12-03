@@ -112,6 +112,9 @@ final class RsWaGateAuthenticator implements Authenticator {
     private void reject(AuthenticationFlowContext ctx, UserModel user, WaUser.GateDecision d,
             String passwordValidated, String rememberMe) {
         AuthenticationSessionModel as = ctx.getAuthenticationSession();
+        // Password benar sudah menambah detail remember_me (processRememberMe); password salah tidak pernah (N1 review
+        // ulang 2aa8d96). Dibuang supaya event sama dengan password salah, selain detail rs_wa_gate.
+        events.removeDetail(ctx, NOTE_REMEMBER_ME);
         events.error(ctx, user, EVENT_REASON, d.name().toLowerCase(Locale.ROOT), Errors.INVALID_USER_CREDENTIALS);
         restore(as, NOTE_PASSWORD_VALIDATED, passwordValidated);
         restore(as, NOTE_REMEMBER_ME, rememberMe);

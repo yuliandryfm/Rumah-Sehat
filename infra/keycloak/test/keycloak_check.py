@@ -2557,7 +2557,7 @@ def cek_wa_otp(realm):
             periksa(r.status == halaman["password salah"].status and kode_klien(r) is None and pesan_galat(r) == PESAN_SERAGAM,
                     f"[{realm}] gerbang '{nama}': status dan pesan sama dengan password salah", f"HTTP {r.status} {pesan_galat(r)!r}")
             periksa(eksekusi_dari(r, "kc-form-login") == eks_password,
-                    f"[{realm}] gerbang '{nama}': parameter execution menunjuk eksekusi password, bukan gerbang (762 a)")
+                    f"[{realm}] gerbang '{nama}': parameter execution = id eksekusi password, yang kini juga gerbang (762 a, KEPUTUSAN-796)")
             periksa(r.status != 400 and "kc-rs-wa-otp-form" not in r.body, f"[{realm}] gerbang '{nama}': bukan halaman 400 dan bukan halaman kode (762 e)")
             time.sleep(1)
             periksa(percobaan_gagal(realm, g.id).get("numFailures") == 1, f"[{realm}] gerbang '{nama}': dihitung brute force seperti password salah (762 b)")
@@ -2566,10 +2566,31 @@ def cek_wa_otp(realm):
             periksa(any((e.get("details") or {}).get("rs_wa_gate") == alasan[nama] and e.get("error") == "invalid_user_credentials" for e in ev)
                     and not any("+62" in json.dumps(e) for e in ev),
                     f"[{realm}] gerbang '{nama}': alasan hanya di event, tanpa nomor (762 d)", str([e.get('details') for e in ev][:2]))
-            # (c) sesi tidak menyimpan pengguna: formulir berikutnya adalah formulir password biasa.
+            # (c) login biasa: sesi tidak menyimpan pengguna atau progres (N2 review ulang 2aa8d96).
+            # (i) POST tanpa password tidak maju: tetap formulir password, tanpa halaman kode dan kode otorisasi.
+            f = k.Page(r.body).form("kc-form-login")
+            time.sleep(JEDA)
+            r = ikuti(b, b.open(f["action"], {"username": g.email, "password": "", "credentialId": ""}))
+            periksa(k.Page(r.body).form("kc-form-login") is not None and k.Page(r.body).form("kc-rs-wa-otp-form") is None
+                    and kode_klien(r) is None and jumlah_tantangan_relay() == sebelum,
+                    f"[{realm}] gerbang '{nama}': sesudah ditolak, POST tanpa password tidak maju (762 c)")
+            # (ii) POST langsung ke action eksekusi rs-wa-otp-form: tanpa halaman kode, tanpa kode otorisasi, relay diam.
+            f = k.Page(r.body).form("kc-form-login")
+            u_aksi = urllib.parse.urlsplit(k.unescape(f["action"]))
+            q = urllib.parse.parse_qs(u_aksi.query)
+            q["execution"] = [id_eks["rs-wa-otp-form"]]
+            aksi_otp = urllib.parse.urlunsplit(u_aksi._replace(query=urllib.parse.urlencode(q, doseq=True)))
+            time.sleep(JEDA)
+            r = ikuti(b, b.open(aksi_otp, {"otp": OTP_KODE}))
+            periksa(k.Page(r.body).form("kc-rs-wa-otp-form") is None and kode_klien(r) is None and jumlah_tantangan_relay() == sebelum,
+                    f"[{realm}] gerbang '{nama}': sesudah ditolak, POST langsung ke eksekusi rs-wa-otp-form tanpa halaman kode dan kode otorisasi (762 c)",
+                    f"HTTP {r.status}")
+            # Password salah berikutnya di sesi yang sama: formulir password biasa dengan pesan seragam.
+            b, _, r = mulai(realm, browser=b, klien=kl)
+            r = ikuti(b, r)
             r = kirim_password(b, r, g.email, "Salah-" + secrets.token_hex(6))
             periksa(k.Page(r.body).form("kc-form-login") is not None and pesan_galat(r) == PESAN_SERAGAM,
-                    f"[{realm}] gerbang '{nama}': sesudahnya alur mulai dari password lagi (762 c)")
+                    f"[{realm}] gerbang '{nama}': sesudah ditolak, password salah berikutnya tetap di formulir password (762 c)")
         cek_dom_seragam(realm, halaman)
 
         # 5b. F1 (review keamanan 96090bc): gerbang identik dengan password salah juga bila formulir diisi Keycloak dari
@@ -2600,6 +2621,14 @@ def cek_wa_otp(realm):
             bandingkan_dengan_nilai(realm, nama, w, gt)
             time.sleep(1)
             periksa(percobaan_gagal(realm, g.id).get("numFailures") == 2, f"[{realm}] gerbang '{nama}': dihitung brute force sekali per percobaan")
+            # N1 review ulang 2aa8d96: detail event gerbang = detail event password salah ditambah rs_wa_gate saja.
+            ev = [e for e in (ADMIN.get(f"{realm}/events?type=LOGIN_ERROR&user={g.id}&max=10") or [])
+                  if e.get("error") == "invalid_user_credentials"]
+            ev_g = [set((e.get("details") or {})) for e in ev if "rs_wa_gate" in (e.get("details") or {})]
+            ev_w = [set((e.get("details") or {})) for e in ev if "rs_wa_gate" not in (e.get("details") or {})]
+            periksa(len(ev_g) == 1 and len(ev_w) == 1 and ev_g[0] - {"rs_wa_gate"} == ev_w[0] and "remember_me" not in ev_g[0],
+                    f"[{realm}] gerbang '{nama}': detail event sama dengan password salah selain rs_wa_gate (N1)",
+                    f"gerbang={sorted(ev_g[0]) if ev_g else None} salah={sorted(ev_w[0]) if ev_w else None}")
 
         hint = "zzz-" + secrets.token_hex(3) + "@uji.invalid"
         pasangan("login_hint", ekstra_auth={"login_hint": hint})

@@ -134,6 +134,34 @@ class RsWaGateAuthenticatorTest {
         assertEquals("true", h.notes.get(RsWaGateAuthenticator.NOTE_REMEMBER_ME));
     }
 
+    /**
+     * N1 review ulang 2aa8d96: detail event sama dengan jalur password salah. Password benar menambah detail remember_me
+     * (processRememberMe), password salah tidak; gerbang membuangnya sebelum event galat dikirim, dan hanya menambah
+     * rs_wa_gate.
+     */
+    @Test
+    void rejectionEventMatchesWrongPasswordDetails() {
+        correctPassword(true);
+        gate.action(h.ctx);
+        assertEquals(List.of("remove:remember_me", "error:invalid_user_credentials"), events.order);
+        assertEquals(List.of("invalid_user_credentials|rs_wa_gate=not_enrolled"), events.errors);
+    }
+
+    /** N3: setiap metode AuthenticationFlowContext, termasuk default, dideklarasikan GateFlowContext (tidak diwarisi). */
+    @Test
+    void gateFlowContextDeclaresEveryContextMethod() {
+        List<String> missing = new java.util.ArrayList<>();
+        for (java.lang.reflect.Method m : AuthenticationFlowContext.class.getMethods()) {
+            try {
+                java.lang.reflect.Method d = GateFlowContext.class.getDeclaredMethod(m.getName(), m.getParameterTypes());
+                assertEquals(GateFlowContext.class, d.getDeclaringClass());
+            } catch (NoSuchMethodException e) {
+                missing.add(m.toGenericString());
+            }
+        }
+        assertTrue(missing.isEmpty(), "metode tidak dideklarasikan GateFlowContext: " + missing);
+    }
+
     @Test
     void wrongPasswordPassesThroughUntouched() {
         password(c -> {
