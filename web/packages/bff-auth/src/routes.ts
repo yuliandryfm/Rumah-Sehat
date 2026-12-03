@@ -30,6 +30,8 @@ import {
   success,
   type BffCode,
   rebuildEnvelopeError,
+  rebuiltErrorHasCode,
+  RC_KEEPS_SESSION_ON_401,
   upstreamError,
   upstreamProblem,
 } from "./http.ts";
@@ -448,15 +450,18 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
         out.set(h, v);
       }
     }
-    if (upstream.status === 401) {
-      // API Rust menolak token yang masih berlaku: sesi dicabut atau akun nonaktif (KU-10). Sesi BFF diakhiri.
+    // API Rust menolak token yang masih berlaku: sesi dicabut atau akun nonaktif (KU-10). Sesi BFF diakhiri, kecuali
+    // 401 `2007` (aktivasi akun sedang diproses, KEPUTUSAN-855): sesi dipertahankan. Isi yang tidak dapat dibaca atau
+    // bukan envelope sah selalu mengakhiri sesi (gagal-tertutup).
+    const endSession = async (): Promise<void> => {
       await core.sessions.destroy(touched.id);
       logger?.security("bff_session_revoked", { reason: "upstream_401", correlation_id: cid });
       out.append("Set-Cookie", clearCookie(cookieNames(core.config.appName).session));
-    }
+    };
     const noBody = [204, 205, 304].includes(upstream.status) || request.method === "HEAD";
     if (noBody) {
       await upstream.body?.cancel();
+      if (upstream.status === 401) await endSession();
     }
     if (!noBody && upstream.status >= 300) {
       // Galat (dan 3xx) tidak pernah diteruskan mentah: isi dibangun ulang dari bidang envelope saja, sehingga isi
@@ -464,6 +469,13 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
       const json = JSON_TYPE.test(upstream.headers.get("content-type") ?? "");
       const body = json ? await readCapped(upstream, MAX_UPSTREAM_ERROR_BYTES) : (await upstream.body?.cancel(), "");
       const rebuilt = body === null ? null : rebuildEnvelopeError(body, upstream.status);
+      if (upstream.status === 401) {
+        if (rebuiltErrorHasCode(rebuilt, RC_KEEPS_SESSION_ON_401)) {
+          logger?.security("bff_session_kept", { reason: "account_pending_activation", correlation_id: cid });
+        } else {
+          await endSession();
+        }
+      }
       if (rebuilt === null) {
         logger?.error("bff_upstream_not_envelope", { status: String(upstream.status), correlation_id: cid });
         return upstreamProblem(upstream.status, out);

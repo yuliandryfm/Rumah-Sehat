@@ -31,6 +31,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `2001` | Belum login atau sesi berakhir | `4010001` |
 | `2003` | Tidak diizinkan | `4030001` |
 | `2004` baru | Akun nonaktif | `4010002` |
+| `2007` baru | Aktivasi akun sedang diproses (realm `korporat`, KEPUTUSAN-855) | `4010003` |
 | `2005` baru | Permintaan tidak dapat diverifikasi (CSRF) | `4030101` |
 | `2006` baru | Akun belum diizinkan mengelola master jenis layanan | `4030501` |
 | `3001` | Data tidak ditemukan (juga objek terlarang dan 405, KU-03) | `4040001` |

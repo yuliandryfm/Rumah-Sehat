@@ -10,7 +10,8 @@
 //! 4. Realm token harus realm salah satu jenis akun kebijakan (realm lain → `401` + security log
 //!    `access_denied` (`realm_not_accepted`), TD-37).
 //! 5. Akun dicari resolver: tidak ada, belum aktif, atau realm akun berbeda → `401` `2001`; akun
-//!    nonaktif → `401` `2004` (KU-10 bagian sesi, layar "Akun nonaktif"); resolver gagal → `503`.
+//!    nonaktif → `401` `2004` (KU-10 bagian sesi, layar "Akun nonaktif"); akun realm `korporat` yang belum
+//!    aktif → `401` `2007` (KEPUTUSAN-855, layar "Aktivasi akun sedang diproses"); resolver gagal → `503`.
 //! 6. Sesi diperiksa penjaga sesi: dicabut (keluar, dicabut admin, penonaktifan, perubahan peran) →
 //!    `401` `2001` (US-103 AC5, ADR-011 butir 8); penjaga gagal → `503`. Status akun diperiksa lebih
 //!    dulu supaya sesi akun yang dinonaktifkan (sesinya juga dicabut) tetap menampilkan layar "Akun
@@ -189,6 +190,12 @@ pub(crate) async fn enforce(
         match record.status {
             AccountStatus::Active => None,
             AccountStatus::Inactive => Some(("account_inactive", CommonError::AccountInactive)),
+            // KEPUTUSAN-855: hanya web korporat yang punya layar "Aktivasi akun sedang diproses" (tanpa
+            // pengalihan otomatis ke login, TD-211). Realm lain tetap `2001` (kontrak mobile `pasien`, backoffice).
+            AccountStatus::PendingActivation if ctx.realm() == authn::Realm::Korporat => Some((
+                "account_pending_activation",
+                CommonError::AccountPendingActivation,
+            )),
             AccountStatus::PendingActivation => {
                 Some(("account_pending_activation", CommonError::Unauthenticated))
             }

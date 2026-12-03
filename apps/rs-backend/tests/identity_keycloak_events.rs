@@ -2392,6 +2392,9 @@ async fn pending_hr_reaches_the_corporate_api_only_after_the_first_login_is_reco
 
     let before = members(&kc_hr).await;
     assert_eq!(before.status, 401, "{}", before.body);
+    // KEPUTUSAN-855 (TD-211 pilihan A): kode tersendiri, bukan `2001`, supaya web korporat tidak berputar ke login.
+    let rc: Value = serde_json::from_str(&before.body).unwrap();
+    assert_eq!(rc["metadata"]["rc"], "2007", "{}", before.body);
 
     let t0 = ms(NOW) - 60_000;
     push(

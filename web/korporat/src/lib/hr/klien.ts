@@ -20,6 +20,8 @@ export const BASIS_BFF = "/bff";
 
 /** Kode 401 akun nonaktif (docs/05-response-codes.md, KU-10): hanya untuk pemegang sesi yang sah. */
 export const KODE_AKUN_NONAKTIF = RC.akunNonaktif;
+/** Kode 401 aktivasi akun sedang diproses (KEPUTUSAN-855, TD-211): sesi BFF tetap ada, layar tanpa pengalihan. */
+export const KODE_AKTIVASI_DIPROSES = RC.aktivasiDiproses;
 /** Kode 409 penonaktifan HR (openapi/korporat.json; docs/05-response-codes.md). */
 export const KODE_HR_DIRI_SENDIRI = RC.aksiAkunSendiri;
 export const KODE_HR_AKTIF_TERAKHIR = RC.hrAktifTerakhir;

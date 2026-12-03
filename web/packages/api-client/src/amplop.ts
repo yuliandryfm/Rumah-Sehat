@@ -10,6 +10,7 @@ export const RC = {
   belumLogin: "2001",
   tidakDiizinkan: "2003",
   akunNonaktif: "2004",
+  aktivasiDiproses: "2007",
   csrfDitolak: "2005",
   tidakDitemukan: "3001",
   konflikStatus: "3005",

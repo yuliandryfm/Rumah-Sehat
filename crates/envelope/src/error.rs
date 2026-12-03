@@ -42,6 +42,9 @@ pub enum CommonError {
     Unauthenticated,
     /// 401: akun pemegang sesi yang sah berstatus nonaktif (KU-10 bagian sesi, layar "Akun nonaktif").
     AccountInactive,
+    /// 401: token sah, tetapi aktivasi akun belum tercatat; hanya realm `korporat` (KEPUTUSAN-855, layar
+    /// "Aktivasi akun sedang diproses" tanpa pengalihan ke login).
+    AccountPendingActivation,
     /// 403: peran tidak boleh menjalankan fungsi (keberadaan fungsi tidak rahasia).
     Forbidden,
     /// 404: data tidak ada **atau** tidak boleh diakses (KU-03).
@@ -74,6 +77,7 @@ impl ApiError for CommonError {
             Self::BadRequest => codes::BAD_REQUEST,
             Self::Unauthenticated => codes::UNAUTHENTICATED,
             Self::AccountInactive => codes::ACCOUNT_INACTIVE,
+            Self::AccountPendingActivation => codes::ACCOUNT_PENDING_ACTIVATION,
             Self::Forbidden => codes::FORBIDDEN,
             Self::NotFound => codes::NOT_FOUND,
             Self::StatusConflict => codes::STATUS_CONFLICT,
@@ -106,6 +110,7 @@ mod tests {
             (CommonError::BadRequest, 400, "1003"),
             (CommonError::Unauthenticated, 401, "2001"),
             (CommonError::AccountInactive, 401, "2004"),
+            (CommonError::AccountPendingActivation, 401, "2007"),
             (CommonError::Forbidden, 403, "2003"),
             (CommonError::NotFound, 404, "3001"),
             (CommonError::StatusConflict, 409, "3005"),

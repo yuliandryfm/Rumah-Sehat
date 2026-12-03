@@ -190,10 +190,16 @@ async fn hr_without_activated_account_or_with_wrong_realm_is_refused() {
     let c = insert_client(&w.app, "pending_verification", 0).await;
 
     // HR belum aktif (undangan belum diaktivasi atau pengguna belum dibuat): token yang kebetulan ada ditolak.
-    for status in ["pending_activation", "pending_provisioning", "inactive"] {
+    // KEPUTUSAN-855: `pending_activation` di realm `korporat` = `2007` (layar "Aktivasi akun sedang diproses");
+    // akun yang belum dibuat di Keycloak tetap `2001`, akun nonaktif `2004`.
+    for (status, rc) in [
+        ("pending_activation", "2007"),
+        ("pending_provisioning", "2001"),
+        ("inactive", "2004"),
+    ] {
         let hr = insert_hr(&w.app, c.id, status).await;
-        for (name, st, _) in probe_all(&w, &hr).await {
-            assert_eq!(st, 401, "{status} {name}");
+        for (name, st, got) in probe_all(&w, &hr).await {
+            assert_eq!((st, got.as_str()), (401, rc), "{status} {name}");
         }
     }
 

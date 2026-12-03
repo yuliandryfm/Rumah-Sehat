@@ -577,6 +577,35 @@ describe("batas sesi dan pencabutan (trace: ADR-011 butir 7-8, NFR-SEC-04, KU-10
     expect((await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf })).res.status).toBe(401);
   });
 
+  test("API Rust menjawab 401 2007 (aktivasi akun sedang diproses, KEPUTUSAN-855) → kode diteruskan, sesi BFF dipertahankan", async () => {
+    const csrf = await login();
+    api.next = { status: 401, headers: { "content-type": "application/json" }, body: '{"metadata":{"rc":"2007","message":"Aktivasi akun sedang diproses"},"data":{}}' };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(401);
+    expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe("2007");
+    expect(r.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(false);
+    expect(events.some((e) => e.event === "bff_session_kept" && e.fields["reason"] === "account_pending_activation")).toBe(true);
+    expect(events.some((e) => e.event === "bff_session_revoked")).toBe(false);
+    // "Coba lagi" setelah akun aktif: sesi yang sama sampai ke API tanpa login ulang.
+    const n = api.requests.length;
+    api.next = null;
+    expect((await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf })).res.status).toBe(200);
+    expect(api.requests.length).toBe(n + 1);
+  });
+
+  test("401 2007 dengan pesan atau status tidak cocok registry → bukan envelope sah → sesi tetap diakhiri", async () => {
+    const csrf = await login();
+    // 2007 terdaftar untuk 401, bukan 403; isi itu bukan envelope sah untuk 403.
+    api.next = { status: 403, headers: { "content-type": "application/json" }, body: '{"metadata":{"rc":"2007","message":"x"},"data":{}}' }; // rc-uji-negatif
+    const r403 = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r403.res.status).toBe(403);
+    expect((json(r403.body)["metadata"] as Record<string, unknown>)["rc"]).not.toBe("2007"); // rc-uji-negatif
+    api.next = { status: 401, headers: { "content-type": "text/html" }, body: "2007" };
+    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    expect(r.res.status).toBe(401);
+    expect(r.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(true);
+  });
+
   test("kunci sesi diganti tanpa kunci lama → token tidak terbuka → 401 dan sesi dihapus (bukan 503 berulang)", async () => {
     const csrf = await login();
     const sid = browser.cookies.get(SID) ?? "";
