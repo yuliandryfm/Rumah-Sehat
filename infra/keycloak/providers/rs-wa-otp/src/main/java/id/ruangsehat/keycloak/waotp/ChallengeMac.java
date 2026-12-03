@@ -18,7 +18,13 @@ final class ChallengeMac {
     private ChallengeMac() {}
 
     /** Bidang yang diikat MAC selain kode. */
-    record Fields(byte[] salt, String challengeId, String realm, String accountRef, String purpose, String recipient) {}
+    record Fields(byte[] salt, String challengeId, String realm, String accountRef, String purpose, String recipient) {
+        /** Tanpa nomor, ID akun, dan salt (toString bawaan record memuat semua bidang). */
+        @Override
+        public String toString() {
+            return "Fields[purpose=" + purpose + "]";
+        }
+    }
 
     static byte[] sign(byte[] key, Fields f, String code) {
         try {
