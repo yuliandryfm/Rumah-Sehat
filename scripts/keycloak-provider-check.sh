@@ -89,7 +89,13 @@ docker run --rm "${jaringan[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp \
     if [ -d /repo-in ]; then cp -r /repo-in/. /tmp/repo/; fi
     printf "%s" "<settings/>" >/tmp/settings.xml
     if [ "$FROM_ROOT" = 1 ]; then cd /; else cd /tmp/kerja; fi
+    # Ulangan HTTP 429/503 Maven Central (KEPUTUSAN-826, TD-194): bawaan Resolver 1.9.27 hanya 3 ulangan berjeda
+    # 5, 10, 15 detik (30 detik) dan habis di CI. 6 ulangan berjeda 10, 20, ..., 60 detik (linear, 210 detik per
+    # permintaan); Retry-After di atas 60 detik menghentikan ulangan. Hanya transport, tidak menyentuh kunci checksum.
     mvn --batch-mode --no-transfer-progress --strict-checksums $OFFLINE -s /tmp/settings.xml -gs /tmp/settings.xml \
+      -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.interval=10000 \
+      -Daether.connector.http.retryHandler.intervalMax=60000 \
+      -Daether.connector.http.retryHandler.serviceUnavailable=429,503 \
       -f /tmp/kerja/pom.xml -Dmaven.repo.local=/tmp/repo -Duser.home=/tmp \
       -DargLine="-Drs.phoneVectors=/vektor/phone_id.json -Drs.macVectors=/vektor-mac/mac.json" verify
     ls /tmp/kerja/target/surefire-reports/TEST-*.xml >/dev/null
