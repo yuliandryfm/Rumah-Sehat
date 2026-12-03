@@ -74,8 +74,8 @@ KC_CONTAINER = env("KC_CHECK_KC_CONTAINER") if EMAIL_MODE == "relay" else None
 SES_CONFIG_SET = env("KC_CHECK_SES_CONFIG_SET") if EMAIL_MODE == "relay" else None
 RINCI = os.environ.get("KC_CHECK_RINCI") == "1"
 
-# Audiens API backend per realm (AUTH_*_AUDIENCE di konfigurasi rs-backend; CR-028).
-AUDIENS_API = {"admin": "rs-backoffice-api", "korporat": "rs-corporate-api"}
+# Audiens API backend per realm (AUTH_*_AUDIENCE di konfigurasi rs-backend; CR-028, TD-176).
+AUDIENS_API = {"pasien": "rs-patient-api", "admin": "rs-backoffice-api", "korporat": "rs-corporate-api"}
 
 KLIEN = {
     "pasien": {
@@ -434,7 +434,7 @@ def cek_konfigurasi(realm):
             want = os.environ.get("RS_KC_" + cid.replace("rs-", "").replace("-", "_").upper() + "_SECRET")
             periksa(s.get("value") == want, f"[{realm}] klien {cid}: secret berasal dari variabel lingkungan saat penerapan")
 
-    # CR-028: token akses BFF wajib beraudiens API backend; tanpa mapper API menolak token (wrong_audience).
+    # CR-028, TD-176: token akses klien login wajib beraudiens API backend; tanpa mapper API menolak token (wrong_audience).
     aud = AUDIENS_API.get(realm)
     if aud is not None:
         cid = KLIEN[realm]["client_id"]
@@ -479,9 +479,12 @@ def cek_mfa_dan_token(realm):
     if tok is None:
         return None
     cek_klaim_token(realm, tok)
+    cek_audiens_token(realm, tok, "Authorization Code + PKCE")
     # Rotasi token penyegar: token lama ditolak setelah dipakai sekali.
     r1 = segarkan(realm, tok["refresh_token"])
     r2 = segarkan(realm, tok["refresh_token"])
+    if r1.status == 200:
+        cek_audiens_token(realm, r1.json(), "token penyegar")
     periksa(r1.status == 200 and r2.status == 400 and (r2.json() or {}).get("error") == "invalid_grant",
             f"[{realm}] token penyegar sekali pakai (Revoke Refresh Token)", f"{r1.status}/{r2.status}")
     # Login berikutnya: password saja tidak cukup.
@@ -641,6 +644,32 @@ def cek_klaim_token(realm, token):
     klaim = json.loads(base64.urlsafe_b64decode(bagian + "=" * (-len(bagian) % 4)))
     print(f"  INFO [{realm}] klaim token akses setelah password+OTP: acr={klaim.get('acr')!r}, amr={klaim.get('amr')!r}, "
           f"auth_time={'ada' if 'auth_time' in klaim else 'tidak ada'}; kunci klaim={sorted(klaim)}")
+
+
+def _klaim(jwt):
+    import base64
+    bagian = jwt.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(bagian + "=" * (-len(bagian) % 4)))
+
+
+def cek_audiens_token(realm, token, asal):
+    """TD-176 (ADR-011 butir 8): token akses klien login realm memuat tepat audiens API backend realm itu, bukan
+    audiens API realm lain; ID token tidak memuat audiens API. Penolakan backend atas token tanpa/beda audiens
+    diuji di crates/authn/tests/authn_token_validation.rs dan apps/rs-backend/tests/profile_identity_http.rs.
+    Isi token tidak pernah dicetak."""
+    want = AUDIENS_API[realm]
+    kl = KLIEN[realm]["client_id"]
+    akses = _klaim(token["access_token"])
+    aud = akses.get("aud")
+    aud = [aud] if isinstance(aud, str) else (aud or [])
+    lain = sorted(set(AUDIENS_API.values()) - {want})
+    periksa(aud == [want] and akses.get("azp") == kl,
+            f"[{realm}] token akses {kl} ({asal}): aud tepat [{want}], azp {kl}", f"aud={aud}, azp={akses.get('azp')!r}")
+    periksa(not set(aud) & set(lain), f"[{realm}] token akses {kl} ({asal}): tanpa audiens API realm lain {lain}", f"aud={aud}")
+    if token.get("id_token"):
+        idt = _klaim(token["id_token"]).get("aud")
+        idt = [idt] if isinstance(idt, str) else (idt or [])
+        periksa(want not in idt, f"[{realm}] ID token {kl} ({asal}): tanpa audiens {want} (mapper hanya access token)", f"aud={idt}")
 
 
 def cek_argon2_dan_kebijakan(realm):
