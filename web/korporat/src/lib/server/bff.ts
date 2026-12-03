@@ -24,12 +24,15 @@ export const getCore = (): Promise<BffCore> =>
  * tanpa diteruskan: sesi korporat tidak dapat memanggil API kanal lain. Batas sesi (idle 30 menit, mutlak
  * 12 jam, ADR-011 butir 7 dan ADR-027 butir 3) adalah kebijakan bawaan `SessionManager`.
  * `loginErrorPath` harus halaman publik: halaman terautentikasi mengalihkan ke login lagi (putaran).
+ * `keepSessionOnPendingActivation`: 401 `2007` tidak mengakhiri sesi (layar "Aktivasi akun belum selesai" tanpa
+ * putaran login SSO, KEPUTUSAN-855/858); hanya BFF ini yang menyalakannya.
  */
 export const OPSI_ROUTES = {
   allowedApiPrefixes: ["v1/corporate/"],
   defaultReturnPath: "/",
   loginErrorPath: "/masuk-gagal",
   afterLogoutPath: "/",
+  keepSessionOnPendingActivation: true,
 } as const;
 
 export const routes = createBffRoutes(getCore, OPSI_ROUTES);

@@ -1,9 +1,9 @@
 "use client";
 
-import { Alert } from "@rs/ui";
+import { Alert, Button } from "@rs/ui";
 import Link from "next/link";
 import { useEffect } from "react";
-import { KODE_AKUN_NONAKTIF, KODE_CSRF_DITOLAK, type Gagal } from "../../lib/hr/klien.ts";
+import { KODE_AKTIVASI_DIPROSES, KODE_AKUN_NONAKTIF, KODE_CSRF_DITOLAK, type Gagal } from "../../lib/hr/klien.ts";
 
 /** Kontak Layanan Pelanggan belum ditetapkan `[TIDAK DIKETAHUI]` (brief web korporat §3); tidak dikarang. */
 const KONTAK_BELUM_ADA = "Hubungi Layanan Pelanggan Ruang Sehat.";
@@ -43,6 +43,33 @@ export function LayarPerusahaanBelumAktif() {
   );
 }
 
+/**
+ * Aktivasi akun HR belum tercatat (401 `2007`, KEPUTUSAN-855, TD-211). Biasanya login pertama baru terbaca backend
+ * sesaat kemudian (TD-196), tetapi akun yang tertolak masa berlaku tautan (KEPUTUSAN-832) tidak pulih sendiri dan harus
+ * dihapus lalu diundang ulang (TD-198), jadi teksnya netral tanpa janji waktu (KEPUTUSAN-859). BFF mempertahankan
+ * sesi, jadi "Coba lagi" cukup memuat ulang halaman. Tidak ada pengalihan otomatis ke login: pengalihan itu memicu
+ * login SSO tanpa interaksi dan putaran 401 berikutnya.
+ */
+export function LayarAktivasiDiproses({ muatUlang = muatUlangBawaan }: { muatUlang?: () => void }) {
+  return (
+    <section aria-labelledby="judul-aktivasi-diproses" className="kp-bagian">
+      <h1 id="judul-aktivasi-diproses">Aktivasi akun belum selesai</h1>
+      <Alert variant="info" title="Akun Anda belum dapat dipakai">
+        Aktivasi akun Anda belum selesai. Coba lagi nanti; bila tetap muncul, hubungi admin perusahaan Anda.
+      </Alert>
+      <p>
+        <Button variant="secondary" onClick={muatUlang}>
+          Coba lagi
+        </Button>
+      </p>
+    </section>
+  );
+}
+
+const muatUlangBawaan = (): void => {
+  window.location.reload();
+};
+
 function Sesi401({ arahkan }: { arahkan: (url: string) => void }) {
   // BFF sudah menghapus sesi dan cookie saat API menjawab 401: tidak ada yang tersisa selain masuk lagi.
   useEffect(() => {
@@ -63,12 +90,25 @@ const arahkanBawaan = (url: string): void => {
 };
 
 /**
- * Memetakan galat akses ke layar: 401 `2004` → akun nonaktif, 401 lain → alihkan ke login, 403 → perusahaan
+ * Memetakan galat akses ke layar: 401 `2004` → akun nonaktif, 401 `2007` → aktivasi sedang diproses (tanpa
+ * pengalihan), 401 lain → alihkan ke login, 403 → perusahaan
  * belum aktif, kecuali 403 `2005` (penolakan CSRF/Origin oleh BFF) yang ditampilkan pemanggil sebagai pesan biasa. Galat lain: `null` (pemanggil menampilkan pesan sendiri). Bukan kontrol akses (ADR-012).
  */
-export function GalatAkses({ galat, arahkan = arahkanBawaan }: { galat: Gagal | null; arahkan?: (url: string) => void }) {
+export function GalatAkses({
+  galat,
+  arahkan = arahkanBawaan,
+  muatUlang,
+}: {
+  galat: Gagal | null;
+  arahkan?: (url: string) => void;
+  muatUlang?: () => void;
+}) {
   if (galat === null) return null;
-  if (galat.status === 401) return galat.kode === KODE_AKUN_NONAKTIF ? <LayarAkunNonaktif /> : <Sesi401 arahkan={arahkan} />;
+  if (galat.status === 401) {
+    if (galat.kode === KODE_AKUN_NONAKTIF) return <LayarAkunNonaktif />;
+    if (galat.kode === KODE_AKTIVASI_DIPROSES) return <LayarAktivasiDiproses {...(muatUlang === undefined ? {} : { muatUlang })} />;
+    return <Sesi401 arahkan={arahkan} />;
+  }
   if (galat.status === 403 && galat.kode !== KODE_CSRF_DITOLAK) return <LayarPerusahaanBelumAktif />;
   return null;
 }

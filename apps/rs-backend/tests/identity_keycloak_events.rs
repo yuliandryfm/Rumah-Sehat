@@ -1833,7 +1833,8 @@ async fn wait_until_activation_blocks(app: &PgPool) {
     for _ in 0..300 {
         let waiting = sqlx::query_scalar!(
             r#"SELECT count(*) AS "n!" FROM pg_stat_activity
-                WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE app.account%SET status = ''active''%'"#
+                WHERE datname = current_database() AND pid <> pg_backend_pid()
+                  AND wait_event_type = 'Lock' AND query LIKE 'UPDATE app.account%SET status = ''active''%'"#
         )
         .fetch_one(app)
         .await
@@ -1876,7 +1877,8 @@ fn cached_status(
 // penonaktifan HR (US-1904 AC2) tidak pernah mengaktifkan ulang akun. Transaksi penonaktifan memegang kunci baris;
 // test menunggu sampai `UPDATE` aktivasi pengambil benar-benar tertahan kunci (`pg_stat_activity`, dibatasi waktu,
 // gagal bila tidak pernah menunggu), baru penonaktifan di-commit, sehingga evaluasi ulang `WHERE` pasti dijalani.
-// TD-196: akun yang dinonaktifkan selama itu tidak tersimpan sebagai `active` di cache Valkey.
+// Aktivasi tidak terjadi, jadi pengambil tidak menyentuh cache Valkey (entri `pending_activation` tetap); penulisan
+// cache yang berbalapan dengan penonaktifan diuji di `activation_cache_refresh_never_overwrites_a_newer_status`.
 #[tokio::test]
 async fn hr_activation_racing_a_deactivation_never_reactivates() {
     let _serial = SERIAL.lock().await;
@@ -1932,8 +1934,83 @@ async fn hr_activation_racing_a_deactivation_never_reactivates() {
         "{rows:?}"
     );
     assert_eq!(by_action(&rows, "login").len(), 1, "E-01 tetap tercatat");
-    assert_ne!(
+    assert_eq!(
         cached_status(&vk, "korporat", &kc_hr).as_deref(),
+        Some("pending_activation"),
+        "tanpa aktivasi, pengambil tidak menulis cache"
+    );
+}
+
+// trace: TD-196 / review ulang R3 (KEPUTUSAN-853): pembaruan hilang antar-penulis cache. Interleaving: aktivasi
+// commit, pengambil membaca `active` dari PostgreSQL, penonaktifan commit dan menulis `inactive` ke Valkey, lalu
+// `SET` pengambil tiba terakhir. Test membekukan titik itu: entri sudah `inactive` (tulisan penonaktifan) saat
+// pengambil menyegarkan cache sesudah aktivasi commit. Penulisan bersyarat tidak boleh menimpanya dengan `active`.
+// Pembanding positif: entri `pending_activation` dan entri yang tidak ada diganti `active`.
+#[tokio::test]
+async fn activation_cache_refresh_never_overwrites_a_newer_status() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let vk = valkey_support::ValkeyContainer::start();
+    let directory = directory_on(&e.app, &vk);
+    let newer = new_id().hyphenated().to_string();
+    let pending = new_id().hyphenated().to_string();
+    let absent = new_id().hyphenated().to_string();
+    let mut hrs = Vec::new();
+    for (i, kc) in [&newer, &pending, &absent].into_iter().enumerate() {
+        let email = format!("hr-cache-{i}@contoh.co.id");
+        let (hr, _) = hr_in_company(&e.app, kc, &email, "pending_activation", "active").await;
+        hrs.push(hr);
+        push(
+            &e.kc,
+            "korporat",
+            hr_login(ms(NOW) - 60_000 + i as i64, Some(kc.as_str()), None, &email),
+        );
+    }
+    directory
+        .refresh_account(Realm::Korporat, &pending)
+        .await
+        .unwrap();
+    let stale_inactive = format!(
+        r#"{{"v":1,"id":"{}","account_type":"corporate_admin","status":"inactive","sub_roles":[]}}"#,
+        hrs[0].hyphenated()
+    );
+    vk.cli(&[
+        "SET",
+        &format!("rs:account:korporat:{newer}"),
+        &stale_inactive,
+        "PX",
+        "30000",
+    ]);
+
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(&[IdpRealm::Korporat], 100),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    )
+    .with_revocations(Arc::clone(&directory));
+    let report = puller.round(&mut l, &e.app, &clock).await.unwrap()[0]
+        .1
+        .clone()
+        .unwrap();
+    l.release().await.unwrap();
+    assert_eq!(report.written, 3);
+    for hr in &hrs {
+        assert_eq!(account_status(&e.app, *hr).await, "active");
+    }
+
+    assert_eq!(
+        cached_status(&vk, "korporat", &newer).as_deref(),
+        Some("inactive"),
+        "status yang ditulis penulis lain tidak ditimpa"
+    );
+    assert_eq!(
+        cached_status(&vk, "korporat", &pending).as_deref(),
+        Some("active")
+    );
+    assert_eq!(
+        cached_status(&vk, "korporat", &absent).as_deref(),
         Some("active")
     );
 }
@@ -2025,7 +2102,8 @@ async fn pending_hr_without_link(app: &PgPool, subject: &str) -> (Uuid, Uuid) {
 
 // trace: TD-198, O5 (KEPUTUSAN-848, mencabut jendela 24 jam KEPUTUSAN-832): HR yang menyelesaikan tautan aktivasi
 // tepat waktu lalu login pertama kali lebih dari masa berlaku tautan sesudahnya tetap diaktifkan pada login itu
-// (E-10 hasil berhasil, perubahan status). Login dalam masa berlaku dan sesudah kirim ulang juga diaktifkan.
+// (E-10 hasil berhasil, perubahan status). Akun tanpa niat `send_activation` tercatat sama sekali juga diaktifkan:
+// niat tautan tidak lagi relevan untuk aktivasi.
 // Negatif "undangan kedaluwarsa dihidupkan lewat Lupa kata sandi tidak mengaktifkan akun" kini ditegakkan realm:
 // akun tanpa `rs_wa_phone` terverifikasi tidak dapat memasang password lewat atur ulang (penjaga mode reset) dan
 // tidak dapat login (gerbang), sehingga event LOGIN berhasil tidak pernah ada; dibuktikan `keycloak-check`
@@ -2035,20 +2113,15 @@ async fn login_long_after_the_activation_link_still_activates_the_hr_account() {
     let _serial = SERIAL.lock().await;
     let e = env().await;
     let kc_late = new_id().hyphenated().to_string();
-    let kc_resent = new_id().hyphenated().to_string();
-    let kc_inside = new_id().hyphenated().to_string();
+    let kc_no_intent = new_id().hyphenated().to_string();
     let login_at = NOW - time::Duration::seconds(60);
     let (late, company) = pending_hr_without_link(&e.app, &kc_late).await;
     // Tautan terkirim 3 hari sebelum login (masa berlaku tautan HR 24 jam, HR_ACTIVATION_LIFESPAN_SECONDS).
     activation_sent(&e.app, late, login_at - time::Duration::days(3)).await;
-    let (resent, _) = pending_hr_without_link(&e.app, &kc_resent).await;
-    activation_sent(&e.app, resent, login_at - time::Duration::days(5)).await;
-    activation_sent(&e.app, resent, login_at - time::Duration::days(2)).await;
-    let (inside, _) = pending_hr_without_link(&e.app, &kc_inside).await;
-    activation_sent(&e.app, inside, login_at - time::Duration::hours(2)).await;
+    let (no_intent, _) = pending_hr_without_link(&e.app, &kc_no_intent).await;
 
     let t = ms(login_at);
-    for kc in [&kc_late, &kc_resent, &kc_inside] {
+    for kc in [&kc_late, &kc_no_intent] {
         push(
             &e.kc,
             "korporat",
@@ -2066,10 +2139,10 @@ async fn login_long_after_the_activation_link_still_activates_the_hr_account() {
         .1
         .clone()
         .unwrap();
-    assert_eq!(report.written, 3);
+    assert_eq!(report.written, 2);
     l.release().await.unwrap();
 
-    for id in [late, resent, inside] {
+    for id in [late, no_intent] {
         assert_eq!(account_status(&e.app, id).await, "active", "{id}");
     }
     let rows = outbox(&e.relay).await;
@@ -2082,7 +2155,7 @@ async fn login_long_after_the_activation_link_still_activates_the_hr_account() {
             .cloned()
             .collect()
     };
-    for ok in [late, resent, inside] {
+    for ok in [late, no_intent] {
         let ev = of(ok);
         assert_eq!(ev.len(), 1, "{ev:?}");
         assert_eq!(ev[0]["event_code"], "e_10");
@@ -2296,6 +2369,9 @@ async fn pending_hr_reaches_the_corporate_api_only_after_the_first_login_is_reco
 
     let before = members(&kc_hr).await;
     assert_eq!(before.status, 401, "{}", before.body);
+    // KEPUTUSAN-855 (TD-211 pilihan A): kode tersendiri, bukan `2001`, supaya web korporat tidak berputar ke login.
+    let rc: Value = serde_json::from_str(&before.body).unwrap();
+    assert_eq!(rc["metadata"]["rc"], "2007", "{}", before.body);
 
     let t0 = ms(NOW) - 60_000;
     push(

@@ -116,6 +116,12 @@ pub mod codes {
         ResponseCode::new("2003", StatusCode::FORBIDDEN, "Tidak diizinkan");
     pub const ACCOUNT_INACTIVE: ResponseCode =
         ResponseCode::new("2004", StatusCode::UNAUTHORIZED, "Akun nonaktif");
+    /// Token sah, tetapi aktivasi akun belum tercatat (realm `korporat`, KEPUTUSAN-855).
+    pub const ACCOUNT_PENDING_ACTIVATION: ResponseCode = ResponseCode::new(
+        "2007",
+        StatusCode::UNAUTHORIZED,
+        "Aktivasi akun belum selesai",
+    );
     pub const NOT_FOUND: ResponseCode =
         ResponseCode::new("3001", StatusCode::NOT_FOUND, "Data tidak ditemukan");
     pub const STATUS_CONFLICT: ResponseCode =
@@ -296,13 +302,14 @@ pub mod codes {
     );
 
     /// Semua kode umum; test registry mencocokkannya dengan §3 dokumen (dua arah).
-    pub const ALL: [ResponseCode; 18] = [
+    pub const ALL: [ResponseCode; 19] = [
         OK,
         CREATED,
         ACCEPTED,
         BAD_REQUEST,
         UNAUTHENTICATED,
         ACCOUNT_INACTIVE,
+        ACCOUNT_PENDING_ACTIVATION,
         FORBIDDEN,
         NOT_FOUND,
         STATUS_CONFLICT,

@@ -65,7 +65,8 @@ pub(super) async fn deactivate_hr(
 ///
 /// Tanpa syarat waktu tautan (O5, KEPUTUSAN-848, menggantikan jendela 24 jam KEPUTUSAN-832): sejak A32-T6
 /// login `korporat` yang berhasil menuntut `rs_wa_phone` terverifikasi (`rs-wa-gate`, `rs-wa-account-guard`),
-/// dan nomor itu hanya diikat `rs-wa-enroll` di sesi tautan aktivasi/pemulihan selama token aksi berlaku.
+/// dan nomor itu hanya diikat `rs-wa-enroll` di sesi tautan aktivasi/pemulihan selama token aksi berlaku, atau
+/// ditulis admin/worker pemegang `manage-users` (risiko ADR-030 yang diterima, KEPUTUSAN-845, TD-205).
 /// Undangan kedaluwarsa yang dicoba dihidupkan lewat "Lupa kata sandi" ditolak penjaga mode reset sebelum
 /// password dapat dipasang (keycloak-check skenario 8, TD-192 K1), jadi login berhasil = tautan selesai tepat
 /// waktu, kapan pun login pertama terjadi (TD-198).

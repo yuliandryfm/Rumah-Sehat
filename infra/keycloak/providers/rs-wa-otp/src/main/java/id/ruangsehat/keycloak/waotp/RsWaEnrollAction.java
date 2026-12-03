@@ -352,7 +352,6 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         render(ctx, user, Step.PASSWORD, new Fail(MSG_PASSWORD_INVALID, PARAM_PASSWORD));
     }
 
-    /** Kirim kode ke nomor yang diketik (bila ada) atau ke nomor pending. Nomor diketik baru disimpan bila terkirim. */
     /**
      * O5 (KEPUTUSAN-848, syarat review td192-ulang R4 "masa tenggang"): token aksi tautan ini sudah lewat {@code exp}.
      * Keycloak memeriksa kedaluwarsa saat tautan dibuka dan baru lagi di {@code finishedRequiredActions}, sesudah semua
@@ -375,6 +374,7 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         ctx.challenge(ctx.form().setError(MSG_LINK_EXPIRED).createErrorPage(Response.Status.BAD_REQUEST));
     }
 
+    /** Kirim kode ke nomor yang diketik (bila ada) atau ke nomor pending. Nomor diketik baru disimpan bila terkirim. */
     private void send(RequiredActionContext ctx, UserModel user, EnrollMode m, String typed) {
         if (linkExpired(ctx.getAuthenticationSession(), user, Time.currentTimeMillis() / 1000)) {
             linkExpiredPage(ctx, user);

@@ -3522,6 +3522,17 @@ def cek_alur_wa(realm):
     periksa(len(amr) == 1 and (amr[0].get("config") or {}).get("access.token.claim") == "true"
             and (amr[0].get("config") or {}).get("id.token.claim") == "false",
             f"[{realm}] klien BFF: satu mapper amr, hanya access token")
+    # Review keamanan A32-T6 T5 (TD-202): klien hidup sama dengan penjaga statis realm-korporat-mfa.test.ts (TD-192 K2):
+    # tanpa override alur (melewati rs-browser-mfa), device, CIBA, atau token exchange; tidak ditulis = mati.
+    def _klien_longgar(c):
+        at = c.get("attributes") or {}
+        return [x for x, aktif in (("override alur", bool(c.get("authenticationFlowBindingOverrides"))),
+                                   ("device", at.get("oauth2.device.authorization.grant.enabled", "false") != "false"),
+                                   ("CIBA", at.get("oidc.ciba.grant.enabled", "false") != "false"),
+                                   ("token exchange", at.get("standard.token.exchange.enabled", "false") != "false")) if aktif]
+    longgar = {cid: _klien_longgar(c) for cid, c in klien.items() if _klien_longgar(c)}
+    periksa(not longgar, f"[{realm}] semua klien hidup ({len(klien)}): override alur kosong, device, CIBA, dan token exchange mati (T5, TD-202)",
+            str(longgar))
     with open(os.path.join(RAIZ, "apps", "rs-backend", "src", "modules", "identity", "idp_domain.rs"), encoding="utf-8") as fh:
         m = re.search(r"pub const HR_ACTIVATION_ACTIONS: &\[&str\] = &\[([^\]]*)\];", fh.read())
     backend = re.findall(r'"([^"]+)"', m.group(1)) if m else None
@@ -3682,8 +3693,9 @@ def cek_penjaga_akun(realm):
             for ket, ekstra in (("cookie", None), ("cookie + kc_action=rs-wa-enroll", {"kc_action": ENROLL})):
                 _, _, r = mulai(realm, browser=b, ekstra=ekstra)
                 r = ikuti(b, r)
-                periksa(kode_dari(r, realm) is None and halaman_penjaga(r, TEKS_PENJAGA_SESI),
-                        f"[{realm}] penjaga '{nama}', {ket}: halaman penjaga (403), tanpa code= (TD-178 i)", f"HTTP {r.status}")
+                # Dua asersi terpisah (review kode A32-T6 F5): run B memperlihatkan apakah code= bocor tanpa penjaga.
+                periksa(kode_dari(r, realm) is None, f"[{realm}] penjaga '{nama}', {ket}: tanpa code= (TD-178 i)", f"HTTP {r.status}")
+                periksa(halaman_penjaga(r, TEKS_PENJAGA_SESI), f"[{realm}] penjaga '{nama}', {ket}: halaman penjaga (403)", f"HTTP {r.status}")
             _, _, r = mulai(realm, browser=b, ekstra={"prompt": "none"})
             r = ikuti(b, r)
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(r.location or "").query)
@@ -3697,22 +3709,25 @@ def cek_penjaga_akun(realm):
             periksa(ev and all((e.get("details") or {}).get("rs_wa_guard") == alasan and e.get("error") == "access_denied" for e in ev),
                     f"[{realm}] penjaga '{nama}': event LOGIN_ERROR access_denied rs_wa_guard={alasan}, tanpa nilai atribut",
                     str([(e.get("error"), (e.get("details") or {}).get("rs_wa_guard")) for e in ev][:3]))
-            # R5.4: atur ulang dari peramban yang memegang cookie SSO (choose-user dilewati Keycloak), lalu tautan email.
+            # R5.4: atur ulang dari peramban yang memegang cookie SSO. Keycloak 26.8.2 melewati choose-user (cookie SSO,
+            # ResetCredentialChooseUser) dan mengirim email langsung pada GET, jadi daftar email diambil sebelum GET
+            # (review keamanan A32-T6 T1). Tautan wajib terkirim dan wajib berakhir di halaman penjaga mode reset.
             if nama == "pemulihan menunggu":
                 pw = kredensial(realm, u.id)
                 kl = KLIEN[realm]
-                r = ikuti(b, b.open(f"{BASE}/realms/{realm}/login-actions/reset-credentials?client_id={kl['client_id']}"))
                 sebelum = daftar_email()
+                r = ikuti(b, b.open(f"{BASE}/realms/{realm}/login-actions/reset-credentials?client_id={kl['client_id']}"))
                 f = k.Page(r.body).form("kc-reset-password-form")
                 if f:
                     ikuti(b, b.open(f["action"], dict(f["inputs"], username=u.email)))
                 _, raw = baca_email(sebelum)
                 link = tautan_atur_ulang(raw) if raw else None
-                r = buka_tautan(b, link) if link else r
-                periksa(link is None or halaman_penjaga(r, TEKS_PENJAGA_RESET),
-                        f"[{realm}] R5.4 atur ulang dengan cookie SSO, pemulihan menunggu: halaman penjaga mode reset", f"HTTP {r.status}")
-                periksa(kredensial(realm, u.id) == pw and kode_dari(r, realm) is None, f"[{realm}] R5.4: password tetap, tanpa code=")
                 print(f"  INFO [{realm}] R5.4: choose-user {'dilewati (tanpa formulir)' if not f else 'tampil'}, email {'terkirim' if link else 'tidak terkirim'}")
+                if periksa(link is not None, f"[{realm}] R5.4 atur ulang dengan cookie SSO, pemulihan menunggu: email atur ulang terkirim"):
+                    r = buka_tautan(b, link)
+                    periksa(halaman_penjaga(r, TEKS_PENJAGA_RESET),
+                            f"[{realm}] R5.4 atur ulang dengan cookie SSO, pemulihan menunggu: tautan berakhir di halaman penjaga mode reset", f"HTTP {r.status}")
+                periksa(kredensial(realm, u.id) == pw and kode_dari(r, realm) is None, f"[{realm}] R5.4: password tetap, tanpa code=")
 
         # 6a: TD-182 jalur browser. SSO segar, lalu pemulihan + aksi pengguna UPDATE_PASSWORD dan kode pemulihan.
         u = user_wa(realm, "p6a")
@@ -3847,8 +3862,34 @@ def cek_penjaga_akun(realm):
                 "" if len(set(norm.values())) <= 1 else "\n".join(difflib.unified_diff(
                     list(norm.values())[0].splitlines(), [v for v in norm.values() if v != list(norm.values())[0]][0].splitlines(), lineterm="", n=1))[:1500])
 
-        # R5.3: atur ulang dari dalam sesi token aksi (tautan aktivasi), tab_id sama: choose-user dan email dilewati.
+        # R5.3: atur ulang ulang dari dalam sesi token aksi. ResetCredentialChooseUser dan ResetCredentialEmail 26.8.2
+        # melewati pilih pengguna dan email bila sesi memuat catatan ACTION_TOKEN_USER_ID ([SRC-1643]); penjaga mode
+        # reset harus tetap menolak (review keamanan A32-T6 T2). Jalur yang terjangkau: sesi tautan atur ulang (aksi
+        # AUTHENTICATE, alur reset) yang sedang menampilkan halaman penjaga, lalu reset-credentials dengan tab_id sama.
         u = UserUji(realm, "r53", email_terverifikasi=False)
+        pw = kredensial(realm, u.id)
+        b = k.Browser(BASE)
+        link = minta_atur_ulang(realm, u.email, b=b)
+        if periksa(link is not None, f"[{realm}] R5.3: email atur ulang terkirim untuk akun tanpa nomor"):
+            r = buka_tautan(b, link)
+            periksa(halaman_penjaga(r, TEKS_PENJAGA_RESET), f"[{realm}] R5.3: tautan atur ulang berakhir di halaman penjaga mode reset", f"HTTP {r.status}")
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(html.unescape(link)).query)
+            if periksa(q.get("tab_id") and q.get("client_id"), f"[{realm}] R5.3: tautan memuat client_id dan tab_id sesi atur ulang"):
+                sebelum = daftar_email()
+                r = ikuti(b, b.open(f"{BASE}/realms/{realm}/login-actions/reset-credentials?"
+                                    + urllib.parse.urlencode({"client_id": q["client_id"][0], "tab_id": q["tab_id"][0]})))
+                time.sleep(2)
+                surat_baru = [x for x in daftar_email() if x not in sebelum]
+                print(f"  INFO [{realm}] R5.3: atur ulang ulang dari sesi token atur ulang: HTTP {r.status}, "
+                      f"penjaga={halaman_penjaga(r, TEKS_PENJAGA_RESET)}, formulir={[f_['id'] for f_ in k.Page(r.body).forms]}, email baru={len(surat_baru)}")
+                periksa(halaman_penjaga(r, TEKS_PENJAGA_RESET) and not surat_baru and k.Page(r.body).form("kc-passwd-update-form") is None
+                        and kredensial(realm, u.id) == pw and kode_dari(r, realm) is None,
+                        f"[{realm}] R5.3: pilih pengguna dan email dilewati (ACTION_TOKEN_USER_ID), penjaga mode reset tetap menolak, password tetap",
+                        f"HTTP {r.status}")
+        # R5.3b: dari sesi tautan aktivasi (execute-actions) jalur di atas tidak terjangkau di 26.8.2: sesi itu beraksi
+        # REQUIRED_ACTIONS, dan SessionCodeChecks.verifyActiveAndValidAction menjawab "Halaman telah kedaluwarsa" sebelum
+        # alur reset berjalan. Ini bukan bukti penjaga; dicatat agar perubahan perilaku Keycloak terdeteksi.
+        u = UserUji(realm, "r53b", email_terverifikasi=False)
         pw = kredensial(realm, u.id)
         _, link = tautan_aksi(realm, u.id, AKSI_AKTIVASI_HR)
         if link:
@@ -3856,21 +3897,13 @@ def cek_penjaga_akun(realm):
             r = buka_tautan(b, link)
             f = k.Page(r.body).form("kc-passwd-update-form")
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(k.unescape(f["action"])).query) if f else {}
-            if periksa(f is not None and q.get("tab_id") and q.get("client_id"), f"[{realm}] R5.3: sesi tautan aktivasi di formulir ubah password"):
+            if periksa(f is not None and q.get("tab_id") and q.get("client_id"), f"[{realm}] R5.3b: sesi tautan aktivasi di formulir ubah password"):
                 r = ikuti(b, b.open(f"{BASE}/realms/{realm}/login-actions/reset-credentials?"
                                     + urllib.parse.urlencode({"client_id": q["client_id"][0], "tab_id": q["tab_id"][0]})))
-                pilih = k.Page(r.body).form("kc-reset-password-form")
-                print(f"  INFO [{realm}] R5.3: atur ulang dari sesi token aksi: HTTP {r.status}, penjaga={halaman_penjaga(r, TEKS_PENJAGA_RESET)}, "
-                      f"formulir pilih pengguna={pilih is not None}, formulir={[f_['id'] for f_ in k.Page(r.body).forms]}, "
-                      f"teks={re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', re.sub(r'(?s)<(script|style|head)[^>]*>.*?</\1>', ' ', k.unescape(r.body or ''))))[:240]!r}")
-                # Aman bila ditolak penjaga, atau alur dimulai ulang dari pilih pengguna (email wajib lagi); tidak pernah
-                # formulir password baru atau kode otorisasi.
-                periksa((halaman_penjaga(r, TEKS_PENJAGA_RESET) or (pilih is not None and not (pilih["inputs"].get("username") or ""))
-                         or not k.Page(r.body).forms)
-                        and not formulir_f2(realm, r)
-                        and k.Page(r.body).form("kc-passwd-update-form") is None
+                periksa(r.status == 200 and "Halaman telah kedaluwarsa" in k.unescape(r.body or "") and not k.Page(r.body).forms
                         and kredensial(realm, u.id) == pw and kode_dari(r, realm) is None,
-                        f"[{realm}] R5.3: reset dari sesi token aksi akun tanpa nomor tidak melewati email maupun penjaga, password tetap", f"HTTP {r.status}")
+                        f"[{realm}] R5.3b: reset-credentials dari sesi token aksi execute-actions = halaman kedaluwarsa (tak terjangkau), password tetap",
+                        f"HTTP {r.status}")
 
         # O5 (KEPUTUSAN-848, TD-198 syarat review td192-ulang R4): jalur pemasangan kredensial di luar tautan untuk akun
         # tanpa nomor terverifikasi. (a) Password admin (sementara dan tetap; worker tidak berhak, ADR-030): login tetap
