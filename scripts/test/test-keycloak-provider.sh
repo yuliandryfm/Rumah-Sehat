@@ -73,6 +73,7 @@ harus_merah() {
 for kasus in \
   'org/keycloak/keycloak-core/26.8.2/keycloak-core-26.8.2.jar|org.keycloak:keycloak-core:jar:26.8.2' \
   'org/keycloak/keycloak-core/26.8.2/keycloak-core-26.8.2.pom|org.keycloak:keycloak-core:pom:26.8.2' \
+  'jakarta/ws/rs/jakarta.ws.rs-api/3.1.0/jakarta.ws.rs-api-3.1.0.jar|jakarta.ws.rs:jakarta.ws.rs-api:jar:3.1.0' \
   'org/keycloak/keycloak-parent/26.8.2/keycloak-parent-26.8.2.pom|org.keycloak:keycloak-parent:pom:26.8.2' \
   'com/fasterxml/jackson/jackson-bom/2.21.7/jackson-bom-2.21.7.pom|com.fasterxml.jackson:jackson-bom:pom:2.21.7' \
   'org/apache/maven/plugins/maven-compiler-plugin/3.16.0/maven-compiler-plugin-3.16.0.jar|org.apache.maven.plugins:maven-compiler-plugin:jar:3.16.0' \
