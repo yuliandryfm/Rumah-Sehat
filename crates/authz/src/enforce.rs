@@ -7,7 +7,8 @@
 //!    log `audit_modification_attempt`.
 //! 2. Kebijakan publik → diteruskan.
 //! 3. Token divalidasi `authn` (gagal → `401`, JWKS tidak tersedia → `503`).
-//! 4. Realm token harus realm salah satu jenis akun kebijakan (realm lain → `401`).
+//! 4. Realm token harus realm salah satu jenis akun kebijakan (realm lain → `401` + security log
+//!    `access_denied` (`realm_not_accepted`), TD-37).
 //! 5. Akun dicari resolver: tidak ada, belum aktif, atau realm akun berbeda → `401` `2001`; akun
 //!    nonaktif → `401` `2004` (KU-10 bagian sesi, layar "Akun nonaktif"); resolver gagal → `503`.
 //! 6. Sesi diperiksa penjaga sesi: dicabut (keluar, dicabut admin, penonaktifan, perubahan peran) →
@@ -163,6 +164,8 @@ pub(crate) async fn enforce(
         Err(e) => return auth.reject(&parts, e),
     };
     if !requirement.accepts_realm(ctx.realm()) {
+        // Token sah dari realm lain = akses ditolak (ADR-010: security log), jawaban tetap 401 seragam.
+        security::access_denied(None, &route, AccessDenial::RealmNotAccepted);
         return auth.reject(&parts, AuthError::RealmNotAccepted);
     }
     let record = match resolver.resolve(&ctx).await {
