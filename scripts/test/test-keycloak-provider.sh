@@ -28,6 +28,51 @@ salin() {
   cp -r "$KERJA/benih/." "$REPO/"
 }
 
+# Ulangan HTTP 429/503 Maven Central (KEPUTUSAN-826, TD-194): perintah mvn skrip cek wajib memuat keempat opsi
+# ini persis, masing-masing sekali. Tanpanya kontrol positif online gagal di CI karena batas laju Central.
+ULANG=(
+  -Daether.connector.http.retryHandler.count=6
+  -Daether.connector.http.retryHandler.interval=10000
+  -Daether.connector.http.retryHandler.intervalMax=60000
+  -Daether.connector.http.retryHandler.serviceUnavailable=429,503
+)
+cek_ulang() { # cek_ulang <skrip>: perintah mvn pertama (baris lanjutan digabung) memuat setiap opsi ULANG sekali
+  local perintah opsi
+  perintah="$(awk '/^ *mvn /{a=1} a{s = s " " $0; if ($0 !~ /\\$/) exit} END{print s}' "$1")"
+  [ "$(grep -o 'aether\.connector\.http\.retryHandler\.' <<<"$perintah" | wc -l)" = "${#ULANG[@]}" ] || return 1
+  for opsi in "${ULANG[@]}"; do
+    case " $perintah " in *" $opsi "*) ;; *) return 1 ;; esac
+  done
+}
+if cek_ulang "$CEK"; then
+  echo "OK lulus: opsi ulangan 429 ada di perintah mvn"
+else
+  echo "GAGAL: opsi ulangan 429 tidak lengkap di perintah mvn $CEK"
+  exit 1
+fi
+# Mutasi teks: setiap opsi dibuang, nilai diubah, atau ditimpa opsi kedua wajib ditolak cek_ulang.
+asli="$(cat "$CEK")"
+i=0
+for opsi in "${ULANG[@]}"; do
+  for mutasi in buang nilai timpa; do
+    i=$((i + 1))
+    case "$mutasi" in
+      buang) baru="${asli//" $opsi"/}" ;;
+      nilai) baru="${asli//" $opsi"/" ${opsi%=*}=1"}" ;;
+      timpa) baru="${asli//" $opsi"/" $opsi ${opsi%=*}=0"}" ;;
+    esac
+    printf '%s\n' "$baru" >"$KERJA/cek-$i.sh"
+    if [ "$baru" = "$asli" ]; then
+      echo "GAGAL: mutasi $mutasi ${opsi%=*} tidak terpasang"
+      gagal=1
+    elif cek_ulang "$KERJA/cek-$i.sh"; then
+      echo "GAGAL: mutasi $mutasi ${opsi%=*} lolos"
+      gagal=1
+    fi
+  done
+done
+[ "$gagal" = 0 ] && echo "OK merah: $i mutasi opsi ulangan 429"
+
 # Kontrol positif: online dari repositori kosong; hasilnya menjadi benih kasus offline.
 mkdir "$KERJA/benih"
 if ! RS_KCP_REPO_OUT="$KERJA/benih" bash "$CEK" "$MODUL" >"$KERJA/log" 2>&1; then
