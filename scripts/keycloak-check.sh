@@ -82,7 +82,10 @@ for f in "$COMPOSE_FILE" infra/keycloak/keycloak.conf infra/keycloak/realms/pasi
   infra/keycloak/test/SesTiruan.java \
   infra/keycloak/themes/ruang-sehat/login/theme.properties infra/keycloak/themes/ruang-sehat/login/login.ftl \
   infra/keycloak/themes/ruang-sehat-korporat/login/theme.properties infra/keycloak/themes/ruang-sehat-korporat/login/login.ftl \
-  infra/keycloak/themes/ruang-sehat-korporat/login/template.ftl infra/keycloak/themes/ruang-sehat-korporat/login/login-rs-wa-otp.ftl; do
+  infra/keycloak/themes/ruang-sehat-korporat/login/template.ftl infra/keycloak/themes/ruang-sehat-korporat/login/login-rs-wa-otp.ftl \
+  infra/keycloak/themes/ruang-sehat-korporat/login/login-rs-wa-enroll.ftl \
+  infra/keycloak/themes/ruang-sehat-korporat/email/html/rs-wa-nomor-terdaftar.ftl \
+  infra/keycloak/themes/ruang-sehat-korporat/email/text/rs-wa-nomor-terdaftar.ftl; do
   if [ ! -f "$f" ]; then
     echo "berkas tidak ada: $f" >&2
     exit 1

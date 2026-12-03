@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.net.ssl.KeyManagerFactory;
@@ -49,6 +50,8 @@ class HttpRelayClientTest {
     static Path dir;
 
     private HttpsServer server;
+    /** Dilepas di {@link #stop()}: handler lambat menunggu ini, bukan tidur dengan durasi tetap. */
+    private final CountDownLatch release = new CountDownLatch(1);
     private final List<Map<String, Object>> seen = new ArrayList<>();
 
     @BeforeAll
@@ -132,6 +135,7 @@ class HttpRelayClientTest {
 
     @AfterEach
     void stop() {
+        release.countDown();
         if (server != null) {
             server.stop(0);
         }
@@ -246,20 +250,27 @@ class HttpRelayClientTest {
         assertTrue(seen.isEmpty());
     }
 
+    /**
+     * Relay tidak menjawab: gagal-tertutup dengan kelas "timeout", tanpa menunggu jawaban. Klien dibuat sebelum stopwatch
+     * (memuat PEM dan SSLContext); handler menunggu latch yang dilepas sesudah test. Batas longgar: yang diuji adalah
+     * tidak menunggu relay, bukan kecepatan mutlak (F7 review kode b791857).
+     */
     @Test
     void timeoutFailsClosed() throws Exception {
         int port = start(ex -> {
             try {
-                Thread.sleep(3_000);
+                release.await(30, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             reply(201, "application/json", ISSUED).accept(ex);
         });
+        HttpRelayClient c = client("127.0.0.1", port, "ca.pem", Duration.ofMillis(500));
         long t = System.nanoTime();
-        RelayClient.Failed f = assertInstanceOf(RelayClient.Failed.class, call(client("127.0.0.1", port, "ca.pem", Duration.ofMillis(500))));
+        RelayClient.Failed f = assertInstanceOf(RelayClient.Failed.class, call(c));
+        long elapsed = System.nanoTime() - t;
         assertEquals("timeout", f.reason());
-        assertTrue(System.nanoTime() - t < 2_500_000_000L);
+        assertTrue(elapsed < TimeUnit.SECONDS.toNanos(10), "klien menunggu relay: " + elapsed + " ns");
     }
 
     @Test

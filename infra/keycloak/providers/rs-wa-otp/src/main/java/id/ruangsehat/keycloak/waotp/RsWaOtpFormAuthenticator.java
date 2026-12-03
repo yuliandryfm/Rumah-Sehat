@@ -142,6 +142,11 @@ final class RsWaOtpFormAuthenticator implements Authenticator {
         AuthenticatorConfigModel cfg = ctx.getAuthenticatorConfig();
         String p = cfg == null || cfg.getConfig() == null ? null : cfg.getConfig().get(CONFIG_PURPOSE);
         Purpose purpose = p == null ? Purpose.LOGIN : Purpose.parse(p);
+        if (purpose == Purpose.ENROLL) {
+            // enroll hanya untuk nomor yang sedang didaftarkan di rs-wa-enroll (anggaran per nomor kelas enroll di relay,
+            // KEPUTUSAN-785); konfigurasi eksekusi yang menyetelnya di sini gagal-tertutup (Subject tidak sah).
+            purpose = null;
+        }
         return new OtpEngine.Subject(ctx.getRealm().getName(), user.getId(), WaUser.recipient(user::getFirstAttribute), purpose);
     }
 
