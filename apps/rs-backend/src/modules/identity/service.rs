@@ -232,6 +232,41 @@ impl AccountDirectory {
         })
     }
 
+    /// TD-196 (KEPUTUSAN-853): penyegaran entri akun setelah **aktivasi** pertama commit (pengambil event
+    /// Keycloak). Berbeda dari [`Self::refresh_account`], nilai dari PostgreSQL hanya ditulis bila entri tidak
+    /// ada atau masih salinan `pending_activation` dari akun yang sama; entri lain (misalnya `inactive` dari
+    /// penonaktifan yang commit sesudah pembacaan ini) tidak pernah ditimpa, sehingga dua penulis "baca lalu
+    /// `SET`" tidak dapat menghidupkan kembali status aktif. Akun tidak ada lagi = entri dihapus. `true` bila
+    /// entri ditulis.
+    pub async fn refresh_activated_account(
+        &self,
+        realm: Realm,
+        subject: &str,
+    ) -> Result<bool, IdentityError> {
+        let key = account_key(realm, subject);
+        let result = match self.account_from_db(realm, subject).await? {
+            Some(rec) => {
+                let pending = AccountRecord {
+                    status: AccountStatus::PendingActivation,
+                    ..rec.clone()
+                };
+                self.valkey
+                    .set_if_absent_or_equal(
+                        &key,
+                        &encode_account(&rec),
+                        self.account_ttl,
+                        &encode_account(&pending),
+                    )
+                    .await
+            }
+            None => self.valkey.delete(&key).await.map(|()| true),
+        };
+        result.map_err(|e| {
+            tracing::error!(error_kind = e.code(), "account_cache_refresh_failed");
+            IdentityError::CacheUnavailable
+        })
+    }
+
     async fn revoked_in_db(&self, sid: &str) -> Result<bool, ResolveError> {
         repo::is_revoked(&self.pool, sid, self.clock.now())
             .await

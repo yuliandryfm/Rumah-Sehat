@@ -253,6 +253,32 @@ impl Valkey {
         }
     }
 
+    /// `SET key value PX ttl` **hanya bila** kunci tidak ada atau nilainya persis `expected`, atomik di server
+    /// lewat skrip Lua (`EVAL`). `true` bila tersimpan; nilai lain (ditulis penulis lain) tidak pernah ditimpa.
+    pub async fn set_if_absent_or_equal(
+        &self,
+        key: &str,
+        value: &[u8],
+        ttl: Duration,
+        expected: &[u8],
+    ) -> Result<bool, ValkeyError> {
+        const SCRIPT: &str = "local cur = redis.call('GET', KEYS[1]) \
+            if cur and cur ~= ARGV[3] then return 0 end \
+            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2]) return 1";
+        let mut c = self.conn.clone();
+        let mut cmd = redis::cmd("EVAL");
+        cmd.arg(SCRIPT)
+            .arg(1)
+            .arg(key)
+            .arg(value)
+            .arg(ttl_ms(ttl))
+            .arg(expected);
+        let stored: i64 = self
+            .bounded(async move { cmd.query_async(&mut c).await })
+            .await?;
+        Ok(stored == 1)
+    }
+
     /// `SET key value` tanpa TTL (penanda yang hidup selama isi Valkey tidak hilang).
     pub async fn set_persistent(&self, key: &str, value: &[u8]) -> Result<(), ValkeyError> {
         let mut c = self.conn.clone();
