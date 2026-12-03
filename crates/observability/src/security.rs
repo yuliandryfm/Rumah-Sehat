@@ -45,6 +45,9 @@ pub enum AccessDenial {
     RoleNotAllowed,
     /// Percobaan mengganti ID ke milik pihak lain.
     ForeignResourceId,
+    /// Token sah dari realm yang tidak diterima endpoint (mis. token HR realm `korporat` ke `/backoffice`;
+    /// US-1902 AC5, TD-37). Akun belum di-resolve, sehingga `account_id` kosong.
+    RealmNotAccepted,
 }
 
 impl AccessDenial {
@@ -52,6 +55,7 @@ impl AccessDenial {
         match self {
             Self::RoleNotAllowed => "role_not_allowed",
             Self::ForeignResourceId => "foreign_resource_id",
+            Self::RealmNotAccepted => "realm_not_accepted",
         }
     }
 }

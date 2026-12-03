@@ -3,3 +3,5 @@ dist/
 dist-gallery/
 coverage/
 *.tsbuildinfo
+test-results/
+playwright-report/

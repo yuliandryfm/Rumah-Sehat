@@ -35,7 +35,8 @@ use common::{
 };
 use foundation::{SystemClock, Uuid, new_id};
 use identity_support::new_admin;
-use observability::EnvSource;
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+use observability::{EnvSource, LogLevel};
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState, build_router};
 use serde_json::{Value, json};
@@ -1185,4 +1186,106 @@ async fn access_is_denied_to_everyone_but_active_verifiers() {
         }
     }
     assert!(decisions(&f, deleted.id).await.is_empty());
+}
+
+fn capture_security_log() -> (MemorySink, tracing::subscriber::DefaultGuard) {
+    let sec = MemorySink::default();
+    let layer = JsonLogLayer::new(Component::Api, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(MemorySink::default()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+    (sec, tracing::subscriber::set_default(subscriber(layer)))
+}
+
+/// Baris security log `access_denied` dengan alasan `reason` (kosong = semua alasan).
+fn denials<'a>(log: &'a str, reason: &str) -> Vec<&'a str> {
+    log.lines()
+        .filter(|l| l.contains("\"event_type\":\"access_denied\"") && l.contains(reason))
+        .collect()
+}
+
+// trace: US-1902 AC5 ("ditolak ... dan tercatat"), TD-37, ADR-010 (security log: akses ditolak)
+// Runtime satu thread: server uji berjalan di thread yang sama dengan subscriber penangkap log.
+#[tokio::test(flavor = "current_thread")]
+async fn every_denied_verification_call_is_recorded_in_the_security_log() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let c = company(&f.pool, "pending_verification", 5).await;
+    let hr_subject = format!("uji-hr-{}", files::random_hex(6));
+    let hr = common::token(&f.keys.korporat, KORPORAT_ISS, KORPORAT_AUD, &hr_subject);
+    let patient = common::token(
+        &f.keys.pasien,
+        PASIEN_ISS,
+        PASIEN_AUD,
+        &format!("uji-pasien-{}", files::random_hex(6)),
+    );
+    let (other_admin, sub) = new_admin(&f.pool, &[AdminSubRole::CustomerService]).await;
+    let admin = f.admin_token(&sub);
+    let all = endpoints(c.id);
+
+    let (sec, guard) = capture_security_log();
+    for e in &all {
+        assert_eq!(
+            call(&f, e, Some(&hr)).await.status,
+            401,
+            "HR {} {}",
+            e.0,
+            e.1
+        );
+        assert_eq!(
+            call(&f, e, Some(&patient)).await.status,
+            401,
+            "pasien {} {}",
+            e.0,
+            e.1
+        );
+        assert_eq!(
+            call(&f, e, Some(&admin)).await.status,
+            403,
+            "admin {} {}",
+            e.0,
+            e.1
+        );
+        assert_eq!(
+            call(&f, e, None).await.status,
+            401,
+            "tanpa token {} {}",
+            e.0,
+            e.1
+        );
+    }
+    drop(guard);
+    let log = sec.text();
+
+    // HR dan pasien: satu catatan `realm_not_accepted` per panggilan, berpola rute, tanpa ID akun.
+    let realm = denials(&log, "realm_not_accepted");
+    assert_eq!(realm.len(), 2 * all.len(), "{log}");
+    assert!(
+        realm.iter().all(|l| l.contains("\"account_id\":\"\"")),
+        "{log}"
+    );
+    assert!(
+        realm
+            .iter()
+            .any(|l| l.contains(&format!("{BASE}/{{corporate_client_id}}/approve"))),
+        "{log}"
+    );
+    // Admin tanpa sub-peran Verifikator: `role_not_allowed` dengan ID akun pelaku.
+    let role = denials(&log, "role_not_allowed");
+    assert_eq!(role.len(), all.len(), "{log}");
+    let actor = other_admin.hyphenated().to_string();
+    assert!(role.iter().all(|l| l.contains(&actor)), "{log}");
+    // Tanpa token belum ada identitas: bukan catatan akses ditolak.
+    assert_eq!(denials(&log, "").len(), 3 * all.len(), "{log}");
+    // Tidak ada ID perusahaan dari URL, NPWP, subjek token, atau isi token di security log.
+    for leak in [
+        c.id.hyphenated().to_string(),
+        c.npwp.clone(),
+        hr_subject,
+        hr.clone(),
+        admin.clone(),
+    ] {
+        assert!(!log.contains(&leak), "bocor ke security log");
+    }
 }

@@ -956,6 +956,17 @@ async fn admin_sub_roles_are_enforced_without_implicit_superuser() {
     assert!(sec.contains("/backoffice/v1/verifications"));
     assert!(sec.contains(&uuid(101).hyphenated().to_string()));
     assert!(!sec.contains("sesi-uji"));
+    // TD-37 (US-1902 AC5): token sah dari realm lain juga tercatat sebagai akses ditolak, dengan pola rute,
+    // tanpa ID akun (akun belum di-resolve) dan tanpa isi token.
+    let realm: Vec<&str> = sec
+        .lines()
+        .filter(|l| {
+            l.contains("\"event_type\":\"access_denied\"") && l.contains("realm_not_accepted")
+        })
+        .collect();
+    assert_eq!(realm.len(), 1, "{sec}");
+    assert!(realm[0].contains("/patient/v1/me"), "{sec}");
+    assert!(realm[0].contains("\"account_id\":\"\""), "{sec}");
 }
 
 #[tokio::test(flavor = "current_thread")]

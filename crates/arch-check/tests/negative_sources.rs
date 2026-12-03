@@ -672,3 +672,55 @@ fn idp_admin_client_is_confined_to_the_worker_module_and_worker_subcommand() {
         .is_empty()
     );
 }
+
+// trace: TD-37 (review F1-T104): jenis objek audit dokumen perusahaan hanya di audit dan platform/service.rs
+#[test]
+fn corporate_document_object_type_is_confined_to_audit_and_platform_service() {
+    let by_const = "fn f() -> &'static str { audit::CORPORATE_DOCUMENT_OBJECT_TYPE }";
+    let by_value = r#"const T: &str = "corporate_document_file";"#;
+    for file in [
+        SRC,
+        "apps/rs-backend/src/modules/identity/corporate_hr_service.rs",
+        "crates/authz/src/object.rs",
+    ] {
+        assert!(
+            has(
+                file,
+                by_const,
+                "corporate-document-object:CORPORATE_DOCUMENT_OBJECT_TYPE"
+            ),
+            "{file}: {:?}",
+            rules(file, by_const)
+        );
+        assert!(
+            has(
+                file,
+                by_value,
+                "corporate-document-object:corporate_document_file"
+            ),
+            "{file}: {:?}",
+            rules(file, by_value)
+        );
+    }
+    for file in [
+        "apps/rs-backend/src/modules/platform/service.rs",
+        "crates/audit/src/requirements.rs",
+        "apps/rs-backend/tests/corporate_documents_http.rs",
+    ] {
+        for src in [by_const, by_value] {
+            assert!(
+                !rules(file, src)
+                    .iter()
+                    .any(|r| r.starts_with("corporate-document-object")),
+                "{file}: {src}"
+            );
+        }
+    }
+    // Komentar dan nama lain tidak dihitung.
+    let other = "// CORPORATE_DOCUMENT_OBJECT_TYPE\nfn f() -> &'static str { audit::CORPORATE_DETAIL_OBJECT_TYPE }";
+    assert!(
+        !rules(SRC, other)
+            .iter()
+            .any(|r| r.starts_with("corporate-document-object"))
+    );
+}

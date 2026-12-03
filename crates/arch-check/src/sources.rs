@@ -19,6 +19,9 @@
 //!   selain atas `PolicyRouter`, `.fallback/.fallback_service/.method_not_allowed_fallback/.route_layer`,
 //!   `axum::serve`/`into_make_service`, serta validasi token di luar middleware penegak
 //!   (`authenticate_parts`, `authenticate_headers`, `Authenticator::verify`/`.verify(`).
+//! - `corporate-document-object` (TD-37): jenis objek audit `CORPORATE_DOCUMENT_OBJECT_TYPE` (dan literal
+//!   nilainya) membuka pengecualian E-05 tanpa subjek (KEPUTUSAN-304); hanya boleh disebut di crate `audit`
+//!   dan `apps/rs-backend/src/modules/platform/service.rs` (kebijakan objek berkas dokumen perusahaan).
 
 use crate::lexer::{Scanned, enclosing_fn, find_tokens, is_ident, line_of, matching_close, scan};
 use crate::{Finding, fs};
@@ -181,6 +184,7 @@ pub fn check_source_text(file: &str, src: &str) -> Vec<Finding> {
     }
     if !test {
         out.extend(idp_admin_client_findings(file, code));
+        out.extend(corporate_document_object_findings(file, &sc));
     }
     if !test {
         out.extend(attribute_findings(file, &sc));
@@ -188,6 +192,48 @@ pub fn check_source_text(file: &str, src: &str) -> Vec<Finding> {
         if !file.starts_with("crates/arch-check/") {
             out.extend(audit_outbox_findings(file, &sc));
             out.extend(tx_control_findings(file, &sc));
+        }
+    }
+    out
+}
+
+/// Nama konstanta dan nilai jenis objek audit berkas dokumen perusahaan (TD-37).
+const CORPORATE_DOCUMENT_OBJECT_TOKEN: &str = "CORPORATE_DOCUMENT_OBJECT_TYPE";
+const CORPORATE_DOCUMENT_OBJECT_VALUE: &str = "corporate_document_file";
+/// Satu-satunya pemakai di luar crate `audit`.
+const CORPORATE_DOCUMENT_OBJECT_FILE: &str = "apps/rs-backend/src/modules/platform/service.rs";
+
+/// TD-37 (review F1-T104): pengecualian E-05 tanpa subjek berlaku untuk jenis objek ini, sehingga pemakaian
+/// di modul lain dapat mencatat akses data orang tanpa subjek. Konstanta dan literal nilainya hanya di crate
+/// `audit` dan kebijakan objek berkas di `platform/service.rs`.
+fn corporate_document_object_findings(file: &str, sc: &Scanned) -> Vec<Finding> {
+    if file.starts_with("crates/audit/")
+        || file.starts_with("crates/arch-check/")
+        || file == CORPORATE_DOCUMENT_OBJECT_FILE
+    {
+        return Vec::new();
+    }
+    let msg = "jenis objek audit dokumen perusahaan hanya di crate audit dan platform/service.rs (TD-37, \
+               KEPUTUSAN-304)";
+    let mut out = Vec::new();
+    for off in find_tokens(&sc.code, CORPORATE_DOCUMENT_OBJECT_TOKEN) {
+        out.push(Finding::new(
+            "corporate-document-object",
+            file,
+            line_of(&sc.code, off),
+            CORPORATE_DOCUMENT_OBJECT_TOKEN,
+            msg,
+        ));
+    }
+    for (off, lit) in &sc.literals {
+        if lit.contains(CORPORATE_DOCUMENT_OBJECT_VALUE) {
+            out.push(Finding::new(
+                "corporate-document-object",
+                file,
+                line_of(&sc.code, *off),
+                CORPORATE_DOCUMENT_OBJECT_VALUE,
+                msg,
+            ));
         }
     }
     out
