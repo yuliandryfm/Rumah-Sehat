@@ -58,3 +58,26 @@ pub(super) async fn deactivate_hr(
     .await?;
     Ok(done.rows_affected() == 1)
 }
+
+/// Aktivasi pertama akun HR (TD-192): `pending_activation` → `active`, hanya akun `corporate_admin` realm
+/// `korporat` yang belum dihapus. `false` bila akun bukan HR, belum diadopsi worker (`pending_provisioning`),
+/// sudah aktif (login berikutnya), nonaktif, atau terhapus. Satu `UPDATE` bersyarat: dua event login yang
+/// diproses bersamaan, atau aktivasi yang berbalapan dengan [`deactivate_hr`], menghasilkan paling banyak satu
+/// perubahan (READ COMMITTED mengevaluasi ulang `WHERE` setelah kunci baris), dan akun yang sudah nonaktif
+/// tidak pernah diaktifkan lagi lewat jalur ini.
+pub(super) async fn activate_pending_hr(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE app.account SET status = 'active', status_changed_at = $2, updated_at = $2 \
+         WHERE id = $1 AND account_type = 'corporate_admin' AND idp_realm = 'korporat' \
+           AND status = 'pending_activation' AND deleted_at IS NULL",
+        account_id,
+        now,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}

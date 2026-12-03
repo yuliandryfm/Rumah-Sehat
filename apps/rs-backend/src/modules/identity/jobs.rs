@@ -52,6 +52,7 @@
 //! untuk jalur ini).
 
 use super::admin_service::{self, ActivationError};
+use super::corporate_hr_service;
 use super::domain::{IdpRealm, InvalidEvent, KcEvent, Mapped, RawEvent};
 use super::keycloak::{KeycloakClient, KeycloakError};
 use super::registration;
@@ -546,6 +547,28 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                     Err(e) => return Err(TxWork::Audit(e.kind())),
                 };
                 match registration::activate_on_first_login(conn, a.id, actor, &ctx, ev.time).await
+                {
+                    Ok(Some(e)) => events.push(e),
+                    Ok(None) => {}
+                    Err(ActivationError::Db(e)) => return Err(TxWork::Db(e)),
+                    Err(ActivationError::Audit) => {
+                        return Err(TxWork::Audit(AuditErrorKind::InvalidCode));
+                    }
+                }
+            }
+            // TD-192 (US-1903 AC1, US-1904 AC1/AC2, ADR-030 butir 5): login pertama yang berhasil di realm
+            // `korporat` (tautan aktivasi sudah dijalankan: password dan faktor kedua) mengaktifkan akun HR yang
+            // menunggu aktivasi, dengan E-10 bertenant perusahaan HR di transaksi yang sama.
+            if let Some(a) = account.as_ref().filter(|a| {
+                a.account_type == CORPORATE_ADMIN_ACCOUNT_TYPE && realm == IdpRealm::Korporat
+            }) && mapped.code == EventCode::E01
+                && mapped.failure.is_none()
+            {
+                let ctx = AuditContext::new(correlation, event_source(&ev));
+                match corporate_hr_service::activate_on_first_login(
+                    conn, a.id, tenant, &ctx, ev.time,
+                )
+                .await
                 {
                     Ok(Some(e)) => events.push(e),
                     Ok(None) => {}
