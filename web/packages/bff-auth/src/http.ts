@@ -92,6 +92,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "2001": { http: 401, message: "Belum login atau sesi berakhir" },
   "2003": { http: 403, message: "Tidak diizinkan" },
   "2004": { http: 401, message: "Akun nonaktif" },
+  "2007": { http: 401, message: "Aktivasi akun belum selesai" },
   "2005": { http: 403, message: "Permintaan tidak dapat diverifikasi" },
   "2006": { http: 403, message: "Akun ini belum diizinkan mengelola master jenis layanan" },
   "3001": { http: 404, message: "Data tidak ditemukan" },
@@ -143,6 +144,20 @@ function hasUnsafeChar(s: string): boolean {
     if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029) return true;
   }
   return false;
+}
+
+/**
+ * 401 API yang **tidak** mengakhiri sesi BFF (KEPUTUSAN-855, TD-211): aktivasi akun HR belum tercatat. Token sah dan
+ * API tetap menolak setiap permintaan sampai akun aktif (gagal-tertutup); sesi dipertahankan supaya "Coba lagi" di layar
+ * web berhasil tanpa login ulang, dan tidak ada putaran login SSO otomatis.
+ */
+export const RC_KEEPS_SESSION_ON_401 = "2007";
+
+/** `true` bila isi galat yang sudah dibangun ulang ([`rebuildEnvelopeError`]) berkode `rc`. */
+export function rebuiltErrorHasCode(rebuilt: string | null, rc: string): boolean {
+  if (rebuilt === null) return false;
+  const m = (JSON.parse(rebuilt) as { metadata?: { rc?: unknown } }).metadata;
+  return m?.rc === rc;
 }
 
 /** Batas baca isi galat upstream; lebih besar dianggap bukan envelope. */

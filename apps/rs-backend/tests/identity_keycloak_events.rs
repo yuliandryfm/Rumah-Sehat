@@ -1833,7 +1833,8 @@ async fn wait_until_activation_blocks(app: &PgPool) {
     for _ in 0..300 {
         let waiting = sqlx::query_scalar!(
             r#"SELECT count(*) AS "n!" FROM pg_stat_activity
-                WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE app.account%SET status = ''active''%'"#
+                WHERE datname = current_database() AND pid <> pg_backend_pid()
+                  AND wait_event_type = 'Lock' AND query LIKE 'UPDATE app.account%SET status = ''active''%'"#
         )
         .fetch_one(app)
         .await
@@ -1876,7 +1877,8 @@ fn cached_status(
 // penonaktifan HR (US-1904 AC2) tidak pernah mengaktifkan ulang akun. Transaksi penonaktifan memegang kunci baris;
 // test menunggu sampai `UPDATE` aktivasi pengambil benar-benar tertahan kunci (`pg_stat_activity`, dibatasi waktu,
 // gagal bila tidak pernah menunggu), baru penonaktifan di-commit, sehingga evaluasi ulang `WHERE` pasti dijalani.
-// TD-196: akun yang dinonaktifkan selama itu tidak tersimpan sebagai `active` di cache Valkey.
+// Aktivasi tidak terjadi, jadi pengambil tidak menyentuh cache Valkey (entri `pending_activation` tetap); penulisan
+// cache yang berbalapan dengan penonaktifan diuji di `activation_cache_refresh_never_overwrites_a_newer_status`.
 #[tokio::test]
 async fn hr_activation_racing_a_deactivation_never_reactivates() {
     let _serial = SERIAL.lock().await;
@@ -1932,8 +1934,83 @@ async fn hr_activation_racing_a_deactivation_never_reactivates() {
         "{rows:?}"
     );
     assert_eq!(by_action(&rows, "login").len(), 1, "E-01 tetap tercatat");
-    assert_ne!(
+    assert_eq!(
         cached_status(&vk, "korporat", &kc_hr).as_deref(),
+        Some("pending_activation"),
+        "tanpa aktivasi, pengambil tidak menulis cache"
+    );
+}
+
+// trace: TD-196 / review ulang R3 (KEPUTUSAN-853): pembaruan hilang antar-penulis cache. Interleaving: aktivasi
+// commit, pengambil membaca `active` dari PostgreSQL, penonaktifan commit dan menulis `inactive` ke Valkey, lalu
+// `SET` pengambil tiba terakhir. Test membekukan titik itu: entri sudah `inactive` (tulisan penonaktifan) saat
+// pengambil menyegarkan cache sesudah aktivasi commit. Penulisan bersyarat tidak boleh menimpanya dengan `active`.
+// Pembanding positif: entri `pending_activation` dan entri yang tidak ada diganti `active`.
+#[tokio::test]
+async fn activation_cache_refresh_never_overwrites_a_newer_status() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let vk = valkey_support::ValkeyContainer::start();
+    let directory = directory_on(&e.app, &vk);
+    let newer = new_id().hyphenated().to_string();
+    let pending = new_id().hyphenated().to_string();
+    let absent = new_id().hyphenated().to_string();
+    let mut hrs = Vec::new();
+    for (i, kc) in [&newer, &pending, &absent].into_iter().enumerate() {
+        let email = format!("hr-cache-{i}@contoh.co.id");
+        let (hr, _) = hr_in_company(&e.app, kc, &email, "pending_activation", "active").await;
+        hrs.push(hr);
+        push(
+            &e.kc,
+            "korporat",
+            hr_login(ms(NOW) - 60_000 + i as i64, Some(kc.as_str()), None, &email),
+        );
+    }
+    directory
+        .refresh_account(Realm::Korporat, &pending)
+        .await
+        .unwrap();
+    let stale_inactive = format!(
+        r#"{{"v":1,"id":"{}","account_type":"corporate_admin","status":"inactive","sub_roles":[]}}"#,
+        hrs[0].hyphenated()
+    );
+    vk.cli(&[
+        "SET",
+        &format!("rs:account:korporat:{newer}"),
+        &stale_inactive,
+        "PX",
+        "30000",
+    ]);
+
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(&[IdpRealm::Korporat], 100),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    )
+    .with_revocations(Arc::clone(&directory));
+    let report = puller.round(&mut l, &e.app, &clock).await.unwrap()[0]
+        .1
+        .clone()
+        .unwrap();
+    l.release().await.unwrap();
+    assert_eq!(report.written, 3);
+    for hr in &hrs {
+        assert_eq!(account_status(&e.app, *hr).await, "active");
+    }
+
+    assert_eq!(
+        cached_status(&vk, "korporat", &newer).as_deref(),
+        Some("inactive"),
+        "status yang ditulis penulis lain tidak ditimpa"
+    );
+    assert_eq!(
+        cached_status(&vk, "korporat", &pending).as_deref(),
+        Some("active")
+    );
+    assert_eq!(
+        cached_status(&vk, "korporat", &absent).as_deref(),
         Some("active")
     );
 }
@@ -2026,8 +2103,11 @@ async fn pending_hr_without_link(app: &PgPool, subject: &str) -> (Uuid, Uuid) {
 // trace: TD-192 review keamanan K1 (US-1903 AC2, KEPUTUSAN-759 butir c, KEPUTUSAN-783, KEPUTUSAN-832): login
 // berhasil di luar masa berlaku tautan aktivasi terakhir yang terkirim (mis. undangan kedaluwarsa yang dihidupkan
 // lewat "Lupa kata sandi") TIDAK mengaktifkan akun HR; E-10 hasil gagal `activation_link_expired` dicatat. Akun
-// tanpa tautan terkirim sama sekali juga tidak diaktifkan. Kirim ulang tautan (niat `send_activation` baru yang
-// masih berlaku) memulihkan aktivasi; login tepat di akhir masa berlaku masih diterima.
+// tanpa tautan terkirim sama sekali juga tidak diaktifkan. Niat `send_activation` lebih baru yang masih berlaku
+// membuat login diterima, tetapi kasus `resent` disisipkan langsung ke DB: kirim ulang hanya terjangkau akun yang
+// belum pernah memasang kredensial (worker menolak `Credentialed`), dan belum ada jalur kirim ulang HR. Akun yang
+// tertolak `activation_link_expired` sudah berkredensial, jadi sampai TD-156/A32-T12/T14 hanya dapat dihapus lalu
+// diundang ulang (TD-198 butir 2, KEPUTUSAN-851). Login tepat di akhir masa berlaku masih diterima.
 #[tokio::test]
 async fn login_after_the_activation_link_expired_does_not_activate_the_hr_account() {
     let _serial = SERIAL.lock().await;
@@ -2312,6 +2392,9 @@ async fn pending_hr_reaches_the_corporate_api_only_after_the_first_login_is_reco
 
     let before = members(&kc_hr).await;
     assert_eq!(before.status, 401, "{}", before.body);
+    // KEPUTUSAN-855 (TD-211 pilihan A): kode tersendiri, bukan `2001`, supaya web korporat tidak berputar ke login.
+    let rc: Value = serde_json::from_str(&before.body).unwrap();
+    assert_eq!(rc["metadata"]["rc"], "2007", "{}", before.body);
 
     let t0 = ms(NOW) - 60_000;
     push(

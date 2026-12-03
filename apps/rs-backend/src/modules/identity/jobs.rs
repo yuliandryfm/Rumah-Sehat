@@ -644,24 +644,32 @@ fn token_realm(realm: IdpRealm) -> Realm {
     }
 }
 
-/// TD-196: menimpa entri cache akun di Valkey setelah aktivasi pertama commit, supaya proses `api` tidak
-/// menjawab 401 dari status `pending_activation` lama sampai TTL cache habis. Nilai dibaca ulang dari PostgreSQL
-/// sesudah commit ([`AccountDirectory::refresh_account`]), jadi akun yang sementara itu dinonaktifkan tersimpan
-/// sebagai nonaktif, bukan aktif. Gagal hanya diperingatkan (pola [`publish`]): status di PostgreSQL sudah benar
-/// dan entri lama habis sendiri paling lambat TTL cache; putaran tidak digagalkan.
+/// TD-196: menyegarkan entri cache akun di Valkey setelah aktivasi pertama commit, supaya proses `api` tidak
+/// menjawab 401 dari status `pending_activation` lama sampai TTL cache habis. Penulisan bersyarat
+/// ([`AccountDirectory::refresh_activated_account`], KEPUTUSAN-853): nilai PostgreSQL hanya menggantikan entri
+/// yang tidak ada atau masih `pending_activation`. Status yang ditulis penulis lain (misalnya `inactive` dari
+/// penonaktifan yang commit setelah pembacaan ini) tidak pernah ditimpa, jadi tidak ada pembaruan yang hilang
+/// antar-penulis. Bila syaratnya tidak terpenuhi, entri lama bertahan paling lama TTL cache (gagal-tertutup).
+/// Di realm `korporat` keanggotaan juga dibaca dari PostgreSQL per permintaan. Gagal hanya diperingatkan (pola
+/// [`publish`]): status di PostgreSQL sudah benar dan entri lama habis sendiri paling lambat TTL cache; putaran
+/// tidak digagalkan.
 async fn refresh_activated(directory: Option<&AccountDirectory>, realm: IdpRealm, subject: &str) {
     match directory {
-        Some(d) => {
-            if d.refresh_account(token_realm(realm), subject)
-                .await
-                .is_err()
-            {
-                tracing::warn!(
-                    realm = realm.as_str(),
-                    "keycloak_activation_cache_refresh_deferred"
-                );
-            }
-        }
+        Some(d) => match d
+            .refresh_activated_account(token_realm(realm), subject)
+            .await
+        {
+            Ok(true) => {}
+            // KEPUTUSAN-860 (F6): entri lain dipertahankan (gagal-tertutup, paling lama TTL); tanpa subjek (ADR-005).
+            Ok(false) => tracing::debug!(
+                realm = realm.as_str(),
+                "keycloak_activation_cache_kept_existing"
+            ),
+            Err(_) => tracing::warn!(
+                realm = realm.as_str(),
+                "keycloak_activation_cache_refresh_deferred"
+            ),
+        },
         None => tracing::warn!(
             realm = realm.as_str(),
             "keycloak_activation_cache_not_refreshed"

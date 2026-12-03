@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halamanKelola from "../../app/(terautentikasi)/kelola-hr/page.tsx";
 import { buatKlienHr, galat, type AnggotaHr, type KlienHr } from "../../lib/hr/klien.ts";
 import { PESAN_UNDANGAN_DIPROSES } from "../../lib/hr/model.ts";
+import { GalatAkses } from "./GalatAkses.tsx";
 import { KelolaHr } from "./KelolaHr.tsx";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
@@ -260,6 +261,34 @@ describe("Undang HR (US-1904 AC2)", () => {
     render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(401, RC.belumLogin) })} arahkan={arahkan} />);
     await isiDanKirim(EMAIL);
     await waitFor(() => { expect(arahkan).toHaveBeenCalledWith("/auth/login"); });
+  });
+
+  test("401 2007 (aktivasi sedang diproses, KEPUTUSAN-855) → layar khusus, tidak dialihkan ke login (TD-211)", async () => {
+    const arahkan = vi.fn();
+    const daftar = vi.fn(() => gagal(401, RC.aktivasiDiproses));
+    render(<KelolaHr csrfToken="t" klien={klien({ daftar })} arahkan={arahkan} />);
+    const judul = await screen.findByRole("heading", { level: 1, name: "Aktivasi akun belum selesai" });
+    const bagian = judul.closest("section");
+    if (bagian === null) throw new Error("layar tanpa <section>");
+    expect(bagian.getAttribute("aria-labelledby")).toBe(judul.id);
+    expect(within(bagian).getByText(/Aktivasi akun Anda belum selesai. Coba lagi nanti; bila tetap muncul, hubungi admin perusahaan Anda./)).toBeDefined();
+    expect(within(bagian).getByRole("button", { name: "Coba lagi" })).toBeDefined();
+    // KEPUTUSAN-859: tanpa janji waktu (akun yang tertolak masa berlaku tautan tidak pulih sendiri).
+    expect(bagian.textContent).not.toMatch(/menit|detik/);
+    // Beri kesempatan efek berjalan: pengalihan otomatis tidak boleh terjadi.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(arahkan).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { level: 1, name: "Sesi berakhir" })).toBeNull();
+    expect(daftar).toHaveBeenCalledTimes(1);
+  });
+
+  test("layar aktivasi diproses: Coba lagi memuat ulang, bukan mengalihkan ke login", () => {
+    const arahkan = vi.fn();
+    const muatUlang = vi.fn();
+    render(<GalatAkses galat={{ ok: false, status: 401, kode: RC.aktivasiDiproses, pesan: "" }} arahkan={arahkan} muatUlang={muatUlang} />);
+    fireEvent.click(screen.getByRole("button", { name: "Coba lagi" }));
+    expect(muatUlang).toHaveBeenCalledTimes(1);
+    expect(arahkan).not.toHaveBeenCalled();
   });
 
   test("403 perusahaan belum aktif dan 503 → layar akses / alert galat; email tidak muncul di console", async () => {
