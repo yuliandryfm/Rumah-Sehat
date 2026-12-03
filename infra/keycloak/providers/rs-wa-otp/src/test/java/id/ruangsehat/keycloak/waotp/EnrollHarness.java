@@ -1,0 +1,160 @@
+package id.ruangsehat.keycloak.waotp;
+
+import id.ruangsehat.keycloak.waotp.Fakes.Rec;
+import jakarta.ws.rs.core.MultivaluedHashMap;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.keycloak.authentication.RequiredActionContext;
+import org.keycloak.credential.CredentialInput;
+import org.keycloak.forms.login.LoginFormsProvider;
+import org.keycloak.http.HttpRequest;
+import org.keycloak.models.DefaultActionTokenKey;
+import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.RealmModel;
+import org.keycloak.models.RequiredActionProviderModel;
+import org.keycloak.models.SubjectCredentialManager;
+import org.keycloak.models.UserModel;
+import org.keycloak.services.managers.BruteForceProtector;
+import org.keycloak.sessions.AuthenticationSessionModel;
+import org.keycloak.sessions.RootAuthenticationSessionModel;
+
+/** Konteks required action Keycloak tiruan untuk rs-wa-enroll: sesi autentikasi, pengguna, formulir, realm, POST. */
+final class EnrollHarness {
+    static final String PASSWORD = "Sandi-uji-" + "q".repeat(8);
+
+    final Map<String, String> notes = new HashMap<>();
+    final Set<String> sessionActions = new LinkedHashSet<>();
+    final Map<String, String> attrs = new HashMap<>();
+    final MultivaluedHashMap<String, String> params = new MultivaluedHashMap<>();
+    final Rec formRec = new Rec();
+    final Rec ctxRec = new Rec();
+    final Rec protectorRec = new Rec();
+    final Rec userRec = new Rec();
+    final LoginFormsProvider form = Fakes.fake(LoginFormsProvider.class, formRec);
+    final RealmModel realm;
+    final AuthenticationSessionModel session;
+    final RequiredActionContext ctx;
+    final UserModel user;
+    final Notifier notifier = new Notifier();
+    final Events events = new Events();
+    boolean locked;
+    boolean enabled = true;
+    boolean emailVerified = true;
+    boolean recoveryCodesEnabled = true;
+
+    EnrollHarness() {
+        realm = Fakes.fake(RealmModel.class, new Rec()
+                .on("getName", a -> "korporat")
+                .on("isBruteForceProtected", a -> true)
+                .on("getRequiredActionProviderByAlias", a -> {
+                    RequiredActionProviderModel m = new RequiredActionProviderModel();
+                    m.setAlias((String) a[0]);
+                    m.setEnabled(recoveryCodesEnabled);
+                    return RsWaEnrollAction.RECOVERY_CODES_ACTION.equals(a[0]) ? m : null;
+                }));
+        RootAuthenticationSessionModel root =
+                Fakes.fake(RootAuthenticationSessionModel.class, new Rec().on("getId", a -> Fixtures.SESSION));
+        session = Fakes.fake(AuthenticationSessionModel.class, new Rec()
+                .on("getAuthNote", a -> notes.get((String) a[0]))
+                .on("setAuthNote", a -> notes.put((String) a[0], (String) a[1]))
+                .on("removeAuthNote", a -> notes.remove((String) a[0]))
+                .on("getRequiredActions", a -> new LinkedHashSet<>(sessionActions))
+                .on("addRequiredAction", a -> sessionActions.add(String.valueOf(a[0])))
+                .on("removeRequiredAction", a -> sessionActions.remove(String.valueOf(a[0])))
+                .on("getParentSession", a -> root)
+                .on("getTabId", a -> Fixtures.TAB));
+        SubjectCredentialManager creds = Fakes.fake(SubjectCredentialManager.class, new Rec().on("isValid", a -> {
+            Object x = a[0];
+            CredentialInput in = x instanceof CredentialInput[] arr ? arr[0] : (CredentialInput) ((List<?>) x).get(0);
+            return "password".equals(in.getType()) && PASSWORD.equals(in.getChallengeResponse());
+        }));
+        userRec.on("getId", a -> Fixtures.ACCOUNT)
+                .on("getFirstAttribute", a -> attrs.get((String) a[0]))
+                .on("setSingleAttribute", a -> attrs.put((String) a[0], (String) a[1]))
+                .on("removeAttribute", a -> attrs.remove((String) a[0]))
+                .on("isEnabled", a -> enabled)
+                .on("isEmailVerified", a -> emailVerified)
+                .on("credentialManager", a -> creds);
+        user = Fakes.fake(UserModel.class, userRec);
+        protectorRec.on("isTemporarilyDisabled", a -> locked);
+        BruteForceProtector protector = Fakes.fake(BruteForceProtector.class, protectorRec);
+        KeycloakSession ks = Fakes.fake(KeycloakSession.class, new Rec()
+                .on("getProvider", a -> a[0] == BruteForceProtector.class ? protector : null));
+        HttpRequest request = Fakes.fake(HttpRequest.class, new Rec().on("getDecodedFormParameters", a -> params));
+        ctxRec.on("getUser", a -> user)
+                .on("getAuthenticationSession", a -> session)
+                .on("getRealm", a -> realm)
+                .on("getSession", a -> ks)
+                .on("form", a -> form)
+                .on("getHttpRequest", a -> request);
+        ctx = Fakes.fake(RequiredActionContext.class, ctxRec);
+    }
+
+    /** Sesi tautan seperti sesudah token aksi ditangani: catatan ACTION_TOKEN_USER dan aksi sesi. */
+    EnrollHarness link(String... actions) {
+        notes.put(DefaultActionTokenKey.ACTION_TOKEN_USER_ID, Fixtures.ACCOUNT);
+        sessionActions.addAll(List.of(actions));
+        return this;
+    }
+
+    RsWaEnrollAction action(OtpEngine engine) {
+        return new RsWaEnrollAction(engine, notifier, events);
+    }
+
+    /** Satu kiriman formulir baru (parameter sebelumnya dibuang). */
+    void post(String... kv) {
+        params.clear();
+        for (int i = 0; i < kv.length; i += 2) {
+            params.add(kv[i], kv[i + 1]);
+        }
+    }
+
+    String step() {
+        Object[] a = lastAttribute(RsWaEnrollAction.ATTR_STEP);
+        return a == null ? null : (String) a[1];
+    }
+
+    /** Argumen setAttribute terakhir dengan nama itu, atau null. */
+    Object[] lastAttribute(String name) {
+        for (int i = formRec.calls.size() - 1; i >= 0; i--) {
+            if (formRec.calls.get(i).equals("setAttribute") && name.equals(formRec.args.get(i)[0])) {
+                return formRec.args.get(i);
+            }
+        }
+        return null;
+    }
+
+    long count(Rec r, String method) {
+        return r.calls.stream().filter(method::equals).count();
+    }
+
+    static final class Notifier implements EnrollNotifier {
+        final List<String> calls = new ArrayList<>();
+        boolean ok = true;
+
+        @Override
+        public boolean bound(KeycloakSession session, RealmModel realm, UserModel user, String hint, boolean recovery) {
+            calls.add(hint + (recovery ? "|pemulihan" : "|aktivasi"));
+            return ok;
+        }
+    }
+
+    static final class Events implements EnrollEvents {
+        final List<String> errors = new ArrayList<>();
+        final List<String> bound = new ArrayList<>();
+
+        @Override
+        public void error(RequiredActionContext ctx, UserModel user, String detail, String error) {
+            errors.add(error + "|" + detail);
+        }
+
+        @Override
+        public void bound(RequiredActionContext ctx, UserModel user, String mode) {
+            bound.add(mode);
+        }
+    }
+}

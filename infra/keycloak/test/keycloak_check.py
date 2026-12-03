@@ -2751,6 +2751,359 @@ def cek_wa_otp(realm):
         ADMIN.call("PUT", f"{realm}/users/profile", profil_asli)
 
 
+ENROLL = "rs-wa-enroll"
+# Prioritas uji: sesudah UPDATE_PASSWORD (40) korporat.json. Pendaftaran resmi di realm milik A32-T6.
+ENROLL_PRIORITAS = 45
+SUBJEK_NOMOR_TERDAFTAR = "Nomor WhatsApp akun Ruang Sehat Anda telah didaftarkan"
+TEKS_ENROLL_DITOLAK = "tidak dapat dipakai untuk mendaftarkan nomor WhatsApp"
+
+
+def langkah_enroll(r):
+    """Langkah layar rs-wa-enroll (atribut data-rs-wa-step formulir) atau None bila bukan halaman enroll."""
+    m = re.search(r'id="kc-rs-wa-enroll-form"[^>]*data-rs-wa-step="([a-z]+)"', r.body or "")
+    return m.group(1) if m else None
+
+
+def kirim_enroll(b, r, data):
+    f = k.Page(r.body).form("kc-rs-wa-enroll-form")
+    if not f:
+        raise RuntimeError("formulir rs-wa-enroll tidak ditemukan")
+    time.sleep(JEDA)
+    return ikuti(b, b.open(f["action"], data))
+
+
+def cek_wa_enroll(realm):
+    """A32-T5 (ADR-032 butir 6, 7.1, 7.3; KEPUTUSAN-758, 759, 772, 783, 798-800) atas Keycloak, otp-relay, dan relay
+    email nyata. Required action rs-wa-enroll didaftarkan sementara (prioritas sesudah UPDATE_PASSWORD), profil
+    pengguna sementara mengizinkan atribut rs_wa_*, dan alur uji rs-wa-gate + rs-wa-otp-form diikat ke klien uji.
+    Semua dipulihkan di akhir."""
+    print(f"== [{realm}] pendaftaran nomor WhatsApp rs-wa-enroll (A32-T5)")
+    tag = secrets.token_hex(3)
+    alias = f"t31-wae-{tag}"
+    redirect = "http://127.0.0.1/uji-wa-enroll-callback"
+    profil_asli = ADMIN.get(f"{realm}/users/profile")
+    klien_id = None
+    terdaftar = False
+    salah = "ZZZZZZ" if OTP_KODE != "ZZZZZZ" else "YYYYYY"
+    try:
+        r = ADMIN.call("PUT", f"{realm}/users/profile", dict(profil_asli, unmanagedAttributePolicy="ADMIN_EDIT"))
+        if not periksa(r.status == 200, f"[{realm}] profil pengguna sementara menerima atribut rs_wa_*", f"HTTP {r.status}"):
+            return
+        ra = {a["alias"]: a for a in ADMIN.get(f"{realm}/authentication/required-actions")}
+        periksa(ENROLL not in ra, f"[{realm}] rs-wa-enroll belum terdaftar di realm (pendaftaran resmi milik A32-T6)")
+        belum = ADMIN.get(f"{realm}/authentication/unregistered-required-actions") or []
+        periksa(any(p.get("providerId") == ENROLL for p in belum), f"[{realm}] provider required action rs-wa-enroll termuat")
+        r = ADMIN.call("POST", f"{realm}/authentication/register-required-action", {"providerId": ENROLL, "name": "Daftarkan nomor WhatsApp"})
+        if not periksa(r.status == 204, f"[{realm}] uji: rs-wa-enroll didaftarkan sementara", f"HTTP {r.status} {r.body[:200]}"):
+            return
+        terdaftar = True
+        rep = ADMIN.get(f"{realm}/authentication/required-actions/{ENROLL}")
+        ADMIN.call("PUT", f"{realm}/authentication/required-actions/{ENROLL}", dict(rep, enabled=True, priority=ENROLL_PRIORITAS))
+        rep = ADMIN.get(f"{realm}/authentication/required-actions/{ENROLL}")
+        periksa(rep.get("enabled") is True and rep.get("priority") == ENROLL_PRIORITAS and not rep.get("config"),
+                f"[{realm}] rs-wa-enroll aktif, prioritas sesudah UPDATE_PASSWORD, tanpa konfigurasi", str(rep))
+
+        hasil = buat_alur_uji(realm, alias, ALUR_WA)
+        if not hasil:
+            return
+        r = ADMIN.call("POST", f"{realm}/clients", {
+            "clientId": alias, "publicClient": True, "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
+            "redirectUris": [redirect], "attributes": {"pkce.code.challenge.method": "S256"},
+            "authenticationFlowBindingOverrides": {"browser": hasil[0]}})
+        if not periksa(r.status == 201, f"[{realm}] klien uji login WhatsApp dibuat", f"HTTP {r.status}"):
+            return
+        klien_id = r.location.rsplit("/", 1)[1]
+        kl = {"client_id": alias, "redirect": redirect, "secret": None}
+
+        def kode_klien(r):
+            if r.status in (302, 303) and (r.location or "").startswith(redirect):
+                return urllib.parse.parse_qs(urllib.parse.urlsplit(r.location).query).get("code", [None])[0]
+            return None
+
+        def user(nama, terverifikasi=True, **attr):
+            u = UserUji(realm, nama, email_terverifikasi=terverifikasi)
+            if attr:
+                rep = ADMIN.get(f"{realm}/users/{u.id}")
+                rep["attributes"] = {a: [v] for a, v in attr.items()}
+                if ADMIN.call("PUT", f"{realm}/users/{u.id}", rep).status != 204:
+                    raise RuntimeError("atribut user uji tidak tersimpan")
+            return u
+
+        def atribut(u):
+            return {a: v[0] for a, v in (ADMIN.get(f"{realm}/users/{u.id}").get("attributes") or {}).items() if v}
+
+        def tautan(u, aksi):
+            sebelum = daftar_email()
+            r = ADMIN.call("PUT", f"{realm}/users/{u.id}/execute-actions-email?lifespan=3600", aksi)
+            if not periksa(r.status == 204, f"[{realm}] tautan {'+'.join(a[:6] for a in aksi)} dikirim (204)", f"HTTP {r.status} {r.body[:200]}"):
+                return None
+            _, raw = baca_email(sebelum)
+            return tautan_atur_ulang(raw) if raw else None
+
+        def buka(b, link, password_baru=None):
+            """Buka tautan, ikuti konfirmasi token aksi, isi ubah password bila diminta; berhenti di halaman lain."""
+            return lanjutkan(b, ikuti(b, b.open(link)), password_baru)
+
+        def lanjutkan(b, r, password_baru=None):
+            for _ in range(6):
+                p = k.Page(r.body)
+                lanjut = [hh for _, hh in p.links if "action-token" in (hh or "")]
+                if p.form("kc-passwd-update-form") and password_baru:
+                    f = p.form("kc-passwd-update-form")
+                    time.sleep(JEDA)
+                    r = ikuti(b, b.open(f["action"], dict(f["inputs"], **{"password-new": password_baru, "password-confirm": password_baru})))
+                    password_baru = None
+                elif lanjut and not p.form("kc-rs-wa-enroll-form") and not p.form("kc-passwd-update-form"):
+                    r = ikuti(b, b.open(html.unescape(lanjut[0])))
+                else:
+                    break
+            return r
+
+        def tanpa_sesi(b, u, nama):
+            periksa(ADMIN.get(f"{realm}/users/{u.id}/sessions") == [] and not any(n == "KEYCLOAK_IDENTITY" for _, n in b.cookies),
+                    f"[{realm}] {nama}: tidak ada sesi pengguna dan cookie KEYCLOAK_IDENTITY sesudah tautan (syarat A32-T6 butir 4)")
+
+        def login_wa(u, password):
+            b, verifier, r = mulai(realm, klien=kl)
+            r = kirim_password(b, r, u.email, password)
+            if k.Page(r.body).form("kc-rs-wa-otp-form"):
+                _, _, r = kirim_kode_wa(b, r, OTP_KODE)
+            return b, kode_klien(r)
+
+        # 1. Aktivasi: nomor pending tampil 4 digit, dikoreksi HR, kode salah lalu benar, email, tawaran, tanpa sesi.
+        nomor_pending, nomor_baru = nomor_uji(), nomor_uji()
+        u = user("wae-aktif", terverifikasi=False, rs_wa_phone_pending=nomor_pending)
+        link = tautan(u, ["VERIFY_EMAIL", "UPDATE_PASSWORD", ENROLL])
+        if periksa(link is not None, f"[{realm}] email tautan aktivasi memuat tautan token aksi"):
+            sandi = "Aktivasi-" + secrets.token_urlsafe(12)
+            b = k.Browser(BASE)
+            r = buka(b, link)
+            # KEPUTUSAN-759 (b): POST langsung ke rs-wa-enroll sebelum UPDATE_PASSWORD selesai tidak memanggil relay.
+            f = k.Page(r.body).form("kc-passwd-update-form")
+            if periksa(f is not None, f"[{realm}] aktivasi: ubah password tampil sebelum pendaftaran nomor"):
+                sebelum = jumlah_tantangan_relay()
+                u_aksi = urllib.parse.urlsplit(k.unescape(f["action"]))
+                q = urllib.parse.parse_qs(u_aksi.query)
+                q["execution"] = [ENROLL]
+                time.sleep(JEDA)
+                r2 = ikuti(b, b.open(urllib.parse.urlunsplit(u_aksi._replace(query=urllib.parse.urlencode(q, doseq=True))),
+                                     {"send": "1", "phone": "0812" + nomor_baru[6:]}))
+                periksa(jumlah_tantangan_relay() == sebelum and langkah_enroll(r2) is None and "rs_wa_phone" not in atribut(u),
+                        f"[{realm}] aktivasi: kirim kode ke rs-wa-enroll sebelum ubah password tidak memanggil relay (KEPUTUSAN-759 b)")
+                r = r2
+            r = lanjutkan(b, r, sandi)
+            periksa(langkah_enroll(r) == "confirm" and nomor_pending[-4:] in r.body and nomor_pending not in r.body
+                    and nomor_pending[3:] not in r.body,
+                    f"[{realm}] aktivasi: sesudah ubah password, nomor pending tampil hanya 4 digit terakhir (KEPUTUSAN-772)",
+                    str(langkah_enroll(r)))
+            r = kirim_enroll(b, r, {"edit": "1"})
+            periksa(langkah_enroll(r) == "input", f"[{realm}] aktivasi: 'Ubah nomor' membuka isian nomor kosong")
+            sebelum = jumlah_tantangan_relay()
+            r = kirim_enroll(b, r, {"send": "1", "phone": "+65 8123 4567"})
+            periksa(langkah_enroll(r) == "input" and "hanya nomor Indonesia" in k.unescape(r.body) and jumlah_tantangan_relay() == sebelum,
+                    f"[{realm}] aktivasi: nomor luar +62 ditolak tanpa panggilan relay")
+            r = kirim_enroll(b, r, {"send": "1", "phone": "0" + nomor_baru[3:]})
+            periksa(langkah_enroll(r) == "code" and jumlah_tantangan_relay() == sebelum + 1 and nomor_baru[-4:] in r.body
+                    and nomor_baru[3:] not in r.body,
+                    f"[{realm}] aktivasi: kode diminta ke otp-relay untuk nomor baru, layar tanpa nomor lengkap")
+            a = atribut(u)
+            periksa(a.get("rs_wa_phone_pending") == nomor_baru and "rs_wa_phone" not in a,
+                    f"[{realm}] aktivasi: nomor diketik menggantikan pending sesudah relay menerima, belum faktor")
+            r = kirim_enroll(b, r, {"otp": salah})
+            time.sleep(1)
+            periksa(langkah_enroll(r) == "code" and percobaan_gagal(realm, u.id).get("numFailures") == 1 and "rs_wa_phone" not in atribut(u),
+                    f"[{realm}] aktivasi: kode salah ditolak dan dihitung brute force per akun (KEPUTUSAN-758 butir 2)")
+            sebelum_email = daftar_email()
+            r = kirim_enroll(b, r, {"otp": OTP_KODE.lower()})
+            a = atribut(u)
+            periksa(a.get("rs_wa_phone") == nomor_baru and "rs_wa_phone_pending" not in a and "rs_wa_recovery_bound_at" not in a,
+                    f"[{realm}] aktivasi: kode benar menulis rs_wa_phone dan menghapus pending", str(sorted(a)))
+            _, raw = baca_email(sebelum_email)
+            if periksa(raw is not None, f"[{realm}] aktivasi: email pemberitahuan nomor terdaftar terkirim (KEPUTUSAN-783)"):
+                subjek, isi = teks_email(raw)
+                periksa(subjek == SUBJEK_NOMOR_TERDAFTAR and nomor_baru[-4:] in isi and nomor_baru not in isi
+                        and nomor_baru[3:] not in isi and OTP_KODE not in isi and "action-token" not in isi,
+                        f"[{realm}] aktivasi: email hanya memuat 4 digit terakhir, tanpa nomor lengkap, kode, atau tautan", subjek)
+            periksa(langkah_enroll(r) == "offer" and "kc-rs-wa-codes" in r.body and "kc-rs-wa-skip" in r.body,
+                    f"[{realm}] aktivasi: kode pemulihan ditawarkan, dapat dilewati (ADR-032 butir 7.1)")
+            r = kirim_enroll(b, r, {"recovery-codes": "skip"})
+            periksa(langkah_enroll(r) is None and r.status == 200 and kode_klien(r) is None,
+                    f"[{realm}] aktivasi: lewati menutup alur di halaman info", f"HTTP {r.status}")
+            tanpa_sesi(b, u, "aktivasi")
+            jenis = sorted(x["type"] for x in ADMIN.get(f"{realm}/users/{u.id}/credentials"))
+            info = ADMIN.get(f"{realm}/users/{u.id}")
+            periksa(jenis == ["password"] and info.get("emailVerified") is True and not info.get("requiredActions"),
+                    f"[{realm}] aktivasi: email terverifikasi, hanya kredensial password, tanpa required action tersisa", f"{jenis}")
+            ev = ADMIN.get(f"{realm}/events?user={u.id}&max=50") or []
+            periksa(any(e.get("type") == "UPDATE_CREDENTIAL" and (e.get("details") or {}).get("credential_type") == "rs-wa-phone" for e in ev),
+                    f"[{realm}] aktivasi: event UPDATE_CREDENTIAL credential_type=rs-wa-phone (E-04)")
+            periksa(not any(OTP_KODE in json.dumps(e) or "+62" in json.dumps(e) for e in ev), f"[{realm}] aktivasi: event tanpa kode dan nomor")
+            r = buka(k.Browser(BASE), link)
+            periksa(langkah_enroll(r) is None and k.Page(r.body).form("kc-passwd-update-form") is None,
+                    f"[{realm}] tautan aktivasi yang sudah dipakai ditolak (isOneTimeAction)")
+            b2, code = login_wa(u, sandi)
+            periksa(code is not None, f"[{realm}] sesudah aktivasi, login password + kode WhatsApp ke nomor terdaftar berhasil")
+
+        # 2. Tautan aktivasi dikirim ulang ke akun yang sudah bernomor: ditolak, password tidak berubah (KEPUTUSAN-759 b).
+        u = user("wae-ulang", rs_wa_phone=nomor_uji())
+        link = tautan(u, ["VERIFY_EMAIL", "UPDATE_PASSWORD", ENROLL])
+        if link:
+            sebelum = jumlah_tantangan_relay()
+            pw_awal = [c.get("createdDate") for c in ADMIN.get(f"{realm}/users/{u.id}/credentials") if c["type"] == "password"]
+            b = k.Browser(BASE)
+            r = buka(b, link, "Ganti-" + secrets.token_urlsafe(12))
+            pw_akhir = [c.get("createdDate") for c in ADMIN.get(f"{realm}/users/{u.id}/credentials") if c["type"] == "password"]
+            periksa(TEKS_ENROLL_DITOLAK in k.unescape(r.body) and k.Page(r.body).form("kc-passwd-update-form") is None
+                    and langkah_enroll(r) is None and pw_awal == pw_akhir and jumlah_tantangan_relay() == sebelum,
+                    f"[{realm}] tautan ke akun yang sudah bernomor: halaman ditolak, password tetap, relay diam")
+            tanpa_sesi(b, u, "tautan ke akun bernomor")
+
+        # 3. Tautan hanya rs-wa-enroll tanpa pemulihan menunggu (bukan aktivasi, bukan pemulihan): ditolak.
+        u = user("wae-tanpa-up")
+        link = tautan(u, [ENROLL])
+        if link:
+            sebelum = jumlah_tantangan_relay()
+            b = k.Browser(BASE)
+            r = buka(b, link)
+            periksa(TEKS_ENROLL_DITOLAK in k.unescape(r.body) and langkah_enroll(r) is None and jumlah_tantangan_relay() == sebelum,
+                    f"[{realm}] tautan rs-wa-enroll tanpa ubah password dan tanpa pemulihan: ditolak, relay diam")
+
+        # 4. Pemulihan: password saat ini wajib (salah dihitung), nomor baru terikat, pending dan penanda pemulihan.
+        nomor_lama, nomor_pulih = nomor_uji(), nomor_uji()
+        u = user("wae-pulih", rs_wa_phone=nomor_lama, rs_wa_reset_pending="1")
+        link = tautan(u, [ENROLL])
+        if link:
+            b = k.Browser(BASE)
+            r = buka(b, link)
+            periksa(langkah_enroll(r) == "password" and nomor_lama[-4:] not in r.body,
+                    f"[{realm}] pemulihan: langkah pertama password saat ini")
+            sebelum = jumlah_tantangan_relay()
+            r = kirim_enroll(b, r, {"send": "1", "phone": "0" + nomor_pulih[3:]})
+            periksa(langkah_enroll(r) == "password" and jumlah_tantangan_relay() == sebelum,
+                    f"[{realm}] pemulihan: kirim kode sebelum password saat ini ditolak tanpa panggilan relay")
+            r = kirim_enroll(b, r, {"password": "Salah-" + secrets.token_hex(6)})
+            time.sleep(1)
+            periksa(langkah_enroll(r) == "password" and "Password tidak sesuai" in k.unescape(r.body)
+                    and percobaan_gagal(realm, u.id).get("numFailures") == 1,
+                    f"[{realm}] pemulihan: password salah ditolak dan dihitung brute force")
+            r = kirim_enroll(b, r, {"password": u.password})
+            periksa(langkah_enroll(r) == "input", f"[{realm}] pemulihan: password benar membuka isian nomor baru")
+            r = kirim_enroll(b, r, {"send": "1", "phone": nomor_pulih})
+            sebelum_email = daftar_email()
+            r = kirim_enroll(b, r, {"otp": OTP_KODE})
+            a = atribut(u)
+            waktu = a.get("rs_wa_recovery_bound_at") or ""
+            periksa(a.get("rs_wa_phone") == nomor_pulih and "rs_wa_reset_pending" not in a and "rs_wa_phone_pending" not in a
+                    and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z", waktu) is not None,
+                    f"[{realm}] pemulihan: nomor baru terikat, rs_wa_reset_pending dihapus, rs_wa_recovery_bound_at ditulis (UTC)", str(sorted(a)))
+            _, raw = baca_email(sebelum_email)
+            if periksa(raw is not None, f"[{realm}] pemulihan: email pemberitahuan terkirim"):
+                subjek, isi = teks_email(raw)
+                periksa(nomor_pulih[-4:] in isi and nomor_pulih[3:] not in isi and "Pemulihan akses" in isi,
+                        f"[{realm}] pemulihan: email menyebut pemulihan dan 4 digit terakhir saja")
+            r = kirim_enroll(b, r, {"recovery-codes": "create"})
+            periksa(k.Page(r.body).form("kc-recovery-codes-settings-form") is not None,
+                    f"[{realm}] pemulihan: pilihan buat kode pemulihan membuka halaman kode pemulihan bawaan")
+            tanpa_sesi(b, u, "pemulihan")
+
+        # 5. Syarat A32-T6 butir 5: sesi SSO lalu pemulihan menunggu diset. Tanpa logout admin, penjaga rs-wa-enroll
+        # menutup alur SSO (tanpa kode otorisasi); logout admin mencabut sesi sehingga cookie tidak berlaku lagi.
+        u = user("wae-sso", rs_wa_phone=nomor_uji())
+        b, code = login_wa(u, u.password)
+        if periksa(code is not None, f"[{realm}] SSO: login WhatsApp pertama berhasil"):
+            # AIA rs-wa-enroll tidak didukung (TD-157): tidak ada formulir, relay diam.
+            sebelum = jumlah_tantangan_relay()
+            _, _, r = mulai(realm, browser=b, klien=kl, ekstra={"kc_action": ENROLL})
+            r = ikuti(b, r)
+            periksa(langkah_enroll(r) is None and jumlah_tantangan_relay() == sebelum,
+                    f"[{realm}] kc_action=rs-wa-enroll tidak membuka pendaftaran nomor (AIA tidak didukung)",
+                    (r.location or "")[:120].split("code=")[0])
+            rep = ADMIN.get(f"{realm}/users/{u.id}")
+            rep["attributes"] = dict(rep.get("attributes") or {}, rs_wa_reset_pending=["1"])
+            ADMIN.call("PUT", f"{realm}/users/{u.id}", rep)
+            _, _, r = mulai(realm, browser=b, klien=kl)
+            r = ikuti(b, r)
+            periksa(kode_klien(r) is None and TEKS_ENROLL_DITOLAK in k.unescape(r.body) and jumlah_tantangan_relay() == sebelum,
+                    f"[{realm}] SSO saat pemulihan menunggu: cookie tidak menerbitkan kode otorisasi (penjaga rs-wa-enroll)", f"HTTP {r.status}")
+            r = ADMIN.call("POST", f"{realm}/users/{u.id}/logout")
+            _, _, r2 = mulai(realm, browser=b, klien=kl)
+            r2 = ikuti(b, r2)
+            periksa(r.status == 204 and ADMIN.get(f"{realm}/users/{u.id}/sessions") == [] and k.Page(r2.body).form("kc-form-login") is not None
+                    and kode_klien(r2) is None,
+                    f"[{realm}] SSO: logout admin mencabut sesi, cookie lama kembali ke formulir password (syarat A32-T6 butir 5)")
+
+        # 6. Lima kode salah mengunci akun; kode benar sesudahnya tidak mengikat nomor.
+        u = user("wae-kunci", terverifikasi=False, rs_wa_phone_pending=nomor_uji())
+        link = tautan(u, ["VERIFY_EMAIL", "UPDATE_PASSWORD", ENROLL])
+        if link:
+            b = k.Browser(BASE)
+            r = buka(b, link, "Aktivasi-" + secrets.token_urlsafe(12))
+            r = kirim_enroll(b, r, {"send": "1"})
+            for _ in range(5):
+                r = kirim_enroll(b, r, {"otp": salah})
+            time.sleep(1)
+            bf = percobaan_gagal(realm, u.id)
+            periksa(bf.get("disabled") is True and bf.get("numFailures") == 5, f"[{realm}] 5 kode pendaftaran salah mengunci akun", str(bf))
+            if langkah_enroll(r):
+                r = kirim_enroll(b, r, {"otp": OTP_KODE})
+            periksa("rs_wa_phone" not in atribut(u), f"[{realm}] saat terkunci kode benar tidak mengikat nomor")
+
+        # 7. Email pemberitahuan gagal (SES 503): nomor tidak diikat (KEPUTUSAN-800).
+        u = user("wae-surel", terverifikasi=False, rs_wa_phone_pending=nomor_uji())
+        link = tautan(u, ["VERIFY_EMAIL", "UPDATE_PASSWORD", ENROLL])
+        if link:
+            b = k.Browser(BASE)
+            r = buka(b, link, "Aktivasi-" + secrets.token_urlsafe(12))
+            r = kirim_enroll(b, r, {"send": "1"})
+            ses_mode(503)
+            try:
+                r = kirim_enroll(b, r, {"otp": OTP_KODE})
+            finally:
+                ses_mode(200)
+            a = atribut(u)
+            periksa("rs_wa_phone" not in a and "rs_wa_phone_pending" in a and "belum dapat didaftarkan" in k.unescape(r.body),
+                    f"[{realm}] email pemberitahuan gagal: nomor tidak diikat, pesan gagal simpan", str(sorted(a)))
+
+        # 8. Relay mati saat kirim kode: pesan belum terkirim, nomor diketik tidak disimpan, tidak ada jalan pintas.
+        u = user("wae-relay", terverifikasi=False)
+        link = tautan(u, ["VERIFY_EMAIL", "UPDATE_PASSWORD", ENROLL])
+        if link:
+            b = k.Browser(BASE)
+            r = buka(b, link, "Aktivasi-" + secrets.token_urlsafe(12))
+            periksa(langkah_enroll(r) == "input", f"[{realm}] tanpa nomor pending: isian nomor kosong")
+            r_log = docker_out("logs", OTP_RELAY)
+            start_awal = (r_log.stdout + r_log.stderr).count("mfa_relay_started")
+            docker_out("stop", "-t", "2", OTP_RELAY)
+            try:
+                r = kirim_enroll(b, r, {"send": "1", "phone": nomor_uji()})
+                periksa(langkah_enroll(r) == "input" and "Kode belum dapat dikirim" in k.unescape(r.body)
+                        and "rs_wa_phone_pending" not in atribut(u),
+                        f"[{realm}] relay mati: kode belum terkirim, nomor diketik tidak disimpan")
+                r = kirim_enroll(b, r, {"otp": OTP_KODE})
+                periksa("rs_wa_phone" not in atribut(u), f"[{realm}] relay mati: kode tetap demo tidak mengikat nomor")
+            finally:
+                docker_out("start", OTP_RELAY)
+                periksa(tunggu_relay_otp(start_awal + 1), f"[{realm}] otp-relay hidup lagi sesudah uji relay mati")
+
+        # 9. Log Keycloak dan otp-relay tanpa kode atau nomor uji skenario ini.
+        log_kc = docker_out("logs", KC_CONTAINER)
+        log_relay = docker_out("logs", OTP_RELAY)
+        semua_log = log_kc.stdout + log_kc.stderr + log_relay.stdout + log_relay.stderr
+        bocor = [n for n, v in (("kode", OTP_KODE), ("nomor pending", nomor_pending), ("nomor baru", nomor_baru),
+                                ("nomor baru tanpa +", nomor_baru[1:]), ("nomor pulih", nomor_pulih)) if v in semua_log]
+        periksa(bocor == [], f"[{realm}] rs-wa-enroll: log Keycloak dan otp-relay tanpa kode dan nomor", str(bocor))
+    finally:
+        if klien_id:
+            ADMIN.call("DELETE", f"{realm}/clients/{klien_id}")
+        for f in [f for f in ADMIN.get(f"{realm}/authentication/flows") if f["alias"] == alias]:
+            ADMIN.call("DELETE", f"{realm}/authentication/flows/{f['id']}")
+        if terdaftar:
+            ADMIN.call("DELETE", f"{realm}/authentication/required-actions/{ENROLL}")
+        ADMIN.call("PUT", f"{realm}/users/profile", profil_asli)
+    periksa(ENROLL not in {a["alias"] for a in ADMIN.get(f"{realm}/authentication/required-actions")},
+            f"[{realm}] pendaftaran sementara rs-wa-enroll dihapus")
+
+
 def jalankan(nama, fungsi, *args):
     """Satu skenario; galat tak terduga dihitung GAGAL tanpa menghentikan skenario lain."""
     try:
@@ -2808,8 +3161,9 @@ def main():
             jalankan(f"[{realm}] batal pendaftaran TOTP", cek_batal_pendaftaran_totp, realm)
             if realm == "korporat" and EMAIL_MODE == "relay":
                 jalankan(f"[{realm}] kode WhatsApp", cek_wa_otp, realm)
+                jalankan(f"[{realm}] pendaftaran nomor WhatsApp", cek_wa_enroll, realm)
             elif realm == "korporat":
-                print(f"== [{realm}] kode WhatsApp rs-wa-otp-form: hanya mode ephemeral (butuh otp-relay)")
+                print(f"== [{realm}] kode WhatsApp rs-wa-otp-form dan rs-wa-enroll: hanya mode ephemeral (butuh otp-relay)")
         jalankan("[uji] pasca-kunci", cek_pasca_kunci)
     finally:
         for realm, uid in USER_UJI:

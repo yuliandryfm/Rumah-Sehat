@@ -53,6 +53,11 @@ public final class RsWaOtpFormAuthenticatorFactory implements AuthenticatorFacto
         return new OtpEngine(parsed, relay, random);
     }
 
+    /** Mesin OTP yang dipakai bersama rs-wa-enroll (KEPUTUSAN-798); null sebelum {@link #init}. */
+    OtpEngine engine() {
+        return engine;
+    }
+
     @Override
     public Authenticator create(KeycloakSession session) {
         return new RsWaOtpFormAuthenticator(engine);

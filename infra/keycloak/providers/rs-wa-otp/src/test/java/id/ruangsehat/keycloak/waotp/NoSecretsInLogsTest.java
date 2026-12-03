@@ -91,6 +91,25 @@ class NoSecretsInLogsTest {
         assertNoSecrets(lines);
     }
 
+    /** Email pemberitahuan rs-wa-enroll gagal: log hanya kelas galat (pesan SMTP dapat memuat alamat dan isi). */
+    @Test
+    void enrollNotifierFailureLogsOnlyErrorClass() {
+        Fakes.Rec mail = new Fakes.Rec().on("send", a -> {
+            throw new IllegalStateException("SMTP menolak hr@uji.invalid " + Fixtures.PHONE);
+        });
+        org.keycloak.email.EmailTemplateProvider p = Fakes.fake(org.keycloak.email.EmailTemplateProvider.class, mail);
+        org.keycloak.models.KeycloakSession s = Fakes.fake(org.keycloak.models.KeycloakSession.class,
+                new Fakes.Rec().on("getProvider", a -> p));
+        assertFalse(EnrollNotifier.KEYCLOAK.bound(s, null, null, "7890", false));
+        assertEquals(java.util.List.of("send"), mail.calls.stream().filter("send"::equals).toList());
+        assertEquals(java.util.Map.of(EnrollNotifier.ATTR_HINT, "7890", EnrollNotifier.ATTR_RECOVERY, false),
+                mail.last("send")[3], "templat hanya menerima 4 digit terakhir");
+        assertEquals(1, lines.size(), lines.toString());
+        assertTrue(lines.get(0).contains("IllegalStateException"), lines.get(0));
+        assertFalse(lines.get(0).contains("uji.invalid"), lines.get(0));
+        assertNoSecrets(lines);
+    }
+
     @Test
     void recordsAndResultsNeverExposeCodeOrPhone() {
         Fixtures.FakeRelay relay = new Fixtures.FakeRelay();

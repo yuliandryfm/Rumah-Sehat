@@ -1,9 +1,14 @@
 package id.ruangsehat.keycloak.waotp;
 
-/** Tujuan tantangan pada kontrak relay (ADR-032 butir 3). {@code enroll} milik rs-wa-enroll (A32-T5). */
+/**
+ * Tujuan tantangan pada kontrak relay (ADR-032 butir 3). {@code login} dan {@code reset} milik rs-wa-otp-form (nomor
+ * terverifikasi); {@code enroll} hanya milik rs-wa-enroll (nomor yang sedang didaftarkan, A32-T5). {@code change}
+ * tidak ada selama "Ubah nomor WhatsApp" dimatikan (TD-157).
+ */
 enum Purpose {
     LOGIN("login"),
-    RESET("reset");
+    RESET("reset"),
+    ENROLL("enroll");
 
     private final String wire;
 
