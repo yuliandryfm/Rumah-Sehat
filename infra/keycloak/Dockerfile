@@ -15,16 +15,18 @@
 #
 # Kedua image dasar dipin digest. Digest Maven wajib sama dengan scripts/keycloak-provider-check.sh; digest
 # Keycloak adalah satu-satunya pin Keycloak di repo (dibaca juga oleh test BFF). Keduanya dijaga
-# web/scripts/keycloak-image.test.ts. Tidak ada rahasia, ARG, atau unduhan di luar Maven Central yang diperiksa
-# daftar checksum.
+# web/scripts/keycloak-image.test.ts. Tidak ada rahasia, ARG, atau unduhan di luar Maven Central (lewat mirror
+# Google ber-ID central, KEPUTUSAN-861) yang diperiksa daftar checksum.
 
 FROM maven:3.9.16-eclipse-temurin-21-noble@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS provider
 WORKDIR /build
 COPY providers/rs-wa-otp/ ./
-# Sama dengan scripts/keycloak-provider-check.sh: settings kosong, variabel lingkungan Maven dibuang, repositori
-# lokal kosong, checksum ketat; .mvn/maven.config mengaktifkan daftar checksum SHA-512 failIfMissing.
+# Sama dengan scripts/keycloak-provider-check.sh: settings hanya berisi mirror Google Maven Central ber-ID central
+# (KEPUTUSAN-861, amandemen ADR-035; ID central mempertahankan ikatan ke checksums-central.sha512), variabel
+# lingkungan Maven dibuang, repositori lokal kosong, checksum ketat; .mvn/maven.config mengaktifkan daftar checksum
+# SHA-512 failIfMissing.
 RUN unset MAVEN_OPTS MAVEN_ARGS MAVEN_CONFIG JAVA_TOOL_OPTIONS \
-    && printf '%s' '<settings/>' >/tmp/settings.xml \
+    && printf '%s' '<settings><mirrors><mirror><id>central</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>' >/tmp/settings.xml \
     && mvn --batch-mode --no-transfer-progress --strict-checksums -s /tmp/settings.xml -gs /tmp/settings.xml \
       -Dmaven.repo.local=/tmp/repo -Duser.home=/tmp -DskipTests package \
     && cp target/rs-wa-otp-0.1.0.jar /build/rs-wa-otp.jar

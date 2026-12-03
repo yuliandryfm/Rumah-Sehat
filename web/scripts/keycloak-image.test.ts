@@ -16,6 +16,10 @@ const KUNCI =
   "RUN chown -R root:root /opt/keycloak && chmod -R go-w /opt/keycloak && chown -R 1000:0 /opt/keycloak/data && " +
   "chmod -R u+rwX,g+rwX /opt/keycloak/data";
 const KEYCLOAK = "quay.io/keycloak/keycloak:26.8.2";
+// Settings Maven tahap provider: hanya mirror Google Maven Central ber-ID central (KEPUTUSAN-861, amandemen ADR-035).
+const MIRROR_CENTRAL =
+  "<settings><mirrors><mirror><id>central</id><mirrorOf>central</mirrorOf>" +
+  "<url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>";
 
 /** Baris instruksi Dockerfile tanpa komentar; baris lanjutan `\` digabung. */
 function instruksi(teks: string): string[] {
@@ -63,6 +67,8 @@ function periksaDockerfile(teks: string, mavenImage: string, jar: string): strin
     "unset MAVEN_OPTS MAVEN_ARGS MAVEN_CONFIG JAVA_TOOL_OPTIONS",
     "--strict-checksums",
     "-s /tmp/settings.xml -gs /tmp/settings.xml",
+    // Mirror Google Maven Central ber-ID central (KEPUTUSAN-861): ID lain memutus ikatan ke checksums-central.sha512.
+    `printf '%s' '${MIRROR_CENTRAL}' >/tmp/settings.xml`,
     "-Dmaven.repo.local=/tmp/repo",
     `cp target/${jar} /build/rs-wa-otp.jar`,
   ]) {
@@ -160,6 +166,8 @@ describe("Dockerfile image Keycloak kustom", () => {
     ["kunci checksum dimatikan", (t: string) => t.replace("--strict-checksums", "--strict-checksums -Daether.artifactResolver.postProcessor.trustedChecksums=false"), "melonggarkan"],
     ["mode offline dari repositori bawaan", (t: string) => t.replace("--strict-checksums", "--strict-checksums -o"), "melonggarkan"],
     ["settings kosong dibuang", (t: string) => t.replace(" -s /tmp/settings.xml -gs /tmp/settings.xml", ""), "build provider tanpa"],
+    ["mirror central dibuang", (t: string) => t.replace(MIRROR_CENTRAL, "<settings/>"), "build provider tanpa"],
+    ["ID mirror bukan central", (t: string) => t.replace("<id>central</id>", "<id>google-maven-central</id>"), "build provider tanpa"],
     ["JAR sesudah kc.sh build", (t: string) => {
       const salin = /^COPY --from=provider .*$/m.exec(t)?.[0] ?? "";
       return t.replace(`${salin}\n`, "").replace("RUN /opt/keycloak/bin/kc.sh build", `RUN /opt/keycloak/bin/kc.sh build\n${salin}`);

@@ -149,6 +149,7 @@ Pengecualian data aplikasi dari cadangan perangkat dan penyembunyian layar di la
 | Pemindai image | Trivy | 0.76.2 | Apache-2.0 | Masih 0.x | `[SRC-153]` |
 | Tanda tangan image | cosign, pasangan kunci | 3.1.4 | Apache-2.0 | Verifikasi di host sebelum deploy | `[SRC-154]` `[KEPUTUSAN-81]` |
 | Contract test | Schemathesis | 4.33.4 | MIT | Uji respons terhadap spesifikasi OpenAPI | `[SRC-148]` `[KEPUTUSAN-82]` |
+| Kunci dependensi Maven (provider Keycloak) | Maven Resolver trusted checksums SHA-512 (`checksums-central.sha512`, `failIfMissing`, `--strict-checksums`), image Maven ber-digest | Maven 3.9.16 / Resolver 1.9.27 | Apache-2.0 | Setara lockfile ber-hash Cargo/pnpm; daftar terikat ID repositori `central`. Unduhan lewat mirror Google Maven Central `https://maven-central.storage-download.googleapis.com/maven2/` ber-ID `central`, lokal dan CI sama, tanpa cadangan otomatis ke Central (batas laju 429 `repo.maven.apache.org` di runner CI, TD-194). Mirror tanpa SLA resmi; keutuhan dijamin daftar, bukan mirror (TD-214). Tanpa cache repositori Maven di CI | `[SRC-1225]` `[SRC-1661]` `[SRC-1662]` `[SRC-1663]` ADR-035 Amandemen 1 `[KEPUTUSAN-773]` `[KEPUTUSAN-861]` `[KEPUTUSAN-862]` |
 
 ### 1.7 Dokumentasi API
 

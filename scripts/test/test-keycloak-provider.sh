@@ -73,6 +73,36 @@ for opsi in "${ULANG[@]}"; do
 done
 [ "$gagal" = 0 ] && echo "OK merah: $i mutasi opsi ulangan 429"
 
+# Mirror Google Maven Central ber-ID central (KEPUTUSAN-861, amandemen ADR-035): skrip cek wajib menulis settings.xml
+# tepat sekali dengan isi persis ini. ID lain memutus ikatan ke checksums-central.sha512 (originAware).
+SETELAN='<settings><mirrors><mirror><id>central</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>'
+cek_setelan() { # cek_setelan <skrip>: satu-satunya penulisan /tmp/settings.xml berisi SETELAN persis
+  local tulis
+  tulis="$(grep -F '>/tmp/settings.xml' "$1")" || return 1
+  [ "$(wc -l <<<"$tulis")" = 1 ] || return 1
+  [ "$tulis" = "    printf \"%s\" \"$SETELAN\" >/tmp/settings.xml" ]
+}
+if cek_setelan "$CEK"; then
+  echo "OK lulus: settings.xml memuat mirror central"
+else
+  echo "GAGAL: settings.xml di $CEK bukan mirror central acuan"
+  exit 1
+fi
+j=0
+for mutasi in 's#<id>central</id>#<id>google-maven-central</id>#' 's#<mirrorOf>central</mirrorOf>#<mirrorOf>*</mirrorOf>#' \
+  's#https://maven-central\.storage#http://maven-central.storage#' 's#<settings><mirrors>.*</mirrors></settings>#<settings/>#'; do
+  j=$((j + 1))
+  sed "/>\/tmp\/settings\.xml/$mutasi" "$CEK" >"$KERJA/setelan-$j.sh"
+  if cmp -s "$CEK" "$KERJA/setelan-$j.sh"; then
+    echo "GAGAL: mutasi settings $mutasi tidak terpasang"
+    gagal=1
+  elif cek_setelan "$KERJA/setelan-$j.sh"; then
+    echo "GAGAL: mutasi settings $mutasi lolos"
+    gagal=1
+  fi
+done
+[ "$gagal" = 0 ] && echo "OK merah: $j mutasi settings mirror"
+
 # Kontrol positif: online dari repositori kosong; hasilnya menjadi benih kasus offline.
 mkdir "$KERJA/benih"
 if ! RS_KCP_REPO_OUT="$KERJA/benih" bash "$CEK" "$MODUL" >"$KERJA/log" 2>&1; then
@@ -112,6 +142,17 @@ harus_merah() {
   echo "OK merah: $nama"
 }
 
+# ubah_hash path: digit heksadesimal pertama baris path di daftar salinan $M diganti digit lain (selalu berubah).
+ubah_hash() {
+  awk -v p="  $1" 'index($0, p) == 129 { c = substr($0, 1, 1); $0 = (c == "0" ? "1" : "0") substr($0, 2) } { print }' \
+    "$M/$DAFTAR" >"$M/$DAFTAR.baru"
+  mv "$M/$DAFTAR.baru" "$M/$DAFTAR"
+  if grep -qF -f <(grep -F "  $1" "$MODUL/$DAFTAR") "$M/$DAFTAR"; then
+    echo "GAGAL: mutasi hash $1 tidak terpasang"
+    gagal=1
+  fi
+}
+
 # Hash diubah dan baris dihapus, untuk JAR dan POM dependensi, POM induk, BOM yang diimpor, JAR dan POM plugin, JAR
 # dependensi plugin, dan provider surefire yang baru diselesaikan saat test berjalan. Pesan Resolver 1.9.27 dan
 # koordinat artefak yang dituju wajib berada di baris yang sama (temuan F1 dan F3 review rantai pasok ADR-035).
@@ -134,20 +175,20 @@ for kasus in \
     gagal=1
     continue
   fi
-  # Satu digit heksadesimal pertama baris itu diganti dengan digit lain (selalu berubah).
-  awk -v p="  $path" 'index($0, p) == 129 { c = substr($0, 1, 1); $0 = (c == "0" ? "1" : "0") substr($0, 2) } { print }' \
-    "$M/$DAFTAR" >"$M/$DAFTAR.baru"
-  mv "$M/$DAFTAR.baru" "$M/$DAFTAR"
-  if grep -qF -f <(grep -F "  $path" "$MODUL/$DAFTAR") "$M/$DAFTAR"; then
-    echo "GAGAL: mutasi hash $path tidak terpasang"
-    gagal=1
-  fi
+  ubah_hash "$path"
   harus_merah "hash diubah: $path" "Artifact $k trusted checksum mismatch: summaryFile="
   salin
   grep -vF "  $path" "$M/$DAFTAR" >"$M/$DAFTAR.baru"
   mv "$M/$DAFTAR.baru" "$M/$DAFTAR"
   harus_merah "baris dihapus: $path" "Missing from summaryFile trusted checksum\(s\) \[SHA-512\] for artifact $k( |$)"
 done
+
+# Artefak yang diunduh ulang lewat mirror (online, dibuang dari benih) dengan hash daftar diubah: tetap ditolak.
+salin
+rm -rf "$REPO/org/keycloak/keycloak-core/26.8.2"
+ubah_hash org/keycloak/keycloak-core/26.8.2/keycloak-core-26.8.2.jar
+ONLINE=1 harus_merah "hash diubah, diunduh lewat mirror: keycloak-core JAR" \
+  "Artifact org\.keycloak:keycloak-core:jar:26\.8\.2 trusted checksum mismatch: summaryFile="
 
 # Daftar dihapus: tidak ditolak skrip, wajib ditolak Maven (peta kosong + failIfMissing).
 salin

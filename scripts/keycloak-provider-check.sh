@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Membangun dan menguji provider Keycloak (A32-T1, ADR-032 butir 1) di image Maven ber-digest dengan daftar checksum
-# terkunci (ADR-035, KEPUTUSAN-773). Tanpa langkah lewati.
+# terkunci (ADR-035, KEPUTUSAN-773). Artefak diunduh lewat mirror Google Maven Central ber-ID central (KEPUTUSAN-861).
+# Tanpa langkah lewati.
 #
 # Pemakaian: keycloak-provider-check.sh [direktori-modul]
 # Variabel khusus uji negatif (scripts/test/test-keycloak-provider.sh), tidak dipakai verify:
@@ -87,11 +88,14 @@ docker run --rm "${jaringan[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp \
     rm -rf /tmp/kerja/target
     mkdir /tmp/repo
     if [ -d /repo-in ]; then cp -r /repo-in/. /tmp/repo/; fi
-    printf "%s" "<settings/>" >/tmp/settings.xml
+    # Mirror Google untuk Maven Central (KEPUTUSAN-861, amandemen ADR-035, SRC-1661 sampai SRC-1663): ID mirror wajib
+    # "central" karena daftar checksum terikat ID repositori (checksums-central.sha512), bukan URL. Maven hanya
+    # memakai satu mirror per repositori, jadi tidak ada cadangan otomatis ke Central. Daftar SHA-512 tetap mengikat.
+    printf "%s" "<settings><mirrors><mirror><id>central</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>" >/tmp/settings.xml
     if [ "$FROM_ROOT" = 1 ]; then cd /; else cd /tmp/kerja; fi
-    # Ulangan HTTP 429/503 Maven Central (KEPUTUSAN-826, TD-194): bawaan Resolver 1.9.27 hanya 3 ulangan berjeda
-    # 5, 10, 15 detik (30 detik) dan habis di CI. 6 ulangan berjeda 10, 20, ..., 60 detik (linear, 210 detik per
-    # permintaan); Retry-After di atas 60 detik menghentikan ulangan. Hanya transport, tidak menyentuh kunci checksum.
+    # Ulangan HTTP 429/503 (KEPUTUSAN-826, TD-194; tetap berlaku untuk mirror): bawaan Resolver 1.9.27 hanya
+    # 3 ulangan berjeda 5, 10, 15 detik (30 detik) dan habis di CI. 6 ulangan berjeda 10, 20, ..., 60 detik
+    # (linear, 210 detik per permintaan); Retry-After di atas 60 detik menghentikan ulangan. Hanya transport, tidak menyentuh kunci checksum.
     mvn --batch-mode --no-transfer-progress --strict-checksums $OFFLINE -s /tmp/settings.xml -gs /tmp/settings.xml \
       -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.interval=10000 \
       -Daether.connector.http.retryHandler.intervalMax=60000 \
