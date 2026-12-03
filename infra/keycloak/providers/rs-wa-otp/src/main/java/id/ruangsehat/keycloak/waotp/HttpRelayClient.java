@@ -125,9 +125,25 @@ final class HttpRelayClient implements RelayClient {
             Thread.currentThread().interrupt();
             return new Failed("interrupted");
         } catch (ExecutionException e) {
-            return new Failed(e.getCause() instanceof TooLarge ? "body_too_large" : "transport");
+            return new Failed(e.getCause() instanceof TooLarge ? "body_too_large" : tls(e) ? "tls" : "transport");
         }
         return parse(res.statusCode(), res.headers().firstValue("content-type"), res.body());
+    }
+
+    /** Galat jabat tangan TLS (CA, nama host, protokol), dibedakan dari galat sambung untuk test dan diagnosis. */
+    private static boolean tls(Throwable e) {
+        for (Throwable c = e; c != null; c = c.getCause()) {
+            if (c instanceof javax.net.ssl.SSLException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@code HttpClient} JDK 21 dapat ditutup; dipanggil lewat close() factory. */
+    @Override
+    public void close() {
+        http.close();
     }
 
     /** Jawaban relay menurut kontrak ADR-032 butir 3; apa pun di luar kontrak = Failed. */
@@ -156,7 +172,7 @@ final class HttpRelayClient implements RelayClient {
         if (status == 429) {
             JsonNode s = n.get("retry_after_s");
             return "rate_limited".equals(text(n, "error")) && s != null && s.canConvertToLong() && s.isIntegralNumber()
-                    ? new RateLimited(s.asLong()) : new Failed("json");
+                    ? new RateLimited() : new Failed("json");
         }
         List<String> names = new ArrayList<>();
         n.fieldNames().forEachRemaining(names::add);

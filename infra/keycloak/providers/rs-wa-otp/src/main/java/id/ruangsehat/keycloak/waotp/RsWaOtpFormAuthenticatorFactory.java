@@ -62,7 +62,12 @@ public final class RsWaOtpFormAuthenticatorFactory implements AuthenticatorFacto
     public void postInit(KeycloakSessionFactory factory) {}
 
     @Override
-    public void close() {}
+    public void close() {
+        OtpEngine e = engine;
+        if (e != null) {
+            e.close();
+        }
+    }
 
     @Override
     public String getId() {

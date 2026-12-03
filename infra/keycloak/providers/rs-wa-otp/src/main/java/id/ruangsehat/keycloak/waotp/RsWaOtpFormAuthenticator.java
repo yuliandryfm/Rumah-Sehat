@@ -40,9 +40,15 @@ final class RsWaOtpFormAuthenticator implements Authenticator {
     private static final System.Logger LOG = System.getLogger(RsWaOtpFormAuthenticator.class.getName());
 
     private final OtpEngine engine;
+    private final AuthEvents events;
 
     RsWaOtpFormAuthenticator(OtpEngine engine) {
+        this(engine, AuthEvents.KEYCLOAK);
+    }
+
+    RsWaOtpFormAuthenticator(OtpEngine engine, AuthEvents events) {
         this.engine = engine;
+        this.events = events;
     }
 
     @Override
@@ -79,7 +85,7 @@ final class RsWaOtpFormAuthenticator implements Authenticator {
             ctx.success(OtpPolicy.REFERENCE_CATEGORY);
             return;
         }
-        ctx.getEvent().user(user).detail(EVENT_REASON, reason(v)).error(Errors.INVALID_USER_CREDENTIALS);
+        events.error(ctx, user, EVENT_REASON, reason(v), Errors.INVALID_USER_CREDENTIALS);
         Response challenge = form(ctx, user).addError(new FormMessage(PARAM_CODE, MSG_CODE_INVALID)).createForm(TEMPLATE);
         ctx.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, challenge);
     }
@@ -92,17 +98,21 @@ final class RsWaOtpFormAuthenticator implements Authenticator {
     private void render(AuthenticationFlowContext ctx, UserModel user, OtpEngine.SendResult r) {
         LoginFormsProvider f = form(ctx, user);
         switch (r) {
-            case OtpEngine.Sent s -> f.setInfo(MSG_SENT, s.hint());
+            case OtpEngine.Sent s -> f.setInfo(MSG_SENT, s.hint(), Long.toString(validMinutes(s.expiresInS())));
             case OtpEngine.Cooldown c -> f.setInfo(MSG_WAIT, Long.toString(c.waitSeconds()));
             case OtpEngine.NotSent n -> {
                 // Tanpa jalan pintas: halaman tetap meminta kode, verifikasi tanpa tantangan aktif selalu gagal.
                 LOG.log(Level.WARNING, "rs-wa-otp-form: kode tidak terkirim, alasan {0}", n.reason().name());
-                ctx.getEvent().clone().user(user).detail(EVENT_REASON, n.reason().name().toLowerCase(java.util.Locale.ROOT))
-                        .error(EVENT_NOT_SENT);
+                events.errorCopy(ctx, user, EVENT_REASON, n.reason().name().toLowerCase(java.util.Locale.ROOT), EVENT_NOT_SENT);
                 f.setError(MSG_NOT_SENT);
             }
         }
         ctx.challenge(f.createForm(TEMPLATE));
+    }
+
+    /** Umur kode dalam menit, dibulatkan ke atas (relay: 1..300 detik), untuk pesan "Kode berlaku N menit". */
+    static long validMinutes(long expiresInS) {
+        return Math.max(1, (expiresInS + 59) / 60);
     }
 
     private static LoginFormsProvider form(AuthenticationFlowContext ctx, UserModel user) {
@@ -115,7 +125,7 @@ final class RsWaOtpFormAuthenticator implements Authenticator {
     }
 
     /** Akun terkunci brute force: tidak ada kode dikirim atau diperiksa; pesan seragam. */
-    private static boolean locked(AuthenticationFlowContext ctx, UserModel user) {
+    private boolean locked(AuthenticationFlowContext ctx, UserModel user) {
         RealmModel realm = ctx.getRealm();
         KeycloakSession session = ctx.getSession();
         if (!realm.isBruteForceProtected() || !(ctx.getProtector().isTemporarilyDisabled(session, realm, user)
@@ -123,7 +133,7 @@ final class RsWaOtpFormAuthenticator implements Authenticator {
             return false;
         }
         ctx.getAuthenticationSession().removeAuthNote(OtpEngine.NOTE_CHALLENGE);
-        ctx.getEvent().user(user).error(Errors.USER_TEMPORARILY_DISABLED);
+        events.error(ctx, user, null, null, Errors.USER_TEMPORARILY_DISABLED);
         ctx.forceChallenge(ctx.form().setError(MSG_UNIFORM).createForm(TEMPLATE));
         return true;
     }
@@ -132,10 +142,7 @@ final class RsWaOtpFormAuthenticator implements Authenticator {
         AuthenticatorConfigModel cfg = ctx.getAuthenticatorConfig();
         String p = cfg == null || cfg.getConfig() == null ? null : cfg.getConfig().get(CONFIG_PURPOSE);
         Purpose purpose = p == null ? Purpose.LOGIN : Purpose.parse(p);
-        // Pemulihan menunggu (ADR-032 butir 7.3): tanpa penerima, sehingga kode tidak dikirim dan tidak ada kode yang
-        // dapat diterima, juga bila gerbang rs-wa-gate terlewat karena salah susun alur (gagal-tertutup).
-        String phone = WaUser.resetPending(user::getFirstAttribute) ? null : WaUser.verifiedPhone(user::getFirstAttribute);
-        return new OtpEngine.Subject(ctx.getRealm().getName(), user.getId(), phone, purpose);
+        return new OtpEngine.Subject(ctx.getRealm().getName(), user.getId(), WaUser.recipient(user::getFirstAttribute), purpose);
     }
 
     static String reason(OtpEngine.Verify v) {

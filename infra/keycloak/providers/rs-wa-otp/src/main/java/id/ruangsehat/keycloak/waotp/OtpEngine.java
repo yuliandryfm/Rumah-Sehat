@@ -105,7 +105,13 @@ final class OtpEngine {
         RelayClient.Response r = relay.create(idempotencyKey(authSessionId, tabId),
                 new RelayClient.Request(s.accountRef(), s.recipient(), s.purpose()));
         return switch (r) {
-            case RelayClient.Failed f -> new NotSent(Unavailable.RELAY_FAILED);
+            case RelayClient.Failed f -> {
+                // Gagal sementara (jaringan, TLS, waktu habis, 5xx): kode tidak terkirim, jadi jeda dipendekkan agar
+                // "Kirim ulang" dapat dicoba lagi sesudah OtpPolicy.RELAY_FAILED_COOLDOWN_MILLIS (K2 review 96090bc).
+                notes.set(NOTE_LAST_SENT, Long.toString(nowMillis - OtpPolicy.RESEND_COOLDOWN_MILLIS
+                        + OtpPolicy.RELAY_FAILED_COOLDOWN_MILLIS));
+                yield new NotSent(Unavailable.RELAY_FAILED);
+            }
             case RelayClient.Rejected x -> new NotSent(Unavailable.RELAY_REJECTED);
             case RelayClient.RateLimited x -> new NotSent(Unavailable.RELAY_RATE_LIMITED);
             case RelayClient.Issued i -> accept(ok.settings(), s, notes, i, nowMillis);
@@ -164,6 +170,11 @@ final class OtpEngine {
         }
         notes.set(NOTE_CHALLENGE, rec.withFailures(failures).encode());
         return Verify.WRONG;
+    }
+
+    /** Menutup klien relay (factory ditutup saat Keycloak berhenti atau provider dimuat ulang). */
+    void close() {
+        relay.close();
     }
 
     /** Ada tantangan aktif yang belum kedaluwarsa (untuk memutuskan kirim otomatis saat halaman dibuka). */

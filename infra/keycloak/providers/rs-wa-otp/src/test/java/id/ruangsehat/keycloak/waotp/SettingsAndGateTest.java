@@ -5,14 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.keycloak.models.utils.FormMessage;
-import org.keycloak.util.JsonSerialization;
 
 class SettingsAndGateTest {
     @Test
@@ -105,12 +102,29 @@ class SettingsAndGateTest {
         }
     }
 
-    /** Pesan yang diteruskan gerbang terbaca AuthenticationProcessor sebagai FormMessage password salah. */
+    /** K1 review kode 96090bc: penerima kode masuk = nomor terverifikasi, kecuali pemulihan menunggu. */
+    @ParameterizedTest
+    @CsvSource(nullValues = "NULL", value = {
+        // rs_wa_phone, rs_wa_phone_pending, rs_wa_reset_pending, penerima
+        "+6281234567890,NULL,NULL,+6281234567890",
+        "+6281234567890,+6281298765432,NULL,+6281234567890",
+        "+6281234567890,NULL,1,NULL",
+        "+6281234567890,NULL,'',NULL",
+        "NULL,+6281298765432,NULL,NULL",
+        "081234567890,NULL,NULL,NULL",
+    })
+    void recipientOnlyVerifiedPhoneWithoutPendingReset(String phone, String pending, String reset, String want) {
+        Map<String, String> attrs = new HashMap<>();
+        attrs.put(WaUser.ATTR_PHONE, phone);
+        attrs.put(WaUser.ATTR_PHONE_PENDING, pending);
+        attrs.put(WaUser.ATTR_RESET_PENDING, reset);
+        assertEquals(want, WaUser.recipient(attrs::get));
+    }
+
     @Test
-    void forwardedMessageMatchesBadPassword() throws IOException {
-        FormMessage m = JsonSerialization.readValue(RsWaGateAuthenticator.forwardedMessage(), FormMessage.class);
-        assertEquals("password", m.getField());
-        assertEquals("invalidUserMessage", m.getMessage());
+    void challengeMacFieldsToStringHasNoPhoneOrAccount() {
+        String t = new ChallengeMac.Fields(new byte[16], "id", "korporat", Fixtures.ACCOUNT, "login", Fixtures.PHONE).toString();
+        assertFalse(t.contains(Fixtures.PHONE) || t.contains("81234567890") || t.contains(Fixtures.ACCOUNT), t);
     }
 
     @Test
@@ -122,8 +136,12 @@ class SettingsAndGateTest {
         RsWaGateAuthenticatorFactory g = new RsWaGateAuthenticatorFactory();
         assertEquals("rs-wa-gate", g.getId());
         assertFalse(g.isUserSetupAllowed());
-        assertNull(g.getReferenceCategory());
-        org.junit.jupiter.api.Assertions.assertTrue(new RsWaGateAuthenticator().configuredFor(null, null, null));
+        // Kategori brute force sama dengan formulir password bawaan (UsernamePasswordFormFactory).
+        assertEquals("password", g.getReferenceCategory());
+        assertEquals(java.util.List.of(org.keycloak.models.AuthenticationExecutionModel.Requirement.REQUIRED),
+                java.util.List.of(g.getRequirementChoices()));
+        org.junit.jupiter.api.Assertions.assertTrue(new RsWaGateAuthenticator(null).configuredFor(null, null, null));
+        assertFalse(new RsWaGateAuthenticator(null).requiresUser());
         for (var p : f.getConfigMetadata()) {
             boolean secret = p.getName().equals("relay-token") || p.getName().startsWith("mac-key") && !p.getName().endsWith("id");
             assertEquals(secret, p.isSecret(), p.getName());

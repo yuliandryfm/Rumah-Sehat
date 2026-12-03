@@ -1,7 +1,7 @@
 package id.ruangsehat.keycloak.waotp;
 
 /** Panggilan Keycloak ke {@code POST /otp/v1/challenges} relay (ADR-032 butir 3). */
-interface RelayClient {
+interface RelayClient extends AutoCloseable {
     /** Permintaan; nomor hanya hidup di objek ini dan badan HTTP, tidak pernah dicatat. */
     record Request(String accountRef, String recipient, Purpose purpose) {
         @Override
@@ -47,8 +47,8 @@ interface RelayClient {
         }
     }
 
-    /** 429. */
-    record RateLimited(long retryAfterS) implements Response {}
+    /** 429; {@code retry_after_s} diperiksa bentuknya tetapi tidak dipakai (pesan "belum terkirim", jeda penuh). */
+    record RateLimited() implements Response {}
 
     /** 422: isi ditolak atau nomor ditolak permanen. */
     record Rejected() implements Response {}
@@ -57,4 +57,8 @@ interface RelayClient {
     record Failed(String reason) implements Response {}
 
     Response create(String idempotencyKey, Request request);
+
+    /** Melepas sumber daya klien; bawaan tanpa sumber daya. */
+    @Override
+    default void close() {}
 }

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsParameters;
 import com.sun.net.httpserver.HttpsServer;
 import java.io.IOException;
 import java.io.InputStream;
@@ -17,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.security.cert.CertificateException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -27,6 +29,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -62,6 +67,14 @@ class HttpRelayClientTest {
                 dir.resolve("srv.pem").toString(), "-rfc", "-ext", "san=ip:127.0.0.1", "-validity", "2", "-keystore", ks("ca"));
         keytool("-importcert", "-noprompt", "-alias", "ca", "-file", dir.resolve("ca.pem").toString(), "-keystore", ks("srv"));
         keytool("-importcert", "-alias", "srv", "-file", dir.resolve("srv.pem").toString(), "-keystore", ks("srv"));
+        // F4: CA, kunci, dan masa berlaku sama dengan srv; hanya SAN berbeda (DNS:lain.invalid, tanpa IP 127.0.0.1).
+        keytool("-genkeypair", "-alias", "srvlain", "-keyalg", "EC", "-groupname", "secp256r1", "-dname", "CN=lain.invalid",
+                "-validity", "2", "-keystore", ks("srvlain"));
+        keytool("-certreq", "-alias", "srvlain", "-file", dir.resolve("srvlain.csr").toString(), "-keystore", ks("srvlain"));
+        keytool("-gencert", "-alias", "ca", "-infile", dir.resolve("srvlain.csr").toString(), "-outfile",
+                dir.resolve("srvlain.pem").toString(), "-rfc", "-ext", "san=dns:lain.invalid", "-validity", "2", "-keystore", ks("ca"));
+        keytool("-importcert", "-noprompt", "-alias", "ca", "-file", dir.resolve("ca.pem").toString(), "-keystore", ks("srvlain"));
+        keytool("-importcert", "-alias", "srvlain", "-file", dir.resolve("srvlain.pem").toString(), "-keystore", ks("srvlain"));
     }
 
     private static String ks(String name) {
@@ -79,8 +92,13 @@ class HttpRelayClientTest {
     }
 
     private int start(Consumer<HttpExchange> handler) throws Exception {
+        return start(handler, "srv", null);
+    }
+
+    /** Server HTTPS uji dengan keystore {@code keystore}; {@code protocol} non-null membatasi protokol TLS server. */
+    private int start(Consumer<HttpExchange> handler, String keystore, String protocol) throws Exception {
         KeyStore k = KeyStore.getInstance("PKCS12");
-        try (InputStream in = Files.newInputStream(Path.of(ks("srv")))) {
+        try (InputStream in = Files.newInputStream(Path.of(ks(keystore)))) {
             k.load(in, PW.toCharArray());
         }
         KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
@@ -88,7 +106,16 @@ class HttpRelayClientTest {
         SSLContext ctx = SSLContext.getInstance("TLS");
         ctx.init(kmf.getKeyManagers(), null, null);
         server = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.setHttpsConfigurator(new HttpsConfigurator(ctx));
+        server.setHttpsConfigurator(new HttpsConfigurator(ctx) {
+            @Override
+            public void configure(HttpsParameters params) {
+                SSLParameters p = ctx.getDefaultSSLParameters();
+                if (protocol != null) {
+                    p.setProtocols(new String[] {protocol});
+                }
+                params.setSSLParameters(p);
+            }
+        });
         server.createContext("/", ex -> {
             Map<String, Object> r = new HashMap<>();
             r.put("method", ex.getRequestMethod());
@@ -166,12 +193,54 @@ class HttpRelayClientTest {
     void untrustedCaRefused() throws Exception {
         int port = start(reply(201, "application/json", ISSUED));
         RelayClient.Failed f = assertInstanceOf(RelayClient.Failed.class, call(client("127.0.0.1", port, "lain.pem", Duration.ofSeconds(5))));
-        assertEquals("transport", f.reason());
+        assertEquals("tls", f.reason());
         assertTrue(seen.isEmpty(), "token tidak pernah terkirim ke server yang tidak tepercaya");
     }
 
+    /**
+     * F4 review keamanan 96090bc: sertifikat dari CA tepercaya yang sama, tetapi SAN hanya DNS:lain.invalid, di 127.0.0.1.
+     * Klien gagal di jabat tangan TLS (bukan galat sambung), dan penyebabnya verifikasi nama host: jabat tangan dengan
+     * SSLContext klien yang sama dan identifikasi endpoint HTTPS (yang dipasang HttpClient JDK) ditolak dengan
+     * CertificateException nama host, sedangkan tanpa identifikasi endpoint berhasil.
+     */
     @Test
     void hostnameMismatchRefused() throws Exception {
+        int port = start(reply(201, "application/json", ISSUED), "srvlain", null);
+        RelayClient.Failed f = assertInstanceOf(RelayClient.Failed.class, call(client("127.0.0.1", port, "ca.pem", Duration.ofSeconds(5))));
+        assertEquals("tls", f.reason());
+        assertTrue(seen.isEmpty(), "token tidak pernah terkirim ke server dengan nama host lain");
+        SSLContext clientCtx = HttpRelayClient.sslContext(dir.resolve("ca.pem"));
+        SSLHandshakeException e = assertThrows(SSLHandshakeException.class, () -> handshake(clientCtx, port, "HTTPS"));
+        Throwable cause = e;
+        while (cause != null && !(cause instanceof CertificateException)) {
+            cause = cause.getCause();
+        }
+        assertInstanceOf(CertificateException.class, cause, "penyebab: sertifikat ditolak");
+        assertTrue(String.valueOf(cause.getMessage()).contains("subject alternative names"), cause.getMessage());
+        handshake(clientCtx, port, null);
+    }
+
+    private static void handshake(SSLContext ctx, int port, String endpointIdentification) throws IOException {
+        try (SSLSocket s = (SSLSocket) ctx.getSocketFactory().createSocket("127.0.0.1", port)) {
+            SSLParameters p = s.getSSLParameters();
+            p.setEndpointIdentificationAlgorithm(endpointIdentification);
+            p.setProtocols(new String[] {"TLSv1.3"});
+            s.setSSLParameters(p);
+            s.startHandshake();
+        }
+    }
+
+    /** F4: server yang hanya menawarkan TLSv1.2 ditolak (klien hanya TLSv1.3), sebelum permintaan terkirim. */
+    @Test
+    void tls12OnlyServerRefused() throws Exception {
+        int port = start(reply(201, "application/json", ISSUED), "srv", "TLSv1.2");
+        RelayClient.Failed f = assertInstanceOf(RelayClient.Failed.class, call(client("127.0.0.1", port, "ca.pem", Duration.ofSeconds(5))));
+        assertEquals("tls", f.reason());
+        assertTrue(seen.isEmpty());
+    }
+
+    @Test
+    void localhostNameNotInSanRefused() throws Exception {
         int port = start(reply(201, "application/json", ISSUED));
         assertInstanceOf(RelayClient.Failed.class, call(client("localhost", port, "ca.pem", Duration.ofSeconds(5))));
         assertTrue(seen.isEmpty());
@@ -238,8 +307,8 @@ class HttpRelayClientTest {
     void parseContract() {
         assertInstanceOf(RelayClient.Issued.class, parse(201, "application/json", ISSUED));
         assertInstanceOf(RelayClient.Rejected.class, parse(422, "application/json", "{\"error\":\"rejected\"}"));
-        assertEquals(30, assertInstanceOf(RelayClient.RateLimited.class,
-                parse(429, "application/json", "{\"error\":\"rate_limited\",\"retry_after_s\":30}")).retryAfterS());
+        assertInstanceOf(RelayClient.RateLimited.class,
+                parse(429, "application/json", "{\"error\":\"rate_limited\",\"retry_after_s\":30}"));
         assertEquals("unauthorized", assertInstanceOf(RelayClient.Failed.class, parse(401, "application/json", "{\"error\":\"unauthorized\"}")).reason());
         for (int s : new int[] {200, 204, 302, 400, 404, 500, 503}) {
             assertEquals("status", assertInstanceOf(RelayClient.Failed.class, parse(s, "application/json", ISSUED)).reason());

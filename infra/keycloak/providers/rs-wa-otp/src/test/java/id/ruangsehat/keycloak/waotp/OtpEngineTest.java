@@ -229,13 +229,43 @@ class OtpEngineTest {
         assertEquals(OtpEngine.Verify.NO_CHALLENGE, verify(e, "", T0));
     }
 
+    /** K2 review 96090bc: relay gagal sementara memendekkan jeda menjadi 5 detik; klik ganda tetap tidak beruntun. */
+    @Test
+    void relayFailureShortensCooldown() {
+        relay.answer = r -> new RelayClient.Failed("timeout");
+        OtpEngine e = engine("local");
+        assertInstanceOf(OtpEngine.NotSent.class, send(e, T0));
+        OtpEngine.Cooldown c = assertInstanceOf(OtpEngine.Cooldown.class, send(e, T0 + 1_000));
+        assertEquals(4, c.waitSeconds());
+        assertInstanceOf(OtpEngine.Cooldown.class, send(e, T0 + 4_999));
+        assertEquals(1, relay.requests.size());
+        relay.answer = relay::issue;
+        assertInstanceOf(OtpEngine.Sent.class, send(e, T0 + 5_000));
+        assertEquals(2, relay.requests.size());
+        assertEquals(OtpEngine.Verify.SUCCESS, verify(e, CODE, T0 + 5_000));
+    }
+
+    /** Ditolak (422) dan batas laju (429) tetap memakai jeda penuh 60 detik. */
+    @Test
+    void rejectedAndRateLimitedKeepFullCooldown() {
+        relay.answer = r -> new RelayClient.Rejected();
+        OtpEngine e = engine("local");
+        send(e, T0);
+        assertEquals(55, assertInstanceOf(OtpEngine.Cooldown.class, send(e, T0 + 5_000)).waitSeconds());
+        notes.m.clear();
+        relay.answer = r -> new RelayClient.RateLimited();
+        send(e, T0);
+        assertEquals(55, assertInstanceOf(OtpEngine.Cooldown.class, send(e, T0 + 5_000)).waitSeconds());
+        assertEquals(2, relay.requests.size());
+    }
+
     @Test
     void relayRejectedAndRateLimitedGiveNoChallenge() {
         relay.answer = r -> new RelayClient.Rejected();
         assertEquals(OtpEngine.Unavailable.RELAY_REJECTED,
                 assertInstanceOf(OtpEngine.NotSent.class, send(engine("local"), T0)).reason());
         notes.m.clear();
-        relay.answer = r -> new RelayClient.RateLimited(30);
+        relay.answer = r -> new RelayClient.RateLimited();
         assertEquals(OtpEngine.Unavailable.RELAY_RATE_LIMITED,
                 assertInstanceOf(OtpEngine.NotSent.class, send(engine("local"), T0)).reason());
         assertNull(notes.get(OtpEngine.NOTE_CHALLENGE));

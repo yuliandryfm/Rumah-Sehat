@@ -8,6 +8,11 @@ final class OtpPolicy {
     static final int MAX_FAILURES_PER_CODE = 5;
     /** Jeda kirim ulang, dicek sebelum relay dipanggil. */
     static final long RESEND_COOLDOWN_MILLIS = 60_000L;
+    /**
+     * Jeda sesudah relay gagal sementara (tanpa jawaban sah): kode tidak terkirim, jadi kirim ulang boleh lebih cepat,
+     * tetapi tetap tidak beruntun (klik ganda). Ditolak (422) dan batas laju (429) tetap memakai jeda penuh.
+     */
+    static final long RELAY_FAILED_COOLDOWN_MILLIS = 5_000L;
     /** Batas waktu Keycloak ke relay, dari sambung sampai badan jawaban. */
     static final Duration RELAY_TIMEOUT = Duration.ofSeconds(7);
     /** Umur kode maksimum yang diterima dari relay (detik). */

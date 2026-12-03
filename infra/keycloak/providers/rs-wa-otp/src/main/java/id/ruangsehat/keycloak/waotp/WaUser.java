@@ -34,6 +34,15 @@ final class WaUser {
     }
 
     /**
+     * Penerima kode masuk {@code rs-wa-otp-form}: nomor terverifikasi, atau null bila pemulihan menunggu (ADR-032 butir
+     * 7.3) atau nomor tidak ada atau tidak sah. Tanpa penerima kode tidak dikirim dan tidak ada kode yang dapat
+     * diterima, juga bila gerbang rs-wa-gate terlewat karena salah susun alur (gagal-tertutup).
+     */
+    static String recipient(Function<String, String> firstAttribute) {
+        return resetPending(firstAttribute) ? null : verifiedPhone(firstAttribute);
+    }
+
+    /**
      * Gerbang sesudah password (KEPUTUSAN-762): login hanya boleh lanjut ke faktor kedua bila nomor terverifikasi ada
      * dan tidak ada pemulihan yang menunggu (ADR-032 butir 7.3). Pemulihan didahulukan supaya alasannya tercatat.
      */
