@@ -267,12 +267,14 @@ describe("Undang HR (US-1904 AC2)", () => {
     const arahkan = vi.fn();
     const daftar = vi.fn(() => gagal(401, RC.aktivasiDiproses));
     render(<KelolaHr csrfToken="t" klien={klien({ daftar })} arahkan={arahkan} />);
-    const judul = await screen.findByRole("heading", { level: 1, name: "Aktivasi akun sedang diproses" });
+    const judul = await screen.findByRole("heading", { level: 1, name: "Aktivasi akun belum selesai" });
     const bagian = judul.closest("section");
     if (bagian === null) throw new Error("layar tanpa <section>");
     expect(bagian.getAttribute("aria-labelledby")).toBe(judul.id);
-    expect(within(bagian).getByText(/Coba lagi dalam satu menit/)).toBeDefined();
+    expect(within(bagian).getByText(/Aktivasi akun Anda belum selesai. Coba lagi nanti; bila tetap muncul, hubungi admin perusahaan Anda./)).toBeDefined();
     expect(within(bagian).getByRole("button", { name: "Coba lagi" })).toBeDefined();
+    // KEPUTUSAN-859: tanpa janji waktu (akun yang tertolak masa berlaku tautan tidak pulih sendiri).
+    expect(bagian.textContent).not.toMatch(/menit|detik/);
     // Beri kesempatan efek berjalan: pengalihan otomatis tidak boleh terjadi.
     await new Promise((r) => setTimeout(r, 50));
     expect(arahkan).not.toHaveBeenCalled();

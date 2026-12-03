@@ -823,6 +823,72 @@ async fn unknown_inactive_or_mismatched_account_is_401_and_resolver_failure_is_5
     assert_eq!(r.json()["metadata"]["rc"], "9003");
 }
 
+// trace: KEPUTUSAN-855/858 (review kode F1): `2007` hanya untuk realm `korporat`. Tabel (realm, rc) untuk akun
+// `pending_activation` di setiap realm backend Ruang Sehat yang dirakit di sini; baris `korporat` (2007, dan
+// negatifnya: sesi dicabut 2001, perusahaan nonaktif 2004) ada di `authz_corporate.rs`
+// `pending_korporat_account_is_2007_only_after_revocation_and_company_checks`, karena hanya rakitan itu yang
+// memasang realm `korporat` dan pembaca keanggotaan.
+#[tokio::test(flavor = "current_thread")]
+async fn pending_account_outside_korporat_realm_stays_2001() {
+    let keys = keys();
+    let resolver = Arc::new(MemResolver::default());
+    let table = [
+        (
+            Realm::Pasien,
+            AccountType::Patient,
+            &[][..],
+            "/patient/v1/me",
+            "2001",
+        ),
+        (
+            Realm::Nakes,
+            AccountType::HealthWorker,
+            &[][..],
+            "/practitioner/v1/sessions",
+            "2001",
+        ),
+        (
+            Realm::Admin,
+            AccountType::RsAdmin,
+            &[AdminSubRole::Verifier][..],
+            "/backoffice/v1/verifications",
+            "2001",
+        ),
+    ];
+    for (i, (realm, t, roles, _, _)) in table.iter().enumerate() {
+        resolver.add(
+            *realm,
+            "pending",
+            record(
+                uuid(0x70 + i as u128),
+                *t,
+                AccountStatus::PendingActivation,
+                roles,
+            ),
+        );
+    }
+    let addr = spawn(&keys, resolver).await;
+    for (realm, _, _, path, rc) in table {
+        let key = match realm {
+            Realm::Pasien => &keys.pasien,
+            Realm::Nakes => &keys.nakes,
+            _ => &keys.admin,
+        };
+        let r = call(
+            addr,
+            "GET",
+            path,
+            Some(&token(key, realm.as_str(), "pending")),
+        )
+        .await;
+        assert_eq!(
+            (r.status, r.json()["metadata"]["rc"].as_str()),
+            (401, Some(rc)),
+            "{realm:?}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn revoked_session_is_401_inactive_status_wins_and_guard_failure_is_503() {
     // trace: US-103 AC5, ADR-011 butir 8: sesi dicabut ditolak walaupun token belum kedaluwarsa.

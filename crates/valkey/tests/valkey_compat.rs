@@ -150,26 +150,40 @@ async fn commands_used_by_identity_behave_as_expected() {
 
     // EVAL SET bersyarat (TD-196, KEPUTUSAN-853): kunci tidak ada atau nilai sama = ditulis ber-TTL; nilai lain
     // tidak pernah ditimpa.
+    // KEPUTUSAN-860 (F5): TTL dipasang saat menulis, dan penolakan tidak menyentuh TTL entri lama.
     let ttl = Duration::from_secs(60);
+    let short = Duration::from_secs(10);
+    let within = |got: Option<Duration>, lo: Duration, hi: Duration| {
+        let got = got.expect("TTL ada");
+        assert!(
+            got > lo && got <= hi,
+            "TTL {got:?} di luar ({lo:?}, {hi:?}]"
+        );
+    };
     assert!(
         v.set_if_absent_or_equal("k:c", b"baru", ttl, b"lama")
             .await
             .unwrap()
     );
     assert_eq!(v.get("k:c").await.unwrap(), Some(b"baru".to_vec()));
-    assert!(v.ttl("k:c").await.unwrap().is_some());
+    within(v.ttl("k:c").await.unwrap(), short, ttl);
+    // Entri dari penulis lain dengan TTL pendek: penolakan tidak mengubah nilai maupun TTL-nya.
+    v.set("k:c", b"baru", short).await.unwrap();
     assert!(
         !v.set_if_absent_or_equal("k:c", b"lain", ttl, b"lama")
             .await
             .unwrap()
     );
     assert_eq!(v.get("k:c").await.unwrap(), Some(b"baru".to_vec()));
+    within(v.ttl("k:c").await.unwrap(), Duration::ZERO, short);
+    // Nilai sama dengan yang diharapkan: ditulis dan TTL kembali penuh.
     assert!(
         v.set_if_absent_or_equal("k:c", b"lain", ttl, b"baru")
             .await
             .unwrap()
     );
     assert_eq!(v.get("k:c").await.unwrap(), Some(b"lain".to_vec()));
+    within(v.ttl("k:c").await.unwrap(), short, ttl);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -577,10 +577,22 @@ describe("batas sesi dan pencabutan (trace: ADR-011 butir 7-8, NFR-SEC-04, KU-10
     expect((await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf })).res.status).toBe(401);
   });
 
-  test("API Rust menjawab 401 2007 (aktivasi akun sedang diproses, KEPUTUSAN-855) → kode diteruskan, sesi BFF dipertahankan", async () => {
+  /** Rute dengan opsi BFF korporat `keepSessionOnPendingActivation` (KEPUTUSAN-858), store sesi yang sama. */
+  const routesKorporat = (): BffRoutes =>
+    createBffRoutes(() => Promise.resolve(core), {
+      allowedApiPrefixes: ["v1/admin/"],
+      upstreamTimeoutMs: 1_000,
+      maxBodyBytes: 1024,
+      keepSessionOnPendingActivation: true,
+      logger,
+    });
+  const ENVELOPE_2007 = '{"metadata":{"rc":"2007","message":"Aktivasi akun belum selesai"},"data":{}}';
+
+  test("opsi keepSessionOnPendingActivation: API menjawab 401 2007 (KEPUTUSAN-855/858) → kode diteruskan, sesi BFF dipertahankan", async () => {
     const csrf = await login();
-    api.next = { status: 401, headers: { "content-type": "application/json" }, body: '{"metadata":{"rc":"2007","message":"Aktivasi akun sedang diproses"},"data":{}}' };
-    const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
+    const rk = routesKorporat();
+    api.next = { status: 401, headers: { "content-type": "application/json" }, body: ENVELOPE_2007 };
+    const r = await browser.send(rk.proxy.GET, "/bff/v1/admin/akun", { headers: { "x-csrf-token": csrf } });
     expect(r.res.status).toBe(401);
     expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe("2007");
     expect(r.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(false);
@@ -589,21 +601,52 @@ describe("batas sesi dan pencabutan (trace: ADR-011 butir 7-8, NFR-SEC-04, KU-10
     // "Coba lagi" setelah akun aktif: sesi yang sama sampai ke API tanpa login ulang.
     const n = api.requests.length;
     api.next = null;
-    expect((await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf })).res.status).toBe(200);
+    expect((await browser.send(rk.proxy.GET, "/bff/v1/admin/akun", { headers: { "x-csrf-token": csrf } })).res.status).toBe(200);
     expect(api.requests.length).toBe(n + 1);
   });
 
-  test("401 2007 dengan pesan atau status tidak cocok registry → bukan envelope sah → sesi tetap diakhiri", async () => {
+  test("tanpa opsi (aplikasi selain korporat): 401 2007 tetap mengakhiri sesi BFF (pertahanan berlapis, KEPUTUSAN-858)", async () => {
     const csrf = await login();
-    // 2007 terdaftar untuk 401, bukan 403; isi itu bukan envelope sah untuk 403.
-    api.next = { status: 403, headers: { "content-type": "application/json" }, body: '{"metadata":{"rc":"2007","message":"x"},"data":{}}' }; // rc-uji-negatif
-    const r403 = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
-    expect(r403.res.status).toBe(403);
-    expect((json(r403.body)["metadata"] as Record<string, unknown>)["rc"]).not.toBe("2007"); // rc-uji-negatif
-    api.next = { status: 401, headers: { "content-type": "text/html" }, body: "2007" };
+    api.next = { status: 401, headers: { "content-type": "application/json" }, body: ENVELOPE_2007 };
     const r = await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf });
     expect(r.res.status).toBe(401);
+    expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe("2007");
     expect(r.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(true);
+    expect(events.some((e) => e.event === "bff_session_kept")).toBe(false);
+    api.next = null;
+    expect((await bffGet("/bff/v1/admin/akun", { "x-csrf-token": csrf })).res.status).toBe(401);
+  });
+
+  test("dengan opsi: 2007 pada status selain 401, isi bukan JSON, atau 401 berkode lain → sesi diakhiri seperti biasa", async () => {
+    const csrf = await login();
+    const rk = routesKorporat();
+    const kirim = () => browser.send(rk.proxy.GET, "/bff/v1/admin/akun", { headers: { "x-csrf-token": csrf } });
+    // 2007 terdaftar untuk 401, bukan 403; isi itu bukan envelope sah untuk 403.
+    api.next = { status: 403, headers: { "content-type": "application/json" }, body: '{"metadata":{"rc":"2007","message":"x"},"data":{}}' }; // rc-uji-negatif
+    const r403 = await kirim();
+    expect(r403.res.status).toBe(403);
+    expect((json(r403.body)["metadata"] as Record<string, unknown>)["rc"]).not.toBe("2007"); // rc-uji-negatif
+    expect(r403.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(false);
+    api.next = { status: 401, headers: { "content-type": "text/html" }, body: "2007" };
+    const rHtml = await kirim();
+    expect(rHtml.res.status).toBe(401);
+    expect(rHtml.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(true);
+  });
+
+  test("dengan opsi: 401 JSON berkode tidak terdaftar atau 2001 → sesi diakhiri", async () => {
+    for (const body of [
+      '{"metadata":{"rc":"2999","message":"x"},"data":{}}', // rc-uji-negatif
+      '{"metadata":{"rc":"2001","message":"Belum login atau sesi berakhir"},"data":{}}',
+    ]) {
+      const csrf = await login();
+      const rk = routesKorporat();
+      api.next = { status: 401, headers: { "content-type": "application/json" }, body };
+      const r = await browser.send(rk.proxy.GET, "/bff/v1/admin/akun", { headers: { "x-csrf-token": csrf } });
+      expect(r.res.status).toBe(401);
+      expect((json(r.body)["metadata"] as Record<string, unknown>)["rc"]).toBe("2001");
+      expect(r.setCookies.some((c) => c.startsWith(`${SID}=;`))).toBe(true);
+    }
+    expect(events.some((e) => e.event === "bff_session_kept")).toBe(false);
   });
 
   test("kunci sesi diganti tanpa kunci lama → token tidak terbuka → 401 dan sesi dihapus (bukan 503 berulang)", async () => {

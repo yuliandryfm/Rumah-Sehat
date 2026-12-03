@@ -10,8 +10,9 @@
 //! 4. Realm token harus realm salah satu jenis akun kebijakan (realm lain → `401` + security log
 //!    `access_denied` (`realm_not_accepted`), TD-37).
 //! 5. Akun dicari resolver: tidak ada, belum aktif, atau realm akun berbeda → `401` `2001`; akun
-//!    nonaktif → `401` `2004` (KU-10 bagian sesi, layar "Akun nonaktif"); akun realm `korporat` yang belum
-//!    aktif → `401` `2007` (KEPUTUSAN-855, layar "Aktivasi akun sedang diproses"); resolver gagal → `503`.
+//!    nonaktif → `401` `2004` (KU-10 bagian sesi, layar "Akun nonaktif"); resolver gagal → `503`. Akun realm
+//!    `korporat` yang belum aktif diputuskan setelah langkah 6: sesi dicabut `2001`, tanpa keanggotaan aktif
+//!    `2001`, perusahaan nonaktif `2004`, selain itu `401` `2007` (KEPUTUSAN-855, KEPUTUSAN-857).
 //! 6. Sesi diperiksa penjaga sesi: dicabut (keluar, dicabut admin, penonaktifan, perubahan peran) →
 //!    `401` `2001` (US-103 AC5, ADR-011 butir 8); penjaga gagal → `503`. Status akun diperiksa lebih
 //!    dulu supaya sesi akun yang dinonaktifkan (sesinya juga dicabut) tetap menampilkan layar "Akun
@@ -184,18 +185,20 @@ pub(crate) async fn enforce(
             return state.renderer.render(CommonError::Unavailable, cid);
         }
     };
+    // KEPUTUSAN-855/857: akun HR realm `korporat` yang belum aktif dijawab `2007` (BFF mempertahankan sesi),
+    // tetapi baru SETELAH sesi terbukti tidak dicabut (ADR-011 butir 8: sesi dicabut = `2001` dan sesi BFF
+    // berakhir) dan status perusahaan dibaca (nonaktif tetap `2004`). Realm lain tetap `2001` (kontrak mobile
+    // `pasien`, backoffice).
+    let pending_corporate = record.account_type.realm() == ctx.realm()
+        && record.status == AccountStatus::PendingActivation
+        && ctx.realm() == authn::Realm::Korporat;
     let rejection = if record.account_type.realm() != ctx.realm() {
         Some(("account_realm_mismatch", CommonError::Unauthenticated))
     } else {
         match record.status {
             AccountStatus::Active => None,
             AccountStatus::Inactive => Some(("account_inactive", CommonError::AccountInactive)),
-            // KEPUTUSAN-855: hanya web korporat yang punya layar "Aktivasi akun sedang diproses" (tanpa
-            // pengalihan otomatis ke login, TD-211). Realm lain tetap `2001` (kontrak mobile `pasien`, backoffice).
-            AccountStatus::PendingActivation if ctx.realm() == authn::Realm::Korporat => Some((
-                "account_pending_activation",
-                CommonError::AccountPendingActivation,
-            )),
+            AccountStatus::PendingActivation if pending_corporate => None,
             AccountStatus::PendingActivation => {
                 Some(("account_pending_activation", CommonError::Unauthenticated))
             }
@@ -219,6 +222,11 @@ pub(crate) async fn enforce(
             tracing::warn!(route = route.as_str(), "session_guard_unavailable");
             return state.renderer.render(CommonError::Unavailable, cid);
         }
+    }
+    if pending_corporate {
+        let (reason, error) = pending_corporate_rejection(&state, record.account_id).await;
+        tracing::info!(route = route.as_str(), reason = reason, "account_rejected");
+        return state.renderer.render(error, cid);
     }
     let client_ip = parts.extensions.get::<ClientIp>().map(|c| c.0);
     let principal = Principal::new(record, ctx.clone(), cid, client_ip, denials.clone());
@@ -271,6 +279,29 @@ pub(crate) async fn enforce(
     parts.extensions.insert(ctx);
     parts.extensions.insert(principal);
     next.run(Request::from_parts(parts, body)).await
+}
+
+/// Penolakan akun HR realm `korporat` yang belum aktif, dipanggil setelah sesi terbukti tidak dicabut
+/// (KEPUTUSAN-857). Keanggotaan dibaca langsung seperti langkah 8: tanpa keanggotaan aktif `2001`, perusahaan
+/// nonaktif `2004`; selain itu `2007`. Pembaca gagal `503`, tidak pernah dilewatkan.
+async fn pending_corporate_rejection(
+    state: &EnforcerState,
+    account_id: foundation::Uuid,
+) -> (&'static str, CommonError) {
+    let Some(scopes) = &state.corporate else {
+        return ("corporate_scope_not_configured", CommonError::Internal);
+    };
+    match scopes.active_membership(account_id).await {
+        Err(_) => ("corporate_scope_unavailable", CommonError::Unavailable),
+        Ok(None) => ("corporate_membership_missing", CommonError::Unauthenticated),
+        Ok(Some(m)) if m.client_status == crate::corporate::CorporateClientStatus::Inactive => {
+            ("corporate_client_inactive", CommonError::AccountInactive)
+        }
+        Ok(Some(_)) => (
+            "account_pending_activation",
+            CommonError::AccountPendingActivation,
+        ),
+    }
 }
 
 /// Mengambil [`Principal`] yang dipasang middleware penegak. Tidak ada (endpoint publik atau middleware

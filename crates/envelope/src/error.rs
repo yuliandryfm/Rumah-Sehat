@@ -43,7 +43,7 @@ pub enum CommonError {
     /// 401: akun pemegang sesi yang sah berstatus nonaktif (KU-10 bagian sesi, layar "Akun nonaktif").
     AccountInactive,
     /// 401: token sah, tetapi aktivasi akun belum tercatat; hanya realm `korporat` (KEPUTUSAN-855, layar
-    /// "Aktivasi akun sedang diproses" tanpa pengalihan ke login).
+    /// "Aktivasi akun belum selesai" tanpa pengalihan ke login).
     AccountPendingActivation,
     /// 403: peran tidak boleh menjalankan fungsi (keberadaan fungsi tidak rahasia).
     Forbidden,

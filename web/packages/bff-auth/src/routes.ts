@@ -83,6 +83,12 @@ export interface BffRoutesOptions {
   readonly upstreamTimeoutMs?: number;
   /** Batas badan permintaan yang diteruskan (byte). Bawaan 1 MiB; unggah berkas lewat URL presigned (ADR-018). */
   readonly maxBodyBytes?: number;
+  /**
+   * Pertahankan sesi BFF pada 401 `2007` (aktivasi akun belum selesai, KEPUTUSAN-855/858). Bawaan `false`: setiap
+   * 401 dari API mengakhiri sesi. Hanya BFF korporat yang menyalakannya, karena hanya realm `korporat` yang menerima
+   * `2007`; aplikasi lain tetap mengakhiri sesi walaupun API keliru memancarkan kode itu.
+   */
+  readonly keepSessionOnPendingActivation?: boolean;
   readonly logger?: BffLogger;
   /** Pengganti `fetch` untuk panggilan ke API Rust (test). */
   readonly fetch?: typeof fetch;
@@ -451,7 +457,7 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
       }
     }
     // API Rust menolak token yang masih berlaku: sesi dicabut atau akun nonaktif (KU-10). Sesi BFF diakhiri, kecuali
-    // 401 `2007` (aktivasi akun sedang diproses, KEPUTUSAN-855): sesi dipertahankan. Isi yang tidak dapat dibaca atau
+    // 401 `2007` (aktivasi akun belum selesai, KEPUTUSAN-855): sesi dipertahankan. Isi yang tidak dapat dibaca atau
     // bukan envelope sah selalu mengakhiri sesi (gagal-tertutup).
     const endSession = async (): Promise<void> => {
       await core.sessions.destroy(touched.id);
@@ -470,7 +476,7 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
       const body = json ? await readCapped(upstream, MAX_UPSTREAM_ERROR_BYTES) : (await upstream.body?.cancel(), "");
       const rebuilt = body === null ? null : rebuildEnvelopeError(body, upstream.status);
       if (upstream.status === 401) {
-        if (rebuiltErrorHasCode(rebuilt, RC_KEEPS_SESSION_ON_401)) {
+        if (options.keepSessionOnPendingActivation === true && rebuiltErrorHasCode(rebuilt, RC_KEEPS_SESSION_ON_401)) {
           logger?.security("bff_session_kept", { reason: "account_pending_activation", correlation_id: cid });
         } else {
           await endSession();

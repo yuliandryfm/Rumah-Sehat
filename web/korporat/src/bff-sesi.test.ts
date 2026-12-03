@@ -148,6 +148,10 @@ describe("BFF korporat (ADR-027, ADR-011 butir 7)", () => {
     expect(backend.keys().some((k) => k === core.sessions.key("s", sid))).toBe(false);
   }, 30_000);
 
+  test("opsi runtime BFF korporat menyalakan keepSessionOnPendingActivation (KEPUTUSAN-858)", () => {
+    expect(OPSI_ROUTES.keepSessionOnPendingActivation).toBe(true);
+  });
+
   test("galat login mendarat di /masuk-gagal, bukan halaman terautentikasi (pelajaran review F1-T43)", async () => {
     expect(OPSI_ROUTES.loginErrorPath).toBe("/masuk-gagal");
     const r = await browser.send(routes.callback.GET, "/auth/callback?code=x&state=salah");

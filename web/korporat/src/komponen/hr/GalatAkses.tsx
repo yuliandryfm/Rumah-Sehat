@@ -44,16 +44,18 @@ export function LayarPerusahaanBelumAktif() {
 }
 
 /**
- * Aktivasi akun HR belum tercatat (401 `2007`, KEPUTUSAN-855, TD-211): login pertama baru terbaca backend paling lama
- * sekitar satu menit kemudian (TD-196). BFF mempertahankan sesi, jadi "Coba lagi" cukup memuat ulang halaman. Tidak
- * ada pengalihan otomatis ke login: pengalihan itu memicu login SSO tanpa interaksi dan putaran 401 berikutnya.
+ * Aktivasi akun HR belum tercatat (401 `2007`, KEPUTUSAN-855, TD-211). Biasanya login pertama baru terbaca backend
+ * sesaat kemudian (TD-196), tetapi akun yang tertolak masa berlaku tautan (KEPUTUSAN-832) tidak pulih sendiri dan harus
+ * dihapus lalu diundang ulang (TD-198), jadi teksnya netral tanpa janji waktu (KEPUTUSAN-859). BFF mempertahankan
+ * sesi, jadi "Coba lagi" cukup memuat ulang halaman. Tidak ada pengalihan otomatis ke login: pengalihan itu memicu
+ * login SSO tanpa interaksi dan putaran 401 berikutnya.
  */
 export function LayarAktivasiDiproses({ muatUlang = muatUlangBawaan }: { muatUlang?: () => void }) {
   return (
     <section aria-labelledby="judul-aktivasi-diproses" className="kp-bagian">
-      <h1 id="judul-aktivasi-diproses">Aktivasi akun sedang diproses</h1>
-      <Alert variant="info" title="Aktivasi akun Anda sedang diproses">
-        Coba lagi dalam satu menit. Pesan ini tetap muncul? {KONTAK_BELUM_ADA}
+      <h1 id="judul-aktivasi-diproses">Aktivasi akun belum selesai</h1>
+      <Alert variant="info" title="Akun Anda belum dapat dipakai">
+        Aktivasi akun Anda belum selesai. Coba lagi nanti; bila tetap muncul, hubungi admin perusahaan Anda.
       </Alert>
       <p>
         <Button variant="secondary" onClick={muatUlang}>

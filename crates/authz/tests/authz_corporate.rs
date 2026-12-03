@@ -145,6 +145,8 @@ struct Directory {
     memberships: Mutex<HashMap<Uuid, CorporateMembership>>,
     membership_failing: Mutex<bool>,
     membership_calls: Mutex<usize>,
+    /// Semua sesi dianggap dicabut (penjaga sesi).
+    revoked: Mutex<bool>,
 }
 
 impl Directory {
@@ -190,7 +192,8 @@ impl PrincipalResolver for Directory {
 
 impl SessionGuard for Directory {
     fn is_revoked<'a>(&'a self, _ctx: &'a AuthContext) -> RevocationFuture<'a> {
-        Box::pin(async { Ok(false) })
+        let revoked = *self.revoked.lock().unwrap();
+        Box::pin(async move { Ok(revoked) })
     }
 }
 
@@ -668,6 +671,80 @@ async fn hr_sees_only_own_company_and_foreign_objects_are_indistinguishable_404(
 }
 
 // trace: US-1904 AC5, US-1916 AC2, US-1901 AC6, KU-10, M-51
+// trace: KEPUTUSAN-855/857 (review keamanan temuan 1, ADR-011 butir 8, US-103 AC5, US-1904 AC5): akun HR realm
+// `korporat` yang `pending_activation` mendapat `2007` hanya bila sesinya tidak dicabut dan perusahaannya tidak
+// nonaktif. Sesi dicabut tetap `2001` (BFF mengakhiri sesi), perusahaan nonaktif tetap `2004`, tanpa keanggotaan
+// aktif `2001`. Perusahaan menunggu verifikasi tetap `2007` (aktivasi lebih dulu dari status perusahaan).
+#[tokio::test(flavor = "current_thread")]
+async fn pending_korporat_account_is_2007_only_after_revocation_and_company_checks() {
+    let keys = keys();
+    let dir = Arc::new(Directory::default());
+    dir.add_account(
+        Realm::Korporat,
+        "hr-pending",
+        uuid(0x31),
+        AccountType::CorporateAdmin,
+        AccountStatus::PendingActivation,
+    );
+    let addr = spawn(&keys, &dir).await;
+    let t = token(&keys.korporat, "korporat", "hr-pending");
+    let paths = ["/v1/corporate/company", "/v1/corporate/whoami"];
+    let mut wrong = Vec::new();
+
+    for (case, membership, revoked, want) in [
+        ("aktif", Some(CorporateClientStatus::Active), false, "2007"),
+        (
+            "menunggu_verifikasi",
+            Some(CorporateClientStatus::PendingVerification),
+            false,
+            "2007",
+        ),
+        (
+            "sesi_dicabut",
+            Some(CorporateClientStatus::Active),
+            true,
+            "2001",
+        ),
+        (
+            "perusahaan_nonaktif",
+            Some(CorporateClientStatus::Inactive),
+            false,
+            "2004",
+        ),
+        (
+            "nonaktif_dan_dicabut",
+            Some(CorporateClientStatus::Inactive),
+            true,
+            "2001",
+        ),
+        ("tanpa_keanggotaan", None, false, "2001"),
+    ] {
+        dir.memberships.lock().unwrap().clear();
+        if let Some(status) = membership {
+            dir.set_membership(uuid(0x31), company_a(), status);
+        }
+        *dir.revoked.lock().unwrap() = revoked;
+        for path in paths {
+            let r = call(addr, path, Some(&t)).await;
+            if (r.status, r.code()) != (401, json!(want)) {
+                wrong.push(format!(
+                    "{case} {path}: {} {} (harus 401 {want})",
+                    r.status,
+                    r.code()
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // Pembaca keanggotaan gagal: 503, tidak pernah 2007.
+    dir.set_membership(uuid(0x31), company_a(), CorporateClientStatus::Active);
+    *dir.revoked.lock().unwrap() = false;
+    *dir.membership_failing.lock().unwrap() = true;
+    let r = call(addr, "/v1/corporate/whoami", Some(&t)).await;
+    assert_eq!((r.status, r.code()), (503, json!("9003")));
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn membership_and_company_status_are_enforced_on_every_request() {
     let (sec_log, _guard) = capture();

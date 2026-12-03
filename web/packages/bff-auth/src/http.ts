@@ -92,7 +92,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "2001": { http: 401, message: "Belum login atau sesi berakhir" },
   "2003": { http: 403, message: "Tidak diizinkan" },
   "2004": { http: 401, message: "Akun nonaktif" },
-  "2007": { http: 401, message: "Aktivasi akun sedang diproses" },
+  "2007": { http: 401, message: "Aktivasi akun belum selesai" },
   "2005": { http: 403, message: "Permintaan tidak dapat diverifikasi" },
   "2006": { http: 403, message: "Akun ini belum diizinkan mengelola master jenis layanan" },
   "3001": { http: 404, message: "Data tidak ditemukan" },

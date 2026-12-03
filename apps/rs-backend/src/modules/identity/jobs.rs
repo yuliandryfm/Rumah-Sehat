@@ -655,17 +655,21 @@ fn token_realm(realm: IdpRealm) -> Realm {
 /// tidak digagalkan.
 async fn refresh_activated(directory: Option<&AccountDirectory>, realm: IdpRealm, subject: &str) {
     match directory {
-        Some(d) => {
-            if d.refresh_activated_account(token_realm(realm), subject)
-                .await
-                .is_err()
-            {
-                tracing::warn!(
-                    realm = realm.as_str(),
-                    "keycloak_activation_cache_refresh_deferred"
-                );
-            }
-        }
+        Some(d) => match d
+            .refresh_activated_account(token_realm(realm), subject)
+            .await
+        {
+            Ok(true) => {}
+            // KEPUTUSAN-860 (F6): entri lain dipertahankan (gagal-tertutup, paling lama TTL); tanpa subjek (ADR-005).
+            Ok(false) => tracing::debug!(
+                realm = realm.as_str(),
+                "keycloak_activation_cache_kept_existing"
+            ),
+            Err(_) => tracing::warn!(
+                realm = realm.as_str(),
+                "keycloak_activation_cache_refresh_deferred"
+            ),
+        },
         None => tracing::warn!(
             realm = realm.as_str(),
             "keycloak_activation_cache_not_refreshed"

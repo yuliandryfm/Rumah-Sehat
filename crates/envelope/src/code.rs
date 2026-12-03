@@ -120,7 +120,7 @@ pub mod codes {
     pub const ACCOUNT_PENDING_ACTIVATION: ResponseCode = ResponseCode::new(
         "2007",
         StatusCode::UNAUTHORIZED,
-        "Aktivasi akun sedang diproses",
+        "Aktivasi akun belum selesai",
     );
     pub const NOT_FOUND: ResponseCode =
         ResponseCode::new("3001", StatusCode::NOT_FOUND, "Data tidak ditemukan");
