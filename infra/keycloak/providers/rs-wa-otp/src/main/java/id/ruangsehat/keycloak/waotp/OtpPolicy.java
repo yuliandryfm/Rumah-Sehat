@@ -21,6 +21,12 @@ final class OtpPolicy {
     static final String LOCALE = "id";
     /** Kategori referensi brute force (KEPUTUSAN-761): kode salah menambah hitungan gagal primer dan sekunder. */
     static final String REFERENCE_CATEGORY = "otp";
+    /**
+     * B1 ({@code [USER]} Telegram 2026-12-03 15:00 "A", P32-10, KEPUTUSAN-836): sesudah nomor terikat lewat pemulihan
+     * (ADR-032 butir 7.3), atur ulang password ditolak penjaga mode reset selama jangka ini, supaya pemegang kotak surat
+     * yang baru memulihkan nomor tidak langsung mengganti password juga.
+     */
+    static final Duration RECOVERY_RESET_BLOCK = Duration.ofDays(7);
 
     private OtpPolicy() {}
 

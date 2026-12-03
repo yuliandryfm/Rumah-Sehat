@@ -8,8 +8,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.keycloak.authentication.RequiredActionContext;
 import org.keycloak.credential.CredentialInput;
+import org.keycloak.credential.CredentialModel;
 import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.http.HttpRequest;
 import org.keycloak.models.DefaultActionTokenKey;
@@ -29,6 +31,10 @@ final class EnrollHarness {
     final Map<String, String> notes = new HashMap<>();
     final Map<String, String> clientNotes = new HashMap<>();
     final Set<String> sessionActions = new LinkedHashSet<>();
+    /** Aksi wajib tingkat pengguna (dipasang admin), terpisah dari aksi sesi. */
+    final Set<String> userActions = new LinkedHashSet<>();
+    /** Kredensial password tersimpan; null = tanpa password. */
+    CredentialModel passwordCredential = credential("kredensial-password-1", 1_700_000_000_000L);
     final Map<String, String> attrs = new HashMap<>();
     final MultivaluedHashMap<String, String> params = new MultivaluedHashMap<>();
     final Rec formRec = new Rec();
@@ -75,14 +81,20 @@ final class EnrollHarness {
             Object x = a[0];
             CredentialInput in = x instanceof CredentialInput[] arr ? arr[0] : (CredentialInput) ((List<?>) x).get(0);
             return "password".equals(in.getType()) && PASSWORD.equals(in.getChallengeResponse());
-        }));
+        }).on("getStoredCredentialsByTypeStream", a -> "password".equals(a[0]) && passwordCredential != null
+                ? Stream.of(passwordCredential) : Stream.empty()));
         userRec.on("getId", a -> Fixtures.ACCOUNT)
                 .on("getFirstAttribute", a -> attrs.get((String) a[0]))
                 .on("setSingleAttribute", a -> attrs.put((String) a[0], (String) a[1]))
                 .on("removeAttribute", a -> attrs.remove((String) a[0]))
                 .on("isEnabled", a -> enabled)
                 .on("isEmailVerified", a -> emailVerified)
-                .on("credentialManager", a -> creds);
+                .on("credentialManager", a -> creds)
+                .on("getRequiredActionsStream", a -> new LinkedHashSet<>(userActions).stream())
+                .on("removeRequiredAction", a -> {
+                    userActions.remove(String.valueOf(a[0]));
+                    return null;
+                });
         user = Fakes.fake(UserModel.class, userRec);
         protectorRec.on("isTemporarilyDisabled", a -> locked);
         BruteForceProtector protector = Fakes.fake(BruteForceProtector.class, protectorRec);
@@ -98,11 +110,31 @@ final class EnrollHarness {
         ctx = Fakes.fake(RequiredActionContext.class, ctxRec);
     }
 
-    /** Sesi tautan seperti sesudah token aksi ditangani: catatan ACTION_TOKEN_USER dan aksi sesi. */
+    /**
+     * Sesi tautan seperti sesudah token aksi ditangani: catatan ACTION_TOKEN_USER, kunci token aksi
+     * ({@code INVALIDATE_ACTION_TOKEN}, berlaku satu jam lagi), dan aksi sesi.
+     */
     EnrollHarness link(String... actions) {
         notes.put(DefaultActionTokenKey.ACTION_TOKEN_USER_ID, Fixtures.ACCOUNT);
+        tokenKey(Fixtures.ACCOUNT, org.keycloak.common.util.Time.currentTimeMillis() / 1000 + 3600L);
         sessionActions.addAll(List.of(actions));
         return this;
+    }
+
+    /** Kunci token aksi berformat Keycloak 26.8.2 {@code base64(userId).exp.nonce.actionId}. */
+    EnrollHarness tokenKey(String userId, long expSeconds) {
+        notes.put(RsWaEnrollAction.NOTE_ACTION_TOKEN_KEY,
+                java.util.Base64.getEncoder().encodeToString(userId.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                        + "." + expSeconds + "." + java.util.UUID.randomUUID() + ".execute-actions");
+        return this;
+    }
+
+    static CredentialModel credential(String id, long createdDate) {
+        CredentialModel c = new CredentialModel();
+        c.setId(id);
+        c.setType("password");
+        c.setCreatedDate(createdDate);
+        return c;
     }
 
     RsWaEnrollAction action(OtpEngine engine) {

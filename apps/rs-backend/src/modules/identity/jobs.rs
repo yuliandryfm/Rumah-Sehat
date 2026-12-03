@@ -54,7 +54,6 @@
 use super::admin_service::{self, ActivationError};
 use super::corporate_hr_service;
 use super::domain::{IdpRealm, InvalidEvent, KcEvent, Mapped, RawEvent};
-use super::idp_domain::HR_ACTIVATION_LIFESPAN_SECONDS;
 use super::keycloak::{KeycloakClient, KeycloakError};
 use super::registration;
 use super::repo::{self, AccountRef};
@@ -568,23 +567,24 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                 }
             }
             // TD-192 (US-1903 AC1, US-1904 AC1/AC2, ADR-030 butir 5): login pertama yang berhasil di realm
-            // `korporat` mengaktifkan akun HR yang menunggu aktivasi, selama tautan aktivasi terakhir masih berlaku
-            // (KEPUTUSAN-832), dengan E-10 bertenant perusahaan HR di transaksi yang sama. Syarat realm adalah
-            // pertahanan berlapis: `find_account` sudah mencari per (realm, subjek).
+            // `korporat` mengaktifkan akun HR yang menunggu aktivasi, kapan pun login pertama terjadi (O5,
+            // KEPUTUSAN-848: nomor WhatsApp terverifikasi, yang hanya diikat lewat tautan tepat waktu atau oleh
+            // pemegang `manage-users` (risiko ADR-030, TD-205), adalah syarat login; jendela KEPUTUSAN-832 dicabut),
+            // dengan E-10 bertenant perusahaan HR di transaksi yang sama. Syarat realm adalah pertahanan berlapis:
+            // `find_account` sudah mencari per (realm, subjek).
             if let Some(a) = account.as_ref().filter(|a| {
                 a.account_type == CORPORATE_ADMIN_ACCOUNT_TYPE && realm == IdpRealm::Korporat
             }) && mapped.code == EventCode::E01
                 && mapped.failure.is_none()
             {
                 let ctx = AuditContext::new(correlation, event_source(&ev));
-                let lifespan = time::Duration::seconds(i64::from(HR_ACTIVATION_LIFESPAN_SECONDS));
                 match corporate_hr_service::activate_on_first_login(
-                    conn, a.id, tenant, &ctx, ev.time, lifespan,
+                    conn, a.id, tenant, &ctx, ev.time,
                 )
                 .await
                 {
-                    Ok(Some((e, done))) => {
-                        activated |= done;
+                    Ok(Some(e)) => {
+                        activated = true;
                         events.push(e);
                     }
                     Ok(None) => {}

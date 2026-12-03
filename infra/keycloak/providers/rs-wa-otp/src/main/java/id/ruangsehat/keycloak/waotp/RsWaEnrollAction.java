@@ -4,6 +4,7 @@ import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import org.keycloak.authentication.RequiredActionContext;
@@ -56,6 +57,11 @@ final class RsWaEnrollAction implements RequiredActionProvider {
     static final String NOTE_PASSWORD = "rs-wa-enroll.password";
     /** ID pengguna sesudah nomor terikat di sesi ini (langkah tawaran kode pemulihan). */
     static final String NOTE_BOUND = "rs-wa-enroll.bound";
+    /** Stempel kredensial password saat mode RECOVERY ditetapkan (R1 kontrol 2, KEPUTUSAN-841). */
+    static final String NOTE_PASSWORD_STAMP = "rs-wa-enroll.pwd-stamp";
+    /** Aksi tingkat pengguna yang dibuang pada mode RECOVERY/BLOCKED (R1 kontrol 1, KEPUTUSAN-841). */
+    static final List<String> USER_ACTIONS_DROPPED = List.of(
+            UserModel.RequiredAction.UPDATE_PASSWORD.name(), UserModel.RequiredAction.CONFIGURE_RECOVERY_AUTHN_CODES.name());
     static final String RECOVERY_CODES_ACTION = UserModel.RequiredAction.CONFIGURE_RECOVERY_AUTHN_CODES.name();
 
     static final String PARAM_PASSWORD = "password";
@@ -76,6 +82,14 @@ final class RsWaEnrollAction implements RequiredActionProvider {
     static final String MSG_PHONE_INVALID = "rsWaEnrollNomorTidakValid";
     static final String MSG_PASSWORD_INVALID = "rsWaEnrollPasswordSalah";
     static final String MSG_BIND_FAILED = "rsWaEnrollGagalSimpan";
+    static final String MSG_LINK_EXPIRED = "rsWaEnrollKedaluwarsa";
+    /**
+     * Catatan sesi Keycloak 26.8.2 {@code AuthenticationManager.INVALIDATE_ACTION_TOKEN} (keycloak-services tidak di
+     * classpath provider): kunci token aksi {@code base64(userId).exp.nonce.actionId} yang dipasang sebelum handler
+     * token dan dibaca {@code finishedRequiredActions} untuk pemeriksaan kedaluwarsa ([SRC-1601], [SRC-1638]). Wajib
+     * diperiksa ulang setiap naik versi (TD-177).
+     */
+    static final String NOTE_ACTION_TOKEN_KEY = "INVALIDATE_ACTION_TOKEN";
 
     /** Langkah layar (atribut {@code rsWaStep} templat). */
     enum Step {
@@ -106,23 +120,47 @@ final class RsWaEnrollAction implements RequiredActionProvider {
      * Menetapkan mode sekali per sesi autentikasi. Pada mode {@link EnrollMode#BLOCKED} aksi sesi lain dibuang dan
      * rs-wa-enroll ditambahkan, sehingga tidak ada aksi lain (misalnya {@code UPDATE_PASSWORD} dari tautan yang tidak
      * berhak) yang berjalan sebelum penolakan, dan alur tidak dapat selesai.
+     *
+     * <p>R1 A32-T6 (KEPUTUSAN-841): pada setiap evaluasi dengan mode {@link EnrollMode#RECOVERY} atau {@link
+     * EnrollMode#BLOCKED}, aksi tingkat pengguna {@code UPDATE_PASSWORD} dan {@code CONFIGURE_RECOVERY_AUTHN_CODES}
+     * dibuang ({@link #dropUserActions}). Keycloak 26.8.2 mengevaluasi pemicu semua aksi sebelum menjalankan aksi di
+     * setiap putaran dan membaca daftar aksi pengguna sesudahnya, sehingga aksi pasangan admin tidak dapat berjalan
+     * sebelum rs-wa-enroll di sesi tautan pemulihan atau sesi yang ditolak. Saat mode RECOVERY ditetapkan, stempel
+     * kredensial password disimpan ({@link #NOTE_PASSWORD_STAMP}) dan diperiksa ulang sebelum password dan pengikatan.
      */
     @Override
     public void evaluateTriggers(RequiredActionContext ctx) {
         UserModel user = ctx.getUser();
         AuthenticationSessionModel as = ctx.getAuthenticationSession();
         dropKcAction(as);
-        if (user == null || as == null || as.getAuthNote(NOTE_MODE) != null) {
+        if (user == null || as == null) {
             return;
         }
+        EnrollMode m = EnrollMode.fromNote(as.getAuthNote(NOTE_MODE), user.getId());
+        if (as.getAuthNote(NOTE_MODE) == null) {
+            m = decideMode(as, user);
+        }
+        if (m == EnrollMode.RECOVERY || m == EnrollMode.BLOCKED) {
+            dropUserActions(ctx, user);
+        }
+    }
+
+    /** Menetapkan mode pertama kali di sesi ini (null bila rs-wa-enroll tidak berlaku). */
+    private static EnrollMode decideMode(AuthenticationSessionModel as, UserModel user) {
         Set<String> actions = new HashSet<>(as.getRequiredActions());
         boolean tokenForUser = user.getId() != null && user.getId().equals(as.getAuthNote(DefaultActionTokenKey.ACTION_TOKEN_USER_ID));
         EnrollMode m = EnrollMode.decide(tokenForUser, actions, user.isEnabled(), WaUser.resetPending(user::getFirstAttribute),
                 WaUser.verifiedPhone(user::getFirstAttribute) != null);
         if (m == null) {
-            return;
+            return null;
         }
         as.setAuthNote(NOTE_MODE, m.note(user.getId()));
+        if (m == EnrollMode.RECOVERY) {
+            String stamp = passwordStamp(user);
+            if (stamp != null) {
+                as.setAuthNote(NOTE_PASSWORD_STAMP, stamp);
+            }
+        }
         if (m == EnrollMode.BLOCKED) {
             for (String a : actions) {
                 if (!RsWaEnrollActionFactory.ID.equals(a)) {
@@ -131,6 +169,50 @@ final class RsWaEnrollAction implements RequiredActionProvider {
             }
             as.addRequiredAction(RsWaEnrollActionFactory.ID);
         }
+        return m;
+    }
+
+    /** Kontrol 1 R1: buang aksi tingkat pengguna yang dapat mengganti password atau faktor sebelum rs-wa-enroll. */
+    private void dropUserActions(RequiredActionContext ctx, UserModel user) {
+        Set<String> present = new HashSet<>();
+        user.getRequiredActionsStream().forEach(present::add);
+        boolean dropped = false;
+        for (String a : USER_ACTIONS_DROPPED) {
+            if (present.contains(a)) {
+                user.removeRequiredAction(a);
+                dropped = true;
+            }
+        }
+        if (dropped) {
+            events.error(ctx, user, "user_actions_dropped", Errors.NOT_ALLOWED);
+        }
+    }
+
+    /**
+     * Stempel kredensial password: ID dan {@code createdDate} (stempel ubah terakhir menurut Keycloak sendiri,
+     * {@code ResetCredentialEmail.getLastChangedTimestamp}); null bila tidak ada password. Bukan rahasia; hanya catatan
+     * sesi di server.
+     */
+    static String passwordStamp(UserModel user) {
+        return user.credentialManager().getStoredCredentialsByTypeStream(PasswordCredentialModel.TYPE)
+                .findFirst()
+                .map(c -> c.getId() + "@" + c.getCreatedDate())
+                .orElse(null);
+    }
+
+    /** Kontrol 2 R1: password tidak berubah sejak mode RECOVERY ditetapkan di sesi ini. */
+    private static boolean passwordUnchanged(AuthenticationSessionModel as, UserModel user) {
+        String saved = as.getAuthNote(NOTE_PASSWORD_STAMP);
+        return saved != null && saved.equals(passwordStamp(user));
+    }
+
+    /** Password berubah di tengah sesi pemulihan: sesi menjadi BLOCKED, nomor tidak diikat, pemulihan tetap menunggu. */
+    private void passwordChanged(RequiredActionContext ctx, UserModel user) {
+        AuthenticationSessionModel as = ctx.getAuthenticationSession();
+        as.setAuthNote(NOTE_MODE, EnrollMode.BLOCKED.note(user.getId()));
+        as.removeAuthNote(NOTE_PASSWORD);
+        events.error(ctx, user, "password_changed_in_session", Errors.NOT_ALLOWED);
+        ctx.challenge(ctx.form().setError(MSG_BLOCKED).createErrorPage(Response.Status.BAD_REQUEST));
     }
 
     /**
@@ -256,6 +338,10 @@ final class RsWaEnrollAction implements RequiredActionProvider {
             render(ctx, user, Step.PASSWORD, null);
             return;
         }
+        if (!passwordUnchanged(ctx.getAuthenticationSession(), user)) {
+            passwordChanged(ctx, user);
+            return;
+        }
         if (user.credentialManager().isValid(UserCredentialModel.password(password))) {
             ctx.getAuthenticationSession().setAuthNote(NOTE_PASSWORD, user.getId());
             render(ctx, user, step(ctx, user, EnrollMode.RECOVERY), null);
@@ -266,8 +352,34 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         render(ctx, user, Step.PASSWORD, new Fail(MSG_PASSWORD_INVALID, PARAM_PASSWORD));
     }
 
+    /**
+     * O5 (KEPUTUSAN-848, syarat review td192-ulang R4 "masa tenggang"): token aksi tautan ini sudah lewat {@code exp}.
+     * Keycloak memeriksa kedaluwarsa saat tautan dibuka dan baru lagi di {@code finishedRequiredActions}, sesudah semua
+     * aksi selesai ([SRC-1638] c-i); tanpa pemeriksaan ini tautan yang dibuka sebelum kedaluwarsa dapat mengikat nomor
+     * sesudahnya. Kunci tidak ada, rusak, atau milik pengguna lain = kedaluwarsa (gagal-tertutup).
+     */
+    static boolean linkExpired(AuthenticationSessionModel as, UserModel user, long nowSeconds) {
+        try {
+            DefaultActionTokenKey k = DefaultActionTokenKey.from(as.getAuthNote(NOTE_ACTION_TOKEN_KEY));
+            return k == null || k.getExp() == null || !user.getId().equals(k.getUserId()) || nowSeconds > k.getExp();
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    /** Tautan kedaluwarsa di tengah sesi: halaman galat tanpa kelanjutan, tantangan dibuang, nomor tidak diikat. */
+    private void linkExpiredPage(RequiredActionContext ctx, UserModel user) {
+        ctx.getAuthenticationSession().removeAuthNote(OtpEngine.NOTE_CHALLENGE);
+        events.error(ctx, user, "link_expired", Errors.EXPIRED_CODE);
+        ctx.challenge(ctx.form().setError(MSG_LINK_EXPIRED).createErrorPage(Response.Status.BAD_REQUEST));
+    }
+
     /** Kirim kode ke nomor yang diketik (bila ada) atau ke nomor pending. Nomor diketik baru disimpan bila terkirim. */
     private void send(RequiredActionContext ctx, UserModel user, EnrollMode m, String typed) {
+        if (linkExpired(ctx.getAuthenticationSession(), user, Time.currentTimeMillis() / 1000)) {
+            linkExpiredPage(ctx, user);
+            return;
+        }
         boolean ownInput = typed != null && !typed.isBlank();
         String recipient = ownInput ? PhoneId.normalizeLogin(typed) : WaUser.pendingPhone(user::getFirstAttribute);
         if (recipient == null) {
@@ -323,6 +435,14 @@ final class RsWaEnrollAction implements RequiredActionProvider {
 
     private void bind(RequiredActionContext ctx, UserModel user, EnrollMode m, String phone) {
         boolean recovery = m == EnrollMode.RECOVERY;
+        if (linkExpired(ctx.getAuthenticationSession(), user, Time.currentTimeMillis() / 1000)) {
+            linkExpiredPage(ctx, user);
+            return;
+        }
+        if (recovery && !passwordUnchanged(ctx.getAuthenticationSession(), user)) {
+            passwordChanged(ctx, user);
+            return;
+        }
         if (!notifier.bound(ctx.getSession(), ctx.getRealm(), user, PhoneId.hint(phone), recovery)) {
             // KEPUTUSAN-783/800: email pemberitahuan wajib; tanpa email nomor tidak diikat. Kode sudah terpakai.
             events.error(ctx, user, "notify_failed", Errors.EMAIL_SEND_FAILED);

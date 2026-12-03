@@ -1577,13 +1577,13 @@ async fn hr_in_company(
     .execute(app)
     .await
     .unwrap();
-    // Tautan aktivasi terkirim satu jam sebelum NOW: masih berlaku untuk login di sekitar NOW (KEPUTUSAN-832).
+    // Niat worker seperti di stack nyata (create_user lalu send_activation satu jam sebelum NOW).
     activation_sent(app, account, NOW - time::Duration::hours(1)).await;
     (account, company)
 }
 
 /// Niat worker IdP (ADR-030) seperti di stack nyata: `create_user` lalu `send_activation` (tujuan undangan HR)
-/// yang berhasil pada `sent_at` (waktu `succeeded`, acuan masa berlaku tautan KEPUTUSAN-832).
+/// yang berhasil pada `sent_at` (waktu `succeeded`; sejak O5, KEPUTUSAN-848, tidak lagi syarat aktivasi).
 async fn activation_sent(app: &PgPool, account: Uuid, sent_at: OffsetDateTime) {
     let create = new_id();
     let send = new_id();
@@ -2100,40 +2100,28 @@ async fn pending_hr_without_link(app: &PgPool, subject: &str) -> (Uuid, Uuid) {
     (id, company)
 }
 
-// trace: TD-192 review keamanan K1 (US-1903 AC2, KEPUTUSAN-759 butir c, KEPUTUSAN-783, KEPUTUSAN-832): login
-// berhasil di luar masa berlaku tautan aktivasi terakhir yang terkirim (mis. undangan kedaluwarsa yang dihidupkan
-// lewat "Lupa kata sandi") TIDAK mengaktifkan akun HR; E-10 hasil gagal `activation_link_expired` dicatat. Akun
-// tanpa tautan terkirim sama sekali juga tidak diaktifkan. Niat `send_activation` lebih baru yang masih berlaku
-// membuat login diterima, tetapi kasus `resent` disisipkan langsung ke DB: kirim ulang hanya terjangkau akun yang
-// belum pernah memasang kredensial (worker menolak `Credentialed`), dan belum ada jalur kirim ulang HR. Akun yang
-// tertolak `activation_link_expired` sudah berkredensial, jadi sampai TD-156/A32-T12/T14 hanya dapat dihapus lalu
-// diundang ulang (TD-198 butir 2, KEPUTUSAN-851). Login tepat di akhir masa berlaku masih diterima.
+// trace: TD-198, O5 (KEPUTUSAN-848, mencabut jendela 24 jam KEPUTUSAN-832): HR yang menyelesaikan tautan aktivasi
+// tepat waktu lalu login pertama kali lebih dari masa berlaku tautan sesudahnya tetap diaktifkan pada login itu
+// (E-10 hasil berhasil, perubahan status). Akun tanpa niat `send_activation` tercatat sama sekali juga diaktifkan:
+// niat tautan tidak lagi relevan untuk aktivasi.
+// Negatif "undangan kedaluwarsa dihidupkan lewat Lupa kata sandi tidak mengaktifkan akun" kini ditegakkan realm:
+// akun tanpa `rs_wa_phone` terverifikasi tidak dapat memasang password lewat atur ulang (penjaga mode reset) dan
+// tidak dapat login (gerbang), sehingga event LOGIN berhasil tidak pernah ada; dibuktikan `keycloak-check`
+// skenario 8 (TD-192 K1), merah tanpa penjaga (run B A32-T6).
 #[tokio::test]
-async fn login_after_the_activation_link_expired_does_not_activate_the_hr_account() {
+async fn login_long_after_the_activation_link_still_activates_the_hr_account() {
     let _serial = SERIAL.lock().await;
     let e = env().await;
-    let kc_expired = new_id().hyphenated().to_string();
-    let kc_never = new_id().hyphenated().to_string();
-    let kc_resent = new_id().hyphenated().to_string();
-    let kc_edge = new_id().hyphenated().to_string();
-    let lifespan = time::Duration::hours(24);
+    let kc_late = new_id().hyphenated().to_string();
+    let kc_no_intent = new_id().hyphenated().to_string();
     let login_at = NOW - time::Duration::seconds(60);
-    let (expired, company) = pending_hr_without_link(&e.app, &kc_expired).await;
-    activation_sent(
-        &e.app,
-        expired,
-        login_at - lifespan - time::Duration::seconds(1),
-    )
-    .await;
-    let (never, _) = pending_hr_without_link(&e.app, &kc_never).await;
-    let (resent, _) = pending_hr_without_link(&e.app, &kc_resent).await;
-    activation_sent(&e.app, resent, login_at - time::Duration::days(3)).await;
-    activation_sent(&e.app, resent, login_at - time::Duration::hours(2)).await;
-    let (edge, _) = pending_hr_without_link(&e.app, &kc_edge).await;
-    activation_sent(&e.app, edge, login_at - lifespan).await;
+    let (late, company) = pending_hr_without_link(&e.app, &kc_late).await;
+    // Tautan terkirim 3 hari sebelum login (masa berlaku tautan HR 24 jam, HR_ACTIVATION_LIFESPAN_SECONDS).
+    activation_sent(&e.app, late, login_at - time::Duration::days(3)).await;
+    let (no_intent, _) = pending_hr_without_link(&e.app, &kc_no_intent).await;
 
     let t = ms(login_at);
-    for kc in [&kc_expired, &kc_never, &kc_resent, &kc_edge] {
+    for kc in [&kc_late, &kc_no_intent] {
         push(
             &e.kc,
             "korporat",
@@ -2151,16 +2139,11 @@ async fn login_after_the_activation_link_expired_does_not_activate_the_hr_accoun
         .1
         .clone()
         .unwrap();
-    assert_eq!(report.written, 4);
+    assert_eq!(report.written, 2);
     l.release().await.unwrap();
 
-    for (id, want) in [
-        (expired, "pending_activation"),
-        (never, "pending_activation"),
-        (resent, "active"),
-        (edge, "active"),
-    ] {
-        assert_eq!(account_status(&e.app, id).await, want, "{id}");
+    for id in [late, no_intent] {
+        assert_eq!(account_status(&e.app, id).await, "active", "{id}");
     }
     let rows = outbox(&e.relay).await;
     let of = |id: Uuid| -> Vec<Value> {
@@ -2172,26 +2155,20 @@ async fn login_after_the_activation_link_expired_does_not_activate_the_hr_accoun
             .cloned()
             .collect()
     };
-    for refused in [expired, never] {
-        let ev = of(refused);
+    for ok in [late, no_intent] {
+        let ev = of(ok);
         assert_eq!(ev.len(), 1, "{ev:?}");
         assert_eq!(ev[0]["event_code"], "e_10");
-        assert_eq!(ev[0]["outcome"], "failure", "{ev:?}");
-        assert_eq!(ev[0]["outcome_reason_code"], "activation_link_expired");
-        assert!(ev[0]["after_values"]["status"].is_null(), "{ev:?}");
+        assert_eq!(ev[0]["outcome"], "success", "{ev:?}");
+        assert_eq!(ev[0]["after_values"]["status"], "active", "{ev:?}");
     }
     let tenant = company.to_string();
     audit_support::assert_corporate_events_clean(
-        &of(expired),
+        &of(late),
         &["e_10"],
         Some(&tenant),
-        &[HR_EMAIL, kc_expired.as_str()],
+        &[HR_EMAIL, kc_late.as_str()],
     );
-    for ok in [resent, edge] {
-        let ev = of(ok);
-        assert_eq!(ev.len(), 1, "{ev:?}");
-        assert_eq!(ev[0]["outcome"], "success", "{ev:?}");
-    }
 }
 
 // trace: TD-196 (review kode temuan 1 opsi b, KEPUTUSAN-835): setelah aktivasi commit, pengambil menimpa entri

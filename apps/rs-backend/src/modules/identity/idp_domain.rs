@@ -179,9 +179,13 @@ pub struct ActivationPlan {
     pub lifespan_seconds: u32,
 }
 
-/// Required action tautan aktivasi HR: verifikasi email, atur password, daftar TOTP (KEPUTUSAN-303: password
-/// dibuat saat membuka tautan, R1; US-1903 AC1 "password dan TOTP").
-pub const HR_ACTIVATION_ACTIONS: &[&str] = &["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"];
+/// Required action tautan aktivasi HR: verifikasi email, atur password, daftarkan nomor WhatsApp (KEPUTUSAN-303:
+/// password dibuat saat membuka tautan, R1). Sejak A32-T6 faktor kedua HR adalah kode WhatsApp (ADR-032 butir 2,
+/// KEPUTUSAN-843): `rs-wa-enroll` menggantikan `CONFIGURE_TOTP`, yang dimatikan di realm `korporat`. Urutan deploy:
+/// realm dulu, lalu backend, dalam satu rilis (`infra/keycloak/README.md`); backend ini ke realm lama ditolak 400
+/// karena `rs-wa-enroll` belum dikenal (gagal-tertutup). Aksi hanya lewat tautan email, tidak pernah di badan
+/// `POST users` (TD-182).
+pub const HR_ACTIVATION_ACTIONS: &[&str] = &["VERIFY_EMAIL", "UPDATE_PASSWORD", "rs-wa-enroll"];
 
 /// Masa berlaku tautan aktivasi HR: 24 jam, sama dengan undangan admin US-208 AC1
 /// (`ACTIVATION_INVITE_LIFESPAN_SECONDS`). PRD US-1901/US-1903/US-1904 tidak menyebut angka; nilai dikonfirmasi
@@ -575,7 +579,7 @@ mod tests {
         let p = activation_plan(IdpRealm::Korporat, IntentPurpose::HrInvitation).unwrap();
         assert_eq!(
             p.actions,
-            &["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"]
+            &["VERIFY_EMAIL", "UPDATE_PASSWORD", "rs-wa-enroll"]
         );
         assert_eq!(p.lifespan_seconds, 86_400);
         assert!(activation_plan(IdpRealm::Pasien, IntentPurpose::HrInvitation).is_none());
