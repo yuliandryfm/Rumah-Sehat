@@ -81,7 +81,7 @@ Tingkat ketelitian: T1 (autentikasi, sesi, dan MFA; konfigurasi realm Keycloak; 
 - Provider Java `rs-wa-otp-form` (autentikator) dan `rs-wa-enroll` (required action) dalam satu JAR, hanya dipasang di alur realm `korporat`.
 - Autentikator **tidak** membangkitkan kode dan tidak memegang kredensial pengirim. Isi dari `authenticate()`:
   - meminta tantangan ke `otp-relay` (butir 3);
-  - menyimpan MAC kode, salt, waktu kedaluwarsa, dan penghitung percobaan di catatan sesi autentikasi Keycloak (nama API diverifikasi saat task `[TIDAK DIKETAHUI]`). Catatan itu diperlakukan seperti kode: hanya di memori sesi autentikasi, tidak boleh dipersistenkan ke database atau dicatat di log. Apakah Keycloak 26.8.2 mempersistenkan catatan sesi autentikasi `[TIDAK DIKETAHUI]`; diuji (dump database dan pencarian log sesudah tantangan), dan bila ya, pilihan pengganti ditetapkan di A32-T4;
+  - menyimpan MAC kode, salt, waktu kedaluwarsa, dan penghitung percobaan di catatan sesi autentikasi Keycloak (**A32-T4:** `AuthenticationSessionModel.setAuthNote`/`getAuthNote`/`removeAuthNote`, satu catatan `rs-wa-otp.challenge`, diperiksa dengan javap atas keycloak-server-spi 26.8.2). Catatan itu diperlakukan seperti kode: hanya di memori sesi autentikasi, tidak boleh dipersistenkan ke database atau dicatat di log. **Diuji A32-T4 (2026-12-03):** saat halaman kode terbuka, `pg_dump --data-only` basis data Keycloak tidak memuat catatan itu, dan log Keycloak serta `otp-relay` tidak memuat kode, nomor, token pembawa, atau `K_host` (`keycloak-check ephemeral`, skenario kode WhatsApp);
   - menampilkan formulir.
 - Isi dari `action()`:
   - menormalkan masukan, menghitung MAC, dan membandingkan dalam waktu konstan;

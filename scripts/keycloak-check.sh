@@ -52,8 +52,11 @@ cd "$ROOT"
 COMPOSE_FILE="infra/local/compose.yaml"
 SINK_PORT=2526
 SES_PORT=18443
+# otp-relay uji (A32-T4): HTTPS di namespace jaringan Keycloak, nama otp-relay diarahkan ke 127.0.0.1.
+OTP_RELAY_PORT=18444
 SINK=""
 RELAY=""
+OTP_RELAY=""
 BAO=""
 KC_EPHEMERAL=""
 PG_EPHEMERAL=""
@@ -61,7 +64,7 @@ KERJA="$(mktemp -d)"
 
 bersihkan() {
   local c
-  for c in "$RELAY" "$SINK" "$BAO" "$KC_EPHEMERAL" "$PG_EPHEMERAL"; do
+  for c in "$RELAY" "$OTP_RELAY" "$SINK" "$BAO" "$KC_EPHEMERAL" "$PG_EPHEMERAL"; do
     if [ -n "$c" ]; then docker rm -f "$c" >/dev/null 2>&1 || true; fi
   done
   rm -rf "$KERJA"
@@ -212,7 +215,7 @@ else
     cd "$PKI"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 1 \
       -subj /CN=rs-uji-ca -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign
-    for nama in relay:DNS:email-relay ses:IP:127.0.0.1; do
+    for nama in relay:DNS:email-relay otprelay:DNS:otp-relay ses:IP:127.0.0.1; do
       berkas="${nama%%:*}"
       printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' \
         "${nama#*:}" >"$berkas.ext"
@@ -275,12 +278,18 @@ else
     cat "$KERJA/kc-image-isi.log" >&2
     exit 1
   fi
+  # Rahasia otp-relay dan autentikator rs-wa-otp-form (A32-T4, KEPUTUSAN-793): token pembawa dan K_host sama di
+  # kedua sisi; kode tetap acak per run (pengirim static, DEPLOY_ENV=local), bukan contoh terbitan A1B2C3.
+  KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN="$(acak)"
+  KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY="$(python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
+  OTP_STATIC_CODE="$(python3 -c 'import secrets, string; a = string.ascii_uppercase + string.digits; print("".join(secrets.choice(a) for _ in range(6)))')"
+  export KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY OTP_STATIC_CODE
   echo "==> PostgreSQL basis data Keycloak sekali pakai ($IMG_PG)"
   KC_DB_PASSWORD="$(acak)"
   export KC_DB_PASSWORD
   # Pemilik namespace jaringan: port Keycloak dipublikasikan di sini; `email-relay` diarahkan ke 127.0.0.1 namespace.
   POSTGRES_PASSWORD="$KC_DB_PASSWORD" docker run -d --name "$PG_EPHEMERAL" -p 127.0.0.1::8080 \
-    --add-host email-relay:127.0.0.1 -e POSTGRES_PASSWORD -e POSTGRES_USER=keycloak -e POSTGRES_DB=keycloak \
+    --add-host email-relay:127.0.0.1 --add-host otp-relay:127.0.0.1 -e POSTGRES_PASSWORD -e POSTGRES_USER=keycloak -e POSTGRES_DB=keycloak \
     "$IMG_PG" -c listen_addresses=127.0.0.1 >/dev/null
   siap=""
   for _ in $(seq 1 60); do
@@ -305,6 +314,11 @@ else
     -e KC_DB_URL=jdbc:postgresql://127.0.0.1:5432/keycloak -e KC_DB_USERNAME=keycloak -e KC_DB_PASSWORD \
     -e KC_TRUSTSTORE_PATHS=/opt/keycloak/conf/truststores \
     -e RS_KC_KORPORAT_DAFTAR_URL=http://127.0.0.1:3002/daftar \
+    -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__DEPLOY_ENV=local \
+    -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_URL="https://otp-relay:$OTP_RELAY_PORT/otp/v1/challenges" \
+    -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_CA_FILE=/opt/keycloak/conf/truststores/rs-uji-ca.pem \
+    -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY \
+    -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY_ID=uji-1 \
     -v "$PKI/ca.pem:/opt/keycloak/conf/truststores/rs-uji-ca.pem:ro" \
     "$IMG_KC" start --optimized --http-enabled=true --hostname-strict=false >/dev/null
   PORT="$(docker port "$NS" 8080/tcp | sed -n 's/^127\.0\.0\.1:\([0-9]*\)$/\1/p' | sed -n '1p')"
@@ -393,7 +407,9 @@ else
     sleep 1
   done
   if [ -z "$siap" ] || ! docker exec -e BAO_ADDR=http://127.0.0.1:8200 -e BAO_TOKEN -e SES_TIRUAN_KEY_ID -e SES_TIRUAN_SECRET \
-    "$BAO" sh -c 'bao kv put secret/ruang-sehat/ses/email-relay access_key_id="$SES_TIRUAN_KEY_ID" secret_access_key="$SES_TIRUAN_SECRET"' \
+    -e OTP_BEARER="$KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN" -e OTP_MAC_KEY="$KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY" \
+    "$BAO" sh -c 'bao kv put secret/ruang-sehat/ses/email-relay access_key_id="$SES_TIRUAN_KEY_ID" secret_access_key="$SES_TIRUAN_SECRET" &&
+      bao kv put secret/ruang-sehat/otp-relay bearer="$OTP_BEARER" mac_key="$OTP_MAC_KEY" mac_key_id=uji-1' \
     >/dev/null; then
     echo "GAGAL: OpenBao dev tidak siap atau kunci SES tidak tertulis" >&2
     docker logs --tail 20 "$BAO" >&2 || true
@@ -430,8 +446,25 @@ else
     docker logs --tail 20 "$RELAY" >&2 || true
     exit 1
   fi
+  # otp-relay (A32-T3) untuk autentikator rs-wa-otp-form (A32-T4): pengirim static, kode tetap acak per run.
+  echo "==> otp-relay (rs-backend otp-relay, namespace jaringan Keycloak, otp-relay:$OTP_RELAY_PORT)"
+  OTP_RELAY="rs-kc-otp-relay-$$-$RANDOM"
+  OPENBAO_TOKEN="$BAO_TOKEN" docker run -d --name "$OTP_RELAY" --network "container:$NS" --user "$UJI_UID" \
+    -v "$RELAY_BIN:/relay/rs-backend:ro" -v "$PKI:/pki:ro" \
+    -e LOG_LEVEL=info -e DEPLOY_ENV=local -e OTP_SENDER=static -e OTP_STATIC_CODE \
+    -e OTP_RELAY_BIND="127.0.0.1:$OTP_RELAY_PORT" -e OTP_RELAY_GLOBAL_PER_MINUTE=1000 \
+    -e OTP_RELAY_TLS_CERT_FILE=/pki/otprelay.pem -e OTP_RELAY_TLS_KEY_FILE=/pki/otprelay.key \
+    -e OPENBAO_ADDR=http://127.0.0.1:8200 -e OPENBAO_TOKEN -e OTP_RELAY_KV_PATH=ruang-sehat/otp-relay \
+    --entrypoint /relay/rs-backend "$IMG_PG" otp-relay >/dev/null
+  if ! tunggu_log "$OTP_RELAY" "mfa_relay_started" 60; then
+    echo "GAGAL: otp-relay tidak siap; log:" >&2
+    docker logs --tail 20 "$OTP_RELAY" >&2 || true
+    exit 1
+  fi
   export KC_CHECK_EMAIL_MODE=relay KC_CHECK_RELAY_CONTAINER="$RELAY" KC_CHECK_KC_CONTAINER="$KC" \
-    KC_CHECK_SES_CONFIG_SET=rs-keycloak-uji
+    KC_CHECK_SES_CONFIG_SET=rs-keycloak-uji KC_CHECK_OTP_RELAY_CONTAINER="$OTP_RELAY" KC_CHECK_PG_CONTAINER="$PG_EPHEMERAL" \
+    KC_CHECK_OTP_CODE="$OTP_STATIC_CODE" KC_CHECK_OTP_TOKEN="$KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN" \
+    KC_CHECK_OTP_MAC_KEY="$KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY"
 fi
 
 export KC_CHECK_SINK_CONTAINER="$SINK" KC_CHECK_SINK_PORT="$SINK_PORT"

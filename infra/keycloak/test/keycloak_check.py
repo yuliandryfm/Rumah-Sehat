@@ -2316,6 +2316,254 @@ def cek_undangan_hr(realm):
         pulihkan_smtp(realm, asli)
 
 
+# ---------------------------------------------------------------------- kode WhatsApp rs-wa-otp-form (A32-T4)
+
+OTP_KODE = os.environ.get("KC_CHECK_OTP_CODE") if EMAIL_MODE == "relay" else None
+OTP_RELAY = os.environ.get("KC_CHECK_OTP_RELAY_CONTAINER") if EMAIL_MODE == "relay" else None
+PG_KC = os.environ.get("KC_CHECK_PG_CONTAINER") if EMAIL_MODE == "relay" else None
+OTP_RAHASIA = [v for v in (os.environ.get("KC_CHECK_OTP_TOKEN"), os.environ.get("KC_CHECK_OTP_MAC_KEY")) if v]
+
+
+def nomor_uji():
+    """Nomor sintetis acak bentuk simpan +628...; satu per user agar batas per nomor relay tidak tercapai."""
+    return "+62812" + "".join(secrets.choice("0123456789") for _ in range(8))
+
+
+def jumlah_tantangan_relay():
+    """Jumlah permintaan tantangan yang dicatat otp-relay (event keamanan mfa_challenge, tanpa nomor)."""
+    r = docker_out("logs", OTP_RELAY)
+    return (r.stdout + r.stderr).count('"mfa_challenge"') or (r.stdout + r.stderr).count("mfa_challenge")
+
+
+def tunggu_relay_otp(jumlah_start):
+    """Tunggu sampai log otp-relay memuat `jumlah_start` baris mfa_relay_started dan kontainer berjalan."""
+    for _ in range(60):
+        r = docker_out("logs", OTP_RELAY)
+        if (r.stdout + r.stderr).count("mfa_relay_started") >= jumlah_start and docker_out("inspect", "-f", "{{.State.Running}}", OTP_RELAY).stdout.strip() == "true":
+            return True
+        time.sleep(1)
+    return False
+
+
+def kirim_kode_wa(b, r, kode, ekstra=None):
+    f = k.Page(r.body).form("kc-rs-wa-otp-form")
+    if not f:
+        raise RuntimeError("formulir kode WhatsApp tidak ditemukan")
+    time.sleep(JEDA)
+    data = dict(f["inputs"], otp=kode)
+    data.update(ekstra or {})
+    return f["action"], data, ikuti(b, b.open(f["action"], data))
+
+
+def eksekusi_dari(r, form_id):
+    f = k.Page(r.body).form(form_id)
+    if not f:
+        return None
+    return urllib.parse.parse_qs(urllib.parse.urlsplit(f["action"]).query).get("execution", [None])[0]
+
+
+def cek_wa_otp(realm):
+    """A32-T4 (ADR-032 butir 3 dan 4, KEPUTUSAN-757, 760, 761, 762) atas Keycloak dan otp-relay nyata. Alur uji
+    sementara (password, rs-wa-gate, rs-wa-otp-form) diikat ke klien uji lewat override alur, sehingga alur browser
+    realm tidak berubah; profil pengguna sementara mengizinkan atribut tak terkelola (atribut resmi milik A32-T6).
+    Semua dipulihkan di akhir."""
+    print(f"== [{realm}] kode WhatsApp rs-wa-otp-form dan gerbang rs-wa-gate (A32-T4)")
+    tag = secrets.token_hex(3)
+    alias = f"t31-wa-{tag}"
+    redirect = "http://127.0.0.1/uji-wa-callback"
+    profil_asli = ADMIN.get(f"{realm}/users/profile")
+    klien_id = None
+    try:
+        r = ADMIN.call("PUT", f"{realm}/users/profile", dict(profil_asli, unmanagedAttributePolicy="ADMIN_EDIT"))
+        if not periksa(r.status == 200, f"[{realm}] profil pengguna sementara menerima atribut rs_wa_*", f"HTTP {r.status}"):
+            return
+        r = ADMIN.call("POST", f"{realm}/authentication/flows",
+                       {"alias": alias, "providerId": "basic-flow", "topLevel": True, "builtIn": False, "description": "uji A32-T4"})
+        if not periksa(r.status == 201, f"[{realm}] alur uji dibuat", f"HTTP {r.status} {r.body[:200]}"):
+            return
+        for prov in ("auth-username-password-form", "rs-wa-gate", "rs-wa-otp-form"):
+            r = ADMIN.call("POST", f"{realm}/authentication/flows/{alias}/executions/execution", {"provider": prov})
+            if not periksa(r.status == 201, f"[{realm}] eksekusi {prov} terdaftar di alur uji (provider termuat)", f"HTTP {r.status} {r.body[:200]}"):
+                return
+        exe = flow_exec(realm, alias)
+        for e in exe:
+            ADMIN.call("PUT", f"{realm}/authentication/flows/{alias}/executions", dict(e, requirement="REQUIRED"))
+        exe = flow_exec(realm, alias)
+        id_eks = {e["providerId"]: e["id"] for e in exe}
+        periksa([e["providerId"] for e in exe] == ["auth-username-password-form", "rs-wa-gate", "rs-wa-otp-form"]
+                and all(e["requirement"] == "REQUIRED" for e in exe),
+                f"[{realm}] alur uji: password, gerbang, kode WhatsApp, semua REQUIRED", str([(e['providerId'], e['requirement']) for e in exe]))
+        prov = {p["id"]: p for p in ADMIN.get(f"{realm}/authentication/authenticator-providers")}
+        periksa("rs-wa-otp-form" in prov and "rs-wa-gate" in prov, f"[{realm}] kedua autentikator terdaftar di Keycloak")
+        flow_id = next(f["id"] for f in ADMIN.get(f"{realm}/authentication/flows") if f["alias"] == alias)
+        r = ADMIN.call("POST", f"{realm}/clients", {
+            "clientId": alias, "publicClient": True, "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
+            "redirectUris": [redirect], "attributes": {"pkce.code.challenge.method": "S256"},
+            "authenticationFlowBindingOverrides": {"browser": flow_id}})
+        if not periksa(r.status == 201, f"[{realm}] klien uji dengan override alur browser dibuat", f"HTTP {r.status}"):
+            return
+        klien_id = r.location.rsplit("/", 1)[1]
+        kl = {"client_id": alias, "redirect": redirect, "secret": None}
+
+        def kode_klien(r):
+            if r.status in (302, 303) and (r.location or "").startswith(redirect):
+                return urllib.parse.parse_qs(urllib.parse.urlsplit(r.location).query).get("code", [None])[0]
+            return None
+
+        def user(nama, **attr):
+            u = UserUji(realm, nama)
+            rep = ADMIN.get(f"{realm}/users/{u.id}")
+            rep["attributes"] = {a: [v] for a, v in attr.items() if v is not None}
+            r = ADMIN.call("PUT", f"{realm}/users/{u.id}", rep)
+            if r.status != 204:
+                raise RuntimeError(f"atribut user uji tidak tersimpan: HTTP {r.status}")
+            simpan = ADMIN.get(f"{realm}/users/{u.id}").get("attributes") or {}
+            if any(simpan.get(a) != [v] for a, v in attr.items() if v is not None):
+                raise RuntimeError("atribut user uji tidak terbaca kembali")
+            return u
+
+        def sampai_kode(u):
+            b, verifier, r = mulai(realm, klien=kl)
+            r = kirim_password(b, r, u.email, u.password)
+            return b, verifier, r
+
+        # 1. Jalur benar: kode dari relay, petunjuk 4 digit, kode otorisasi, token.
+        nomor = nomor_uji()
+        u = user("wa-ok", rs_wa_phone=nomor)
+        sebelum = jumlah_tantangan_relay()
+        b, verifier, r = sampai_kode(u)
+        halaman_kode = r.body
+        periksa(k.Page(r.body).form("kc-rs-wa-otp-form") is not None and kode_klien(r) is None,
+                f"[{realm}] password benar berhenti di halaman kode WhatsApp, tanpa kode otorisasi")
+        periksa(nomor[-4:] in r.body and nomor not in r.body and nomor[3:] not in r.body,
+                f"[{realm}] halaman kode hanya menampilkan 4 digit terakhir nomor")
+        periksa(jumlah_tantangan_relay() == sebelum + 1, f"[{realm}] tepat satu tantangan diminta ke otp-relay saat halaman kode dibuka")
+        _, _, r2 = kirim_kode_wa(b, r, "", {"resend": "1"})
+        periksa(jumlah_tantangan_relay() == sebelum + 1 and "detik" in r2.body and k.Page(r2.body).form("kc-rs-wa-otp-form") is not None,
+                f"[{realm}] kirim ulang dalam 60 detik ditolak sebelum relay dipanggil (KEPUTUSAN-760)")
+        aksi, data, r = kirim_kode_wa(b, r2, OTP_KODE.lower())
+        code = kode_klien(r)
+        periksa(code is not None, f"[{realm}] kode benar (huruf kecil dinormalisasi) menerbitkan kode otorisasi", f"HTTP {r.status}")
+        if code:
+            t = tukar_kode(realm, code, verifier, klien=kl)
+            periksa(t.status == 200, f"[{realm}] kode otorisasi ditukar dengan token", f"HTTP {t.status}")
+        # 2. Replay: kiriman kode yang sama diulang sesudah berhasil tidak menerbitkan kode baru.
+        time.sleep(JEDA)
+        r = ikuti(b, b.open(aksi, data))
+        periksa(kode_klien(r) is None, f"[{realm}] kiriman kode yang sudah dipakai diulang tidak menerbitkan kode otorisasi (replay)", f"HTTP {r.status}")
+
+        # 3. Kode salah lalu benar: dihitung brute force kategori otp, login berhasil mereset hitungan.
+        u = user("wa-salah", rs_wa_phone=nomor_uji())
+        b, verifier, r = sampai_kode(u)
+        _, _, r = kirim_kode_wa(b, r, "ZZZZZZ" if OTP_KODE != "ZZZZZZ" else "YYYYYY")
+        periksa(k.Page(r.body).form("kc-rs-wa-otp-form") is not None and kode_klien(r) is None
+                and "Kode tidak sesuai atau sudah tidak berlaku" in k.unescape(r.body),
+                f"[{realm}] kode salah ditolak dengan pesan kode, tetap di halaman kode")
+        time.sleep(1)
+        periksa(percobaan_gagal(realm, u.id).get("numFailures") == 1, f"[{realm}] kode salah dihitung brute force (failureChallenge, kategori otp)")
+        ev = ADMIN.get(f"{realm}/events?type=LOGIN_ERROR&user={u.id}&max=10") or []
+        periksa(any(e.get("error") == "invalid_user_credentials" and (e.get("details") or {}).get("rs_wa_reason") == "wrong" for e in ev),
+                f"[{realm}] event LOGIN_ERROR invalid_user_credentials dengan alasan wrong", str([(e.get('error'), e.get('details')) for e in ev][:3]))
+        _, _, r = kirim_kode_wa(b, r, OTP_KODE)
+        periksa(kode_klien(r) is not None, f"[{realm}] kode benar sesudah satu kode salah masih diterima")
+        time.sleep(1)
+        periksa(percobaan_gagal(realm, u.id).get("numFailures") == 0, f"[{realm}] login berhasil mereset hitungan gagal")
+
+        # 4. Lima kode salah: akun terkunci sementara (maxTemporaryLockouts 0, permanentLockout false), kode benar ditolak.
+        u = user("wa-kunci", rs_wa_phone=nomor_uji())
+        b, verifier, r = sampai_kode(u)
+        for _ in range(5):
+            _, _, r = kirim_kode_wa(b, r, "ZZZZZZ" if OTP_KODE != "ZZZZZZ" else "YYYYYY")
+        time.sleep(1)
+        bf = percobaan_gagal(realm, u.id)
+        periksa(bf.get("disabled") is True and bf.get("numFailures") == 5, f"[{realm}] 5 kode WhatsApp salah mengunci akun (brute force Keycloak)", str(bf))
+        periksa(ADMIN.get(f"{realm}/users/{u.id}").get("enabled") is True, f"[{realm}] kunci sementara, bukan nonaktif permanen (maxTemporaryLockouts 0)")
+        if k.Page(r.body).form("kc-rs-wa-otp-form"):
+            _, _, r = kirim_kode_wa(b, r, OTP_KODE)
+        periksa(kode_klien(r) is None, f"[{realm}] saat terkunci kode benar tidak menerbitkan kode otorisasi")
+        b, verifier, r = sampai_kode(u)
+        periksa(kode_klien(r) is None and k.Page(r.body).form("kc-rs-wa-otp-form") is None and pesan_galat(r) == PESAN_SERAGAM,
+                f"[{realm}] akun terkunci: password benar tidak menuju halaman kode, pesan seragam", repr(pesan_galat(r)))
+
+        # 5. Gerbang (KEPUTUSAN-762): tanpa nomor terverifikasi, hanya nomor pending, atau pemulihan menunggu.
+        acuan = UserUji(realm, "wa-acuan")
+        b, _, r = mulai(realm, klien=kl)
+        r = kirim_password(b, r, acuan.email, "Salah-" + secrets.token_hex(6))
+        halaman = {"password salah": r}
+        eks_password = eksekusi_dari(r, "kc-form-login")
+        periksa(eks_password == id_eks["auth-username-password-form"], f"[{realm}] acuan: formulir password salah menunjuk eksekusi password")
+        kasus = {
+            "tanpa nomor": {},
+            "hanya nomor pending": {"rs_wa_phone_pending": nomor_uji()},
+            "pemulihan menunggu": {"rs_wa_phone": nomor_uji(), "rs_wa_reset_pending": "1"},
+        }
+        alasan = {"tanpa nomor": "not_enrolled", "hanya nomor pending": "not_enrolled", "pemulihan menunggu": "reset_pending"}
+        for nama, attr in kasus.items():
+            g = user("wa-gerbang", **attr)
+            sebelum = jumlah_tantangan_relay()
+            b, _, r = mulai(realm, klien=kl)
+            r = kirim_password(b, r, g.email, g.password)
+            halaman[nama] = r
+            periksa(r.status == halaman["password salah"].status and kode_klien(r) is None and pesan_galat(r) == PESAN_SERAGAM,
+                    f"[{realm}] gerbang '{nama}': status dan pesan sama dengan password salah", f"HTTP {r.status} {pesan_galat(r)!r}")
+            periksa(eksekusi_dari(r, "kc-form-login") == eks_password,
+                    f"[{realm}] gerbang '{nama}': parameter execution menunjuk eksekusi password, bukan gerbang (762 a)")
+            periksa(r.status != 400 and "kc-rs-wa-otp-form" not in r.body, f"[{realm}] gerbang '{nama}': bukan halaman 400 dan bukan halaman kode (762 e)")
+            time.sleep(1)
+            periksa(percobaan_gagal(realm, g.id).get("numFailures") == 1, f"[{realm}] gerbang '{nama}': dihitung brute force seperti password salah (762 b)")
+            periksa(jumlah_tantangan_relay() == sebelum, f"[{realm}] gerbang '{nama}': otp-relay tidak dipanggil")
+            ev = ADMIN.get(f"{realm}/events?type=LOGIN_ERROR&user={g.id}&max=10") or []
+            periksa(any((e.get("details") or {}).get("rs_wa_gate") == alasan[nama] and e.get("error") == "invalid_user_credentials" for e in ev)
+                    and not any("+62" in json.dumps(e) for e in ev),
+                    f"[{realm}] gerbang '{nama}': alasan hanya di event, tanpa nomor (762 d)", str([e.get('details') for e in ev][:2]))
+            # (c) sesi tidak menyimpan pengguna: formulir berikutnya adalah formulir password biasa.
+            r = kirim_password(b, r, g.email, "Salah-" + secrets.token_hex(6))
+            periksa(k.Page(r.body).form("kc-form-login") is not None and pesan_galat(r) == PESAN_SERAGAM,
+                    f"[{realm}] gerbang '{nama}': sesudahnya alur mulai dari password lagi (762 c)")
+        cek_dom_seragam(realm, halaman)
+
+        # 6. Catatan sesi tidak dipersistenkan; log dan basis data tanpa kode, MAC, token, atau nomor uji.
+        u = user("wa-jejak", rs_wa_phone=nomor_uji())
+        nomor_jejak = ADMIN.get(f"{realm}/users/{u.id}")["attributes"]["rs_wa_phone"][0]
+        b, verifier, r = sampai_kode(u)
+        dump = subprocess.run(["docker", "exec", PG_KC, "pg_dump", "-h", "127.0.0.1", "-U", "keycloak", "-d", "keycloak", "--data-only"],
+                              capture_output=True, text=True)
+        periksa(dump.returncode == 0 and "rs-wa-otp.challenge" not in dump.stdout and "rs-wa-otp.last-sent" not in dump.stdout,
+                f"[{realm}] catatan tantangan (MAC, salt) tidak ada di basis data Keycloak saat halaman kode terbuka", f"rc={dump.returncode}")
+        log_kc = docker_out("logs", KC_CONTAINER)
+        log_relay = docker_out("logs", OTP_RELAY)
+        semua_log = log_kc.stdout + log_kc.stderr + log_relay.stdout + log_relay.stderr
+        bocor = [n for n, v in (("kode", OTP_KODE), ("nomor", nomor_jejak), ("nomor tanpa +", nomor_jejak[1:]), ("nomor pertama", nomor))
+                 if v in semua_log] + [f"rahasia{i}" for i, v in enumerate(OTP_RAHASIA) if v in semua_log]
+        periksa(bocor == [], f"[{realm}] log Keycloak dan otp-relay tanpa kode, nomor, token pembawa, atau K_host", str(bocor))
+        periksa("rs-wa-otp-form: siap" in log_kc.stdout + log_kc.stderr,
+                f"[{realm}] provider membaca opsi SPI dari variabel lingkungan KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__* (KEPUTUSAN-793)")
+        ev = ADMIN.get(f"{realm}/events?user={u.id}&max=50") or []
+        periksa(not any(OTP_KODE in json.dumps(e) or "+62" in json.dumps(e) for e in ev), f"[{realm}] event tanpa kode dan nomor")
+
+        # 7. Relay mati: halaman kode menampilkan "belum terkirim", tidak ada jalan pintas; relay hidup lagi sesudahnya.
+        u = user("wa-relaymati", rs_wa_phone=nomor_uji())
+        r_log = docker_out("logs", OTP_RELAY)
+        start_awal = (r_log.stdout + r_log.stderr).count("mfa_relay_started")
+        docker_out("stop", "-t", "2", OTP_RELAY)
+        try:
+            b, verifier, r = sampai_kode(u)
+            periksa(k.Page(r.body).form("kc-rs-wa-otp-form") is not None and "Kode belum dapat dikirim" in k.unescape(r.body)
+                    and kode_klien(r) is None, f"[{realm}] relay mati: halaman kode dengan pesan belum terkirim, tanpa kode otorisasi")
+            _, _, r = kirim_kode_wa(b, r, OTP_KODE)
+            periksa(kode_klien(r) is None, f"[{realm}] relay mati: kode tetap demo pun ditolak (gagal-tertutup, tanpa tantangan aktif)")
+        finally:
+            docker_out("start", OTP_RELAY)
+            periksa(tunggu_relay_otp(start_awal + 1), f"[{realm}] otp-relay hidup lagi sesudah uji relay mati")
+    finally:
+        if klien_id:
+            ADMIN.call("DELETE", f"{realm}/clients/{klien_id}")
+        flows = [f for f in ADMIN.get(f"{realm}/authentication/flows") if f["alias"] == alias]
+        for f in flows:
+            ADMIN.call("DELETE", f"{realm}/authentication/flows/{f['id']}")
+        ADMIN.call("PUT", f"{realm}/users/profile", profil_asli)
+
+
 def jalankan(nama, fungsi, *args):
     """Satu skenario; galat tak terduga dihitung GAGAL tanpa menghentikan skenario lain."""
     try:
@@ -2371,6 +2619,10 @@ def main():
             jalankan(f"[{realm}] penguncian dan pesan", cek_penguncian_dan_pesan, realm)
             jalankan(f"[{realm}] OTP salah dikunci", cek_otp_dan_kode_pemulihan_salah_dikunci, realm)
             jalankan(f"[{realm}] batal pendaftaran TOTP", cek_batal_pendaftaran_totp, realm)
+            if realm == "korporat" and EMAIL_MODE == "relay":
+                jalankan(f"[{realm}] kode WhatsApp", cek_wa_otp, realm)
+            elif realm == "korporat":
+                print(f"== [{realm}] kode WhatsApp rs-wa-otp-form: hanya mode ephemeral (butuh otp-relay)")
         jalankan("[uji] pasca-kunci", cek_pasca_kunci)
     finally:
         for realm, uid in USER_UJI:

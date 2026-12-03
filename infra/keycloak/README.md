@@ -38,6 +38,16 @@ Mode `ephemeral` menguji jalur email ADR-026 end-to-end tanpa AWS: Keycloak (rea
 - Rencana, belum ada: opsi runtime staging dan production (hostname, header proxy di belakang Caddy, TLS) di A32-T9/EN-15; build image di CI, pemindaian Trivy/osv, push GHCR, rujukan digest, dan tanda tangan cosign di EN-15 untuk semua image (KEPUTUSAN-791, TD-171).
 - Build image butuh jaringan ke Maven Central (artefak diperiksa daftar checksum) dan registry image dasar.
 
+## Autentikator kode WhatsApp (A32-T4)
+
+Provider `rs-wa-otp` memuat dua autentikator (ADR-032 butir 3 dan 4). Keduanya belum dipasang di alur realm mana pun; pemasangan di realm `korporat` milik A32-T6. Sampai saat itu hanya `keycloak-check ephemeral` yang memakainya, lewat alur uji sementara yang diikat ke klien uji (override alur browser), sehingga alur realm tidak berubah.
+
+- `rs-wa-gate` (REQUIRED sesudah password, KEPUTUSAN-762): akun tanpa `rs_wa_phone` terverifikasi, hanya dengan `rs_wa_phone_pending`, atau dengan `rs_wa_reset_pending` ditolak persis seperti password salah. Alur diulang (`resetFlow`) dan formulir password dirender autentikator password dengan pesan `invalidUserMessage`, lewat catatan sesi internal `fwMessageError` milik `AuthenticationProcessor` Keycloak 26.8.2 (wajib diperiksa ulang setiap naik versi; `keycloak-check` gagal bila pesan, status, DOM, atau parameter `execution` berbeda dari password salah). Kegagalan dihitung brute force kategori `password`; alasan hanya di detail event `rs_wa_gate`.
+- `rs-wa-otp-form` (kategori referensi `otp`, KEPUTUSAN-761): meminta tantangan ke `otp-relay`, menyimpan satu catatan sesi `rs-wa-otp.challenge` (ID tantangan, salt, MAC, ID kunci, kedaluwarsa, penghitung salah; tanpa kode dan nomor), memeriksa kode dengan MAC waktu-konstan, menghapus catatan saat berhasil (sekali pakai), sesudah 5 kode salah, atau saat kedaluwarsa. Kode salah memakai `failureChallenge`, jadi dihitung brute force realm. Kirim ulang lewat tombol, jeda 60 detik diperiksa sebelum relay dipanggil (KEPUTUSAN-760). Relay mati, waktu habis, jawaban salah bentuk, ID kunci tidak dikenal, atau pengirim `static` di luar `local`/`staging` menampilkan "Kode belum dapat dikirim" tanpa jalan pintas. `configuredFor` hanya membaca `rs_wa_phone`; `isUserSetupAllowed` false.
+- Konfigurasi (KEPUTUSAN-793): opsi SPI `spi-authenticator--rs-wa-otp-form--<opsi>`, lokal dan di `keycloak-check` lewat variabel `KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__<OPSI>` (pemetaan dan penyamaran nilai di `kc.sh show-config` diperiksa 2026-12-03): `DEPLOY_ENV` (`local`/`staging`; lainnya production), `RELAY_URL` (`https://`), `RELAY_CA_FILE`, `RELAY_TOKEN`, `MAC_KEY_ID`, `MAC_KEY`, opsional `MAC_KEY_PREVIOUS_ID`/`MAC_KEY_PREVIOUS` selama rotasi. Konfigurasi tidak sah tidak menggagalkan start; log hanya menyebut nama opsi. Penyerahan di staging dan production milik A32-T9.
+- TLS ke relay (KEPUTUSAN-794): klien `java.net.http` yang hanya memercayai CA `RELAY_CA_FILE`, verifikasi nama host bawaan, TLSv1.3, tanpa proxy dan pengalihan, batas 7 detik, badan jawaban maksimal 2048 byte.
+- Templat `themes/ruang-sehat-korporat/login/login-rs-wa-otp.ftl` fungsional; tata letak final, hitung mundur, dan teks milik A32-T8.
+
 ## Isi kedua realm
 
 Sama di `pasien` dan `admin`, kecuali batas sesi dan klien:

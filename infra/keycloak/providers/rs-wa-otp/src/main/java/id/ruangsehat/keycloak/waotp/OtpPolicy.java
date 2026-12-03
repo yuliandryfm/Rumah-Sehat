@@ -1,0 +1,33 @@
+package id.ruangsehat.keycloak.waotp;
+
+import java.time.Duration;
+
+/** Parameter OTP di sisi Keycloak (ADR-032 butir 3 dan 5, KEPUTUSAN-463). */
+final class OtpPolicy {
+    /** Kode salah per tantangan; yang kelima membatalkan tantangan. */
+    static final int MAX_FAILURES_PER_CODE = 5;
+    /** Jeda kirim ulang, dicek sebelum relay dipanggil. */
+    static final long RESEND_COOLDOWN_MILLIS = 60_000L;
+    /** Batas waktu Keycloak ke relay, dari sambung sampai badan jawaban. */
+    static final Duration RELAY_TIMEOUT = Duration.ofSeconds(7);
+    /** Umur kode maksimum yang diterima dari relay (detik). */
+    static final long MAX_EXPIRES_IN_S = 300L;
+    /** Bahasa pesan kode; hanya {@code id} (ADR-032 butir 3). */
+    static final String LOCALE = "id";
+    /** Kategori referensi brute force (KEPUTUSAN-761): kode salah menambah hitungan gagal primer dan sekunder. */
+    static final String REFERENCE_CATEGORY = "otp";
+
+    private OtpPolicy() {}
+
+    /** Sisa jeda kirim ulang (ms), 0 bila boleh kirim. {@code lastSentMillis} null = belum pernah kirim di sesi ini. */
+    static long resendWaitMillis(Long lastSentMillis, long nowMillis) {
+        if (lastSentMillis == null) {
+            return 0;
+        }
+        if (lastSentMillis > nowMillis) {
+            // Jam mundur dihitung sebagai baru saja kirim: lebih ketat, tidak membuka kirim ulang beruntun.
+            return RESEND_COOLDOWN_MILLIS;
+        }
+        return Math.max(0, lastSentMillis + RESEND_COOLDOWN_MILLIS - nowMillis);
+    }
+}
