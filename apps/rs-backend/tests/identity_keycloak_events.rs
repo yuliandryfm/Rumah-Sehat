@@ -20,7 +20,9 @@
 
 mod audit_support;
 mod common;
+mod valkey_support;
 
+use authn::Realm;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -33,8 +35,8 @@ use observability::{EnvSource, LogLevel};
 use platform_jobs::lock::{RS_KEYCLOAK_EVENT_PULLER, RS_PRIVACY_WORKER};
 use platform_jobs::{LockAttempt, SingletonLock};
 use rs_backend::modules::identity::api::{
-    IdpRealm, KeycloakAddress, KeycloakClient, KeycloakError, PullError, PullOptions, Puller,
-    RealmCredential,
+    AccountDirectory, IdpRealm, KeycloakAddress, KeycloakClient, KeycloakError, PullError,
+    PullOptions, Puller, RealmCredential,
 };
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
@@ -1575,7 +1577,52 @@ async fn hr_in_company(
     .execute(app)
     .await
     .unwrap();
+    // Tautan aktivasi terkirim satu jam sebelum NOW: masih berlaku untuk login di sekitar NOW (KEPUTUSAN-832).
+    activation_sent(app, account, NOW - time::Duration::hours(1)).await;
     (account, company)
+}
+
+/// Niat worker IdP (ADR-030) seperti di stack nyata: `create_user` lalu `send_activation` (tujuan undangan HR)
+/// yang berhasil pada `sent_at` (waktu `succeeded`, acuan masa berlaku tautan KEPUTUSAN-832).
+async fn activation_sent(app: &PgPool, account: Uuid, sent_at: OffsetDateTime) {
+    let create = new_id();
+    let send = new_id();
+    for (intent, operation, origin) in [
+        (create, "create_user", None),
+        (send, "send_activation", Some(create)),
+    ] {
+        sqlx::query!(
+            "INSERT INTO app.idp_provisioning_intent \
+               (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) \
+             VALUES ($1, $2, 'korporat', $3, 'hr_invitation', $4, $5)",
+            intent,
+            account,
+            operation,
+            origin,
+            new_id(),
+        )
+        .execute(app)
+        .await
+        .unwrap();
+        for (version, from, to) in [(1, None, "pending"), (2, Some("pending"), "succeeded")] {
+            sqlx::query!(
+                "INSERT INTO app.idp_provisioning_intent_status_event \
+                   (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, \
+                    correlation_id, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, 'system', $6, $7)",
+                new_id(),
+                intent,
+                version,
+                from,
+                to,
+                new_id(),
+                sent_at,
+            )
+            .execute(app)
+            .await
+            .unwrap();
+        }
+    }
 }
 
 async fn account_status(app: &PgPool, id: Uuid) -> String {
@@ -1607,8 +1654,10 @@ fn hr_login(t: i64, user: Option<&str>, err: Option<&str>, email: &str) -> Value
 // yang berhasil di realm `korporat` mengaktifkan akun HR `pending_activation` dengan E-10
 // `corporate_admin_account_activated` (aktor HR itu, tenant = perusahaannya) di transaksi yang sama dengan E-01;
 // status perusahaan (Menunggu verifikasi) tidak berubah. Negatif: login gagal, login kedua (tanpa E-10 kedua),
-// event yang dibaca ulang di putaran berikutnya, akun nonaktif, akun terhapus, dan event realm `pasien`/`admin`
-// bersubjek akun HR tidak mengaktifkan apa pun.
+// event yang dibaca ulang di putaran berikutnya, akun nonaktif, dan akun terhapus tidak mengaktifkan apa pun.
+// Event realm `pasien`/`admin` bersubjek akun HR hanya membuktikan pencarian akun per (realm, subjek)
+// (`repo::find_account`); syarat `realm == Korporat` di cabang aktivasi `jobs.rs` adalah pertahanan berlapis yang
+// tidak dapat diuji dari luar (review kode TD-192 temuan 3).
 #[tokio::test]
 async fn first_korporat_login_activates_pending_hr_account_only() {
     let _serial = SERIAL.lock().await;
@@ -1677,7 +1726,8 @@ async fn first_korporat_login_activates_pending_hr_account_only() {
     );
     push(&e.kc, "korporat", hr_login(t0 + 4, p, None, HR_EMAIL));
     push(&e.kc, "korporat", hr_login(t0 + 5, p, None, HR_EMAIL));
-    // Subjek akun HR di realm lain: bukan akun HR, tidak diaktifkan.
+    // Subjek akun HR di realm lain: `find_account` (realm, subjek) tidak menemukan akun HR. Ini bukan bukti
+    // syarat realm di cabang aktivasi (pertahanan berlapis, tidak teruji dari luar).
     push(
         &e.kc,
         "pasien",
@@ -1776,15 +1826,73 @@ async fn first_korporat_login_activates_pending_hr_account_only() {
     assert!(!serde_json::to_string(&rows).unwrap().contains(HR_EMAIL));
 }
 
-// trace: TD-192 (KEPUTUSAN-830): aktivasi yang berbalapan dengan penonaktifan HR (US-1904 AC2) tidak pernah
-// mengaktifkan ulang akun. Transaksi penonaktifan memegang kunci baris akun saat pengambil memproses login
-// pertama; setelah penonaktifan commit, `UPDATE` aktivasi mengevaluasi ulang syaratnya dan tidak mengubah apa pun.
+/// Menunggu (paling lama 15 detik) sampai satu sesi database tertahan kunci pada `UPDATE` aktivasi HR
+/// (`corporate_hr_repo::activate_pending_hr`). Gagal bila tidak pernah terlihat menunggu: test balapan hanya sah
+/// bila jalur tunggu-kunci lalu evaluasi ulang `WHERE` (SRC-1636) benar-benar dijalani.
+async fn wait_until_activation_blocks(app: &PgPool) {
+    for _ in 0..300 {
+        let waiting = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM pg_stat_activity
+                WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE app.account%SET status = ''active''%'"#
+        )
+        .fetch_one(app)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("UPDATE aktivasi tidak pernah tertahan kunci baris: jalur balapan tidak teruji");
+}
+
+/// Direktori akun proses `api` di atas Valkey `vk` (TTL 30 detik seperti produksi).
+fn directory_on(app: &PgPool, vk: &valkey_support::ValkeyContainer) -> Arc<AccountDirectory> {
+    Arc::new(AccountDirectory::new(
+        app.clone(),
+        vk.client(Duration::from_secs(2)),
+        Arc::new(foundation::SystemClock),
+        Duration::from_secs(30),
+    ))
+}
+
+/// Status akun `subject` realm `realm` di cache Valkey (`rs:account:<realm>:<subjek>`), `None` bila tidak ada.
+fn cached_status(
+    vk: &valkey_support::ValkeyContainer,
+    realm: &str,
+    subject: &str,
+) -> Option<String> {
+    let raw = vk.cli(&["GET", &format!("rs:account:{realm}:{subject}")]);
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let v: Value =
+        serde_json::from_str(raw).unwrap_or_else(|_| panic!("nilai cache bukan JSON: {raw}"));
+    v["status"].as_str().map(str::to_string)
+}
+
+// trace: TD-192 review K3 / temuan kode 2 (KEPUTUSAN-830, KEPUTUSAN-834): aktivasi yang berbalapan dengan
+// penonaktifan HR (US-1904 AC2) tidak pernah mengaktifkan ulang akun. Transaksi penonaktifan memegang kunci baris;
+// test menunggu sampai `UPDATE` aktivasi pengambil benar-benar tertahan kunci (`pg_stat_activity`, dibatasi waktu,
+// gagal bila tidak pernah menunggu), baru penonaktifan di-commit, sehingga evaluasi ulang `WHERE` pasti dijalani.
+// TD-196: akun yang dinonaktifkan selama itu tidak tersimpan sebagai `active` di cache Valkey.
 #[tokio::test]
 async fn hr_activation_racing_a_deactivation_never_reactivates() {
     let _serial = SERIAL.lock().await;
     let e = env().await;
+    let vk = valkey_support::ValkeyContainer::start();
+    let directory = directory_on(&e.app, &vk);
     let kc_hr = new_id().hyphenated().to_string();
     let (hr, _) = hr_in_company(&e.app, &kc_hr, HR_EMAIL, "pending_activation", "active").await;
+    directory
+        .refresh_account(Realm::Korporat, &kc_hr)
+        .await
+        .unwrap();
+    assert_eq!(
+        cached_status(&vk, "korporat", &kc_hr).as_deref(),
+        Some("pending_activation")
+    );
     push(
         &e.kc,
         "korporat",
@@ -1807,12 +1915,14 @@ async fn hr_activation_racing_a_deactivation_never_reactivates() {
         options(&[IdpRealm::Korporat], 100),
         client(e.addr, SECRET_PASIEN),
         clock.now(),
-    );
+    )
+    .with_revocations(Arc::clone(&directory));
     let (round, ()) = tokio::join!(puller.round(&mut l, &e.app, &clock), async {
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        wait_until_activation_blocks(&e.app).await;
         deactivation.commit().await.unwrap();
     });
-    round.unwrap();
+    let report = round.unwrap()[0].1.clone().unwrap();
+    assert_eq!(report.written, 1);
     l.release().await.unwrap();
 
     assert_eq!(account_status(&e.app, hr).await, "inactive");
@@ -1822,6 +1932,325 @@ async fn hr_activation_racing_a_deactivation_never_reactivates() {
         "{rows:?}"
     );
     assert_eq!(by_action(&rows, "login").len(), 1, "E-01 tetap tercatat");
+    assert_ne!(
+        cached_status(&vk, "korporat", &kc_hr).as_deref(),
+        Some("active")
+    );
+}
+
+// trace: TD-192 review K3 (urutan terbalik, KEPUTUSAN-834): aktivasi commit lebih dulu, lalu HR lain
+// menonaktifkannya lewat use case sungguhan (`POST /v1/corporate/members/{id}/deactivate`: `lock_members` +
+// `deactivate_hr`): hasil akhir `inactive`, dan API menolak token HR itu.
+#[tokio::test]
+async fn hr_activated_first_is_still_deactivated_by_the_real_use_case() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let (addr, keys) = spawn_api(&e.app).await;
+    let kc_hr = new_id().hyphenated().to_string();
+    let kc_peer = new_id().hyphenated().to_string();
+    let (hr, company) =
+        hr_in_company(&e.app, &kc_hr, HR_EMAIL, "pending_activation", "active").await;
+    let peer = insert_account(
+        &e.app,
+        "corporate_admin",
+        "korporat",
+        &kc_peer,
+        FORMER_HR_EMAIL,
+    )
+    .await;
+    sqlx::query!(
+        "INSERT INTO app.corporate_member (id, account_id, corporate_client_id) VALUES ($1, $2, $3)",
+        new_id(),
+        peer,
+        company,
+    )
+    .execute(&e.app)
+    .await
+    .unwrap();
+    let member = sqlx::query_scalar!(
+        "SELECT id FROM app.corporate_member WHERE account_id = $1 AND deleted_at IS NULL",
+        hr
+    )
+    .fetch_one(&e.app)
+    .await
+    .unwrap();
+    push(
+        &e.kc,
+        "korporat",
+        hr_login(ms(NOW) - 60_000, Some(kc_hr.as_str()), None, HR_EMAIL),
+    );
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(&[IdpRealm::Korporat], 100),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    );
+    puller.round(&mut l, &e.app, &clock).await.unwrap();
+    l.release().await.unwrap();
+    assert_eq!(account_status(&e.app, hr).await, "active");
+
+    let bearer = |sub: &str| {
+        format!(
+            "Authorization: Bearer {}",
+            common::token(
+                &keys.korporat,
+                common::KORPORAT_ISS,
+                common::KORPORAT_AUD,
+                sub
+            )
+        )
+    };
+    let path = format!("/v1/corporate/members/{member}/deactivate");
+    let r = common::request(addr, "POST", &path, &[&bearer(&kc_peer)]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(account_status(&e.app, hr).await, "inactive");
+    let again = common::request(addr, "GET", "/v1/corporate/members", &[&bearer(&kc_hr)]).await;
+    assert_eq!(again.status, 401, "{}", again.body);
+}
+
+/// Akun HR `pending_activation` terikat ke perusahaan baru (Aktif), tanpa tautan aktivasi terkirim.
+async fn pending_hr_without_link(app: &PgPool, subject: &str) -> (Uuid, Uuid) {
+    let id = insert_account(app, "corporate_admin", "korporat", subject, HR_EMAIL).await;
+    sqlx::query!(
+        "UPDATE app.account SET status = 'pending_activation' WHERE id = $1",
+        id
+    )
+    .execute(app)
+    .await
+    .unwrap();
+    let company = bind_hr(app, id, false).await;
+    (id, company)
+}
+
+// trace: TD-192 review keamanan K1 (US-1903 AC2, KEPUTUSAN-759 butir c, KEPUTUSAN-783, KEPUTUSAN-832): login
+// berhasil di luar masa berlaku tautan aktivasi terakhir yang terkirim (mis. undangan kedaluwarsa yang dihidupkan
+// lewat "Lupa kata sandi") TIDAK mengaktifkan akun HR; E-10 hasil gagal `activation_link_expired` dicatat. Akun
+// tanpa tautan terkirim sama sekali juga tidak diaktifkan. Kirim ulang tautan (niat `send_activation` baru yang
+// masih berlaku) memulihkan aktivasi; login tepat di akhir masa berlaku masih diterima.
+#[tokio::test]
+async fn login_after_the_activation_link_expired_does_not_activate_the_hr_account() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let kc_expired = new_id().hyphenated().to_string();
+    let kc_never = new_id().hyphenated().to_string();
+    let kc_resent = new_id().hyphenated().to_string();
+    let kc_edge = new_id().hyphenated().to_string();
+    let lifespan = time::Duration::hours(24);
+    let login_at = NOW - time::Duration::seconds(60);
+    let (expired, company) = pending_hr_without_link(&e.app, &kc_expired).await;
+    activation_sent(
+        &e.app,
+        expired,
+        login_at - lifespan - time::Duration::seconds(1),
+    )
+    .await;
+    let (never, _) = pending_hr_without_link(&e.app, &kc_never).await;
+    let (resent, _) = pending_hr_without_link(&e.app, &kc_resent).await;
+    activation_sent(&e.app, resent, login_at - time::Duration::days(3)).await;
+    activation_sent(&e.app, resent, login_at - time::Duration::hours(2)).await;
+    let (edge, _) = pending_hr_without_link(&e.app, &kc_edge).await;
+    activation_sent(&e.app, edge, login_at - lifespan).await;
+
+    let t = ms(login_at);
+    for kc in [&kc_expired, &kc_never, &kc_resent, &kc_edge] {
+        push(
+            &e.kc,
+            "korporat",
+            hr_login(t, Some(kc.as_str()), None, HR_EMAIL),
+        );
+    }
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(&[IdpRealm::Korporat], 100),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    );
+    let report = puller.round(&mut l, &e.app, &clock).await.unwrap()[0]
+        .1
+        .clone()
+        .unwrap();
+    assert_eq!(report.written, 4);
+    l.release().await.unwrap();
+
+    for (id, want) in [
+        (expired, "pending_activation"),
+        (never, "pending_activation"),
+        (resent, "active"),
+        (edge, "active"),
+    ] {
+        assert_eq!(account_status(&e.app, id).await, want, "{id}");
+    }
+    let rows = outbox(&e.relay).await;
+    let of = |id: Uuid| -> Vec<Value> {
+        rows.iter()
+            .filter(|r| {
+                r["object_id"] == id.to_string()
+                    && r["action_name"] == "corporate_admin_account_activated"
+            })
+            .cloned()
+            .collect()
+    };
+    for refused in [expired, never] {
+        let ev = of(refused);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert_eq!(ev[0]["event_code"], "e_10");
+        assert_eq!(ev[0]["outcome"], "failure", "{ev:?}");
+        assert_eq!(ev[0]["outcome_reason_code"], "activation_link_expired");
+        assert!(ev[0]["after_values"]["status"].is_null(), "{ev:?}");
+    }
+    let tenant = company.to_string();
+    audit_support::assert_corporate_events_clean(
+        &of(expired),
+        &["e_10"],
+        Some(&tenant),
+        &[HR_EMAIL, kc_expired.as_str()],
+    );
+    for ok in [resent, edge] {
+        let ev = of(ok);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert_eq!(ev[0]["outcome"], "success", "{ev:?}");
+    }
+}
+
+// trace: TD-196 (review kode temuan 1 opsi b, KEPUTUSAN-835): setelah aktivasi commit, pengambil menimpa entri
+// cache akun di Valkey dari PostgreSQL untuk ketiga realm, sehingga status `pending_activation` lama tidak
+// bertahan sampai TTL. Negatif: Valkey tidak tersedia tidak menggagalkan putaran (aktivasi tetap commit, hanya
+// peringatan).
+#[tokio::test]
+async fn activation_refreshes_the_account_cache_and_a_cache_failure_does_not_fail_the_round() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let vk = valkey_support::ValkeyContainer::start();
+    let directory = directory_on(&e.app, &vk);
+    let kc_hr = new_id().hyphenated().to_string();
+    let kc_admin = new_id().hyphenated().to_string();
+    let kc_patient = new_id().hyphenated().to_string();
+    let (hr, _) = hr_in_company(&e.app, &kc_hr, HR_EMAIL, "pending_activation", "active").await;
+    let admin = insert_account(&e.app, "rs_admin", "admin", &kc_admin, ADMIN_EMAIL).await;
+    let patient = insert_account(&e.app, "patient", "pasien", &kc_patient, PATIENT_EMAIL).await;
+    for id in [admin, patient] {
+        sqlx::query!(
+            "UPDATE app.account SET status = 'pending_activation' WHERE id = $1",
+            id
+        )
+        .execute(&e.app)
+        .await
+        .unwrap();
+    }
+    sqlx::query!(
+        "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'super_admin')",
+        new_id(),
+        admin
+    )
+    .execute(&e.app)
+    .await
+    .unwrap();
+    for (realm, kc) in [
+        (Realm::Korporat, &kc_hr),
+        (Realm::Admin, &kc_admin),
+        (Realm::Pasien, &kc_patient),
+    ] {
+        directory.refresh_account(realm, kc).await.unwrap();
+    }
+    for (realm, kc) in [
+        ("korporat", &kc_hr),
+        ("admin", &kc_admin),
+        ("pasien", &kc_patient),
+    ] {
+        assert_eq!(
+            cached_status(&vk, realm, kc).as_deref(),
+            Some("pending_activation"),
+            "{realm}"
+        );
+    }
+
+    let t0 = ms(NOW) - 60_000;
+    push(
+        &e.kc,
+        "korporat",
+        hr_login(t0, Some(kc_hr.as_str()), None, HR_EMAIL),
+    );
+    let mut admin_login = kc_event(
+        t0,
+        "LOGIN",
+        Some(kc_admin.as_str()),
+        None,
+        login_details(ADMIN_EMAIL),
+    );
+    admin_login["clientId"] = json!("rs-backoffice-bff");
+    push(&e.kc, "admin", admin_login);
+    push(
+        &e.kc,
+        "pasien",
+        kc_event(
+            t0,
+            "LOGIN",
+            Some(kc_patient.as_str()),
+            None,
+            login_details(PATIENT_EMAIL),
+        ),
+    );
+
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(
+            &[IdpRealm::Korporat, IdpRealm::Admin, IdpRealm::Pasien],
+            100,
+        ),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    )
+    .with_revocations(Arc::clone(&directory));
+    for (realm, r) in puller.round(&mut l, &e.app, &clock).await.unwrap() {
+        assert_eq!(r.unwrap().written, 1, "{realm:?}");
+    }
+    l.release().await.unwrap();
+    for (realm, kc) in [
+        ("korporat", &kc_hr),
+        ("admin", &kc_admin),
+        ("pasien", &kc_patient),
+    ] {
+        assert_eq!(
+            cached_status(&vk, realm, kc).as_deref(),
+            Some("active"),
+            "{realm}"
+        );
+    }
+    assert_eq!(account_status(&e.app, hr).await, "active");
+
+    // Valkey tidak tersedia: putaran tetap berhasil, aktivasi tetap commit.
+    let kc_late = new_id().hyphenated().to_string();
+    let (late, _) = hr_in_company(&e.app, &kc_late, HR_EMAIL, "pending_activation", "active").await;
+    push(
+        &e.kc,
+        "korporat",
+        hr_login(t0 + 10, Some(kc_late.as_str()), None, HR_EMAIL),
+    );
+    let dead = Arc::new(AccountDirectory::new(
+        e.app.clone(),
+        valkey::Valkey::connect_lazy(&valkey::ValkeyConfig {
+            url: valkey_support::dead_url(),
+            op_timeout: Duration::from_millis(200),
+        })
+        .unwrap(),
+        Arc::new(foundation::SystemClock),
+        Duration::from_secs(30),
+    ));
+    let mut l = lock().await;
+    let mut broken = Puller::new(
+        options(&[IdpRealm::Korporat], 100),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    )
+    .with_revocations(dead);
+    let res = broken.round(&mut l, &e.app, &clock).await.unwrap();
+    let r = res[0].1.clone().unwrap();
+    assert!(r.written >= 1, "{r:?}");
+    l.release().await.unwrap();
+    assert_eq!(account_status(&e.app, late).await, "active");
 }
 
 /// Proses `api` lengkap (router produksi, resolver akun dan keanggotaan sungguhan, tanpa Valkey) di atas `app`.

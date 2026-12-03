@@ -54,6 +54,7 @@
 use super::admin_service::{self, ActivationError};
 use super::corporate_hr_service;
 use super::domain::{IdpRealm, InvalidEvent, KcEvent, Mapped, RawEvent};
+use super::idp_domain::HR_ACTIVATION_LIFESPAN_SECONDS;
 use super::keycloak::{KeycloakClient, KeycloakError};
 use super::registration;
 use super::repo::{self, AccountRef};
@@ -65,6 +66,7 @@ use audit::{
     Actor, AuditContext, AuditErrorKind, AuditEvent, AuditedTxError, Code, EventCode, ObjectPolicy,
     ObjectRef, Outcome, Source,
 };
+use authn::Realm;
 use foundation::{Clock, CorrelationId, FixedClock, Sensitive};
 use observability::security::{self, IdpEventPullFailure};
 use platform_jobs::lock::RS_KEYCLOAK_EVENT_PULLER;
@@ -479,6 +481,8 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
     } else {
         None
     };
+    // Subjek untuk menimpa cache akun setelah aktivasi commit (TD-196).
+    let subject = ev.user_id.clone();
     // occurred_at = waktu event di server Keycloak (ADR-009 butir 6), bukan waktu pengambilan.
     let at = FixedClock::new(ev.time);
     let result = audit::in_audited_tx(pool, &at, move |conn| {
@@ -507,6 +511,7 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
             let event = build_event(&ev, mapped, account.as_ref(), tenant, correlation)
                 .map_err(TxWork::Audit)?;
             let mut events = vec![event];
+            let mut activated = false;
             // F1-T65 (US-208 AC1/AC4): login pertama yang berhasil di realm `admin` (password + TOTP wajib,
             // undangan aktivasi sudah dijalankan) mengaktifkan akun admin yang menunggu aktivasi, dengan E-10
             // di transaksi yang sama.
@@ -524,7 +529,10 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                 let ctx = AuditContext::new(correlation, event_source(&ev));
                 match admin_service::activate_on_first_login(conn, a.id, roles, &ctx, ev.time).await
                 {
-                    Ok(Some(e)) => events.push(e),
+                    Ok(Some(e)) => {
+                        activated = true;
+                        events.push(e);
+                    }
                     Ok(None) => {}
                     Err(ActivationError::Db(e)) => return Err(TxWork::Db(e)),
                     Err(ActivationError::Audit) => {
@@ -548,7 +556,10 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                 };
                 match registration::activate_on_first_login(conn, a.id, actor, &ctx, ev.time).await
                 {
-                    Ok(Some(e)) => events.push(e),
+                    Ok(Some(e)) => {
+                        activated = true;
+                        events.push(e);
+                    }
                     Ok(None) => {}
                     Err(ActivationError::Db(e)) => return Err(TxWork::Db(e)),
                     Err(ActivationError::Audit) => {
@@ -557,20 +568,25 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                 }
             }
             // TD-192 (US-1903 AC1, US-1904 AC1/AC2, ADR-030 butir 5): login pertama yang berhasil di realm
-            // `korporat` (tautan aktivasi sudah dijalankan: password dan faktor kedua) mengaktifkan akun HR yang
-            // menunggu aktivasi, dengan E-10 bertenant perusahaan HR di transaksi yang sama.
+            // `korporat` mengaktifkan akun HR yang menunggu aktivasi, selama tautan aktivasi terakhir masih berlaku
+            // (KEPUTUSAN-832), dengan E-10 bertenant perusahaan HR di transaksi yang sama. Syarat realm adalah
+            // pertahanan berlapis: `find_account` sudah mencari per (realm, subjek).
             if let Some(a) = account.as_ref().filter(|a| {
                 a.account_type == CORPORATE_ADMIN_ACCOUNT_TYPE && realm == IdpRealm::Korporat
             }) && mapped.code == EventCode::E01
                 && mapped.failure.is_none()
             {
                 let ctx = AuditContext::new(correlation, event_source(&ev));
+                let lifespan = time::Duration::seconds(i64::from(HR_ACTIVATION_LIFESPAN_SECONDS));
                 match corporate_hr_service::activate_on_first_login(
-                    conn, a.id, tenant, &ctx, ev.time,
+                    conn, a.id, tenant, &ctx, ev.time, lifespan,
                 )
                 .await
                 {
-                    Ok(Some(e)) => events.push(e),
+                    Ok(Some((e, done))) => {
+                        activated |= done;
+                        events.push(e);
+                    }
                     Ok(None) => {}
                     Err(ActivationError::Db(e)) => return Err(TxWork::Db(e)),
                     Err(ActivationError::Audit) => {
@@ -586,14 +602,17 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
                         .map_err(|_| TxWork::Revocation)?,
                 );
             }
-            Ok(((account.map(|a| a.id), revoked), events))
+            Ok(((account.map(|a| a.id), revoked, activated), events))
         })
     })
     .await;
     match result {
-        Ok((account_id, revoked)) => {
+        Ok((account_id, revoked, activated)) => {
             if let Some(rec) = revoked {
                 publish(ctx.revocations, &rec).await;
+            }
+            if activated && let Some(subject) = subject.as_deref() {
+                refresh_activated(ctx.revocations, realm, subject).await;
             }
             security::idp_event(
                 realm.as_str(),
@@ -612,6 +631,41 @@ async fn record(ctx: &RecordCtx<'_>, ev: KcEvent) -> Result<RecordOutcome, PullE
         }
         Err(AuditedTxError::Audit(e)) => Err(PullError::Audit(e.kind())),
         Err(AuditedTxError::Database { sqlstate }) => Err(PullError::Database { sqlstate }),
+    }
+}
+
+/// Realm token (`authn`) untuk realm Keycloak milik backend.
+fn token_realm(realm: IdpRealm) -> Realm {
+    match realm {
+        IdpRealm::Pasien => Realm::Pasien,
+        IdpRealm::Nakes => Realm::Nakes,
+        IdpRealm::Admin => Realm::Admin,
+        IdpRealm::Korporat => Realm::Korporat,
+    }
+}
+
+/// TD-196: menimpa entri cache akun di Valkey setelah aktivasi pertama commit, supaya proses `api` tidak
+/// menjawab 401 dari status `pending_activation` lama sampai TTL cache habis. Nilai dibaca ulang dari PostgreSQL
+/// sesudah commit ([`AccountDirectory::refresh_account`]), jadi akun yang sementara itu dinonaktifkan tersimpan
+/// sebagai nonaktif, bukan aktif. Gagal hanya diperingatkan (pola [`publish`]): status di PostgreSQL sudah benar
+/// dan entri lama habis sendiri paling lambat TTL cache; putaran tidak digagalkan.
+async fn refresh_activated(directory: Option<&AccountDirectory>, realm: IdpRealm, subject: &str) {
+    match directory {
+        Some(d) => {
+            if d.refresh_account(token_realm(realm), subject)
+                .await
+                .is_err()
+            {
+                tracing::warn!(
+                    realm = realm.as_str(),
+                    "keycloak_activation_cache_refresh_deferred"
+                );
+            }
+        }
+        None => tracing::warn!(
+            realm = realm.as_str(),
+            "keycloak_activation_cache_not_refreshed"
+        ),
     }
 }
 

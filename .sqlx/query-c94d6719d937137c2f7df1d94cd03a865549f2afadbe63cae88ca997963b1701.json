@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.account a SET status = 'active', status_changed_at = $2, updated_at = $2 WHERE a.id = $1 AND a.account_type = 'corporate_admin' AND a.idp_realm = 'korporat' AND a.status = 'pending_activation' AND a.deleted_at IS NULL AND EXISTS (SELECT 1 FROM app.idp_provisioning_intent i JOIN app.idp_provisioning_intent_status_event e ON e.idp_provisioning_intent_id = i.id WHERE i.account_id = a.id AND i.idp_realm = 'korporat' AND i.operation = 'send_activation' AND e.to_status = 'succeeded' AND e.created_at >= $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c94d6719d937137c2f7df1d94cd03a865549f2afadbe63cae88ca997963b1701"
+}
