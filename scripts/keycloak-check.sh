@@ -11,7 +11,8 @@
 #       Keycloak compose lokal yang sedang berjalan (infra/local/compose.yaml, layanan `keycloak`, sehat).
 #       Konfigurasi diterapkan lewat layanan `keycloak-config` (profil `alat`) dengan nilai dari
 #       infra/local/.env. GAGAL bila Keycloak tidak berjalan atau belum sehat. Ini juga cara menerapkan
-#       realm di lingkungan lokal.
+#       realm di lingkungan lokal. Skenario kode WhatsApp realm korporat memakai otp-relay compose (profil `otp`,
+#       TD-200) dengan OTP_STATIC_CODE dari infra/local/.env; GAGAL bila otp-relay tidak berjalan/sehat.
 #   bash scripts/keycloak-check.sh ephemeral [rinci]
 #       Kontainer Keycloak sekali pakai dari image kustom infra/keycloak/Dockerfile yang dibangun saat test (A32-T2,
 #       KEPUTUSAN-791; image dan konfigurasi server sama dengan compose), dijalankan `start --optimized` dengan
@@ -391,6 +392,28 @@ if [ "$MODE" = "compose" ]; then
     exit 1
   fi
   export KC_CHECK_EMAIL_MODE=sink
+  # Kode WhatsApp realm korporat (TD-200, KEPUTUSAN-869): otp-relay compose (profil `otp`) dengan kode tetap dari
+  # infra/local/.env; token pembawa dan K_host dibaca dari volume Keycloak hanya untuk memeriksa log tidak memuatnya.
+  OTP_RELAY_C="$("${COMPOSE[@]}" ps -q otp-relay 2>/dev/null || true)"
+  PG_APP_C="$("${COMPOSE[@]}" ps -q postgres-app 2>/dev/null || true)"
+  KC_CHECK_OTP_CODE="$(baca_env OTP_STATIC_CODE)"
+  if [ -z "$OTP_RELAY_C" ] || [ "$(docker inspect -f '{{.State.Health.Status}}' "$OTP_RELAY_C" 2>/dev/null || true)" != "healthy" ]; then
+    echo "GAGAL: otp-relay compose tidak berjalan/sehat (skenario kode WhatsApp korporat). Jalankan dulu:" >&2
+    echo "  cargo build -p rs-backend --bin rs-backend && docker compose -f $COMPOSE_FILE --profile otp up -d --wait" >&2
+    exit 1
+  fi
+  if ! printf '%s' "$KC_CHECK_OTP_CODE" | grep -Eq '^[A-Z0-9]{6}$'; then
+    echo "GAGAL: OTP_STATIC_CODE (6 karakter A-Z0-9) belum diisi di infra/local/.env" >&2
+    exit 1
+  fi
+  if [ -z "$PG_APP_C" ]; then
+    echo "GAGAL: postgres-app compose tidak berjalan" >&2
+    exit 1
+  fi
+  KC_CHECK_OTP_TOKEN="$(docker exec "$KC" cat /run/rs-otp-relay/relay-token)"
+  KC_CHECK_OTP_MAC_KEY="$(docker exec "$KC" cat /run/rs-otp-relay/mac-key)"
+  export KC_CHECK_OTP_CODE KC_CHECK_OTP_TOKEN KC_CHECK_OTP_MAC_KEY KC_CHECK_KC_CONTAINER="$KC" \
+    KC_CHECK_OTP_RELAY_CONTAINER="$OTP_RELAY_C" KC_CHECK_PG_CONTAINER="$PG_APP_C"
 else
   UJI_UID="$(id -u):$(id -g)"
   # Kunci akses contoh fiktif dari dokumentasi AWS (bukan rahasia); tidak pernah dikirim ke AWS.

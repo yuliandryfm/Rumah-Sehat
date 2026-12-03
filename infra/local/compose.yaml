@@ -34,6 +34,9 @@ x-valkey: &valkey
     timeout: 3s
     retries: 20
 
+x-openbao: &openbao
+  image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
+
 services:
   # Instans (a): DB aplikasi Ruang Sehat + DB keycloak (docs/05-stack.md §2.9).
   postgres-app:
@@ -110,9 +113,30 @@ services:
     # mode produksi atas build yang sudah dibakukan. HTTP dan hostname-strict=false hanya untuk lokal, tidak
     # pernah dibakukan di image.
     command: ["start", "--optimized", "--http-enabled=true", "--hostname-strict=false"]
+    # Login HR realm korporat dengan kode WhatsApp (TD-200, ADR-032 butir 3-4, KEPUTUSAN-866-868): token pembawa dan
+    # K_host otp-relay dibaca dari volume `otp-relay-keycloak` (dibuat `otp-relay-siapkan`) lalu diekspor sebagai opsi
+    # SPI rs-wa-otp-form sebelum kc.sh, jadi nilainya tidak ada di berkas, .env, atau argumen proses. Tanpa layanan
+    # `otp-relay` (profil `otp`), pengiriman kode gagal-tertutup ("Kode belum dapat dikirim").
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        d=/run/rs-otp-relay &&
+        KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN="$$(cat "$$d/relay-token")" &&
+        KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY="$$(cat "$$d/mac-key")" &&
+        KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY_ID="$$(cat "$$d/mac-key-id")" &&
+        export KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY
+        KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY_ID &&
+        exec /opt/keycloak/bin/kc.sh "$$@"
+      - kc.sh
     depends_on:
       postgres-app:
         condition: service_healthy
+      otp-relay-siapkan:
+        condition: service_completed_successfully
+    networks: [default, otp-relay]
+    volumes:
+      - otp-relay-keycloak:/run/rs-otp-relay:ro
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres-app:5432/keycloak
@@ -123,6 +147,11 @@ services:
       KC_HEALTH_ENABLED: "true"
       # Tautan "Daftarkan perusahaan" di tema login korporat (CR-044): halaman /daftar web korporat lokal.
       RS_KC_KORPORAT_DAFTAR_URL: ${RS_KC_KORPORAT_DAFTAR_URL:-http://127.0.0.1:3002/daftar}
+      # Opsi SPI tidak rahasia rs-wa-otp-form (KEPUTUSAN-793). deploy-env=local mengizinkan sender_mode=static (lapis 2
+      # penjaga kode tetap, ADR-032 butir 4); CA lokal hanya untuk relay, tidak masuk truststore Keycloak.
+      KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__DEPLOY_ENV: local
+      KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_URL: https://otp-relay:8443/otp/v1/challenges
+      KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_CA_FILE: /run/rs-otp-relay/ca.pem
     ports:
       - "127.0.0.1:${KEYCLOAK_PORT:-18081}:8080"
     healthcheck:
@@ -190,7 +219,7 @@ services:
 
   # OpenBao mode dev: in-memory, otomatis unseal, token root dari env. HANYA lokal.
   openbao:
-    image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
+    <<: *openbao
     restart: unless-stopped
     command: ["server", "-dev"]
     cap_add:
@@ -199,6 +228,12 @@ services:
       BAO_DEV_ROOT_TOKEN_ID: ${BAO_DEV_ROOT_TOKEN:?isi di infra/local/.env}
       BAO_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
       BAO_ADDR: http://127.0.0.1:8200
+    # TD-200: `otp-relay` (profil `otp`) berbagi namespace jaringan kontainer ini; Keycloak mencapainya lewat nama
+    # `otp-relay` di jaringan khusus `otp-relay` (alias di bawah, sesuai SAN sertifikat relay).
+    networks:
+      default:
+      otp-relay:
+        aliases: [otp-relay]
     ports:
       - "127.0.0.1:${OPENBAO_PORT:-18200}:8200"
     healthcheck:
@@ -206,6 +241,99 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  # --- otp-relay lokal (TD-200; ADR-032 butir 3-4; KEPUTUSAN-866-870) ---
+  # Pola sama dengan harness scripts/keycloak-check.sh mode ephemeral: biner `rs-backend` hasil `cargo build` di host
+  # dijalankan di image postgres yang sudah dipin (glibc >= 2.38; tidak ada image rs-backend sampai EN-15/TD-171),
+  # TLS dengan CA lokal + token pembawa dari KV OpenBao, pengirim `static` dengan kode tetap dari infra/local/.env.
+  # Pakai (lihat infra/local/README.md):
+  #   cargo build -p rs-backend --bin rs-backend
+  #   docker compose -f infra/local/compose.yaml --profile otp up -d --wait
+  # Jaringan (KEPUTUSAN-867): klien OpenBao Rust hanya menerima http ke alamat loopback (crates/crypto, gagal-tertutup),
+  # jadi relay dan penyemai berbagi namespace jaringan kontainer `openbao` (seperti harness yang berbagi satu
+  # namespace). Keycloak mencapai relay lewat jaringan internal `otp-relay` (nama `otp-relay` = alias OpenBao di
+  # jaringan itu). Relay tanpa port host dan tanpa akses database. Penyimpangan lokal dari "jaringan khusus yang hanya
+  # berisi relay dan Keycloak" (ADR-032 butir 3): port 8443 juga terjangkau dari jaringan `default` lewat alamat
+  # kontainer OpenBao (tetap butuh TLS + token pembawa). Production: A32-T9.
+
+  # Satu kali per `up` (selalu, tanpa profil): CA lokal, sertifikat relay, token pembawa, K_host ke volume (siapkan.sh).
+  # Kunci privat dan rahasia hanya di volume Docker, tidak di repositori; `down -v` menghapusnya.
+  otp-relay-siapkan:
+    <<: *postgres
+    restart: "no"
+    healthcheck:
+      disable: true
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["sh", "/siapkan.sh"]
+    volumes:
+      - ./otp-relay/siapkan.sh:/siapkan.sh:ro
+      - otp-relay-keycloak:/keluar/keycloak
+      - otp-relay-tls:/keluar/relay
+
+  # Menulis token pembawa dan K_host ke KV OpenBao dev (field bearer, mac_key, mac_key_id; dibaca relay saat start).
+  # OpenBao dev in-memory: bila OpenBao di-restart, jalankan `up` lagi (layanan ini dan relay ikut dijalankan ulang).
+  otp-relay-openbao:
+    <<: *openbao
+    profiles: ["otp"]
+    restart: "no"
+    user: "1000:1000"
+    depends_on:
+      openbao:
+        condition: service_healthy
+      otp-relay-siapkan:
+        condition: service_completed_successfully
+    network_mode: "service:openbao"
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+      BAO_TOKEN: ${BAO_DEV_ROOT_TOKEN:?isi di infra/local/.env}
+      HOME: /tmp
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        d=/run/rs-otp-relay &&
+        bao kv put secret/ruang-sehat/otp-relay bearer=@"$$d/relay-token" mac_key=@"$$d/mac-key"
+        mac_key_id=@"$$d/mac-key-id" >/dev/null &&
+        echo "otp-relay-openbao: KV secret/ruang-sehat/otp-relay ditulis"
+    volumes:
+      - otp-relay-keycloak:/run/rs-otp-relay:ro
+
+  otp-relay:
+    <<: *postgres
+    profiles: ["otp"]
+    user: "999:999"
+    depends_on:
+      otp-relay-openbao:
+        condition: service_completed_successfully
+    network_mode: "service:openbao"
+    entrypoint: ["/relay/rs-backend", "otp-relay"]
+    environment:
+      LOG_LEVEL: info
+      DEPLOY_ENV: local
+      OTP_SENDER: static
+      # Kode tetap 6 karakter [A-Z0-9] (ADR-032 butir 4): hanya di infra/local/.env yang tidak di-commit, tanpa bawaan.
+      # Kosong = relay gagal start dengan galat yang hanya menyebut nama variabel.
+      OTP_STATIC_CODE: ${OTP_STATIC_CODE:-}
+      OTP_RELAY_BIND: 0.0.0.0:8443
+      OTP_RELAY_TLS_CERT_FILE: /run/otp-relay/otp-relay.pem
+      OTP_RELAY_TLS_KEY_FILE: /run/otp-relay/otp-relay.key
+      # Anggaran global lokal (angka production ditetapkan saat pemasangan, A32-T9); batas per akun dan per nomor tetap
+      # angka ADR-032 butir 5 di kode.
+      OTP_RELAY_GLOBAL_PER_MINUTE: ${OTP_RELAY_GLOBAL_PER_MINUTE:-1000}
+      OPENBAO_ADDR: http://127.0.0.1:8200
+      OPENBAO_TOKEN: ${BAO_DEV_ROOT_TOKEN:?isi di infra/local/.env}
+      OTP_RELAY_KV_PATH: ruang-sehat/otp-relay
+    volumes:
+      # Biner host (bukan image); buat dulu dengan cargo build. Jalur lain: RS_BACKEND_BIN (absolut).
+      - ${RS_BACKEND_BIN:-../../target/debug/rs-backend}:/relay/rs-backend:ro
+      - otp-relay-tls:/run/otp-relay:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8443'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
 
   # Swagger UI hanya lokal dan staging. Spesifikasi dihasilkan utoipa (F1-T11) dan di-commit di openapi/,
   # dipasang baca-saja di /openapi. Entrypoint image (docker/docker-entrypoint.d/40-swagger-ui.sh, v5.35.0)
@@ -262,3 +390,12 @@ volumes:
   postgres-app-data:
   postgres-audit-data:
   postgres-rme-data:
+  # Bahan otp-relay lokal (TD-200): CA, token pembawa, K_host (Keycloak) dan sertifikat + kunci server (relay).
+  otp-relay-keycloak:
+  otp-relay-tls:
+
+networks:
+  default:
+  # Jaringan khusus relay (ADR-032 butir 3): internal, tanpa jalan keluar dan tanpa port host.
+  otp-relay:
+    internal: true
