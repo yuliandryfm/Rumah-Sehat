@@ -354,6 +354,29 @@
           "userSetupAllowed": false
         },
         {
+          "flowAlias": "rs-wa-second-factor",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": true,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "rs-wa-second-factor",
+      "description": "Faktor kedua: rs-wa-default-2fa (kode WhatsApp lebih dulu, TD-204) lalu kode WhatsApp atau kode pemulihan. Subalur pembungkus gagal-tertutup (KEPUTUSAN-876)",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "rs-wa-default-2fa",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
           "flowAlias": "rs-wa-2fa",
           "requirement": "REQUIRED",
           "priority": 20,
@@ -418,7 +441,7 @@
           "userSetupAllowed": false
         },
         {
-          "flowAlias": "rs-wa-reset-2fa",
+          "flowAlias": "rs-wa-reset-second-factor",
           "requirement": "REQUIRED",
           "priority": 40,
           "authenticatorFlow": true,
@@ -429,6 +452,29 @@
           "requirement": "REQUIRED",
           "priority": 50,
           "authenticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "rs-wa-reset-second-factor",
+      "description": "Faktor kedua atur ulang: rs-wa-default-2fa (kode WhatsApp lebih dulu, TD-204) lalu kode WhatsApp atau kode pemulihan. Pembungkus gagal-tertutup (KEPUTUSAN-876)",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "rs-wa-default-2fa",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "flowAlias": "rs-wa-reset-2fa",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": true,
           "userSetupAllowed": false
         }
       ]

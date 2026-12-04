@@ -79,7 +79,7 @@ for alat in docker python3; do
   fi
 done
 for f in "$COMPOSE_FILE" infra/keycloak/keycloak.conf infra/keycloak/realms/pasien.json infra/keycloak/realms/admin.json infra/keycloak/realms/korporat.json \
-  infra/keycloak/test/keycloak_check.py infra/keycloak/test/kc_http.py infra/keycloak/test/SmtpSink.java \
+  infra/keycloak/test/keycloak_check.py infra/keycloak/test/kc_http.py infra/keycloak/test/keycloak_deploy_guard.py infra/keycloak/test/SmtpSink.java \
   infra/keycloak/test/SesTiruan.java \
   infra/keycloak/themes/ruang-sehat/login/theme.properties infra/keycloak/themes/ruang-sehat/login/login.ftl \
   infra/keycloak/themes/ruang-sehat-korporat/login/theme.properties infra/keycloak/themes/ruang-sehat-korporat/login/login.ftl \
@@ -132,6 +132,21 @@ RS_KC_EVENT_READER_PASIEN_SECRET RS_KC_EVENT_READER_ADMIN_SECRET RS_KC_EVENT_REA
 
 acak() { python3 -c 'import secrets; print(secrets.token_urlsafe(32))'; }
 
+# F1 review TD-204 (KEPUTUSAN-876/878): penjaga penerapan realm. pra-impor sebelum keycloak-config-cli (factory yang
+# dirujuk realm wajib terdaftar; bila tidak, impor tidak dijalankan karena akan berhenti di tengah dan dapat meninggalkan
+# alur terikat sebagian, mis. password saja). pasca-impor sesudah keycloak-config-cli, JUGA bila keycloak-config-cli gagal:
+# alur terikat realm korporat wajib sama persis dengan korporat.json; bila tidak, realm korporat ditutup (enabled=false).
+# Langkah yang sama wajib di skrip deploy production (infra/keycloak/README.md, TD-223).
+penjaga_realm() { # penjaga_realm pra-impor|pasca-impor
+  python3 -I -B infra/keycloak/test/keycloak_deploy_guard.py "$1"
+}
+gagal_impor() { # gagal_impor: keycloak-config-cli gagal; tetap jalankan pasca-impor (tutup realm bila alur sebagian)
+  echo "GAGAL: keycloak-config-cli gagal; log terakhir:" >&2
+  tail -n 30 "$KERJA/config-cli.log" >&2
+  penjaga_realm pasca-impor || true
+  exit 1
+}
+
 if [ "$MODE" = "compose" ]; then
   COMPOSE=(docker compose -f "$COMPOSE_FILE")
   KC="$("${COMPOSE[@]}" ps -q keycloak 2>/dev/null || true)"
@@ -159,12 +174,14 @@ if [ "$MODE" = "compose" ]; then
     fi
     export "$v=$nilai"
   done
+  echo "==> pra-impor: factory yang dirujuk realm terdaftar di Keycloak compose"
+  penjaga_realm pra-impor
   echo "==> menerapkan realm ke Keycloak compose (keycloak-config-cli)"
   if ! "${COMPOSE[@]}" --profile alat run --rm --no-deps keycloak-config >"$KERJA/config-cli.log" 2>&1; then
-    echo "GAGAL: keycloak-config-cli gagal; log terakhir:" >&2
-    tail -n 30 "$KERJA/config-cli.log" >&2
-    exit 1
+    gagal_impor
   fi
+  echo "==> pasca-impor: alur terikat realm korporat sama dengan korporat.json"
+  penjaga_realm pasca-impor
 else
   KC_EPHEMERAL="rs-kc-ephemeral-$$-$RANDOM"
   KC="$KC_EPHEMERAL"
@@ -348,6 +365,8 @@ PY
     docker logs --tail 30 "$KC" >&2 || true
     exit 1
   fi
+  echo "==> pra-impor: factory yang dirujuk realm terdaftar di Keycloak ephemeral"
+  penjaga_realm pra-impor
   echo "==> menerapkan realm (keycloak-config-cli $IMG_CLI)"
   # shellcheck disable=SC2086 # daftar nama variabel sengaja dipecah menjadi beberapa -e
   if ! KEYCLOAK_USER="$KC_CHECK_ADMIN_USER" KEYCLOAK_PASSWORD="$KC_CHECK_ADMIN_PASSWORD" \
@@ -358,10 +377,10 @@ PY
     -e 'IMPORT_FILES_LOCATIONS=/config/*.json' -e IMPORT_VARSUBSTITUTION_ENABLED=true -e IMPORT_CACHE_ENABLED=false \
     $(for v in $VAR_REALM; do printf -- '-e %s ' "$v"; done) \
     "$IMG_CLI" >"$KERJA/config-cli.log" 2>&1; then
-    echo "GAGAL: keycloak-config-cli gagal; log terakhir:" >&2
-    tail -n 30 "$KERJA/config-cli.log" >&2
-    exit 1
+    gagal_impor
   fi
+  echo "==> pasca-impor: alur terikat realm korporat sama dengan korporat.json"
+  penjaga_realm pasca-impor
 fi
 
 tunggu_log() { # tunggu_log <kontainer> <teks> <detik>
@@ -496,12 +515,13 @@ fi
 export KC_CHECK_SINK_CONTAINER="$SINK" KC_CHECK_SINK_PORT="$SINK_PORT"
 # Review keamanan TD-200 T1 (KEPUTUSAN-871): kedua mode mewajibkan skenario kode WhatsApp korporat (python keluar 2 bila
 # kode tetap tidak diteruskan), ditambah batas bawah jumlah LULUS per mode (run 2026-12-03/04: ephemeral 1231,
-# compose 1178; batas diberi ruang untuk perubahan kecil, dinaikkan bila skenario bertambah).
+# compose 1178; batas diberi ruang untuk perubahan kecil, dinaikkan bila skenario bertambah). TD-204 (KEPUTUSAN-878):
+# dinaikkan dari run hijau 2026-12-04 (ephemeral 1317, compose 1264).
 export KC_CHECK_WA_WAJIB=1
 if [ "$MODE" = "ephemeral" ]; then
-  export KC_CHECK_MIN_LULUS=1200
+  export KC_CHECK_MIN_LULUS=1300
 else
-  export KC_CHECK_MIN_LULUS=1150
+  export KC_CHECK_MIN_LULUS=1250
 fi
 if [ -n "$RINCI" ]; then export KC_CHECK_RINCI=1; fi
 echo "==> test realm pasien dan admin"

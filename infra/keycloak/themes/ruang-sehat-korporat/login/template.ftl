@@ -190,6 +190,18 @@
         <#nested "rsIntro">
       </div>
       <#nested "form">
+      <#-- TD-204 (KEPUTUSAN-877): halaman kode WhatsApp memakai tata letak dua kolom; tautan "Coba cara lain" ke kode
+           pemulihan sama dengan cabang satu kartu di bawah. Hanya tampil bila ada lebih dari satu pilihan faktor kedua
+           (tidak pernah di halaman password). -->
+      <#if auth?has_content && auth.showTryAnotherWayLink()>
+        <form id="kc-select-try-another-way-form" action="${url.loginAction}" method="post" novalidate="novalidate">
+            <input type="hidden" name="tryAnotherWay" value="on"/>
+            <a id="try-another-way" href="javascript:document.forms['kc-select-try-another-way-form'].requestSubmit()"
+                class="rs-tombol rs-tombol--sekunder">
+                  ${msg("doTryAnotherWay")}
+            </a>
+        </form>
+      </#if>
       <#nested "rsFooter">
     </section>
   </div>
