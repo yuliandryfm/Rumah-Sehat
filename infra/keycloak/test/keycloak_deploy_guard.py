@@ -1,22 +1,45 @@
-"""Penjaga penerapan realm Keycloak (F1 review TD-204, KEPUTUSAN-876/878; modul kritis T1, ADR-011, ADR-032).
+"""Penjaga penerapan realm Keycloak (F1/F2/F3 review TD-204, TD-226; KEPUTUSAN-876, 878, 881-885; modul kritis T1,
+ADR-011, ADR-032).
 
-keycloak-config-cli 6.5.1 membuat ulang alur puncak yang berubah (hapus, buat, lalu tambah eksekusi satu per satu
-menurut urutan larik) dan mengikat ulang alur itu ke realm di blok `finally`, juga saat impor gagal di tengah
-(`AuthenticationFlowsImportService.recreateTopLevelFlow`, `resetFlowIfNeeded`). Factory autentikator yang tidak
-terdaftar di image Keycloak membuat impor berhenti di eksekusi itu, sehingga alur terikat dapat tertinggal sebagian.
+keycloak-config-cli 6.5.1 menerapkan atribut realm (termasuk `enabled`) lebih dulu, baru klien, aksi wajib, dan alur
+(`RealmImportService.updateRealm`/`configureRealm`, `[SRC-1681]`). Alur puncak yang berubah dihapus, dibuat ulang, lalu
+diisi eksekusi satu per satu menurut prioritas (urutan pembuatan yang diamati, `[SRC-1680]`). Subalur dan eksekusi di
+dalam subalur dibuat DISABLED, lalu requirement-nya disetel dengan PUT terpisah (`[SRC-1681]`). Alur itu diikat lagi ke
+realm di blok `finally`, juga saat impor gagal di tengah. Factory yang hilang atau galat sementara di langkah mana pun
+dapat meninggalkan alur terikat sebagian (misalnya password saja).
+
+Karena itu realm `korporat` TERTUTUP selama impor dan hanya dibuka oleh pasca-impor yang lulus (TD-226, KEPUTUSAN-881):
+- `korporat.json` memuat `"enabled": false`;
+- pra-impor menutup realm yang sudah ada sebelum keycloak-config-cli berjalan;
+- pasca-impor satu-satunya langkah yang menyetel `enabled=true`, lalu membacanya kembali.
+Realm `pasien` dan `admin` dibuka oleh berkas realm-nya sendiri (`enabled: true`, KEPUTUSAN-883), tetapi tetap diperiksa
+dan ditutup bila berbeda.
 
 Dua langkah wajib di setiap penerapan realm (lokal, CI, dan skrip deploy production A32-T9/ADR-021, TD-223):
 
-  pra-impor    Sebelum keycloak-config-cli. Setiap `authenticator` dan `providerId` aksi wajib yang dirujuk berkas
-               realm harus terdaftar di server (Admin REST /admin/serverinfo). GAGAL = impor tidak dijalankan.
-  pasca-impor  Sesudah keycloak-config-cli, juga bila keycloak-config-cli gagal. Alur terikat realm `korporat`
-               (browser, atur ulang, direct grant) harus sama persis dengan korporat.json (eksekusi, requirement,
-               urutan, konfigurasi). Bila tidak, realm `korporat` DITUTUP (enabled=false) supaya alur sebagian (mis.
-               password saja) tidak pernah dipakai untuk login, lalu GAGAL. Realm dibuka lagi hanya oleh impor ulang
-               yang berhasil diikuti pasca-impor yang lulus (prosedur: infra/keycloak/README.md).
+  pra-impor    Sebelum keycloak-config-cli.
+               (1) Berkas realm yang dibuka pasca-impor wajib memuat `"enabled": false`.
+               (2) Setiap `authenticator` dan `providerId` aksi wajib yang dirujuk berkas realm terdaftar di server
+                   (Admin REST /admin/serverinfo).
+               (3) Realm yang dibuka pasca-impor dan sudah ada ditutup (enabled=false, lalu dibaca kembali).
+               GAGAL = keycloak-config-cli TIDAK dijalankan.
+  pasca-impor  Sesudah keycloak-config-cli, JUGA bila keycloak-config-cli gagal. Untuk setiap realm di
+               infra/keycloak/realms/*.json diperiksa:
+               - alur terikat (browser, atur ulang, direct grant) sama persis dengan berkas (eksekusi, requirement,
+                 urutan menurut prioritas, konfigurasi);
+               - tidak ada klien dengan `authenticationFlowBindingOverrides`;
+               - identity provider sama dengan berkas (di semua realm: tidak ada);
+               - realm yang dibuka pasca-impor tiba dalam keadaan tertutup.
+               Beda, tak terbaca, atau tiba terbuka = realm DITUTUP (enabled=false) lalu GAGAL. Lulus = realm yang
+               dibuka pasca-impor disetel enabled=true, lalu dibaca kembali.
+
+Realm yang ditutup dibuka lagi hanya oleh urutan pra-impor, keycloak-config-cli, dan pasca-impor yang lulus (prosedur:
+infra/keycloak/README.md). Bila proses terputus di antara impor dan pasca-impor, realm `korporat` tetap tertutup
+(gagal-tertutup). Skrip deploy production menjalankan pasca-impor di trap EXIT/INT/TERM (TD-223).
 
 Lingkungan: KC_CHECK_BASE_URL, KC_CHECK_ADMIN_USER, KC_CHECK_ADMIN_PASSWORD. Tidak mencetak rahasia.
 Pakai: python3 -I -B infra/keycloak/test/keycloak_deploy_guard.py pra-impor|pasca-impor
+Test unit (tanpa Docker): python3 -I -B infra/keycloak/test/test_keycloak_deploy_guard.py
 """
 
 import difflib
@@ -32,10 +55,18 @@ import kc_http as k  # noqa: E402
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 DIR_REALM = os.path.join(RAIZ, "infra", "keycloak", "realms")
 REALM_WA = "korporat"
+# Realm yang tertutup selama impor dan hanya dibuka pasca-impor yang lulus (TD-226, KEPUTUSAN-881). Realm lain dibuka
+# oleh berkas realm-nya sendiri (KEPUTUSAN-883).
+REALM_DIBUKA_PASCA = (REALM_WA,)
 ALUR_TERIKAT = ("browserFlow", "resetCredentialsFlow", "directGrantFlow")
-# Factory autentikator provider rs-wa-otp (F1 a/e, KEPUTUSAN-878); pra-impor memeriksa semua autentikator yang dirujuk realm,
-# termasuk keempatnya, dan keycloak_check.cek_alur_wa memeriksa keempatnya termuat.
+# Factory autentikator provider rs-wa-otp (F1 a/e, KEPUTUSAN-878). Pra-impor memeriksa semua autentikator yang dirujuk
+# realm, termasuk keempatnya, dan keycloak_check.cek_alur_wa memeriksa keempatnya termuat.
 FACTORY_WA = ("rs-wa-gate", "rs-wa-otp-form", "rs-wa-account-guard", "rs-wa-default-2fa")
+
+
+def nama_realm():
+    """Nama realm dari berkas infra/keycloak/realms/*.json, urut nama berkas."""
+    return [os.path.basename(p)[: -len(".json")] for p in sorted(glob.glob(os.path.join(DIR_REALM, "*.json")))]
 
 
 def realm_json(nama):
@@ -84,10 +115,24 @@ def beda_alur(get, realm, rj):
     return beda
 
 
+def beda_klien_idp(get, realm, rj):
+    """F3 review TD-204: tidak ada klien dengan override alur (melewati alur terikat), dan identity provider sama dengan
+    berkas realm."""
+    beda = []
+    for c in get(f"{realm}/clients"):
+        o = c.get("authenticationFlowBindingOverrides") or {}
+        if o:
+            beda.append(f"klien {c.get('clientId')!r} punya authenticationFlowBindingOverrides {sorted(o)}")
+    harap = sorted(x.get("alias") for x in rj.get("identityProviders") or [])
+    ada = sorted(x.get("alias") for x in get(f"{realm}/identity-provider/instances"))
+    if ada != harap:
+        beda.append(f"identity provider {ada}, berkas {harap}")
+    return beda
+
+
 class Admin:
     def __init__(self, base, user, password):
         self.base, self.user, self.password = base.rstrip("/"), user, password
-        self._token = None
 
     def token(self):
         r = k.request("POST", self.base + "/realms/master/protocol/openid-connect/token",
@@ -112,9 +157,8 @@ class Admin:
 def dirujuk():
     """(autentikator, aksi wajib) yang dirujuk semua berkas realm."""
     auth, aksi = set(), set()
-    for p in sorted(glob.glob(os.path.join(DIR_REALM, "*.json"))):
-        with open(p, encoding="utf-8") as fh:
-            rj = json.load(fh)
+    for nama in nama_realm():
+        rj = realm_json(nama)
         for f in rj.get("authenticationFlows", []):
             for e in f.get("authenticationExecutions", []):
                 if not e.get("authenticatorFlow") and e.get("authenticator"):
@@ -125,7 +169,18 @@ def dirujuk():
     return auth, aksi
 
 
+def setel_enabled(admin, realm, nilai):
+    """PUT enabled lalu GET; True hanya bila Keycloak mengembalikan nilai yang diminta."""
+    r = admin.call("PUT", f"realms/{realm}", {"realm": realm, "enabled": nilai})
+    return r.status == 204 and admin.get_realm(realm).get("enabled") is nilai
+
+
 def pra_impor(admin):
+    terbuka = [n for n in REALM_DIBUKA_PASCA if realm_json(n).get("enabled") is not False]
+    if terbuka:
+        print(f"GAGAL pra-impor: berkas realm {terbuka} wajib memuat \"enabled\": false (realm hanya dibuka pasca-impor yang "
+              "lulus, TD-226); keycloak-config-cli TIDAK dijalankan", file=sys.stderr)
+        return 1
     auth, aksi = dirujuk()
     info = admin.get("serverinfo").get("providers") or {}
     ada_auth = set(((info.get("authenticator") or {}).get("providers") or {}).keys())
@@ -137,32 +192,70 @@ def pra_impor(admin):
               file=sys.stderr)
         return 1
     print(f"pra-impor: {len(auth)} autentikator dan {len(aksi)} aksi wajib yang dirujuk realm terdaftar di Keycloak")
+    for realm in REALM_DIBUKA_PASCA:
+        r = admin.call("GET", f"realms/{realm}")
+        if r.status == 404:
+            print(f"pra-impor [{realm}]: realm belum ada; keycloak-config-cli membuatnya tertutup (enabled=false dari berkas)")
+            continue
+        if r.status != 200 or not setel_enabled(admin, realm, False):
+            print(f"GAGAL pra-impor [{realm}]: realm tidak dapat ditutup sebelum impor (HTTP {r.status}); keycloak-config-cli "
+                  "TIDAK dijalankan", file=sys.stderr)
+            return 1
+        print(f"pra-impor [{realm}]: realm ditutup (enabled=false) sampai pasca-impor lulus")
     return 0
 
 
 def tutup_realm(admin, realm, alasan):
-    r = admin.call("PUT", f"realms/{realm}", {"realm": realm, "enabled": False})
-    tertutup = r.status == 204 and admin.get_realm(realm).get("enabled") is False
+    try:
+        tertutup = setel_enabled(admin, realm, False)
+    except Exception:  # noqa: BLE001 (penutupan yang gagal dilaporkan, tidak disembunyikan)
+        tertutup = False
     print(f"GAGAL pasca-impor [{realm}]: {alasan}", file=sys.stderr)
     print(f"pasca-impor [{realm}]: realm {'DITUTUP (enabled=false)' if tertutup else 'GAGAL DITUTUP, tutup manual sekarang'}; "
-          "ikuti prosedur infra/keycloak/README.md (impor ulang, pasca-impor lulus, baru realm terbuka)", file=sys.stderr)
+          "ikuti prosedur infra/keycloak/README.md (pra-impor, impor ulang, pasca-impor lulus, baru realm terbuka)", file=sys.stderr)
     return 1
 
 
-def pasca_impor(admin):
-    rj = realm_json(REALM_WA)
-    r = admin.call("GET", f"realms/{REALM_WA}")
+def pasca_impor_realm(admin, realm):
+    """Satu realm. 0 = sama dengan berkas (dan dibuka bila termasuk realm yang dibuka pasca-impor); 1 = gagal (realm
+    ditutup bila ada)."""
+    rj = realm_json(realm)
+    r = admin.call("GET", f"realms/{realm}")
     if r.status == 404:
-        print(f"GAGAL pasca-impor [{REALM_WA}]: realm tidak ada (impor gagal sebelum realm dibuat; tidak ada yang ditutup)", file=sys.stderr)
+        print(f"GAGAL pasca-impor [{realm}]: realm tidak ada (impor gagal sebelum realm dibuat; tidak ada yang ditutup)", file=sys.stderr)
         return 1
+    dibuka_pasca = realm in REALM_DIBUKA_PASCA
     try:
-        beda = beda_alur(admin.get_realm, REALM_WA, rj)
-    except Exception as e:  # noqa: BLE001 (alur tidak terbaca = tidak terbukti utuh; tutup)
-        beda = [f"alur tidak terbaca: {type(e).__name__}: {e}"]
+        if r.status != 200:
+            raise RuntimeError(f"GET realms/{realm} -> HTTP {r.status}")
+        beda = []
+        if dibuka_pasca and (r.json() or {}).get("enabled") is not False:
+            beda.append("realm tiba TERBUKA sebelum pasca-impor (hanya pasca-impor yang boleh membukanya; berkas realm wajib "
+                        "memuat \"enabled\": false dan pra-impor wajib dijalankan)")
+        beda += beda_alur(admin.get_realm, realm, rj) + beda_klien_idp(admin.get_realm, realm, rj)
+    except Exception as e:  # noqa: BLE001 (tidak terbaca = tidak terbukti utuh; tutup)
+        beda = [f"realm tidak terbaca: {type(e).__name__}: {e}"]
     if beda:
-        return tutup_realm(admin, REALM_WA, "alur terikat berbeda dari korporat.json:\n" + "\n".join(beda)[:4000])
-    print(f"pasca-impor [{REALM_WA}]: alur browser, atur ulang, dan direct grant sama persis dengan korporat.json")
+        return tutup_realm(admin, realm, f"berbeda dari {realm}.json:\n" + "\n".join(beda)[:4000])
+    if not dibuka_pasca:
+        print(f"pasca-impor [{realm}]: alur terikat, klien, dan identity provider sama dengan {realm}.json")
+        return 0
+    try:
+        dibuka = setel_enabled(admin, realm, True)
+    except Exception as e:  # noqa: BLE001
+        return tutup_realm(admin, realm, f"pembukaan realm gagal: {type(e).__name__}: {e}")
+    if not dibuka:
+        return tutup_realm(admin, realm, "pembukaan realm tidak terbaca kembali sebagai enabled=true")
+    print(f"pasca-impor [{realm}]: realm tiba tertutup; alur terikat, klien, dan identity provider sama dengan {realm}.json; "
+          "realm DIBUKA (enabled=true, dibaca kembali)")
     return 0
+
+
+def pasca_impor(admin):
+    hasil = 0
+    for realm in nama_realm():
+        hasil |= pasca_impor_realm(admin, realm)
+    return hasil
 
 
 def main(argv):
@@ -179,11 +272,9 @@ def main(argv):
         return pra_impor(admin) if argv[1] == "pra-impor" else pasca_impor(admin)
     except Exception as e:  # noqa: BLE001
         print(f"GAGAL {argv[1]}: {type(e).__name__}: {e}", file=sys.stderr)
-        if argv[1] == "pasca-impor":
-            try:
-                return tutup_realm(admin, REALM_WA, "pemeriksaan tidak selesai")
-            except Exception:  # noqa: BLE001
-                pass
+        # Langkah yang tidak selesai: realm yang dibuka pasca-impor ditutup (bila belum).
+        for realm in REALM_DIBUKA_PASCA:
+            tutup_realm(admin, realm, "pemeriksaan tidak selesai")
         return 1
 
 

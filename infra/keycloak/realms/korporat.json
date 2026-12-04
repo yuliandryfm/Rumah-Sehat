@@ -1,6 +1,6 @@
 {
   "realm": "korporat",
-  "enabled": true,
+  "enabled": false,
   "displayName": "Ruang Sehat Korporat",
   "loginTheme": "ruang-sehat-korporat",
   "emailTheme": "ruang-sehat-korporat",
