@@ -60,6 +60,7 @@ interface Klien {
   protocolMappers?: Mapper[];
 }
 interface Realm {
+  enabled: boolean;
   browserFlow: string;
   resetCredentialsFlow: string;
   directGrantFlow: string;
@@ -332,6 +333,72 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
     // TD-225: realm sejak A32-T6. Image tanpa factory penjaga membuat alur atur ulang berhenti sesudah langkah email.
     // Bukan bagian TD-204 (image yang berjalan sudah memuat penjaga); ditutup pasca-impor yang menutup realm.
     expect(tidakAman).toEqual(["rs-reset-credentials-mfa/rs-wa-account-guard"]);
+  });
+
+  // TD-226 (F1 review keamanan TD-204; KEPUTUSAN-881, KEPUTUSAN-885; SRC-1681). Struktur pembungkus di atas hanya
+  // gagal-tertutup untuk factory yang HILANG. Galat sementara di langkah mana pun juga memotong impor:
+  // - Keycloak 26.8.2 membuat subalur (addExecutionFlow) dengan requirement DISABLED;
+  // - eksekusi di dalam subalur (addExecutionToFlow) juga dibuat DISABLED bila factory punya lebih dari satu pilihan
+  //   requirement. Simulasi ini memakai DISABLED untuk semua, kasus terburuk;
+  // - keycloak-config-cli menyetel requirement dengan PUT terpisah. Eksekusi langsung di alur puncak dibuat dengan
+  //   requirement-nya.
+  // Simulasi memotong di setiap langkah, termasuk "subalur sudah dibuat tetapi masih DISABLED", lalu membuktikan:
+  // (1) struktur tidak menutup semua potongan: rs-wa-second-factor DISABLED berarti password saja;
+  // (2) setiap potongan menghasilkan pohon yang berbeda dari berkas, sehingga pasca-impor tidak membuka realm;
+  // (3) realm tertutup selama impor (`enabled: false` di berkas), sehingga potongan mana pun tidak pernah melayani login.
+  it("F1 (c) TD-226: potongan di langkah mana pun (subalur masih DISABLED) ditutup realm tertutup sampai pasca-impor", () => {
+    interface Langkah {
+      e: Eksekusi;
+      req: string;
+    }
+    const isiUrut = (alias: string): Eksekusi[] => [...(alur(alias)?.authenticationExecutions ?? [])].sort((a, b) => a.priority - b.priority);
+    const langkah = (alias: string, puncak: boolean): Langkah[] =>
+      isiUrut(alias).flatMap((e): Langkah[] => {
+        if (e.authenticatorFlow) return [{ e, req: "DISABLED" }, { e, req: e.requirement }, ...langkah(e.flowAlias ?? "", false)];
+        return puncak ? [{ e, req: e.requirement }] : [{ e, req: "DISABLED" }, { e, req: e.requirement }];
+      });
+    const FAKTOR_KEDUA = new Set(["rs-wa-otp-form", "auth-recovery-authn-code-form"]);
+    // Penilaian DefaultAuthenticationFlow 26.8.2 (SRC-1672): DISABLED dan yang belum dibuat diabaikan; ada REQUIRED = semua
+    // REQUIRED harus berhasil; tanpa REQUIRED = salah satu ALTERNATIVE; subalur tanpa isi aktif tidak pernah berhasil.
+    const lolos = (alias: string, req: Map<Eksekusi, string>): boolean => {
+      const isi = isiUrut(alias).filter((e) => req.has(e));
+      const satu = (e: Eksekusi): boolean =>
+        e.authenticatorFlow ? lolos(e.flowAlias ?? "", req) : !FAKTOR_KEDUA.has(e.authenticator ?? "") && e.authenticator !== "auth-cookie";
+      const wajib = isi.filter((e) => req.get(e) === "REQUIRED");
+      if (wajib.length > 0) return wajib.every(satu);
+      return isi.filter((e) => req.get(e) === "ALTERNATIVE").some(satu);
+    };
+    const susunan = (alias: string, req: Map<Eksekusi, string>): string =>
+      isiUrut(alias)
+        .filter((e) => req.has(e))
+        .map((e) => `${e.authenticator ?? `alur:${e.flowAlias ?? ""}`}[${req.get(e) ?? ""}]${e.authenticatorFlow ? `(${susunan(e.flowAlias ?? "", req)})` : ""}`)
+        .join(",");
+    const tidakAman: string[] = [];
+    for (const puncak of [korporat.browserFlow, korporat.resetCredentialsFlow]) {
+      const urut = langkah(puncak, true);
+      const keadaan = (n: number): Map<Eksekusi, string> => new Map(urut.slice(0, n).map((l) => [l.e, l.req] as const));
+      const penuh = keadaan(urut.length);
+      expect(lolos(puncak, penuh), `${puncak}: alur lengkap tidak selesai tanpa faktor kedua`).toBe(false);
+      for (let n = 0; n < urut.length; n++) {
+        const k = keadaan(n);
+        // (2) pasca-impor membandingkan pohon persis: potongan apa pun berbeda dari berkas.
+        expect(susunan(puncak, k) === susunan(puncak, penuh), `${puncak}: potongan ${String(n)} berbeda dari berkas`).toBe(false);
+        const terakhir = urut[n - 1];
+        if (terakhir !== undefined && lolos(puncak, k)) {
+          tidakAman.push(`${puncak}/${terakhir.e.authenticator ?? `alur:${terakhir.e.flowAlias ?? ""}`}[${terakhir.req}]`);
+        }
+      }
+    }
+    // (1) Potongan yang disebut review: pembungkus faktor kedua sudah dibuat tetapi masih DISABLED = alur password saja.
+    expect(tidakAman).toEqual(
+      expect.arrayContaining([
+        "rs-browser-mfa/alur:rs-wa-second-factor[DISABLED]",
+        "rs-reset-credentials-mfa/alur:rs-wa-reset-second-factor[DISABLED]",
+      ]),
+    );
+    // (3) Karena itu realm korporat tertutup selama impor dan hanya dibuka pasca-impor yang lulus
+    // (infra/keycloak/test/keycloak_deploy_guard.py; test unit test_keycloak_deploy_guard.py).
+    expect(korporat.enabled, "korporat.json: realm tertutup selama impor (dibuka hanya oleh pasca-impor)").toBe(false);
   });
 
   it("tanpa autentikator TOTP, formulir password bawaan, IdP, atau kondisi yang dapat melewati faktor kedua", () => {

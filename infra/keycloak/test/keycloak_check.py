@@ -94,6 +94,9 @@ except ValueError:
 KC_CONTAINER = env("KC_CHECK_KC_CONTAINER") if EMAIL_MODE == "relay" or WA_AKTIF else None
 SES_CONFIG_SET = env("KC_CHECK_SES_CONFIG_SET") if EMAIL_MODE == "relay" else None
 RINCI = os.environ.get("KC_CHECK_RINCI") == "1"
+# S11 (catatan review kode TD-204): log Keycloak dibaca sejak run ini dimulai (`docker logs --since`), sehingga di mode compose
+# baris dari run sebelumnya tidak ikut dinilai.
+MULAI_UJI = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 5))
 
 # Audiens API backend per realm (AUTH_*_AUDIENCE di konfigurasi rs-backend; CR-028, TD-176).
 AUDIENS_API = {"pasien": "rs-patient-api", "admin": "rs-backoffice-api", "korporat": "rs-corporate-api"}
@@ -3109,6 +3112,8 @@ def cek_wa_enroll(realm):
                     and nomor_pending[3:] not in r.body,
                     f"[{realm}] aktivasi: sesudah ubah password, nomor pending tampil hanya 4 digit terakhir (KEPUTUSAN-772)",
                     str(langkah_enroll(r)))
+            periksa(langkah_enroll(r) is not None and tanpa_coba_cara_lain(r),
+                    f"[{realm}] R-3: halaman rs-wa-enroll tanpa tautan 'Coba cara lain'")
             r = kirim_enroll(b, r, {"edit": "1"})
             periksa(langkah_enroll(r) == "input", f"[{realm}] aktivasi: 'Ubah nomor' membuka isian nomor kosong")
             sebelum = jumlah_tantangan_relay()
@@ -3119,6 +3124,8 @@ def cek_wa_enroll(realm):
             periksa(langkah_enroll(r) == "code" and jumlah_tantangan_relay() == sebelum + 1 and nomor_baru[-4:] in r.body
                     and nomor_baru[3:] not in r.body,
                     f"[{realm}] aktivasi: kode diminta ke otp-relay untuk nomor baru, layar tanpa nomor lengkap")
+            periksa(langkah_enroll(r) == "code" and tanpa_coba_cara_lain(r),
+                    f"[{realm}] R-3: halaman kode rs-wa-enroll tanpa tautan 'Coba cara lain'")
             a = atribut(u)
             periksa(a.get("rs_wa_phone_pending") == nomor_baru and "rs_wa_phone" not in a,
                     f"[{realm}] aktivasi: nomor diketik menggantikan pending sesudah relay menerima, belum faktor")
@@ -4123,6 +4130,24 @@ def amr_dari(realm, r, verifier):
     return klaim(t.json()["access_token"]).get("amr") if t is not None and t.status == 200 else None
 
 
+def tanpa_coba_cara_lain(r):
+    """R-3 review kode TD-204: halaman tanpa formulir dan tautan "Coba cara lain" (template.ftl hanya bila pilihan > 1)."""
+    return k.Page(r.body).form("kc-select-try-another-way-form") is None and 'id="try-another-way"' not in (r.body or "")
+
+
+def tujuan_tantangan_relay():
+    """R-5 review kode TD-204: nilai `purpose` setiap event mfa_challenge di log otp-relay, berurutan (tanpa nomor/kode)."""
+    r = docker_out("logs", OTP_RELAY)
+    hasil = []
+    for baris in (r.stdout + r.stderr).splitlines():
+        if "mfa_challenge" in baris:
+            m = re.search(r'"?purpose"?\s*[:=]\s*"?([a-z_]+)', baris)
+            # Ringkasan permintaan tanpa otorisasi (purpose "none", mfa_challenge_unauthorized) bukan tantangan HR.
+            if not (m and m.group(1) == "none"):
+                hasil.append(m.group(1) if m else None)
+    return hasil
+
+
 def bukan_lolos(r, realm):
     """Pilihan eksekusi ditolak: tanpa code=, tanpa formulir faktor kedua, password baru, atau aksi."""
     p = k.Page(r.body)
@@ -4140,8 +4165,9 @@ def cek_urutan_faktor(realm):
         _cek_urutan_faktor_isi(realm)
     finally:
         # S11: tanpa WARNING susunan alur rs-wa-default-2fa dan tanpa peringatan REQUIRED/ALTERNATIVE setingkat.
-        log = docker_out("logs", KC_CONTAINER)
+        log = docker_out("logs", "--since", MULAI_UJI, KC_CONTAINER)
         semua = log.stdout + log.stderr
+        periksa(log.returncode == 0, f"[{realm}] S11: log Keycloak sejak awal run terbaca", log.stderr[-300:])
         periksa(WARN_DEFAULT_2FA not in semua, f"[{realm}] S11: log Keycloak tanpa WARNING '{WARN_DEFAULT_2FA}'")
         periksa(WARN_REQ_ALT not in semua, f"[{realm}] S11: log Keycloak tanpa peringatan '{WARN_REQ_ALT}'")
 
@@ -4156,10 +4182,14 @@ def _cek_urutan_faktor_isi(realm):
         return
     n0 = tunggu_relay(0)
     b, verifier, r = mulai(realm)
+    periksa(k.Page(r.body).form("kc-form-login") is not None and tanpa_coba_cara_lain(r),
+            f"[{realm}] R-3: halaman password awal tanpa tautan 'Coba cara lain'")
     r = kirim_password(b, r, u.email, u.password)
     periksa(halaman_wa_bawaan(r, realm), f"[{realm}] S1: sesudah password, formulir kode WhatsApp dengan 'Coba cara lain' (bukan kode pemulihan)",
             str([f_["id"] for f_ in k.Page(r.body).forms]))
     periksa(tunggu_relay(n0 + 1) == n0 + 1, f"[{realm}] S1: otp-relay menerima tepat satu permintaan kode", f"{n0} -> {jumlah_tantangan_relay()}")
+    tujuan = tujuan_tantangan_relay()
+    periksa(tujuan[-1:] == ["login"], f"[{realm}] R-5 S1: permintaan kode ke otp-relay ber-purpose login", str(tujuan[-1:]))
     time.sleep(1)
     periksa(percobaan_gagal(realm, u.id).get("numFailures", 0) == 0, f"[{realm}] S10: rs-wa-default-2fa tidak menambah hitungan brute force")
     if k.Page(r.body).form("kc-rs-wa-otp-form") is not None:
@@ -4222,6 +4252,27 @@ def _cek_urutan_faktor_isi(realm):
         periksa(f is not None and bukan_lolos(r, realm), f"[{realm}] S8: authenticationExecution={nama} sebelum password ditolak (tanpa formulir faktor kedua, tanpa code=)",
                 f"HTTP {r.status}")
     periksa(tunggu_relay(n8, 2) == n8, f"[{realm}] S8: pilihan sebelum password tidak meminta kode ke otp-relay")
+    # R-4 review kode TD-204: varian dengan kredensial SAH ditambah authenticationExecution di POST formulir password yang
+    # sama. Ditolak (tanpa code=, tanpa formulir faktor kedua, relay 0); kontrol positif: kredensial yang sama tanpa
+    # authenticationExecution sampai ke formulir kode WhatsApp (penolakan bukan karena kredensial).
+    u8c = user_wa(realm, "urut8c")
+    n8c = tunggu_relay(0)
+    for nama in ("wa", "rc"):
+        b8, _, r = mulai(realm)
+        f = k.Page(r.body).form("kc-form-login")
+        if f:
+            time.sleep(JEDA)
+            r = ikuti(b8, b8.open(f["action"], {"username": u8c.email, "password": u8c.password, "credentialId": "",
+                                                "authenticationExecution": ids[nama]}))
+        periksa(f is not None and bukan_lolos(r, realm),
+                f"[{realm}] R-4 S8: kredensial sah + authenticationExecution={nama} sebelum password ditolak (tanpa formulir faktor kedua, tanpa code=)",
+                f"HTTP {r.status}")
+    periksa(tunggu_relay(n8c, 2) == n8c, f"[{realm}] R-4 S8: kredensial sah + pilihan sebelum password tidak meminta kode ke otp-relay",
+            f"{n8c} -> {jumlah_tantangan_relay()}")
+    b8, _, r = mulai(realm)
+    r = kirim_password(b8, r, u8c.email, u8c.password)
+    periksa(k.Page(r.body).form("kc-rs-wa-otp-form") is not None and tunggu_relay(n8c + 1) == n8c + 1,
+            f"[{realm}] R-4 S8 kontrol: kredensial yang sama tanpa authenticationExecution sampai ke formulir kode WhatsApp")
     for nama in ("default", "gate"):
         b8, _, r = mulai(realm)
         r = kirim_password(b8, r, u8.email, u8.password)
@@ -4264,6 +4315,7 @@ def _cek_urutan_faktor_isi(realm):
             r = ikuti(b, r)
             if not periksa(k.Page(r.body).form("kc-form-login") is not None, f"[{realm}] F3 {nama}: formulir password autentikasi ulang"):
                 continue
+            periksa(tanpa_coba_cara_lain(r), f"[{realm}] R-3 F3 {nama}: halaman password autentikasi ulang tanpa tautan 'Coba cara lain'")
             r = kirim_password_ulang(b, r, uc.password)
             periksa(halaman_wa_bawaan(r, realm), f"[{realm}] F3 {nama}: sesudah password, kode WhatsApp lebih dulu (bukan kode pemulihan)")
             if nama == "prompt=login":
@@ -4289,9 +4341,12 @@ def _cek_urutan_faktor_isi(realm):
         link = minta_atur_ulang(realm, ur.email)
         if periksa(link is not None, f"[{realm}] S2: email atur ulang terkirim"):
             b2 = k.Browser(BASE)
+            nr2 = tunggu_relay(0)
             r = buka_tautan(b2, link)
             periksa(halaman_wa_bawaan(r, realm) and k.Page(r.body).form("kc-passwd-update-form") is None,
                     f"[{realm}] S2: tautan atur ulang HR berkode pemulihan membuka kode WhatsApp (purpose=reset) lebih dulu, 'Coba cara lain' tersedia")
+            tujuan = tujuan_tantangan_relay() if tunggu_relay(nr2 + 1) == nr2 + 1 else []
+            periksa(tujuan[-1:] == ["reset"], f"[{realm}] R-5 S2: permintaan kode ke otp-relay ber-purpose reset", str(tujuan[-1:]))
             r, pil = coba_cara_lain(b2, r)
             periksa(sorted(pil, key=str) == sorted([ids["wa_reset"], ids["rc_reset"]], key=str),
                     f"[{realm}] S2: pilihan atur ulang tepat kode WhatsApp dan kode pemulihan subalur atur ulang", str(pil))

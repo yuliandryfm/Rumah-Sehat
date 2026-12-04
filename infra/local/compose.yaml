@@ -169,8 +169,11 @@ services:
 
   # Realm `pasien`, `admin`, dan `korporat` sebagai kode (F1-T31, KEPUTUSAN-85): keycloak-config-cli 6.5.1, build untuk
   # klien Keycloak 26.5.5 (tag terbaru rilis 6.5.1; Keycloak server 26.8.2 tidak tercantum resmi, kecocokan
-  # dibuktikan scripts/keycloak-check.sh). Bukan layanan tetap (profil `alat`); jalankan:
-  #   docker compose -f infra/local/compose.yaml --profile alat run --rm keycloak-config
+  # dibuktikan scripts/keycloak-check.sh). Bukan layanan tetap (profil `alat`). Terapkan realm lewat
+  #   bash scripts/keycloak-check.sh compose
+  # yang menjalankan pra-impor, layanan ini, lalu pasca-impor (TD-226, KEPUTUSAN-881). Menjalankan layanan ini langsung
+  # (`--profile alat run --rm keycloak-config`) meninggalkan realm `korporat` TERTUTUP (`"enabled": false` di berkas),
+  # karena realm itu hanya dibuka pasca-impor yang lulus.
   # Berbagi namespace jaringan dengan `keycloak`, sehingga memakai http://127.0.0.1:8080 tanpa port baru.
   # Nilai $(env:...) di berkas realm (SMTP relay ADR-026, redirect URI, secret klien BFF dan pengambil event) diisi dari
   # variabel RS_KC_* di infra/local/.env; staging/production dari OpenBao lewat skrip deploy.
