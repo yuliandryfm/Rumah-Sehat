@@ -30,3 +30,7 @@ mobile/**/build/
 
 # Worktree subagent Claude Code (sementara, lokal)
 .claude/worktrees/
+
+# Bytecode Python (C-5 review kode TD-226)
+__pycache__/
+*.pyc
