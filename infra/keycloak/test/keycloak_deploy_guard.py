@@ -15,7 +15,8 @@ Karena itu realm `korporat` TERTUTUP selama impor dan hanya dibuka oleh pasca-im
 Realm `pasien` dan `admin` dibuka oleh berkas realm-nya sendiri (`enabled: true`, KEPUTUSAN-883), tetapi tetap diperiksa
 dan ditutup bila berbeda.
 
-Dua langkah wajib di setiap penerapan realm (lokal, CI, dan skrip deploy production A32-T9/ADR-021, TD-223):
+Dua langkah wajib di setiap penerapan realm: lokal lewat scripts/keycloak-check.sh (satu-satunya jalur lokal,
+KEPUTUSAN-887) dan skrip deploy production A32-T9/ADR-021 (TD-223). CI saat ini tidak mengimpor realm.
 
   pra-impor    Sebelum keycloak-config-cli.
                (1) Berkas realm yang dibuka pasca-impor wajib memuat `"enabled": false`.
@@ -30,15 +31,21 @@ Dua langkah wajib di setiap penerapan realm (lokal, CI, dan skrip deploy product
                - tidak ada klien dengan `authenticationFlowBindingOverrides`;
                - identity provider sama dengan berkas (di semua realm: tidak ada);
                - realm yang dibuka pasca-impor tiba dalam keadaan tertutup.
-               Beda, tak terbaca, atau tiba terbuka = realm DITUTUP (enabled=false) lalu GAGAL. Lulus = realm yang
-               dibuka pasca-impor disetel enabled=true, lalu dibaca kembali.
+               Beda, tak terbaca, atau tiba terbuka = realm itu DITUTUP (enabled=false), realm lain tetap diperiksa,
+               lalu GAGAL. Galat tak terduga di luar pemeriksaan per realm menutup semua realm yang belum diputuskan.
+               Lulus = realm yang dibuka pasca-impor disetel enabled=true, lalu dibaca kembali.
+  pasca-impor --impor-gagal
+               Sama, tetapi tidak pernah membuka realm (dipakai bila keycloak-config-cli gagal atau proses terputus
+               sebelum pasca-impor biasa selesai; F-2/F-4 review keamanan TD-226).
 
 Realm yang ditutup dibuka lagi hanya oleh urutan pra-impor, keycloak-config-cli, dan pasca-impor yang lulus (prosedur:
 infra/keycloak/README.md). Bila proses terputus di antara impor dan pasca-impor, realm `korporat` tetap tertutup
-(gagal-tertutup). Skrip deploy production menjalankan pasca-impor di trap EXIT/INT/TERM (TD-223).
+(gagal-tertutup). keycloak-check.sh menjalankan `pasca-impor --impor-gagal` di trap EXIT/INT/TERM bila pasca-impor
+biasa belum selesai, dan mengunci urutan pra-impor sampai pasca-impor dengan flock; skrip deploy production wajib
+memakai kunci dan trap yang sama (TD-223).
 
 Lingkungan: KC_CHECK_BASE_URL, KC_CHECK_ADMIN_USER, KC_CHECK_ADMIN_PASSWORD. Tidak mencetak rahasia.
-Pakai: python3 -I -B infra/keycloak/test/keycloak_deploy_guard.py pra-impor|pasca-impor
+Pakai: python3 -I -B infra/keycloak/test/keycloak_deploy_guard.py pra-impor | pasca-impor [--impor-gagal]
 Test unit (tanpa Docker): python3 -I -B infra/keycloak/test/test_keycloak_deploy_guard.py
 """
 
@@ -205,27 +212,34 @@ def pra_impor(admin):
     return 0
 
 
-def tutup_realm(admin, realm, alasan):
+def tutup_realm(admin, realm, alasan, langkah="pasca-impor"):
     try:
         tertutup = setel_enabled(admin, realm, False)
     except Exception:  # noqa: BLE001 (penutupan yang gagal dilaporkan, tidak disembunyikan)
         tertutup = False
-    print(f"GAGAL pasca-impor [{realm}]: {alasan}", file=sys.stderr)
-    print(f"pasca-impor [{realm}]: realm {'DITUTUP (enabled=false)' if tertutup else 'GAGAL DITUTUP, tutup manual sekarang'}; "
-          "ikuti prosedur infra/keycloak/README.md (pra-impor, impor ulang, pasca-impor lulus, baru realm terbuka)", file=sys.stderr)
+    keadaan = "DITUTUP (enabled=false)"
+    if not tertutup:
+        try:
+            ada = admin.call("GET", f"realms/{realm}").status != 404
+        except Exception:  # noqa: BLE001
+            ada = True
+        keadaan = "GAGAL DITUTUP, tutup manual sekarang" if ada else "tidak ada (tidak ada yang ditutup)"
+    print(f"GAGAL {langkah} [{realm}]: {alasan}", file=sys.stderr)
+    print(f"{langkah} [{realm}]: realm {keadaan}; ikuti prosedur infra/keycloak/README.md (pra-impor, impor ulang, "
+          "pasca-impor lulus, baru realm terbuka)", file=sys.stderr)
     return 1
 
 
-def pasca_impor_realm(admin, realm):
-    """Satu realm. 0 = sama dengan berkas (dan dibuka bila termasuk realm yang dibuka pasca-impor); 1 = gagal (realm
-    ditutup bila ada)."""
-    rj = realm_json(realm)
-    r = admin.call("GET", f"realms/{realm}")
-    if r.status == 404:
-        print(f"GAGAL pasca-impor [{realm}]: realm tidak ada (impor gagal sebelum realm dibuat; tidak ada yang ditutup)", file=sys.stderr)
-        return 1
+def pasca_impor_realm(admin, realm, impor_gagal=False):
+    """Satu realm. 0 = sama dengan berkas (dan dibuka bila termasuk realm yang dibuka pasca-impor, kecuali mode impor gagal);
+    1 = gagal (realm ditutup bila ada). Setiap galat di realm ini menutup realm ini saja (F-1 review keamanan TD-226)."""
     dibuka_pasca = realm in REALM_DIBUKA_PASCA
     try:
+        rj = realm_json(realm)
+        r = admin.call("GET", f"realms/{realm}")
+        if r.status == 404:
+            print(f"GAGAL pasca-impor [{realm}]: realm tidak ada (impor gagal sebelum realm dibuat; tidak ada yang ditutup)", file=sys.stderr)
+            return 1
         if r.status != 200:
             raise RuntimeError(f"GET realms/{realm} -> HTTP {r.status}")
         beda = []
@@ -240,6 +254,10 @@ def pasca_impor_realm(admin, realm):
     if not dibuka_pasca:
         print(f"pasca-impor [{realm}]: alur terikat, klien, dan identity provider sama dengan {realm}.json")
         return 0
+    if impor_gagal:
+        # F-4: sesudah keycloak-config-cli gagal, realm tidak pernah dibuka walau pohonnya kebetulan sama.
+        print(f"pasca-impor --impor-gagal [{realm}]: sama dengan {realm}.json tetapi impor gagal; realm TETAP TERTUTUP")
+        return 0
     try:
         dibuka = setel_enabled(admin, realm, True)
     except Exception as e:  # noqa: BLE001
@@ -251,16 +269,21 @@ def pasca_impor_realm(admin, realm):
     return 0
 
 
-def pasca_impor(admin):
+def pasca_impor(admin, impor_gagal=False, selesai=None):
+    """Semua realm berkas. `selesai` mengumpulkan realm yang sudah diputuskan (diperiksa lalu dibuka/dibiarkan, atau
+    ditutup), agar main() dapat menutup sisanya bila terjadi galat tak terduga."""
+    selesai = set() if selesai is None else selesai
     hasil = 0
     for realm in nama_realm():
-        hasil |= pasca_impor_realm(admin, realm)
+        hasil |= pasca_impor_realm(admin, realm, impor_gagal)
+        selesai.add(realm)
     return hasil
 
 
 def main(argv):
-    if len(argv) != 2 or argv[1] not in ("pra-impor", "pasca-impor"):
-        print("pakai: keycloak_deploy_guard.py pra-impor|pasca-impor", file=sys.stderr)
+    langkah = tuple(argv[1:])
+    if langkah not in (("pra-impor",), ("pasca-impor",), ("pasca-impor", "--impor-gagal")):
+        print("pakai: keycloak_deploy_guard.py pra-impor | pasca-impor [--impor-gagal]", file=sys.stderr)
         return 2
     env = {n: os.environ.get(n) for n in ("KC_CHECK_BASE_URL", "KC_CHECK_ADMIN_USER", "KC_CHECK_ADMIN_PASSWORD")}
     kosong = [n for n, v in env.items() if not v]
@@ -268,13 +291,25 @@ def main(argv):
         print(f"variabel lingkungan wajib tidak ada: {kosong}", file=sys.stderr)
         return 2
     admin = Admin(env["KC_CHECK_BASE_URL"], env["KC_CHECK_ADMIN_USER"], env["KC_CHECK_ADMIN_PASSWORD"])
+    selesai = set()
     try:
-        return pra_impor(admin) if argv[1] == "pra-impor" else pasca_impor(admin)
+        if langkah[0] == "pra-impor":
+            return pra_impor(admin)
+        return pasca_impor(admin, impor_gagal=len(langkah) == 2, selesai=selesai)
     except Exception as e:  # noqa: BLE001
-        print(f"GAGAL {argv[1]}: {type(e).__name__}: {e}", file=sys.stderr)
-        # Langkah yang tidak selesai: realm yang dibuka pasca-impor ditutup (bila belum).
-        for realm in REALM_DIBUKA_PASCA:
-            tutup_realm(admin, realm, "pemeriksaan tidak selesai")
+        print(f"GAGAL {' '.join(langkah)}: {type(e).__name__}: {e}", file=sys.stderr)
+        if langkah[0] == "pra-impor":
+            # Pra-impor yang tidak selesai: impor tidak dijalankan; realm yang dibuka pasca-impor ditutup bila belum.
+            for realm in REALM_DIBUKA_PASCA:
+                tutup_realm(admin, realm, "pemeriksaan tidak selesai", langkah="pra-impor")
+        else:
+            # Pasca-impor yang tidak selesai: setiap realm berkas yang belum diputuskan ditutup (F-1 review TD-226).
+            try:
+                sisa = [n for n in nama_realm() if n not in selesai]
+            except Exception:  # noqa: BLE001
+                sisa = list(REALM_DIBUKA_PASCA)
+            for realm in sisa:
+                tutup_realm(admin, realm, "pemeriksaan tidak selesai")
         return 1
 
 

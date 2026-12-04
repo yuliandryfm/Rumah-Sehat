@@ -62,17 +62,28 @@ BAO=""
 KC_EPHEMERAL=""
 PG_EPHEMERAL=""
 KERJA="$(mktemp -d)"
+# F-2 review keamanan TD-226: 1 sesudah pra-impor lulus, kosong lagi sesudah pasca-impor (biasa atau impor gagal) selesai.
+PASCA_PERLU=""
 
 bersihkan() {
   local c
+  # Proses terputus di antara pra-impor dan pasca-impor (galat, Ctrl-C, TERM): periksa dan tutup tanpa pernah membuka,
+  # SEBELUM kontainer dihapus (realm compose tetap ada sesudah run).
+  if [ -n "$PASCA_PERLU" ]; then
+    PASCA_PERLU=""
+    echo "==> pasca-impor --impor-gagal (run terputus sebelum pasca-impor selesai)" >&2
+    penjaga_realm pasca-impor --impor-gagal || true
+  fi
   for c in "$RELAY" "$OTP_RELAY" "$SINK" "$BAO" "$KC_EPHEMERAL" "$PG_EPHEMERAL"; do
     if [ -n "$c" ]; then docker rm -f "$c" >/dev/null 2>&1 || true; fi
   done
   rm -rf "$KERJA"
 }
 trap bersihkan EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-for alat in docker python3; do
+for alat in docker python3 flock; do
   if ! command -v "$alat" >/dev/null 2>&1; then
     echo "$alat tidak ditemukan di PATH" >&2
     exit 1
@@ -151,13 +162,43 @@ acak() { python3 -c 'import secrets; print(secrets.token_urlsafe(32))'; }
 #   bila korporat lulus, realm itu dibuka lalu dibaca kembali.
 # Langkah yang sama wajib di skrip deploy production (infra/keycloak/README.md, TD-223). Siapa pun yang mengimpor realm
 # tanpa pasca-impor meninggalkan realm korporat tertutup (gagal-tertutup).
-penjaga_realm() { # penjaga_realm pra-impor|pasca-impor
-  python3 -I -B infra/keycloak/test/keycloak_deploy_guard.py "$1"
+# Putaran review T1 TD-226 (KEPUTUSAN-888): urutan pra-impor -> keycloak-config-cli -> pasca-impor dikunci eksklusif (flock)
+# per Keycloak tujuan (F-3, penerapan bersamaan ke Keycloak compose yang sama); sesudah pra-impor lulus, trap EXIT/INT/TERM
+# menjalankan `pasca-impor --impor-gagal` bila pasca-impor belum selesai (F-2); keycloak-config-cli yang gagal juga
+# memakai mode itu, yang hanya memeriksa dan menutup, tidak pernah membuka (F-4).
+penjaga_realm() { # penjaga_realm pra-impor | pasca-impor [--impor-gagal]
+  python3 -I -B infra/keycloak/test/keycloak_deploy_guard.py "$@"
 }
-gagal_impor() { # gagal_impor: keycloak-config-cli gagal; tetap jalankan pasca-impor (tutup realm bila alur sebagian)
+kunci_realm() { # kunci_realm: kunci eksklusif penerapan realm ke KC_CHECK_BASE_URL (tunggu paling lama 15 menit)
+  local berkas
+  berkas="${TMPDIR:-/tmp}/rs-keycloak-realm-$(printf '%s' "$KC_CHECK_BASE_URL" | tr -c 'A-Za-z0-9' '_').lock"
+  exec 9>"$berkas"
+  if ! flock -x -w 900 9; then
+    echo "GAGAL: penerapan realm lain ke $KC_CHECK_BASE_URL masih berjalan (kunci $berkas)" >&2
+    exit 1
+  fi
+}
+lepas_kunci_realm() {
+  flock -u 9
+  exec 9>&-
+}
+terapkan_pra() { # pra-impor di bawah kunci; sesudah lulus, trap menjamin pasca-impor
+  kunci_realm
+  penjaga_realm pra-impor
+  PASCA_PERLU=1
+}
+terapkan_pasca() { # pasca-impor biasa (boleh membuka korporat); trap tidak lagi diperlukan sesudah selesai
+  local hasil=0
+  penjaga_realm pasca-impor || hasil=$?
+  PASCA_PERLU=""
+  lepas_kunci_realm
+  return "$hasil"
+}
+gagal_impor() { # gagal_impor: keycloak-config-cli gagal; periksa dan tutup tanpa pernah membuka (F-4)
   echo "GAGAL: keycloak-config-cli gagal; log terakhir:" >&2
   tail -n 30 "$KERJA/config-cli.log" >&2
-  penjaga_realm pasca-impor || true
+  penjaga_realm pasca-impor --impor-gagal || true
+  PASCA_PERLU=""
   exit 1
 }
 
@@ -189,13 +230,13 @@ if [ "$MODE" = "compose" ]; then
     export "$v=$nilai"
   done
   echo "==> pra-impor: factory yang dirujuk realm terdaftar di Keycloak compose"
-  penjaga_realm pra-impor
+  terapkan_pra
   echo "==> menerapkan realm ke Keycloak compose (keycloak-config-cli)"
   if ! "${COMPOSE[@]}" --profile alat run --rm --no-deps keycloak-config >"$KERJA/config-cli.log" 2>&1; then
     gagal_impor
   fi
   echo "==> pasca-impor: setiap realm sama dengan berkasnya; realm korporat dibuka hanya bila lulus"
-  penjaga_realm pasca-impor
+  terapkan_pasca
 else
   KC_EPHEMERAL="rs-kc-ephemeral-$$-$RANDOM"
   KC="$KC_EPHEMERAL"
@@ -380,7 +421,7 @@ PY
     exit 1
   fi
   echo "==> pra-impor: factory yang dirujuk realm terdaftar di Keycloak ephemeral"
-  penjaga_realm pra-impor
+  terapkan_pra
   echo "==> menerapkan realm (keycloak-config-cli $IMG_CLI)"
   # shellcheck disable=SC2086 # daftar nama variabel sengaja dipecah menjadi beberapa -e
   if ! KEYCLOAK_USER="$KC_CHECK_ADMIN_USER" KEYCLOAK_PASSWORD="$KC_CHECK_ADMIN_PASSWORD" \
@@ -394,7 +435,7 @@ PY
     gagal_impor
   fi
   echo "==> pasca-impor: setiap realm sama dengan berkasnya; realm korporat dibuka hanya bila lulus"
-  penjaga_realm pasca-impor
+  terapkan_pasca
 fi
 
 tunggu_log() { # tunggu_log <kontainer> <teks> <detik>

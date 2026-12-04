@@ -127,7 +127,7 @@ def jalankan(langkah, admin):
         g.Admin = lambda *_: admin
         os.environ.update(env)
         with contextlib.redirect_stdout(keluar), contextlib.redirect_stderr(galat):
-            kode = g.main(["keycloak_deploy_guard.py", langkah])
+            kode = g.main(["keycloak_deploy_guard.py", *([langkah] if isinstance(langkah, str) else langkah)])
     finally:
         g.Admin = asli_admin
         for n, v in asli_env.items():
@@ -305,12 +305,86 @@ class PascaImpor(unittest.TestCase):
         self.assertNotIn(True, a.put_enabled("korporat"))
         self.assertIn("tidak terbaca", log)
 
-    def test_pengecualian_di_luar_realm_tetap_menutup_korporat(self):
+    def test_pengecualian_get_awal_menutup_realm_itu_dan_lanjut(self):
+        # F-1 review keamanan TD-226: galat di GET awal satu realm menutup realm itu saja; realm lain tetap diperiksa.
+        for rusak, lain in (("admin", ("korporat", "pasien")), ("pasien", ("admin", "korporat"))):
+            a = tertutup()
+            a.rusak[("GET", f"realms/{rusak}")] = RuntimeError("putus")
+            kode, log = jalankan("pasca-impor", a)
+            self.assertEqual(kode, 1, rusak)
+            self.assertIs(a.realm[rusak]["enabled"], False, rusak)
+            self.assertIn(("GET", f"realms/{lain[1]}/clients", None), a.panggilan, f"{lain[1]} tetap diperiksa")
+            self.assertIs(a.realm["korporat"]["enabled"], True, "korporat diperiksa dan dibuka")
+            self.assertIn(f"GAGAL pasca-impor [{rusak}]", log)
+
+    def test_status_get_awal_bukan_200_menutup(self):
         a = tertutup()
-        a.realm["korporat"]["enabled"] = True  # mis. sisa pembukaan sebelumnya
-        a.rusak[("GET", "realms/admin")] = RuntimeError("putus")
-        kode, _ = jalankan("pasca-impor", a)
+        a.rusak[("GET", "realms/pasien")] = 500
+        self.assertEqual(jalankan("pasca-impor", a)[0], 1)
+        self.assertEqual(a.put_enabled("pasien"), [False])
+
+    def test_galat_tak_terduga_menutup_semua_realm_yang_belum_diputuskan(self):
+        a = tertutup()
+        asli = g.pasca_impor_realm
+
+        def palsu(admin, realm, impor_gagal=False):
+            if realm == "korporat":
+                raise RuntimeError("galat penjaga")
+            return asli(admin, realm, impor_gagal)
+        try:
+            g.pasca_impor_realm = palsu
+            kode, _ = jalankan("pasca-impor", a)
+        finally:
+            g.pasca_impor_realm = asli
         self.assertEqual(kode, 1)
+        self.assertEqual(a.put_enabled("admin"), [], "admin sudah diputuskan, tidak disentuh")
+        self.assertEqual(a.put_enabled("korporat"), [False])
+        self.assertEqual(a.put_enabled("pasien"), [False])
+
+    def test_mutasi_pohon_lain_menutup(self):
+        # Catatan test review keamanan TD-226: eksekusi hilang di tengah, dua eksekusi tertukar, nilai konfigurasi berubah.
+        def hilang_tengah(a):
+            alur = a.realm["korporat"]["alur"]["rs-browser-mfa"]
+            del alur[len(alur) // 2]
+
+        def tertukar(a):
+            alur = a.realm["korporat"]["alur"]["rs-reset-credentials-mfa"]
+            alur[0], alur[1] = alur[1], alur[0]
+
+        def konfig_berubah(a):
+            kunci = next(k_ for k_ in a.config if k_[0] == "korporat")
+            nama = next(iter(a.config[kunci]))
+            a.config[kunci][nama] = a.config[kunci][nama] + "x"
+
+        for mutasi in (hilang_tengah, tertukar, konfig_berubah):
+            a = tertutup()
+            mutasi(a)
+            kode, _ = jalankan("pasca-impor", a)
+            self.assertEqual(kode, 1, mutasi.__name__)
+            self.assertEqual(a.put_enabled("korporat"), [False], mutasi.__name__)
+
+
+class PascaImporImporGagal(unittest.TestCase):
+    """F-4 review keamanan TD-226: mode sesudah keycloak-config-cli gagal hanya memeriksa dan menutup."""
+
+    def test_sama_tidak_pernah_membuka(self):
+        a = tertutup()
+        kode, log = jalankan(["pasca-impor", "--impor-gagal"], a)
+        self.assertEqual(kode, 0)
+        self.assertNotIn(True, a.put_enabled("korporat"))
+        self.assertIs(a.realm["korporat"]["enabled"], False)
+        self.assertIn("TETAP TERTUTUP", log)
+
+    def test_beda_menutup(self):
+        a = tertutup()
+        a.realm["admin"]["alur"]["rs-browser-mfa"][-1]["requirement"] = "DISABLED"
+        kode, _ = jalankan(["pasca-impor", "--impor-gagal"], a)
+        self.assertEqual(kode, 1)
+        self.assertIs(a.realm["admin"]["enabled"], False)
+
+    def test_tiba_terbuka_ditutup(self):
+        a = tertutup(korporat_enabled=True)
+        self.assertEqual(jalankan(["pasca-impor", "--impor-gagal"], a)[0], 1)
         self.assertIs(a.realm["korporat"]["enabled"], False)
 
     def test_realm_tidak_ada_gagal_tanpa_put(self):
@@ -339,6 +413,8 @@ class PascaImpor(unittest.TestCase):
 class Argumen(unittest.TestCase):
     def test_argumen_salah(self):
         self.assertEqual(jalankan("lain", AdminTiruan())[0], 2)
+        self.assertEqual(jalankan(["pra-impor", "--impor-gagal"], AdminTiruan())[0], 2)
+        self.assertEqual(jalankan(["pasca-impor", "--lain"], AdminTiruan())[0], 2)
 
 
 if __name__ == "__main__":

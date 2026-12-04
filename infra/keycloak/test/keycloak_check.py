@@ -4142,7 +4142,9 @@ def tujuan_tantangan_relay():
     for baris in (r.stdout + r.stderr).splitlines():
         if "mfa_challenge" in baris:
             m = re.search(r'"?purpose"?\s*[:=]\s*"?([a-z_]+)', baris)
-            hasil.append(m.group(1) if m else None)
+            # Ringkasan permintaan tanpa otorisasi (purpose "none", mfa_challenge_unauthorized) bukan tantangan HR.
+            if not (m and m.group(1) == "none"):
+                hasil.append(m.group(1) if m else None)
     return hasil
 
 
