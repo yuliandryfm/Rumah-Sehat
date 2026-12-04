@@ -40,24 +40,25 @@ pub(super) fn map_db(e: sqlx::Error) -> RepoError {
     }
 }
 
-/// Keanggotaan aktif akun HR beserta status perusahaannya.
+/// Keanggotaan aktif akun HR (baris terkunci).
 pub(super) struct Membership {
     pub(super) member_id: Uuid,
     pub(super) corporate_client_id: Uuid,
-    pub(super) client_status: String,
 }
 
-/// Keanggotaan aktif (belum dihapus lunak) akun `account_id` di perusahaan yang belum dihapus.
-pub(super) async fn active_membership(
+/// Keanggotaan aktif (belum dihapus lunak) akun `account_id`, dikunci `FOR SHARE` sampai akhir transaksi supaya
+/// tidak dicabut di antara pemeriksaan dan penyisipan permintaan (review DBA S2, KEPUTUSAN-934). Kunci diambil
+/// lebih dulu; nilai yang dikembalikan adalah versi baris sesudah kunci (PostgreSQL mengevaluasi ulang `WHERE`
+/// atas versi terbaru), jadi keanggotaan yang baru dicabut transaksi lain tidak dikembalikan.
+pub(super) async fn lock_active_membership(
     conn: &mut PgConnection,
     account_id: Uuid,
 ) -> Result<Option<Membership>, RepoError> {
     sqlx::query_as!(
         Membership,
-        "SELECT m.id AS member_id, m.corporate_client_id, c.status AS client_status \
-           FROM app.corporate_member m \
-           JOIN app.corporate_client c ON c.id = m.corporate_client_id AND c.deleted_at IS NULL \
-          WHERE m.account_id = $1 AND m.deleted_at IS NULL",
+        "SELECT id AS member_id, corporate_client_id FROM app.corporate_member \
+          WHERE account_id = $1 AND deleted_at IS NULL \
+            FOR SHARE",
         account_id,
     )
     .fetch_optional(&mut *conn)
@@ -65,19 +66,21 @@ pub(super) async fn active_membership(
     .map_err(map_db)
 }
 
-/// Mengunci baris perusahaan (`FOR UPDATE`) supaya batas permintaan terbuka per perusahaan dihitung berurutan.
-pub(super) async fn lock_client(
+/// Mengunci baris perusahaan (`FOR NO KEY UPDATE`: saling menunggu antarpengajuan, tidak menghalangi penyisipan
+/// baris anak ber-FK) lalu mengembalikan statusnya dari baris yang sudah terkunci, sehingga batas permintaan
+/// terbuka per perusahaan dan syarat perusahaan aktif diperiksa berurutan (review DBA S2, KEPUTUSAN-934).
+/// `None` = perusahaan tidak ada atau terhapus lunak.
+pub(super) async fn lock_client_status(
     conn: &mut PgConnection,
     client_id: Uuid,
-) -> Result<bool, RepoError> {
-    let row = sqlx::query_scalar!(
-        "SELECT id FROM app.corporate_client WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+) -> Result<Option<String>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT status FROM app.corporate_client WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE",
         client_id,
     )
     .fetch_optional(&mut *conn)
     .await
-    .map_err(map_db)?;
-    Ok(row.is_some())
+    .map_err(map_db)
 }
 
 /// Jumlah permintaan terbuka perusahaan.
@@ -253,7 +256,21 @@ pub(super) struct EventDetails {
     /// Diisi untuk transisi pertama (`∅ → new`): kolom tenant proyeksi.
     pub(super) hr_account_id: Uuid,
     pub(super) corporate_client_id: Uuid,
+    /// Baris bukti yang diikat ke proyeksi (KEPUTUSAN-931): verifikasi `confirmed` untuk transisi ke `verified`,
+    /// persetujuan untuk transisi ke `approved`. `None` = bukti yang sudah tercatat tidak berubah. DB menolak
+    /// `verified`/`approved` tanpa bukti yang cocok (`ck_car_state_evidence`, FK komposit).
+    pub(super) evidence: Evidence,
 }
+
+/// Bukti yang diikat ke proyeksi pada satu transisi (KEPUTUSAN-931).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Evidence {
+    pub(super) verification_id: Option<Uuid>,
+    pub(super) approval_id: Option<Uuid>,
+}
+
+/// Nilai `verification_outcome` proyeksi untuk verifikasi yang diikat (CHECK `ck_car_state_verification_outcome`).
+const CONFIRMED: &str = "confirmed";
 
 /// [`StatusStore`] satu permintaan di transaksi pemanggil.
 pub(super) struct RecoveryStatusStore<'c> {
@@ -326,14 +343,22 @@ impl StatusStore<RecoveryStatus> for RecoveryStatusStore<'_> {
             .execute(&mut *self.conn)
             .await
         } else {
+            // Hanya kolom yang boleh di-UPDATE rs_app (KEPUTUSAN-932). Bukti yang tidak diberikan tetap.
+            let ev = self.details.evidence;
             sqlx::query!(
                 "UPDATE app.corporate_access_recovery_request_state \
-                 SET status = $2, version = $3, updated_at = $4 \
+                 SET status = $2, version = $3, updated_at = $4, \
+                     verification_id = COALESCE($5, verification_id), \
+                     verification_outcome = CASE WHEN $5::uuid IS NULL THEN verification_outcome ELSE $7 END, \
+                     approval_id = COALESCE($6, approval_id) \
                  WHERE request_id = $1 AND version = $3 - 1",
                 self.request_id,
                 step.to.as_str(),
                 step.version,
                 self.details.at,
+                ev.verification_id,
+                ev.approval_id,
+                CONFIRMED,
             )
             .execute(&mut *self.conn)
             .await

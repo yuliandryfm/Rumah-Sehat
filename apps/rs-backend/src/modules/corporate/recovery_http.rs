@@ -1,13 +1,17 @@
 //! Handler publik pemulihan akses HR korporat (A32-T13a; ADR-032 butir 7.3 dan 12):
 //! `POST /v1/public/corporate-access-recovery-requests` (pengajuan tanpa login, jawaban 202 seragam) dan
 //! `POST /v1/public/corporate-access-recovery-cancellations` (token "Bukan saya, batalkan" di badan, bukan di
-//! path/query). `PublicReason::CorporateAccessRecovery`. Batas laju sebelum membaca isian; semua jawaban
-//! pengajuan (sukses dan galat) ditahan sampai waktu minimum yang sama (KEPUTUSAN-915). Teks galat pustaka
-//! tidak diteruskan karena isian memuat email dan nama.
+//! path/query). `PublicReason::CorporateAccessRecovery`. Urutan pengajuan: flag (mati = `404` `3001` seketika,
+//! tidak bergantung akun; KEPUTUSAN-937), batas laju, lalu isian; semua jawaban pengajuan sesudah flag (sukses
+//! dan galat) ditahan sampai waktu minimum yang sama (KEPUTUSAN-915). Badan dibatasi 16 KiB per rute, bukan
+//! 2 MiB bawaan (KEPUTUSAN-938); Caddy di depan API tetap memakai batasnya sendiri. Teks galat pustaka tidak
+//! diteruskan karena isian memuat email dan nama.
 
 use super::policy;
 use super::recovery_domain::ReasonCode;
-use super::recovery_service::{self as service, Ctx, PublicSubmission, RecoveryError, TOKEN_CHARS};
+use super::recovery_service::{
+    self as service, CorporateRecoveryServices, Ctx, PublicSubmission, RecoveryError, TOKEN_CHARS,
+};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
 use crate::openapi::{ErrorEnvelope, envelope_schema};
@@ -15,7 +19,7 @@ use crate::rate_limit::{RateLimiter, Verdict};
 use authz::PolicyRouter;
 use axum::Extension;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Json, State};
+use axum::extract::{DefaultBodyLimit, Json, State};
 use axum::http::HeaderValue;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
@@ -26,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use tokio::time::Instant;
 use utoipa::ToSchema;
+use utoipa_axum::router::UtoipaMethodRouterExt as _;
 use utoipa_axum::routes;
 
 const SUBMIT_ROUTE: &str = "/v1/public/corporate-access-recovery-requests";
@@ -35,10 +40,20 @@ const CANCEL_ROUTE: &str = "/v1/public/corporate-access-recovery-cancellations";
 pub(super) const UNIFORM_MESSAGE: &str = "Permintaan diterima. Bila email terdaftar sebagai akun HR, \
 pemberitahuan dikirim ke email tersebut dan Layanan Pelanggan akan menghubungi Anda untuk verifikasi.";
 
+/// Batas badan permintaan dua rute publik ini (rancangan §3.1: isian paling besar email 254, nama 120, dan
+/// keterangan 500 karakter, atau token 43 karakter; KEPUTUSAN-938). Lebih besar = `413` `1005`.
+pub(super) const BODY_LIMIT_BYTES: usize = 16 * 1024;
+
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
-        .routes(policy::access_recovery(), routes!(submit_access_recovery))
-        .routes(policy::access_recovery(), routes!(cancel_access_recovery))
+        .routes(
+            policy::access_recovery(),
+            routes!(submit_access_recovery).layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES)),
+        )
+        .routes(
+            policy::access_recovery(),
+            routes!(cancel_access_recovery).layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES)),
+        )
 }
 
 /// Isian pengajuan pemulihan akses HR.
@@ -57,8 +72,8 @@ pub(super) struct AccessRecoveryRequest {
         pattern = "^(lost_number|changed_number|other)$"
     )]
     reason_code: String,
-    /// Keterangan tambahan (opsional, maks 1.000 karakter).
-    #[schema(max_length = 1000)]
+    /// Keterangan tambahan (opsional, maks 500 karakter).
+    #[schema(max_length = 500)]
     note: Option<String>,
 }
 
@@ -151,6 +166,17 @@ fn limited(limiter: &RateLimiter, addr: &ClientAddr, route: &'static str) -> boo
     false
 }
 
+/// Mencatat satu token gagal pada anggaran global kegagalan pembatalan; `true` bila anggaran terlampaui.
+fn failure_budget_spent(services: &CorporateRecoveryServices) -> bool {
+    if let Verdict::Limited { first } = services.cancel_failure_limiter.check(None) {
+        if first {
+            security::rate_limited(None, CANCEL_ROUTE);
+        }
+        return true;
+    }
+    false
+}
+
 fn to_input(req: AccessRecoveryRequest) -> Result<PublicSubmission, RecoveryError> {
     let reason = ReasonCode::parse(req.reason_code.trim()).ok_or_else(|| {
         RecoveryError::Validation(vec![FieldError::new(
@@ -178,8 +204,8 @@ fn to_input(req: AccessRecoveryRequest) -> Result<PublicSubmission, RecoveryErro
     responses(
         (status = 202, description = "Permintaan diterima; jawaban sama untuk email terdaftar maupun tidak.", body = AccessRecoveryAcceptedEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 404, description = "3001: layanan pemulihan belum dinyalakan (flag CORPORATE_RECOVERY_ENABLED).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: layanan pemulihan akses belum tersedia.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 16.384 byte (KEPUTUSAN-938).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid per field.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
@@ -197,6 +223,11 @@ async fn submit_access_recovery(
     let Some(services) = state.corporate_recovery() else {
         return fail(&state, cid, RecoveryError::Unavailable);
     };
+    // Flag mati = fitur belum tersedia: 404 `3001` seketika, sebelum batas laju dan isian (KEPUTUSAN-937). Tidak
+    // ada percabangan akun, jadi tidak perlu ditahan sampai waktu minimum.
+    if !services.enabled {
+        return fail(&state, cid, RecoveryError::NotFound);
+    }
     if limited(&services.submit_limiter, &addr, SUBMIT_ROUTE) {
         return fail(&state, cid, RecoveryError::RateLimited);
     }
@@ -245,7 +276,7 @@ async fn submit_access_recovery(
         (status = 200, description = "Permintaan dibatalkan.", body = AccessRecoveryCancelledEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "3001: token tidak dikenal, sudah dipakai, kedaluwarsa, atau permintaan sudah selesai.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 16.384 byte (KEPUTUSAN-938).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak lengkap atau bertipe salah.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 429, description = "Batas laju terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
@@ -279,6 +310,11 @@ async fn cancel_access_recovery(
         client_ip: addr.0,
     };
     match service::cancel_with_token(&ctx, &token).await {
+        // Token gagal dihitung ke anggaran global khusus kegagalan (KEPUTUSAN-936): melewati anggaran = 429,
+        // sedangkan token sah tidak pernah ditolak karena banjir token palsu dari sumber lain.
+        Err(RecoveryError::NotFound) if failure_budget_spent(services) => {
+            fail(&state, cid, RecoveryError::RateLimited)
+        }
         Ok(()) => no_store(
             ApiSuccess(
                 Success::ok(AccessRecoveryCancelledDto {

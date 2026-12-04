@@ -19,7 +19,10 @@ mod valkey_support;
 use audit_support::assert_corporate_events_clean;
 use authz::DenialSink;
 use common::{Resp, TestKeys};
-use crypto::{Keyring, KeyringConfig, System};
+use crypto::{
+    Container, DataKey, DataKeyFuture, DataKeyRecord, DataKeyring, Keyring, KeyringConfig,
+    NewDataKey, System,
+};
 use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
 use identity_support::TestKek;
 use observability::EnvSource;
@@ -33,7 +36,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration as StdDuration, Instant};
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
@@ -79,7 +83,101 @@ enum Mode {
     NotInstalled,
 }
 
+/// Pilihan dunia uji: flag, anggaran batas laju, keyring pengganti (galat Transit, penghitung, perusak), dan
+/// alamat peer TCP (`false` = tanpa IP klien).
+struct Setup {
+    mode: Mode,
+    submit: RateBudget,
+    cancel: RateBudget,
+    keyring: Option<Arc<dyn DataKeyring>>,
+    peer: bool,
+}
+
+impl Setup {
+    fn standard() -> Self {
+        Self {
+            mode: Mode::Enabled,
+            submit: ROOMY,
+            cancel: ROOMY,
+            keyring: None,
+            peer: true,
+        }
+    }
+}
+
+fn test_keyring() -> Keyring<TestKek> {
+    Keyring::new(
+        TestKek,
+        KeyringConfig {
+            system: System::RuangSehat,
+            cache_ttl: time::Duration::minutes(5),
+            cache_capacity: 64,
+        },
+        Arc::new(SystemClock) as Arc<dyn Clock>,
+    )
+    .unwrap()
+}
+
+/// Keyring asli yang menghitung pembuatan DEK (review keamanan M-2 d: jalur akun dikenal dan tidak dikenal
+/// memanggil Transit sama banyak).
+struct CountingKeyring {
+    inner: Keyring<TestKek>,
+    created: Arc<AtomicUsize>,
+}
+
+impl DataKeyring for CountingKeyring {
+    fn create_data_key(&self, container: Container) -> DataKeyFuture<'_, (NewDataKey, DataKey)> {
+        self.created.fetch_add(1, Ordering::SeqCst);
+        DataKeyring::create_data_key(&self.inner, container)
+    }
+
+    fn open_data_key<'a>(
+        &'a self,
+        record: &'a DataKeyRecord,
+        expected: Container,
+    ) -> DataKeyFuture<'a, DataKey> {
+        DataKeyring::open_data_key(&self.inner, record, expected)
+    }
+}
+
+/// Keyring yang mengembalikan baris DEK untuk kontainer lain, sehingga penyisipan permintaan gagal di FK
+/// `fk_car_request_data_key_id_id` SESUDAH percabangan akun (review keamanan M-2 b). ID permintaan yang
+/// seharusnya (kontainer asli) dicatat untuk pemeriksaan "tanpa baris dan tanpa job".
+struct MisboundKeyring {
+    inner: Keyring<TestKek>,
+    requests: Arc<Mutex<Vec<Uuid>>>,
+}
+
+impl DataKeyring for MisboundKeyring {
+    fn create_data_key(&self, container: Container) -> DataKeyFuture<'_, (NewDataKey, DataKey)> {
+        self.requests.lock().unwrap().push(container.container_id);
+        Box::pin(async move {
+            let (mut row, key) = DataKeyring::create_data_key(&self.inner, container).await?;
+            row.container_id = new_id();
+            Ok((row, key))
+        })
+    }
+
+    fn open_data_key<'a>(
+        &'a self,
+        record: &'a DataKeyRecord,
+        expected: Container,
+    ) -> DataKeyFuture<'a, DataKey> {
+        DataKeyring::open_data_key(&self.inner, record, expected)
+    }
+}
+
 async fn world_with(mode: Mode, submit: RateBudget) -> World {
+    world_setup(Setup {
+        mode,
+        submit,
+        ..Setup::standard()
+    })
+    .await
+}
+
+async fn world_setup(o: Setup) -> World {
+    let mode = o.mode;
     let app = files::app_pool().await;
     let relay = pool("RS_TEST_DB_RELAY_URL").await;
     let keys = TestKeys::generate();
@@ -100,23 +198,16 @@ async fn world_with(mode: Mode, submit: RateBudget) -> World {
         },
     );
     if !matches!(mode, Mode::NotInstalled) {
-        let keyring = Keyring::new(
-            TestKek,
-            KeyringConfig {
-                system: System::RuangSehat,
-                cache_ttl: time::Duration::minutes(5),
-                cache_capacity: 64,
-            },
-            Arc::new(SystemClock) as Arc<dyn Clock>,
-        )
-        .unwrap();
+        let keyring = o
+            .keyring
+            .unwrap_or_else(|| Arc::new(test_keyring()) as Arc<dyn DataKeyring>);
         state = state.with_corporate_recovery(
             CorporateRecoveryServices::new(
-                Arc::new(keyring),
+                keyring,
                 matches!(mode, Mode::Enabled),
                 RecoveryTimings::MINIMUM,
             )
-            .with_limits(submit, ROOMY, MIN_RESPONSE),
+            .with_limits(o.submit, o.cancel, MIN_RESPONSE),
         );
     }
     let auth = common::auth_state(&keys, Arc::new(SystemClock));
@@ -133,11 +224,19 @@ async fn world_with(mode: Mode, submit: RateBudget) -> World {
     let router = build_router(state, auth, directory.clone(), directory, denials).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let peer = o.peer;
     tokio::spawn(async move {
-        router
-            .serve_with_peer_addr(listener, std::future::pending())
-            .await
-            .unwrap();
+        if peer {
+            router
+                .serve_with_peer_addr(listener, std::future::pending())
+                .await
+                .unwrap();
+        } else {
+            router
+                .serve(listener, std::future::pending())
+                .await
+                .unwrap();
+        }
     });
     World {
         addr,
@@ -410,6 +509,11 @@ async fn company_open_limit_and_account_window_quota_are_enforced_silently() {
 
 /// Menandai permintaan `expired` langsung (penyapu milik A32-T13b) agar slot terbuka akun kosong.
 async fn expire(w: &World, request: Uuid) {
+    close(w, request, "expired", "system", None).await;
+}
+
+/// Menutup permintaan langsung di DB ke status final `to` oleh `actor_type` (alur petugas milik A32-T13b).
+async fn close(w: &World, request: Uuid, to: &str, actor_type: &str, actor: Option<Uuid>) {
     let mut tx = w.app.begin().await.unwrap();
     let v: i32 = sqlx::query_scalar!(
         "SELECT version FROM app.corporate_access_recovery_request_state WHERE request_id = $1",
@@ -427,22 +531,26 @@ async fn expire(w: &World, request: Uuid) {
     .unwrap();
     sqlx::query!(
         "INSERT INTO app.corporate_access_recovery_request_status_event \
-             (id, request_id, version, from_status, to_status, actor_type, correlation_id) \
-         VALUES ($1, $2, $3, $4, 'expired', 'system', $5)",
+             (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         new_id(),
         request,
         v + 1,
         from,
+        to,
+        actor_type,
+        actor,
         new_id(),
     )
     .execute(&mut *tx)
     .await
     .unwrap();
     sqlx::query!(
-        "UPDATE app.corporate_access_recovery_request_state SET status = 'expired', version = $2 \
+        "UPDATE app.corporate_access_recovery_request_state SET status = $3, version = $2 \
           WHERE request_id = $1",
         request,
         v + 1,
+        to,
     )
     .execute(&mut *tx)
     .await
@@ -494,7 +602,7 @@ async fn invalid_input_is_rejected_per_field_without_side_effects() {
             "requester_name",
         ),
         (
-            json!({ "email": hr.email, "requester_name": "A", "reason_code": "other", "note": "x".repeat(1001) }),
+            json!({ "email": hr.email, "requester_name": "A", "reason_code": "other", "note": "x".repeat(501) }),
             "note",
         ),
         (
@@ -625,22 +733,324 @@ async fn expired_token_and_token_of_a_final_request_are_refused_and_stay_unused(
     assert_eq!(w.requests(hr.account_id).await[0].3, "expired");
 }
 
+// trace: review kode S1 (h): token di query diabaikan; yang dibaca hanya badan (token salah = 404, tetap new)
 #[tokio::test]
-async fn token_in_query_string_is_not_accepted() {
+async fn token_in_query_string_is_ignored_and_only_the_body_token_counts() {
     let w = world().await;
     let client = w.client("active").await;
     let hr = w.hr(client, "active").await;
     assert_eq!(w.submit(&body(&hr.email)).await.status, 202);
     let request = w.requests(hr.account_id).await[0].0;
     let token = w.token_for(request, Duration::days(7)).await;
+    let wrong = "B".repeat(43);
+    assert_ne!(token, wrong);
     let r = common::request_json(
         w.addr,
         "POST",
         &format!("{CANCEL}?token={token}"),
         &[],
-        &json!({}),
+        &json!({ "token": wrong }),
     )
     .await;
-    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
     assert_eq!(w.requests(hr.account_id).await[0].3, "new");
+    assert_eq!(w.token_used(request).await, vec![false]);
+}
+
+fn correlation(r: &Resp) -> String {
+    r.header("x-correlation-id").unwrap().to_owned()
+}
+
+impl World {
+    /// Event penolakan pengajuan (E-04) untuk ID korelasi jawaban.
+    async fn refusals(&self, correlation_ids: &[String]) -> Vec<Value> {
+        sqlx::query_scalar!(
+            r#"SELECT payload AS "payload!" FROM app.audit_outbox
+               WHERE payload ->> 'action_name' = 'corporate_access_recovery_request_refused'
+                 AND payload ->> 'correlation_id' = ANY($1) ORDER BY occurred_at, id"#,
+            correlation_ids,
+        )
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+}
+
+// trace: review keamanan M-2 (c), review kode S1 (a): Transit gagal = 503 identik untuk akun dikenal dan tidak
+#[tokio::test]
+async fn transit_failure_answers_the_identical_503_for_known_and_unknown_email() {
+    let w = world_setup(Setup {
+        keyring: Some(Arc::new(common::UnreachableKeyring)),
+        ..Setup::standard()
+    })
+    .await;
+    let client = w.client("active").await;
+    let hr = w.hr(client, "active").await;
+    let known = w.submit(&body(&hr.email)).await;
+    let unknown = w
+        .submit(&body(&format!("tidak-ada-{}@example.com", random_hex(4))))
+        .await;
+    for r in [&known, &unknown] {
+        assert_eq!(r.status, 503, "{}", r.body);
+        common::assert_envelope("POST", SUBMIT, r);
+        assert!(!r.body.contains(&hr.email));
+    }
+    assert_eq!(uniform(&known), uniform(&unknown));
+    assert!(w.requests(hr.account_id).await.is_empty());
+    assert!(w.tenant_events(client).await.is_empty());
+}
+
+// trace: review keamanan M-2 (b), review kode S1 (b): galat sesudah percabangan akun = 202 seragam, tanpa baris/job
+#[tokio::test]
+async fn failure_after_the_account_branch_still_answers_202_and_leaves_nothing_behind() {
+    let attempted = Arc::new(Mutex::new(Vec::new()));
+    let w = world_setup(Setup {
+        keyring: Some(Arc::new(MisboundKeyring {
+            inner: test_keyring(),
+            requests: Arc::clone(&attempted),
+        })),
+        ..Setup::standard()
+    })
+    .await;
+    let client = w.client("active").await;
+    let hr = w.hr(client, "active").await;
+    let known = w.submit(&body(&hr.email)).await;
+    let unknown = w
+        .submit(&body(&format!("tidak-ada-{}@example.com", random_hex(4))))
+        .await;
+    assert_eq!(known.status, 202, "{}", known.body);
+    assert_eq!(uniform(&known), uniform(&unknown));
+    assert!(
+        w.requests(hr.account_id).await.is_empty(),
+        "transaksi dibatalkan"
+    );
+    assert!(
+        w.tenant_events(client).await.is_empty(),
+        "tanpa event audit"
+    );
+    let ids = attempted.lock().unwrap().clone();
+    assert_eq!(ids.len(), 2, "DEK dibuat untuk kedua pengajuan");
+    for id in ids {
+        assert!(
+            w.notice_jobs(id).await.is_empty(),
+            "tanpa job pemberitahuan"
+        );
+    }
+    assert!(
+        w.refusals(&[correlation(&known)]).await.is_empty(),
+        "galat bukan penolakan"
+    );
+}
+
+// trace: review keamanan M-2 (d): jumlah pembuatan DEK sama untuk semua cabang (tanpa sinyal waktu Transit)
+#[tokio::test]
+async fn every_branch_creates_exactly_one_data_key() {
+    let created = Arc::new(AtomicUsize::new(0));
+    let w = world_setup(Setup {
+        keyring: Some(Arc::new(CountingKeyring {
+            inner: test_keyring(),
+            created: Arc::clone(&created),
+        })),
+        ..Setup::standard()
+    })
+    .await;
+    let client = w.client("active").await;
+    let hr = w.hr(client, "active").await;
+    let pending = w.hr(client, "pending_activation").await;
+    for email in [
+        hr.email.clone(),
+        format!("tidak-ada-{}@example.com", random_hex(4)),
+        pending.email.clone(),
+        hr.email.clone(),
+    ] {
+        let before = created.load(Ordering::SeqCst);
+        assert_eq!(w.submit(&body(&email)).await.status, 202);
+        assert_eq!(created.load(Ordering::SeqCst) - before, 1, "{email}");
+    }
+}
+
+async fn submit_concurrently(w: &World, b: &Value, n: usize) -> Vec<Resp> {
+    let mut set = tokio::task::JoinSet::new();
+    for _ in 0..n {
+        let addr = w.addr;
+        let b = b.clone();
+        set.spawn(async move { common::request_json(addr, "POST", SUBMIT, &[], &b).await });
+    }
+    let mut out = Vec::new();
+    while let Some(r) = set.join_next().await {
+        out.push(r.unwrap());
+    }
+    out
+}
+
+// trace: review keamanan M-2 (a), review kode S1 (c): pengajuan bersamaan = satu permintaan, sisanya penolakan
+#[tokio::test]
+async fn concurrent_submissions_for_one_account_store_one_request_and_refuse_the_rest() {
+    let w = world().await;
+    let client = w.client("active").await;
+    let hr = w.hr(client, "active").await;
+    let rs = submit_concurrently(&w, &body(&hr.email), 6).await;
+    let mut cids = Vec::new();
+    for r in &rs {
+        assert_eq!(r.status, 202, "{}", r.body);
+        assert_eq!(uniform(r), uniform(&rs[0]));
+        cids.push(correlation(r));
+    }
+    assert_eq!(w.requests(hr.account_id).await.len(), 1);
+    let refusals = w.refusals(&cids).await;
+    assert_eq!(refusals.len(), 5, "{refusals:?}");
+    for e in &refusals {
+        assert_eq!(e["outcome"], "failure");
+        assert_eq!(e["outcome_reason_code"], "open_request_exists", "{e}");
+    }
+}
+
+// trace: review keamanan M-2 (e), review kode S1 (g): penolakan dicatat E-04 gagal, tanpa email atau akun
+#[tokio::test]
+async fn refusal_is_audited_as_a_failed_e04_attempt_without_personal_data() {
+    let w = world().await;
+    let email = format!("tidak-ada-{}@example.com", random_hex(4));
+    let r = w.submit(&body(&email)).await;
+    assert_eq!(r.status, 202);
+    let events = w.refusals(&[correlation(&r)]).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    let e = &events[0];
+    audit_support::assert_event_complete(e, "e_04");
+    assert_eq!(e["outcome"], "failure");
+    assert_eq!(e["outcome_reason_code"], "not_eligible");
+    assert_eq!(e["object_type"], "corporate_access_recovery_attempt");
+    let text = e.to_string();
+    assert!(!text.contains(&email) && !text.contains("Rina") && !text.contains("Ponsel"));
+}
+
+// trace: review kode S1 (d): tanpa IP klien pengajuan gagal-tertutup, tidak ada baris
+#[tokio::test]
+async fn submission_without_client_ip_fails_closed_and_stores_nothing() {
+    let w = world_setup(Setup {
+        peer: false,
+        ..Setup::standard()
+    })
+    .await;
+    let client = w.client("active").await;
+    let hr = w.hr(client, "active").await;
+    let r = w.submit(&body(&hr.email)).await;
+    assert_eq!((r.status, code(&r).as_str()), (500, "9001"), "{}", r.body);
+    assert!(!r.body.contains(&hr.email));
+    assert!(w.requests(hr.account_id).await.is_empty());
+}
+
+// trace: rancangan R2.0, review kode S1 (e): penutupan penyalahgunaan tidak menghabiskan kuota korban
+#[tokio::test]
+async fn abuse_closures_do_not_count_toward_the_account_quota() {
+    let w = world().await;
+    let client = w.client("active").await;
+    let hr = w.hr(client, "active").await;
+    let (verifier, _) = identity_support::new_admin(&w.app, &[]).await;
+    for round in 0..3 {
+        assert_eq!(w.submit(&body(&hr.email)).await.status, 202);
+        let rows = w.requests(hr.account_id).await;
+        assert_eq!(rows.len(), round + 1);
+        close(
+            &w,
+            rows[round].0,
+            "closed_abuse",
+            "rs_admin",
+            Some(verifier),
+        )
+        .await;
+    }
+    assert_eq!(w.submit(&body(&hr.email)).await.status, 202);
+    let rows = w.requests(hr.account_id).await;
+    assert_eq!(rows.len(), 4, "closed_abuse tidak dihitung");
+    assert_eq!(rows[3].3, "new");
+}
+
+// trace: review kode S1 (f), KEPUTUSAN-937: flag mati = 404 3001 seketika; pembatalan token tetap berjalan
+#[tokio::test]
+async fn disabled_flag_refuses_submission_at_once_but_owner_token_still_cancels() {
+    let on = world().await;
+    let off = world_with(Mode::Disabled, ROOMY).await;
+    let client = on.client("active").await;
+    let hr = on.hr(client, "active").await;
+    assert_eq!(on.submit(&body(&hr.email)).await.status, 202);
+    let request = on.requests(hr.account_id).await[0].0;
+    let token = on.token_for(request, Duration::days(7)).await;
+
+    let started = Instant::now();
+    let r = off.submit(&body(&hr.email)).await;
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert!(started.elapsed() < MIN_RESPONSE, "{:?}", started.elapsed());
+    assert!(!r.body.contains("CORPORATE_RECOVERY"));
+    assert_eq!(on.requests(hr.account_id).await.len(), 1);
+
+    let r = off.cancel(&token).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(on.requests(hr.account_id).await[0].3, "cancelled");
+}
+
+// trace: review kode S1 (h): tiga pembatalan pemilik berturut-turut tidak menghabiskan kuota 3 per 30 hari
+#[tokio::test]
+async fn owner_cancellations_never_consume_the_account_quota() {
+    let w = world().await;
+    let client = w.client("active").await;
+    let hr = w.hr(client, "active").await;
+    for round in 0..3 {
+        assert_eq!(w.submit(&body(&hr.email)).await.status, 202);
+        let rows = w.requests(hr.account_id).await;
+        assert_eq!(rows.len(), round + 1);
+        let token = w.token_for(rows[round].0, Duration::days(7)).await;
+        assert_eq!(w.cancel(&token).await.status, 200);
+    }
+    assert_eq!(w.submit(&body(&hr.email)).await.status, 202);
+    let rows = w.requests(hr.account_id).await;
+    assert_eq!(rows.len(), 4, "pengajuan keempat diterima");
+    assert_eq!(rows[3].3, "new");
+}
+
+// trace: review keamanan M-1, KEPUTUSAN-936: anggaran global hanya untuk token gagal; token sah tetap diterima
+#[tokio::test]
+async fn failed_tokens_exhaust_only_their_own_budget_and_a_valid_token_still_cancels() {
+    let w = world_setup(Setup {
+        cancel: RateBudget {
+            per_source: 10_000,
+            global: 3,
+        },
+        ..Setup::standard()
+    })
+    .await;
+    let client = w.client("active").await;
+    let hr = w.hr(client, "active").await;
+    assert_eq!(w.submit(&body(&hr.email)).await.status, 202);
+    let request = w.requests(hr.account_id).await[0].0;
+    let token = w.token_for(request, Duration::days(7)).await;
+    let mut statuses = Vec::new();
+    for i in 0..4u8 {
+        let fake = format!("{}{}", char::from(b'C' + i), "x".repeat(42));
+        statuses.push(w.cancel(&fake).await.status);
+    }
+    assert_eq!(statuses, vec![404, 404, 404, 429]);
+    let r = w.cancel(&token).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
+// trace: KEPUTUSAN-938, review kode R7: badan di atas 16 KiB = 413 1005 di kedua rute, tanpa baris
+#[tokio::test]
+async fn bodies_above_sixteen_kibibytes_are_refused_with_413() {
+    let w = world().await;
+    let client = w.client("active").await;
+    let hr = w.hr(client, "active").await;
+    let mut big = body(&hr.email);
+    big["note"] = json!("x".repeat(17 * 1024));
+    let r = w.submit(&big).await;
+    assert_eq!((r.status, code(&r).as_str()), (413, "1005"), "{}", r.body);
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        CANCEL,
+        &[],
+        &json!({ "token": "x".repeat(17 * 1024) }),
+    )
+    .await;
+    assert_eq!((r.status, code(&r).as_str()), (413, "1005"), "{}", r.body);
+    assert!(w.requests(hr.account_id).await.is_empty());
 }

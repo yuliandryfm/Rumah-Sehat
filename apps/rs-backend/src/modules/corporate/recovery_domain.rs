@@ -131,8 +131,13 @@ impl Actor {
     }
 }
 
-/// Tabel transisi per pelaku (ADR-008 butir 2; rancangan A32-T13 §2 dan Revisi 2). Aturan dua orang dan
-/// syarat saksi diperiksa service dan DB, bukan di tabel ini.
+/// Tabel transisi per pelaku (ADR-008 butir 2; rancangan A32-T13 §2.5 dan Revisi 2, KEPUTUSAN-933). Aturan dua
+/// orang dan syarat saksi diperiksa service dan DB, bukan di tabel ini. Pasangan pelaku-status yang sama ditegakkan
+/// DB (`ck_car_status_event_actor_type_to_status`):
+/// - penolakan (`rejected`) oleh Verifikator atau HR rekan, hanya sebelum `approved` (R2.2: penolakan rekan saat
+///   `approved` menjadi `cancelled` alasan `peer_rejected`);
+/// - penutupan penyalahgunaan (`closed_abuse`) hanya oleh Verifikator dan hanya sebelum `approved` (§2.5);
+///   permintaan `approved` dihentikan lewat pembatalan.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct RecoveryRules {
     actor: Actor,
@@ -159,10 +164,14 @@ impl TransitionRules<RecoveryStatus> for RecoveryRules {
             (Actor::CustomerService, Some(New), AwaitingVerification)
             | (Actor::CustomerService, Some(AwaitingVerification), Verified)
             | (Actor::Verifier, Some(Verified), Approved)
-            | (Actor::Verifier, Some(New | AwaitingVerification | Verified), Rejected)
+            | (
+                Actor::Verifier | Actor::CorporateAdmin,
+                Some(New | AwaitingVerification | Verified),
+                Rejected,
+            )
             | (Actor::System, Some(Approved), Executed)
-            | (Actor::System, Some(New | AwaitingVerification | Verified), Expired) => true,
-            (Actor::Verifier, Some(_), ClosedAbuse) => open,
+            | (Actor::System, Some(New | AwaitingVerification | Verified), Expired)
+            | (Actor::Verifier, Some(New | AwaitingVerification | Verified), ClosedAbuse) => true,
             _ => false,
         }
     }
@@ -197,8 +206,12 @@ impl RecoveryTimings {
         expiry: Duration::from_secs(7 * DAY),
     };
 
-    /// Menolak nilai di bawah batas bawah dan kedaluwarsa yang tidak lebih lama dari masa tunggu. Nama nilai
-    /// yang gagal dikembalikan untuk pesan galat konfigurasi saat start.
+    /// Selisih minimum kedaluwarsa permintaan terhadap masa tunggu (rancangan R2.12: kedaluwarsa ≥ masa tunggu +
+    /// 1 hari; KEPUTUSAN-938).
+    pub const EXPIRY_MARGIN: Duration = Duration::from_secs(DAY);
+
+    /// Menolak nilai di bawah batas bawah dan kedaluwarsa yang kurang dari masa tunggu + [`Self::EXPIRY_MARGIN`].
+    /// Nama nilai yang gagal dikembalikan untuk pesan galat konfigurasi saat start.
     pub fn validate(self) -> Result<Self, &'static str> {
         let m = Self::MINIMUM;
         if self.waiting < m.waiting {
@@ -213,7 +226,8 @@ impl RecoveryTimings {
         if self.recent_recovery_block < m.recent_recovery_block {
             return Err("recent_recovery_block");
         }
-        if self.expiry < m.expiry || self.expiry <= self.waiting {
+        if self.expiry < m.expiry || self.expiry < self.waiting.saturating_add(Self::EXPIRY_MARGIN)
+        {
             return Err("expiry");
         }
         Ok(self)
@@ -232,9 +246,10 @@ pub(super) const REQUESTS_PER_ACCOUNT_WINDOW: i64 = 3;
 pub(super) const ACCOUNT_WINDOW: Duration = Duration::from_secs(30 * DAY);
 pub(super) const OPEN_PER_COMPANY: i64 = 3;
 
-/// Panjang maksimum isian teks bebas.
+/// Panjang maksimum isian teks bebas: nama 120, keterangan 500 karakter (rancangan §2.3 dan §3.1; review kode R3,
+/// KEPUTUSAN-938).
 pub(super) const NAME_MAX_CHARS: usize = 120;
-pub(super) const NOTE_MAX_CHARS: usize = 1_000;
+pub(super) const NOTE_MAX_CHARS: usize = 500;
 
 fn forbidden(c: char) -> bool {
     c.is_control()
@@ -367,8 +382,31 @@ mod tests {
                 assert!(RecoveryRules::new(a).allows(Some(s), Cancelled));
             }
         }
-        assert!(RecoveryRules::new(Actor::Verifier).allows(Some(Approved), ClosedAbuse));
         assert!(!RecoveryRules::new(Actor::CustomerService).allows(Some(New), ClosedAbuse));
+    }
+
+    // trace: rancangan §2.5, R2.2; review kode R1 (KEPUTUSAN-933)
+    #[test]
+    fn abuse_closure_and_rejection_only_before_approval() {
+        let ver = RecoveryRules::new(Actor::Verifier);
+        let peer = RecoveryRules::new(Actor::CorporateAdmin);
+        for s in [New, AwaitingVerification, Verified] {
+            assert!(ver.allows(Some(s), ClosedAbuse), "{s:?}");
+            assert!(ver.allows(Some(s), Rejected), "{s:?}");
+            assert!(peer.allows(Some(s), Rejected), "rekan menolak {s:?}");
+        }
+        // Permintaan yang sudah disetujui hanya dapat dibatalkan (penolakan rekan = cancelled peer_rejected).
+        assert!(!ver.allows(Some(Approved), ClosedAbuse));
+        assert!(!ver.allows(Some(Approved), Rejected));
+        assert!(!peer.allows(Some(Approved), Rejected));
+        assert!(peer.allows(Some(Approved), Cancelled));
+        for a in [Actor::Anonymous, Actor::CustomerService, Actor::System] {
+            for s in [New, AwaitingVerification, Verified] {
+                assert!(!RecoveryRules::new(a).allows(Some(s), Rejected), "{a:?}");
+                assert!(!RecoveryRules::new(a).allows(Some(s), ClosedAbuse), "{a:?}");
+            }
+        }
+        assert!(!peer.allows(Some(New), ClosedAbuse));
     }
 
     #[test]
@@ -378,7 +416,7 @@ mod tests {
         assert_eq!(m.waiting, Duration::from_secs(86_400));
         assert_eq!(m.expiry, Duration::from_secs(7 * 86_400));
         let one = Duration::from_secs(1);
-        let cases: [(RecoveryTimings, &str); 6] = [
+        let cases: [(RecoveryTimings, &str); 7] = [
             (
                 RecoveryTimings {
                     waiting: m.waiting - one,
@@ -421,6 +459,14 @@ mod tests {
                 },
                 "expiry",
             ),
+            // trace: rancangan R2.12, review kode R2: kedaluwarsa ≥ masa tunggu + 1 hari (KEPUTUSAN-938).
+            (
+                RecoveryTimings {
+                    waiting: m.expiry - Duration::from_secs(86_400) + one,
+                    ..m
+                },
+                "expiry",
+            ),
         ];
         for (t, name) in cases {
             assert_eq!(t.validate(), Err(name));
@@ -431,6 +477,12 @@ mod tests {
             ..m
         };
         assert_eq!(longer.validate(), Ok(longer));
+        let edge = RecoveryTimings {
+            waiting: m.expiry - Duration::from_secs(86_400),
+            ..m
+        };
+        assert_eq!(edge.validate(), Ok(edge), "tepat masa tunggu + 1 hari");
+        assert_eq!(NOTE_MAX_CHARS, 500, "rancangan §2.3");
     }
 
     #[test]

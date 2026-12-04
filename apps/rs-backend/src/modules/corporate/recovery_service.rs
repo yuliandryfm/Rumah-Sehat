@@ -16,6 +16,13 @@
 //! - **Token (ADR-032 butir 12.7)**: 256 bit acak, hanya SHA-256 disimpan, sekali pakai di DB; token tidak
 //!   dikenal, bekas, kedaluwarsa, atau permintaan sudah final dijawab `NotFound` seragam (permintaan final: token
 //!   tidak ditandai terpakai, transaksi dibatalkan).
+//! - **Batas laju (KEPUTUSAN-936)**: pengajuan per sumber 10 dan global 60 per menit (risiko sisa: penyerang dapat
+//!   menghabiskan anggaran global formulir publik; kanal petugas A32-T13b memakai pembatas sendiri). Pembatalan
+//!   per sumber 20 per menit untuk semua permintaan, sedangkan anggaran global 120 per menit hanya dihitung dari
+//!   token yang GAGAL, sehingga banjir token palsu tidak menolak pemilik yang memegang token sah.
+//! - **Nama event log stabil (KEPUTUSAN-939, TD-240)**: [`LOG_PUBLIC_ERROR`], [`LOG_REFUSAL_AUDIT_FAILED`],
+//!   [`LOG_CRYPTO_FAILED`], [`LOG_OWNER_CANCELLED`], ditambah `corporate_recovery_public_failed` (handler) dan
+//!   `rate_limited` (security log) untuk aturan peringatan.
 
 use super::recovery_domain::{
     ACCOUNT_WINDOW, Actor as FlowActor, Channel, NAME_MAX_CHARS, NOTE_MAX_CHARS, OPEN_PER_COMPANY,
@@ -23,7 +30,7 @@ use super::recovery_domain::{
     normalize_text,
 };
 use super::recovery_repo::{
-    self as repo, EventDetails, NewRequest, RecoveryStatusStore, RepoError,
+    self as repo, EventDetails, Evidence, NewRequest, RecoveryStatusStore, RepoError,
 };
 use crate::modules::identity::api::{corporate_hr_account_by_email, normalize_hr_email};
 use crate::rate_limit::{RateBudget, RateLimiter};
@@ -63,6 +70,16 @@ pub(super) const TOKEN_CHARS: usize = 43;
 /// Alasan riwayat status pembatalan oleh pemilik lewat token (tidak dihitung kuota).
 const OWNER_TOKEN_REASON: &str = "owner_token";
 
+/// Nama event log (pesan `tracing`) yang dipakai aturan peringatan TD-240; jangan diganti tanpa memperbarui TD-240.
+/// Galat sesudah percabangan akun pada pengajuan publik (jawaban tetap 202, rancangan R2.3).
+pub const LOG_PUBLIC_ERROR: &str = "corporate_recovery_public_error";
+/// E-04 penolakan pengajuan gagal ditulis sesudah percobaan ulang.
+pub const LOG_REFUSAL_AUDIT_FAILED: &str = "corporate_recovery_refusal_audit_failed";
+/// Transit/OpenBao gagal membuat DEK atau mengenkripsi (jawaban 503).
+pub const LOG_CRYPTO_FAILED: &str = "corporate_recovery_crypto_failed";
+/// Pemilik membatalkan lewat token "Bukan saya, batalkan" (rancangan F18: tanda selidiki).
+pub const LOG_OWNER_CANCELLED: &str = "corporate_recovery_owner_cancelled";
+
 const REQUEST_CREATED_ACTION: &str = "corporate_access_recovery_requested";
 const REQUEST_REJECTED_ACTION: &str = "corporate_access_recovery_request_refused";
 const REQUEST_CANCELLED_ACTION: &str = "corporate_access_recovery_cancelled";
@@ -87,13 +104,38 @@ pub struct CorporateRecoveryServices {
     pub(super) enabled: bool,
     pub(super) timings: RecoveryTimings,
     pub(super) submit_limiter: RateLimiter,
+    /// Pembatalan: anggaran per sumber saja, dihitung untuk setiap permintaan.
     pub(super) cancel_limiter: RateLimiter,
+    /// Pembatalan: anggaran global, hanya dihitung untuk token yang gagal (KEPUTUSAN-936).
+    pub(super) cancel_failure_limiter: RateLimiter,
     pub(super) min_response: Duration,
+}
+
+/// Anggaran pembatalan bawaan: per sumber untuk semua permintaan, global untuk token gagal.
+const CANCEL_BUDGET: RateBudget = RateBudget {
+    per_source: 20,
+    global: 120,
+};
+
+/// Memisahkan anggaran pembatalan: `per_source` berlaku untuk semua permintaan (tanpa anggaran global),
+/// `global` hanya untuk token gagal (tanpa anggaran per sumber) (KEPUTUSAN-936).
+fn cancel_limiters(budget: RateBudget) -> (RateLimiter, RateLimiter) {
+    (
+        RateLimiter::new(RateBudget {
+            per_source: budget.per_source,
+            global: u32::MAX,
+        }),
+        RateLimiter::new(RateBudget {
+            per_source: u32::MAX,
+            global: budget.global,
+        }),
+    )
 }
 
 impl CorporateRecoveryServices {
     /// `enabled` = flag `CORPORATE_RECOVERY_ENABLED`; `timings` sudah divalidasi batas bawahnya.
     pub fn new(keyring: Arc<dyn DataKeyring>, enabled: bool, timings: RecoveryTimings) -> Self {
+        let (cancel_limiter, cancel_failure_limiter) = cancel_limiters(CANCEL_BUDGET);
         Self {
             keyring,
             enabled,
@@ -103,23 +145,24 @@ impl CorporateRecoveryServices {
                 per_source: 10,
                 global: 60,
             }),
-            cancel_limiter: RateLimiter::new(RateBudget {
-                per_source: 20,
-                global: 120,
-            }),
+            cancel_limiter,
+            cancel_failure_limiter,
             min_response: Duration::from_millis(900),
         }
     }
 
-    /// Mengganti batas laju dan waktu minimum (test).
+    /// Mengganti batas laju dan waktu minimum (test). `cancel.per_source` berlaku untuk semua pembatalan,
+    /// `cancel.global` hanya untuk token gagal.
     pub fn with_limits(
         mut self,
         submit: RateBudget,
         cancel: RateBudget,
         min_response: Duration,
     ) -> Self {
+        let (cancel_limiter, cancel_failure_limiter) = cancel_limiters(cancel);
         self.submit_limiter = RateLimiter::new(submit);
-        self.cancel_limiter = RateLimiter::new(cancel);
+        self.cancel_limiter = cancel_limiter;
+        self.cancel_failure_limiter = cancel_failure_limiter;
         self.min_response = min_response;
         self
     }
@@ -232,7 +275,7 @@ fn repo_error(e: RepoError) -> RecoveryError {
 }
 
 fn crypto_error(e: CryptoError) -> RecoveryError {
-    tracing::warn!(error = %e, "corporate_recovery_crypto_failed");
+    tracing::warn!(error = %e, "{}", LOG_CRYPTO_FAILED);
     RecoveryError::Unavailable
 }
 
@@ -241,6 +284,15 @@ fn transition_error(e: TransitionError<RecoveryStatus, RepoError>) -> RecoveryEr
         TransitionError::NotAllowed { .. } => RecoveryError::NotFound,
         TransitionError::Store(e) => repo_error(e),
         _ => RecoveryError::Internal("transition"),
+    }
+}
+
+/// Galat transisi di jalur pengajuan: `23505` indeks satu-permintaan-terbuka (pengajuan bersamaan untuk akun yang
+/// sama) adalah penolakan `open_request_exists`, bukan galat (review keamanan M-2, KEPUTUSAN-934).
+fn submit_transition_error(e: TransitionError<RecoveryStatus, RepoError>) -> Work {
+    match e {
+        TransitionError::Store(RepoError::OpenRequestExists) => Work::Refused(Refusal::OpenRequest),
+        other => Work::Failed(transition_error(other)),
     }
 }
 
@@ -290,15 +342,13 @@ async fn transition(
     actor: FlowActor,
     details: EventDetails,
     to: RecoveryStatus,
-) -> Result<(), RecoveryError> {
+) -> Result<(), TransitionError<RecoveryStatus, RepoError>> {
     let mut store = RecoveryStatusStore {
         conn,
         request_id,
         details,
     };
-    status_flow::transition(&mut store, &RecoveryRules::new(actor), to)
-        .await
-        .map_err(transition_error)?;
+    status_flow::transition(&mut store, &RecoveryRules::new(actor), to).await?;
     Ok(())
 }
 
@@ -420,7 +470,7 @@ pub(super) async fn submit_public(
         Ok(()) => {}
         Err(Work::Refused(r)) => record_refusal(ctx, &audit_ctx, r).await,
         // Galat sesudah percabangan tetap dijawab seragam (KEPUTUSAN-915); hanya nama bagian di log.
-        Err(Work::Failed(e)) => tracing::error!(error = %e, "corporate_recovery_submit_failed"),
+        Err(Work::Failed(e)) => tracing::error!(error = %e, "{}", LOG_PUBLIC_ERROR),
     }
     Ok(())
 }
@@ -448,13 +498,14 @@ async fn submit_in_tx(
     let audit_ctx = audit_ctx.clone();
     in_audited_tx(ctx.pool, ctx.clock, move |conn| {
         Box::pin(async move {
-            let Some(m) = repo::active_membership(conn, hr).await? else {
+            // Kunci dulu, baru periksa (review DBA S2, KEPUTUSAN-934): keanggotaan FOR SHARE, lalu perusahaan
+            // FOR NO KEY UPDATE yang menyerialkan pengajuan per perusahaan; status dibaca dari baris terkunci.
+            let Some(m) = repo::lock_active_membership(conn, hr).await? else {
                 return Err(Work::Refused(Refusal::NotEligible));
             };
-            if m.client_status != "active"
-                || !repo::lock_client(conn, m.corporate_client_id).await?
-            {
-                return Err(Work::Refused(Refusal::NotEligible));
+            match repo::lock_client_status(conn, m.corporate_client_id).await? {
+                Some(status) if status == "active" => {}
+                _ => return Err(Work::Refused(Refusal::NotEligible)),
             }
             if repo::has_open_request(conn, hr).await? {
                 return Err(Work::Refused(Refusal::OpenRequest));
@@ -498,10 +549,12 @@ async fn submit_in_tx(
                     at: now,
                     hr_account_id: hr,
                     corporate_client_id: m.corporate_client_id,
+                    evidence: Evidence::default(),
                 },
                 RecoveryStatus::New,
             )
-            .await?;
+            .await
+            .map_err(submit_transition_error)?;
             enqueue_notice(conn, "request_created", request_id, now).await?;
             let event = AuditEvent::new(
                 EventCode::E04,
@@ -535,29 +588,39 @@ async fn submit_in_tx(
     })
 }
 
+/// Jumlah percobaan menulis E-04 penolakan (review kode R5): satu percobaan ulang untuk galat sesaat (kehabisan
+/// koneksi pool, putus koneksi). Jawaban tetap seragam apa pun hasilnya.
+const REFUSAL_AUDIT_ATTEMPTS: usize = 2;
+
 /// E-04 hasil gagal untuk pengajuan yang tidak diproses (objek = ID percobaan baru, tanpa email atau akun).
-/// Kegagalan mencatat hanya di log: jawaban tetap seragam.
+/// Kegagalan mencatat sesudah percobaan ulang hanya di log: jawaban tetap seragam.
 async fn record_refusal(ctx: &Ctx<'_>, audit_ctx: &AuditContext, refusal: Refusal) {
-    let event = match audit_code(REQUEST_REJECTED_ACTION).and_then(|action| {
-        Ok(AuditEvent::new(
-            EventCode::E04,
-            action,
-            AuditActor::system(),
-            ObjectRef::with_uuid(&ATTEMPT_POLICY, new_id()),
-        )
-        .outcome(Outcome::failure(audit_code(refusal.code())?))
-        .context(audit_ctx))
-    }) {
-        Ok(e) => e,
-        Err(_) => return,
+    let attempt_id = new_id();
+    let build = || {
+        audit_code(REQUEST_REJECTED_ACTION).and_then(|action| {
+            Ok(AuditEvent::new(
+                EventCode::E04,
+                action,
+                AuditActor::system(),
+                ObjectRef::with_uuid(&ATTEMPT_POLICY, attempt_id),
+            )
+            .outcome(Outcome::failure(audit_code(refusal.code())?))
+            .context(audit_ctx))
+        })
     };
-    let written = in_audited_tx(ctx.pool, ctx.clock, move |_conn| {
-        Box::pin(async move { Ok::<_, std::convert::Infallible>(((), vec![event])) })
-    })
-    .await;
-    if written.is_err() {
-        tracing::error!("corporate_recovery_refusal_audit_failed");
+    for _ in 0..REFUSAL_AUDIT_ATTEMPTS {
+        let Ok(event) = build() else {
+            break;
+        };
+        let written = in_audited_tx(ctx.pool, ctx.clock, move |_conn| {
+            Box::pin(async move { Ok::<_, std::convert::Infallible>(((), vec![event])) })
+        })
+        .await;
+        if written.is_ok() {
+            return;
+        }
     }
+    tracing::error!(refusal = refusal.code(), "{}", LOG_REFUSAL_AUDIT_FAILED);
 }
 
 /// Token pembatalan mentah (base64url 43 karakter) untuk email; hanya hash yang disimpan.
@@ -624,7 +687,7 @@ pub(super) async fn cancel_with_token(
     let now = ctx.clock.now();
     let correlation_id = ctx.correlation_id;
     let audit_ctx = audit_context(ctx, ip);
-    in_audited_tx(ctx.pool, ctx.clock, move |conn| {
+    let cancelled = in_audited_tx(ctx.pool, ctx.clock, move |conn| {
         Box::pin(async move {
             let request_id = repo::consume_cancel_token(conn, &hash, now)
                 .await
@@ -653,10 +716,12 @@ pub(super) async fn cancel_with_token(
                     at: now,
                     hr_account_id: state.hr_account_id,
                     corporate_client_id: state.corporate_client_id,
+                    evidence: Evidence::default(),
                 },
                 RecoveryStatus::Cancelled,
             )
-            .await?;
+            .await
+            .map_err(transition_error)?;
             enqueue_cancel_notice(conn, request_id, now).await?;
             let event = AuditEvent::new(
                 EventCode::E04,
@@ -674,7 +739,7 @@ pub(super) async fn cancel_with_token(
                     RecoveryStatus::Cancelled.as_str(),
                 )?)),
             ));
-            Ok(((), vec![event]))
+            Ok((request_id, vec![event]))
         })
     })
     .await
@@ -682,7 +747,10 @@ pub(super) async fn cancel_with_token(
         AuditedTxError::Work(e) => e,
         AuditedTxError::Audit(_) => RecoveryError::Internal("audit"),
         AuditedTxError::Database { .. } => RecoveryError::Unavailable,
-    })
+    })?;
+    // Sinyal peringatan "pembatalan oleh pemilik" (rancangan F18, TD-240); hanya ID permintaan.
+    tracing::info!(request_id = %cancelled, "{}", LOG_OWNER_CANCELLED);
+    Ok(())
 }
 
 async fn enqueue_cancel_notice(

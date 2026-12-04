@@ -68,7 +68,7 @@ SELECT pg_temp.uji_nol('A20 corporate_client: index persis pk, uqp nib hanya per
 SELECT pg_temp.uji_nol('A20 corporate_client_document: index persis pk, uq stored_file_id, uqp satu dokumen aktif per jenis, uq (id, perusahaan) sasaran FK pemulihan A32-T13',
   ARRAY(SELECT pg_temp.uji_indeks('app.corporate_client_document', ARRAY[
     'CREATE UNIQUE INDEX pk_corporate_client_document ON app.corporate_client_document USING btree (id)',
-    'CREATE UNIQUE INDEX uq_corp_client_doc_id_corporate_client_id ON app.corporate_client_document USING btree (id, corporate_client_id)',
+    'CREATE UNIQUE INDEX uq_corporate_client_document_id_corporate_client_id ON app.corporate_client_document USING btree (id, corporate_client_id)',
     'CREATE UNIQUE INDEX uq_corporate_client_document_stored_file_id ON app.corporate_client_document USING btree (stored_file_id)',
     'CREATE UNIQUE INDEX uqp_corp_client_doc_corporate_client_id_document_kind ON app.corporate_client_document USING btree (corporate_client_id, document_kind) WHERE (deleted_at IS NULL)'])));
 SELECT pg_temp.uji_nol('A20 corporate_verification_decision: index persis pk, uq (perusahaan, pengajuan)',

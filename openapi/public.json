@@ -382,7 +382,7 @@
             }
           },
           "413": {
-            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "description": "Badan permintaan melebihi 16.384 byte (KEPUTUSAN-938).",
             "content": {
               "application/json": {
                 "schema": {
@@ -483,7 +483,7 @@
             }
           },
           "404": {
-            "description": "3001: layanan pemulihan belum dinyalakan (flag CORPORATE_RECOVERY_ENABLED).",
+            "description": "3001: layanan pemulihan akses belum tersedia.",
             "content": {
               "application/json": {
                 "schema": {
@@ -493,7 +493,7 @@
             }
           },
           "413": {
-            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "description": "Badan permintaan melebihi 16.384 byte (KEPUTUSAN-938).",
             "content": {
               "application/json": {
                 "schema": {
@@ -821,8 +821,8 @@
               "string",
               "null"
             ],
-            "description": "Keterangan tambahan (opsional, maks 1.000 karakter).",
-            "maxLength": 1000
+            "description": "Keterangan tambahan (opsional, maks 500 karakter).",
+            "maxLength": 500
           },
           "reason_code": {
             "type": "string",

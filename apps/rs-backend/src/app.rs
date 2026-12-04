@@ -137,15 +137,16 @@ impl AppState {
         }
     }
 
-    /// Memasang dependensi tiket keluhan (US-1103/US-1104: keyring DEK). Tanpa pemasangan, endpoint tiket
-    /// menjawab `503`, bukan berjalan tanpa enkripsi.
-    #[must_use]
     /// Memasang pemulihan akses HR (A32-T13); tanpa pemasangan endpointnya menjawab `503`.
+    #[must_use]
     pub fn with_corporate_recovery(mut self, services: CorporateRecoveryServices) -> Self {
         self.corporate_recovery = Some(Arc::new(services));
         self
     }
 
+    /// Memasang dependensi tiket keluhan (US-1103/US-1104: keyring DEK). Tanpa pemasangan, endpoint tiket
+    /// menjawab `503`, bukan berjalan tanpa enkripsi.
+    #[must_use]
     pub fn with_complaints(mut self, complaints: ComplaintServices) -> Self {
         self.complaints = Some(Arc::new(complaints));
         self

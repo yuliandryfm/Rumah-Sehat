@@ -71,8 +71,8 @@ pub struct ApiConfig {
     pub corporate_recovery_enabled: bool,
     /// Nilai waktu pemulihan (KEPUTUSAN-916, `[USER]` KEPUTUSAN-920): `CORPORATE_RECOVERY_WAITING_HOURS` (≥ 24),
     /// `CORPORATE_RECOVERY_PEER_WINDOW_HOURS` (≥ 48), `CORPORATE_RECOVERY_OFFICE_PHONE_BLOCK_DAYS` (≥ 30),
-    /// `CORPORATE_RECOVERY_RECENT_RECOVERY_BLOCK_DAYS` (≥ 7), `CORPORATE_RECOVERY_EXPIRY_DAYS` (≥ 7, lebih lama dari masa
-    /// tunggu). Nilai di bawah batas bawah menggagalkan start.
+    /// `CORPORATE_RECOVERY_RECENT_RECOVERY_BLOCK_DAYS` (≥ 7), `CORPORATE_RECOVERY_EXPIRY_DAYS` (≥ 7, dan ≥ masa
+    /// tunggu + 1 hari, KEPUTUSAN-938). Nilai di bawah batas bawah menggagalkan start.
     pub corporate_recovery_timings: RecoveryTimings,
     /// Batas laju pendaftaran pasien dan kirim ulang verifikasi, terdistribusi di Valkey (F1-T50, review S2):
     /// `PATIENT_REGISTRATION_RATE_*`.
@@ -1463,6 +1463,18 @@ mod tests {
             let e = ApiConfig::load(&api_env(&v)).unwrap_err();
             assert_eq!((e.kind(), e.name()), (ConfigErrorKind::Invalid, name));
         }
+        // Kedaluwarsa 7 hari (bawaan) kurang dari masa tunggu 145 jam + 1 hari: nilai kedaluwarsa yang ditolak
+        // (rancangan R2.12, KEPUTUSAN-938).
+        let mut tight = staging.to_vec();
+        tight.push(("CORPORATE_RECOVERY_WAITING_HOURS", "145"));
+        let e = ApiConfig::load(&api_env(&tight)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "CORPORATE_RECOVERY_EXPIRY_DAYS")
+        );
+        let mut edge = staging.to_vec();
+        edge.push(("CORPORATE_RECOVERY_WAITING_HOURS", "144"));
+        assert!(ApiConfig::load(&api_env(&edge)).is_ok(), "tepat 6 + 1 hari");
         for (name, value) in [
             ("COMPLAINT_TICKETS_PER_DAY", "0"),
             ("COMPLAINT_REPLIES_PER_DAY", "10001"),

@@ -216,7 +216,7 @@ export interface components {
              * @example hr@perusahaan.example
              */
             email: string;
-            /** @description Keterangan tambahan (opsional, maks 1.000 karakter). */
+            /** @description Keterangan tambahan (opsional, maks 500 karakter). */
             note?: string | null;
             /**
              * @description Alasan: `lost_number` (nomor WhatsApp hilang), `changed_number` (nomor berganti), `other`.
@@ -800,7 +800,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            /** @description Badan permintaan melebihi 16.384 byte (KEPUTUSAN-938). */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -887,7 +887,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3001: layanan pemulihan belum dinyalakan (flag CORPORATE_RECOVERY_ENABLED). */
+            /** @description 3001: layanan pemulihan akses belum tersedia. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -896,7 +896,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            /** @description Badan permintaan melebihi 16.384 byte (KEPUTUSAN-938). */
             413: {
                 headers: {
                     [name: string]: unknown;

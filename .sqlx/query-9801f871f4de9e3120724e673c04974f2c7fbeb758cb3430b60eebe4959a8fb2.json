@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM app.corporate_client WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+  "query": "SELECT status FROM app.corporate_client WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Uuid",
+        "name": "status",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "corporate_client",
-            "name": "id"
+            "name": "status"
           }
         }
       }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "993e686e289903116d20980f09d1022a2479bbadc34a55b66f4ebbbf3518b78d"
+  "hash": "9801f871f4de9e3120724e673c04974f2c7fbeb758cb3430b60eebe4959a8fb2"
 }
