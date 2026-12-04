@@ -16,6 +16,13 @@ const KUNCI =
   "RUN chown -R root:root /opt/keycloak && chmod -R go-w /opt/keycloak && chown -R 1000:0 /opt/keycloak/data && " +
   "chmod -R u+rwX,g+rwX /opt/keycloak/data";
 const KEYCLOAK = "quay.io/keycloak/keycloak:26.8.2";
+// Settings Maven tahap provider: hanya mirror Google Maven Central ber-ID central (KEPUTUSAN-861, amandemen ADR-035).
+const MIRROR_CENTRAL =
+  "<settings><mirrors><mirror><id>central</id><mirrorOf>central</mirrorOf>" +
+  "<url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror>" +
+  // Mirror kedua blocked=true: repositori eksternal selain central ditolak sebelum dihubungi (KEPUTUSAN-865).
+  "<mirror><id>blocked-external</id><mirrorOf>external:*,!central</mirrorOf><url>http://0.0.0.0/</url>" +
+  "<blocked>true</blocked></mirror></mirrors></settings>";
 
 /** Baris instruksi Dockerfile tanpa komentar; baris lanjutan `\` digabung. */
 function instruksi(teks: string): string[] {
@@ -59,10 +66,15 @@ function periksaDockerfile(teks: string, mavenImage: string, jar: string): strin
     }
   }
   const mvn = ins.find((i) => i.includes(" mvn "));
+  // Tepat satu penulisan settings: penulisan kedua dapat menimpa mirror sesudah diperiksa (temuan F4a review mirror).
+  const tulisSettings = ins.join("\n").split(">/tmp/settings.xml").length - 1;
+  if (tulisSettings !== 1) galat.push(`penulisan /tmp/settings.xml ${String(tulisSettings)} kali, harus 1`);
   for (const wajib of [
     "unset MAVEN_OPTS MAVEN_ARGS MAVEN_CONFIG JAVA_TOOL_OPTIONS",
     "--strict-checksums",
     "-s /tmp/settings.xml -gs /tmp/settings.xml",
+    // Mirror Google Maven Central ber-ID central (KEPUTUSAN-861): ID lain memutus ikatan ke checksums-central.sha512.
+    `printf '%s' '${MIRROR_CENTRAL}' >/tmp/settings.xml`,
     "-Dmaven.repo.local=/tmp/repo",
     `cp target/${jar} /build/rs-wa-otp.jar`,
   ]) {
@@ -160,6 +172,11 @@ describe("Dockerfile image Keycloak kustom", () => {
     ["kunci checksum dimatikan", (t: string) => t.replace("--strict-checksums", "--strict-checksums -Daether.artifactResolver.postProcessor.trustedChecksums=false"), "melonggarkan"],
     ["mode offline dari repositori bawaan", (t: string) => t.replace("--strict-checksums", "--strict-checksums -o"), "melonggarkan"],
     ["settings kosong dibuang", (t: string) => t.replace(" -s /tmp/settings.xml -gs /tmp/settings.xml", ""), "build provider tanpa"],
+    ["mirror central dibuang", (t: string) => t.replace(MIRROR_CENTRAL, "<settings/>"), "build provider tanpa"],
+    ["ID mirror bukan central", (t: string) => t.replace("<id>central</id>", "<id>google-maven-central</id>"), "build provider tanpa"],
+    ["mirror pemblokir dibuang", (t: string) => t.replace(/<mirror><id>blocked-external<\/id>.*?<\/mirror>/, ""), "build provider tanpa"],
+    ["pemblokir tidak memblokir", (t: string) => t.replace("<blocked>true</blocked>", "<blocked>false</blocked>"), "build provider tanpa"],
+    ["penulisan settings kedua", (t: string) => t.replace(">/tmp/settings.xml \\\n", ">/tmp/settings.xml \\\n    && printf '%s' '<settings/>' >/tmp/settings.xml \\\n"), "penulisan /tmp/settings.xml 2 kali"],
     ["JAR sesudah kc.sh build", (t: string) => {
       const salin = /^COPY --from=provider .*$/m.exec(t)?.[0] ?? "";
       return t.replace(`${salin}\n`, "").replace("RUN /opt/keycloak/bin/kc.sh build", `RUN /opt/keycloak/bin/kc.sh build\n${salin}`);
