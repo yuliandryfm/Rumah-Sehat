@@ -5,7 +5,7 @@
 
 use foundation::{CorrelationId, FixedClock};
 use observability::LogLevel;
-use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, with_default_for_test};
 use observability::redact::{REDACTED, is_sensitive_key, scrub_text};
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -22,7 +22,7 @@ fn capture(level: LogLevel, f: impl FnOnce()) -> (String, String) {
         Arc::new(app.clone()) as Arc<dyn LogSink>,
         Arc::new(sec.clone()),
     );
-    tracing::subscriber::with_default(subscriber(layer), f);
+    with_default_for_test(layer, f);
     (app.text(), sec.text())
 }
 
