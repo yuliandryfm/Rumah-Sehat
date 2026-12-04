@@ -74,3 +74,37 @@ Catatan orkestrator selama Fase 1 (bahan `docs/fase-1-laporan.md` di F1-T71). St
 - `[USER]` Telegram 2026-11-30 15:22: "A" (KEPUTUSAN-651). Ini jawaban atas pertanyaan orkestrator siapa yang memakai OTP WhatsApp. Opsi A: semua pengguna (pasien, tenaga kesehatan, admin backoffice, rekanan, HR), memakai komponen OTP WhatsApp HR (`rs-wa-otp-form`, ADR-032), dengan pengecualian CR-007 diperluas khusus kode masuk. Catatan orkestrator dalam pertanyaan: pemulihan nomor hilang atau berganti mengikuti pola HR (tiket support, KEPUTUSAN-470) kecuali user menghendaki lain.
 - Dampak: change request CR-048 di `docs/backlog.md` (KEPUTUSAN-652–KEPUTUSAN-661, SRC-1050–SRC-1053). Komponen ADR-032 belum dibangun; ADR-032 masih Diusulkan. Pertanyaan Q48-1–Q48-8 ditanyakan ke user satu per satu, mulai dari Q48-1 (tempat mengisi nomor, dibutuhkan sebelum 9 Des untuk formulir mobile Hari 10).
 - Pekerjaan berjalan: F1-T76 tidak terblokir (KEPUTUSAN-655); F1-T75 tidak dimulai (dibatalkan bila CR disetujui, KEPUTUSAN-656); rencana mobile 20 hari tidak berubah di kode, hanya teks DoD Hari 7, 12, 18 setelah CR disetujui (KEPUTUSAN-657).
+
+## 2026-12-03: pasien memakai kode WhatsApp hanya di registrasi dan perangkat baru (CR-048, C1)
+
+- `[USER]` Telegram 2026-12-03 13:0x: "untuk pasien OTP dari WA digunakan saat registrasi awal saja", disertai kekhawatiran biaya kirim WhatsApp per login. Orkestrator menawarkan C1, A, B. Tarif WhatsApp Indonesia `[TIDAK DIKETAHUI]` (SRC-1053).
+- `[USER]` Telegram 2026-12-03 13:07: "C1" = kode WhatsApp pasien saat registrasi dan saat login di perangkat baru atau sesudah logout, sesi panjang (KEPUTUSAN-895). KEPUTUSAN-650/651 tetap sebagai riwayat; berubah hanya untuk pasien. Lama sesi `[TIDAK DIKETAHUI]` (user: nanti). Apakah "sesudah logout" hanya logout eksplisit atau juga sesi habis: pertanyaan terbuka. Perubahan ini menyentuh MFA pasien (CR-018, ADR-011) dan butuh review keamanan T1 sebelum kode. Rinci: CR-048 di `docs/backlog.md`.
+
+## 2026-12-03/04: uji coba rancangan lebih dulu (design-first), observasi n=2
+
+Label: observasi orkestrator, **bukan** eksperimen terkontrol (n=2, task berbeda, ukuran tidak disamakan). Tidak dipakai sebagai bukti, hanya bahan keputusan cara kerja. Atas permintaan user (Telegram 2026-12-03 13:23, "A"): review keamanan atas rancangan dilakukan sebelum kode.
+
+| Task | Cara | Waktu (catatan orkestrator) | Hasil review |
+| --- | --- | --- | --- |
+| A32-T5 | Tanpa rancangan lebih dulu | Review keamanan TIDAK LULUS (F1 tinggi, bypass `kc_action`), lalu perbaikan dan review ulang LULUS DENGAN CATATAN | Pengukuran orkestrator ±2,5 jam putaran perbaikan `[KEPUTUSAN]` observasi orkestrator |
+| A32-T6 | Rancangan + review rancangan (±26 mnt), lalu implementasi | Implementasi sampai commit hijau ±3 j 40 mnt (dihitung dari 15:05 sampai 18:42); 1 putaran perbaikan 58 mnt | Review rancangan: LULUS DENGAN CATATAN (R1 sedang ditemukan sebelum kode). Review keamanan dan kode: LULUS DENGAN CATATAN, tanpa temuan pemblokir |
+| TD-204 | Rancangan + review rancangan, lalu implementasi | Implementasi ±3 j 50 mnt | Review rancangan menemukan F1 High (impor realm gagal di tengah) sebelum kode. Review T1 keamanan dan kode (`cadangan/review/td204-keamanan-e3d7395.md`, `td204-kode-e3d7395.md`): keduanya LULUS DENGAN CATATAN, tanpa temuan pemblokir; dua temuan Medium keamanan soal jendela impor realm ditindaklanjuti di TD-226 |
+
+Keterbatasan: waktu A32-T5 dan A32-T6 tidak dari ukuran yang sama (T5 hanya putaran perbaikan, T6 total build); jumlah sampel dua; rancangan T6 dan TD-204 memuat risiko yang berbeda dari T5. Temuan yang tertangkap lebih awal (R1, F1) adalah hal yang konkret; kesimpulan "lebih cepat" belum bisa ditarik `[TIDAK DIKETAHUI]`.
+
+## 2026-12-04: merge sejak pembaruan STATUS terakhir (dari `git log tahap-08-fase-1`)
+
+Hanya fakta dari riwayat git; commit hash dan nomor KEPUTUSAN seperti pada pesan merge.
+
+| Merge | Isi | KEPUTUSAN |
+| --- | --- | --- |
+| 906a5b0 | TD-176: audience mapper `rs-patient-api` realm pasien | 811 |
+| e080d88 | A32-T5: required action `rs-wa-enroll` | 798-805 |
+| da56f0c, 5111d50 | TD-192: akun HR aktif pada login pertama yang berhasil, masa berlaku tautan, refresh cache | 829-835 |
+| b6a0804 | TD-192 tindak lanjut 3 dan TD-211 (kode 2007 aktivasi belum selesai) | 851-860 |
+| 89f5288 | A32-T6: faktor kedua WhatsApp dan penjaga akun `rs-wa-account-guard`, jendela 24 jam dihapus (O5) | 836-850 |
+| 10961c8 | TD-194/TD-195: unduhan Maven lewat mirror Google ber-ID central (ADR-035 Amandemen 1) | 861-865 |
+| f9c4ac6 | TD-200: `otp-relay` lokal di compose, login HR dengan kode WhatsApp dummy | 866-871 |
+| f78cbb5 | TD-204: kode WhatsApp faktor kedua bawaan HR, kode pemulihan lewat "Coba cara lain" | 872-880 |
+
+Persentase Fase 1: orkestrator memakai rencana awal, 90 dari 104 task = 86%. Hitungan itu **tidak bisa diverifikasi dari dokumen**: `docs/07-phase-plan.md` hanya memuat 22 dari 104 task (20,2% jam-task) per 2026-11-20, dan `docs/backlog.md` tidak menyimpan status per task F1 yang bisa dihitung. Angka 90/104 dicatat sebagai hitungan orkestrator `[KEPUTUSAN]`, metode tidak diubah. Perhatian: jam-task dan jumlah task memberi persentase berbeda.
