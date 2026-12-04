@@ -91,7 +91,9 @@ docker run --rm "${jaringan[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp \
     # Mirror Google untuk Maven Central (KEPUTUSAN-861, amandemen ADR-035, SRC-1661 sampai SRC-1663): ID mirror wajib
     # "central" karena daftar checksum terikat ID repositori (checksums-central.sha512), bukan URL. Maven hanya
     # memakai satu mirror per repositori, jadi tidak ada cadangan otomatis ke Central. Daftar SHA-512 tetap mengikat.
-    printf "%s" "<settings><mirrors><mirror><id>central</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>" >/tmp/settings.xml
+    # Mirror kedua blocked=true (KEPUTUSAN-865, SRC-1666/SRC-1667) menolak setiap repositori eksternal selain central
+    # sebelum dihubungi; -gs menggantikan settings global image beserta pemblokir HTTP bawaannya.
+    printf "%s" "<settings><mirrors><mirror><id>central</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror><mirror><id>blocked-external</id><mirrorOf>external:*,!central</mirrorOf><url>http://0.0.0.0/</url><blocked>true</blocked></mirror></mirrors></settings>" >/tmp/settings.xml
     if [ "$FROM_ROOT" = 1 ]; then cd /; else cd /tmp/kerja; fi
     # Ulangan HTTP 429/503 (KEPUTUSAN-826, TD-194; tetap berlaku untuk mirror): bawaan Resolver 1.9.27 hanya
     # 3 ulangan berjeda 5, 10, 15 detik (30 detik) dan habis di CI. 6 ulangan berjeda 10, 20, ..., 60 detik

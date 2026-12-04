@@ -74,8 +74,9 @@ done
 [ "$gagal" = 0 ] && echo "OK merah: $i mutasi opsi ulangan 429"
 
 # Mirror Google Maven Central ber-ID central (KEPUTUSAN-861, amandemen ADR-035): skrip cek wajib menulis settings.xml
-# tepat sekali dengan isi persis ini. ID lain memutus ikatan ke checksums-central.sha512 (originAware).
-SETELAN='<settings><mirrors><mirror><id>central</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>'
+# tepat sekali dengan isi persis ini. ID lain memutus ikatan ke checksums-central.sha512 (originAware). Mirror kedua
+# blocked=true menolak repositori eksternal selain central (KEPUTUSAN-865).
+SETELAN='<settings><mirrors><mirror><id>central</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror><mirror><id>blocked-external</id><mirrorOf>external:*,!central</mirrorOf><url>http://0.0.0.0/</url><blocked>true</blocked></mirror></mirrors></settings>'
 cek_setelan() { # cek_setelan <skrip>: satu-satunya penulisan /tmp/settings.xml berisi SETELAN persis
   local tulis
   tulis="$(grep -F '>/tmp/settings.xml' "$1")" || return 1
@@ -90,7 +91,9 @@ else
 fi
 j=0
 for mutasi in 's#<id>central</id>#<id>google-maven-central</id>#' 's#<mirrorOf>central</mirrorOf>#<mirrorOf>*</mirrorOf>#' \
-  's#https://maven-central\.storage#http://maven-central.storage#' 's#<settings><mirrors>.*</mirrors></settings>#<settings/>#'; do
+  's#https://maven-central\.storage#http://maven-central.storage#' 's#<settings><mirrors>.*</mirrors></settings>#<settings/>#' \
+  's#<mirror><id>blocked-external</id>.*</mirror></mirrors>#</mirrors>#' 's#<blocked>true</blocked>#<blocked>false</blocked>#' \
+  's#external:\*,!central#external:http:*#'; do
   j=$((j + 1))
   sed "/>\/tmp\/settings\.xml/$mutasi" "$CEK" >"$KERJA/setelan-$j.sh"
   if cmp -s "$CEK" "$KERJA/setelan-$j.sh"; then
