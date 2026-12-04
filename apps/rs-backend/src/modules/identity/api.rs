@@ -121,6 +121,18 @@ pub async fn patient_notification_email(
         .map(Sensitive::new))
 }
 
+/// Akun HR korporat AKTIF dengan email ternormalisasi `email` untuk pengajuan pemulihan akses (A32-T13, ADR-032
+/// butir 7.3); hanya baca. `None` untuk email tak dikenal, akun belum/tidak aktif, terhapus, atau dianonimkan;
+/// pemanggil menjawab seragam untuk semua kasus itu.
+pub async fn corporate_hr_account_by_email(
+    pool: &sqlx::PgPool,
+    email: &str,
+) -> Result<Option<Uuid>, RecipientLookupFailed> {
+    super::idp_repo::active_corporate_hr_by_email(pool, email)
+        .await
+        .map_err(|_| RecipientLookupFailed)
+}
+
 /// `client_id` bawaan klien layanan pembaca event di setiap realm (`infra/keycloak/realms/*.json`).
 pub const DEFAULT_EVENT_CLIENT_ID: &str = "rs-backend-event-reader";
 

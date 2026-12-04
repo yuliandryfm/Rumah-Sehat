@@ -23,3 +23,10 @@ pub(super) fn verifier() -> Policy {
 pub(super) fn hr_documents() -> Policy {
     Policy::corporate_hr_any_verification_state()
 }
+
+/// Pemulihan akses HR tanpa login (`/v1/public/corporate-access-recovery-*`, A32-T13, ADR-032 butir 7.3): HR yang
+/// kehilangan faktor kedua tidak dapat masuk. Pengamannya: jawaban seragam, penyamaan waktu respons, batas laju,
+/// token pembatalan sekali pakai (KEPUTUSAN-915).
+pub(super) fn access_recovery() -> Policy {
+    Policy::Public(PublicReason::CorporateAccessRecovery)
+}

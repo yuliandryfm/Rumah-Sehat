@@ -11,6 +11,7 @@
 //! Menunggu verifikasi + akun HR `pending_provisioning` + bukti persetujuan; jawaban seragam.
 //! F1-T102: dokumen NIB, NPWP, dan bukti kewenangan diunggah HR setelah aktivasi akun (`documents.rs`,
 //! `/v1/corporate/documents`); antrean Verifikator hanya memuat pengajuan yang dokumennya lengkap.
+//! A32-T13a: pemulihan akses HR lewat tiket (`recovery_*`, ADR-032 butir 12): pengajuan publik dan pembatalan dengan token.
 
 mod admin_create;
 mod admin_create_http;
@@ -23,6 +24,10 @@ mod dto;
 mod error;
 mod http;
 mod policy;
+mod recovery_domain;
+mod recovery_http;
+mod recovery_repo;
+mod recovery_service;
 mod registration;
 mod registration_http;
 mod repo;
@@ -34,7 +39,7 @@ use authz::PolicyRouter;
 /// Rute publik pendaftaran perusahaan mandiri (`/v1/public/corporate-registrations`, `openapi/public.json`,
 /// F1-T101): tanpa login, jawaban seragam, batas laju.
 pub(crate) fn public_router() -> PolicyRouter<AppState> {
-    registration_http::router()
+    registration_http::router().merge(recovery_http::router())
 }
 
 /// Rute API korporat dokumen perusahaan oleh HR (`/v1/corporate/documents`, `openapi/korporat.json`, F1-T102):

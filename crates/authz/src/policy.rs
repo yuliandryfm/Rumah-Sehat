@@ -24,6 +24,9 @@ pub enum PublicReason {
     /// (US-101, ADR-011 butir 6, KEPUTUSAN-495): jawaban seragam (anti-enumerasi), batas laju per IP, kuota
     /// email per alamat.
     AccountRegistration,
+    /// Pemulihan akses HR korporat yang kehilangan faktor kedua (A32-T13, ADR-032 butir 7.3): pengajuan dan
+    /// pembatalan dengan token. Jawaban seragam, penyamaan waktu respons, batas laju (KEPUTUSAN-915).
+    CorporateAccessRecovery,
 }
 
 /// Syarat akses endpoint terautentikasi. Dibangun lewat [`Policy`]; tanpa konstruktor publik supaya

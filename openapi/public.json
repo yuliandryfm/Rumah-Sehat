@@ -333,6 +333,228 @@
         }
       }
     },
+    "/v1/public/corporate-access-recovery-cancellations": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "\"Bukan saya, batalkan\": pemilik akun membatalkan permintaan pemulihan dengan token dari email. Token tidak\ndikenal, bekas, kedaluwarsa, atau permintaan yang sudah final dijawab `404` `3001` yang sama.",
+        "operationId": "corporate_access_recovery_cancel_with_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRecoveryCancellationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Permintaan dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRecoveryCancelledEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: token tidak dikenal, sudah dipakai, kedaluwarsa, atau permintaan sudah selesai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak lengkap atau bertipe salah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas laju terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/public/corporate-access-recovery-requests": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Pengajuan pemulihan akses HR tanpa login (ADR-032 butir 7.3). Jawaban `202` sama untuk email terdaftar dan\ntidak terdaftar, akun yang tidak memenuhi syarat, dan kuota habis, dengan waktu respons yang disamakan.",
+        "operationId": "corporate_access_recovery_submit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Permintaan diterima; jawaban sama untuk email terdaftar maupun tidak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRecoveryAcceptedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: layanan pemulihan belum dinyalakan (flag CORPORATE_RECOVERY_ENABLED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid per field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas laju terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/public/corporate-registrations": {
       "post": {
         "tags": [
@@ -498,6 +720,126 @@
   },
   "components": {
     "schemas": {
+      "AccessRecoveryAcceptedDto": {
+        "type": "object",
+        "description": "Jawaban seragam pengajuan.",
+        "required": [
+          "status",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "Selalu `processing`, juga untuk email yang tidak terdaftar (anti-enumerasi).",
+            "example": "processing"
+          }
+        }
+      },
+      "AccessRecoveryAcceptedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pengajuan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AccessRecoveryAcceptedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "AccessRecoveryCancellationRequest": {
+        "type": "object",
+        "description": "Isian pembatalan dengan token dari email.",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Token dari tautan email (base64url, 43 karakter).",
+            "maxLength": 43,
+            "minLength": 43,
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AccessRecoveryCancelledDto": {
+        "type": "object",
+        "description": "Hasil pembatalan.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "cancelled"
+          }
+        }
+      },
+      "AccessRecoveryCancelledEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pembatalan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AccessRecoveryCancelledDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "AccessRecoveryRequest": {
+        "type": "object",
+        "description": "Isian pengajuan pemulihan akses HR.",
+        "required": [
+          "email",
+          "requester_name",
+          "reason_code"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Email akun HR yang tidak dapat masuk.",
+            "example": "hr@perusahaan.example",
+            "maxLength": 254,
+            "minLength": 5
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keterangan tambahan (opsional, maks 1.000 karakter).",
+            "maxLength": 1000
+          },
+          "reason_code": {
+            "type": "string",
+            "description": "Alasan: `lost_number` (nomor WhatsApp hilang), `changed_number` (nomor berganti), `other`.",
+            "example": "lost_number",
+            "pattern": "^(lost_number|changed_number|other)$"
+          },
+          "requester_name": {
+            "type": "string",
+            "description": "Nama pemohon (maks 120 karakter).",
+            "example": "Nama HR Sintetis",
+            "maxLength": 120,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "ConsentItemId": {
         "type": "string",
         "description": "ID butir persetujuan (UUID bertanda hubung); skema memuat pola yang sama dengan penguraian server.",
@@ -1150,6 +1492,10 @@
     {
       "name": "corporate-registration",
       "description": "Pendaftaran perusahaan mandiri oleh calon HR (US-1901)"
+    },
+    {
+      "name": "corporate-access-recovery",
+      "description": "Pemulihan akses HR yang kehilangan faktor kedua (ADR-032 butir 7.3)"
     }
   ]
 }

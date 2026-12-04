@@ -195,7 +195,8 @@ pub struct PatientApiDoc;
     ),
     tags(
         (name = "public-content", description = "Konten situs yang sedang tayang"),
-        (name = "corporate-registration", description = "Pendaftaran perusahaan mandiri oleh calon HR (US-1901)")
+        (name = "corporate-registration", description = "Pendaftaran perusahaan mandiri oleh calon HR (US-1901)"),
+        (name = "corporate-access-recovery", description = "Pemulihan akses HR yang kehilangan faktor kedua (ADR-032 butir 7.3)")
     )
 )]
 pub struct PublicApiDoc;

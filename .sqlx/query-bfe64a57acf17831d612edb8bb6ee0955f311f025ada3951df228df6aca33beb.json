@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT payload ->> 'kind' AS \"kind!\" FROM app.job\n               WHERE job_type = 'corporate_recovery_notice' AND payload ->> 'request_id' = $1\n               ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "bfe64a57acf17831d612edb8bb6ee0955f311f025ada3951df228df6aca33beb"
+}

@@ -261,6 +261,23 @@ pub(super) async fn active_patient_email(
     .map_err(map_db)
 }
 
+/// Akun HR korporat aktif dengan email `email` (bentuk ternormalisasi `normalize_hr_email`); hanya baca.
+pub(super) async fn active_corporate_hr_by_email(
+    pool: &sqlx::PgPool,
+    email: &str,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT id FROM app.account \
+          WHERE email = $1 AND idp_realm = 'korporat' AND account_type = 'corporate_admin' \
+            AND deleted_at IS NULL AND status = 'active' AND anonymized_at IS NULL \
+          ORDER BY id LIMIT 1",
+        email,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Email akun (salinan, KEPUTUSAN-45) untuk `POST users`/pencarian; dibaca saat dibutuhkan, tidak disalin ke niat
 /// atau job.
 pub(super) async fn account_email(
