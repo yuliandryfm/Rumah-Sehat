@@ -494,6 +494,15 @@ else
 fi
 
 export KC_CHECK_SINK_CONTAINER="$SINK" KC_CHECK_SINK_PORT="$SINK_PORT"
+# Review keamanan TD-200 T1 (KEPUTUSAN-871): kedua mode mewajibkan skenario kode WhatsApp korporat (python keluar 2 bila
+# kode tetap tidak diteruskan), ditambah batas bawah jumlah LULUS per mode (run 2026-12-03/04: ephemeral 1231,
+# compose 1178; batas diberi ruang untuk perubahan kecil, dinaikkan bila skenario bertambah).
+export KC_CHECK_WA_WAJIB=1
+if [ "$MODE" = "ephemeral" ]; then
+  export KC_CHECK_MIN_LULUS=1200
+else
+  export KC_CHECK_MIN_LULUS=1150
+fi
 if [ -n "$RINCI" ]; then export KC_CHECK_RINCI=1; fi
 echo "==> test realm pasien dan admin"
 python3 -I -B infra/keycloak/test/keycloak_check.py

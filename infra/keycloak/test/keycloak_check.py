@@ -25,7 +25,9 @@ KC_CHECK_SINK_CONTAINER, KC_CHECK_SINK_PORT, KC_CHECK_EMAIL_MODE, dan nilai RS_K
 saat konfigurasi diterapkan; mode relay juga KC_CHECK_RELAY_CONTAINER, KC_CHECK_KC_CONTAINER,
 KC_CHECK_SES_CONFIG_SET. Skenario kode WhatsApp korporat berjalan bila KC_CHECK_OTP_CODE diisi (mode ephemeral, dan mode
 compose dengan otp-relay compose, TD-200), bersama KC_CHECK_OTP_RELAY_CONTAINER, KC_CHECK_PG_CONTAINER,
-KC_CHECK_KC_CONTAINER, KC_CHECK_OTP_TOKEN, dan KC_CHECK_OTP_MAC_KEY. Nilai rahasia tidak pernah dicetak.
+KC_CHECK_KC_CONTAINER, KC_CHECK_OTP_TOKEN, dan KC_CHECK_OTP_MAC_KEY. KC_CHECK_WA_WAJIB=1 (disetel keycloak-check.sh di
+kedua mode) membuat run keluar 2 bila KC_CHECK_OTP_CODE kosong; KC_CHECK_MIN_LULUS = batas bawah jumlah LULUS.
+Nilai rahasia tidak pernah dicetak.
 """
 
 import difflib
@@ -75,6 +77,19 @@ RELAY = env("KC_CHECK_RELAY_CONTAINER") if EMAIL_MODE == "relay" else None
 # Skenario kode WhatsApp korporat butuh otp-relay: mode ephemeral (relay uji) dan mode compose dengan otp-relay compose
 # (TD-200, KEPUTUSAN-869). Terlepas dari jalur email: mode compose tetap memakai penangkap SMTP.
 WA_AKTIF = bool(os.environ.get("KC_CHECK_OTP_CODE"))
+# Review keamanan TD-200 T1 (KEPUTUSAN-871): mode yang mewajibkan skenario WhatsApp (keycloak-check.sh ephemeral dan
+# compose menyetel KC_CHECK_WA_WAJIB=1) tidak boleh melewatinya diam-diam karena kode tetap tidak diteruskan.
+WA_WAJIB = os.environ.get("KC_CHECK_WA_WAJIB") == "1"
+if WA_WAJIB and not WA_AKTIF:
+    print("KC_CHECK_WA_WAJIB=1 tetapi KC_CHECK_OTP_CODE kosong: skenario kode WhatsApp realm korporat tidak dapat "
+          "dijalankan (otp-relay/kode tetap tidak diteruskan); berhenti tanpa melewatinya", file=sys.stderr)
+    sys.exit(2)
+# Batas bawah jumlah LULUS per mode (KEPUTUSAN-871): blok skenario yang hilang diam-diam membuat run GAGAL.
+try:
+    MIN_LULUS = int(os.environ.get("KC_CHECK_MIN_LULUS") or "1")
+except ValueError:
+    print("KC_CHECK_MIN_LULUS harus bilangan bulat", file=sys.stderr)
+    sys.exit(2)
 KC_CONTAINER = env("KC_CHECK_KC_CONTAINER") if EMAIL_MODE == "relay" or WA_AKTIF else None
 SES_CONFIG_SET = env("KC_CHECK_SES_CONFIG_SET") if EMAIL_MODE == "relay" else None
 RINCI = os.environ.get("KC_CHECK_RINCI") == "1"
@@ -4122,6 +4137,10 @@ def main():
         for realm, uid in USER_UJI:
             ADMIN.call("DELETE", f"{realm}/users/{uid}")
     print(f"keycloak-check: {LULUS} lulus, {GAGAL} gagal")
+    if LULUS < MIN_LULUS:
+        print(f"keycloak-check: jumlah lulus {LULUS} di bawah batas bawah mode ini ({MIN_LULUS}); ada skenario yang tidak berjalan",
+              file=sys.stderr)
+        return 1
     return 0 if GAGAL == 0 and LULUS > 0 else 1
 
 
