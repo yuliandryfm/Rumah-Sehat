@@ -69,7 +69,7 @@ SELECT pg_temp.uji_nol('A2/A6.7 tanpa hak untuk rs_audit_relay, rs_key_rotation,
                                          'app.identity_verification_request_state', 'app.account_owner_nik_registry',
                                          'app.reason_code']::regclass[]::oid[])
            AND (a.grantee = 0 OR pg_get_userbyid(a.grantee) <> 'rs_privacy_worker')));
-SELECT pg_temp.uji_nol('T-20 tidak hampa: 12 kolom terenkripsi/blind index skema app diperiksa persis (A2 + NIK staf A1.1, KEPUTUSAN-294; + tiket keluhan A16 US-1103)',
+SELECT pg_temp.uji_nol('T-20 tidak hampa: 17 kolom terenkripsi/blind index skema app diperiksa persis (A2 + NIK staf A1.1, KEPUTUSAN-294; + tiket keluhan A16 US-1103; + pemulihan akses HR A32-T13)',
   ARRAY(SELECT x FROM (
     SELECT coalesce(string_agg(relname || '.' || k, ',' ORDER BY relname, k), '<kosong>') AS x
       FROM pg_temp.uji_t20_kolom('{app}')) s
@@ -77,6 +77,9 @@ SELECT pg_temp.uji_nol('T-20 tidak hampa: 12 kolom terenkripsi/blind index skema
             || 'account_owner_nik_registry.nik_bidx,account_owner_nik_registry.nik_bidx_key_version,'
             || 'care_recipient.nik_bidx,care_recipient.nik_bidx_key_version,'
             || 'complaint_ticket_message.body_enc,complaint_ticket_status_event.note_enc,'
+            || 'corporate_access_recovery_request.note_enc,corporate_access_recovery_request.requester_name_enc,'
+            || 'corporate_access_recovery_request_status_event.note_enc,'
+            || 'corporate_access_recovery_verification.contact_name_enc,corporate_access_recovery_verification.note_enc,'
             || 'identity_document.nik_bidx,identity_document.nik_bidx_key_version,identity_document.nik_enc,'
             || 'identity_verification_request_status_event.note_enc'));
 

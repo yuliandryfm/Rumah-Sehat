@@ -50,11 +50,13 @@ pub enum ContainerType {
     DataSubjectRequest,
     /// Satu entitas induk riwayat status tanpa wadah sendiri.
     StatusNote,
+    /// Satu permintaan pemulihan akses HR korporat (ADR-032 butir 12; KEPUTUSAN-903).
+    CorporateAccessRecovery,
 }
 
 impl ContainerType {
     /// Semua nilai, urut sesuai CHECK di migrasi.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::ConsultationChat,
         Self::ConsultationClinical,
         Self::LabResult,
@@ -65,6 +67,7 @@ impl ContainerType {
         Self::ComplaintTicket,
         Self::DataSubjectRequest,
         Self::StatusNote,
+        Self::CorporateAccessRecovery,
     ];
 
     /// Nilai teks di kolom `data_key.container_type`.
@@ -80,6 +83,7 @@ impl ContainerType {
             Self::ComplaintTicket => "complaint_ticket",
             Self::DataSubjectRequest => "data_subject_request",
             Self::StatusNote => "status_note",
+            Self::CorporateAccessRecovery => "corporate_access_recovery",
         }
     }
 
@@ -123,11 +127,49 @@ impl EncryptionContext {
         container_type: ContainerType::ComplaintTicket,
     };
 
+    /// `corporate_access_recovery_request.requester_name_enc`: nama yang diketik pemohon pemulihan akses
+    /// HR, wadah `corporate_access_recovery` (ADR-032 butir 12; KEPUTUSAN-903; A32-T13).
+    pub const CAR_REQUEST_REQUESTER_NAME: Self = Self {
+        id: "corporate_access_recovery_request.requester_name_enc",
+        container_type: ContainerType::CorporateAccessRecovery,
+    };
+
+    /// `corporate_access_recovery_request.note_enc`: keterangan pemohon pemulihan akses HR.
+    pub const CAR_REQUEST_NOTE: Self = Self {
+        id: "corporate_access_recovery_request.note_enc",
+        container_type: ContainerType::CorporateAccessRecovery,
+    };
+
+    /// `corporate_access_recovery_request_status_event.note_enc`: catatan riwayat status permintaan
+    /// pemulihan (alasan penolakan, pembatalan, penutupan).
+    pub const CAR_STATUS_EVENT_NOTE: Self = Self {
+        id: "corporate_access_recovery_request_status_event.note_enc",
+        container_type: ContainerType::CorporateAccessRecovery,
+    };
+
+    /// `corporate_access_recovery_verification.contact_name_enc`: nama penerima telepon balik ke nomor
+    /// kantor (J3, KEPUTUSAN-918).
+    pub const CAR_VERIFICATION_CONTACT_NAME: Self = Self {
+        id: "corporate_access_recovery_verification.contact_name_enc",
+        container_type: ContainerType::CorporateAccessRecovery,
+    };
+
+    /// `corporate_access_recovery_verification.note_enc`: catatan verifikasi Layanan Pelanggan.
+    pub const CAR_VERIFICATION_NOTE: Self = Self {
+        id: "corporate_access_recovery_verification.note_enc",
+        container_type: ContainerType::CorporateAccessRecovery,
+    };
+
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
         Self::IDENTITY_VERIFICATION_REQUEST_STATUS_EVENT_NOTE,
         Self::COMPLAINT_TICKET_MESSAGE_BODY,
+        Self::CAR_REQUEST_REQUESTER_NAME,
+        Self::CAR_REQUEST_NOTE,
+        Self::CAR_STATUS_EVENT_NOTE,
+        Self::CAR_VERIFICATION_CONTACT_NAME,
+        Self::CAR_VERIFICATION_NOTE,
     ];
 
     /// Pengenal logis kolom.
@@ -159,13 +201,23 @@ mod tests {
 
     #[test]
     fn container_types_match_data_key_check_in_migration() {
-        // Mencegah drift: daftar enum harus sama persis dengan CHECK ck_data_key_container_type.
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../db/migrations/app/20261119110000_platform_outbox_job_file_key.sql");
-        let sql = std::fs::read_to_string(path).unwrap();
-        let start = sql
-            .find("CONSTRAINT ck_data_key_container_type CHECK (container_type IN")
+        // Mencegah drift: daftar enum harus sama persis dengan CHECK ck_data_key_container_type yang
+        // terakhir ditetapkan (berkas migrasi app berversi tertinggi yang memuatnya; perluasan §11.3).
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../db/migrations/app");
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "sql"))
+            .collect();
+        files.sort();
+        let marker = "CONSTRAINT ck_data_key_container_type CHECK (container_type IN";
+        let sql = files
+            .iter()
+            .rev()
+            .map(|p| std::fs::read_to_string(p).unwrap())
+            .find(|sql| sql.contains(marker))
             .unwrap();
+        let start = sql.find(marker).unwrap();
         let rest = &sql[start..];
         let open = rest.find("container_type IN").unwrap() + "container_type IN".len();
         let close = rest.find("))").unwrap();

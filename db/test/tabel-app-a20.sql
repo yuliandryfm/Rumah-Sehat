@@ -65,9 +65,10 @@ SELECT pg_temp.uji_nol('A20 corporate_client: index persis pk, uqp nib hanya per
     'CREATE UNIQUE INDEX uqp_corporate_client_nib_active ON app.corporate_client USING btree (nib) WHERE ((deleted_at IS NULL) AND (status = ''active''::text))',
     'CREATE INDEX ix_corporate_client_nib ON app.corporate_client USING btree (nib) WHERE (deleted_at IS NULL)',
     'CREATE INDEX ix_corporate_client_submitted_at_pending ON app.corporate_client USING btree (submitted_at) WHERE ((deleted_at IS NULL) AND (status = ''pending_verification''::text))'])));
-SELECT pg_temp.uji_nol('A20 corporate_client_document: index persis pk, uq stored_file_id, uqp satu dokumen aktif per jenis',
+SELECT pg_temp.uji_nol('A20 corporate_client_document: index persis pk, uq stored_file_id, uqp satu dokumen aktif per jenis, uq (id, perusahaan) sasaran FK pemulihan A32-T13',
   ARRAY(SELECT pg_temp.uji_indeks('app.corporate_client_document', ARRAY[
     'CREATE UNIQUE INDEX pk_corporate_client_document ON app.corporate_client_document USING btree (id)',
+    'CREATE UNIQUE INDEX uq_corp_client_doc_id_corporate_client_id ON app.corporate_client_document USING btree (id, corporate_client_id)',
     'CREATE UNIQUE INDEX uq_corporate_client_document_stored_file_id ON app.corporate_client_document USING btree (stored_file_id)',
     'CREATE UNIQUE INDEX uqp_corp_client_doc_corporate_client_id_document_kind ON app.corporate_client_document USING btree (corporate_client_id, document_kind) WHERE (deleted_at IS NULL)'])));
 SELECT pg_temp.uji_nol('A20 corporate_verification_decision: index persis pk, uq (perusahaan, pengajuan)',
@@ -150,9 +151,10 @@ SELECT pg_temp.uji_nol('A20 corporate_member: hak tabel persis (rs_app S,I,U + p
            WHERE att.attrelid = 'app.corporate_member'::regclass AND att.attnum > 0 AND att.attacl IS NOT NULL) s
          WHERE k IS DISTINCT FROM
            'anonymized_at:rs_privacy_worker:UPDATE,job_title:rs_privacy_worker:UPDATE,updated_at:rs_privacy_worker:UPDATE,updated_by:rs_privacy_worker:UPDATE'));
-SELECT pg_temp.uji_nol('A20 corporate_member: index persis pk, uqp satu keanggotaan aktif per akun (M-51), ix anggota aktif per perusahaan, ix riwayat keanggotaan per akun (KEPUTUSAN-386)',
+SELECT pg_temp.uji_nol('A20 corporate_member: index persis pk, uqp satu keanggotaan aktif per akun (M-51), ix anggota aktif per perusahaan, ix riwayat keanggotaan per akun (KEPUTUSAN-386), uq (id, akun, perusahaan) sasaran FK pemulihan A32-T13 (KEPUTUSAN-902)',
   ARRAY(SELECT pg_temp.uji_indeks('app.corporate_member', ARRAY[
     'CREATE UNIQUE INDEX pk_corporate_member ON app.corporate_member USING btree (id)',
+    'CREATE UNIQUE INDEX uq_corporate_member_id_account_id_corporate_client_id ON app.corporate_member USING btree (id, account_id, corporate_client_id)',
     'CREATE UNIQUE INDEX uqp_corporate_member_account_id ON app.corporate_member USING btree (account_id) WHERE (deleted_at IS NULL)',
     'CREATE INDEX ix_corporate_member_corporate_client_id ON app.corporate_member USING btree (corporate_client_id) WHERE (deleted_at IS NULL)',
     'CREATE INDEX ix_corporate_member_account_id_deleted_at ON app.corporate_member USING btree (account_id, deleted_at DESC, id DESC)'])));

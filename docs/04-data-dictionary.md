@@ -228,6 +228,7 @@ Role `rme_auth` dan `rme_worker` menambah daftar role ADR-012 butir 8 `[KEPUTUSA
 | `data_subject_request` | satu permintaan hak subjek data | rincian permintaan dan teks tanggapan | `[KEPUTUSAN-43]` |
 | `status_note` | satu entitas induk riwayat status yang tidak punya wadah sendiri (misalnya satu pesanan atau satu permintaan verifikasi) | `note_enc` di riwayat status | Keputusan orkestrator atas F-10, ADR-013 §3 |
 | RME: `rme_visit` | satu kunjungan | rekam medis, hasil lab, alasan koreksi | ADR-013 §3 |
+| `corporate_access_recovery` | satu permintaan pemulihan akses HR korporat (A32-T13) | `requester_name_enc`, `note_enc` permintaan; `note_enc` riwayat status; `contact_name_enc`, `note_enc` verifikasi | KEPUTUSAN-903, ADR-032 butir 12; migrasi `20261204300000` |
 | RME: `status_note` | satu entitas induk riwayat status RME tanpa wadah sendiri | `note_enc` di riwayat status RME | Keputusan orkestrator atas F-10 |
 | RME: `rme_patient_identity`, `rme_health_worker_identity` | NIK satu pasien atau satu tenaga kesehatan fasyankes | NIK | ADR-020 §3–§4 |
 | RME: `satusehat_credential`, `rs_integration_credential`, `external_access_token` | satu kredensial | rahasia dan token pihak luar | ADR-020 §1, ADR-013 §3 |

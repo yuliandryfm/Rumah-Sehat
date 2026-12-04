@@ -1,0 +1,517 @@
+-- db/test/tabel-app-a32.sql: test tabel pemulihan akses HR korporat (A32-T13, ADR-032 butir 12) di database ruang_sehat:
+-- corporate_access_recovery_request (T), _request_status_event (R), _request_state (P), _peer_response (T),
+-- _verification (T), _proof_view (T), _approval (T), _cancel_token (O); perluasan data_key (wadah
+-- `corporate_access_recovery`), corporate_member dan corporate_client_document (sasaran FK komposit).
+-- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik (T-06/T-07/T-08) di
+-- db/test/kelas-app.sql, T-01/T-20 di db/test/katalog.sql. Berkas ini memeriksa struktur khusus dan perilaku dengan
+-- role sungguhan, terutama aturan dua orang dan tenant yang ditegakkan DB (KEPUTUSAN-902, -906, -912). Satu
+-- transaksi yang di-ROLLBACK. Data sintetis.
+-- Dasar: ADR-032 butir 12; ADR-003, ADR-004, ADR-008, ADR-013; docs/05-physical-schema.md §4.5-§4.7, §12;
+-- rancangan A32-T13 Revisi 1-3 (cadangan/review/a32t13-rancangan.md).
+
+-- 1. Struktur.
+SELECT pg_temp.uji_nol('A32 komentar kelas dan alias, modul korporat',
+  ARRAY(SELECT format('%s: %s', t, coalesce(obj_description(to_regclass('app.' || t), 'pg_class'), '<tidak ada>'))
+          FROM (VALUES ('corporate_access_recovery_request', 'class:T module:korporat alias:car_request'),
+                       ('corporate_access_recovery_request_status_event', 'class:R module:korporat alias:car_status_event'),
+                       ('corporate_access_recovery_request_state', 'class:P module:korporat alias:car_state'),
+                       ('corporate_access_recovery_peer_response', 'class:T module:korporat alias:car_peer_response'),
+                       ('corporate_access_recovery_verification', 'class:T module:korporat alias:car_verification'),
+                       ('corporate_access_recovery_proof_view', 'class:T module:korporat alias:car_proof_view'),
+                       ('corporate_access_recovery_approval', 'class:T module:korporat alias:car_approval'),
+                       ('corporate_access_recovery_cancel_token', 'class:O module:korporat alias:car_cancel_token')) v(t, k)
+         WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k));
+SELECT pg_temp.uji_nol('A32 hak tabel persis: T dan R rs_app S,I; P rs_app S,I,U; O rs_app S,I,U,D; tanpa PUBLIC, relay, rotasi kunci (KEPUTUSAN-913)',
+  ARRAY(SELECT format('%s: %s', v.t, coalesce(a.k, '<kosong>'))
+          FROM (VALUES ('corporate_access_recovery_request', 'rs_app:INSERT,rs_app:SELECT'),
+                       ('corporate_access_recovery_request_status_event', 'rs_app:INSERT,rs_app:SELECT'),
+                       ('corporate_access_recovery_request_state', 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE'),
+                       ('corporate_access_recovery_peer_response', 'rs_app:INSERT,rs_app:SELECT'),
+                       ('corporate_access_recovery_verification', 'rs_app:INSERT,rs_app:SELECT'),
+                       ('corporate_access_recovery_proof_view', 'rs_app:INSERT,rs_app:SELECT'),
+                       ('corporate_access_recovery_approval', 'rs_app:INSERT,rs_app:SELECT'),
+                       ('corporate_access_recovery_cancel_token', 'rs_app:DELETE,rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE')) v(t, harap)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                              ',' ORDER BY CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type) AS k
+              FROM pg_class c, aclexplode(c.relacl) x
+             WHERE c.oid = to_regclass('app.' || v.t) AND x.grantee <> c.relowner) a ON true
+         WHERE a.k IS DISTINCT FROM v.harap));
+SELECT pg_temp.uji_nol('A32 hak per kolom pekerja privasi persis: permintaan (id, created_at, hr_account_id, data_key_id), riwayat (id, note_data_key_id); tabel lain tanpa hak per kolom',
+  ARRAY(SELECT format('%s %s %s: %s', att.attrelid::regclass, x.privilege_type, pg_get_userbyid(x.grantee),
+                      string_agg(att.attname::text, ',' ORDER BY att.attname))
+          FROM pg_class c JOIN pg_attribute att ON att.attrelid = c.oid, aclexplode(att.attacl) x
+         WHERE c.relnamespace = 'app'::regnamespace AND c.relname LIKE 'corporate_access_recovery_%'
+           AND att.attnum > 0 AND NOT att.attisdropped
+         GROUP BY att.attrelid, x.privilege_type, x.grantee
+        HAVING NOT (x.privilege_type = 'SELECT' AND pg_get_userbyid(x.grantee) = 'rs_privacy_worker'
+                    AND ((att.attrelid = 'app.corporate_access_recovery_request'::regclass
+                          AND string_agg(att.attname::text, ',' ORDER BY att.attname) = 'created_at,data_key_id,hr_account_id,id')
+                      OR (att.attrelid = 'app.corporate_access_recovery_request_status_event'::regclass
+                          AND string_agg(att.attname::text, ',' ORDER BY att.attname) = 'id,note_data_key_id')))));
+SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T dan R; P dan O tanpa trigger',
+  ARRAY(SELECT format('%s: %s', v.t, coalesce(g.k, '<kosong>'))
+          FROM (VALUES ('corporate_access_recovery_request', 'tg_car_request_reject_truncate,tg_car_request_reject_ud'),
+                       ('corporate_access_recovery_request_status_event', 'tg_car_status_event_reject_truncate,tg_car_status_event_reject_ud'),
+                       ('corporate_access_recovery_peer_response', 'tg_car_peer_response_reject_truncate,tg_car_peer_response_reject_ud'),
+                       ('corporate_access_recovery_verification', 'tg_car_verification_reject_truncate,tg_car_verification_reject_ud'),
+                       ('corporate_access_recovery_proof_view', 'tg_car_proof_view_reject_truncate,tg_car_proof_view_reject_ud'),
+                       ('corporate_access_recovery_approval', 'tg_car_approval_reject_truncate,tg_car_approval_reject_ud'),
+                       ('corporate_access_recovery_request_state', NULL),
+                       ('corporate_access_recovery_cancel_token', NULL)) v(t, harap)
+          LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
+                              WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) g ON true
+         WHERE g.k IS DISTINCT FROM v.harap));
+SELECT pg_temp.uji_nol('A32 index proyeksi persis: pk, satu terbuka per akun HR (ADR-032 butir 12.3), antrean, terbuka per perusahaan',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_access_recovery_request_state', ARRAY[
+    'CREATE UNIQUE INDEX pk_corporate_access_recovery_request_state ON app.corporate_access_recovery_request_state USING btree (request_id)',
+    'CREATE UNIQUE INDEX uqp_car_state_open_hr_account_id ON app.corporate_access_recovery_request_state USING btree (hr_account_id) WHERE (status = ANY (ARRAY[''new''::text, ''awaiting_verification''::text, ''verified''::text, ''approved''::text]))',
+    'CREATE INDEX ix_car_state_status_updated_at_request_id ON app.corporate_access_recovery_request_state USING btree (status, updated_at, request_id)',
+    'CREATE INDEX ix_car_state_open_corporate_client_id ON app.corporate_access_recovery_request_state USING btree (corporate_client_id) WHERE (status = ANY (ARRAY[''new''::text, ''awaiting_verification''::text, ''verified''::text, ''approved''::text]))'])));
+SELECT pg_temp.uji_nol('A32 kolom created_by_key dihitung dari created_by (tidak pernah NULL, KEPUTUSAN-906)',
+  ARRAY(SELECT format('%s.%s generated=%s notnull=%s', attrelid::regclass, attname, attgenerated, attnotnull)
+          FROM pg_attribute
+         WHERE attrelid = 'app.corporate_access_recovery_request'::regclass AND attname = 'created_by_key'
+           AND NOT (attgenerated = 's' AND pg_get_expr((SELECT adbin FROM pg_attrdef WHERE adrelid = attrelid AND adnum = attnum), attrelid)
+                    = 'COALESCE(created_by, ''00000000-0000-0000-0000-000000000000''::uuid)')
+        UNION ALL
+        SELECT 'created_by_key tidak ada' WHERE NOT EXISTS (
+          SELECT 1 FROM pg_attribute WHERE attrelid = 'app.corporate_access_recovery_request'::regclass AND attname = 'created_by_key')));
+SELECT pg_temp.uji_nol('A32 wadah DEK corporate_access_recovery terdaftar di CHECK data_key',
+  ARRAY(SELECT 'ck_data_key_container_type tanpa corporate_access_recovery'
+         WHERE NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_data_key_container_type'
+                              AND pg_get_constraintdef(oid) LIKE '%''corporate_access_recovery''%')));
+
+-- 2. Perilaku dengan role sungguhan. Semua di-ROLLBACK.
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) VALUES
+  ('00000000-0000-7000-8000-0000000a3201', 'corporate_admin', 'korporat', 'sub-a32-hr1', 'a32-hr1@contoh.invalid', 'active', now(), 'HR Pemohon'),
+  ('00000000-0000-7000-8000-0000000a3202', 'corporate_admin', 'korporat', 'sub-a32-hr2', 'a32-hr2@contoh.invalid', 'active', now(), 'HR Rekan'),
+  ('00000000-0000-7000-8000-0000000a3203', 'corporate_admin', 'korporat', 'sub-a32-hr3', 'a32-hr3@contoh.invalid', 'active', now(), 'HR Perusahaan Lain'),
+  ('00000000-0000-7000-8000-0000000a3204', 'corporate_admin', 'korporat', 'sub-a32-hr4', 'a32-hr4@contoh.invalid', 'active', now(), 'HR Rekan Menolak'),
+  ('00000000-0000-7000-8000-0000000a3211', 'rs_admin', 'admin', 'sub-a32-cs1', 'a32-cs1@contoh.invalid', 'active', now(), 'Layanan Pelanggan Satu'),
+  ('00000000-0000-7000-8000-0000000a3212', 'rs_admin', 'admin', 'sub-a32-cs2', 'a32-cs2@contoh.invalid', 'active', now(), 'Layanan Pelanggan Dua'),
+  ('00000000-0000-7000-8000-0000000a3213', 'rs_admin', 'admin', 'sub-a32-ver1', 'a32-ver1@contoh.invalid', 'active', now(), 'Verifikator Satu'),
+  ('00000000-0000-7000-8000-0000000a3214', 'rs_admin', 'admin', 'sub-a32-ver2', 'a32-ver2@contoh.invalid', 'active', now(), 'Verifikator Dua');
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES
+  ('00000000-0000-7000-8000-0000000a3221', 'PT Pemulihan Satu', 'NIB-A32-1', 'NPWP-A32-1', 'Jl. Uji 1', '0210003201', 'active', 'self_registered'),
+  ('00000000-0000-7000-8000-0000000a3222', 'PT Pemulihan Dua', 'NIB-A32-2', 'NPWP-A32-2', 'Jl. Uji 2', '0210003202', 'active', 'self_registered');
+INSERT INTO app.corporate_member (id, account_id, corporate_client_id) VALUES
+  ('00000000-0000-7000-8000-0000000a3231', '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3221'),
+  ('00000000-0000-7000-8000-0000000a3232', '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3221'),
+  ('00000000-0000-7000-8000-0000000a3233', '00000000-0000-7000-8000-0000000a3203', '00000000-0000-7000-8000-0000000a3222'),
+  ('00000000-0000-7000-8000-0000000a3234', '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3221');
+INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) VALUES
+  ('00000000-0000-7000-8000-0000000a3241', 'identity_document', 'a32-objek-1', 'corporate_document', 'application/pdf', 10, decode(repeat('b1', 32), 'hex'), now()),
+  ('00000000-0000-7000-8000-0000000a3244', 'identity_document', 'a32-objek-2', 'corporate_document', 'application/pdf', 10, decode(repeat('b2', 32), 'hex'), now());
+INSERT INTO app.corporate_client_document (id, corporate_client_id, document_kind, stored_file_id) VALUES
+  ('00000000-0000-7000-8000-0000000a3242', '00000000-0000-7000-8000-0000000a3221', 'authority_proof', '00000000-0000-7000-8000-0000000a3241'),
+  ('00000000-0000-7000-8000-0000000a3243', '00000000-0000-7000-8000-0000000a3222', 'authority_proof', '00000000-0000-7000-8000-0000000a3244');
+INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) VALUES
+  ('00000000-0000-7000-8000-0000000a3261', 'corporate_access_recovery', '00000000-0000-7000-8000-0000000a3251', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1'),
+  ('00000000-0000-7000-8000-0000000a3262', 'corporate_access_recovery', '00000000-0000-7000-8000-0000000a3252', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1'),
+  ('00000000-0000-7000-8000-0000000a3263', 'corporate_access_recovery', '00000000-0000-7000-8000-0000000a3253', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1'),
+  ('00000000-0000-7000-8000-0000000a3264', 'corporate_access_recovery', '00000000-0000-7000-8000-0000000a3254', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1');
+RESET ROLE;
+
+SELECT pg_temp.uji_tolak('A32 NEG wadah DEK di luar daftar', 'rs_api',
+  $q$INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref)
+       VALUES ('00000000-0000-7000-8000-0000000a32ff', 'corporate_recovery', '00000000-0000-7000-8000-0000000a32fe', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1')$q$,
+  '23514', 'ck_data_key_container_type');
+
+-- Permintaan r1 (dicatat petugas cs1 lewat telepon), r2 (formulir publik, tanpa pencatat), r3 (pemohon hr2, J3).
+SELECT pg_temp.uji_boleh('A32 rs_api mencatat permintaan petugas dan publik, riwayat versi 1, proyeksi baru', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request (id, created_by, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3231', 'staff_phone', 'lost_number',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3261'),
+              ('00000000-0000-7000-8000-0000000a3252', NULL, '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3234', 'public_form', 'changed_number',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3262'),
+              ('00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3232', 'staff_email', 'other',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3263');
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3271', '00000000-0000-7000-8000-0000000a3251', 1, NULL, 'new', 'rs_admin',
+               '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32c1'),
+              ('00000000-0000-7000-8000-0000000a3272', '00000000-0000-7000-8000-0000000a3252', 1, NULL, 'new', 'anonymous',
+               NULL, '00000000-0000-7000-8000-0000000a32c2');
+     INSERT INTO app.corporate_access_recovery_request_state (request_id, status, version, hr_account_id, corporate_client_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3251', 'new', 1, '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3221'),
+              ('00000000-0000-7000-8000-0000000a3252', 'new', 1, '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3221')$q$);
+SELECT pg_temp.uji_boleh('A32 kolom created_by_key: pencatat untuk permintaan petugas, UUID nol untuk formulir publik', 'rs_api',
+  $q$SELECT 1 FROM app.corporate_access_recovery_request
+      WHERE (id = '00000000-0000-7000-8000-0000000a3251' AND created_by_key = '00000000-0000-7000-8000-0000000a3211')
+         OR (id = '00000000-0000-7000-8000-0000000a3252' AND created_by_key = '00000000-0000-0000-0000-000000000000')$q$, 2);
+
+SELECT pg_temp.uji_tolak('A32 NEG formulir publik dengan pencatat', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request (id, created_by, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3254', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3231', 'public_form', 'lost_number',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3264')$q$,
+  '23514', 'ck_car_request_channel_created_by');
+SELECT pg_temp.uji_tolak('A32 NEG kanal petugas tanpa pencatat', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request (id, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3254', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3231', 'staff_phone', 'lost_number',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3264')$q$,
+  '23514', 'ck_car_request_channel_created_by');
+SELECT pg_temp.uji_tolak('A32 NEG created_by_key diisi langsung (kolom dihitung)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request (id, created_by_key, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3254', '00000000-0000-7000-8000-0000000a3212', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3231', 'public_form', 'lost_number',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3264')$q$,
+  '428C9', 'created_by_key');
+SELECT pg_temp.uji_tolak('A32 NEG akun HR dengan keanggotaan perusahaan lain (FK komposit tenant, KEPUTUSAN-902)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request (id, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3254', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3203', '00000000-0000-7000-8000-0000000a3233', 'public_form', 'lost_number',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3264')$q$,
+  '23503', 'fk_car_request_member_account_client');
+SELECT pg_temp.uji_tolak('A32 NEG DEK milik permintaan lain (FK komposit data_key_id, id)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request (id, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3254', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3231', 'public_form', 'lost_number',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3261')$q$,
+  '23505', 'uq_car_request_data_key_id');
+SELECT pg_temp.uji_tolak('A32 NEG alasan di luar daftar', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request (id, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3254', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3231', 'public_form', 'forgot_password',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3264')$q$,
+  '23514', 'ck_car_request_reason_code');
+SELECT pg_temp.uji_tolak('A32 NEG nama pemohon bukan amplop v1', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request (id, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3254', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3231', 'public_form', 'lost_number',
+               convert_to('Budi', 'UTF8'), '00000000-0000-7000-8000-0000000a3264')$q$,
+  '23514', 'ck_car_request_requester_name_enc_format');
+SELECT pg_temp.uji_tolak('A32 NEG permintaan terbuka kedua untuk akun HR yang sama (ADR-032 butir 12.3)', 'rs_api',
+  $q$INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref)
+       VALUES ('00000000-0000-7000-8000-0000000a3265', 'corporate_access_recovery', '00000000-0000-7000-8000-0000000a3255', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1');
+     INSERT INTO app.corporate_access_recovery_request (id, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3255', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3234', 'public_form', 'lost_number',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3265');
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3274', '00000000-0000-7000-8000-0000000a3255', 1, NULL, 'new', 'anonymous',
+               '00000000-0000-7000-8000-0000000a32c4');
+     INSERT INTO app.corporate_access_recovery_request_state (request_id, status, version, hr_account_id, corporate_client_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3255', 'new', 1, '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3221')$q$,
+  '23505', 'uqp_car_state_open_hr_account_id');
+SELECT pg_temp.uji_tolak('A32 NEG proyeksi dengan akun HR lain dari permintaannya', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3273', '00000000-0000-7000-8000-0000000a3253', 1, NULL, 'new', 'rs_admin',
+               '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32c3');
+     INSERT INTO app.corporate_access_recovery_request_state (request_id, status, version, hr_account_id, corporate_client_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3253', 'new', 1, '00000000-0000-7000-8000-0000000a3203', '00000000-0000-7000-8000-0000000a3221')$q$,
+  '23503', 'fk_car_state_request_id_hr_account_id');
+SELECT pg_temp.uji_tolak('A32 NEG proyeksi dengan perusahaan lain dari permintaannya', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3273', '00000000-0000-7000-8000-0000000a3253', 1, NULL, 'new', 'rs_admin',
+               '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32c3');
+     INSERT INTO app.corporate_access_recovery_request_state (request_id, status, version, hr_account_id, corporate_client_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3253', 'new', 1, '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3222')$q$,
+  '23503', 'fk_car_state_request_id_corporate_client_id');
+SELECT pg_temp.uji_tolak('A32 NEG riwayat petugas tanpa akun aktor', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3273', '00000000-0000-7000-8000-0000000a3251', 2, 'new', 'awaiting_verification', 'rs_admin',
+               '00000000-0000-7000-8000-0000000a32c3')$q$,
+  '23514', 'ck_car_status_event_actor_account');
+SELECT pg_temp.uji_tolak('A32 NEG riwayat dari status akhir', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3273', '00000000-0000-7000-8000-0000000a3251', 2, 'executed', 'cancelled', 'system',
+               '00000000-0000-7000-8000-0000000a32c3')$q$,
+  '23514', 'ck_car_status_event_from_status_value');
+SELECT pg_temp.uji_tolak('A32 NEG proyeksi Disetujui tanpa approved_at', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3273', '00000000-0000-7000-8000-0000000a3251', 2, 'new', 'approved', 'system',
+               '00000000-0000-7000-8000-0000000a32c3');
+     UPDATE app.corporate_access_recovery_request_state SET status = 'approved', version = 2
+      WHERE request_id = '00000000-0000-7000-8000-0000000a3251'$q$,
+  '23514', 'ck_car_state_approved_at');
+
+-- Jawaban rekan (J1).
+SELECT pg_temp.uji_boleh('A32 rekan perusahaan sama mengonfirmasi, rekan lain menolak permintaan r1', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+       VALUES ('00000000-0000-7000-8000-0000000a3281', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3232', '00000000-0000-7000-8000-0000000a3221', 'confirm'),
+              ('00000000-0000-7000-8000-0000000a3282', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3234', '00000000-0000-7000-8000-0000000a3221', 'reject')$q$, 2);
+SELECT pg_temp.uji_tolak('A32 NEG pemohon menjawab permintaannya sendiri', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+       VALUES ('00000000-0000-7000-8000-0000000a3283', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3231', '00000000-0000-7000-8000-0000000a3221', 'confirm')$q$,
+  '23514', 'ck_car_peer_response_not_requester');
+SELECT pg_temp.uji_tolak('A32 NEG pemohon tercatat salah (bukan akun HR permintaan)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+       VALUES ('00000000-0000-7000-8000-0000000a3283', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3204',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3231', '00000000-0000-7000-8000-0000000a3221', 'confirm')$q$,
+  '23503', 'fk_car_peer_response_request_id_requester');
+SELECT pg_temp.uji_tolak('A32 NEG HR perusahaan lain menjawab (keanggotaan tidak cocok dengan perusahaan permintaan)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+       VALUES ('00000000-0000-7000-8000-0000000a3283', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
+               '00000000-0000-7000-8000-0000000a3203', '00000000-0000-7000-8000-0000000a3233', '00000000-0000-7000-8000-0000000a3221', 'confirm')$q$,
+  '23503', 'fk_car_peer_response_member_account_client');
+SELECT pg_temp.uji_tolak('A32 NEG HR perusahaan lain menjawab dengan perusahaan aslinya', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+       VALUES ('00000000-0000-7000-8000-0000000a3283', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
+               '00000000-0000-7000-8000-0000000a3203', '00000000-0000-7000-8000-0000000a3233', '00000000-0000-7000-8000-0000000a3222', 'confirm')$q$,
+  '23503', 'fk_car_peer_response_request_id_corporate_client_id');
+SELECT pg_temp.uji_tolak('A32 NEG rekan menjawab dua kali', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+       VALUES ('00000000-0000-7000-8000-0000000a3283', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3232', '00000000-0000-7000-8000-0000000a3221', 'reject')$q$,
+  '23505', 'uq_car_peer_response_request_id_hr_account_id');
+
+-- Verifikasi Layanan Pelanggan.
+SELECT pg_temp.uji_boleh('A32 cs2 memverifikasi r1 lewat J1 (konfirmasi rekan) dan r3 lewat J3 (telepon balik terstruktur)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, peer_response_id, peer_response, office_phone_called, requester_confirmed_in_person, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3291', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3281', 'confirm', false, false, '00000000-0000-7000-8000-0000000a3261');
+     INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, office_phone_called, requester_confirmed_in_person, contact_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3292', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j3', 'confirmed', true, true, decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3263'),
+              ('00000000-0000-7000-8000-0000000a3293', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j3', 'failed', true, false, NULL, '00000000-0000-7000-8000-0000000a3263')$q$);
+SELECT pg_temp.uji_tolak('A32 NEG pencatat permintaan memverifikasi sendiri (KEPUTUSAN-906)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, peer_response_id, peer_response, office_phone_called, requester_confirmed_in_person, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3211',
+               'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3281', 'confirm', false, false, '00000000-0000-7000-8000-0000000a3261')$q$,
+  '23514', 'ck_car_verification_not_intake');
+SELECT pg_temp.uji_tolak('A32 NEG pencatat disamarkan: kunci pencatat diisi akun lain', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, peer_response_id, peer_response, office_phone_called, requester_confirmed_in_person, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3212', '00000000-0000-7000-8000-0000000a3211',
+               'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3281', 'confirm', false, false, '00000000-0000-7000-8000-0000000a3261')$q$,
+  '23503', 'fk_car_verification_request_id_created_by_key');
+SELECT pg_temp.uji_tolak('A32 NEG kunci pencatat NULL untuk melewati FK (MATCH SIMPLE)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, peer_response_id, peer_response, office_phone_called, requester_confirmed_in_person, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', NULL, '00000000-0000-7000-8000-0000000a3211',
+               'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3281', 'confirm', false, false, '00000000-0000-7000-8000-0000000a3261')$q$,
+  '23502', 'request_created_by_key');
+SELECT pg_temp.uji_tolak('A32 NEG permintaan publik: kunci pencatat selain UUID nol', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, office_phone_called, requester_confirmed_in_person, contact_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j3', 'confirmed', true, true, decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3262')$q$,
+  '23503', 'fk_car_verification_request_id_created_by_key');
+SELECT pg_temp.uji_tolak('A32 NEG pemohon memverifikasi permintaannya sendiri', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, office_phone_called, requester_confirmed_in_person, contact_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-0000-0000-000000000000', '00000000-0000-7000-8000-0000000a3204',
+               'j3', 'confirmed', true, true, decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3262')$q$,
+  '23514', 'ck_car_verification_not_requester');
+SELECT pg_temp.uji_tolak('A32 NEG J1 menunjuk PENOLAKAN rekan sebagai konfirmasi', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, peer_response_id, peer_response, office_phone_called, requester_confirmed_in_person, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3282', 'confirm', false, false, '00000000-0000-7000-8000-0000000a3261')$q$,
+  '23503', 'fk_car_verification_peer_response');
+SELECT pg_temp.uji_tolak('A32 NEG J1 berlabel penolakan', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, peer_response_id, peer_response, office_phone_called, requester_confirmed_in_person, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3282', 'reject', false, false, '00000000-0000-7000-8000-0000000a3261')$q$,
+  '23514', 'ck_car_verification_j1');
+SELECT pg_temp.uji_tolak('A32 NEG J1 tanpa jawaban rekan', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, office_phone_called, requester_confirmed_in_person, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j1', 'confirmed', false, false, '00000000-0000-7000-8000-0000000a3261')$q$,
+  '23514', 'ck_car_verification_j1');
+SELECT pg_temp.uji_tolak('A32 NEG J1 menunjuk konfirmasi di permintaan lain', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, peer_response_id, peer_response, office_phone_called, requester_confirmed_in_person, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3281', 'confirm', false, false, '00000000-0000-7000-8000-0000000a3263')$q$,
+  '23503', 'fk_car_verification_peer_response');
+SELECT pg_temp.uji_tolak('A32 NEG J3 berhasil tanpa nama penerima telepon (J2 terstruktur, KEPUTUSAN-918)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, office_phone_called, requester_confirmed_in_person, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j3', 'confirmed', true, true, '00000000-0000-7000-8000-0000000a3263')$q$,
+  '23514', 'ck_car_verification_j3_confirmed');
+SELECT pg_temp.uji_tolak('A32 NEG J3 berhasil tanpa konfirmasi pemohon sendiri', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, office_phone_called, requester_confirmed_in_person, contact_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j3', 'confirmed', true, false, decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3263')$q$,
+  '23514', 'ck_car_verification_j3_confirmed');
+SELECT pg_temp.uji_tolak('A32 NEG verifikasi dengan DEK permintaan lain', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, office_phone_called, requester_confirmed_in_person, contact_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3294', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3212',
+               'j3', 'confirmed', true, true, decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3261')$q$,
+  '23503', 'fk_car_verification_data_key_id_request_id');
+
+-- Pembukaan bukti kewenangan dan persetujuan.
+SELECT pg_temp.uji_boleh('A32 ver1 membuka bukti kewenangan perusahaan permintaan r3', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_proof_view (id, request_id, corporate_client_id, viewed_by, corporate_client_document_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a1', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a3242')$q$, 1);
+SELECT pg_temp.uji_tolak('A32 NEG membuka dokumen perusahaan lain lewat permintaan ini', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_proof_view (id, request_id, corporate_client_id, viewed_by, corporate_client_document_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a2', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a3243')$q$,
+  '23503', 'fk_car_proof_view_document_client');
+SELECT pg_temp.uji_boleh('A32 ver1 menyetujui r1 (J1) dan r3 (J3 dengan pembukaan bukti miliknya)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match)
+       VALUES ('00000000-0000-7000-8000-0000000a32b1', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3291',
+               '00000000-0000-7000-8000-0000000a3212', 'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3213', false);
+     INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match, proof_view_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32b2', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3292',
+               '00000000-0000-7000-8000-0000000a3212', 'j3', 'confirmed', '00000000-0000-7000-8000-0000000a3213', true,
+               '00000000-0000-7000-8000-0000000a32a1')$q$);
+
+-- Negatif CHECK persetujuan memakai permintaan yang sudah disetujui: PostgreSQL memeriksa CHECK baris sebelum indeks
+-- unik, sehingga galat yang muncul adalah CHECK yang diuji. Negatif FK (diperiksa di akhir pernyataan, sesudah indeks
+-- unik) memakai permintaan r2 yang belum punya persetujuan.
+SELECT pg_temp.uji_tolak('A32 NEG penyetuju = pemverifikasi (aturan dua orang, P32-8)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match)
+       VALUES ('00000000-0000-7000-8000-0000000a32b3', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3291',
+               '00000000-0000-7000-8000-0000000a3212', 'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3212', false)$q$,
+  '23514', 'ck_car_approval_two_person');
+SELECT pg_temp.uji_tolak('A32 NEG penyetuju = pencatat permintaan', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match)
+       VALUES ('00000000-0000-7000-8000-0000000a32b3', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3291',
+               '00000000-0000-7000-8000-0000000a3212', 'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3211', false)$q$,
+  '23514', 'ck_car_approval_two_person');
+SELECT pg_temp.uji_tolak('A32 NEG penyetuju = pemohon', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match)
+       VALUES ('00000000-0000-7000-8000-0000000a32b3', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3291',
+               '00000000-0000-7000-8000-0000000a3212', 'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3201', false)$q$,
+  '23514', 'ck_car_approval_two_person');
+SELECT pg_temp.uji_tolak('A32 NEG persetujuan atas verifikasi gagal', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match, proof_view_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32b3', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3293',
+               '00000000-0000-7000-8000-0000000a3212', 'j3', 'failed', '00000000-0000-7000-8000-0000000a3213', true,
+               '00000000-0000-7000-8000-0000000a32a1')$q$,
+  '23514', 'ck_car_approval_outcome');
+SELECT pg_temp.uji_tolak('A32 NEG persetujuan kedua untuk permintaan yang sama', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match)
+       VALUES ('00000000-0000-7000-8000-0000000a32b3', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3291',
+               '00000000-0000-7000-8000-0000000a3212', 'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3214', false)$q$,
+  '23505', 'uq_car_approval_request_id');
+SELECT pg_temp.uji_tolak('A32 NEG J3 tanpa pembukaan bukti (KEPUTUSAN-912)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match)
+       VALUES ('00000000-0000-7000-8000-0000000a32b3', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3292',
+               '00000000-0000-7000-8000-0000000a3212', 'j3', 'confirmed', '00000000-0000-7000-8000-0000000a3214', true)$q$,
+  '23514', 'ck_car_approval_j3_proof_view');
+SELECT pg_temp.uji_tolak('A32 NEG J3 tanpa kecocokan pendaftar berkas', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match, proof_view_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32b3', '00000000-0000-7000-8000-0000000a3253', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3292',
+               '00000000-0000-7000-8000-0000000a3212', 'j3', 'confirmed', '00000000-0000-7000-8000-0000000a3213', false,
+               '00000000-0000-7000-8000-0000000a32a1')$q$,
+  '23514', 'ck_car_approval_j3_registrant');
+SELECT pg_temp.uji_tolak('A32 NEG J1 dengan pembukaan bukti (bentuk J3)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match, proof_view_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32b3', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3291',
+               '00000000-0000-7000-8000-0000000a3212', 'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3214', false,
+               '00000000-0000-7000-8000-0000000a32a1')$q$,
+  '23514', 'ck_car_approval_j3_proof_view');
+
+-- Negatif FK persetujuan pada permintaan r2 (formulir publik, belum ada persetujuan): verifikasi dan pembukaan bukti
+-- dibuat dulu (cs1 memverifikasi J3; ver1 membuka bukti).
+SELECT pg_temp.uji_boleh('A32 cs1 memverifikasi permintaan publik r2 (J3) dan ver1 membuka buktinya', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_verification (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, office_phone_called, requester_confirmed_in_person, contact_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3295', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-0000-0000-000000000000', '00000000-0000-7000-8000-0000000a3211',
+               'j3', 'confirmed', true, true, decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3262');
+     INSERT INTO app.corporate_access_recovery_proof_view (id, request_id, corporate_client_id, viewed_by, corporate_client_document_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a3242')$q$);
+SELECT pg_temp.uji_tolak('A32 NEG J3 dengan pembukaan bukti milik Verifikator lain', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match, proof_view_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32b4', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-0000-0000-000000000000', '00000000-0000-7000-8000-0000000a3295',
+               '00000000-0000-7000-8000-0000000a3211', 'j3', 'confirmed', '00000000-0000-7000-8000-0000000a3214', true,
+               '00000000-0000-7000-8000-0000000a32a3')$q$,
+  '23503', 'fk_car_approval_proof_view');
+SELECT pg_temp.uji_tolak('A32 NEG J3 dengan pembukaan bukti permintaan lain', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match, proof_view_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32b4', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-0000-0000-000000000000', '00000000-0000-7000-8000-0000000a3295',
+               '00000000-0000-7000-8000-0000000a3211', 'j3', 'confirmed', '00000000-0000-7000-8000-0000000a3213', true,
+               '00000000-0000-7000-8000-0000000a32a1')$q$,
+  '23503', 'fk_car_approval_proof_view');
+SELECT pg_temp.uji_tolak('A32 NEG persetujuan dengan pemverifikasi yang disamarkan', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match, proof_view_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32b4', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-0000-0000-000000000000', '00000000-0000-7000-8000-0000000a3295',
+               '00000000-0000-7000-8000-0000000a3212', 'j3', 'confirmed', '00000000-0000-7000-8000-0000000a3213', true,
+               '00000000-0000-7000-8000-0000000a32a3')$q$,
+  '23503', 'fk_car_approval_verification');
+SELECT pg_temp.uji_tolak('A32 NEG persetujuan dengan rute berbeda dari verifikasinya', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match)
+       VALUES ('00000000-0000-7000-8000-0000000a32b4', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-0000-0000-000000000000', '00000000-0000-7000-8000-0000000a3295',
+               '00000000-0000-7000-8000-0000000a3211', 'j1', 'confirmed', '00000000-0000-7000-8000-0000000a3213', false)$q$,
+  '23503', 'fk_car_approval_verification');
+SELECT pg_temp.uji_tolak('A32 NEG persetujuan publik dengan kunci pencatat bukan UUID nol', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match, proof_view_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32b4', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3212', '00000000-0000-7000-8000-0000000a3295',
+               '00000000-0000-7000-8000-0000000a3211', 'j3', 'confirmed', '00000000-0000-7000-8000-0000000a3213', true,
+               '00000000-0000-7000-8000-0000000a32a3')$q$,
+  '23503', 'fk_car_approval_request_id_created_by_key');
+
+-- Token batal (O) dan imutabilitas.
+SELECT pg_temp.uji_boleh('A32 token batal: simpan hash, tandai terpakai, hapus', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_cancel_token (id, created_at, request_id, token_hash, expires_at)
+       VALUES ('00000000-0000-7000-8000-0000000a32d1', now(), '00000000-0000-7000-8000-0000000a3251', decode(repeat('c1', 32), 'hex'), now() + interval '7 days');
+     UPDATE app.corporate_access_recovery_cancel_token SET used_at = now()
+      WHERE token_hash = decode(repeat('c1', 32), 'hex') AND used_at IS NULL;
+     DELETE FROM app.corporate_access_recovery_cancel_token WHERE id = '00000000-0000-7000-8000-0000000a32d1'$q$);
+SELECT pg_temp.uji_tolak('A32 NEG token batal bukan hash 32 byte', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_cancel_token (id, request_id, token_hash, expires_at)
+       VALUES ('00000000-0000-7000-8000-0000000a32d2', '00000000-0000-7000-8000-0000000a3251', decode(repeat('c2', 31), 'hex'), now() + interval '7 days')$q$,
+  '23514', 'ck_car_cancel_token_token_hash');
+SELECT pg_temp.uji_tolak('A32 NEG rs_api UPDATE permintaan (Transaksi, ADR-004)', 'rs_api',
+  $q$UPDATE app.corporate_access_recovery_request SET reason_code = 'other'$q$, '42501', 'permission denied for table corporate_access_recovery_request');
+SELECT pg_temp.uji_tolak('A32 NEG rs_api DELETE persetujuan', 'rs_api',
+  $q$DELETE FROM app.corporate_access_recovery_approval$q$, '42501', 'permission denied for table corporate_access_recovery_approval');
+SELECT pg_temp.uji_tolak('A32 NEG rs_api DELETE proyeksi (tanpa DELETE, ADR-008)', 'rs_api',
+  $q$DELETE FROM app.corporate_access_recovery_request_state$q$, '42501', 'permission denied for table corporate_access_recovery_request_state');
+SELECT pg_temp.uji_tolak('A32 NEG pemilik UPDATE persetujuan ditolak trigger', 'rs_migration',
+  $q$UPDATE app.corporate_access_recovery_approval SET registrant_match = true$q$, '42501',
+  '^immutable_violation: UPDATE on app\.corporate_access_recovery_approval rejected$');
+SELECT pg_temp.uji_tolak('A32 NEG pemilik DELETE verifikasi ditolak trigger', 'rs_migration',
+  $q$DELETE FROM app.corporate_access_recovery_verification$q$, '42501',
+  '^immutable_violation: DELETE on app\.corporate_access_recovery_verification rejected$');
+SELECT pg_temp.uji_tolak('A32 NEG pemilik UPDATE jawaban rekan ditolak trigger', 'rs_migration',
+  $q$UPDATE app.corporate_access_recovery_peer_response SET response = 'confirm'$q$, '42501',
+  '^immutable_violation: UPDATE on app\.corporate_access_recovery_peer_response rejected$');
+SELECT pg_temp.uji_boleh('A32 pekerja privasi membaca ID, akun HR, DEK permintaan', 'rs_privacy_worker_login',
+  $q$SELECT id, created_at, hr_account_id, data_key_id FROM app.corporate_access_recovery_request$q$, 3);
+SELECT pg_temp.uji_tolak('A32 NEG pekerja privasi membaca nama pemohon terenkripsi', 'rs_privacy_worker_login',
+  $q$SELECT requester_name_enc FROM app.corporate_access_recovery_request$q$, '42501', 'permission denied for table corporate_access_recovery_request');
+SELECT pg_temp.uji_tolak('A32 NEG pekerja privasi membaca verifikasi', 'rs_privacy_worker_login',
+  $q$SELECT id FROM app.corporate_access_recovery_verification$q$, '42501', 'permission denied for table corporate_access_recovery_verification');
+SELECT pg_temp.uji_tolak('A32 NEG relay audit membaca permintaan', 'rs_audit_relay_login',
+  $q$SELECT id FROM app.corporate_access_recovery_request$q$, '42501', 'permission denied for table corporate_access_recovery_request');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_access_recovery_request) OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a32: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a32: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
