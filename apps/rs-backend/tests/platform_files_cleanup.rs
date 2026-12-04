@@ -23,7 +23,7 @@ use files::{
 use foundation::{FixedClock, SystemClock, Uuid, new_id};
 use object_storage::GetOutcome;
 use observability::LogLevel;
-use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
 use platform_jobs::{Backoff, WorkerConfig, WorkerId, run_batch};
 use rs_backend::modules::platform::api::{
     FILE_RECONCILE_JOB, FileError, FileStorage, LogicalBucket, UPLOAD_SLOT_PURGE_JOB,
@@ -215,7 +215,7 @@ fn capture() -> (MemorySink, tracing::subscriber::DefaultGuard) {
         Arc::new(app.clone()) as Arc<dyn LogSink>,
         Arc::new(sec) as Arc<dyn LogSink>,
     );
-    let guard = tracing::subscriber::set_default(subscriber(layer));
+    let guard = set_default_for_test(layer);
     (app, guard)
 }
 

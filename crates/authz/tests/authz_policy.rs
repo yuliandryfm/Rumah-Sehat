@@ -24,7 +24,7 @@ use axum::response::{IntoResponse, Response};
 use envelope::{ApiError, CommonError};
 use foundation::{CorrelationId, FixedClock, Uuid};
 use observability::LogLevel;
-use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -515,7 +515,7 @@ fn capture() -> (MemorySink, MemorySink, tracing::subscriber::DefaultGuard) {
         Arc::new(app.clone()) as Arc<dyn LogSink>,
         Arc::new(sec.clone()) as Arc<dyn LogSink>,
     );
-    let guard = tracing::subscriber::set_default(subscriber(layer));
+    let guard = set_default_for_test(layer);
     (app, sec, guard)
 }
 

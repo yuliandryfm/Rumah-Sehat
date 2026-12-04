@@ -17,7 +17,7 @@ use crate::security::SECURITY_TARGET;
 use foundation::{Clock, CorrelationId};
 use std::fmt::{self, Write as _};
 use std::io::Write as _;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use time::format_description::well_known::Rfc3339;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -384,9 +384,27 @@ where
     }
 }
 
-/// Subscriber lengkap berisi layer; untuk `tracing::subscriber::set_default` di test.
+/// Subscriber lengkap berisi layer (dipakai [`install`]). Untuk menangkap log di test pakai
+/// [`set_default_for_test`], bukan `tracing::subscriber::set_default(subscriber(..))` langsung.
 pub fn subscriber(layer: JsonLogLayer) -> impl Subscriber + Send + Sync {
     Registry::default().with(layer)
+}
+
+/// Memasang [`subscriber`]`(layer)` sebagai subscriber default thread ini untuk menangkap log di test;
+/// berlaku sampai guard di-drop.
+///
+/// Sebelum memasang, satu dispatcher kosong (`NoSubscriber`) didaftarkan sekali per proses dan dibiarkan hidup
+/// (TD-230, KEPUTUSAN-890). Alasannya, tracing-core 0.1.36 (`src/callsite.rs`, `Dispatchers::rebuilder`)
+/// menghitung `Interest` callsite baru dari subscriber default *thread yang meregistrasi* selama hanya satu
+/// dispatcher terdaftar. Bila test lain yang paralel tanpa subscriber melewati callsite itu lebih dulu,
+/// `Interest::never` tersimpan global dan kejadian dari callsite tersebut hilang juga di thread yang sedang
+/// menangkap log. Dengan dua dispatcher atau lebih yang hidup, tracing-core menggabungkan pendapat semua
+/// dispatcher hidup, sehingga callsite tidak pernah `never` selama subscriber test masih terpasang.
+/// Production tidak terpengaruh: [`install`] tidak memakai fungsi ini.
+pub fn set_default_for_test(layer: JsonLogLayer) -> tracing::subscriber::DefaultGuard {
+    static KEEP_ALIVE: OnceLock<tracing::Dispatch> = OnceLock::new();
+    KEEP_ALIVE.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+    tracing::subscriber::set_default(subscriber(layer))
 }
 
 /// Galat pemasangan: subscriber global sudah terpasang.
