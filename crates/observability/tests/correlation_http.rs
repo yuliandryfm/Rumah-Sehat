@@ -7,7 +7,7 @@ use axum::routing::get;
 use foundation::{FixedClock, new_id};
 use observability::LogLevel;
 use observability::correlation_middleware;
-use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
 use std::sync::Arc;
 use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -55,7 +55,7 @@ async fn correlation_header_rules_and_request_log() {
         Arc::new(sink.clone()) as Arc<dyn LogSink>,
         Arc::new(MemorySink::default()),
     );
-    let _guard = tracing::subscriber::set_default(subscriber(layer));
+    let _guard = set_default_for_test(layer);
 
     let app = Router::new()
         .route("/orders/{order_id}", get(handler))

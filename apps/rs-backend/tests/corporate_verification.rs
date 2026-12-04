@@ -35,7 +35,7 @@ use common::{
 };
 use foundation::{SystemClock, Uuid, new_id};
 use identity_support::new_admin;
-use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
 use observability::{EnvSource, LogLevel};
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState, build_router};
@@ -1195,7 +1195,7 @@ fn capture_security_log() -> (MemorySink, tracing::subscriber::DefaultGuard) {
             Arc::new(MemorySink::default()) as Arc<dyn LogSink>,
             Arc::new(sec.clone()) as Arc<dyn LogSink>,
         );
-    (sec, tracing::subscriber::set_default(subscriber(layer)))
+    (sec, set_default_for_test(layer))
 }
 
 /// Baris security log `access_denied` dengan alasan `reason` (kosong = semua alasan).

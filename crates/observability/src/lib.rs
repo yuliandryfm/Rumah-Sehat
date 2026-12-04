@@ -11,5 +11,6 @@ pub mod security;
 pub use config::{BaseConfig, ConfigError, ConfigErrorKind, EnvSource, LogLevel};
 pub use http::{CORRELATION_HEADER, correlation_middleware, resolve_correlation_id};
 pub use log::{
-    Component, InstallError, JsonLogLayer, LogSink, MemorySink, StdoutSink, install, subscriber,
+    Component, InstallError, JsonLogLayer, LogSink, MemorySink, StdoutSink, install,
+    set_default_for_test, subscriber,
 };

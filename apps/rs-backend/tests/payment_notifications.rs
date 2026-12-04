@@ -20,7 +20,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use crypto::{HmacSha256Key, sha256};
 use foundation::{FixedClock, Sensitive, Uuid, new_id};
-use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
 use observability::{EnvSource, LogLevel};
 use rs_backend::modules::payment::api::{
     DokuNotificationConfig, DokuNotificationVerifier, FreshnessWindow, NotificationHeaders,
@@ -156,11 +156,7 @@ fn capture() -> (MemorySink, MemorySink, tracing::subscriber::DefaultGuard) {
         Arc::new(app.clone()) as Arc<dyn LogSink>,
         Arc::new(sec.clone()) as Arc<dyn LogSink>,
     );
-    (
-        app,
-        sec,
-        tracing::subscriber::set_default(subscriber(layer)),
-    )
+    (app, sec, set_default_for_test(layer))
 }
 
 fn rid() -> String {

@@ -12,7 +12,9 @@
 
 use email_template::{AppLink, Branding, RenderedEmail, SupportContact};
 use foundation::{Clock, FixedClock, Sensitive, SystemClock, Uuid, new_id};
-use observability::{Component, EnvSource, JsonLogLayer, LogLevel, MemorySink, subscriber};
+use observability::{
+    Component, EnvSource, JsonLogLayer, LogLevel, MemorySink, set_default_for_test,
+};
 use platform_jobs::{
     ClaimRequest, EnqueueOutcome, JobPayload, JobType, MaxAttempts, NewJob, WorkerId, claim,
 };
@@ -616,7 +618,7 @@ async fn worker_logs_carry_no_address_or_name() {
     let sink = MemorySink::default();
     let layer = JsonLogLayer::new(Component::Worker, LogLevel::Info, env.clock.clone())
         .with_sinks(Arc::new(sink.clone()), Arc::new(sink.clone()));
-    let guard = tracing::subscriber::set_default(subscriber(layer));
+    let guard = set_default_for_test(layer);
     let id = env.approved(account).await;
     env.fail_with(Some(MailError::Temporary));
     env.jobs.round().await.unwrap();

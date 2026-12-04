@@ -28,7 +28,7 @@ const KEY_B64: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 #[tokio::test(flavor = "current_thread")]
 async fn slow_clients_are_cut_and_pre_auth_events_are_only_summarised() {
     use observability::LogLevel;
-    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
     let (app, sec) = (MemorySink::default(), MemorySink::default());
     let clock = foundation::FixedClock::new(time::OffsetDateTime::UNIX_EPOCH);
     let layer = JsonLogLayer::new(Component::OtpRelay, LogLevel::Trace, Arc::new(clock))
@@ -36,7 +36,7 @@ async fn slow_clients_are_cut_and_pre_auth_events_are_only_summarised() {
             Arc::new(app.clone()) as Arc<dyn LogSink>,
             Arc::new(sec.clone()),
         );
-    let _guard = tracing::subscriber::set_default(subscriber(layer));
+    let _guard = set_default_for_test(layer);
 
     let pki = Pki::generate();
     let tls = server_tls(&pki.path("cert.pem"), &pki.path("key.pem")).unwrap();

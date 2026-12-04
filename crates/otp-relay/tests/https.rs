@@ -42,7 +42,7 @@ fn post(auth: &str, key: &str, body: &str) -> String {
 #[tokio::test(flavor = "current_thread")]
 async fn https_contract_and_logs_without_secrets() {
     use observability::LogLevel;
-    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
     let (app, sec) = (MemorySink::default(), MemorySink::default());
     let clock = foundation::FixedClock::new(time::OffsetDateTime::UNIX_EPOCH);
     let layer = JsonLogLayer::new(Component::OtpRelay, LogLevel::Trace, Arc::new(clock))
@@ -50,7 +50,7 @@ async fn https_contract_and_logs_without_secrets() {
             Arc::new(app.clone()) as Arc<dyn LogSink>,
             Arc::new(sec.clone()),
         );
-    let _guard = tracing::subscriber::set_default(subscriber(layer));
+    let _guard = set_default_for_test(layer);
 
     let pki = Pki::generate();
     // Galat TLS gagal-tertutup dengan kelas tetap.

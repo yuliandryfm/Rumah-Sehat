@@ -17,7 +17,7 @@ use crate::security::SECURITY_TARGET;
 use foundation::{Clock, CorrelationId};
 use std::fmt::{self, Write as _};
 use std::io::Write as _;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use time::format_description::well_known::Rfc3339;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -384,9 +384,44 @@ where
     }
 }
 
-/// Subscriber lengkap berisi layer; untuk `tracing::subscriber::set_default` di test.
+/// Subscriber lengkap berisi layer (dipakai [`install`]). Untuk menangkap log di test pakai
+/// [`set_default_for_test`], bukan `tracing::subscriber::set_default(subscriber(..))` langsung.
 pub fn subscriber(layer: JsonLogLayer) -> impl Subscriber + Send + Sync {
     Registry::default().with(layer)
+}
+
+/// Memasang [`subscriber`]`(layer)` sebagai subscriber default thread ini untuk menangkap log di test;
+/// berlaku sampai guard di-drop.
+///
+/// Sebelum memasang, dua dispatcher kosong (`NoSubscriber`) didaftarkan sekali per proses dan dibiarkan hidup
+/// (TD-230, KEPUTUSAN-890). Alasannya, tracing-core 0.1.36 (`src/callsite.rs`, `Dispatchers::rebuilder`)
+/// menghitung `Interest` callsite baru dari subscriber default *thread yang meregistrasi*, tanpa kunci, selama
+/// hanya satu dispatcher terdaftar (`has_just_one`). Bila test lain yang paralel tanpa subscriber melewati
+/// callsite itu lebih dulu, `Interest::never` tersimpan global dan kejadian dari callsite tersebut hilang juga di
+/// thread yang sedang menangkap log. Dua penjaga membuat `has_just_one` sudah salah sebelum subscriber test
+/// pertama ada, sehingga jalur tanpa kunci itu tidak pernah dipakai lagi: tracing-core selalu menggabungkan
+/// pendapat semua dispatcher hidup di bawah kunci daftar dispatcher, dan callsite tidak pernah `never` selama
+/// subscriber test masih terpasang. Production tidak terpengaruh: [`install`] tidak memakai fungsi ini.
+pub fn set_default_for_test(layer: JsonLogLayer) -> tracing::subscriber::DefaultGuard {
+    ensure_guard_dispatchers();
+    tracing::subscriber::set_default(subscriber(layer))
+}
+
+/// Seperti [`set_default_for_test`], untuk penangkapan berbentuk penutupan (`with_default`).
+pub fn with_default_for_test<T>(layer: JsonLogLayer, f: impl FnOnce() -> T) -> T {
+    ensure_guard_dispatchers();
+    tracing::subscriber::with_default(subscriber(layer), f)
+}
+
+/// Dua dispatcher penjaga sekali per proses (lihat [`set_default_for_test`]).
+fn ensure_guard_dispatchers() {
+    static GUARDS: OnceLock<[tracing::Dispatch; 2]> = OnceLock::new();
+    GUARDS.get_or_init(|| {
+        [
+            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()),
+            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()),
+        ]
+    });
 }
 
 /// Galat pemasangan: subscriber global sudah terpasang.

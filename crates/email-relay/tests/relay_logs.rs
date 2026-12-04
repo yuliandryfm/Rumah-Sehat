@@ -18,7 +18,7 @@ const SUBJECT: &str = "Verifikasi email Ruang Sehat subjek-rahasia-42";
 #[tokio::test(flavor = "current_thread")]
 async fn logs_contain_outcome_and_ids_but_no_addresses_or_subject() {
     use observability::LogLevel;
-    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
     let app = MemorySink::default();
     let sec = MemorySink::default();
     let layer = JsonLogLayer::new(
@@ -32,7 +32,7 @@ async fn logs_contain_outcome_and_ids_but_no_addresses_or_subject() {
         std::sync::Arc::new(app.clone()) as std::sync::Arc<dyn LogSink>,
         std::sync::Arc::new(sec.clone()),
     );
-    let _guard = tracing::subscriber::set_default(subscriber(layer));
+    let _guard = set_default_for_test(layer);
 
     let h = start().await;
     let (mut c, _) = Client::connect(h.port).await;

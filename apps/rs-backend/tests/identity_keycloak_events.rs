@@ -30,7 +30,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use foundation::{Clock, FixedClock, Sensitive, Uuid, new_id};
-use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
 use observability::{EnvSource, LogLevel};
 use platform_jobs::lock::{RS_KEYCLOAK_EVENT_PULLER, RS_PRIVACY_WORKER};
 use platform_jobs::{LockAttempt, SingletonLock};
@@ -529,7 +529,7 @@ fn capture() -> (MemorySink, tracing::subscriber::DefaultGuard) {
         Arc::new(app) as Arc<dyn LogSink>,
         Arc::new(sec.clone()) as Arc<dyn LogSink>,
     );
-    (sec, tracing::subscriber::set_default(subscriber(layer)))
+    (sec, set_default_for_test(layer))
 }
 
 fn by_action<'a>(rows: &'a [Value], action: &str) -> Vec<&'a Value> {

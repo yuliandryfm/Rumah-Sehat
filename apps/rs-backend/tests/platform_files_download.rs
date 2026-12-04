@@ -39,7 +39,7 @@ use envelope::{ApiError, CommonError};
 use files::{SeaweedFs, app_pool, contains, jpeg, jpeg_with_exif, new_account, now, png, upload};
 use foundation::{Clock, CorrelationId, FixedClock, SystemClock, Uuid, new_id};
 use observability::LogLevel;
-use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, subscriber};
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
 use platform_jobs::lock::RS_AUDIT_RELAY;
 use platform_jobs::{LockAttempt, SingletonLock};
 use rs_backend::modules::platform::api::{
@@ -371,7 +371,7 @@ fn capture() -> (MemorySink, tracing::subscriber::DefaultGuard) {
         Arc::new(app) as Arc<dyn LogSink>,
         Arc::new(sec.clone()) as Arc<dyn LogSink>,
     );
-    let guard = tracing::subscriber::set_default(subscriber(layer));
+    let guard = set_default_for_test(layer);
     (sec, guard)
 }
 
