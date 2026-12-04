@@ -1,6 +1,6 @@
 import { RC } from "@rs/api-client";
 import { amplopDaftar, amplopGalat } from "@rs/api-client/testing";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { galat } from "../../lib/hr/klien.ts";
 import { buatKlienKatalog, type ButirKatalog, type KlienKatalog } from "../../lib/katalog/klien.ts";
@@ -108,7 +108,8 @@ describe("KatalogKorporat", () => {
     const arahkan = vi.fn();
     render(<KatalogKorporat csrfToken="c" arahkan={arahkan} klien={klien(() => Promise.resolve(galat(401, null)))} />);
     await screen.findByText("Sesi berakhir");
-    expect(arahkan).toHaveBeenCalledWith("/auth/login");
+    // Pengalihan dijalankan efek pasif Sesi401 setelah commit; findByText bisa selesai sebelum efek itu berjalan (TD-183).
+    await waitFor(() => { expect(arahkan).toHaveBeenCalledWith("/auth/login"); });
   });
   test("galat lain (503) tampil sebagai pesan dan tidak menampilkan data lama", async () => {
     render(<KatalogKorporat csrfToken="c" klien={klien(() => Promise.resolve(galat(503, null)))} />);
