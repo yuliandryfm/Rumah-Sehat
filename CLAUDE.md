@@ -67,6 +67,7 @@ Berlaku setelah repositori kode dibuat di Tahap 8 Fase 1 (rancangan: `docs/05-st
 - Web (workspace di `web/`): `pnpm install --frozen-lockfile`, `pnpm typecheck` (tsc 7 lewat alias `typescript-7`), `pnpm lint`, `pnpm test`, `pnpm build`, `pnpm kontras`
 - Mobile: repositori terpisah (CR-019), tidak dijalankan di repo ini
 - Menjalankan lokal: `docker compose -f infra/local/compose.yaml up` (PostgreSQL, Valkey, Keycloak, OpenBao dev, LiveKit, Swagger UI)
+- Login HR korporat lokal dengan kode WhatsApp dummy (TD-200): `cargo build -p rs-backend --bin rs-backend && docker compose -f infra/local/compose.yaml --profile otp up -d --wait` (isi `OTP_STATIC_CODE` acak di `infra/local/.env`; port Keycloak lokal jangan pernah dibuka ke luar, lihat `infra/keycloak/README.md`)
 
 Nama perintah final dikunci di reference implementation Tahap 8 Fase 1. Kalau berbeda, bagian ini diperbarui di task yang sama.
 

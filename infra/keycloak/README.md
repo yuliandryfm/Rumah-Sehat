@@ -25,7 +25,27 @@ bash scripts/keycloak-check.sh compose     # terapkan + test ke Keycloak compose
 bash scripts/keycloak-check.sh ephemeral   # Keycloak sekali pakai, untuk CI/verify
 ```
 
-Mode `ephemeral` menguji jalur email ADR-026 end-to-end tanpa AWS: Keycloak (realm apa adanya, STARTTLS ke `email-relay:2525`) → `rs-backend email-relay` (dibangun `cargo build`, sertifikat dari CA uji yang dibangkitkan `openssl` saat test) → `SesTiruan.java` (HTTPS, memvalidasi SigV4). Kunci akses contoh fiktif AWS dibaca relay dari OpenBao dev sekali pakai. Semua kontainer bantu berbagi namespace jaringan Keycloak (hanya 127.0.0.1). Mode `compose` tetap memakai penangkap SMTP tanpa TLS lewat fixture realm sementara, karena Keycloak compose tidak memuat CA uji.
+Mode `ephemeral` menguji jalur email ADR-026 end-to-end tanpa AWS: Keycloak (realm apa adanya, STARTTLS ke `email-relay:2525`) → `rs-backend email-relay` (dibangun `cargo build`, sertifikat dari CA uji yang dibangkitkan `openssl` saat test) → `SesTiruan.java` (HTTPS, memvalidasi SigV4). Kunci akses contoh fiktif AWS dibaca relay dari OpenBao dev sekali pakai. Semua kontainer bantu berbagi namespace jaringan Keycloak (hanya 127.0.0.1). Mode `compose` tetap memakai penangkap SMTP tanpa TLS lewat fixture realm sementara, karena Keycloak compose tidak memuat CA uji relay email.
+
+### Login HR korporat dengan kode WhatsApp di compose lokal (TD-200)
+
+Sejak TD-200 compose lokal memuat `otp-relay` dengan pengirim `static` (ADR-032 butir 3-4, KEPUTUSAN-866–870), sehingga login HR realm `korporat` (password, lalu kode WhatsApp) dapat diselesaikan di laptop dan `keycloak-check compose` menjalankan skenario kode WhatsApp (bukan dilewati):
+
+```sh
+echo "OTP_STATIC_CODE=<6 karakter A-Z0-9 pilihan sendiri>" >> infra/local/.env   # tanpa bawaan, tidak di-commit
+cargo build -p rs-backend --bin rs-backend                                      # biner relay (target/debug)
+docker compose -f infra/local/compose.yaml --profile otp up -d --wait
+bash scripts/keycloak-check.sh compose                                          # GAGAL bila otp-relay tidak sehat
+docker compose -f infra/local/compose.yaml --profile otp down -v                # hapus juga CA, kunci, dan token lokal
+```
+
+- `otp-relay-siapkan` (tanpa profil, sekali per `up`, image postgres yang sama, tanpa jaringan): membuat CA lokal EC P-256 (kunci CA dibuang sesudah menandatangani), sertifikat server `otp-relay` (SAN `DNS:otp-relay`, 30 hari), token pembawa, dan `K_host` ke volume Docker `otp-relay-keycloak` dan `otp-relay-tls` (`infra/local/otp-relay/siapkan.sh`). Tidak ada kunci privat atau rahasia di repositori. Bahan dipakai ulang selama sertifikat berlaku lebih dari 1 hari; bila dibuat ulang, jalankan ulang Keycloak (`docker compose ... up -d --force-recreate keycloak otp-relay-openbao otp-relay`).
+- `keycloak`: entrypoint shell membaca token pembawa dan `K_host` dari volume lalu mengekspornya sebagai `KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN`/`MAC_KEY`/`MAC_KEY_ID` sebelum `kc.sh` (nilai tidak ada di `.env`, berkas compose, atau argumen proses); `DEPLOY_ENV=local`, `RELAY_URL=https://otp-relay:8443/otp/v1/challenges`, `RELAY_CA_FILE=/run/rs-otp-relay/ca.pem`. Tanpa profil `otp`, halaman kode menampilkan "Kode belum dapat dikirim" (gagal-tertutup).
+- `otp-relay-openbao` dan `otp-relay` (profil `otp`): penyemai menulis `bearer`, `mac_key`, `mac_key_id` ke KV `secret/ruang-sehat/otp-relay` OpenBao dev; relay (`rs-backend otp-relay`, biner host di image postgres, uid 999, `OTP_SENDER=static`, kode dari `OTP_STATIC_CODE`) membacanya saat start. Keduanya berbagi namespace jaringan `openbao` karena klien OpenBao Rust hanya menerima alamat loopback; Keycloak mencapai relay lewat jaringan internal `otp-relay` (alias). Relay tanpa port host dan tanpa akses database.
+- `keycloak-check compose`: kode tetap dari `OTP_STATIC_CODE`, kontainer relay dan `postgres-app` dari compose; email skenario WhatsApp (aktivasi, pemulihan, pemberitahuan) ditangkap penangkap SMTP selama blok korporat. Jalur email ADR-026 sungguhan tetap hanya mode `ephemeral`.
+- `keycloak-check` (kedua mode) menyetel `KC_CHECK_WA_WAJIB=1`: tanpa kode tetap yang diteruskan, `keycloak_check.py` berhenti dengan kode 2, bukan melewati skenario WhatsApp; ditambah batas bawah jumlah LULUS per mode (`KC_CHECK_MIN_LULUS`: ephemeral 1200, compose 1150; naikkan bila skenario bertambah) (KEPUTUSAN-871).
+- Keamanan lokal (review keamanan TD-200): **jangan pernah membuka port Keycloak lokal (`127.0.0.1:18081`) lewat Caddy, tunnel, atau penerusan port di VPS dev publik**; stack ini memakai kode tetap, rahasia dev, dan HTTP. Pilih `OTP_STATIC_CODE` acak (misalnya `python3 -c 'import secrets,string; a=string.ascii_uppercase+string.digits; print("".join(secrets.choice(a) for _ in range(6)))'`), bukan contoh `A1B2C3`. `keycloak-check compose` menulis ke basis data Keycloak compose milik developer (menerapkan realm, membuat dan menghapus pengguna uji, menulis atribut langsung lewat `postgres-app`, mengubah lalu memulihkan SMTP realm); jangan jalankan terhadap data lokal yang ingin dipertahankan.
+- Belum: relay email di compose (tautan aktivasi HR lokal tidak terkirim; akun HR lokal dibuat lewat Admin REST atau E2E sekali pakai), image `rs-backend` (EN-15, TD-171).
 
 ## Image kustom (A32-T2)
 

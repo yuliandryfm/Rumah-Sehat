@@ -203,7 +203,7 @@ Rinciannya, termasuk syarat konfirmasi tertulis, ada di §10.
 
 | Lingkungan | Lokasi | Data | Cara jalan | Deploy |
 | --- | --- | --- | --- | --- |
-| Lokal | Laptop developer | Sintetis | Docker Compose: PostgreSQL 18 (tiga klaster), Valkey, Keycloak, OpenBao mode dev, LiveKit, Swagger UI. Rahasia di `.env.local` yang tidak di-commit | Manual oleh developer |
+| Lokal | Laptop developer | Sintetis | Docker Compose: PostgreSQL 18 (tiga klaster), Valkey, Keycloak, OpenBao mode dev, LiveKit, Swagger UI. Rahasia di `.env.local` yang tidak di-commit. Sejak TD-200 (KEPUTUSAN-866–870): profil `otp` memuat `otp-relay` pengirim `static` (biner `rs-backend` hasil `cargo build` di image postgres yang dipin, CA lokal dan token pembawa/`K_host` dibangkitkan saat `up` ke volume Docker, kode tetap `OTP_STATIC_CODE` di `infra/local/.env`), sehingga login HR realm `korporat` dengan kode WhatsApp berjalan lokal; rincian `infra/keycloak/README.md` | Manual oleh developer |
 | Staging | Biznet Gio, 2 VPS (`stg-app`, `stg-db`) | Sintetis saja | Docker Compose; OpenBao satu node; Swagger UI di belakang login staging; sandbox Partner API dan SATUSEHAT Sandbox | Otomatis setiap `main` hijau (§3) |
 | Production | Biznet Gio (utama) + Hostinger Jakarta (cadangan) | Data nyata | Docker Compose per host (§2.2) | Dipicu orang kedua berwenang lewat bastion (§3) |
 

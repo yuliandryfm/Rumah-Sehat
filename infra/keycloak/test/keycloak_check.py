@@ -23,7 +23,11 @@ Jalur email (KC_CHECK_EMAIL_MODE):
 Variabel lingkungan wajib: KC_CHECK_BASE_URL, KC_CHECK_ADMIN_USER, KC_CHECK_ADMIN_PASSWORD,
 KC_CHECK_SINK_CONTAINER, KC_CHECK_SINK_PORT, KC_CHECK_EMAIL_MODE, dan nilai RS_KC_* yang sama dengan yang dipakai
 saat konfigurasi diterapkan; mode relay juga KC_CHECK_RELAY_CONTAINER, KC_CHECK_KC_CONTAINER,
-KC_CHECK_SES_CONFIG_SET. Nilai rahasia tidak pernah dicetak.
+KC_CHECK_SES_CONFIG_SET. Skenario kode WhatsApp korporat berjalan bila KC_CHECK_OTP_CODE diisi (mode ephemeral, dan mode
+compose dengan otp-relay compose, TD-200), bersama KC_CHECK_OTP_RELAY_CONTAINER, KC_CHECK_PG_CONTAINER,
+KC_CHECK_KC_CONTAINER, KC_CHECK_OTP_TOKEN, dan KC_CHECK_OTP_MAC_KEY. KC_CHECK_WA_WAJIB=1 (disetel keycloak-check.sh di
+kedua mode) membuat run keluar 2 bila KC_CHECK_OTP_CODE kosong; KC_CHECK_MIN_LULUS = batas bawah jumlah LULUS.
+Nilai rahasia tidak pernah dicetak.
 """
 
 import difflib
@@ -70,7 +74,23 @@ if EMAIL_MODE not in ("relay", "sink"):
     print("KC_CHECK_EMAIL_MODE harus relay atau sink", file=sys.stderr)
     sys.exit(2)
 RELAY = env("KC_CHECK_RELAY_CONTAINER") if EMAIL_MODE == "relay" else None
-KC_CONTAINER = env("KC_CHECK_KC_CONTAINER") if EMAIL_MODE == "relay" else None
+# Skenario kode WhatsApp korporat butuh otp-relay: mode ephemeral (relay uji) dan mode compose dengan otp-relay compose
+# (TD-200, KEPUTUSAN-869). Terlepas dari jalur email: mode compose tetap memakai penangkap SMTP.
+WA_AKTIF = bool(os.environ.get("KC_CHECK_OTP_CODE"))
+# Review keamanan TD-200 T1 (KEPUTUSAN-871): mode yang mewajibkan skenario WhatsApp (keycloak-check.sh ephemeral dan
+# compose menyetel KC_CHECK_WA_WAJIB=1) tidak boleh melewatinya diam-diam karena kode tetap tidak diteruskan.
+WA_WAJIB = os.environ.get("KC_CHECK_WA_WAJIB") == "1"
+if WA_WAJIB and not WA_AKTIF:
+    print("KC_CHECK_WA_WAJIB=1 tetapi KC_CHECK_OTP_CODE kosong: skenario kode WhatsApp realm korporat tidak dapat "
+          "dijalankan (otp-relay/kode tetap tidak diteruskan); berhenti tanpa melewatinya", file=sys.stderr)
+    sys.exit(2)
+# Batas bawah jumlah LULUS per mode (KEPUTUSAN-871): blok skenario yang hilang diam-diam membuat run GAGAL.
+try:
+    MIN_LULUS = int(os.environ.get("KC_CHECK_MIN_LULUS") or "1")
+except ValueError:
+    print("KC_CHECK_MIN_LULUS harus bilangan bulat", file=sys.stderr)
+    sys.exit(2)
+KC_CONTAINER = env("KC_CHECK_KC_CONTAINER") if EMAIL_MODE == "relay" or WA_AKTIF else None
 SES_CONFIG_SET = env("KC_CHECK_SES_CONFIG_SET") if EMAIL_MODE == "relay" else None
 RINCI = os.environ.get("KC_CHECK_RINCI") == "1"
 
@@ -302,7 +322,7 @@ def atur_atribut(realm, uid, **attr):
 
 def atur_atribut_db(realm, uid, nama, nilai):
     """Atribut yang tidak dapat ditulis admin (`rs_wa_recovery_bound_at`, edit kosong; hanya provider) ditulis langsung
-    ke basis data Keycloak uji, lalu cache pengguna realm dibersihkan. Hanya mode ephemeral (PG_KC). True bila terbaca."""
+    ke basis data Keycloak uji, lalu cache pengguna realm dibersihkan. Butuh PG_KC (ephemeral, atau compose dengan otp-relay). True bila terbaca."""
     if not PG_KC:
         return False
     sql = ("DELETE FROM user_attribute WHERE user_id = :'uid' AND name = :'nama'; "
@@ -2345,8 +2365,8 @@ def cek_pekerja_idp(realm):
         ADMIN.call("PUT", f"{realm}/users/{uid}/reset-password", {"type": "password", "value": user.password, "temporary": False})
         periksa((ADMIN.get(f"{realm}/users/{uid}").get("attributes") or {}).get("rs_intent_id") == [niat],
                 f"[{realm}] atribut rs_intent_id tetap setelah perubahan oleh admin")
-        if realm in REALM_WA and EMAIL_MODE != "relay":
-            print(f"  INFO [{realm}] login HR (kode WhatsApp) hanya mode ephemeral: klaim rs_intent_id di token tidak diperiksa")
+        if realm in REALM_WA and not WA_AKTIF:
+            print(f"  INFO [{realm}] login HR (kode WhatsApp) butuh otp-relay: klaim rs_intent_id di token tidak diperiksa")
             tok = None
         else:
             tok = login_mfa_lengkap(realm, user)
@@ -2475,7 +2495,7 @@ def cek_undangan_hr(realm):
                 p = k.Page(r.body)
                 tautan = [hh for _, hh in p.links if "action-token" in (hh or "")]
                 langkah = langkah_enroll(r)
-                if langkah is not None and EMAIL_MODE != "relay":
+                if langkah is not None and not WA_AKTIF:
                     break  # tanpa otp-relay pendaftaran nomor tidak dapat diselesaikan (mode ini)
                 if langkah == "input":
                     r = kirim_enroll(b, r, {"send": "1", "phone": user.nomor})
@@ -2501,7 +2521,7 @@ def cek_undangan_hr(realm):
             jenis = sorted(x["type"] for x in ADMIN.get(f"{realm}/users/{uid}/credentials"))
             nomor_akun = ((info.get("attributes") or {}).get("rs_wa_phone") or [None])[0]
             ev_login = [e for e in (ADMIN.get(f"{realm}/events?user={uid}&type=LOGIN&dateFrom={awal_ms}&max=20") or [])]
-            if EMAIL_MODE == "relay":
+            if WA_AKTIF:
                 periksa(info.get("emailVerified") is True and jenis == ["password"] and nomor_akun == user.nomor
                         and not info.get("requiredActions") and r.status == 200 and kode_dari(r, realm) is None,
                         f"[{realm}] aktivasi HR lewat tautan: email terverifikasi, password dan nomor WhatsApp terdaftar, tanpa TOTP (A32-T6)",
@@ -2523,7 +2543,7 @@ def cek_undangan_hr(realm):
                 periksa(langkah_enroll(r) == "input" and jenis == ["password"] and nomor_akun is None and kode_dari(r, realm) is None,
                         f"[{realm}] aktivasi HR lewat tautan (tanpa otp-relay): password tersimpan, berhenti di pendaftaran nomor WhatsApp",
                         f"{langkah_enroll(r)} {jenis}")
-            if EMAIL_MODE == "relay":
+            if WA_AKTIF:
                 periksa(halaman_ditolak(link), f"[{realm}] tautan undangan HR yang sudah dipakai ditolak (sekali pakai)")
         # 2. Tautan kedaluwarsa: lifespan pendek, dibuka setelah lewat batas; pengguna tidak berubah.
         hasil = buat_dan_undang(2)
@@ -2542,9 +2562,10 @@ def cek_undangan_hr(realm):
 
 # ---------------------------------------------------------------------- kode WhatsApp rs-wa-otp-form (A32-T4)
 
-OTP_KODE = os.environ.get("KC_CHECK_OTP_CODE") if EMAIL_MODE == "relay" else None
-OTP_RELAY = os.environ.get("KC_CHECK_OTP_RELAY_CONTAINER") if EMAIL_MODE == "relay" else None
-PG_KC = os.environ.get("KC_CHECK_PG_CONTAINER") if EMAIL_MODE == "relay" else None
+OTP_KODE = os.environ.get("KC_CHECK_OTP_CODE") if WA_AKTIF else None
+OTP_RELAY = env("KC_CHECK_OTP_RELAY_CONTAINER") if WA_AKTIF else None
+# Kontainer PostgreSQL basis data Keycloak: sekali pakai (ephemeral) atau postgres-app compose (TD-200).
+PG_KC = env("KC_CHECK_PG_CONTAINER") if WA_AKTIF else None
 OTP_RAHASIA = [v for v in (os.environ.get("KC_CHECK_OTP_TOKEN"), os.environ.get("KC_CHECK_OTP_MAC_KEY")) if v]
 
 
@@ -3386,18 +3407,28 @@ def cek_wa_enroll(realm):
                     f"[{realm}] saat terkunci: kode benar tidak mengikat nomor, kirim ulang ditolak, relay diam, penghitung tetap",
                     f"kode={terkunci_kode} kirim={terkunci_kirim} {bf2}")
 
-        # 7. Email pemberitahuan gagal (SES 503): nomor tidak diikat (KEPUTUSAN-800).
+        # 7. Email pemberitahuan gagal (SES 503, atau SMTP gagal di mode compose): nomor tidak diikat (KEPUTUSAN-800).
         u = user("wae-surel", terverifikasi=False, rs_wa_phone_pending=nomor_uji())
         link = tautan(u, ["VERIFY_EMAIL", "UPDATE_PASSWORD", ENROLL])
         if link:
             b = k.Browser(BASE)
             r = buka(b, link, "Aktivasi-" + secrets.token_urlsafe(12))
             r = kirim_enroll(b, r, {"send": "1"})
-            ses_mode(503)
+            # Mode relay: tiruan SES menjawab 503. Mode compose (penangkap SMTP, TD-200): SMTP realm sementara ke port
+            # tertutup di namespace Keycloak, sehingga pengiriman pemberitahuan gagal di tingkat SMTP.
+            smtp_sebelum = None
+            if EMAIL_MODE == "relay":
+                ses_mode(503)
+            else:
+                smtp_sebelum = ADMIN.get(realm).get("smtpServer") or {}
+                ADMIN.call("PUT", realm, {"smtpServer": dict(smtp_sebelum, port="1")})
             try:
                 r = kirim_enroll(b, r, {"otp": OTP_KODE})
             finally:
-                ses_mode(200)
+                if smtp_sebelum is None:
+                    ses_mode(200)
+                else:
+                    ADMIN.call("PUT", realm, {"smtpServer": smtp_sebelum})
             a = atribut(u)
             periksa("rs_wa_phone" not in a and "rs_wa_phone_pending" in a and "belum dapat didaftarkan" in k.unescape(r.body),
                     f"[{realm}] email pemberitahuan gagal: nomor tidak diikat, pesan gagal simpan", str(sorted(a)))
@@ -4094,58 +4125,73 @@ def main():
             jalankan(f"[{realm}] pendaftaran mati", cek_pendaftaran_mati, realm)
             jalankan(f"[{realm}] PKCE wajib", cek_pkce_wajib, realm)
             wa = realm in REALM_WA
-            if wa and EMAIL_MODE != "relay":
-                print(f"== [{realm}] skenario login (kode WhatsApp) hanya mode ephemeral: butuh otp-relay")
-                user = None
-            else:
-                user = jalankan(f"[{realm}] MFA dan token", cek_mfa_dan_token, realm)
-            if user is not None:
-                jalankan(f"[{realm}] grant password", cek_grant_password, realm, user)
-                jalankan(f"[{realm}] konsol akun", cek_konsol_akun, realm, user)
-                if INGAT_PERANGKAT[realm]:
-                    # Korporat: user baru per skenario (batas relay 5 kirim kode per akun per 15 menit).
-                    jalankan(f"[{realm}] ingat perangkat", cek_ingat_perangkat, realm, user_mfa(realm, "ingat") if wa else user)
-                else:
-                    jalankan(f"[{realm}] rememberMe mati", cek_ingat_perangkat_mati, realm)
-                jalankan(f"[{realm}] kode pemulihan", cek_kode_pemulihan, realm, user_mfa(realm, "rc") if wa else user)
-                jalankan(f"[{realm}] atur ulang password", cek_atur_ulang_tidak_melewati_otp, realm, user_mfa(realm, "reset") if wa else user)
-                if realm in UBAH_PASSWORD_AIA:
-                    jalankan(f"[{realm}] ubah password saat login", cek_ubah_password_saat_login, realm)
-                    jalankan(f"[{realm}] pilihan ubah password", cek_ubah_password_pilihan, realm)
-            elif not (wa and EMAIL_MODE != "relay"):
-                periksa(False, f"[{realm}] skenario kode pemulihan dan atur ulang password dijalankan",
-                        "butuh user MFA dari skenario sebelumnya")
-            if not (wa and EMAIL_MODE != "relay"):
-                jalankan(f"[{realm}] verifikasi email dulu", cek_verifikasi_email_dulu, realm)
-            if EMAIL_MODE == "relay":
-                jalankan(f"[{realm}] relay email", cek_relay_email, realm)
-            else:
-                print(f"== [{realm}] relay email end-to-end: hanya mode ephemeral (mode ini memakai penangkap SMTP)")
-            jalankan(f"[{realm}] Argon2 dan kebijakan password", cek_argon2_dan_kebijakan, realm)
-            jalankan(f"[{realm}] tema login", cek_tema, realm)
-            jalankan(f"[{realm}] penguncian dan pesan", cek_penguncian_dan_pesan, realm)
-            if not wa:
-                jalankan(f"[{realm}] tema MFA", cek_halaman_mfa_tema, realm)
-                jalankan(f"[{realm}] OTP salah dikunci", cek_otp_dan_kode_pemulihan_salah_dikunci, realm)
-                jalankan(f"[{realm}] batal pendaftaran TOTP", cek_batal_pendaftaran_totp, realm)
-            elif EMAIL_MODE == "relay":
-                # A32-T6: TOTP dimatikan di korporat (pendaftaran TOTP tidak ada lagi); pengganti WhatsApp di bawah.
-                jalankan(f"[{realm}] tema kode WhatsApp", cek_halaman_wa_tema, realm)
-                jalankan(f"[{realm}] kode pemulihan salah dikunci", cek_otp_dan_kode_pemulihan_salah_dikunci, realm)
-                jalankan(f"[{realm}] kode WhatsApp", cek_wa_otp, realm)
-                jalankan(f"[{realm}] pendaftaran nomor WhatsApp", cek_wa_enroll, realm)
-                jalankan(f"[{realm}] amr dan autentikasi ulang", cek_amr_dan_autentikasi_ulang, realm)
-                jalankan(f"[{realm}] penjaga akun dan R1", cek_penjaga_akun, realm)
-                jalankan(f"[{realm}] R6 autentikasi ulang kc_action", cek_r6_autentikasi_ulang, realm)
-                jalankan(f"[{realm}] direct grant ditolak", cek_direct_grant_wa, realm)
-            else:
-                print(f"== [{realm}] kode WhatsApp, rs-wa-enroll, penjaga akun, R6: hanya mode ephemeral (butuh otp-relay)")
+            # Mode compose: email skenario kode WhatsApp (tautan aktivasi, pemulihan, pemberitahuan) ditangkap penangkap
+            # SMTP selama blok ini; mode ephemeral tetap lewat relay email sungguhan (smtp_ke_penangkap = None).
+            asli_smtp_wa = smtp_ke_penangkap(realm) if wa and WA_AKTIF else None
+            try:
+                jalankan_skenario_login(realm, wa)
+            finally:
+                pulihkan_smtp(realm, asli_smtp_wa)
         jalankan("[uji] pasca-kunci", cek_pasca_kunci)
     finally:
         for realm, uid in USER_UJI:
             ADMIN.call("DELETE", f"{realm}/users/{uid}")
     print(f"keycloak-check: {LULUS} lulus, {GAGAL} gagal")
+    if LULUS < MIN_LULUS:
+        print(f"keycloak-check: jumlah lulus {LULUS} di bawah batas bawah mode ini ({MIN_LULUS}); ada skenario yang tidak berjalan",
+              file=sys.stderr)
+        return 1
     return 0 if GAGAL == 0 and LULUS > 0 else 1
+
+
+def jalankan_skenario_login(realm, wa):
+    """Skenario login, faktor kedua, email, tema, dan penguncian satu realm (bagian main)."""
+    if wa and not WA_AKTIF:
+        print(f"== [{realm}] skenario login (kode WhatsApp) butuh otp-relay (mode ephemeral, atau compose profil otp)")
+        user = None
+    else:
+        user = jalankan(f"[{realm}] MFA dan token", cek_mfa_dan_token, realm)
+    if user is not None:
+        jalankan(f"[{realm}] grant password", cek_grant_password, realm, user)
+        jalankan(f"[{realm}] konsol akun", cek_konsol_akun, realm, user)
+        if INGAT_PERANGKAT[realm]:
+            # Korporat: user baru per skenario (batas relay 5 kirim kode per akun per 15 menit).
+            jalankan(f"[{realm}] ingat perangkat", cek_ingat_perangkat, realm, user_mfa(realm, "ingat") if wa else user)
+        else:
+            jalankan(f"[{realm}] rememberMe mati", cek_ingat_perangkat_mati, realm)
+        jalankan(f"[{realm}] kode pemulihan", cek_kode_pemulihan, realm, user_mfa(realm, "rc") if wa else user)
+        jalankan(f"[{realm}] atur ulang password", cek_atur_ulang_tidak_melewati_otp, realm, user_mfa(realm, "reset") if wa else user)
+        if realm in UBAH_PASSWORD_AIA:
+            jalankan(f"[{realm}] ubah password saat login", cek_ubah_password_saat_login, realm)
+            jalankan(f"[{realm}] pilihan ubah password", cek_ubah_password_pilihan, realm)
+    elif not (wa and not WA_AKTIF):
+        periksa(False, f"[{realm}] skenario kode pemulihan dan atur ulang password dijalankan",
+                "butuh user MFA dari skenario sebelumnya")
+    if not (wa and not WA_AKTIF):
+        jalankan(f"[{realm}] verifikasi email dulu", cek_verifikasi_email_dulu, realm)
+    if EMAIL_MODE == "relay":
+        jalankan(f"[{realm}] relay email", cek_relay_email, realm)
+    else:
+        print(f"== [{realm}] relay email end-to-end: hanya mode ephemeral (mode ini memakai penangkap SMTP)")
+    jalankan(f"[{realm}] Argon2 dan kebijakan password", cek_argon2_dan_kebijakan, realm)
+    jalankan(f"[{realm}] tema login", cek_tema, realm)
+    jalankan(f"[{realm}] penguncian dan pesan", cek_penguncian_dan_pesan, realm)
+    if not wa:
+        jalankan(f"[{realm}] tema MFA", cek_halaman_mfa_tema, realm)
+        jalankan(f"[{realm}] OTP salah dikunci", cek_otp_dan_kode_pemulihan_salah_dikunci, realm)
+        jalankan(f"[{realm}] batal pendaftaran TOTP", cek_batal_pendaftaran_totp, realm)
+    elif WA_AKTIF:
+        # A32-T6: TOTP dimatikan di korporat (pendaftaran TOTP tidak ada lagi); pengganti WhatsApp di bawah.
+        jalankan(f"[{realm}] tema kode WhatsApp", cek_halaman_wa_tema, realm)
+        jalankan(f"[{realm}] kode pemulihan salah dikunci", cek_otp_dan_kode_pemulihan_salah_dikunci, realm)
+        jalankan(f"[{realm}] kode WhatsApp", cek_wa_otp, realm)
+        jalankan(f"[{realm}] pendaftaran nomor WhatsApp", cek_wa_enroll, realm)
+        jalankan(f"[{realm}] amr dan autentikasi ulang", cek_amr_dan_autentikasi_ulang, realm)
+        jalankan(f"[{realm}] penjaga akun dan R1", cek_penjaga_akun, realm)
+        jalankan(f"[{realm}] R6 autentikasi ulang kc_action", cek_r6_autentikasi_ulang, realm)
+        jalankan(f"[{realm}] direct grant ditolak", cek_direct_grant_wa, realm)
+    else:
+        print(f"== [{realm}] kode WhatsApp, rs-wa-enroll, penjaga akun, R6: butuh otp-relay (mode ephemeral, atau compose profil otp)")
 
 
 if __name__ == "__main__":
