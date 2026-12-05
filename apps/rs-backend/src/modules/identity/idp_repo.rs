@@ -244,6 +244,36 @@ pub(super) async fn live_patient_email(
     .map_err(map_db)
 }
 
+/// Fakta pengikatan akun ↔ pengguna Keycloak (KEPUTUSAN-986): realm, `idp_subject`, dan niat `create_user` akun yang
+/// riwayat append-only-nya memuat `succeeded` (bukan proyeksi yang dapat diubah `rs_app`). `None` bila akun tidak
+/// ada, terhapus lunak, atau dianonimkan.
+pub(super) struct BindingFacts {
+    pub(super) idp_realm: String,
+    pub(super) idp_subject: Option<String>,
+    pub(super) create_intents: Vec<Uuid>,
+}
+
+pub(super) async fn binding_facts(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<BindingFacts>, RepoError> {
+    sqlx::query_as!(
+        BindingFacts,
+        r#"SELECT a.idp_realm, a.idp_subject,
+                  ARRAY(SELECT i.id FROM app.idp_provisioning_intent i
+                         WHERE i.account_id = a.id AND i.operation = 'create_user'
+                           AND EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event e
+                                        WHERE e.idp_provisioning_intent_id = i.id AND e.to_status = 'succeeded')
+                         ORDER BY i.id) AS "create_intents!"
+             FROM app.account a
+            WHERE a.id = $1 AND a.deleted_at IS NULL AND a.anonymized_at IS NULL"#,
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Email akun pasien yang boleh menerima notifikasi (US-1001): penyaring [`live_patient_email`] ditambah akun sudah
 /// diaktivasi (`active`) dan belum dianonimkan. Satu pernyataan, hanya SELECT; tidak pernah ditulis ke log.
 pub(super) async fn active_patient_email(

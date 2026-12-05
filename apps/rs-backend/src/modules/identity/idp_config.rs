@@ -9,7 +9,9 @@
 //! Realm yang diisi wajib lengkap (OpenBao, path KV); kekurangan menggagalkan start tanpa mencetak nilai.
 
 use super::domain::IdpRealm;
-use super::idp_worker_client::{HTTP_SENDS_PER_ADMIN_CALL, MAX_ADMIN_CALLS_PER_JOB};
+use super::idp_worker_client::{
+    HTTP_SENDS_PER_ADMIN_CALL, MAX_ADMIN_CALLS_PER_JOB, MAX_IN_JOB_WAIT_SECS,
+};
 use super::keycloak::{KeycloakAddress, RealmCredential};
 use foundation::Sensitive;
 use observability::{ConfigError, EnvSource};
@@ -110,19 +112,21 @@ pub struct IdpWorkerConfig {
     pub poll_ms: u64,
     /// `IDP_WORKER_BATCH_SIZE` (bawaan 1: platform-jobs memberi satu sewa untuk seluruh batch, TD-14).
     pub batch_size: IdpBatchSize,
-    /// `IDP_WORKER_LEASE_SECS` (bawaan 300); wajib ≥ batch × [`MAX_ADMIN_CALLS_PER_JOB`] ×
-    /// [`HTTP_SENDS_PER_ADMIN_CALL`] × batas waktu, selain itu start gagal (review T1 ADR-030 catatan 3).
+    /// `IDP_WORKER_LEASE_SECS` (bawaan 600); wajib ≥ batch × ([`MAX_ADMIN_CALLS_PER_JOB`] ×
+    /// [`HTTP_SENDS_PER_ADMIN_CALL`] × batas waktu + [`MAX_IN_JOB_WAIT_SECS`]), selain itu start gagal (review T1
+    /// ADR-030 catatan 3; A32-T14 B4: reset faktor WhatsApp 12 panggilan + jeda percobaan ulang logout).
     pub lease_secs: u32,
 }
 
-/// Satu sewa platform-jobs menutup seluruh batch: sewa harus lebih lama dari batch × panggilan Admin REST
-/// terbanyak per job × pengiriman HTTP per panggilan × batas waktu, supaya job tidak diambil worker lain
-/// selagi panggilan Keycloak-nya masih berjalan.
+/// Satu sewa platform-jobs menutup seluruh batch: sewa harus lebih lama dari batch × (panggilan Admin REST
+/// terbanyak per job × pengiriman HTTP per panggilan × batas waktu + jeda terlama di dalam job), supaya job tidak
+/// diambil worker lain selagi panggilan Keycloak-nya masih berjalan.
 fn lease_covers_batch(lease_secs: u32, batch_size: u16, timeout_secs: u64) -> bool {
-    let worst = u64::from(batch_size)
-        .saturating_mul(MAX_ADMIN_CALLS_PER_JOB)
+    let per_job = MAX_ADMIN_CALLS_PER_JOB
         .saturating_mul(HTTP_SENDS_PER_ADMIN_CALL)
-        .saturating_mul(timeout_secs);
+        .saturating_mul(timeout_secs)
+        .saturating_add(MAX_IN_JOB_WAIT_SECS);
+    let worst = u64::from(batch_size).saturating_mul(per_job);
     u64::from(lease_secs) >= worst
 }
 
@@ -146,7 +150,7 @@ impl IdpWorkerConfig {
         } else {
             None
         };
-        let lease_secs: u32 = env.optional_or("IDP_WORKER_LEASE_SECS", 300)?;
+        let lease_secs: u32 = env.optional_or("IDP_WORKER_LEASE_SECS", 600)?;
         if !(30..=3_600).contains(&lease_secs) {
             return Err(ConfigError::invalid("IDP_WORKER_LEASE_SECS"));
         }
@@ -331,17 +335,25 @@ mod tests {
                 "{pairs:?}"
             );
         }
-        // Batas tepat: 10 job x 4 panggilan x 4 pengiriman x 10 detik = 1600 detik.
+        // A32-T14 B4 (merah dulu: cadangan/review/a32t14-2-b4-kontrak-merah.log): batas panggilan reset faktor
+        // WhatsApp 12 dan jeda percobaan ulang logout 14 detik ikut sewa.
+        assert_eq!((MAX_ADMIN_CALLS_PER_JOB, MAX_IN_JOB_WAIT_SECS), (12, 14));
+        // Sewa lama 300 detik tidak lagi menutup satu job reset (12 x 4 x 10 + 14 = 494 detik).
+        assert!(
+            IdpWorkerConfig::load(&EnvSource::from_pairs([("IDP_WORKER_LEASE_SECS", "300")]))
+                .is_err()
+        );
+        // Batas tepat: 7 job x (12 panggilan x 4 pengiriman x 10 detik + 14 detik) = 3458 detik.
         let ok = IdpWorkerConfig::load(&EnvSource::from_pairs([
-            ("IDP_WORKER_BATCH_SIZE", "10"),
-            ("IDP_WORKER_LEASE_SECS", "1600"),
+            ("IDP_WORKER_BATCH_SIZE", "7"),
+            ("IDP_WORKER_LEASE_SECS", "3458"),
         ]))
         .unwrap();
-        assert_eq!(ok.batch_size(), 10);
+        assert_eq!(ok.batch_size(), 7);
         assert!(
             IdpWorkerConfig::load(&EnvSource::from_pairs([
-                ("IDP_WORKER_BATCH_SIZE", "10"),
-                ("IDP_WORKER_LEASE_SECS", "1599"),
+                ("IDP_WORKER_BATCH_SIZE", "7"),
+                ("IDP_WORKER_LEASE_SECS", "3457"),
             ]))
             .is_err()
         );

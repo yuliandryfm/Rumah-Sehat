@@ -59,6 +59,8 @@ pub enum KeycloakError {
     Conflict,
     /// Pengguna tidak ditemukan (HTTP 404).
     NotFound,
+    /// Permintaan ditolak penjaga klien sebelum dikirim (badan di luar daftar izin, A32-T14 B4).
+    UnsafeRequest,
 }
 
 impl fmt::Display for KeycloakError {
@@ -72,6 +74,9 @@ impl fmt::Display for KeycloakError {
             Self::Json => f.write_str("respons Keycloak tidak dapat diuraikan"),
             Self::Conflict => f.write_str("pengguna Keycloak sudah ada"),
             Self::NotFound => f.write_str("pengguna Keycloak tidak ditemukan"),
+            Self::UnsafeRequest => {
+                f.write_str("permintaan Admin REST di luar daftar izin, tidak dikirim")
+            }
         }
     }
 }

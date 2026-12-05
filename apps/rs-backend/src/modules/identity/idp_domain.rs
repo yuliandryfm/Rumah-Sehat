@@ -18,6 +18,14 @@ use status_flow::TransitionRules;
 /// `infra/keycloak/realms/korporat.json` (hanya Admin, tanpa mapper token).
 pub const INTENT_ATTRIBUTE: &str = "rs_intent_id";
 
+/// Atribut nomor WhatsApp terverifikasi realm `korporat` (ADR-032 butir 6; `WaUser.ATTR_PHONE`). Worker hanya membaca
+/// keberadaannya, tidak pernah nilainya.
+pub const WA_PHONE_ATTRIBUTE: &str = "rs_wa_phone";
+/// Atribut nomor WhatsApp calon (belum terverifikasi; `WaUser.ATTR_PHONE_PENDING`).
+pub const WA_PHONE_PENDING_ATTRIBUTE: &str = "rs_wa_phone_pending";
+/// Atribut penanda pemulihan menunggu berisi ID niat reset (ADR-032 butir 7.3; `WaUser.ATTR_RESET_PENDING`).
+pub const WA_RESET_PENDING_ATTRIBUTE: &str = "rs_wa_reset_pending";
+
 /// Satu-satunya kunci muatan job IdP.
 pub const PAYLOAD_INTENT_KEY: &str = "intent_id";
 
@@ -340,7 +348,34 @@ pub fn intent_id_from_payload(payload: &JobPayload) -> Result<Uuid, Refusal> {
         .ok_or(Refusal::InvalidPayload)
 }
 
-/// Fakta pengguna Keycloak yang dibaca worker (bukan dari database aplikasi).
+/// Isi atribut `rs_wa_reset_pending` (rancangan A32-T14 §3.1). Nilai yang bukan tepat satu UUID bentuk kanonik
+/// (huruf kecil berhubung) = [`ResetPending::Invalid`], tidak pernah dianggap kosong (gagal-tertutup).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetPending {
+    /// Atribut tidak ada atau tanpa nilai.
+    Absent,
+    /// Tepat satu ID niat reset.
+    Intent(Uuid),
+    /// Lebih dari satu nilai atau bukan UUID kanonik.
+    Invalid,
+}
+
+impl ResetPending {
+    /// Dari nilai atribut apa adanya.
+    pub fn from_values(values: &[String]) -> Self {
+        match values {
+            [] => Self::Absent,
+            [v] => match Uuid::parse_str(v) {
+                Ok(id) if id.hyphenated().to_string() == *v => Self::Intent(id),
+                _ => Self::Invalid,
+            },
+            _ => Self::Invalid,
+        }
+    }
+}
+
+/// Fakta pengguna Keycloak yang dibaca worker (bukan dari database aplikasi). Nomor WhatsApp hanya keberadaannya
+/// (rancangan A32-T14 §3.1); `Debug` aman karena tidak ada nilai pribadi.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KcUserFacts {
     /// Nilai atribut `rs_intent_id` apa adanya (bisa kosong atau lebih dari satu).
@@ -349,6 +384,10 @@ pub struct KcUserFacts {
     pub credential_types: Vec<String>,
     /// `enabled`.
     pub enabled: bool,
+    /// Atribut [`WA_PHONE_ATTRIBUTE`] berisi nilai tidak kosong (nilai tidak dibaca; konservatif terhadap bentuk).
+    pub wa_verified: bool,
+    /// Isi atribut [`WA_RESET_PENDING_ATTRIBUTE`].
+    pub reset_pending: ResetPending,
 }
 
 impl KcUserFacts {
@@ -356,6 +395,17 @@ impl KcUserFacts {
     pub fn created_by(&self, intent: Uuid) -> bool {
         let want = intent.hyphenated().to_string();
         matches!(self.intent_attribute.as_slice(), [v] if *v == want)
+    }
+
+    /// Pengguna punya kredensial password (rancangan A32-T14 §3.1, §5.5).
+    pub fn has_password(&self) -> bool {
+        self.credential_types.iter().any(|t| t == "password")
+    }
+
+    /// Pengikatan KEPUTUSAN-986: atribut `rs_intent_id` tepat satu nilai yang sama dengan salah satu niat
+    /// `create_user` berstatus `succeeded` milik akun (`create_intents`, dibaca dari riwayat append-only).
+    pub fn bound_to(&self, create_intents: &[Uuid]) -> bool {
+        create_intents.iter().any(|i| self.created_by(*i))
     }
 }
 
@@ -438,6 +488,8 @@ mod tests {
             intent_attribute: attr.iter().map(|s| (*s).to_string()).collect(),
             credential_types: creds.iter().map(|s| (*s).to_string()).collect(),
             enabled,
+            wa_verified: false,
+            reset_pending: ResetPending::Absent,
         }
     }
 

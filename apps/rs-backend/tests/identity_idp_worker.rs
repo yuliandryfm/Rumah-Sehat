@@ -28,9 +28,10 @@ use platform_jobs::{
     NewJob, WorkerConfig, WorkerId, claim, enqueue, sweep_expired,
 };
 use rs_backend::modules::identity::api::{
-    CreateOutcome, IdpJobKind, IdpRealm, IdpUserAdmin, IdpWorker, IntentActor, IntentError,
-    IntentPurpose, IntentRepoError, IntentRequest, KeycloakAddress, PendingAccount,
-    PendingAccountRequest, RealmCredential, idp_job_types, record_intent, register_pending_account,
+    BoundEmailError, CreateOutcome, IdpJobKind, IdpRealm, IdpUserAdmin, IdpWorker, IntentActor,
+    IntentError, IntentPurpose, IntentRepoError, IntentRequest, KeycloakAddress, PendingAccount,
+    PendingAccountRequest, RealmCredential, bound_email, idp_job_types, record_intent,
+    register_pending_account,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1019,4 +1020,132 @@ async fn unknown_job_kinds_and_foreign_payloads_fail_without_keycloak_calls() {
         .execute(&env.pool)
         .await
         .unwrap();
+}
+
+// trace: rancangan A32-T14 §3.2, §4.1, §9 B4, KEPUTUSAN-986, review keamanan S-6 (NEGATIF, H `api` diretas): alamat
+// pemberitahuan pemulihan dibaca dari Keycloak hanya bila pengguna `idp_subject` dibuat niat `create_user` sukses akun
+// ini. `idp_subject` ditukar ke pengguna akun lain, atribut `rs_intent_id` diganti/digandakan/dihapus, akun tanpa
+// `idp_subject` = NotBound; pengguna hilang = Missing; Keycloak 503 = Unavailable; `app.account.email` tidak dipakai.
+// Merah dulu: cadangan/review/a32t14-2-b4-terikat-merah.log
+#[tokio::test]
+async fn bound_email_requires_the_creating_intent_binding() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let mail = email("terikat");
+    let p = env.register(&mail, IntentPurpose::HrInvitation).await;
+    let kc = env.provision(&p).await;
+    env.cancel_queued_idp_jobs().await;
+    let got = bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+        .await
+        .unwrap();
+    assert_eq!(got.expose(), &mail);
+    assert!(!format!("{got:?}").contains(&mail));
+
+    // `app.account.email` diubah `rs_app`: alamat tetap dari Keycloak.
+    sqlx::query("UPDATE app.account SET email = $1 WHERE id = $2")
+        .bind(email("dialihkan"))
+        .bind(p.account_id)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let got = bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+        .await
+        .unwrap();
+    assert_eq!(got.expose(), &mail);
+
+    // H: `idp_subject` ditukar ke pengguna Keycloak milik akun lain.
+    let other = env
+        .register(&email("lain"), IntentPurpose::HrInvitation)
+        .await;
+    let kc_other = env.provision(&other).await;
+    env.cancel_queued_idp_jobs().await;
+    let set_subject = |subject: String| {
+        let pool = env.pool.clone();
+        async move {
+            sqlx::query("UPDATE app.account SET idp_subject = $1 WHERE id = $2")
+                .bind(subject)
+                .bind(p.account_id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    // Indeks unik (realm, idp_subject): akun lain dilepas dulu dari pengguna itu.
+    sqlx::query("UPDATE app.account SET idp_subject = $1 WHERE id = $2")
+        .bind(format!("dilepas-{}", new_id().simple()))
+        .bind(other.account_id)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    set_subject(kc_other.clone()).await;
+    assert_eq!(
+        bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+            .await
+            .err(),
+        Some(BoundEmailError::NotBound)
+    );
+    set_subject(kc.clone()).await;
+
+    // H: atribut niat pembuat di Keycloak bukan tepat niat create_user sukses akun ini.
+    for attrs in [
+        vec![new_id().hyphenated().to_string()],
+        vec![
+            p.intent_id.hyphenated().to_string(),
+            p.intent_id.hyphenated().to_string(),
+        ],
+        vec![],
+        vec![other.intent_id.hyphenated().to_string()],
+    ] {
+        env.kc.edit(&kc, |u| u.attrs = attrs.clone());
+        assert_eq!(
+            bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+                .await
+                .err(),
+            Some(BoundEmailError::NotBound),
+            "{attrs:?}"
+        );
+    }
+    env.kc.edit(&kc, |u| {
+        u.attrs = vec![p.intent_id.hyphenated().to_string()]
+    });
+    assert!(
+        bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+            .await
+            .is_ok()
+    );
+
+    // Keycloak tidak tersedia: Unavailable (dicoba ulang pemanggil), tanpa alamat.
+    env.kc.down.store(true, Ordering::SeqCst);
+    assert_eq!(
+        bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+            .await
+            .err(),
+        Some(BoundEmailError::Unavailable)
+    );
+    env.kc.down.store(false, Ordering::SeqCst);
+
+    // Pengguna Keycloak hilang: Missing. Akun belum disediakan (tanpa idp_subject) dan akun tak dikenal: NotBound.
+    env.kc.users.lock().unwrap().retain(|u| u.id != kc);
+    assert_eq!(
+        bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+            .await
+            .err(),
+        Some(BoundEmailError::Missing)
+    );
+    let pending = env
+        .register(&email("belum"), IntentPurpose::HrInvitation)
+        .await;
+    env.cancel_queued_idp_jobs().await;
+    assert_eq!(
+        bound_email(&env.pool, &env.admin, pending.account_id, &SystemClock)
+            .await
+            .err(),
+        Some(BoundEmailError::NotBound)
+    );
+    assert_eq!(
+        bound_email(&env.pool, &env.admin, new_id(), &SystemClock)
+            .await
+            .err(),
+        Some(BoundEmailError::NotBound)
+    );
 }

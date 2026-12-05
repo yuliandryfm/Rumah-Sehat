@@ -32,8 +32,9 @@ pub use super::recovery_service::{
     NOTICE_REQUEST_KEY, issue_cancel_token,
 };
 pub use super::recovery_worker::{
-    DAILY_EXECUTION_LIMIT, RecoveryRoundReport, RecoveryWorker, RecoveryWorkerSettings,
-    record_recovery_flag_state, recovery_round, run_recovery_worker,
+    DAILY_EXECUTION_LIMIT, RecoveryContextUnavailable, RecoveryExecutionContext,
+    RecoveryRoundReport, RecoveryWorker, RecoveryWorkerSettings, record_recovery_flag_state,
+    recovery_execution_context, recovery_round, run_recovery_worker,
 };
 pub use super::registration::{NewCorporateRegistration, RegistrationDeps};
 
