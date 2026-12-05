@@ -928,6 +928,9 @@ pub struct WorkerConfig {
     pub notice_email: Option<NoticeEmailConfig>,
     /// Pembersihan pendaftaran pasien yang tidak diaktivasi (F1-T50, `[USER]` S1): `PATIENT_REGISTRATION_EXPIRY_*`.
     pub registration_expiry: ExpirySettings,
+    /// `CORPORATE_RECOVERY_ENABLED` (bawaan `false`): eksekusi pemulihan akses HR. Hidup hanya bila build ini punya
+    /// pelaksana reset faktor WhatsApp (A32-T14); bila tidak, start gagal (KEPUTUSAN-946, -960; TD-242).
+    pub corporate_recovery_enabled: bool,
 }
 
 impl WorkerConfig {
@@ -943,8 +946,19 @@ impl WorkerConfig {
             idp: IdpWorkerConfig::load(env)?,
             notice_email: NoticeEmailConfig::load(env)?,
             registration_expiry: ExpirySettings::load(env)?,
+            corporate_recovery_enabled: worker_recovery_flag(env)?,
         })
     }
+}
+
+/// Penjaga start worker (review keamanan L-3, KEPUTUSAN-946, -960): flag pemulihan hidup tanpa pelaksana job
+/// `idp_reset_wa_factor` akan menandai permintaan `executed` tanpa reset faktor, jadi start ditolak.
+fn worker_recovery_flag(env: &EnvSource) -> Result<bool, ConfigError> {
+    let enabled = env.optional_or("CORPORATE_RECOVERY_ENABLED", false)?;
+    if enabled && !crate::modules::identity::api::wa_reset_handler_available() {
+        return Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED"));
+    }
+    Ok(enabled)
 }
 
 #[cfg(test)]
@@ -1736,6 +1750,7 @@ mod tests {
             ),
         ]);
         let c = WorkerConfig::load(&ok).unwrap();
+        assert!(!c.corporate_recovery_enabled);
         assert_eq!(c.keycloak_events.options().realms.len(), 3);
         assert_eq!(c.valkey_op_timeout_ms, valkey::DEFAULT_OP_TIMEOUT_MS);
         let dbg = format!("{c:?}");
@@ -1764,6 +1779,37 @@ mod tests {
         assert_eq!(
             WorkerConfig::load(&no_secret).unwrap_err().name(),
             "KEYCLOAK_EVENT_SECRET_ADMIN"
+        );
+    }
+
+    // trace: review keamanan 16e605c L-3, review kode F6, KEPUTUSAN-946, -960, TD-242: worker menolak start bila flag
+    // pemulihan hidup sementara pelaksana reset faktor WhatsApp (A32-T14) belum ada
+    #[test]
+    fn worker_refuses_to_start_with_recovery_enabled_before_the_wa_reset_handler_exists() {
+        let mut pairs = vec![
+            (
+                "WORKER_DATABASE_URL",
+                "postgres://rs_worker@localhost/ruang_sehat",
+            ),
+            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
+            ("KEYCLOAK_EVENT_SECRET_PASIEN", "x"),
+            ("KEYCLOAK_EVENT_SECRET_ADMIN", "x"),
+            ("KEYCLOAK_EVENT_SECRET_KORPORAT", "x"),
+            ("WORKER_VALKEY_URL", "redis://:x@127.0.0.1:16379"),
+            ("CORPORATE_RECOVERY_ENABLED", "false"),
+        ];
+        assert!(
+            !WorkerConfig::load(&EnvSource::from_pairs(pairs.clone()))
+                .unwrap()
+                .corporate_recovery_enabled
+        );
+        pairs.pop();
+        pairs.push(("CORPORATE_RECOVERY_ENABLED", "true"));
+        assert!(!crate::modules::identity::api::wa_reset_handler_available());
+        let e = WorkerConfig::load(&EnvSource::from_pairs(pairs)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "CORPORATE_RECOVERY_ENABLED")
         );
     }
 
