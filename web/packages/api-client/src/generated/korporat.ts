@@ -854,7 +854,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3005: permintaan sudah selesai atau sudah Anda jawab. 3117: Anda tidak dapat menjadi saksi (punya permintaan pemulihan terbuka atau baru dipulihkan). */
+            /** @description 3005: permintaan sudah selesai atau sudah Anda jawab. 3005 juga untuk konfirmasi sesudah permintaan terverifikasi. 3117 (hanya konfirmasi): Anda tidak dapat menjadi saksi untuk permintaan ini. */
             409: {
                 headers: {
                     [name: string]: unknown;

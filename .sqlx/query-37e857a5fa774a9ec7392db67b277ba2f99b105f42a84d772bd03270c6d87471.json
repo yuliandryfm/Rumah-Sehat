@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id AS member_id, corporate_client_id FROM app.corporate_member WHERE account_id = $1 AND deleted_at IS NULL FOR SHARE",
+  "query": "SELECT id AS member_id, corporate_client_id, created_at FROM app.corporate_member WHERE account_id = $1 AND deleted_at IS NULL FOR SHARE",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "corporate_client_id"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_member",
+            "name": "created_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -33,8 +44,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "85a31082d644199ab63ed6427216b1af1e610c3c3980eb33d368d0d329596f0b"
+  "hash": "37e857a5fa774a9ec7392db67b277ba2f99b105f42a84d772bd03270c6d87471"
 }

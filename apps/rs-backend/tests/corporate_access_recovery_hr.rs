@@ -24,6 +24,7 @@ use identity_support::TestKek;
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::corporate::api::{CorporateRecoveryServices, RecoveryTimings};
+use rs_backend::rate_limit::RateBudget;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -64,6 +65,11 @@ struct Hr {
 }
 
 async fn world() -> World {
+    world_with(false).await
+}
+
+/// `enabled` = flag `CORPORATE_RECOVERY_ENABLED` (pengajuan publik untuk test kuota); waktu minimum dipendekkan.
+async fn world_with(enabled: bool) -> World {
     let app = files::app_pool().await;
     let relay = pool("RS_TEST_DB_RELAY_URL").await;
     let keys = TestKeys::generate();
@@ -94,11 +100,20 @@ async fn world() -> World {
         },
     )
     // Flag mati: rute HR tetap berjalan (KEPUTUSAN-914), sekaligus membuktikan flag tidak menutupnya.
-    .with_corporate_recovery(CorporateRecoveryServices::new(
-        Arc::new(keyring),
-        false,
-        RecoveryTimings::MINIMUM,
-    ));
+    .with_corporate_recovery(
+        CorporateRecoveryServices::new(Arc::new(keyring), enabled, RecoveryTimings::MINIMUM)
+            .with_limits(
+                RateBudget {
+                    per_source: 100,
+                    global: 100,
+                },
+                RateBudget {
+                    per_source: 100,
+                    global: 100,
+                },
+                std::time::Duration::from_millis(1),
+            ),
+    );
     let auth = common::auth_state(&keys, Arc::new(SystemClock));
     let directory = common::account_directory(app.clone());
     let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
@@ -570,4 +585,363 @@ async fn owner_or_peer_cancels_by_session_and_final_requests_conflict() {
         Some(&client.to_string()),
         &[&owner.email, &peer.email],
     );
+}
+
+impl World {
+    /// Admin Ruang Sehat sintetis dengan sub-peran `role` (aktor verifikasi/persetujuan fixture).
+    async fn staff(&self, role: &str) -> Uuid {
+        let id = new_id();
+        let subject = format!("uji-adm-{}", random_hex(8));
+        sqlx::query(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) \
+             VALUES ($1, 'rs_admin', 'admin', $2, $3, 'active', now(), 'Admin Sintetis')",
+        )
+        .bind(id)
+        .bind(&subject)
+        .bind(format!("{subject}@example.com"))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3)")
+            .bind(new_id())
+            .bind(id)
+            .bind(role)
+            .execute(&self.app)
+            .await
+            .unwrap();
+        id
+    }
+
+    /// Memajukan permintaan `request` (status `new`) lewat J1 dengan bukti terikat (KEPUTUSAN-931): konfirmasi
+    /// `witness`, verifikasi `confirmed` oleh Layanan Pelanggan, dan bila `approve` persetujuan Verifikator beserta
+    /// job `car_execute` antre.
+    async fn advance_j1(
+        &self,
+        client: Uuid,
+        owner: &Hr,
+        witness: &Hr,
+        request: Uuid,
+        approve: bool,
+    ) {
+        let cs = self.staff("customer_service").await;
+        let verifier = self.staff("verifier").await;
+        let member: Uuid = sqlx::query_scalar(
+            "SELECT id FROM app.corporate_member WHERE account_id = $1 AND deleted_at IS NULL",
+        )
+        .bind(witness.account_id)
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        let key: Uuid = sqlx::query_scalar(
+            "SELECT data_key_id FROM app.corporate_access_recovery_request WHERE id = $1",
+        )
+        .bind(request)
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        let (peer, verification, approval) = (new_id(), new_id(), new_id());
+        let mut tx = self.app.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO app.corporate_access_recovery_peer_response \
+                 (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response) \
+             VALUES ($1, $2, $3, $4, $5, $6, 'confirm')",
+        )
+        .bind(peer)
+        .bind(request)
+        .bind(owner.account_id)
+        .bind(witness.account_id)
+        .bind(member)
+        .bind(client)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.corporate_access_recovery_verification \
+                 (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, \
+                  outcome, peer_response_id, peer_response, office_phone_called, requester_confirmed_in_person, data_key_id) \
+             VALUES ($1, $2, $3, $4, '00000000-0000-0000-0000-000000000000', $5, 'j1', 'confirmed', $6, 'confirm', \
+                     false, false, $7)",
+        )
+        .bind(verification)
+        .bind(request)
+        .bind(client)
+        .bind(owner.account_id)
+        .bind(cs)
+        .bind(peer)
+        .bind(key)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        for (version, from, to) in [
+            (2, "new", "awaiting_verification"),
+            (3, "awaiting_verification", "verified"),
+        ] {
+            sqlx::query(
+                "INSERT INTO app.corporate_access_recovery_request_status_event \
+                     (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) \
+                 VALUES ($1, $2, $3, $4, $5, 'rs_admin', $6, $7)",
+            )
+            .bind(new_id())
+            .bind(request)
+            .bind(version)
+            .bind(from)
+            .bind(to)
+            .bind(cs)
+            .bind(new_id())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "UPDATE app.corporate_access_recovery_request_state SET status = 'awaiting_verification', version = 2 \
+              WHERE request_id = $1",
+        )
+        .bind(request)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE app.corporate_access_recovery_request_state SET status = 'verified', version = 3, \
+                    verification_id = $2, verification_outcome = 'confirmed' WHERE request_id = $1",
+        )
+        .bind(request)
+        .bind(verification)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        if approve {
+            sqlx::query(
+                "INSERT INTO app.corporate_access_recovery_approval \
+                     (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, \
+                      verified_by, route, outcome, approved_by, registrant_match) \
+                 VALUES ($1, $2, $3, $4, '00000000-0000-0000-0000-000000000000', $5, $6, 'j1', 'confirmed', $7, false)",
+            )
+            .bind(approval)
+            .bind(request)
+            .bind(client)
+            .bind(owner.account_id)
+            .bind(verification)
+            .bind(cs)
+            .bind(verifier)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO app.corporate_access_recovery_request_status_event \
+                     (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) \
+                 VALUES ($1, $2, 4, 'verified', 'approved', 'rs_admin', $3, $4)",
+            )
+            .bind(new_id())
+            .bind(request)
+            .bind(verifier)
+            .bind(new_id())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            sqlx::query(
+                "UPDATE app.corporate_access_recovery_request_state SET status = 'approved', version = 4, \
+                        approval_id = $2 WHERE request_id = $1",
+            )
+            .bind(request)
+            .bind(approval)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO app.job (id, job_type, payload, run_at, status, attempt_count, max_attempts, dedupe_key) \
+                 VALUES ($1, 'corporate_recovery_execute', jsonb_build_object('request_id', $2::text), \
+                         now() + interval '1 day', 'queued', 0, 5, $3)",
+            )
+            .bind(new_id())
+            .bind(request.to_string())
+            .bind(format!("car_execute:{}", request.hyphenated()))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    async fn execute_job_status(&self, request: Uuid) -> String {
+        sqlx::query_scalar("SELECT status FROM app.job WHERE dedupe_key = $1")
+            .bind(format!("car_execute:{}", request.hyphenated()))
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    async fn refusals(&self, client: Uuid) -> usize {
+        self.tenant_events(client)
+            .await
+            .into_iter()
+            .filter(|e| e["outcome_reason_code"] == "peer_not_eligible")
+            .count()
+    }
+}
+
+// trace: `[USER]` Q-06 A (KEPUTUSAN-920), KEPUTUSAN-951, review keamanan 16e605c H-1 (NEGATIF): HR yang diundang
+// SESUDAH permintaan dibuat tidak dapat mengonfirmasi (409 3117, E-04 peer_not_eligible, tanpa baris); lapis DB
+// menolak penyisipan langsung (23514); penolakan oleh HR yang sama tetap diterima (R2.1)
+#[tokio::test]
+async fn hr_invited_after_the_request_cannot_confirm_but_can_reject() {
+    let w = world().await;
+    let client = w.client().await;
+    let owner = w.hr(client, None).await;
+    let request = w.open_request(client, &owner).await;
+    let late = w.hr(client, None).await;
+    let r = w.respond(&late, request, "confirm", Some(10)).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3117"), "{}", r.body);
+    assert!(w.peer_responses(request).await.is_empty());
+    assert_eq!(w.refusals(client).await, 1);
+    // Lapis DB: rs_app menyisipkan konfirmasi dari keanggotaan yang lebih baru dari permintaan.
+    let member: Uuid = sqlx::query_scalar(
+        "SELECT id FROM app.corporate_member WHERE account_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(late.account_id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let e = sqlx::query(
+        "INSERT INTO app.corporate_access_recovery_peer_response \
+             (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'confirm')",
+    )
+    .bind(new_id())
+    .bind(request)
+    .bind(owner.account_id)
+    .bind(late.account_id)
+    .bind(member)
+    .bind(client)
+    .execute(&w.app)
+    .await
+    .unwrap_err();
+    let db = e.as_database_error().unwrap();
+    assert_eq!(
+        (db.code().as_deref(), db.constraint()),
+        (Some("23514"), Some("ck_car_peer_response_witness_tenure"))
+    );
+    let r = w.respond(&late, request, "reject", Some(10)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        w.state(request).await,
+        ("rejected".to_owned(), Some("peer_rejected".to_owned()))
+    );
+}
+
+// trace: rancangan R2.1, review keamanan 16e605c M-1: rekan yang punya permintaan terbuka sendiri (bukan saksi) tetap
+// dapat MENOLAK, dan permintaan berhenti dengan tanda selidiki `peer_rejected` (R2.2)
+#[tokio::test]
+async fn peer_with_own_open_request_can_still_reject() {
+    let w = world().await;
+    let client = w.client().await;
+    let owner = w.hr(client, None).await;
+    let busy = w.hr(client, None).await;
+    let request = w.open_request(client, &owner).await;
+    w.open_request(client, &busy).await;
+    let r = w.respond(&busy, request, "reject", Some(10)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        w.state(request).await,
+        ("rejected".to_owned(), Some("peer_rejected".to_owned()))
+    );
+    assert_eq!(w.refusals(client).await, 0);
+}
+
+// trace: rancangan R2.2, review keamanan 16e605c L-1 (NEGATIF): konfirmasi sesudah `verified` = 409 3005 tanpa baris
+#[tokio::test]
+async fn confirmation_after_verification_is_a_status_conflict() {
+    let w = world().await;
+    let client = w.client().await;
+    let owner = w.hr(client, None).await;
+    let witness = w.hr(client, None).await;
+    let late_peer = w.hr(client, None).await;
+    let request = w.open_request(client, &owner).await;
+    w.advance_j1(client, &owner, &witness, request, false).await;
+    let r = w.respond(&late_peer, request, "confirm", Some(10)).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert_eq!(
+        w.peer_responses(request).await.len(),
+        1,
+        "hanya konfirmasi fixture"
+    );
+    assert_eq!(w.state(request).await.0, "verified");
+}
+
+// trace: rancangan R2.2, KEPUTUSAN-933/947, review kode 16e605c F4: penolakan rekan saat `approved` = `cancelled`
+// `peer_rejected` dan job `car_execute` antre menjadi `cancelled` di transaksi yang sama
+#[tokio::test]
+async fn peer_rejection_of_an_approved_request_cancels_it_and_its_execute_job() {
+    let w = world().await;
+    let client = w.client().await;
+    let owner = w.hr(client, None).await;
+    let witness = w.hr(client, None).await;
+    let other = w.hr(client, None).await;
+    let request = w.open_request(client, &owner).await;
+    w.advance_j1(client, &owner, &witness, request, true).await;
+    assert_eq!(w.execute_job_status(request).await, "queued");
+    let r = w.respond(&other, request, "reject", Some(10)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        w.state(request).await,
+        ("cancelled".to_owned(), Some("peer_rejected".to_owned()))
+    );
+    assert_eq!(w.execute_job_status(request).await, "cancelled");
+}
+
+// trace: rancangan R2.0, KEPUTUSAN-949/952, review kode 16e605c F5 dan keamanan L-2: tiga permintaan yang dihentikan
+// pemilik lewat sesi atau rekan (`owner_session`, `peer_cancelled`, `peer_rejected`) tidak menghabiskan kuota 3 per
+// 30 hari: pengajuan keempat tetap tersimpan
+#[tokio::test]
+async fn owner_and_peer_stops_do_not_consume_the_account_quota() {
+    let w = world_with(true).await;
+    let client = w.client().await;
+    let owner = w.hr(client, None).await;
+    let peer = w.hr(client, None).await;
+    // Tiga pembatalan pemilik lewat sesi (review kode F5), lalu tiga penghentian oleh rekan (L-2).
+    for _ in 0..3 {
+        let mine = w.open_request(client, &owner).await;
+        assert_eq!(w.cancel(&owner, mine).await.status, 200);
+    }
+    for reject in [false, true, false] {
+        let r = w.open_request(client, &owner).await;
+        let resp = if reject {
+            w.respond(&peer, r, "reject", Some(10)).await
+        } else {
+            w.cancel(&peer, r).await
+        };
+        assert_eq!(resp.status, 200, "{}", resp.body);
+    }
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        "/v1/public/corporate-access-recovery-requests",
+        &[],
+        &json!({ "email": owner.email, "requester_name": "Pemilik", "reason_code": "lost_number" }),
+    )
+    .await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.corporate_access_recovery_request WHERE hr_account_id = $1",
+    )
+    .bind(owner.account_id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        n, 7,
+        "pengajuan ketujuh tersimpan (tidak ada yang dihitung kuota)"
+    );
+}
+
+// trace: coding-standards §5.1 (opsional review kode 16e605c): badan jawaban rekan rusak = 422 tanpa efek
+#[tokio::test]
+async fn malformed_peer_response_body_is_422_without_effect() {
+    let w = world().await;
+    let client = w.client().await;
+    let owner = w.hr(client, None).await;
+    let peer = w.hr(client, None).await;
+    let request = w.open_request(client, &owner).await;
+    let r = w.respond(&peer, request, "maybe", Some(10)).await;
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
+    assert!(w.peer_responses(request).await.is_empty());
 }

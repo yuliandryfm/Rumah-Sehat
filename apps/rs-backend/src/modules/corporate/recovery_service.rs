@@ -286,6 +286,8 @@ pub(super) fn repo_error(e: RepoError) -> RecoveryError {
         RepoError::Unavailable => RecoveryError::Unavailable,
         RepoError::OpenRequestExists => RecoveryError::Internal("open_request_exists"),
         RepoError::PeerAlreadyResponded => RecoveryError::StatusConflict,
+        RepoError::WitnessTenure => RecoveryError::SeparationOfDuties,
+        RepoError::ExecuteWaiting => RecoveryError::Internal("execute_waiting"),
         RepoError::Corrupt => RecoveryError::Internal("corrupt_row"),
         RepoError::Database => RecoveryError::Internal("database"),
     }

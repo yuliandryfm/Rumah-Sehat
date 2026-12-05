@@ -17,6 +17,11 @@ pub(super) enum RepoError {
     OpenRequestExists,
     /// Rekan sudah menjawab permintaan ini (`uq_car_peer_response_request_id_hr_account_id`).
     PeerAlreadyResponded,
+    /// Konfirmasi rekan dari keanggotaan yang tidak lebih dulu dari permintaan (`ck_car_peer_response_witness_tenure`,
+    /// KEPUTUSAN-951).
+    WitnessTenure,
+    /// Lantai masa tunggu eksekusi DB (`ck_car_state_execute_waiting`, KEPUTUSAN-942; review DBA 16e605c butir 2).
+    ExecuteWaiting,
     /// Data tersimpan tidak sesuai kode yang dikenal.
     Corrupt,
     /// PostgreSQL tidak terjangkau (503).
@@ -39,6 +44,8 @@ pub(super) fn map_db(e: sqlx::Error) -> RepoError {
     {
         Some("uqp_car_state_open_hr_account_id") => RepoError::OpenRequestExists,
         Some("uq_car_peer_response_request_id_hr_account_id") => RepoError::PeerAlreadyResponded,
+        Some("ck_car_peer_response_witness_tenure") => RepoError::WitnessTenure,
+        Some("ck_car_state_execute_waiting") => RepoError::ExecuteWaiting,
         _ => RepoError::Database,
     }
 }
@@ -47,6 +54,8 @@ pub(super) fn map_db(e: sqlx::Error) -> RepoError {
 pub(super) struct Membership {
     pub(super) member_id: Uuid,
     pub(super) corporate_client_id: Uuid,
+    /// Waktu keanggotaan dibuat (syarat saksi Q-06: sebelum permintaan dibuat, KEPUTUSAN-951).
+    pub(super) created_at: OffsetDateTime,
 }
 
 /// Keanggotaan aktif (belum dihapus lunak) akun `account_id`, dikunci `FOR SHARE` sampai akhir transaksi supaya
@@ -59,7 +68,7 @@ pub(super) async fn lock_active_membership(
 ) -> Result<Option<Membership>, RepoError> {
     sqlx::query_as!(
         Membership,
-        "SELECT id AS member_id, corporate_client_id FROM app.corporate_member \
+        "SELECT id AS member_id, corporate_client_id, created_at FROM app.corporate_member \
           WHERE account_id = $1 AND deleted_at IS NULL \
             FOR SHARE",
         account_id,
@@ -118,9 +127,10 @@ pub(super) async fn has_open_request(
     Ok(n > 0)
 }
 
-/// Permintaan akun sejak `since` yang dihitung kuota: tanpa `closed_abuse` dan tanpa pembatalan pemilik lewat
-/// token atau sesi (`reason_code` `owner_token`/`owner_session`, A32-T13b), supaya penyerang tidak menghabiskan
-/// kuota korban (rancangan R2.0).
+/// Permintaan akun sejak `since` yang dihitung kuota: tanpa `closed_abuse`, tanpa pembatalan pemilik lewat token atau
+/// sesi (`owner_token`/`owner_session`), dan tanpa penghentian oleh HR rekan (`peer_cancelled`/`peer_rejected`),
+/// supaya penyerang maupun rekan jahat tidak menghabiskan kuota korban (rancangan R2.0; keputusan orkestrator review
+/// keamanan 16e605c L-2, OWASP "no lockouts", KEPUTUSAN-952).
 pub(super) async fn counted_requests_since(
     conn: &mut PgConnection,
     account_id: Uuid,
@@ -131,8 +141,8 @@ pub(super) async fn counted_requests_since(
            JOIN app.corporate_access_recovery_request_state s ON s.request_id = r.id \
           WHERE r.hr_account_id = $1 AND r.created_at >= $2 AND s.status <> 'closed_abuse' \
             AND NOT EXISTS (SELECT 1 FROM app.corporate_access_recovery_request_status_event e \
-                             WHERE e.request_id = r.id AND e.to_status = 'cancelled' \
-                               AND e.reason_code IN ('owner_token','owner_session'))",
+                             WHERE e.request_id = r.id AND e.to_status IN ('cancelled','rejected') \
+                               AND e.reason_code IN ('owner_token','owner_session','peer_cancelled','peer_rejected'))",
         account_id,
         since,
     )
@@ -427,6 +437,20 @@ pub(super) async fn open_requests_for_client(
         viewer,
     )
     .fetch_all(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Waktu permintaan `request_id` dibuat (syarat saksi Q-06, KEPUTUSAN-951). Kolom tabel T: tidak berubah.
+pub(super) async fn request_created_at(
+    conn: &mut PgConnection,
+    request_id: Uuid,
+) -> Result<Option<OffsetDateTime>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT created_at FROM app.corporate_access_recovery_request WHERE id = $1",
+        request_id,
+    )
+    .fetch_optional(&mut *conn)
     .await
     .map_err(map_db)
 }

@@ -252,7 +252,7 @@ async fn list_recovery_requests(
         (status = 401, description = "2008: autentikasi ulang diperlukan (login dalam 5 menit terakhir); atau belum login, sesi dicabut, akun/perusahaan nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "3001: permintaan tidak ada, milik perusahaan lain, atau milik Anda sendiri.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3005: permintaan sudah selesai atau sudah Anda jawab. 3117: Anda tidak dapat menjadi saksi (punya permintaan pemulihan terbuka atau baru dipulihkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: permintaan sudah selesai atau sudah Anda jawab. 3005 juga untuk konfirmasi sesudah permintaan terverifikasi. 3117 (hanya konfirmasi): Anda tidak dapat menjadi saksi untuk permintaan ini.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")

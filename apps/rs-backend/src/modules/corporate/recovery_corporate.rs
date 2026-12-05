@@ -8,10 +8,12 @@
 //!   ikut ditampilkan supaya HR yang menemukan ponselnya dapat membatalkan.
 //! - **Jawaban rekan (J1)**: objek dicari lebih dulu dan objek perusahaan lain atau milik pemanggil sendiri dijawab
 //!   `404` `3001` (dicatat `corporate_object`); baru sesudah itu autentikasi ulang diperiksa (`auth_time` ≤ 5 menit,
-//!   bila tidak `401` `2008`, KEPUTUSAN-910/945), sehingga kode 2008 tidak membocorkan keberadaan objek. Rekan wajib
-//!   memenuhi syarat saksi (KEPUTUSAN-905): keanggotaan aktif di perusahaan yang sama (dikunci `FOR SHARE`), tidak
-//!   punya permintaan pemulihan terbuka, dan tidak dipulihkan dalam jendela `recent_recovery_block` (≥ 7 hari);
-//!   bila tidak `409` `3117` (KEPUTUSAN-948). Satu jawaban per rekan per permintaan (UQ, jawaban kedua `409` `3005`).
+//!   bila tidak `401` `2008`, KEPUTUSAN-910/945), sehingga kode 2008 tidak membocorkan keberadaan objek. Semua jawaban
+//!   menuntut keanggotaan aktif di perusahaan yang sama (dikunci `FOR SHARE`). KONFIRMASI saja (R2.1, KEPUTUSAN-905,
+//!   -951) menuntut syarat saksi: keanggotaan dibuat sebelum permintaan (`[USER]` Q-06), tanpa permintaan pemulihan
+//!   terbuka sendiri, dan tidak dipulihkan dalam jendela `recent_recovery_block` (≥ 7 hari); bila tidak `409` `3117`
+//!   (KEPUTUSAN-948); konfirmasi hanya di `new`/`awaiting_verification` (selain itu `409` `3005`). Penolakan tanpa
+//!   syarat saksi (arah aman). Satu jawaban per rekan per permintaan (UQ, jawaban kedua `409` `3005`).
 //!   Penolakan satu rekan menghentikan permintaan seketika: `rejected` `peer_rejected` sebelum disetujui, atau
 //!   `cancelled` `peer_rejected` bila sudah `approved` (KEPUTUSAN-933), job eksekusi antre dibatalkan.
 //! - **Batal lewat sesi**: pemilik (`owner_session`) atau HR rekan (`peer_cancelled`) membatalkan permintaan terbuka
@@ -265,12 +267,29 @@ pub(super) async fn respond_as_peer(
             if !status.is_open() {
                 return Err(RecoveryError::StatusConflict);
             }
-            if repo::has_open_request(conn, me).await.map_err(repo_error)?
-                || repo::executed_since(conn, me, since)
+            if answer == PeerAnswer::Confirm {
+                // Konfirmasi hanya sebelum verifikasi selesai (rancangan R2.2; review keamanan 16e605c L-1).
+                if !matches!(
+                    status,
+                    RecoveryStatus::New | RecoveryStatus::AwaitingVerification
+                ) {
+                    return Err(RecoveryError::StatusConflict);
+                }
+                // Syarat saksi hanya untuk konfirmasi (KEPUTUSAN-905, R2.1; review 16e605c M-1): tanpa permintaan
+                // terbuka sendiri, tidak baru dipulihkan, dan keanggotaan dibuat SEBELUM permintaan (`[USER]` Q-06,
+                // KEPUTUSAN-920/951; dibaca di transaksi yang sama, keanggotaan terkunci FOR SHARE).
+                let request_created_at = repo::request_created_at(conn, request_id)
                     .await
                     .map_err(repo_error)?
-            {
-                return Err(RecoveryError::SeparationOfDuties);
+                    .ok_or(RecoveryError::NotFound)?;
+                if membership.created_at >= request_created_at
+                    || repo::has_open_request(conn, me).await.map_err(repo_error)?
+                    || repo::executed_since(conn, me, since)
+                        .await
+                        .map_err(repo_error)?
+                {
+                    return Err(RecoveryError::SeparationOfDuties);
+                }
             }
             repo::insert_peer_response(
                 conn,

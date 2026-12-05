@@ -54,7 +54,7 @@ SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T da
   ARRAY(SELECT format('%s: %s', v.t, coalesce(g.k, '<kosong>'))
           FROM (VALUES ('corporate_access_recovery_request', 'tg_car_request_reject_truncate,tg_car_request_reject_ud'),
                        ('corporate_access_recovery_request_status_event', 'tg_car_status_event_reject_truncate,tg_car_status_event_reject_ud'),
-                       ('corporate_access_recovery_peer_response', 'tg_car_peer_response_reject_truncate,tg_car_peer_response_reject_ud'),
+                       ('corporate_access_recovery_peer_response', 'tg_car_peer_response_reject_truncate,tg_car_peer_response_reject_ud,tg_car_peer_response_witness_tenure'),
                        ('corporate_access_recovery_verification', 'tg_car_verification_reject_truncate,tg_car_verification_reject_ud'),
                        ('corporate_access_recovery_proof_view', 'tg_car_proof_view_reject_truncate,tg_car_proof_view_reject_ud'),
                        ('corporate_access_recovery_approval', 'tg_car_approval_reject_truncate,tg_car_approval_reject_ud,tg_car_approval_server_time'),
@@ -63,6 +63,21 @@ SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T da
           LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
                               WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) g ON true
          WHERE g.k IS DISTINCT FROM v.harap));
+-- A32-T13b (review DBA 16e605c butir 1): struktur trigger lantai masa tunggu (tgtype 23 = ROW | BEFORE | INSERT |
+-- UPDATE, UPDATE OF status) dan trigger masa keanggotaan saksi (tgtype 7, KEPUTUSAN-951).
+SELECT pg_temp.uji_nol('A32 trigger lantai masa tunggu: BEFORE INSERT OR UPDATE OF status FOR EACH ROW, aktif, fungsi app.fn_car_state_execute_waiting (KEPUTUSAN-942)',
+  ARRAY(SELECT 'trigger tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_trigger g
+     WHERE g.tgrelid = 'app.corporate_access_recovery_request_state'::regclass AND g.tgname = 'tg_car_state_execute_waiting'
+       AND g.tgenabled = 'O' AND g.tgtype = 23 AND g.tgnargs = 0
+       AND g.tgattr::text = (SELECT attnum::text FROM pg_attribute WHERE attrelid = 'app.corporate_access_recovery_request_state'::regclass AND attname = 'status')
+       AND g.tgfoid = to_regprocedure('app.fn_car_state_execute_waiting()'))));
+SELECT pg_temp.uji_nol('A32 trigger masa keanggotaan saksi: BEFORE INSERT FOR EACH ROW (syarat confirm di fungsi), aktif, fungsi app.fn_car_peer_response_witness_tenure (KEPUTUSAN-951)',
+  ARRAY(SELECT 'trigger tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_trigger g
+     WHERE g.tgrelid = 'app.corporate_access_recovery_peer_response'::regclass AND g.tgname = 'tg_car_peer_response_witness_tenure'
+       AND g.tgenabled = 'O' AND g.tgtype = 7 AND g.tgnargs = 0
+       AND g.tgfoid = to_regprocedure('app.fn_car_peer_response_witness_tenure()'))));
 -- tgtype 7 = ROW | BEFORE | INSERT (pola A13 jam server).
 SELECT pg_temp.uji_nol('A32 trigger jam server persetujuan: BEFORE INSERT FOR EACH ROW, aktif, tanpa argumen, fungsi app.fn_car_approval_server_time (KEPUTUSAN-931)',
   ARRAY(SELECT 'trigger tidak sesuai' WHERE NOT EXISTS (
@@ -123,11 +138,12 @@ INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status
 INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES
   ('00000000-0000-7000-8000-0000000a3221', 'PT Pemulihan Satu', 'NIB-A32-1', 'NPWP-A32-1', 'Jl. Uji 1', '0210003201', 'active', 'self_registered'),
   ('00000000-0000-7000-8000-0000000a3222', 'PT Pemulihan Dua', 'NIB-A32-2', 'NPWP-A32-2', 'Jl. Uji 2', '0210003202', 'active', 'self_registered');
-INSERT INTO app.corporate_member (id, account_id, corporate_client_id) VALUES
-  ('00000000-0000-7000-8000-0000000a3231', '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3221'),
-  ('00000000-0000-7000-8000-0000000a3232', '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3221'),
-  ('00000000-0000-7000-8000-0000000a3233', '00000000-0000-7000-8000-0000000a3203', '00000000-0000-7000-8000-0000000a3222'),
-  ('00000000-0000-7000-8000-0000000a3234', '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3221');
+-- Keanggotaan dibuat sehari sebelum permintaan (saksi konfirmasi wajib keanggotaan lebih dulu, KEPUTUSAN-951).
+INSERT INTO app.corporate_member (id, account_id, corporate_client_id, created_at) VALUES
+  ('00000000-0000-7000-8000-0000000a3231', '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3221', now() - interval '1 day'),
+  ('00000000-0000-7000-8000-0000000a3232', '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3221', now() - interval '1 day'),
+  ('00000000-0000-7000-8000-0000000a3233', '00000000-0000-7000-8000-0000000a3203', '00000000-0000-7000-8000-0000000a3222', now() - interval '1 day'),
+  ('00000000-0000-7000-8000-0000000a3234', '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3221', now() - interval '1 day');
 INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) VALUES
   ('00000000-0000-7000-8000-0000000a3241', 'identity_document', 'a32-objek-1', 'corporate_document', 'application/pdf', 10, decode(repeat('b1', 32), 'hex'), now()),
   ('00000000-0000-7000-8000-0000000a3244', 'identity_document', 'a32-objek-2', 'corporate_document', 'application/pdf', 10, decode(repeat('b2', 32), 'hex'), now());
@@ -321,6 +337,14 @@ SELECT pg_temp.uji_boleh('A32 rekan perusahaan sama mengonfirmasi, rekan lain me
                '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3232', '00000000-0000-7000-8000-0000000a3221', 'confirm'),
               ('00000000-0000-7000-8000-0000000a3282', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
                '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3234', '00000000-0000-7000-8000-0000000a3221', 'reject')$q$, 2);
+-- KEPUTUSAN-951 (review keamanan 16e605c H-1, Q-06): keanggotaan saksi yang dibuat tidak lebih dulu dari permintaan
+-- ditolak trigger untuk konfirmasi; penolakan tetap boleh.
+SELECT pg_temp.uji_tolak('A32 NEG konfirmasi dari keanggotaan yang dibuat sesudah permintaan (trigger masa keanggotaan saksi)', 'rs_migration',
+  $q$UPDATE app.corporate_member SET created_at = now() + interval '1 second' WHERE id = '00000000-0000-7000-8000-0000000a3234';
+     INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+       VALUES ('00000000-0000-7000-8000-0000000a3289', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3234', '00000000-0000-7000-8000-0000000a3221', 'confirm')$q$,
+  '23514', '^ck_car_peer_response_witness_tenure:');
 SELECT pg_temp.uji_tolak('A32 NEG pemohon menjawab permintaannya sendiri', 'rs_api',
   $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
        VALUES ('00000000-0000-7000-8000-0000000a3283', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
@@ -802,6 +826,24 @@ SELECT pg_temp.uji_tolak('A32 NEG proyeksi closed_abuse dengan approval_id (CHEC
      UPDATE app.corporate_access_recovery_request_state SET status = 'approved', version = 4, approval_id = '00000000-0000-7000-8000-0000000a32b5' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
      UPDATE app.corporate_access_recovery_request_state SET status = 'closed_abuse', version = 5 WHERE request_id = '00000000-0000-7000-8000-0000000a3252'$q$,
   '23514', 'ck_car_state_evidence');
+-- Review DBA 16e605c butir 1 (NEGATIF batas): persetujuan berumur 23 jam 59 menit tetap ditolak lantai masa tunggu.
+SELECT pg_temp.uji_boleh('A32 fixture: pemilik memundurkan created_at persetujuan 32b5 menjadi 23 jam 59 menit lalu', 'rs_migration',
+  $q$ALTER TABLE app.corporate_access_recovery_approval DISABLE TRIGGER tg_car_approval_reject_ud;
+     UPDATE app.corporate_access_recovery_approval SET created_at = now() - interval '23 hours 59 minutes' WHERE id = '00000000-0000-7000-8000-0000000a32b5';
+     ALTER TABLE app.corporate_access_recovery_approval ENABLE TRIGGER tg_car_approval_reject_ud$q$);
+SELECT pg_temp.uji_tolak('A32 NEG eksekusi 23 jam 59 menit sesudah persetujuan (lantai 24 jam)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e1', '00000000-0000-7000-8000-0000000a3252', 2, 'new', 'awaiting_verification', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f1'),
+              ('00000000-0000-7000-8000-0000000a32e2', '00000000-0000-7000-8000-0000000a3252', 3, 'awaiting_verification', 'verified', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f2'),
+              ('00000000-0000-7000-8000-0000000a32e3', '00000000-0000-7000-8000-0000000a3252', 4, 'verified', 'approved', 'rs_admin', '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a32f3');
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e4', '00000000-0000-7000-8000-0000000a3252', 5, 'approved', 'executed', 'system', '00000000-0000-7000-8000-0000000a32f4');
+     UPDATE app.corporate_access_recovery_request_state SET status = 'awaiting_verification', version = 2 WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state
+        SET status = 'verified', version = 3, verification_id = '00000000-0000-7000-8000-0000000a3295', verification_outcome = 'confirmed' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'approved', version = 4, approval_id = '00000000-0000-7000-8000-0000000a32b5' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'executed', version = 5 WHERE request_id = '00000000-0000-7000-8000-0000000a3252'$q$,
+  '23514', '^ck_car_state_execute_waiting:');
 -- Positif: persetujuan berumur lebih dari 24 jam (dimundurkan pemilik dengan trigger penolak dimatikan sesaat;
 -- hanya fixture, aplikasi tidak dapat melakukannya) boleh dieksekusi.
 SELECT pg_temp.uji_boleh('A32 fixture: pemilik memundurkan created_at persetujuan 32b5 menjadi 25 jam lalu', 'rs_migration',
