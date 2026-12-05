@@ -4,8 +4,11 @@
 //!
 //! Permukaan sengaja sempit: tipe ini hanya menyediakan operasi daftar tertutup ADR-030 butir 3 (buat pengguna
 //! tanpa kredensial dengan atribut `rs_intent_id`, cari menurut atribut, baca keadaan pengguna, kirim email aksi,
-//! nonaktifkan, akhiri sesi, hapus). Reset password, hapus kredensial, ubah email/username/atribut, pemetaan
-//! peran, grup, dan impersonation tidak punya metode.
+//! nonaktifkan, akhiri sesi, hapus) ditambah metode reset faktor WhatsApp amandemen ADR-030 2026-12-05 (A32-T14 B4,
+//! rancangan A32-T14 §2.5): baca representasi utuh, PUT atribut daftar izin (tanpa `enabled`/email/username/nama),
+//! baca dan hapus kredensial menurut ID, baca sesi, baca status brute force. Reset password, ubah
+//! email/username, pemetaan peran, grup, dan impersonation tidak punya metode. Bentuk panggilan reset dibekukan
+//! `infra/keycloak/test/kontrak-reset-wa.json` (KEPUTUSAN-992).
 //!
 //! Endpoint (kode sumber `UserResource` Keycloak 26.8.2, SRC-672, dan `UsersResource.getUsers`, SRC-852; pencarian
 //! atribut `q=<nama>:<nilai>` dan `briefRepresentation=false` mengembalikan `attributes`, diamati
@@ -16,26 +19,41 @@
 //! - `PUT .../users/{id}/execute-actions-email?lifespan=<detik>` (204).
 //! - `PUT .../users/{id}` `{"enabled":false}` (204), `POST .../users/{id}/logout` (204), `DELETE .../users/{id}`.
 //!
-//! Isi jawaban yang memuat data pribadi (email, username, nama) tidak pernah diuraikan ke tipe Rust: hanya `id`,
-//! `enabled`, atribut `rs_intent_id`, dan jenis kredensial.
+//! - Reset (SRC-1721 `UserResource` 26.8.2): `PUT .../users/{id}` `{"attributes":..,"requiredActions":[]}` (204),
+//!   `GET .../users/{id}/sessions` (200, hanya `id` dibaca), `DELETE .../users/{id}/credentials/{credentialId}`
+//!   (204); SRC-1724 `AttackDetectionResource`: `GET /admin/realms/{realm}/attack-detection/brute-force/users/{id}`.
+//!
+//! Isi jawaban yang memuat data pribadi (email, username, nama, nomor, IP) tidak pernah diuraikan ke field tipe
+//! Rust: hanya `id`, `enabled`, atribut, jenis dan ID kredensial, ID sesi, dan angka brute force. Representasi utuh
+//! untuk diff reset hanya disimpan di [`Sensitive`] ([`KcUserSnapshot`]).
 
 use super::domain::IdpRealm;
-use super::idp_domain::{ActivationPlan, INTENT_ATTRIBUTE, KcUserFacts};
+use super::idp_domain::{
+    ActivationPlan, INTENT_ATTRIBUTE, KcUserFacts, ResetPending, WA_PHONE_ATTRIBUTE,
+    WA_PHONE_PENDING_ATTRIBUTE, WA_RESET_PENDING_ATTRIBUTE,
+};
 use super::keycloak::{
     InvalidKeycloakAddress, KeycloakAddress, KeycloakClient, KeycloakError, RealmCredential,
     valid_user_id,
 };
-use foundation::{Clock, Uuid};
+use foundation::{Clock, Sensitive, Uuid};
 use http::{Method, StatusCode};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::time::Duration;
 
-/// Panggilan Admin REST terbanyak dalam satu job IdP: `idp_delete_orphan` = cari menurut atribut + pengguna +
-/// kredensial + hapus (`idp_create_user` 3, `idp_send_activation` 3, `idp_disable_user` 2). Dipakai validasi sewa
-/// saat start ([`super::idp_config::IdpWorkerConfig::load`]).
-pub const MAX_ADMIN_CALLS_PER_JOB: u64 = 4;
+/// Panggilan Admin REST terbanyak dalam satu job IdP. Sejak A32-T14 B4 terbanyak `idp_reset_wa_factor` (rancangan
+/// A32-T14 §2.5; jumlah `maks_per_job` di `infra/keycloak/test/kontrak-reset-wa.json`): GET pengguna awal dan
+/// verifikasi (2), GET kredensial (1), PUT atribut (1), GET sesi sesudah PUT dan verifikasi (2), DELETE kredensial
+/// kode pemulihan (1), logout dengan 3 percobaan ulang cepat (4), status brute force (1) = 12. Jenis lain:
+/// `idp_delete_orphan` 4, `idp_create_user` 3, `idp_send_activation` 3, `idp_disable_user` 2. Dipakai validasi sewa
+/// saat start ([`super::idp_config::IdpWorkerConfig::load`]); handler reset (B5b) tidak boleh melampauinya.
+pub const MAX_ADMIN_CALLS_PER_JOB: u64 = 12;
+
+/// Jeda terlama di dalam satu job (detik): percobaan ulang logout cepat 2 + 4 + 8 detik sebelum job dikembalikan
+/// `Retry` (rancangan A32-T14 §2.5 langkah 7, review keamanan S-13). Ikut dihitung validasi sewa.
+pub const MAX_IN_JOB_WAIT_SECS: u64 = 14;
 
 /// Pengiriman HTTP terbanyak per panggilan Admin REST (`KeycloakClient::admin_call`): token + panggilan, diulang
 /// sekali bila 401; masing-masing dibatasi batas waktu klien.
@@ -75,8 +93,183 @@ struct KcUser {
 
 #[derive(Deserialize)]
 struct KcCredential {
+    id: String,
     #[serde(rename = "type")]
     kind: String,
+}
+
+/// Satu kredensial pengguna: ID (untuk `DELETE credentials/{id}`) dan jenis. Tanpa label atau data rahasia.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KcCredentialRef {
+    /// `id` kredensial (aman untuk path).
+    pub id: String,
+    /// `type` (`password`, `otp`, ...).
+    pub kind: String,
+}
+
+#[derive(Deserialize)]
+struct KcSession {
+    id: String,
+}
+
+/// Status brute force pengguna (`GET attack-detection/brute-force/users/{id}`, SRC-1724). Tanpa `lastIPFailure`
+/// (alamat IP tidak diuraikan).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BruteForceStatus {
+    /// Terkunci (sementara atau permanen) menurut catatan kegagalan.
+    pub disabled: bool,
+    /// `numFailures`.
+    pub num_failures: i64,
+    /// `numSecondaryAuthFailures`.
+    pub num_secondary_auth_failures: i64,
+    /// `numTemporaryLockouts`.
+    pub num_temporary_lockouts: i64,
+    /// `failedLoginNotBefore`; `i64::MAX` (`Long.MAX_VALUE`) untuk penguncian permanen (SRC-1724).
+    pub failed_login_not_before: i64,
+}
+
+impl BruteForceStatus {
+    /// Terkunci permanen: `disabled` dengan `failedLoginNotBefore == Long.MAX_VALUE` (rancangan A32-T14 §2.5, B7c).
+    pub fn permanently_locked(&self) -> bool {
+        self.disabled && self.failed_login_not_before == i64::MAX
+    }
+}
+
+/// Representasi `GET users/{id}` utuh untuk reset faktor WhatsApp (rancangan A32-T14 §2.5 langkah 1): disimpan di
+/// memori untuk badan PUT daftar izin dan diff verifikasi (B5b). Isi pribadi (email, username, nama, nomor) hanya di
+/// [`Sensitive`]; `Debug` hanya `enabled` dan nama atribut.
+pub struct KcUserSnapshot {
+    enabled: bool,
+    attributes: BTreeMap<String, Vec<String>>,
+    raw: Sensitive<serde_json::Value>,
+}
+
+impl fmt::Debug for KcUserSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KcUserSnapshot")
+            .field("enabled", &self.enabled)
+            .field(
+                "attribute_names",
+                &self.attributes.keys().collect::<Vec<_>>(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+impl KcUserSnapshot {
+    fn parse(body: &[u8]) -> Result<Self, KeycloakError> {
+        let raw: serde_json::Value =
+            serde_json::from_slice(body).map_err(|_| KeycloakError::Json)?;
+        let user: KcUser = serde_json::from_value(raw.clone()).map_err(|_| KeycloakError::Json)?;
+        if !valid_user_id(&user.id) {
+            return Err(KeycloakError::Json);
+        }
+        Ok(Self {
+            enabled: user.enabled,
+            attributes: user.attributes,
+            raw: Sensitive::new(raw),
+        })
+    }
+
+    /// `enabled`.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Representasi utuh (memuat data pribadi; hanya untuk perbandingan di memori, B5b).
+    pub fn raw(&self) -> &Sensitive<serde_json::Value> {
+        &self.raw
+    }
+
+    /// Email akun di Keycloak; `None` bila tidak ada atau kosong.
+    pub(super) fn email(&self) -> Option<Sensitive<String>> {
+        self.raw
+            .expose()
+            .get("email")
+            .and_then(serde_json::Value::as_str)
+            .filter(|e| !e.is_empty())
+            .map(|e| Sensitive::new(e.to_string()))
+    }
+
+    fn values(&self, name: &str) -> Vec<String> {
+        self.attributes.get(name).cloned().unwrap_or_default()
+    }
+
+    /// Fakta prasyarat dari representasi ini dan daftar kredensialnya.
+    pub fn facts(&self, credentials: &[KcCredentialRef]) -> KcUserFacts {
+        KcUserFacts {
+            intent_attribute: self.values(INTENT_ATTRIBUTE),
+            credential_types: credentials.iter().map(|c| c.kind.clone()).collect(),
+            enabled: self.enabled,
+            wa_verified: self
+                .values(WA_PHONE_ATTRIBUTE)
+                .iter()
+                .any(|v| !v.is_empty()),
+            reset_pending: ResetPending::from_values(&self.values(WA_RESET_PENDING_ATTRIBUTE)),
+        }
+    }
+}
+
+/// Kunci puncak satu-satunya di badan `PUT users/{id}` reset faktor WhatsApp (daftar izin, review keamanan S-2;
+/// dibekukan `infra/keycloak/test/kontrak-reset-wa.json`, KEPUTUSAN-992). `enabled`, `email`, `emailVerified`,
+/// `username`, `firstName`, `lastName`, `credentials`, dan `id` tidak pernah dikirim: `enabled: true` menghapus
+/// catatan brute force dan dapat mengaktifkan kembali pengguna yang baru dinonaktifkan (SRC-1721).
+pub const RESET_BODY_KEYS: [&str; 2] = ["attributes", "requiredActions"];
+
+/// Atribut yang dihapus reset (nomor terverifikasi dan nomor calon).
+pub const RESET_REMOVED_ATTRIBUTES: [&str; 2] = [WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE];
+
+/// Badan PUT reset dari daftar izin (rancangan A32-T14 §2.5, KEPUTUSAN-987): semua atribut yang terlihat di GET
+/// awal, dikurangi [`RESET_REMOVED_ATTRIBUTES`], ditambah `rs_wa_reset_pending = [intent]`, serta
+/// `requiredActions: []`. Atribut lain (termasuk `rs_intent_id` dan atribut read-only) dikirim apa adanya supaya tidak
+/// terhapus oleh `profile.update(removeAttributes = true)` (SRC-1721, SRC-1722).
+fn reset_body(current: &KcUserSnapshot, intent: Uuid) -> Result<serde_json::Value, KeycloakError> {
+    let mut attributes = serde_json::Map::new();
+    for (name, values) in &current.attributes {
+        if RESET_REMOVED_ATTRIBUTES.contains(&name.as_str()) || name == WA_RESET_PENDING_ATTRIBUTE {
+            continue;
+        }
+        attributes.insert(name.clone(), serde_json::json!(values));
+    }
+    attributes.insert(
+        WA_RESET_PENDING_ATTRIBUTE.to_string(),
+        serde_json::json!([intent.hyphenated().to_string()]),
+    );
+    let body = serde_json::json!({
+        "attributes": attributes,
+        "requiredActions": [],
+    });
+    check_reset_body(&body, intent)?;
+    Ok(body)
+}
+
+/// Penjaga terakhir sebelum PUT reset dikirim: kunci puncak tepat [`RESET_BODY_KEYS`], `requiredActions` kosong,
+/// tanpa atribut nomor, dan `rs_wa_reset_pending` tepat `[intent]`. Selain itu [`KeycloakError::UnsafeRequest`] tanpa
+/// panggilan.
+fn check_reset_body(body: &serde_json::Value, intent: Uuid) -> Result<(), KeycloakError> {
+    let refused = KeycloakError::UnsafeRequest;
+    let obj = body.as_object().ok_or(refused)?;
+    let keys_ok =
+        obj.len() == RESET_BODY_KEYS.len() && RESET_BODY_KEYS.iter().all(|k| obj.contains_key(*k));
+    let actions_ok = obj
+        .get("requiredActions")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(Vec::is_empty);
+    let attrs = obj
+        .get("attributes")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(refused)?;
+    let removed_ok = RESET_REMOVED_ATTRIBUTES
+        .iter()
+        .all(|a| !attrs.contains_key(*a));
+    let pending_ok = attrs.get(WA_RESET_PENDING_ATTRIBUTE)
+        == Some(&serde_json::json!([intent.hyphenated().to_string()]));
+    if keys_ok && actions_ok && removed_ok && pending_ok {
+        Ok(())
+    } else {
+        Err(refused)
+    }
 }
 
 fn status(reply_status: StatusCode, ok: StatusCode) -> Result<(), KeycloakError> {
@@ -206,46 +399,163 @@ impl IdpUserAdmin {
         }
     }
 
-    /// Keadaan pengguna (`None` bila tidak ada).
+    /// `GET` yang mengembalikan badan 200, `None` untuk 404.
+    async fn get_optional(
+        &self,
+        realm: IdpRealm,
+        path: &str,
+        clock: &dyn Clock,
+    ) -> Result<Option<Vec<u8>>, KeycloakError> {
+        let reply = self.call(realm, Method::GET, path, None, clock).await?;
+        match status(reply.status, StatusCode::OK) {
+            Ok(()) => Ok(Some(reply.body.to_vec())),
+            Err(KeycloakError::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Keadaan pengguna (`None` bila tidak ada): [`Self::user_full`] + [`Self::credentials`].
     pub async fn user_facts(
         &self,
         realm: IdpRealm,
         user_id: &str,
         clock: &dyn Clock,
     ) -> Result<Option<KcUserFacts>, KeycloakError> {
+        let Some(user) = self.user_full(realm, user_id, clock).await? else {
+            return Ok(None);
+        };
+        let Some(creds) = self.credentials(realm, user_id, clock).await? else {
+            return Ok(None);
+        };
+        Ok(Some(user.facts(&creds)))
+    }
+
+    /// `GET users/{id}`: representasi utuh di memori ([`KcUserSnapshot`]); `None` bila tidak ada.
+    pub async fn user_full(
+        &self,
+        realm: IdpRealm,
+        user_id: &str,
+        clock: &dyn Clock,
+    ) -> Result<Option<KcUserSnapshot>, KeycloakError> {
         let path = Self::user_path(realm, user_id)?;
-        let reply = self.call(realm, Method::GET, &path, None, clock).await?;
-        match status(reply.status, StatusCode::OK) {
-            Ok(()) => {}
-            Err(KeycloakError::NotFound) => return Ok(None),
-            Err(e) => return Err(e),
+        match self.get_optional(realm, &path, clock).await? {
+            Some(body) => Ok(Some(KcUserSnapshot::parse(&body)?)),
+            None => Ok(None),
         }
-        let user: KcUser = serde_json::from_slice(&reply.body).map_err(|_| KeycloakError::Json)?;
-        let reply = self
-            .call(
-                realm,
-                Method::GET,
-                &format!("{path}/credentials"),
-                None,
-                clock,
-            )
-            .await?;
-        match status(reply.status, StatusCode::OK) {
-            Ok(()) => {}
-            Err(KeycloakError::NotFound) => return Ok(None),
-            Err(e) => return Err(e),
-        }
+    }
+
+    /// `GET users/{id}/credentials`: ID dan jenis saja; `None` bila pengguna tidak ada. ID yang tidak aman untuk
+    /// path = jawaban tidak sah.
+    pub async fn credentials(
+        &self,
+        realm: IdpRealm,
+        user_id: &str,
+        clock: &dyn Clock,
+    ) -> Result<Option<Vec<KcCredentialRef>>, KeycloakError> {
+        let path = format!("{}/credentials", Self::user_path(realm, user_id)?);
+        let Some(body) = self.get_optional(realm, &path, clock).await? else {
+            return Ok(None);
+        };
         let creds: Vec<KcCredential> =
-            serde_json::from_slice(&reply.body).map_err(|_| KeycloakError::Json)?;
-        Ok(Some(KcUserFacts {
-            intent_attribute: user
-                .attributes
-                .get(INTENT_ATTRIBUTE)
-                .cloned()
-                .unwrap_or_default(),
-            credential_types: creds.into_iter().map(|c| c.kind).collect(),
-            enabled: user.enabled,
-        }))
+            serde_json::from_slice(&body).map_err(|_| KeycloakError::Json)?;
+        creds
+            .into_iter()
+            .map(|c| {
+                if valid_user_id(&c.id) {
+                    Ok(KcCredentialRef {
+                        id: c.id,
+                        kind: c.kind,
+                    })
+                } else {
+                    Err(KeycloakError::Json)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+
+    /// `PUT users/{id}` reset faktor WhatsApp dengan badan daftar izin dari representasi `current` (rancangan
+    /// A32-T14 §2.5 langkah 3, KEPUTUSAN-987). Badan diperiksa [`RESET_BODY_KEYS`] sebelum dikirim.
+    pub async fn put_reset_attributes(
+        &self,
+        realm: IdpRealm,
+        user_id: &str,
+        current: &KcUserSnapshot,
+        intent: Uuid,
+        clock: &dyn Clock,
+    ) -> Result<(), KeycloakError> {
+        let path = Self::user_path(realm, user_id)?;
+        let body =
+            serde_json::to_vec(&reset_body(current, intent)?).map_err(|_| KeycloakError::Json)?;
+        let reply = self
+            .call(realm, Method::PUT, &path, Some(body), clock)
+            .await?;
+        status(reply.status, StatusCode::NO_CONTENT)
+    }
+
+    /// `DELETE users/{id}/credentials/{credentialId}` (204). Kredensial atau pengguna tidak ada =
+    /// [`KeycloakError::NotFound`]; keputusan idempotensi milik handler (B5b).
+    pub async fn delete_credential(
+        &self,
+        realm: IdpRealm,
+        user_id: &str,
+        credential_id: &str,
+        clock: &dyn Clock,
+    ) -> Result<(), KeycloakError> {
+        if !valid_user_id(credential_id) {
+            return Err(KeycloakError::NotFound);
+        }
+        let path = format!(
+            "{}/credentials/{credential_id}",
+            Self::user_path(realm, user_id)?
+        );
+        let reply = self.call(realm, Method::DELETE, &path, None, clock).await?;
+        status(reply.status, StatusCode::NO_CONTENT)
+    }
+
+    /// `GET users/{id}/sessions` (sesi online): ID sesi saja; `None` bila pengguna tidak ada.
+    pub async fn sessions(
+        &self,
+        realm: IdpRealm,
+        user_id: &str,
+        clock: &dyn Clock,
+    ) -> Result<Option<Vec<String>>, KeycloakError> {
+        let path = format!("{}/sessions", Self::user_path(realm, user_id)?);
+        let Some(body) = self.get_optional(realm, &path, clock).await? else {
+            return Ok(None);
+        };
+        let sessions: Vec<KcSession> =
+            serde_json::from_slice(&body).map_err(|_| KeycloakError::Json)?;
+        sessions
+            .into_iter()
+            .map(|s| {
+                if valid_user_id(&s.id) {
+                    Ok(s.id)
+                } else {
+                    Err(KeycloakError::Json)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+
+    /// `GET attack-detection/brute-force/users/{id}` (SRC-1724; `requireView`, izin token worker diuji B7b).
+    pub async fn brute_force_status(
+        &self,
+        realm: IdpRealm,
+        user_id: &str,
+        clock: &dyn Clock,
+    ) -> Result<BruteForceStatus, KeycloakError> {
+        if !valid_user_id(user_id) {
+            return Err(KeycloakError::NotFound);
+        }
+        let path = format!(
+            "/admin/realms/{}/attack-detection/brute-force/users/{user_id}",
+            realm.as_str()
+        );
+        let reply = self.call(realm, Method::GET, &path, None, clock).await?;
+        status(reply.status, StatusCode::OK)?;
+        serde_json::from_slice(&reply.body).map_err(|_| KeycloakError::Json)
     }
 
     /// `execute-actions-email` dengan susunan aksi dan masa berlaku dari [`ActivationPlan`] (ditetapkan kode,
@@ -310,5 +620,140 @@ impl IdpUserAdmin {
             Err(KeycloakError::NotFound) => Ok(()),
             other => other,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foundation::new_id;
+    use serde_json::json;
+
+    fn snapshot() -> KcUserSnapshot {
+        let rep = json!({
+            "id": "0f0e0d0c-0000-4000-8000-000000000001", "username": "hr@contoh.invalid",
+            "email": "hr@contoh.invalid", "emailVerified": true, "firstName": "A", "lastName": "B",
+            "enabled": true, "requiredActions": ["UPDATE_PASSWORD"],
+            "attributes": {
+                "rs_intent_id": ["0f0e0d0c-0000-4000-8000-000000000002"],
+                "rs_wa_phone": ["6281299990001"], "rs_wa_phone_pending": ["6281299990002"],
+                "rs_wa_reset_pending": ["0f0e0d0c-0000-4000-8000-000000000003"],
+                "rs_wa_recovery_bound_at": ["2026-01-01T00:00:00Z"]
+            }
+        });
+        KcUserSnapshot::parse(&serde_json::to_vec(&rep).unwrap()).unwrap()
+    }
+
+    // trace: rancangan A32-T14 §2.5, §9 B4, review keamanan S-2, KEPUTUSAN-987 (NEGATIF): badan PUT reset hanya
+    // `attributes` + `requiredActions: []`; penjaga menolak badan yang memuat `enabled`, `email`, `username`, nama,
+    // `emailVerified`, `credentials`, `id`, aksi tingkat pengguna, atribut nomor, atau penanda niat lain.
+    // Merah dulu: cadangan/review/a32t14-2-b4-kontrak-merah.log
+    #[test]
+    fn reset_body_is_an_allowlist_and_the_guard_refuses_anything_else() {
+        let intent = new_id();
+        let body = reset_body(&snapshot(), intent).unwrap();
+        let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+        assert_eq!(keys, vec!["attributes", "requiredActions"]);
+        assert_eq!(body["requiredActions"], json!([]));
+        let attrs = body["attributes"].as_object().unwrap();
+        assert!(!attrs.contains_key("rs_wa_phone") && !attrs.contains_key("rs_wa_phone_pending"));
+        assert_eq!(
+            attrs["rs_wa_reset_pending"],
+            json!([intent.hyphenated().to_string()])
+        );
+        assert_eq!(
+            attrs["rs_intent_id"],
+            json!(["0f0e0d0c-0000-4000-8000-000000000002"])
+        );
+        assert_eq!(check_reset_body(&body, intent), Ok(()));
+        for k in [
+            "enabled",
+            "email",
+            "emailVerified",
+            "username",
+            "firstName",
+            "lastName",
+            "credentials",
+            "id",
+            "federatedIdentities",
+        ] {
+            let mut b = body.clone();
+            b[k] = json!(true);
+            assert_eq!(
+                check_reset_body(&b, intent),
+                Err(KeycloakError::UnsafeRequest),
+                "{k}"
+            );
+        }
+        let mut b = body.clone();
+        b["requiredActions"] = json!(["UPDATE_PASSWORD"]);
+        assert_eq!(
+            check_reset_body(&b, intent),
+            Err(KeycloakError::UnsafeRequest)
+        );
+        let mut b = body.clone();
+        b.as_object_mut().unwrap().remove("requiredActions");
+        assert_eq!(
+            check_reset_body(&b, intent),
+            Err(KeycloakError::UnsafeRequest)
+        );
+        for attr in ["rs_wa_phone", "rs_wa_phone_pending"] {
+            let mut b = body.clone();
+            b["attributes"][attr] = json!(["6281299990009"]);
+            assert_eq!(
+                check_reset_body(&b, intent),
+                Err(KeycloakError::UnsafeRequest),
+                "{attr}"
+            );
+        }
+        assert_eq!(
+            check_reset_body(&body, new_id()),
+            Err(KeycloakError::UnsafeRequest)
+        );
+        assert_eq!(
+            check_reset_body(&json!([]), intent),
+            Err(KeycloakError::UnsafeRequest)
+        );
+    }
+
+    // trace: rancangan A32-T14 §3.1, §9 B4: fakta reset hanya keberadaan nomor; `rs_wa_reset_pending` bukan tepat satu
+    // UUID kanonik = Invalid (gagal-tertutup); `Debug` snapshot dan fakta tanpa nomor/email
+    #[test]
+    fn snapshot_facts_hold_presence_only() {
+        let s = snapshot();
+        let creds = vec![KcCredentialRef {
+            id: "c1".into(),
+            kind: "password".into(),
+        }];
+        let f = s.facts(&creds);
+        assert!(f.wa_verified && f.has_password() && f.enabled);
+        assert_eq!(
+            f.reset_pending,
+            ResetPending::Intent(Uuid::parse_str("0f0e0d0c-0000-4000-8000-000000000003").unwrap())
+        );
+        for dbg in [format!("{s:?}"), format!("{f:?}")] {
+            assert!(
+                !dbg.contains("62812999900") && !dbg.contains("contoh.invalid"),
+                "{dbg}"
+            );
+        }
+        let v = |xs: &[&str]| xs.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert_eq!(ResetPending::from_values(&[]), ResetPending::Absent);
+        for bad in [
+            v(&["bukan-uuid"]),
+            v(&["0F0E0D0C-0000-4000-8000-000000000003"]),
+            v(&["0f0e0d0c000040008000000000000003"]),
+            v(&[
+                "0f0e0d0c-0000-4000-8000-000000000003",
+                "0f0e0d0c-0000-4000-8000-000000000004",
+            ]),
+        ] {
+            assert_eq!(
+                ResetPending::from_values(&bad),
+                ResetPending::Invalid,
+                "{bad:?}"
+            );
+        }
+        assert_eq!(s.email().unwrap().expose(), "hr@contoh.invalid");
     }
 }

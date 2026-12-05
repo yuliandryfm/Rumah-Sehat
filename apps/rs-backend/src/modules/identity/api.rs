@@ -55,7 +55,8 @@ pub use super::idp_config::{
 };
 pub use super::idp_domain::{
     HR_ACTIVATION_ACTIONS, HR_ACTIVATION_LIFESPAN_SECONDS, INTENT_ATTRIBUTE, IdpJobKind,
-    IntentPurpose, IntentStatus, PAYLOAD_INTENT_KEY, Refusal,
+    IntentPurpose, IntentStatus, KcUserFacts, PAYLOAD_INTENT_KEY, Refusal, ResetPending,
+    WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE, WA_RESET_PENDING_ATTRIBUTE,
 };
 pub use super::idp_repo::RepoError as IntentRepoError;
 pub use super::idp_service::{
@@ -66,7 +67,9 @@ pub use super::idp_worker::{
     IdpWorker, InvalidIdpWorkerConfig, PROVISIONING_FAILED_REASON, idp_job_types, run_idp_worker,
 };
 pub use super::idp_worker_client::{
-    CreateOutcome, HTTP_SENDS_PER_ADMIN_CALL, IdpUserAdmin, MAX_ADMIN_CALLS_PER_JOB,
+    BruteForceStatus, CreateOutcome, HTTP_SENDS_PER_ADMIN_CALL, IdpUserAdmin, KcCredentialRef,
+    KcUserSnapshot, MAX_ADMIN_CALLS_PER_JOB, MAX_IN_JOB_WAIT_SECS, RESET_BODY_KEYS,
+    RESET_REMOVED_ATTRIBUTES,
 };
 pub use super::jobs::{
     LOGOUT_REVOCATION_TTL, MAX_PAGES_PER_ROUND, PAGE_SIZE_RANGE, PullError, PullOptions, Puller,
@@ -318,6 +321,50 @@ impl KeycloakEventConfig {
     pub fn retry_interval(&self) -> Duration {
         Duration::from_secs(self.retry_secs.get())
     }
+}
+
+/// Galat baca alamat email terikat (tanpa isi; alamat, ID pengguna Keycloak, dan jawaban Keycloak tidak diteruskan).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundEmailError {
+    /// Akun tidak ada/terhapus/dianonimkan, tanpa `idp_subject`, realm tidak dilayani, atau pengikatan
+    /// KEPUTUSAN-986 gagal (atribut `rs_intent_id` pengguna Keycloak bukan niat `create_user` sukses akun ini).
+    NotBound,
+    /// Pengguna Keycloak `idp_subject` tidak ada atau tanpa email.
+    Missing,
+    /// Database atau Keycloak tidak tersedia/menjawab tidak sah (dicoba ulang pemanggil).
+    Unavailable,
+}
+
+/// Alamat email akun `account_id` dibaca dari Keycloak lewat pengikatan KEPUTUSAN-986 (rancangan A32-T14 §4.1,
+/// review keamanan S-6): `account.idp_subject` ada, lalu `GET users/{id}` dan atribut `rs_intent_id` pengguna itu
+/// tepat satu nilai yang sama dengan niat `create_user` akun ini yang riwayatnya `succeeded`. `app.account.email`
+/// tidak dipakai. Hanya baca; DB dibaca lewat `pool` sebelum panggilan Keycloak sehingga tidak ada transaksi terbuka
+/// selama HTTP (KEPUTUSAN-125). Alamat hanya di [`Sensitive`]; tidak pernah ke log.
+pub async fn bound_email(
+    pool: &sqlx::PgPool,
+    admin: &IdpUserAdmin,
+    account_id: Uuid,
+    clock: &dyn foundation::Clock,
+) -> Result<Sensitive<String>, BoundEmailError> {
+    let facts = super::idp_repo::binding_facts(pool, account_id)
+        .await
+        .map_err(|_| BoundEmailError::Unavailable)?
+        .ok_or(BoundEmailError::NotBound)?;
+    let realm = IdpRealm::from_str(&facts.idp_realm).map_err(|_| BoundEmailError::NotBound)?;
+    let subject = facts.idp_subject.ok_or(BoundEmailError::NotBound)?;
+    if !admin.serves(realm) {
+        return Err(BoundEmailError::NotBound);
+    }
+    let user = match admin.user_full(realm, &subject, clock).await {
+        Ok(Some(u)) => u,
+        Ok(None) | Err(KeycloakError::NotFound) => return Err(BoundEmailError::Missing),
+        Err(_) => return Err(BoundEmailError::Unavailable),
+    };
+    // Fakta pengikatan dari representasi yang sama dengan sumber alamat (tanpa kredensial: tidak relevan di sini).
+    if !user.facts(&[]).bound_to(&facts.create_intents) {
+        return Err(BoundEmailError::NotBound);
+    }
+    user.email().ok_or(BoundEmailError::Missing)
 }
 
 #[cfg(test)]
