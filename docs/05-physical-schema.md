@@ -1091,6 +1091,7 @@ Kunci advisory **tingkat transaksi** (`pg_advisory_xact_lock(int4, int4)`, dilep
 | Namespace | Modul | Kunci kedua | Dipakai |
 | --- | --- | --- | --- |
 | 101 | 01 identitas | 4 byte pertama SHA-256 dari `<realm>:<email ternormalisasi>` (tabrakan hanya membuat dua pendaftaran berjalan berurutan) | pendaftaran/undangan akun `pending_provisioning`: periksa email belum dipakai akun belum terhapus di realm itu lalu sisipkan akun (ADR-030 butir 5) `[KEPUTUSAN-305]` |
+| 102 | 01 identitas | `1` (satu kunci untuk realm `korporat`) | batas harian reset faktor WhatsApp lapis IdP 5 per 24 jam: worker IdP mengambil kunci lalu menghitung event riwayat `succeeded` niat `reset_wa_factor` 24 jam terakhir sebelum panggilan Keycloak (rancangan A32-T14 §3.2) `[KEPUTUSAN-1051]` |
 | 1101 | 11 konten | nomor halaman tetap | penayangan halaman situs (US-1802 AC2) |
 | 1901 | 19 korporat | `1` (satu kunci untuk realm `korporat`) | batas eksekusi pemulihan akses HR 5 per 24 jam: worker mengambil kunci lalu menghitung event `executed` 24 jam terakhir sebelum transisi (rancangan A32-T13 R2.8) `[KEPUTUSAN-969]` |
 

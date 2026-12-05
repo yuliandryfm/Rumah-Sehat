@@ -26,9 +26,9 @@
 
 use super::domain::IdpRealm;
 use super::idp_domain::{
-    IdpJobKind, IntentPurpose, IntentRules, IntentStatus, Refusal, activation_plan,
-    intent_id_from_payload, may_delete_expired, may_delete_orphan, may_send_activation,
-    valid_combination,
+    IdpJobKind, IntentPurpose, IntentRules, IntentStatus, Refusal, ResetGate, WA_RESET_DAILY_LIMIT,
+    activation_plan, execution_stale, history_has_terminal, intent_id_from_payload,
+    may_delete_expired, may_delete_orphan, may_send_activation, reset_gate, valid_combination,
 };
 use super::idp_repo::{self, IntentEventDetails, IntentRow, IntentStatusStore, RepoError};
 use super::idp_service::{IntentActor, IntentError, IntentRequest, record_intent};
@@ -45,7 +45,7 @@ use audit::{
 use foundation::{Clock, CorrelationId, Uuid, new_id};
 use platform_jobs::{
     BatchReport, ClaimedJob, ErrorCode, JobError, JobOutcome, JobType, Lease, LeaseOutcome,
-    WorkerConfig, complete, fail, fail_unknown_types, run_batch, sweep_expired,
+    WorkerConfig, complete, defer, fail, fail_unknown_types, run_batch, sweep_expired,
 };
 use sqlx::{PgConnection, PgPool};
 use std::sync::Arc;
@@ -124,6 +124,21 @@ enum Finish {
     LoggedIn,
     /// Gagal permanen.
     Failed(Refusal),
+}
+
+/// Log batas harian reset lapis IdP (rancangan A32-T14 §11.2, KEPUTUSAN-989).
+pub const LOG_WA_RESET_DAILY_LIMIT: &str = "idp_wa_reset_daily_limit";
+/// Log B5a: semua prasyarat reset lulus tetapi urutan tulis (B5b) belum ada; job ditunda tanpa panggilan tulis dan
+/// niat tetap `pending` (KEPUTUSAN-1049).
+pub const LOG_WA_RESET_WRITES_UNAVAILABLE: &str = "idp_wa_reset_writes_unavailable";
+/// Penundaan job reset (batas harian, atau urutan tulis belum ada).
+const WA_RESET_DEFER: time::Duration = time::Duration::hours(1);
+
+/// Langkah handler reset faktor: hasil akhir niat, atau tunda job tanpa mengubah niat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ResetStep {
+    Finish(Finish),
+    Defer(&'static str),
 }
 
 /// Galat di dalam transaksi hasil.
@@ -271,11 +286,29 @@ impl IdpWorker {
                 Ok(c) => c,
                 Err(_) => return JobOutcome::Retry(code("database")),
             };
-            match idp_repo::load_intent(&mut conn, intent_id).await {
+            let row = match idp_repo::load_intent(&mut conn, intent_id).await {
                 Ok(Some(r)) => r,
                 Ok(None) => return refuse_job(Refusal::IntentNotFound),
                 Err(_) => return JobOutcome::Retry(code("database")),
+            };
+            // Reset faktor: "sudah terminal" dibaca dari riwayat append-only (versi mana pun), sebelum proyeksi
+            // (KEPUTUSAN-1024, TD-265 butir 1). Niat tidak disentuh (riwayatnya sudah final); job gagal.
+            if kind == IdpJobKind::ResetWaFactor {
+                match idp_repo::intent_history(&mut conn, intent_id).await {
+                    Ok(h) if history_has_terminal(&h) => {
+                        tracing::warn!(
+                            intent_id = %intent_id,
+                            reason_code = Refusal::IntentReplayed.code(),
+                            security_relevant = true,
+                            "idp_job_refused"
+                        );
+                        return JobOutcome::Fail(code(Refusal::IntentReplayed.code()));
+                    }
+                    Ok(_) => {}
+                    Err(_) => return JobOutcome::Retry(code("database")),
+                }
             }
+            row
         };
         match row.status.as_deref().map(IntentStatus::parse) {
             Some(Some(IntentStatus::Pending)) => {}
@@ -312,6 +345,11 @@ impl IdpWorker {
             IdpJobKind::LogoutUser => self.logout_user(&intent, &kc).await,
             IdpJobKind::DeleteOrphan => self.delete_orphan(&intent, &kc).await,
             IdpJobKind::Reconcile => self.reconcile(&intent, &kc).await,
+            IdpJobKind::ResetWaFactor => match self.reset_wa_factor(&intent, &kc).await {
+                Ok(ResetStep::Finish(f)) => Ok(f),
+                Ok(ResetStep::Defer(why)) => return self.defer_reset(&intent, &lease, why).await,
+                Err(c) => Err(c),
+            },
         };
         match decision {
             Ok(finish) => self.finish(&intent, &lease, finish).await,
@@ -563,6 +601,103 @@ impl IdpWorker {
             found: Some(found.is_some()),
             adopt: found.filter(|_| adoptable),
         })
+    }
+
+    /// Prasyarat `idp_reset_wa_factor` (rancangan A32-T14 §3.2, §9 B5a). Urutan: konteks eksekusi DB (tautan,
+    /// permintaan `executed`, masa tunggu, pemisahan peran, keanggotaan; KEPUTUSAN-985), akun tautan = akun niat, umur
+    /// eksekusi ≤ 48 jam (KEPUTUSAN-1024), keadaan akun, fakta pengikatan, batas harian lapis IdP (KEPUTUSAN-989),
+    /// lalu GET pengguna dan GET kredensial Keycloak (hanya baca) untuk pengikatan, `enabled`, dan aturan
+    /// `rs_wa_reset_pending` (KEPUTUSAN-986, -988). Setiap penolakan = niat `rejected` tanpa panggilan tulis. Semua
+    /// lulus = ditunda (B5a belum menulis; KEPUTUSAN-1049).
+    async fn reset_wa_factor(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<ResetStep, &'static str> {
+        let reject = |r| Ok(ResetStep::Finish(Finish::Rejected(r)));
+        let ctx = {
+            let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+            corporate::recovery_execution_context(&mut conn, i.id)
+                .await
+                .map_err(|_| "database")?
+        };
+        let Some(ctx) = ctx else {
+            return reject(Refusal::RecoveryNotExecuted);
+        };
+        if ctx.hr_account_id != i.account_id {
+            return reject(Refusal::RecoveryLinkMismatch);
+        }
+        if execution_stale(ctx.executed_at, ctx.db_now) {
+            return reject(Refusal::StaleExecution);
+        }
+        if i.account_status != "active" || i.account_deleted {
+            return reject(Refusal::AccountState);
+        }
+        let Some(binding) = idp_repo::binding_facts(&self.pool, i.account_id)
+            .await
+            .map_err(|_| "database")?
+        else {
+            return reject(Refusal::AccountState);
+        };
+        if binding.idp_realm != i.realm.as_str() {
+            return reject(Refusal::InvalidIntent);
+        }
+        let Some(subject) = binding.idp_subject else {
+            return reject(Refusal::IdpBindingMismatch);
+        };
+        if self.wa_resets_last_day().await? >= WA_RESET_DAILY_LIMIT {
+            return Ok(ResetStep::Defer(LOG_WA_RESET_DAILY_LIMIT));
+        }
+        let user = match kc.user_full(i.realm, &subject).await {
+            Ok(Some(u)) => u,
+            Ok(None) | Err(KeycloakError::NotFound) => return reject(Refusal::IdpUserMissing),
+            Err(KeycloakError::UnsafeRequest) => return reject(Refusal::IdpBindingMismatch),
+            Err(e) => return Err(transient_code(e)),
+        };
+        let credentials = match kc.credentials(i.realm, &subject).await {
+            Ok(Some(c)) => c,
+            Ok(None) | Err(KeycloakError::NotFound) => return reject(Refusal::IdpUserMissing),
+            Err(KeycloakError::UnsafeRequest) => return reject(Refusal::IdpBindingMismatch),
+            Err(e) => return Err(transient_code(e)),
+        };
+        match reset_gate(&user.facts(&credentials), &binding.create_intents, i.id) {
+            Err(r) => return reject(r),
+            Ok(ResetGate::Proceed) => {}
+            Ok(ResetGate::NeedsPriorCheck(prior)) => {
+                let settled = idp_repo::reset_settled(&self.pool, i.account_id, prior)
+                    .await
+                    .map_err(|_| "database")?;
+                if !settled {
+                    return reject(Refusal::ResetPendingConflict);
+                }
+            }
+        }
+        Ok(ResetStep::Defer(LOG_WA_RESET_WRITES_UNAVAILABLE))
+    }
+
+    /// Jumlah reset `succeeded` 24 jam terakhir di bawah kunci advisory batas harian (transaksi singkat, sebelum
+    /// panggilan Keycloak; KEPUTUSAN-125, -989). Sisa risiko job serentak melewati batas: TD-259.
+    async fn wa_resets_last_day(&self) -> Result<i64, &'static str> {
+        let mut tx = self.pool.begin().await.map_err(|_| "database")?;
+        let n = idp_repo::wa_resets_last_day(&mut tx)
+            .await
+            .map_err(|_| "database")?;
+        tx.commit().await.map_err(|_| "database")?;
+        Ok(n)
+    }
+
+    /// Menunda job reset satu jam tanpa menghabiskan percobaan dan tanpa mengubah niat.
+    async fn defer_reset(&self, i: &Intent, lease: &Lease, why: &'static str) -> JobOutcome {
+        if why == LOG_WA_RESET_DAILY_LIMIT {
+            tracing::warn!(intent_id = %i.id, limit = WA_RESET_DAILY_LIMIT, "{}", LOG_WA_RESET_DAILY_LIMIT);
+        } else {
+            tracing::info!(intent_id = %i.id, "{}", why);
+        }
+        let clock = self.clock.as_ref();
+        match defer(&self.pool, lease, clock.now() + WA_RESET_DEFER, clock).await {
+            Ok(o) => JobOutcome::Deferred(o),
+            Err(_) => JobOutcome::Retry(code("database")),
+        }
     }
 
     /// Gagal sementara: dicoba ulang, atau hasil akhir `failed` bila percobaan habis.
@@ -839,7 +974,9 @@ async fn write_result(
                     None,
                     Some(Value::Bool(found.unwrap_or(false))),
                 )),
-                IdpJobKind::CreateUser => e,
+                // B5a tidak pernah menghasilkan `Succeeded` untuk reset; peristiwa E-04 `wa_factor_reset` di B5b
+                // (KEPUTUSAN-991).
+                IdpJobKind::CreateUser | IdpJobKind::ResetWaFactor => e,
             };
             events.push(e);
             None
@@ -978,6 +1115,7 @@ fn success_action(kind: IdpJobKind) -> &'static str {
         IdpJobKind::LogoutUser => "idp_sessions_ended",
         IdpJobKind::DeleteOrphan => "idp_orphan_deleted",
         IdpJobKind::Reconcile => "idp_user_reconciled",
+        IdpJobKind::ResetWaFactor => "wa_factor_reset",
     }
 }
 
@@ -989,6 +1127,7 @@ fn failure_action(kind: IdpJobKind) -> &'static str {
         IdpJobKind::LogoutUser => "idp_sessions_end_failed",
         IdpJobKind::DeleteOrphan => "idp_orphan_delete_refused",
         IdpJobKind::Reconcile => "idp_user_reconcile_failed",
+        IdpJobKind::ResetWaFactor => "wa_factor_reset_refused",
     }
 }
 

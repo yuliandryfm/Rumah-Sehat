@@ -7,13 +7,12 @@
 //! - [`record_wa_reset_intent`]: niat `idp_provisioning_intent` operasi `reset_wa_factor` tujuan
 //!   `hr_access_recovery` (realm `korporat`) beserta status `pending` dan job [`WA_RESET_JOB_TYPE`], dicatat di
 //!   transaksi yang sama dengan transisi `executed` (KEPUTUSAN-908). Pelaksana job (panggilan Keycloak,
-//!   pencabutan sesi SSO, `rs_wa_reset_pending`) adalah A32-T14 (KEPUTUSAN-907, TD-242). Jenis job ini SENGAJA
-//!   belum masuk daftar tertutup `IdpJobKind` (ADR-030 butir 3: menambah jenis = revisi ADR + review keamanan di
-//!   task pelaksananya), sehingga worker IdP saat ini menggagalkannya sebagai jenis tak dikenal. Karena itu flag
-//!   `CORPORATE_RECOVERY_ENABLED` hanya boleh hidup bila [`wa_reset_handler_available`] benar (penjaga start
-//!   worker, KEPUTUSAN-946).
+//!   pencabutan sesi SSO, `rs_wa_reset_pending`) adalah A32-T14 (KEPUTUSAN-907, TD-242). Sejak A32-T14 B5a jenis
+//!   job ini masuk daftar tertutup `IdpJobKind` (amandemen ADR-030 2026-12-05) dengan prasyarat saja, tanpa panggilan
+//!   tulis (KEPUTUSAN-1049). Flag `CORPORATE_RECOVERY_ENABLED` hanya boleh hidup bila [`wa_reset_handler_available`]
+//!   benar (penjaga start worker, KEPUTUSAN-946), dan fungsi itu tetap `false` sampai pelaksana lengkap.
 
-use super::idp_domain::{IdpJobKind, IntentRules, IntentStatus, PAYLOAD_INTENT_KEY};
+use super::idp_domain::{IntentRules, IntentStatus, PAYLOAD_INTENT_KEY};
 use super::idp_repo::{IntentEventDetails, IntentStatusStore, map_db};
 use super::idp_service::{IDP_JOB_DEDUPE_PURPOSE, IDP_JOB_MAX_ATTEMPTS, IntentActor, IntentError};
 use foundation::{Clock, CorrelationId, Sensitive, Uuid, new_id};
@@ -28,10 +27,13 @@ pub const WA_RESET_OPERATION: &str = "reset_wa_factor";
 /// Nilai `idp_provisioning_intent.purpose`.
 pub const WA_RESET_PURPOSE: &str = "hr_access_recovery";
 
-/// Benar bila worker IdP build ini menangani [`WA_RESET_JOB_TYPE`] (A32-T14 sudah masuk). Saat ini selalu
-/// `false`; dipakai penjaga start worker (flag hidup tanpa pelaksana = gagal start, rancangan R2.9/R3.1).
-pub fn wa_reset_handler_available() -> bool {
-    IdpJobKind::from_job_type(WA_RESET_JOB_TYPE).is_some()
+/// Benar bila worker IdP build ini menjalankan pemulihan lengkap. Dipakai penjaga start worker (flag hidup tanpa
+/// pelaksana = gagal start, rancangan R2.9/R3.1, KEPUTUSAN-960). Sejak B5a [`super::idp_domain::IdpJobKind`] mengenal
+/// [`WA_RESET_JOB_TYPE`], tetapi handlernya hanya memeriksa prasyarat; keberadaan jenis job tidak lagi berarti
+/// pelaksana lengkap, jadi nilainya konstanta `false` sampai urutan tulis (B5b), reenroll (B6), dan pemberitahuan
+/// dengan syarat email pemilik (B8a) masuk; diganti `recovery_handlers_available()` di B14 (KEPUTUSAN-999).
+pub const fn wa_reset_handler_available() -> bool {
+    false
 }
 
 /// Fakta satu akun untuk alur pemulihan.
@@ -150,11 +152,19 @@ pub async fn record_wa_reset_intent(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::identity::idp_domain::{IdpJobKind, IntentPurpose};
 
+    // trace: KEPUTUSAN-960, -1049 (NEGATIF): jenis job reset dikenal worker IdP sejak B5a, tetapi penjaga start tetap
+    // menolak flag pemulihan karena pelaksana belum lengkap.
     #[test]
-    fn wa_reset_job_is_reserved_idp_prefix_and_not_yet_handled() {
+    fn wa_reset_job_is_known_but_the_start_guard_stays_closed() {
         assert!(WA_RESET_JOB_TYPE.starts_with(IdpJobKind::JOB_TYPE_PREFIX));
-        // A32-T14 menambah pelaksana; sampai itu flag pemulihan tidak boleh hidup (penjaga start worker).
+        assert_eq!(
+            IdpJobKind::from_job_type(WA_RESET_JOB_TYPE),
+            Some(IdpJobKind::ResetWaFactor)
+        );
+        assert_eq!(IdpJobKind::ResetWaFactor.operation(), WA_RESET_OPERATION);
+        assert_eq!(IntentPurpose::HrAccessRecovery.as_str(), WA_RESET_PURPOSE);
         assert!(!wa_reset_handler_available());
     }
 }

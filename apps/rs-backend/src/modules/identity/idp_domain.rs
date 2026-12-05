@@ -44,17 +44,22 @@ pub enum IdpJobKind {
     DeleteOrphan,
     /// Pencarian pengguna lewat atribut (hanya baca) dan adopsi `idp_subject`.
     Reconcile,
+    /// Reset faktor WhatsApp HR sesudah pemulihan akses dieksekusi (ADR-030 amandemen 2026-12-05, ADR-032 butir
+    /// 7.3, rancangan A32-T14 §3.2). Sejak B5a: prasyarat riwayat, konteks eksekusi, pengikatan, batas harian, dan
+    /// GET Keycloak saja; panggilan tulis menyusul di B5b (KEPUTUSAN-1049).
+    ResetWaFactor,
 }
 
 impl IdpJobKind {
     /// Semua jenis.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::CreateUser,
         Self::SendActivation,
         Self::DisableUser,
         Self::LogoutUser,
         Self::DeleteOrphan,
         Self::Reconcile,
+        Self::ResetWaFactor,
     ];
 
     /// Awalan `job_type` yang dicadangkan untuk job IdP (jenis lain berawalan ini digagalkan penyapu).
@@ -69,6 +74,7 @@ impl IdpJobKind {
             Self::LogoutUser => "idp_logout_user",
             Self::DeleteOrphan => "idp_delete_orphan",
             Self::Reconcile => "idp_reconcile",
+            Self::ResetWaFactor => "idp_reset_wa_factor",
         }
     }
 
@@ -86,6 +92,7 @@ impl IdpJobKind {
             Self::LogoutUser => "logout_user",
             Self::DeleteOrphan => "delete_orphan",
             Self::Reconcile => "reconcile",
+            Self::ResetWaFactor => "reset_wa_factor",
         }
     }
 
@@ -123,11 +130,13 @@ pub enum IntentPurpose {
     /// Pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari: hapus pengguna Keycloak miliknya
     /// (KEPUTUSAN-526, `[USER]` S1).
     RegistrationExpiry,
+    /// Pemulihan akses HR korporat (ADR-032 butir 7.3; migrasi 20261205100000, realm `korporat` saja).
+    HrAccessRecovery,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
@@ -136,6 +145,7 @@ impl IntentPurpose {
         Self::Reconciliation,
         Self::PatientSelfRegistration,
         Self::RegistrationExpiry,
+        Self::HrAccessRecovery,
     ];
 
     /// Nilai kolom `purpose`.
@@ -149,6 +159,7 @@ impl IntentPurpose {
             Self::Reconciliation => "reconciliation",
             Self::PatientSelfRegistration => "patient_self_registration",
             Self::RegistrationExpiry => "registration_expiry",
+            Self::HrAccessRecovery => "hr_access_recovery",
         }
     }
 
@@ -172,8 +183,12 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
         K::LogoutUser => purpose == P::SessionRevocation,
         K::DeleteOrphan => matches!(purpose, P::ProvisioningCompensation | P::RegistrationExpiry),
         K::Reconcile => purpose == P::Reconciliation,
+        K::ResetWaFactor => purpose == P::HrAccessRecovery,
     };
-    let hr = matches!(purpose, P::HrSelfRegistration | P::HrInvitation);
+    let hr = matches!(
+        purpose,
+        P::HrSelfRegistration | P::HrInvitation | P::HrAccessRecovery
+    );
     let patient = matches!(purpose, P::PatientSelfRegistration | P::RegistrationExpiry);
     pair && (!hr || realm == IdpRealm::Korporat) && (!patient || realm == IdpRealm::Pasien)
 }
@@ -305,6 +320,19 @@ pub enum Refusal {
     EmailTaken,
     /// Percobaan habis.
     RetriesExhausted,
+    /// Niat reset tanpa tautan ke permintaan pemulihan `executed` yang prasyarat DB-nya lulus (rancangan A32-T14
+    /// §3.2, KEPUTUSAN-985).
+    RecoveryNotExecuted,
+    /// Tautan eksekusi menunjuk akun lain dari akun niat.
+    RecoveryLinkMismatch,
+    /// Pengguna Keycloak tidak terikat ke akun lewat niat `create_user` tunggal (KEPUTUSAN-986, -1045).
+    IdpBindingMismatch,
+    /// `rs_wa_reset_pending` berisi pemulihan lain yang belum selesai, atau nilainya tidak sah (KEPUTUSAN-988).
+    ResetPendingConflict,
+    /// Riwayat append-only niat sudah memuat status terminal (pemutaran ulang, KEPUTUSAN-1024).
+    IntentReplayed,
+    /// Eksekusi pemulihan lebih tua dari [`RESET_EXECUTION_MAX_AGE`] menurut jam server (KEPUTUSAN-1024).
+    StaleExecution,
 }
 
 impl Refusal {
@@ -325,6 +353,12 @@ impl Refusal {
             Self::IdpUserDisabled => "idp_user_disabled",
             Self::EmailTaken => "idp_email_taken",
             Self::RetriesExhausted => "retries_exhausted",
+            Self::RecoveryNotExecuted => "recovery_not_executed",
+            Self::RecoveryLinkMismatch => "recovery_link_mismatch",
+            Self::IdpBindingMismatch => "idp_binding_mismatch",
+            Self::ResetPendingConflict => "reset_pending_conflict",
+            Self::IntentReplayed => "intent_replayed",
+            Self::StaleExecution => "stale_execution",
         }
     }
 
@@ -334,6 +368,67 @@ impl Refusal {
             self,
             Self::RetriesExhausted | Self::EmailTaken | Self::AlreadyLoggedIn
         )
+    }
+}
+
+/// Batas umur eksekusi pemulihan untuk niat reset: `now()` server - `car_execution.created_at` paling lama 48 jam
+/// (rancangan A32-T14 §2.2a, KEPUTUSAN-1024; sama dengan kelonggaran token batal KEPUTUSAN-995).
+pub const RESET_EXECUTION_MAX_AGE: time::Duration = time::Duration::hours(48);
+
+/// Batas harian reset faktor lapis IdP: paling banyak 5 niat `reset_wa_factor` `succeeded` per 24 jam (jam server),
+/// independen dari batas korporat KEPUTUSAN-969 (KEPUTUSAN-989).
+pub const WA_RESET_DAILY_LIMIT: i64 = 5;
+
+/// Ruang nama kunci advisory transaksi batas harian reset lapis IdP (modul 01 identitas, kunci 02; physical schema
+/// §6.4). Kunci kedua [`WA_RESET_DAILY_LOCK_KEY`]: satu kunci untuk seluruh realm `korporat`.
+pub const WA_RESET_DAILY_LOCK_NAMESPACE: i32 = 102;
+/// Kunci kedua batas harian reset lapis IdP.
+pub const WA_RESET_DAILY_LOCK_KEY: i32 = 1;
+
+/// Riwayat append-only niat (status per versi, urut) sudah memuat status terminal di versi **mana pun**, bukan hanya
+/// versi terakhir (KEPUTUSAN-1024, syarat TD-265 butir 1). Nilai yang tidak dikenal dianggap terminal
+/// (gagal-tertutup). Database menolak membentuk riwayat [`pending`, `succeeded`, `pending`] sejak migrasi
+/// 20261205700000; fungsi ini tetap menilainya sebagai pemutaran ulang.
+pub fn history_has_terminal(statuses: &[String]) -> bool {
+    statuses
+        .iter()
+        .any(|s| IntentStatus::parse(s) != Some(IntentStatus::Pending))
+}
+
+/// Eksekusi lebih tua dari [`RESET_EXECUTION_MAX_AGE`]; kedua waktu dari jam server DB.
+pub fn execution_stale(executed_at: time::OffsetDateTime, db_now: time::OffsetDateTime) -> bool {
+    db_now - executed_at > RESET_EXECUTION_MAX_AGE
+}
+
+/// Hasil penilaian prasyarat Keycloak reset faktor yang lulus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetGate {
+    /// Prasyarat lulus.
+    Proceed,
+    /// `rs_wa_reset_pending` berisi niat lain: lulus hanya bila niat itu sudah `succeeded` dan niat reenroll-nya
+    /// berstatus terminal (diperiksa di database, KEPUTUSAN-988).
+    NeedsPriorCheck(Uuid),
+}
+
+/// Prasyarat Keycloak `idp_reset_wa_factor` dari GET pengguna dan kredensial (rancangan A32-T14 §3.2): pengikatan
+/// KEPUTUSAN-986 (tepat satu niat `create_user` `succeeded` = `rs_intent_id`), pengguna aktif, dan aturan
+/// `rs_wa_reset_pending` KEPUTUSAN-988 (kosong atau sama dengan niat ini = lanjut; nilai tidak sah = konflik).
+pub fn reset_gate(
+    user: &KcUserFacts,
+    create_intents: &[Uuid],
+    intent: Uuid,
+) -> Result<ResetGate, Refusal> {
+    if !user.bound_to(create_intents) {
+        return Err(Refusal::IdpBindingMismatch);
+    }
+    if !user.enabled {
+        return Err(Refusal::IdpUserDisabled);
+    }
+    match user.reset_pending {
+        ResetPending::Absent => Ok(ResetGate::Proceed),
+        ResetPending::Intent(id) if id == intent => Ok(ResetGate::Proceed),
+        ResetPending::Intent(other) => Ok(ResetGate::NeedsPriorCheck(other)),
+        ResetPending::Invalid => Err(Refusal::ResetPendingConflict),
     }
 }
 
@@ -794,6 +889,129 @@ mod tests {
         assert_ne!(a, email_lock_key(IdpRealm::Korporat, "hr2@contoh.invalid"));
     }
 
+    // trace: rancangan A32-T14 §3.1, §3.2, §9 B5a; KEPUTUSAN-1024 dan TD-265 butir 1 (NEGATIF): status terminal di
+    // versi mana pun = pemutaran ulang, termasuk riwayat [pending, succeeded, pending] yang tidak dapat dibentuk DB
+    // (diuji di memori) dan status yang tidak dikenal (gagal-tertutup).
+    #[test]
+    fn reset_history_counts_a_terminal_status_at_any_version() {
+        let h = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        assert!(!history_has_terminal(&h(&["pending"])));
+        assert!(history_has_terminal(&h(&[
+            "pending",
+            "succeeded",
+            "pending"
+        ])));
+        assert!(history_has_terminal(&h(&["pending", "rejected"])));
+        assert!(history_has_terminal(&h(&["pending", "failed", "pending"])));
+        assert!(history_has_terminal(&h(&["pending", "selesai"])));
+        assert!(history_has_terminal(&h(&["PENDING"])));
+    }
+
+    // trace: KEPUTUSAN-1024 (NEGATIF): umur eksekusi lebih dari 48 jam (jam server) = basi; tepat 48 jam masih sah.
+    #[test]
+    fn execution_older_than_48_hours_is_stale() {
+        let at = time::macros::datetime!(2026-12-01 00:00 UTC);
+        assert!(!execution_stale(at, at + time::Duration::hours(48)));
+        assert!(execution_stale(
+            at,
+            at + time::Duration::hours(48) + time::Duration::SECOND
+        ));
+        assert!(execution_stale(at, at + time::Duration::hours(49)));
+        assert!(!execution_stale(at, at));
+    }
+
+    // trace: rancangan A32-T14 §3.1, §3.2; KEPUTUSAN-986, -988 (NEGATIF dan positif): reset hanya untuk pengguna yang
+    // terikat ke niat `create_user` tunggal dan aktif; `rs_wa_reset_pending` kosong atau niat ini = lanjut, niat lain =
+    // diperiksa di DB, nilai tidak sah = konflik.
+    #[test]
+    fn reset_gate_requires_binding_an_enabled_user_and_the_pending_rule() {
+        let create = new_id();
+        let intent = new_id();
+        let other = new_id();
+        let mut u = facts(&[&create.hyphenated().to_string()], &["password"], true);
+        assert_eq!(reset_gate(&u, &[create], intent), Ok(ResetGate::Proceed));
+        assert_eq!(
+            reset_gate(&u, &[new_id()], intent),
+            Err(Refusal::IdpBindingMismatch)
+        );
+        assert_eq!(
+            reset_gate(&u, &[], intent),
+            Err(Refusal::IdpBindingMismatch)
+        );
+        u.reset_pending = ResetPending::Intent(intent);
+        assert_eq!(reset_gate(&u, &[create], intent), Ok(ResetGate::Proceed));
+        u.reset_pending = ResetPending::Intent(other);
+        assert_eq!(
+            reset_gate(&u, &[create], intent),
+            Ok(ResetGate::NeedsPriorCheck(other))
+        );
+        u.reset_pending = ResetPending::Invalid;
+        assert_eq!(
+            reset_gate(&u, &[create], intent),
+            Err(Refusal::ResetPendingConflict)
+        );
+        u.reset_pending = ResetPending::Absent;
+        u.enabled = false;
+        assert_eq!(
+            reset_gate(&u, &[create], intent),
+            Err(Refusal::IdpUserDisabled)
+        );
+    }
+
+    // trace: rancangan A32-T14 §3.1 (CHECK migrasi 20261205100000): reset hanya bertujuan `hr_access_recovery` di realm
+    // `korporat`; semua alasan baru tanda penyalahgunaan.
+    #[test]
+    fn reset_kind_is_korporat_recovery_only() {
+        use IdpJobKind as K;
+        use IntentPurpose as P;
+        assert!(valid_combination(
+            K::ResetWaFactor,
+            P::HrAccessRecovery,
+            IdpRealm::Korporat
+        ));
+        assert!(!valid_combination(
+            K::ResetWaFactor,
+            P::HrAccessRecovery,
+            IdpRealm::Pasien
+        ));
+        assert!(!valid_combination(
+            K::ResetWaFactor,
+            P::HrAccessRecovery,
+            IdpRealm::Admin
+        ));
+        for p in IntentPurpose::ALL {
+            if p != P::HrAccessRecovery {
+                assert!(
+                    !valid_combination(K::ResetWaFactor, p, IdpRealm::Korporat),
+                    "{p:?}"
+                );
+            }
+        }
+        for k in IdpJobKind::ALL {
+            if k != K::ResetWaFactor {
+                assert!(
+                    !valid_combination(k, P::HrAccessRecovery, IdpRealm::Korporat),
+                    "{k:?}"
+                );
+            }
+        }
+        assert!(!K::ResetWaFactor.needs_origin());
+        assert_eq!(
+            activation_plan(IdpRealm::Korporat, P::HrAccessRecovery),
+            None
+        );
+        for r in [
+            Refusal::RecoveryNotExecuted,
+            Refusal::RecoveryLinkMismatch,
+            Refusal::IdpBindingMismatch,
+            Refusal::ResetPendingConflict,
+            Refusal::IntentReplayed,
+            Refusal::StaleExecution,
+        ] {
+            assert!(r.is_security_relevant(), "{r:?}");
+        }
+    }
+
     #[test]
     fn refusal_codes_are_job_error_codes() {
         for r in [
@@ -811,6 +1029,12 @@ mod tests {
             Refusal::IdpUserDisabled,
             Refusal::EmailTaken,
             Refusal::RetriesExhausted,
+            Refusal::RecoveryNotExecuted,
+            Refusal::RecoveryLinkMismatch,
+            Refusal::IdpBindingMismatch,
+            Refusal::ResetPendingConflict,
+            Refusal::IntentReplayed,
+            Refusal::StaleExecution,
         ] {
             assert!(platform_jobs::ErrorCode::new(r.code()).is_ok(), "{r:?}");
         }

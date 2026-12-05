@@ -275,6 +275,73 @@ pub(super) async fn binding_facts(
     .map_err(map_db)
 }
 
+/// Status riwayat append-only niat `intent_id` urut versi (KEPUTUSAN-1024): sumber keputusan "sudah terminal" handler
+/// reset, bukan proyeksi `idp_provisioning_intent_state` (INSERT proyeksi tidak dijaga trigger; TD-265).
+pub(super) async fn intent_history(
+    conn: &mut PgConnection,
+    intent_id: Uuid,
+) -> Result<Vec<String>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT to_status FROM app.idp_provisioning_intent_status_event \
+          WHERE idp_provisioning_intent_id = $1 ORDER BY version",
+        intent_id,
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Pemulihan lama `prior` akun `account_id` sudah selesai menurut riwayat append-only (KEPUTUSAN-988): niat
+/// `reset_wa_factor` akun ini yang riwayatnya memuat `succeeded`, dan niat `send_wa_reenroll` asal niat itu ada dengan
+/// riwayat berstatus terminal. Selain itu `false` (nilai `rs_wa_reset_pending` tidak boleh ditimpa).
+pub(super) async fn reset_settled(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+    prior: Uuid,
+) -> Result<bool, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM app.idp_provisioning_intent r
+              WHERE r.id = $2 AND r.account_id = $1 AND r.operation = 'reset_wa_factor'
+                AND EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event e
+                             WHERE e.idp_provisioning_intent_id = r.id AND e.to_status = 'succeeded')
+                AND EXISTS (SELECT 1 FROM app.idp_provisioning_intent n
+                             WHERE n.origin_intent_id = r.id AND n.operation = 'send_wa_reenroll'
+                               AND EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event e2
+                                            WHERE e2.idp_provisioning_intent_id = n.id
+                                              AND e2.to_status IN ('succeeded', 'rejected', 'failed')))
+           ) AS "settled!""#,
+        account_id,
+        prior,
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Jumlah niat `reset_wa_factor` yang riwayatnya mencatat `succeeded` dalam 24 jam terakhir (jam server,
+/// `created_at` event diisi `now()`), dihitung sesudah kunci advisory transaksi batas harian lapis IdP
+/// (KEPUTUSAN-989; physical schema §6.4 namespace 102). Di transaksi pemanggil; kunci lepas saat transaksi selesai.
+pub(super) async fn wa_resets_last_day(conn: &mut PgConnection) -> Result<i64, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT 1::int4 AS "locked!" FROM pg_advisory_xact_lock($1::int4, $2::int4)"#,
+        super::idp_domain::WA_RESET_DAILY_LOCK_NAMESPACE,
+        super::idp_domain::WA_RESET_DAILY_LOCK_KEY,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.idp_provisioning_intent i
+             JOIN app.idp_provisioning_intent_status_event e ON e.idp_provisioning_intent_id = i.id
+            WHERE i.operation = 'reset_wa_factor' AND e.to_status = 'succeeded'
+              AND e.created_at > now() - interval '24 hours'"#,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Email akun pasien yang boleh menerima notifikasi (US-1001): penyaring [`live_patient_email`] ditambah akun sudah
 /// diaktivasi (`active`) dan belum dianonimkan. Satu pernyataan, hanya SELECT; tidak pernah ditulis ke log.
 pub(super) async fn active_patient_email(
