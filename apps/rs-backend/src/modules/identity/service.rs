@@ -70,6 +70,9 @@ pub enum RevocationReason {
     AccountDeactivated,
     /// Peran berubah (US-1302 AC4).
     RoleChanged,
+    /// Faktor WhatsApp HR direset worker pemulihan akses; sesi Keycloak akun itu dicabut sebelum logout
+    /// (A32-T14, KEPUTUSAN-1023).
+    FactorReset,
 }
 
 impl RevocationReason {
@@ -80,6 +83,7 @@ impl RevocationReason {
             Self::AdminRevoke => "admin_revoke",
             Self::AccountDeactivated => "account_deactivated",
             Self::RoleChanged => "role_changed",
+            Self::FactorReset => "factor_reset",
         }
     }
 }

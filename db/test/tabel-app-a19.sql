@@ -110,7 +110,9 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('corporate_member', 'tg_corporate_member_identity_immutable'),  -- A32-T13b, kolom identitas keanggotaan (KEPUTUSAN-962)
                                              ('corporate_member', 'tg_corporate_member_server_time'),  -- A32-T13b, jam server recorded_at (KEPUTUSAN-966)
                                              ('corporate_access_recovery_request', 'tg_car_request_server_time'),  -- A32-T13b, jam server recorded_at (KEPUTUSAN-966)
-                                             ('corporate_access_recovery_flag_state', 'tg_car_flag_state_server_time'))));  -- A32-T13b, jam server penyalaan flag (KEPUTUSAN-968)
+                                             ('corporate_access_recovery_flag_state', 'tg_car_flag_state_server_time'),  -- A32-T13b, jam server penyalaan flag (KEPUTUSAN-968)
+                                             ('corporate_access_recovery_execution', 'tg_car_execution_server_time'),  -- A32-T14, jam server tautan eksekusi (KEPUTUSAN-985, -1024)
+                                             ('idp_provisioning_intent_status_event', 'tg_idp_intent_event_terminal_final'))));  -- A32-T14, status niat terminal final (KEPUTUSAN-1024)
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;
