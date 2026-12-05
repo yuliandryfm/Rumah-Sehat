@@ -67,8 +67,9 @@ pub(super) fn map_constraint(constraint: Option<&str>) -> RepoError {
 pub(super) struct Membership {
     pub(super) member_id: Uuid,
     pub(super) corporate_client_id: Uuid,
-    /// Waktu keanggotaan dibuat (syarat saksi Q-06: sebelum permintaan dibuat, KEPUTUSAN-951).
-    pub(super) created_at: OffsetDateTime,
+    /// Jam server saat keanggotaan disisipkan (`recorded_at`, syarat saksi Q-06: sebelum permintaan tercatat,
+    /// KEPUTUSAN-951, -966). Bukan `created_at` (Clock aplikasi, dapat dimundurkan pemanggil INSERT).
+    pub(super) recorded_at: OffsetDateTime,
 }
 
 /// Keanggotaan aktif (belum dihapus lunak) akun `account_id`, dikunci `FOR SHARE` sampai akhir transaksi supaya
@@ -81,7 +82,7 @@ pub(super) async fn lock_active_membership(
 ) -> Result<Option<Membership>, RepoError> {
     sqlx::query_as!(
         Membership,
-        "SELECT id AS member_id, corporate_client_id, created_at FROM app.corporate_member \
+        "SELECT id AS member_id, corporate_client_id, recorded_at FROM app.corporate_member \
           WHERE account_id = $1 AND deleted_at IS NULL \
             FOR SHARE",
         account_id,
@@ -454,13 +455,14 @@ pub(super) async fn open_requests_for_client(
     .map_err(map_db)
 }
 
-/// Waktu permintaan `request_id` dibuat (syarat saksi Q-06, KEPUTUSAN-951). Kolom tabel T: tidak berubah.
-pub(super) async fn request_created_at(
+/// Jam server saat permintaan `request_id` disisipkan (`recorded_at`, syarat saksi Q-06, KEPUTUSAN-951, -966). Luar
+/// `None` = permintaan tidak ada; dalam `None` = permintaan lama sebelum migrasi 20261205400000 (gagal-tertutup).
+pub(super) async fn request_recorded_at(
     conn: &mut PgConnection,
     request_id: Uuid,
-) -> Result<Option<OffsetDateTime>, RepoError> {
+) -> Result<Option<Option<OffsetDateTime>>, RepoError> {
     sqlx::query_scalar!(
-        "SELECT created_at FROM app.corporate_access_recovery_request WHERE id = $1",
+        "SELECT recorded_at FROM app.corporate_access_recovery_request WHERE id = $1",
         request_id,
     )
     .fetch_optional(&mut *conn)

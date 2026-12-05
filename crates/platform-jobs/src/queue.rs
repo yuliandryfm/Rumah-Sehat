@@ -6,8 +6,10 @@
 //!   menghasilkan [`EnqueueOutcome::Duplicate`] (`uqp_job_dedupe_key`).
 //! - [`claim`] mengambil job jatuh tempo dengan `FOR UPDATE SKIP LOCKED` [SRC-36], menandainya `running`
 //!   dengan `locked_by`/`locked_until`, dan menaikkan `attempt_count`; satu pernyataan, di-commit segera.
-//! - [`complete`], [`retry_or_fail`], dan [`fail`] dipagari sewa: `status = 'running' AND locked_by AND
-//!   attempt_count` sama dengan saat diambil. Nol baris = sewa sudah diambil alih ([`LeaseOutcome::LeaseLost`]);
+//! - [`complete`], [`retry_or_fail`], [`fail`], dan [`defer`] dipagari sewa: `status = 'running' AND locked_by AND
+//!   attempt_count AND locked_until` sama dengan saat diambil (`locked_until` ditambahkan TD-248: [`defer`]
+//!   mengembalikan `attempt_count`, sehingga tanpa `locked_until` sewa lama dan sewa baru pekerja yang sama dapat
+//!   identik). Nol baris = sewa sudah diambil alih ([`LeaseOutcome::LeaseLost`]);
 //!   hasil pekerja lama dibuang. [`complete`] menerima transaksi pemanggil, sehingga efek job di database dan
 //!   penandaan selesai dapat di-commit bersama (efek tidak terjadi dua kali bila sewa hilang).
 //! - [`sweep_expired`] mengembalikan job `running` yang sewanya habis ke `queued`, atau `failed` bila
@@ -216,7 +218,8 @@ pub async fn claim<'e, E: PgExecutor<'e>>(
             SET status = 'running', locked_by = $4, locked_until = $5, attempt_count = j.attempt_count + 1 \
            FROM next \
           WHERE j.id = next.id \
-         RETURNING j.id, j.job_type, j.payload, j.run_at, j.attempt_count, j.max_attempts, j.dedupe_key",
+         RETURNING j.id, j.job_type, j.payload, j.run_at, j.attempt_count, j.max_attempts, j.dedupe_key, \
+                   j.locked_until AS \"locked_until!\"",
         now,
         &types,
         i64::from(req.limit),
@@ -234,7 +237,8 @@ pub async fn claim<'e, E: PgExecutor<'e>>(
                     job_id: JobId::from_uuid(r.id),
                     worker: req.worker.clone(),
                     attempt: r.attempt_count,
-                    locked_until,
+                    // Nilai tersimpan (presisi mikrodetik PostgreSQL), dipakai apa adanya di pagar sewa.
+                    locked_until: r.locked_until,
                 },
                 job_type: JobType::new(&r.job_type)?,
                 payload: r.payload,
@@ -275,11 +279,12 @@ pub async fn complete<'e, E: PgExecutor<'e>>(
     let done = sqlx::query!(
         "UPDATE app.job \
             SET status = 'succeeded', finished_at = $4, locked_until = NULL, last_error = NULL \
-          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3",
+          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3 AND locked_until = $5",
         lease.job_id.as_uuid(),
         lease.worker.as_str(),
         lease.attempt,
         clock.now(),
+        lease.locked_until,
     )
     .execute(executor)
     .await?;
@@ -319,7 +324,7 @@ pub async fn retry_or_fail<'e, E: PgExecutor<'e>>(
                 locked_by = CASE WHEN attempt_count >= max_attempts THEN locked_by ELSE NULL END, \
                 locked_until = NULL, \
                 last_error = $6 \
-          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3 \
+          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3 AND locked_until = $7 \
          RETURNING status, run_at",
         lease.job_id.as_uuid(),
         lease.worker.as_str(),
@@ -327,6 +332,7 @@ pub async fn retry_or_fail<'e, E: PgExecutor<'e>>(
         next_run_at,
         now,
         error.as_str(),
+        lease.locked_until,
     )
     .fetch_optional(executor)
     .await?;
@@ -347,12 +353,13 @@ pub async fn fail<'e, E: PgExecutor<'e>>(
     let done = sqlx::query!(
         "UPDATE app.job \
             SET status = 'failed', finished_at = $4, locked_until = NULL, last_error = $5 \
-          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3",
+          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3 AND locked_until = $6",
         lease.job_id.as_uuid(),
         lease.worker.as_str(),
         lease.attempt,
         clock.now(),
         error.as_str(),
+        lease.locked_until,
     )
     .execute(executor)
     .await?;
@@ -376,11 +383,12 @@ pub async fn defer<'e, E: PgExecutor<'e>>(
         "UPDATE app.job \
             SET status = 'queued', run_at = $4, locked_by = NULL, locked_until = NULL, \
                 attempt_count = attempt_count - 1 \
-          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3 AND attempt_count >= 1",
+          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3 AND locked_until = $5 AND attempt_count >= 1",
         lease.job_id.as_uuid(),
         lease.worker.as_str(),
         lease.attempt,
         run_at,
+        lease.locked_until,
     )
     .execute(executor)
     .await?;

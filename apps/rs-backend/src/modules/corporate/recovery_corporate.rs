@@ -278,11 +278,12 @@ pub(super) async fn respond_as_peer(
                 // Syarat saksi hanya untuk konfirmasi (KEPUTUSAN-905, R2.1; review 16e605c M-1): tanpa permintaan
                 // terbuka sendiri, tidak baru dipulihkan, dan keanggotaan dibuat SEBELUM permintaan (`[USER]` Q-06,
                 // KEPUTUSAN-920/951; dibaca di transaksi yang sama, keanggotaan terkunci FOR SHARE).
-                let request_created_at = repo::request_created_at(conn, request_id)
+                // Jam server di kedua sisi (KEPUTUSAN-966); permintaan lama tanpa recorded_at = tidak memenuhi.
+                let request_recorded_at = repo::request_recorded_at(conn, request_id)
                     .await
                     .map_err(repo_error)?
                     .ok_or(RecoveryError::NotFound)?;
-                if membership.created_at >= request_created_at
+                if request_recorded_at.is_none_or(|r| membership.recorded_at >= r)
                     || repo::has_open_request(conn, me).await.map_err(repo_error)?
                     || repo::executed_since(conn, me, since)
                         .await

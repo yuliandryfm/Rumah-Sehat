@@ -8,7 +8,8 @@ mod common;
 use common::*;
 use foundation::{Clock, new_id};
 use platform_jobs::{
-    BatchReport, DedupeKey, JobOutcome, LeaseOutcome, NewJob, cancel_queued, defer, enqueue,
+    BatchReport, ClaimRequest, DedupeKey, ErrorCode, JobOutcome, LeaseOutcome, NewJob,
+    RetryOutcome, WorkerId, cancel_queued, claim, complete, defer, enqueue, fail, retry_or_fail,
     run_batch,
 };
 use time::Duration;
@@ -129,4 +130,69 @@ async fn cancel_queued_cancels_only_queued_jobs_with_the_key() {
     .unwrap();
     assert_eq!(count_by_status(&pool, &jt, "succeeded").await, 1);
     assert_eq!(count_by_status(&pool, &jt, "cancelled").await, 1);
+}
+
+/// TD-248 (review DBA 16e605c butir 3): `defer` mengembalikan `attempt_count`, sehingga sesudah job diambil ulang
+/// oleh pekerja yang sama, `(id, locked_by, attempt_count)` sewa lama sama dengan sewa baru. Pagar sewa juga memuat
+/// `locked_until`, jadi sewa lama tidak dapat lagi menyelesaikan, menggagalkan, menjadwal ulang, atau menunda job.
+#[tokio::test]
+async fn stale_lease_after_defer_and_reclaim_is_lost() {
+    let pool = app_pool().await;
+    let jt = unique_type("defer_reclaim");
+    let clock = clock();
+    let id = enqueue_at(&pool, &jt, clock.now(), 3).await;
+    let worker = WorkerId::new("worker").unwrap();
+    let req = ClaimRequest {
+        worker: &worker,
+        job_types: std::slice::from_ref(&jt),
+        limit: 1,
+        lease: Duration::minutes(5),
+    };
+    let first = claim(&pool, &req, &clock).await.unwrap().remove(0);
+    let old = first.lease().clone();
+    assert_eq!(
+        defer(&pool, &old, clock.now() + Duration::minutes(1), &clock)
+            .await
+            .unwrap(),
+        LeaseOutcome::Applied
+    );
+    clock.advance(Duration::minutes(1));
+    let second = claim(&pool, &req, &clock).await.unwrap().remove(0);
+    let new = second.lease().clone();
+    assert_eq!(new.job_id(), old.job_id());
+    assert_eq!(
+        new.attempt(),
+        old.attempt(),
+        "attempt sama: pagar lama tidak cukup"
+    );
+
+    let code = ErrorCode::new("uji_galat").unwrap();
+    assert_eq!(
+        complete(&pool, &old, &clock).await.unwrap(),
+        LeaseOutcome::LeaseLost
+    );
+    assert_eq!(
+        fail(&pool, &old, &code, &clock).await.unwrap(),
+        LeaseOutcome::LeaseLost
+    );
+    assert_eq!(
+        retry_or_fail(&pool, &old, &code, &backoff(), &clock)
+            .await
+            .unwrap(),
+        RetryOutcome::LeaseLost
+    );
+    assert_eq!(
+        defer(&pool, &old, clock.now() + Duration::minutes(1), &clock)
+            .await
+            .unwrap(),
+        LeaseOutcome::LeaseLost
+    );
+    let row = job_row(&pool, id).await;
+    assert_eq!(row.status, "running", "sewa baru tidak terganggu");
+    assert_eq!(row.attempt_count, 1);
+    assert_eq!(
+        complete(&pool, &new, &clock).await.unwrap(),
+        LeaseOutcome::Applied
+    );
+    assert_eq!(job_row(&pool, id).await.status, "succeeded");
 }

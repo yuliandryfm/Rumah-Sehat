@@ -828,6 +828,61 @@ async fn hr_invited_after_the_request_cannot_confirm_but_can_reject() {
     );
 }
 
+// trace: review keamanan/DBA 44b9a51 M-1 (a), KEPUTUSAN-966 (NEGATIF): `rs_app` menyisipkan akun HR + keanggotaan
+// SESUDAH permintaan dengan `created_at` dan `recorded_at` dimundurkan 30 hari; jam server menang, jadi aplikasi
+// menolak konfirmasinya (409 3117, tanpa baris) dan `recorded_at` tersimpan = jam server
+#[tokio::test]
+async fn backdated_membership_inserted_after_the_request_cannot_confirm() {
+    let w = world().await;
+    let client = w.client().await;
+    let owner = w.hr(client, None).await;
+    let request = w.open_request(client, &owner).await;
+    let account_id = new_id();
+    let subject = format!("hr-mundur-{}", random_hex(8));
+    sqlx::query(
+        "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
+         VALUES ($1, 'corporate_admin', 'korporat', $2, $3, 'active', now())",
+    )
+    .bind(account_id)
+    .bind(&subject)
+    .bind(format!("{subject}@example.com"))
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let member = new_id();
+    sqlx::query(
+        "INSERT INTO app.corporate_member (id, account_id, corporate_client_id, created_at, recorded_at) \
+         VALUES ($1, $2, $3, now() - interval '30 days', now() - interval '30 days')",
+    )
+    .bind(member)
+    .bind(account_id)
+    .bind(client)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let fresh: bool = sqlx::query_scalar(
+        "SELECT m.recorded_at > r.recorded_at FROM app.corporate_member m, app.corporate_access_recovery_request r \
+          WHERE m.id = $1 AND r.id = $2",
+    )
+    .bind(member)
+    .bind(request)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert!(
+        fresh,
+        "recorded_at keanggotaan = jam server, bukan nilai pemanggil"
+    );
+    let late = Hr {
+        account_id,
+        subject,
+        email: String::new(),
+    };
+    let r = w.respond(&late, request, "confirm", Some(10)).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3117"), "{}", r.body);
+    assert!(w.peer_responses(request).await.is_empty());
+}
+
 // trace: rancangan R2.1, review keamanan 16e605c M-1: rekan yang punya permintaan terbuka sendiri (bukan saksi) tetap
 // dapat MENOLAK, dan permintaan berhenti dengan tanda selidiki `peer_rejected` (R2.2)
 #[tokio::test]

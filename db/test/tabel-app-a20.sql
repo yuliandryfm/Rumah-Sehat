@@ -128,7 +128,7 @@ SELECT pg_temp.uji_nol('A20 corporate_member: komentar kelas M modul korporat; k
             FROM pg_attribute WHERE attrelid = 'app.corporate_member'::regclass AND attnum > 0 AND NOT attisdropped
              AND col_description(attrelid, attnum) = 'anonymize') s
          WHERE x <> 'kolom anonymize job_title'));
-SELECT pg_temp.uji_nol('A20 corporate_member: kolom persis (STD-M + account_id, corporate_client_id, job_title, anonymized_at)',
+SELECT pg_temp.uji_nol('A20 corporate_member: kolom persis (STD-M + account_id, corporate_client_id, job_title, anonymized_at, recorded_at jam server KEPUTUSAN-966)',
   ARRAY(SELECT format('kolom %s', x) FROM (
           SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
                             ',' ORDER BY attnum) AS x
@@ -136,7 +136,7 @@ SELECT pg_temp.uji_nol('A20 corporate_member: kolom persis (STD-M + account_id, 
          WHERE x IS DISTINCT FROM
            'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,updated_at:timestamp with time zone:nn,'
            || 'updated_by:uuid:n,deleted_at:timestamp with time zone:n,deleted_by:uuid:n,delete_reason:text:n,'
-           || 'account_id:uuid:nn,corporate_client_id:uuid:nn,job_title:text:n,anonymized_at:timestamp with time zone:n'));
+           || 'account_id:uuid:nn,corporate_client_id:uuid:nn,job_title:text:n,anonymized_at:timestamp with time zone:n,recorded_at:timestamp with time zone:nn'));
 SELECT pg_temp.uji_nol('A20 corporate_member: hak tabel persis (rs_app S,I,U + pekerja privasi S) dan U per kolom pekerja privasi persis',
   ARRAY(SELECT format('corporate_member: %s', coalesce(a.k, '<kosong>'))
           FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
@@ -172,15 +172,17 @@ SELECT pg_temp.uji_nol('A20 corporate_member: FK persis, tanpa CASCADE; satu tri
         SELECT format('jumlah FK %s', count(*)) FROM pg_constraint
          WHERE conrelid = 'app.corporate_member'::regclass AND contype = 'f' HAVING count(*) <> 5
         UNION ALL
-        SELECT format('trigger %s', coalesce(string_agg(pg_get_triggerdef(oid), ' | '), '<kosong>')) FROM pg_trigger
+        SELECT format('trigger %s', coalesce(string_agg(pg_get_triggerdef(oid), ' | ' ORDER BY tgname), '<kosong>')) FROM pg_trigger
          WHERE tgrelid = 'app.corporate_member'::regclass AND NOT tgisinternal
-        HAVING coalesce(string_agg(pg_get_triggerdef(oid), ' | '), '') <>
-               'CREATE TRIGGER tg_corporate_member_identity_immutable BEFORE UPDATE ON app.corporate_member FOR EACH ROW EXECUTE FUNCTION app.fn_corporate_member_identity_immutable()'
+        HAVING coalesce(string_agg(pg_get_triggerdef(oid), ' | ' ORDER BY tgname), '') <>
+               'CREATE TRIGGER tg_corporate_member_identity_immutable BEFORE UPDATE ON app.corporate_member FOR EACH ROW EXECUTE FUNCTION app.fn_corporate_member_identity_immutable() | CREATE TRIGGER tg_corporate_member_server_time BEFORE INSERT ON app.corporate_member FOR EACH ROW EXECUTE FUNCTION app.fn_recorded_at_server_time()'
         UNION ALL
         SELECT format('fungsi penjaga %s', p.proname) FROM pg_proc p
          WHERE p.oid = 'app.fn_corporate_member_identity_immutable()'::regprocedure
            AND (p.prosecdef OR p.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']
-                OR has_function_privilege('public', p.oid, 'EXECUTE'))));
+                OR has_function_privilege('public', p.oid, 'EXECUTE')
+                OR p.proowner <> 'rs_migration'::regrole
+                OR p.prolang <> (SELECT oid FROM pg_language WHERE lanname = 'plpgsql'))));
 SELECT pg_temp.uji_nol('A1.1 account (expand F1-T99): CHECK jenis, realm, dan pasangan persis termasuk corporate_admin -> korporat; full_name tidak berubah',
   ARRAY(SELECT x FROM (VALUES
       ('ck_account_account_type', 'CHECK ((account_type = ANY (ARRAY[''patient''::text, ''health_worker''::text, ''rs_admin''::text, ''partner_admin''::text, ''corporate_admin''::text])))'),
@@ -427,6 +429,18 @@ SELECT pg_temp.uji_tolak('A20 NEG rs_api memindahkan keanggotaan lewat UPDATE pe
   'UPDATE app.corporate_member SET corporate_client_id = ''00000000-0000-7000-8000-0000000a2022'' WHERE id = ''00000000-0000-7000-8000-0000000a2061''', '42501', '^immutable_violation: corporate_member');
 SELECT pg_temp.uji_tolak('A20 NEG rs_api mengganti akun keanggotaan (trigger, KEPUTUSAN-962)', 'rs_api',
   'UPDATE app.corporate_member SET account_id = ''00000000-0000-7000-8000-0000000a2052'' WHERE id = ''00000000-0000-7000-8000-0000000a2061''', '42501', '^immutable_violation: corporate_member');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api mengganti id keanggotaan (trigger, KEPUTUSAN-962; review DBA 44b9a51)', 'rs_api',
+  'UPDATE app.corporate_member SET id = ''00000000-0000-7000-8000-0000000a2069'' WHERE id = ''00000000-0000-7000-8000-0000000a2061''', '42501', '^immutable_violation: corporate_member');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api mengganti created_by keanggotaan (trigger, KEPUTUSAN-962; review DBA 44b9a51)', 'rs_api',
+  'UPDATE app.corporate_member SET created_by = ''00000000-0000-7000-8000-0000000a2052'' WHERE id = ''00000000-0000-7000-8000-0000000a2061''', '42501', '^immutable_violation: corporate_member');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api memundurkan recorded_at keanggotaan (trigger, KEPUTUSAN-966)', 'rs_api',
+  'UPDATE app.corporate_member SET recorded_at = now() - interval ''30 days'' WHERE id = ''00000000-0000-7000-8000-0000000a2061''', '42501', '^immutable_violation: corporate_member');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api memulihkan keanggotaan yang dihapus lunak (trigger, KEPUTUSAN-966)', 'rs_api',
+  'UPDATE app.corporate_member SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = ''00000000-0000-7000-8000-0000000a2062''', '42501', 'soft delete cannot be reversed');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik skema pun tidak dapat memulihkan keanggotaan yang dihapus lunak (KEPUTUSAN-966)', 'rs_migration',
+  'UPDATE app.corporate_member SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = ''00000000-0000-7000-8000-0000000a2062''', '42501', 'soft delete cannot be reversed');
+SELECT pg_temp.uji_boleh('A20 recorded_at keanggotaan sisipan = jam server transaksi (KEPUTUSAN-966)', 'rs_api',
+  'SELECT 1 FROM app.corporate_member WHERE id = ''00000000-0000-7000-8000-0000000a2063'' AND recorded_at = now()', 1);
 SELECT pg_temp.uji_tolak('A20 NEG pemilik skema pun tidak dapat memundurkan created_at keanggotaan (trigger berlaku semua role, KEPUTUSAN-962)', 'rs_migration',
   'UPDATE app.corporate_member SET created_at = now() - interval ''30 days'' WHERE id = ''00000000-0000-7000-8000-0000000a2061''', '42501', '^immutable_violation: corporate_member');
 SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE keanggotaan (Master, ADR-003)', 'rs_api',

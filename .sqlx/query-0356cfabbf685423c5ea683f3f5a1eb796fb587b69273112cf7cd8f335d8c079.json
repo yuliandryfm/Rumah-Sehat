@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.created_at, r.created_by, r.corporate_client_id, r.hr_account_id, r.corporate_member_id, r.channel, r.reason_code, r.requester_name_enc, r.note_enc, r.data_key_id, s.status, s.verification_id FROM app.corporate_access_recovery_request r JOIN app.corporate_access_recovery_request_state s ON s.request_id = r.id WHERE r.id = $1",
+  "query": "SELECT r.created_at, r.recorded_at, r.created_by, r.corporate_client_id, r.hr_account_id, r.corporate_member_id, r.channel, r.reason_code, r.requester_name_enc, r.note_enc, r.data_key_id, s.status, s.verification_id FROM app.corporate_access_recovery_request r JOIN app.corporate_access_recovery_request_state s ON s.request_id = r.id WHERE r.id = $1",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "recorded_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request",
+            "name": "recorded_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "created_by",
         "type_info": "Uuid",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "corporate_client_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "hr_account_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "corporate_member_id",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "channel",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "reason_code",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "requester_name_enc",
         "type_info": "Bytea",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "note_enc",
         "type_info": "Bytea",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "data_key_id",
         "type_info": "Uuid",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "verification_id",
         "type_info": "Uuid",
         "origin": {
@@ -144,6 +155,7 @@
     "nullable": [
       false,
       true,
+      true,
       false,
       false,
       false,
@@ -156,5 +168,5 @@
       true
     ]
   },
-  "hash": "e6abce9c6afd129da1b1cfd5519d9d33ffe92f8cde7eebeb702839bfbdee262f"
+  "hash": "0356cfabbf685423c5ea683f3f5a1eb796fb587b69273112cf7cd8f335d8c079"
 }

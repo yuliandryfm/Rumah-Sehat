@@ -883,7 +883,8 @@ mod tests {
         for other in [
             None,
             Some("fk_car_approval_verification"),
-            Some("ck_car_approval_route_registrant"),
+            Some("ck_car_approval_j3_registrant"),
+            Some("fk_car_approval_proof_view_id_request_id_approved_by"),
             Some("uq_car_status_event_request_id_version"),
         ] {
             assert_eq!(code(other), codes::INTERNAL, "{other:?}");

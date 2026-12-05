@@ -58,6 +58,8 @@ pub(super) async fn staff_queue(
 /// Baris permintaan beserta status terkini (tanpa kunci).
 pub(super) struct RequestRow {
     pub(super) created_at: OffsetDateTime,
+    /// Jam server saat disisipkan (KEPUTUSAN-966); `None` hanya untuk permintaan sebelum migrasi 20261205400000.
+    pub(super) recorded_at: Option<OffsetDateTime>,
     pub(super) created_by: Option<Uuid>,
     pub(super) corporate_client_id: Uuid,
     pub(super) hr_account_id: Uuid,
@@ -77,7 +79,7 @@ pub(super) async fn request_row(
 ) -> Result<Option<RequestRow>, RepoError> {
     sqlx::query_as!(
         RequestRow,
-        "SELECT r.created_at, r.created_by, r.corporate_client_id, r.hr_account_id, r.corporate_member_id, \
+        "SELECT r.created_at, r.recorded_at, r.created_by, r.corporate_client_id, r.hr_account_id, r.corporate_member_id, \
                 r.channel, r.reason_code, r.requester_name_enc, r.note_enc, r.data_key_id, s.status, \
                 s.verification_id \
            FROM app.corporate_access_recovery_request r \
@@ -117,7 +119,8 @@ pub(super) async fn client_facts(
 pub(super) struct LockedMember {
     pub(super) account_id: Uuid,
     pub(super) corporate_client_id: Uuid,
-    pub(super) created_at: OffsetDateTime,
+    /// Jam server saat disisipkan (KEPUTUSAN-966).
+    pub(super) recorded_at: OffsetDateTime,
 }
 
 pub(super) async fn lock_member(
@@ -126,7 +129,7 @@ pub(super) async fn lock_member(
 ) -> Result<Option<LockedMember>, RepoError> {
     sqlx::query_as!(
         LockedMember,
-        "SELECT account_id, corporate_client_id, created_at FROM app.corporate_member \
+        "SELECT account_id, corporate_client_id, recorded_at FROM app.corporate_member \
           WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
         member_id,
     )

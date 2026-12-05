@@ -1263,14 +1263,15 @@ fn validate_verification(
     }
 }
 
-/// Saksi J1 masih memenuhi syarat: keanggotaan tercatat masih aktif (dikunci), perusahaan sama, dibuat sebelum
-/// permintaan (`[USER]` Q-06, KEPUTUSAN-951), dan akunnya aktif.
+/// Saksi J1 masih memenuhi syarat: keanggotaan tercatat masih aktif (dikunci), perusahaan sama, tercatat (jam server)
+/// sebelum permintaan (`[USER]` Q-06, KEPUTUSAN-951, -966; permintaan tanpa `recorded_at` = tidak memenuhi), dan akunnya
+/// aktif.
 async fn witness_still_eligible(
     conn: &mut PgConnection,
     peer_member_id: Uuid,
     peer_account: Uuid,
     client_id: Uuid,
-    request_created_at: OffsetDateTime,
+    request_recorded_at: Option<OffsetDateTime>,
 ) -> Result<bool, RecoveryError> {
     let Some(m) = staff_repo::lock_member(conn, peer_member_id)
         .await
@@ -1280,7 +1281,7 @@ async fn witness_still_eligible(
     };
     if m.account_id != peer_account
         || m.corporate_client_id != client_id
-        || m.created_at >= request_created_at
+        || request_recorded_at.is_none_or(|r| m.recorded_at >= r)
     {
         return Ok(false);
     }
@@ -1373,7 +1374,7 @@ pub(super) async fn verify(
                         p.corporate_member_id,
                         p.hr_account_id,
                         client_id,
-                        request.created_at,
+                        request.recorded_at,
                     )
                     .await?
                     {
@@ -1654,7 +1655,7 @@ pub(super) async fn approve(
                     p.corporate_member_id,
                     p.hr_account_id,
                     client_id,
-                    request.created_at,
+                    request.recorded_at,
                 )
                 .await?
                 {

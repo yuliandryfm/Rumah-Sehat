@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE app.job SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed' ELSE 'queued' END, run_at = CASE WHEN attempt_count >= max_attempts THEN run_at ELSE $4::timestamptz END, finished_at = CASE WHEN attempt_count >= max_attempts THEN $5::timestamptz ELSE NULL END, locked_by = CASE WHEN attempt_count >= max_attempts THEN locked_by ELSE NULL END, locked_until = NULL, last_error = $6 WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3 RETURNING status, run_at",
+  "query": "UPDATE app.job SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed' ELSE 'queued' END, run_at = CASE WHEN attempt_count >= max_attempts THEN run_at ELSE $4::timestamptz END, finished_at = CASE WHEN attempt_count >= max_attempts THEN $5::timestamptz ELSE NULL END, locked_by = CASE WHEN attempt_count >= max_attempts THEN locked_by ELSE NULL END, locked_until = NULL, last_error = $6 WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3 AND locked_until = $7 RETURNING status, run_at",
   "describe": {
     "columns": [
       {
@@ -33,7 +33,8 @@
         "Int2",
         "Timestamptz",
         "Timestamptz",
-        "Text"
+        "Text",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -41,5 +42,5 @@
       false
     ]
   },
-  "hash": "9b8ab51c6d39977f403474cbe509f42da8b0129a73693e9b9a3c5bfc9287a23d"
+  "hash": "66abbe98642d4dcfc23a1b5b17a281d0cf91807ae5c55bf8a951692f05226d68"
 }
