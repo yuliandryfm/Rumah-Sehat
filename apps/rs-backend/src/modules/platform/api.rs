@@ -167,7 +167,13 @@ impl FileStorageConfig {
     /// `OBJECT_STORAGE_TIMEOUT_SECONDS`, `UPLOAD_SLOT_TTL_SECONDS`, `UPLOAD_METHOD` (`post`|`put`),
     /// `FILE_VALIDATION_CONCURRENCY`, `FILE_VALIDATION_QUEUE_TIMEOUT_SECONDS`.
     pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
-        let deployment: Deployment = env.required("DEPLOY_ENV")?;
+        Self::load_for(env, env.required("DEPLOY_ENV")?)
+    }
+
+    /// Seperti [`Self::load`], dengan lingkungan penerapan yang sudah diurai pemanggil. `ApiConfig` mengurai
+    /// `DEPLOY_ENV` sekali sebagai `config::DeployEnv` lalu menurunkan `Deployment` darinya (KEPUTUSAN-998), sehingga
+    /// pemeriksaan production dan object storage tidak dapat membaca lingkungan yang berbeda.
+    pub fn load_for(env: &EnvSource, deployment: Deployment) -> Result<Self, ConfigError> {
         let timeout: u64 = env.optional_or(
             "OBJECT_STORAGE_TIMEOUT_SECONDS",
             DEFAULT_OBJECT_STORAGE_TIMEOUT_SECONDS,
