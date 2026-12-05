@@ -20,7 +20,11 @@ const PESAN_SERAGAM = "Permintaan diterima. Bila email terdaftar sebagai akun HR
 const EMAIL = "hr@perusahaan.example";
 
 function klien(o: Partial<KlienBantuan> = {}): KlienBantuan {
-  return { ajukan: () => Promise.resolve({ ok: true, data: { message: PESAN_SERAGAM } }), ...o };
+  return {
+    ajukan: () => Promise.resolve({ ok: true, data: { message: PESAN_SERAGAM } }),
+    batalkan: vi.fn<KlienBantuan["batalkan"]>(),
+    ...o,
+  };
 }
 
 const isi = (label: string, nilai: string) => {
