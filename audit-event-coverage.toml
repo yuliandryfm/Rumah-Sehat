@@ -277,3 +277,15 @@ tests = [
   "apps/rs-backend/tests/corporate_access_recovery_hr.rs::peer_confirmation_is_recorded_once_and_audited_without_changing_status",
   "apps/rs-backend/tests/corporate_access_recovery_hr.rs::owner_or_peer_cancels_by_session_and_final_requests_conflict",
 ]
+
+# E-04/E-05 pemulihan akses HR, backoffice (A32-T13b bagian 3, rancangan §3.3, §3.5–§3.7): pencatatan oleh Layanan
+# Pelanggan (berhasil dan gagal), ambil, verifikasi, setujui, tolak, tutup, batal (aktor akun staf + sub-peran, hasil
+# gagal untuk 3117–3120), E-05 pembukaan detail sebelum isian didekripsi (KEPUTUSAN-941). Hanya field kode.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/recovery_staff.rs"
+codes = ["E04", "E05"]
+tests = [
+  "apps/rs-backend/tests/corporate_access_recovery_staff.rs::staff_intake_is_uniform_and_staff_screens_mask_the_email",
+  "apps/rs-backend/tests/corporate_access_recovery_staff.rs::j1_flow_separates_duties_and_takes_approval_evidence_from_the_approval_row",
+  "apps/rs-backend/tests/corporate_access_recovery_staff.rs::reject_close_and_cancel_follow_the_status_rules",
+]

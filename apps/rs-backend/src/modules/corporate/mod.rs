@@ -13,7 +13,9 @@
 //! `/v1/corporate/documents`); antrean Verifikator hanya memuat pengajuan yang dokumennya lengkap.
 //! A32-T13a: pemulihan akses HR lewat tiket (`recovery_*`, ADR-032 butir 12): pengajuan publik dan pembatalan dengan token.
 //! A32-T13b: member area HR (`recovery_corporate*`, `/v1/corporate/access-recovery-requests`): daftar, jawaban rekan
-//! dengan autentikasi ulang, pembatalan lewat sesi.
+//! dengan autentikasi ulang, pembatalan lewat sesi. Bagian 3: backoffice (`recovery_staff*`,
+//! `/backoffice/v1/corporate-access-recovery-requests`): antrean, detail, catat, ambil, verifikasi J1/J3, bukti
+//! kewenangan, setujui, tolak, tutup penyalahgunaan, batal.
 
 mod admin_create;
 mod admin_create_http;
@@ -33,6 +35,9 @@ mod recovery_http;
 mod recovery_reauth;
 mod recovery_repo;
 mod recovery_service;
+mod recovery_staff;
+mod recovery_staff_http;
+mod recovery_staff_repo;
 mod registration;
 mod registration_http;
 mod repo;
@@ -55,5 +60,7 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
 
 /// Rute backoffice verifikasi perusahaan (`/backoffice/v1`, realm `admin`, sub-peran Verifikator).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
-    http::router().merge(admin_create_http::router())
+    http::router()
+        .merge(admin_create_http::router())
+        .merge(recovery_staff_http::router())
 }

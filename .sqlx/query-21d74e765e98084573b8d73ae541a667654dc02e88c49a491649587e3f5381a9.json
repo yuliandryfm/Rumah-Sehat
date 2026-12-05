@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT version, from_status, to_status, reason_code, actor_type, created_at FROM app.corporate_access_recovery_request_status_event WHERE request_id = $1 ORDER BY version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_status_event",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "from_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_status_event",
+            "name": "from_status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "to_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_status_event",
+            "name": "to_status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_status_event",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "actor_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_status_event",
+            "name": "actor_type"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_status_event",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "21d74e765e98084573b8d73ae541a667654dc02e88c49a491649587e3f5381a9"
+}

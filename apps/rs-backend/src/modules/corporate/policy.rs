@@ -36,3 +36,14 @@ pub(super) fn access_recovery() -> Policy {
 pub(super) fn hr_recovery() -> Policy {
     Policy::corporate_hr()
 }
+
+/// Pemulihan akses HR di backoffice, baca dan batal (`/backoffice/v1/corporate-access-recovery-requests*`, A32-T13b
+/// bagian 3): Layanan Pelanggan atau Verifikator (`[USER]` Q-02 A). Sub-peran lain termasuk Super Admin `403`.
+pub(super) fn recovery_staff() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::CustomerService, AdminSubRole::Verifier])
+}
+
+/// Pemulihan akses HR di backoffice, catat/ambil/verifikasi: hanya Layanan Pelanggan (`[USER]` Q-02 A).
+pub(super) fn recovery_customer_service() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::CustomerService])
+}

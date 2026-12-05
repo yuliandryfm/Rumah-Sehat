@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_access_recovery_verification (id, created_at, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, outcome, peer_response_id, peer_response, office_phone_called, requester_confirmed_in_person, contact_name_enc, note_enc, data_key_id) VALUES ($1, $2, $3, $4, $5, coalesce($6, '00000000-0000-0000-0000-000000000000'::uuid), $7, $8, $9, $10, CASE WHEN $10::uuid IS NULL THEN NULL ELSE 'confirm' END, $11, $12, $13, $14, $15)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Bool",
+        "Bool",
+        "Bytea",
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0a8d13b70ab9a15c5aa89faa89aebe13982906467c1d3c72cc158274b06e7ed5"
+}

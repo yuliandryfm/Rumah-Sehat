@@ -1,0 +1,1124 @@
+//! Pemulihan akses HR di backoffice (A32-T13b bagian 3; rancangan §3.3, §3.5–§3.7, §8 "Backoffice", R2.10): antrean
+//! dan detail (email tersamar, E-05 sebelum dekripsi), pencatatan oleh Layanan Pelanggan (seragam, pembatas sendiri),
+//! ambil, verifikasi J1/J3 (3117–3120), bukti kewenangan, persetujuan (bukti dari baris persetujuan, dua Verifikator
+//! bersamaan), tolak, tutup penyalahgunaan, batal, dan penolakan per realm/sub-peran.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)] // berkas test
+
+mod audit_support;
+mod common;
+mod files;
+mod identity_support;
+mod valkey_support;
+
+use audit_support::assert_corporate_events_clean;
+use common::{
+    ADMIN_AUD, ADMIN_ISS, KORPORAT_AUD, KORPORAT_ISS, Resp, TestKeys, token_with_auth_time,
+};
+use crypto::{Keyring, KeyringConfig, System};
+use foundation::{Clock, SystemClock, Uuid, new_id};
+use identity_support::TestKek;
+use observability::EnvSource;
+use rs_backend::app::{AppServices, AppState};
+use rs_backend::modules::corporate::api::{CorporateRecoveryServices, RecoveryTimings};
+use rs_backend::rate_limit::RateBudget;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+const BASE: &str = "/backoffice/v1/corporate-access-recovery-requests";
+const ID_PATH: &str = "/backoffice/v1/corporate-access-recovery-requests/{request_id}";
+
+async fn pool(var: &str) -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret(var)
+        .unwrap_or_else(|_| panic!("{var} tidak diset: jalankan lewat scripts/db-ephemeral.sh"));
+    PgPoolOptions::new()
+        .max_connections(8)
+        .connect(url.expose())
+        .await
+        .unwrap()
+}
+
+fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+struct World {
+    addr: SocketAddr,
+    keys: TestKeys,
+    app: PgPool,
+    relay: PgPool,
+}
+
+#[derive(Clone)]
+struct Hr {
+    account_id: Uuid,
+    subject: String,
+    email: String,
+}
+
+struct Staff {
+    id: Uuid,
+    token: String,
+}
+
+async fn world() -> World {
+    world_with(true, 100).await
+}
+
+/// `enabled` = flag `CORPORATE_RECOVERY_ENABLED`; `public_budget` = anggaran formulir publik (per sumber dan global).
+async fn world_with(enabled: bool, public_budget: u32) -> World {
+    let app = files::app_pool().await;
+    let relay = pool("RS_TEST_DB_RELAY_URL").await;
+    let keys = TestKeys::generate();
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let storage = Arc::new(common::unused_file_storage());
+    let keyring = Keyring::new(
+        TestKek,
+        KeyringConfig {
+            system: System::RuangSehat,
+            cache_ttl: time::Duration::minutes(5),
+            cache_capacity: 64,
+        },
+        Arc::clone(&clock),
+    )
+    .unwrap();
+    let state = AppState::new(
+        common::TYPE_BASE,
+        Vec::new(),
+        AppServices {
+            pool: app.clone(),
+            clock: Arc::clone(&clock),
+            files: Arc::clone(&storage),
+            identity: common::unused_identity_services(app.clone(), storage),
+            public_content_limit: common::roomy_limiter(),
+            public_image_limit: common::roomy_limiter(),
+            consent_text_limit: common::roomy_limiter(),
+            corporate_hr: common::corporate_hr(app.clone()),
+        },
+    )
+    .with_corporate_recovery(
+        CorporateRecoveryServices::new(Arc::new(keyring), enabled, RecoveryTimings::MINIMUM)
+            .with_limits(
+                RateBudget {
+                    per_source: public_budget,
+                    global: public_budget,
+                },
+                RateBudget {
+                    per_source: 100,
+                    global: 100,
+                },
+                std::time::Duration::from_millis(1),
+            ),
+    );
+    let auth = common::auth_state(&keys, Arc::new(SystemClock));
+    let directory = common::account_directory(app.clone());
+    let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
+    World {
+        addr,
+        keys,
+        app,
+        relay,
+    }
+}
+
+fn code(r: &Resp) -> String {
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+impl World {
+    /// Perusahaan Aktif; `registrant` = pendaftar berkas (diisi sesudah akun dibuat lewat [`World::make_registrant`]).
+    async fn client(&self) -> Uuid {
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) \
+             VALUES ($1, $2, $3, $4, 'Jl. Uji No. 3', '0210000003', 'active', 'self_registered')",
+        )
+        .bind(id)
+        .bind(format!("PT Pulih Staf {}", random_hex(4)))
+        .bind(format!("NIB{}", random_hex(8)))
+        .bind(format!("NPWP{}", random_hex(8)))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn make_registrant(&self, client: Uuid, hr: &Hr) {
+        sqlx::query("UPDATE app.corporate_client SET created_by = $2 WHERE id = $1")
+            .bind(client)
+            .bind(hr.account_id)
+            .execute(&self.app)
+            .await
+            .unwrap();
+    }
+
+    async fn authority_proof(&self, client: Uuid) -> Uuid {
+        let file = new_id();
+        sqlx::query(
+            "INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) \
+             VALUES ($1, 'license_document', $2, 'corporate_document', 'image/jpeg', 1024, '\\x00', now())",
+        )
+        .bind(file)
+        .bind(format!("uji/{}", random_hex(12)))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.corporate_client_document (id, corporate_client_id, document_kind, stored_file_id) \
+             VALUES ($1, $2, 'authority_proof', $3)",
+        )
+        .bind(new_id())
+        .bind(client)
+        .bind(file)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        file
+    }
+
+    async fn hr(&self, client: Uuid) -> Hr {
+        let account_id = new_id();
+        let subject = format!("hr-staf-{}", random_hex(8));
+        let email = format!("{subject}@example.com");
+        sqlx::query(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
+             VALUES ($1, 'corporate_admin', 'korporat', $2, $3, 'active', now())",
+        )
+        .bind(account_id)
+        .bind(&subject)
+        .bind(&email)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.corporate_member (id, account_id, corporate_client_id, created_at) \
+             VALUES ($1, $2, $3, now() - interval '1 day')",
+        )
+        .bind(new_id())
+        .bind(account_id)
+        .bind(client)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        Hr {
+            account_id,
+            subject,
+            email,
+        }
+    }
+
+    /// Admin Ruang Sehat dengan sub-peran `roles` beserta tokennya.
+    async fn staff(&self, roles: &[&str]) -> Staff {
+        self.staff_with_email(roles, None).await
+    }
+
+    async fn staff_with_email(&self, roles: &[&str], email: Option<&str>) -> Staff {
+        let id = new_id();
+        let subject = format!("uji-adm-{}", random_hex(8));
+        sqlx::query(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) \
+             VALUES ($1, 'rs_admin', 'admin', $2, $3, 'active', now(), 'Admin Sintetis')",
+        )
+        .bind(id)
+        .bind(&subject)
+        .bind(email.map_or_else(|| format!("{subject}@example.com"), str::to_owned))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        for role in roles {
+            sqlx::query(
+                "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3)",
+            )
+            .bind(new_id())
+            .bind(id)
+            .bind(role)
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
+        Staff {
+            id,
+            token: common::token(&self.keys.admin, ADMIN_ISS, ADMIN_AUD, &subject),
+        }
+    }
+
+    async fn call(&self, who: &Staff, method: &str, path: &str, body: Option<Value>) -> Resp {
+        let h = format!("Authorization: Bearer {}", who.token);
+        match body {
+            None => common::request(self.addr, method, path, &[&h]).await,
+            Some(b) => common::request_json(self.addr, method, path, &[&h], &b).await,
+        }
+    }
+
+    /// Aksi petugas atas permintaan; respons diperiksa envelope-nya dengan jalur OpenAPI.
+    async fn act(&self, who: &Staff, request: Uuid, action: &str, body: Option<Value>) -> Resp {
+        let r = self
+            .call(who, "POST", &format!("{BASE}/{request}/{action}"), body)
+            .await;
+        common::assert_envelope("POST", &format!("{ID_PATH}/{action}"), &r);
+        r
+    }
+
+    async fn record(&self, cs: &Staff, email: &str) -> Resp {
+        let r = self
+            .call(
+                cs,
+                "POST",
+                BASE,
+                Some(json!({
+                    "email": email,
+                    "requester_name": "Penelepon Uji <b>pancingan</b>",
+                    "reason_code": "lost_number",
+                    "channel": "staff_phone",
+                    "note": "Catatan pancingan rahasia"
+                })),
+            )
+            .await;
+        common::assert_envelope("POST", BASE, &r);
+        r
+    }
+
+    /// Mencatat permintaan untuk `hr` lewat Layanan Pelanggan `cs` dan mengembalikan ID-nya.
+    async fn recorded(&self, cs: &Staff, hr: &Hr) -> Uuid {
+        let r = self.record(cs, &hr.email).await;
+        assert_eq!(r.status, 202, "{}", r.body);
+        self.request_of(hr).await.unwrap()
+    }
+
+    async fn request_of(&self, hr: &Hr) -> Option<Uuid> {
+        sqlx::query_scalar(
+            "SELECT id FROM app.corporate_access_recovery_request WHERE hr_account_id = $1 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(hr.account_id)
+        .fetch_optional(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn status(&self, request: Uuid) -> String {
+        sqlx::query_scalar(
+            "SELECT status FROM app.corporate_access_recovery_request_state WHERE request_id = $1",
+        )
+        .bind(request)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Konfirmasi rekan lewat member area HR (autentikasi ulang baru); mengembalikan ID jawaban.
+    async fn confirm(&self, peer: &Hr, request: Uuid) -> Uuid {
+        let h = format!(
+            "Authorization: Bearer {}",
+            token_with_auth_time(
+                &self.keys.korporat,
+                KORPORAT_ISS,
+                KORPORAT_AUD,
+                &peer.subject,
+                Some(SystemClock.now().unix_timestamp() - 10),
+            )
+        );
+        let r = common::request_json(
+            self.addr,
+            "POST",
+            &format!("/v1/corporate/access-recovery-requests/{request}/peer-responses"),
+            &[&h],
+            &json!({ "response": "confirm" }),
+        )
+        .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        sqlx::query_scalar(
+            "SELECT id FROM app.corporate_access_recovery_peer_response WHERE request_id = $1 AND hr_account_id = $2",
+        )
+        .bind(request)
+        .bind(peer.account_id)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    fn j1(peer_response: Uuid) -> Value {
+        json!({ "route": "j1", "outcome": "confirmed", "peer_response_id": peer_response.to_string() })
+    }
+
+    fn j3() -> Value {
+        json!({
+            "route": "j3", "outcome": "confirmed", "office_phone_called": true,
+            "requester_confirmed_in_person": true, "contact_name": "Penerima Pancingan"
+        })
+    }
+
+    async fn events(&self, client: Uuid) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox WHERE payload ->> 'tenant_id' = $1 ORDER BY occurred_at, id",
+        )
+        .bind(client.hyphenated().to_string())
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+
+    async fn failures(&self, client: Uuid, reason: &str) -> usize {
+        self.events(client)
+            .await
+            .iter()
+            .filter(|e| e["outcome"] == "failure" && e["outcome_reason_code"] == reason)
+            .count()
+    }
+
+    async fn approvals(&self, request: Uuid) -> Vec<(Uuid, Uuid, Option<Uuid>)> {
+        sqlx::query_as(
+            "SELECT id, verification_id, proof_view_id FROM app.corporate_access_recovery_approval WHERE request_id = $1",
+        )
+        .bind(request)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+}
+
+/// Permintaan J1 sampai `verified`: dicatat `recorder`, diambil, dikonfirmasi `peer`, diverifikasi `verifier_cs`.
+async fn verified_j1(
+    w: &World,
+    recorder: &Staff,
+    verifier_cs: &Staff,
+    owner: &Hr,
+    peer: &Hr,
+) -> (Uuid, Uuid) {
+    let request = w.recorded(recorder, owner).await;
+    assert_eq!(w.act(recorder, request, "claim", None).await.status, 200);
+    let pr = w.confirm(peer, request).await;
+    let r = w
+        .act(verifier_cs, request, "verifications", Some(World::j1(pr)))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    (request, pr)
+}
+
+// trace: rancangan §3.3, KEPUTUSAN-904, -911, -941; US-1904 AC9 (cakupan terbatas KEPUTUSAN-940): pencatatan oleh
+// Layanan Pelanggan seragam 202, antrean dan detail memakai email tersamar, detail tercatat E-05 sebelum isian
+// dibuka, nomor kantor hanya untuk Layanan Pelanggan, email sendiri 3117, flag mati 404
+#[tokio::test]
+async fn staff_intake_is_uniform_and_staff_screens_mask_the_email() {
+    let w = world().await;
+    let client = w.client().await;
+    let owner = w.hr(client).await;
+    let cs = w.staff(&["customer_service"]).await;
+    let verifier = w.staff(&["verifier"]).await;
+
+    let unknown = w.record(&cs, "tidak-terdaftar@example.com").await;
+    assert_eq!(unknown.status, 202, "{}", unknown.body);
+    let known = w.record(&cs, &owner.email.to_uppercase()).await;
+    assert_eq!(known.status, 202, "{}", known.body);
+    assert_eq!(
+        unknown.json()["data"],
+        known.json()["data"],
+        "jawaban seragam"
+    );
+    common::assert_sukses("POST", "/backoffice/v1/corporate-access-recovery-requests");
+    let request = w.request_of(&owner).await.expect("permintaan tercatat");
+    let (channel, created_by): (String, Option<Uuid>) = sqlx::query_as(
+        "SELECT channel, created_by FROM app.corporate_access_recovery_request WHERE id = $1",
+    )
+    .bind(request)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!((channel.as_str(), created_by), ("staff_phone", Some(cs.id)));
+
+    let q = w
+        .call(
+            &verifier,
+            "GET",
+            &format!("{BASE}?status=new&limit=100"),
+            None,
+        )
+        .await;
+    common::assert_envelope("GET", BASE, &q);
+    assert_eq!(q.status, 200, "{}", q.body);
+    common::assert_sukses("GET", "/backoffice/v1/corporate-access-recovery-requests");
+    let items = q.json()["data"]["items"].as_array().unwrap().clone();
+    let item = items
+        .iter()
+        .find(|i| i["request_id"] == request.hyphenated().to_string())
+        .expect("permintaan di antrean");
+    let masked = item["requester_email_masked"].as_str().unwrap();
+    assert!(
+        masked.contains("***") && !masked.contains(&owner.subject),
+        "{masked}"
+    );
+    assert!(!q.body.contains(&owner.email) && !q.body.contains("pancingan"));
+
+    let d = w
+        .call(&verifier, "GET", &format!("{BASE}/{request}"), None)
+        .await;
+    common::assert_envelope("GET", ID_PATH, &d);
+    assert_eq!(d.status, 200, "{}", d.body);
+    common::assert_sukses(
+        "GET",
+        "/backoffice/v1/corporate-access-recovery-requests/{request_id}",
+    );
+    assert_eq!(d.header("cache-control"), Some("no-store"));
+    let data = &d.json()["data"];
+    assert_eq!(
+        data["unverified_requester_input"]["name"],
+        "Penelepon Uji <b>pancingan</b>"
+    );
+    assert_eq!(
+        data["unverified_requester_input"]["note"],
+        "Catatan pancingan rahasia"
+    );
+    assert!(
+        data["office_phone"].is_null(),
+        "nomor kantor hanya untuk Layanan Pelanggan"
+    );
+    assert!(!d.body.contains(&owner.email));
+    let d_cs = w.call(&cs, "GET", &format!("{BASE}/{request}"), None).await;
+    assert_eq!(d_cs.json()["data"]["office_phone"], "0210000003");
+    assert_eq!(d_cs.json()["data"]["recorded_by_me"], true);
+
+    let events = w.events(client).await;
+    let opened: Vec<&Value> = events
+        .iter()
+        .filter(|e| {
+            e["event_code"] == "e_05"
+                && e["action_name"] == "corporate_access_recovery_detail_opened"
+        })
+        .collect();
+    assert_eq!(opened.len(), 2, "dua pembukaan detail tercatat");
+    assert_eq!(
+        opened[0]["actor_account_id"],
+        verifier.id.hyphenated().to_string()
+    );
+    assert_corporate_events_clean(
+        &events,
+        &["e_04", "e_05"],
+        Some(&client.hyphenated().to_string()),
+        &[&owner.email, "pancingan", "Penelepon", "0210000003"],
+    );
+
+    // Email akun petugas sendiri (US-1904 AC9 cakupan terbatas): 3117 tanpa permintaan.
+    let other = w.hr(client).await;
+    let insider = w
+        .staff_with_email(&["customer_service"], Some(&other.email.to_uppercase()))
+        .await;
+    let r = w.record(&insider, &other.email).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3117"), "{}", r.body);
+    assert!(w.request_of(&other).await.is_none());
+
+    // Flag mati: rute pencatatan tertutup (KEPUTUSAN-914).
+    let off = world_with(false, 100).await;
+    let cs_off = off.staff(&["customer_service"]).await;
+    let r = off.record(&cs_off, &other.email).await;
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+}
+
+// trace: rancangan §3.5–§3.6, KEPUTUSAN-906, -931; review DBA r2 butir 1; R2.10 butir 11: J1 dengan pemisahan tugas
+// (pencatat tidak memverifikasi, pemverifikasi tidak menyetujui walau memegang dua sub-peran); bukti `approved`
+// dari baris persetujuan; job eksekusi pada approval.created_at + masa tunggu; aktor E-04 akun staf + sub-peran
+#[tokio::test]
+async fn j1_flow_separates_duties_and_takes_approval_evidence_from_the_approval_row() {
+    let w = world().await;
+    let client = w.client().await;
+    let (owner, peer) = (w.hr(client).await, w.hr(client).await);
+    let recorder = w.staff(&["customer_service"]).await;
+    let both = w.staff(&["customer_service", "verifier"]).await;
+    let verifier = w.staff(&["verifier"]).await;
+
+    let request = w.recorded(&recorder, &owner).await;
+    let claim = w.act(&recorder, request, "claim", None).await;
+    assert_eq!(claim.status, 200, "{}", claim.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-access-recovery-requests/{request_id}/claim",
+    );
+    let again = w.act(&recorder, request, "claim", None).await;
+    assert_eq!((again.status, code(&again).as_str()), (409, "3005"));
+
+    // J1 tanpa konfirmasi rekan, atau menunjuk jawaban yang bukan konfirmasi: 422 tanpa baris.
+    let r = w
+        .act(
+            &both,
+            request,
+            "verifications",
+            Some(json!({ "route": "j1", "outcome": "confirmed" })),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    let r = w
+        .act(&both, request, "verifications", Some(World::j1(new_id())))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    let pr = w.confirm(&peer, request).await;
+    // Pencatat permintaan tidak memverifikasi (KEPUTUSAN-906).
+    let r = w
+        .act(&recorder, request, "verifications", Some(World::j1(pr)))
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3117"), "{}", r.body);
+    let r = w
+        .act(&both, request, "verifications", Some(World::j1(pr)))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-access-recovery-requests/{request_id}/verifications",
+    );
+    assert_eq!(w.status(request).await, "verified");
+
+    // Pemverifikasi yang juga Verifikator tidak menyetujui.
+    let r = w.act(&both, request, "approve", Some(json!({}))).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3117"), "{}", r.body);
+    assert_eq!(w.failures(client, "separation_of_duties").await, 2);
+    let r = w.act(&verifier, request, "approve", Some(json!({}))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-access-recovery-requests/{request_id}/approve",
+    );
+    assert_eq!(w.status(request).await, "approved");
+
+    let approvals = w.approvals(request).await;
+    assert_eq!(approvals.len(), 1);
+    let (approval, verification, _) = approvals[0];
+    let (ev_verification, ev_approval): (Option<Uuid>, Option<Uuid>) = sqlx::query_as(
+        "SELECT verification_id, approval_id FROM app.corporate_access_recovery_request_state WHERE request_id = $1",
+    )
+    .bind(request)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        (ev_verification, ev_approval),
+        (Some(verification), Some(approval))
+    );
+    let gap: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM j.run_at - a.created_at)::float8 FROM app.job j, app.corporate_access_recovery_approval a \
+          WHERE j.dedupe_key = $1 AND a.id = $2 AND j.status = 'queued'",
+    )
+    .bind(format!("car_execute:{}", request.hyphenated()))
+    .bind(approval)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert!(
+        (gap - 86_400.0).abs() < 1.0,
+        "run_at = approval.created_at + 24 jam: {gap}"
+    );
+
+    let events = w.events(client).await;
+    let approved = events
+        .iter()
+        .find(|e| {
+            e["action_name"] == "corporate_access_recovery_approved" && e["outcome"] == "success"
+        })
+        .expect("E-04 persetujuan");
+    assert_eq!(
+        approved["actor_account_id"],
+        verifier.id.hyphenated().to_string()
+    );
+    assert_eq!(approved["actor_roles"], json!(["verifier"]));
+    assert_corporate_events_clean(
+        &events,
+        &["e_04", "e_05"],
+        Some(&client.hyphenated().to_string()),
+        &[&owner.email, &peer.email, "pancingan", "Penelepon"],
+    );
+}
+
+// trace: review DBA r2 butir 1 (KEPUTUSAN-931): dua verifikasi `confirmed` pada satu permintaan; persetujuan memakai
+// verifikasi yang terikat di proyeksi, bukan yang terbaru
+#[tokio::test]
+async fn approval_uses_the_bound_verification_when_two_are_confirmed() {
+    let w = world().await;
+    let client = w.client().await;
+    let (owner, peer) = (w.hr(client).await, w.hr(client).await);
+    let recorder = w.staff(&["customer_service"]).await;
+    let cs = w.staff(&["customer_service"]).await;
+    let late_cs = w.staff(&["customer_service"]).await;
+    let verifier = w.staff(&["verifier"]).await;
+    let (request, pr) = verified_j1(&w, &recorder, &cs, &owner, &peer).await;
+    let bound: Uuid = sqlx::query_scalar(
+        "SELECT verification_id FROM app.corporate_access_recovery_request_state WHERE request_id = $1",
+    )
+    .bind(request)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let key: Uuid = sqlx::query_scalar(
+        "SELECT data_key_id FROM app.corporate_access_recovery_request WHERE id = $1",
+    )
+    .bind(request)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    // Verifikasi kedua yang lebih baru (petugas lain), langsung di DB.
+    sqlx::query(
+        "INSERT INTO app.corporate_access_recovery_verification \
+             (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verified_by, route, \
+              outcome, peer_response_id, peer_response, office_phone_called, requester_confirmed_in_person, data_key_id, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'j1', 'confirmed', $7, 'confirm', false, false, $8, now() + interval '1 second')",
+    )
+    .bind(new_id())
+    .bind(request)
+    .bind(client)
+    .bind(owner.account_id)
+    .bind(recorder.id)
+    .bind(late_cs.id)
+    .bind(pr)
+    .bind(key)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let r = w.act(&verifier, request, "approve", Some(json!({}))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let approvals = w.approvals(request).await;
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(
+        approvals[0].1, bound,
+        "persetujuan mengikat verifikasi di proyeksi"
+    );
+}
+
+// trace: rancangan §3.5, R2.10 butir 1, KEPUTUSAN-905, -918; P32-14 (`[USER]` Q-07 A): J3 ditolak 3120 selama rekan
+// masih ada dan jendela belum lewat, 3119 untuk bukan pendaftar, 3118 bila nomor kantor dikoreksi < 30 hari; masing-
+// masing tanpa baris dan tercatat E-04 gagal
+#[tokio::test]
+async fn j3_is_refused_with_peers_for_non_registrants_and_after_an_office_phone_change() {
+    let w = world().await;
+    let recorder = w.staff(&["customer_service"]).await;
+    let cs = w.staff(&["customer_service"]).await;
+
+    let c1 = w.client().await;
+    let (owner, _peer) = (w.hr(c1).await, w.hr(c1).await);
+    w.make_registrant(c1, &owner).await;
+    let request = w.recorded(&recorder, &owner).await;
+    w.act(&recorder, request, "claim", None).await;
+    let r = w
+        .act(&cs, request, "verifications", Some(World::j3()))
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3120"), "{}", r.body);
+    assert_eq!(w.failures(c1, "peer_confirmation_pending").await, 1);
+
+    let c2 = w.client().await;
+    let invited = w.hr(c2).await;
+    let request = w.recorded(&recorder, &invited).await;
+    w.act(&recorder, request, "claim", None).await;
+    let r = w
+        .act(&cs, request, "verifications", Some(World::j3()))
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3119"), "{}", r.body);
+    assert_eq!(w.failures(c2, "not_registrant").await, 1);
+
+    let c3 = w.client().await;
+    let registrant = w.hr(c3).await;
+    w.make_registrant(c3, &registrant).await;
+    sqlx::query(
+        "INSERT INTO app.corporate_client_correction (id, corporate_client_id, submission_round, previous_office_phone) \
+         VALUES ($1, $2, 2, '0219999999')",
+    )
+    .bind(new_id())
+    .bind(c3)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let request = w.recorded(&recorder, &registrant).await;
+    w.act(&recorder, request, "claim", None).await;
+    let r = w
+        .act(&cs, request, "verifications", Some(World::j3()))
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3118"), "{}", r.body);
+    assert_eq!(w.failures(c3, "office_phone_recently_changed").await, 1);
+
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.corporate_access_recovery_verification WHERE corporate_client_id = ANY($1)",
+    )
+    .bind(vec![c1, c2, c3])
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(n, 0, "tanpa baris verifikasi");
+}
+
+// trace: rancangan R2.7, R3.2, R2.10 butir 13; KEPUTUSAN-912, -944: persetujuan J3 wajib pembukaan bukti kewenangan
+// oleh penyetuju sendiri sesudah verifikasi dan atestasi kecocokan nama; URL bukti hanya untuk J3 `verified`
+#[tokio::test]
+async fn j3_approval_requires_the_approvers_own_proof_view() {
+    let w = world().await;
+    let client = w.client().await;
+    let owner = w.hr(client).await;
+    w.make_registrant(client, &owner).await;
+    w.authority_proof(client).await;
+    let recorder = w.staff(&["customer_service"]).await;
+    let cs = w.staff(&["customer_service"]).await;
+    let (verifier, other_verifier) = (w.staff(&["verifier"]).await, w.staff(&["verifier"]).await);
+    let request = w.recorded(&recorder, &owner).await;
+    w.act(&recorder, request, "claim", None).await;
+
+    let early = w.act(&verifier, request, "authority-proof-url", None).await;
+    assert_eq!(
+        (early.status, code(&early).as_str()),
+        (409, "3005"),
+        "{}",
+        early.body
+    );
+    let r = w
+        .act(&cs, request, "verifications", Some(World::j3()))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    let r = w
+        .act(
+            &verifier,
+            request,
+            "approve",
+            Some(json!({ "registrant_match": true })),
+        )
+        .await;
+    assert_eq!(r.status, 422, "tanpa pembukaan bukti: {}", r.body);
+    // Pembukaan oleh Verifikator lain tidak berlaku untuk penyetuju.
+    let r = w
+        .act(&other_verifier, request, "authority-proof-url", None)
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w
+        .act(
+            &verifier,
+            request,
+            "approve",
+            Some(json!({ "registrant_match": true })),
+        )
+        .await;
+    assert_eq!(r.status, 422, "bukti dibuka Verifikator lain: {}", r.body);
+
+    let r = w.act(&verifier, request, "authority-proof-url", None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-access-recovery-requests/{request_id}/authority-proof-url",
+    );
+    let r = w
+        .act(
+            &verifier,
+            request,
+            "approve",
+            Some(json!({ "registrant_match": false })),
+        )
+        .await;
+    assert_eq!(r.status, 422, "tanpa atestasi: {}", r.body);
+    let r = w
+        .act(
+            &verifier,
+            request,
+            "approve",
+            Some(json!({ "registrant_match": true })),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let approvals = w.approvals(request).await;
+    assert_eq!(approvals.len(), 1);
+    let viewer: Uuid = sqlx::query_scalar(
+        "SELECT viewed_by FROM app.corporate_access_recovery_proof_view WHERE id = $1",
+    )
+    .bind(approvals[0].2.expect("proof_view terikat"))
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(viewer, verifier.id);
+    let events = w.events(client).await;
+    assert_corporate_events_clean(
+        &events,
+        &["e_04", "e_05"],
+        Some(&client.hyphenated().to_string()),
+        &[
+            &owner.email,
+            "Penerima Pancingan",
+            "pancingan",
+            "X-Amz-Signature",
+        ],
+    );
+}
+
+// trace: rancangan §8 "Backoffice": dua Verifikator menyetujui bersamaan → satu menang, lainnya 3005 tanpa baris
+// ganda
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_verifiers_approving_at_once_store_one_approval() {
+    let w = world().await;
+    let client = w.client().await;
+    let (owner, peer) = (w.hr(client).await, w.hr(client).await);
+    let recorder = w.staff(&["customer_service"]).await;
+    let cs = w.staff(&["customer_service"]).await;
+    let (v1, v2) = (w.staff(&["verifier"]).await, w.staff(&["verifier"]).await);
+    let (request, _) = verified_j1(&w, &recorder, &cs, &owner, &peer).await;
+    let path = format!("{BASE}/{request}/approve");
+    let (a, b) = tokio::join!(
+        w.call(&v1, "POST", &path, Some(json!({}))),
+        w.call(&v2, "POST", &path, Some(json!({})))
+    );
+    let mut statuses = [(a.status, code(&a)), (b.status, code(&b))];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [(200, "0000".to_owned()), (409, "3005".to_owned())],
+        "{} / {}",
+        a.body,
+        b.body
+    );
+    assert_eq!(w.approvals(request).await.len(), 1);
+}
+
+// trace: rancangan §3.7, R9, KEPUTUSAN-957: tolak, tutup penyalahgunaan, dan batal oleh petugas; pembatalan saat
+// `approved` membatalkan job eksekusi; tolak sesudah `approved` 3005; Layanan Pelanggan tidak menutup atau menyetujui
+#[tokio::test]
+async fn reject_close_and_cancel_follow_the_status_rules() {
+    let w = world().await;
+    let client = w.client().await;
+    let cs = w.staff(&["customer_service"]).await;
+    let cs2 = w.staff(&["customer_service"]).await;
+    let verifier = w.staff(&["verifier"]).await;
+
+    let a = w.hr(client).await;
+    let ra = w.recorded(&cs, &a).await;
+    let r = w
+        .act(
+            &verifier,
+            ra,
+            "reject",
+            Some(json!({ "reason": "identity_mismatch" })),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-access-recovery-requests/{request_id}/reject",
+    );
+    assert_eq!(w.status(ra).await, "rejected");
+    let r = w
+        .act(
+            &verifier,
+            ra,
+            "reject",
+            Some(json!({ "reason": "bukan_alasan" })),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+
+    let client_b = w.client().await;
+    let b = w.hr(client_b).await;
+    let rb = w.recorded(&cs, &b).await;
+    let r = w.act(&cs, rb, "close-as-abuse", None).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = w.act(&verifier, rb, "close-as-abuse", None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-access-recovery-requests/{request_id}/close-as-abuse",
+    );
+    assert_eq!(w.status(rb).await, "closed_abuse");
+
+    let client_c = w.client().await;
+    let (c, peer) = (w.hr(client_c).await, w.hr(client_c).await);
+    let (rc, _) = verified_j1(&w, &cs, &cs2, &c, &peer).await;
+    let r = w.act(&cs, rc, "approve", Some(json!({}))).await;
+    assert_eq!(r.status, 403, "Layanan Pelanggan tidak menyetujui");
+    assert_eq!(
+        w.act(&verifier, rc, "approve", Some(json!({})))
+            .await
+            .status,
+        200
+    );
+    let r = w
+        .act(&verifier, rc, "reject", Some(json!({ "reason": "other" })))
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
+    let r = w.act(&cs2, rc, "cancel", None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-access-recovery-requests/{request_id}/cancel",
+    );
+    assert_eq!(w.status(rc).await, "cancelled");
+    let job: String = sqlx::query_scalar("SELECT status FROM app.job WHERE dedupe_key = $1")
+        .bind(format!("car_execute:{}", rc.hyphenated()))
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+    assert_eq!(job, "cancelled");
+    let r = w.act(&cs2, rc, "cancel", None).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"));
+    for client in [client, client_b, client_c] {
+        assert_corporate_events_clean(
+            &w.events(client).await,
+            &["e_04", "e_05"],
+            Some(&client.hyphenated().to_string()),
+            &[&a.email, &b.email, &c.email, "pancingan"],
+        );
+    }
+}
+
+fn endpoints(id: Uuid) -> Vec<(&'static str, String, Option<Value>)> {
+    vec![
+        ("GET", BASE.to_owned(), None),
+        (
+            "POST",
+            BASE.to_owned(),
+            Some(
+                json!({ "email": "x@example.com", "requester_name": "X", "reason_code": "other", "channel": "staff_email" }),
+            ),
+        ),
+        ("GET", format!("{BASE}/{id}"), None),
+        ("POST", format!("{BASE}/{id}/claim"), None),
+        (
+            "POST",
+            format!("{BASE}/{id}/verifications"),
+            Some(json!({ "route": "j1", "outcome": "failed", "peer_response_id": id.to_string() })),
+        ),
+        ("POST", format!("{BASE}/{id}/authority-proof-url"), None),
+        ("POST", format!("{BASE}/{id}/approve"), Some(json!({}))),
+        (
+            "POST",
+            format!("{BASE}/{id}/reject"),
+            Some(json!({ "reason": "other" })),
+        ),
+        ("POST", format!("{BASE}/{id}/close-as-abuse"), None),
+        ("POST", format!("{BASE}/{id}/cancel"), None),
+    ]
+}
+
+// trace: rancangan §8 "Lima skenario penolakan per endpoint", KU-03, KU-10: tanpa token / realm korporat → 401;
+// sub-peran lain → 403; ID acak → 404; tanpa efek
+#[tokio::test]
+async fn backoffice_recovery_routes_refuse_other_realms_roles_and_unknown_ids() {
+    let w = world().await;
+    let client = w.client().await;
+    let hr = w.hr(client).await;
+    let hr_token = token_with_auth_time(
+        &w.keys.korporat,
+        KORPORAT_ISS,
+        KORPORAT_AUD,
+        &hr.subject,
+        Some(SystemClock.now().unix_timestamp() - 10),
+    );
+    let id = new_id();
+    for (m, path, body) in endpoints(id) {
+        for tok in [None, Some(hr_token.as_str())] {
+            let h: Vec<String> = tok
+                .map(|t| vec![format!("Authorization: Bearer {t}")])
+                .unwrap_or_default();
+            let refs: Vec<&str> = h.iter().map(String::as_str).collect();
+            let r = match &body {
+                None => common::request(w.addr, m, &path, &refs).await,
+                Some(b) => common::request_json(w.addr, m, &path, &refs, b).await,
+            };
+            assert_eq!((r.status, code(&r).as_str()), (401, "2001"), "{m} {path}");
+        }
+    }
+    for role in [
+        "super_admin",
+        "auditor",
+        "finance",
+        "content",
+        "privacy_officer",
+    ] {
+        let s = w.staff(&[role]).await;
+        for (m, path, body) in endpoints(id) {
+            let r = w.call(&s, m, &path, body).await;
+            assert_eq!(r.status, 403, "{role} {m} {path}: {}", r.body);
+        }
+    }
+    let cs = w.staff(&["customer_service"]).await;
+    let verifier = w.staff(&["verifier"]).await;
+    for (m, path, body) in endpoints(id).into_iter().skip(2) {
+        let who = if path.ends_with("claim") || path.ends_with("verifications") {
+            &cs
+        } else {
+            &verifier
+        };
+        let r = w.call(who, m, &path, body).await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (404, "3001"),
+            "{m} {path}: {}",
+            r.body
+        );
+    }
+    let r = w
+        .call(&verifier, "GET", &format!("{BASE}/bukan-uuid"), None)
+        .await;
+    assert_eq!(r.status, 404);
+    common::assert_envelope("GET", ID_PATH, &r);
+    common::assert_gagal(
+        "GET",
+        "/backoffice/v1/corporate-access-recovery-requests/{request_id}",
+    );
+}
+
+// trace: KEPUTUSAN-936, -953; rancangan R2.11 F16: pencatatan oleh petugas tidak berbagi anggaran formulir publik
+#[tokio::test]
+async fn staff_intake_does_not_share_the_public_form_budget() {
+    let w = world_with(true, 1).await;
+    let client = w.client().await;
+    let hr = w.hr(client).await;
+    let body =
+        json!({ "email": "siapa@example.com", "requester_name": "Publik", "reason_code": "other" });
+    let first = common::request_json(
+        w.addr,
+        "POST",
+        "/v1/public/corporate-access-recovery-requests",
+        &[],
+        &body,
+    )
+    .await;
+    assert_eq!(first.status, 202, "{}", first.body);
+    let second = common::request_json(
+        w.addr,
+        "POST",
+        "/v1/public/corporate-access-recovery-requests",
+        &[],
+        &body,
+    )
+    .await;
+    assert_eq!(second.status, 429, "anggaran publik habis");
+    let cs = w.staff(&["customer_service"]).await;
+    let r = w.record(&cs, &hr.email).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    assert!(w.request_of(&hr).await.is_some());
+}
+
+// trace: rancangan §8 "Rekan" (keanggotaan dicabut di antara baca dan tulis), KEPUTUSAN-951: saksi J1 yang
+// keanggotaannya dicabut sesudah mengonfirmasi tidak dapat menjadi dasar verifikasi (3117)
+#[tokio::test]
+async fn witness_who_lost_membership_cannot_ground_a_j1_verification() {
+    let w = world().await;
+    let client = w.client().await;
+    let (owner, peer) = (w.hr(client).await, w.hr(client).await);
+    let recorder = w.staff(&["customer_service"]).await;
+    let cs = w.staff(&["customer_service"]).await;
+    let request = w.recorded(&recorder, &owner).await;
+    w.act(&recorder, request, "claim", None).await;
+    let pr = w.confirm(&peer, request).await;
+    sqlx::query(
+        "UPDATE app.corporate_member SET deleted_at = now(), delete_reason = 'uji dicabut' WHERE account_id = $1",
+    )
+    .bind(peer.account_id)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let r = w
+        .act(&cs, request, "verifications", Some(World::j1(pr)))
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3117"), "{}", r.body);
+    assert_eq!(w.status(request).await, "awaiting_verification");
+}

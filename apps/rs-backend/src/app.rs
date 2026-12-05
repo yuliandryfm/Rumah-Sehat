@@ -435,7 +435,8 @@ mod tests {
         // + 6 tiket keluhan (US-1104: antrean, detail, status, balasan, penerusan, catatan tanggapan rekanan)
         // + 3 Audit Log (US-1502) + 8 katalog layanan dan harga rekanan (CR-047 C8) + 2 kelola admin (US-208)
         // + 1 profil sesi admin (TD-89(a): GET /backoffice/v1/me)
-        assert_eq!(entries.len(), 45);
+        // + 10 pemulihan akses HR (A32-T13b: antrean, catat, detail, ambil, verifikasi, bukti, setujui, tolak, tutup, batal)
+        assert_eq!(entries.len(), 55);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -489,6 +490,25 @@ mod tests {
                     &Policy::rs_admin(&[authz::AdminSubRole::SuperAdmin]),
                     "{method} {path}"
                 );
+                continue;
+            }
+            if path.starts_with("/backoffice/v1/corporate-access-recovery-requests") {
+                // trace: `[USER]` Q-02 A (KEPUTUSAN-920): Layanan Pelanggan mencatat, mengambil, dan memverifikasi;
+                // Verifikator membuka bukti, menyetujui, menolak, dan menutup; keduanya membaca dan membatalkan
+                use authz::AdminSubRole::{CustomerService, Verifier};
+                let both = method == "GET" || path.ends_with("/cancel");
+                let cs = method == "POST"
+                    && (path == "/backoffice/v1/corporate-access-recovery-requests"
+                        || path.ends_with("/claim")
+                        || path.ends_with("/verifications"));
+                let expected = if both {
+                    Policy::rs_admin(&[CustomerService, Verifier])
+                } else if cs {
+                    Policy::rs_admin(&[CustomerService])
+                } else {
+                    Policy::rs_admin(&[Verifier])
+                };
+                assert_eq!(policy, &expected, "{method} {path}");
                 continue;
             }
             if path.starts_with("/backoffice/v1/admin-accounts") {

@@ -2696,6 +2696,1096 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-access-recovery-requests": {
+      "get": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Antrean permintaan pemulihan akses HR, terlama diperbarui lebih dulu. Email akun HR tersamar.",
+        "operationId": "corporate_access_recovery_queue",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Saring menurut status (bawaan: semua).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Status permintaan pemulihan.",
+              "enum": [
+                "new",
+                "awaiting_verification",
+                "verified",
+                "approved",
+                "executed",
+                "rejected",
+                "cancelled",
+                "expired",
+                "closed_abuse"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Antrean.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryQueueEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Layanan Pelanggan atau Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Mencatat permintaan dari telepon atau email resmi (Layanan Pelanggan). Jawaban seragam `202` apa pun keadaan\nakun yang disebut (anti-enumerasi, KEPUTUSAN-904).",
+        "operationId": "corporate_access_recovery_record",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Diterima. Bila akun memenuhi syarat, permintaan tercatat dan muncul di antrean.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Fitur pemulihan akses belum dinyalakan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3117: email akun HR sama dengan email akun Anda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan dari akun Anda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-access-recovery-requests/{request_id}": {
+      "get": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Detail permintaan. Isian pemohon diberi label belum diverifikasi; membuka detail tercatat (E-05).",
+        "operationId": "corporate_access_recovery_get",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan pemulihan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Layanan Pelanggan atau Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-access-recovery-requests/{request_id}/approve": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Menyetujui permintaan terverifikasi (Verifikator, bukan pemverifikasi atau pencatat). Eksekusi dijadwalkan\nsesudah masa tunggu.",
+        "operationId": "corporate_access_recovery_approve",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan pemulihan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Disetujui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: permintaan tidak berstatus terverifikasi, sudah disetujui, atau perusahaan/keanggotaan berubah. 3117: Anda pemverifikasi, pencatat, atau terkait akun HR, atau saksi J1 tidak lagi memenuhi syarat. 3118: nomor kantor baru diubah (J3). 3119: pemohon bukan pendaftar perusahaan (J3).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "J3: bukti kewenangan belum Anda buka sesudah verifikasi, atau kecocokan nama belum dinyatakan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-access-recovery-requests/{request_id}/authority-proof-url": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "URL unduh bukti kewenangan pendaftar berumur pendek untuk persetujuan J3 (Verifikator). Pembukaan tercatat\n(E-05) dan menjadi syarat persetujuan J3.",
+        "operationId": "corporate_access_recovery_authority_proof_url",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan pemulihan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada, tidak diverifikasi lewat J3, atau perusahaan tidak punya bukti kewenangan aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: permintaan tidak berstatus terverifikasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-access-recovery-requests/{request_id}/cancel": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Membatalkan permintaan terbuka (Layanan Pelanggan atau Verifikator), termasuk yang sudah disetujui sebelum\ndieksekusi.",
+        "operationId": "corporate_access_recovery_staff_cancel",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan pemulihan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Layanan Pelanggan atau Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: permintaan sudah selesai. 3117: email akun Anda sama dengan email akun HR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-access-recovery-requests/{request_id}/claim": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Mengambil permintaan baru untuk diverifikasi (Layanan Pelanggan).",
+        "operationId": "corporate_access_recovery_claim",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan pemulihan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Permintaan menunggu verifikasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: permintaan bukan berstatus baru. 3117: email akun HR sama dengan email akun Anda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-access-recovery-requests/{request_id}/close-as-abuse": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Menutup permintaan sebagai penyalahgunaan (Verifikator).",
+        "operationId": "corporate_access_recovery_close_as_abuse",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan pemulihan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ditutup sebagai penyalahgunaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: permintaan sudah disetujui atau selesai. 3117: email akun Anda sama dengan email akun HR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-access-recovery-requests/{request_id}/reject": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Menolak permintaan (Verifikator).",
+        "operationId": "corporate_access_recovery_reject",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan pemulihan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ditolak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: permintaan sudah disetujui atau selesai. 3117: email akun Anda sama dengan email akun HR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-access-recovery-requests/{request_id}/verifications": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Mencatat hasil verifikasi J1 (konfirmasi rekan) atau J3 (telepon balik) oleh Layanan Pelanggan. Hasil\n`confirmed` memindahkan permintaan ke `verified`.",
+        "operationId": "corporate_access_recovery_verify",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan pemulihan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verifikasi tercatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: permintaan tidak menunggu verifikasi atau perusahaan tidak Aktif. 3117: Anda pencatat permintaan, email akun Anda sama dengan email akun HR, atau saksi J1 tidak lagi memenuhi syarat. 3118: nomor kantor baru diubah (J3). 3119: pemohon bukan pendaftar perusahaan (J3). 3120: konfirmasi rekan masih ditunggu (J3).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid atau kombinasi rute tidak sah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan dari akun Anda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-clients": {
       "post": {
         "tags": [
@@ -5005,6 +6095,17 @@
           "inactive"
         ]
       },
+      "ApproveRecoveryRequest": {
+        "type": "object",
+        "description": "Isian persetujuan.",
+        "properties": {
+          "registrant_match": {
+            "type": "boolean",
+            "description": "J3: nama pada bukti kewenangan cocok dengan penerima telepon balik (wajib `true` untuk J3)."
+          }
+        },
+        "additionalProperties": false
+      },
       "ApproveRequest": {
         "type": "object",
         "description": "Persetujuan (US-1902 AC2), terikat versi dokumen yang dilihat.",
@@ -6564,6 +7665,14 @@
           "created_by_admin"
         ]
       },
+      "OutcomeDto": {
+        "type": "string",
+        "description": "Hasil verifikasi.",
+        "enum": [
+          "confirmed",
+          "failed"
+        ]
+      },
       "PackageKind": {
         "type": "string",
         "description": "Jenis paket korporat (DD A20 `corporate_package.package_kind`; kode sama dengan CHECK\n`ck_service_type_package_kind`).",
@@ -6794,6 +7903,28 @@
         },
         "additionalProperties": false
       },
+      "PeerResponseDto": {
+        "type": "object",
+        "description": "Jawaban rekan HR (tanpa identitas rekan).",
+        "required": [
+          "peer_response_id",
+          "response",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "peer_response_id": {
+            "type": "string"
+          },
+          "response": {
+            "type": "string",
+            "example": "confirm"
+          }
+        }
+      },
       "QueueData": {
         "type": "object",
         "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
@@ -6900,6 +8031,347 @@
             "example": "document_submitted"
           }
         }
+      },
+      "RecordRecoveryRequest": {
+        "type": "object",
+        "description": "Isian pencatatan permintaan oleh Layanan Pelanggan.",
+        "required": [
+          "email",
+          "requester_name",
+          "reason_code",
+          "channel"
+        ],
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/StaffChannelDto"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email akun HR yang disebut penelepon.",
+            "example": "budi@contoh.co.id"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason_code": {
+            "$ref": "#/components/schemas/StaffReasonDto"
+          },
+          "requester_name": {
+            "type": "string",
+            "description": "Nama penelepon apa adanya (belum diverifikasi)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecoveryDetailDto": {
+        "type": "object",
+        "description": "Detail permintaan untuk petugas.",
+        "required": [
+          "request_id",
+          "status",
+          "channel",
+          "reason_code",
+          "created_at",
+          "unverified_requester_input",
+          "account_display",
+          "account_email_masked",
+          "corporate_client_id",
+          "corporate_legal_name",
+          "other_active_hr",
+          "j3_available_at",
+          "office_phone_recently_changed",
+          "requester_is_registrant",
+          "recorded_by_me",
+          "peer_responses",
+          "verifications",
+          "history"
+        ],
+        "properties": {
+          "account_display": {
+            "type": "string",
+            "description": "Identitas akun HR dari data akun: nama akun, atau email tersamar."
+          },
+          "account_email_masked": {
+            "type": "string",
+            "example": "b***@contoh.co.id"
+          },
+          "approved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "corporate_client_id": {
+            "type": "string"
+          },
+          "corporate_legal_name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecoveryHistoryDto"
+            }
+          },
+          "j3_available_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu paling awal J3 boleh dicatat."
+          },
+          "office_phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor telepon kantor dari berkas perusahaan, untuk telepon balik J3. Hanya untuk Layanan Pelanggan."
+          },
+          "office_phone_recently_changed": {
+            "type": "boolean",
+            "description": "Nomor kantor dikoreksi dalam jendela blokir (J3 tidak dapat dipakai, `3118`)."
+          },
+          "other_active_hr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah HR aktif lain di perusahaan (dihitung apa adanya)."
+          },
+          "peer_responses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeerResponseDto"
+            }
+          },
+          "reason_code": {
+            "type": "string",
+            "example": "lost_number"
+          },
+          "recorded_by_me": {
+            "type": "boolean",
+            "description": "Permintaan dicatat akun pemanggil (tidak boleh memverifikasi)."
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "requester_is_registrant": {
+            "type": "boolean",
+            "description": "Pemohon adalah pendaftar berkas perusahaan (syarat J3, `3119`)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/RecoveryStatusDto"
+          },
+          "unverified_requester_input": {
+            "$ref": "#/components/schemas/UnverifiedRequesterInputDto"
+          },
+          "verifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VerificationDto"
+            }
+          }
+        }
+      },
+      "RecoveryDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail pemulihan akses HR.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RecoveryDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "RecoveryHistoryDto": {
+        "type": "object",
+        "description": "Riwayat status.",
+        "required": [
+          "version",
+          "to_status",
+          "actor_type",
+          "created_at"
+        ],
+        "properties": {
+          "actor_type": {
+            "type": "string",
+            "example": "rs_admin"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecoveryStatusDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to_status": {
+            "$ref": "#/components/schemas/RecoveryStatusDto"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "RecoveryQueueData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecoveryQueueItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "RecoveryQueueEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons antrean pemulihan akses HR.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RecoveryQueueData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "RecoveryQueueItemDto": {
+        "type": "object",
+        "description": "Satu permintaan di antrean petugas (tanpa isian pemohon).",
+        "required": [
+          "request_id",
+          "status",
+          "channel",
+          "corporate_client_id",
+          "corporate_legal_name",
+          "requester_email_masked",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "example": "public_form"
+          },
+          "corporate_client_id": {
+            "type": "string"
+          },
+          "corporate_legal_name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan transisi terakhir (bila ada)."
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "requester_email_masked": {
+            "type": "string",
+            "description": "Email akun HR tersamar (`b***@domain`).",
+            "example": "b***@contoh.co.id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RecoveryStatusDto"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RecoveryStatusDto": {
+        "type": "string",
+        "description": "Status permintaan pemulihan.",
+        "enum": [
+          "new",
+          "awaiting_verification",
+          "verified",
+          "approved",
+          "executed",
+          "rejected",
+          "cancelled",
+          "expired",
+          "closed_abuse"
+        ]
+      },
+      "RejectReasonDto": {
+        "type": "string",
+        "description": "Alasan penolakan (daftar teknis sementara, KEPUTUSAN-957).",
+        "enum": [
+          "verification_failed",
+          "identity_mismatch",
+          "duplicate",
+          "other"
+        ]
+      },
+      "RejectRecoveryRequest": {
+        "type": "object",
+        "description": "Isian penolakan.",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/RejectReasonDto"
+          }
+        },
+        "additionalProperties": false
       },
       "RejectRequest": {
         "type": "object",
@@ -7010,6 +8482,14 @@
           "approved",
           "rejected",
           "cancelled"
+        ]
+      },
+      "RouteDto": {
+        "type": "string",
+        "description": "Rute verifikasi.",
+        "enum": [
+          "j1",
+          "j3"
         ]
       },
       "ScheduleRequest": {
@@ -7222,6 +8702,35 @@
           "privacy_terms"
         ]
       },
+      "StaffActionDto": {
+        "type": "object",
+        "description": "Hasil aksi petugas.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "recorded"
+          }
+        }
+      },
+      "StaffActionEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons aksi petugas atas permintaan pemulihan akses HR.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StaffActionDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "StaffAuthorDto": {
         "type": "string",
         "description": "Pengirim pesan menurut Layanan Pelanggan.",
@@ -7229,6 +8738,14 @@
           "patient",
           "rs_admin",
           "partner_response_record"
+        ]
+      },
+      "StaffChannelDto": {
+        "type": "string",
+        "description": "Kanal resmi tempat HR menghubungi Layanan Pelanggan.",
+        "enum": [
+          "staff_phone",
+          "staff_email"
         ]
       },
       "StaffMessageDto": {
@@ -7264,6 +8781,15 @@
             "description": "Pesan ini terlihat admin rekanan di portal (US-1203). Pesan pasien tidak pernah `true`."
           }
         }
+      },
+      "StaffReasonDto": {
+        "type": "string",
+        "description": "Alasan pemulihan.",
+        "enum": [
+          "lost_number",
+          "changed_number",
+          "other"
+        ]
       },
       "StaffTicketDto": {
         "allOf": [
@@ -7538,6 +9064,25 @@
           }
         }
       },
+      "UnverifiedRequesterInputDto": {
+        "type": "object",
+        "description": "Isian pemohon apa adanya; BELUM DIVERIFIKASI, bukan identitas (rancangan R2.5).",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama yang diketik pemohon (`null` bila kunci data sudah dimusnahkan)."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "UploadMethodDto": {
         "type": "string",
         "description": "Cara unggah langsung ke object storage (rahasia berumur pendek; tidak boleh dicatat di log).",
@@ -7703,6 +9248,101 @@
             "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
+      },
+      "VerificationDto": {
+        "type": "object",
+        "description": "Verifikasi tercatat.",
+        "required": [
+          "verification_id",
+          "route",
+          "outcome",
+          "verified_by_me",
+          "bound",
+          "created_at"
+        ],
+        "properties": {
+          "bound": {
+            "type": "boolean",
+            "description": "Verifikasi yang menjadi dasar status `verified` (dan persetujuan)."
+          },
+          "contact_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama penerima telepon balik (J3)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "example": "confirmed"
+          },
+          "route": {
+            "type": "string",
+            "example": "j1"
+          },
+          "verification_id": {
+            "type": "string"
+          },
+          "verified_by_me": {
+            "type": "boolean",
+            "description": "Dicatat oleh akun pemanggil."
+          }
+        }
+      },
+      "VerifyRecoveryRequest": {
+        "type": "object",
+        "description": "Isian verifikasi oleh Layanan Pelanggan.",
+        "required": [
+          "route",
+          "outcome"
+        ],
+        "properties": {
+          "contact_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "J3: nama penerima telepon."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "office_phone_called": {
+            "type": "boolean",
+            "description": "J3: nomor kantor dari berkas perusahaan sudah ditelepon."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/OutcomeDto"
+          },
+          "peer_response_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "J1: ID jawaban rekan `confirm` untuk permintaan ini."
+          },
+          "requester_confirmed_in_person": {
+            "type": "boolean",
+            "description": "J3: penerima telepon membenarkan permintaan."
+          },
+          "route": {
+            "$ref": "#/components/schemas/RouteDto"
+          }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {
@@ -7725,6 +9365,10 @@
     {
       "name": "corporate-verification",
       "description": "Verifikasi perusahaan oleh Verifikator (US-1902)"
+    },
+    {
+      "name": "corporate-access-recovery",
+      "description": "Pemulihan akses HR oleh Layanan Pelanggan dan Verifikator (ADR-032 butir 7.3)"
     },
     {
       "name": "service-catalog",

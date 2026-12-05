@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, created_at, verified_by, route, outcome, peer_response_id, contact_name_enc, note_enc FROM app.corporate_access_recovery_verification WHERE request_id = $1 ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_verification",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_verification",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "verified_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_verification",
+            "name": "verified_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "route",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_verification",
+            "name": "route"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_verification",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "peer_response_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_verification",
+            "name": "peer_response_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "contact_name_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_verification",
+            "name": "contact_name_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "note_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_verification",
+            "name": "note_enc"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "0f78a40f95167c5db01de6fe4f2481cd26fe4ad149790f2ea4087335a05ee360"
+}

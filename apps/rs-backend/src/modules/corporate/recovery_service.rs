@@ -112,6 +112,8 @@ pub struct CorporateRecoveryServices {
     pub(super) cancel_limiter: RateLimiter,
     /// Pembatalan: anggaran global, hanya dihitung untuk token yang gagal (KEPUTUSAN-936).
     pub(super) cancel_failure_limiter: RateLimiter,
+    /// Petugas backoffice: per akun staf, untuk pencatatan permintaan dan verifikasi (KEPUTUSAN-953).
+    pub(super) staff_limiter: RateLimiter<Uuid>,
     pub(super) min_response: Duration,
 }
 
@@ -119,6 +121,12 @@ pub struct CorporateRecoveryServices {
 const CANCEL_BUDGET: RateBudget = RateBudget {
     per_source: 20,
     global: 120,
+};
+
+/// Anggaran petugas per akun staf (angka teknis, KEPUTUSAN-953).
+const STAFF_BUDGET: RateBudget = RateBudget {
+    per_source: 20,
+    global: 300,
 };
 
 /// Memisahkan anggaran pembatalan: `per_source` berlaku untuk semua permintaan (tanpa anggaran global),
@@ -151,6 +159,7 @@ impl CorporateRecoveryServices {
             }),
             cancel_limiter,
             cancel_failure_limiter,
+            staff_limiter: RateLimiter::new(STAFF_BUDGET),
             min_response: Duration::from_millis(900),
         }
     }
@@ -195,6 +204,12 @@ pub enum RecoveryError {
     StatusConflict,
     /// Pemisahan tugas atau syarat saksi tidak terpenuhi (409 `3117`).
     SeparationOfDuties,
+    /// J3 ditolak: nomor kantor dikoreksi dalam jendela blokir (409 `3118`).
+    OfficePhoneRecentlyChanged,
+    /// J3 ditolak: pemohon bukan pendaftar berkas perusahaan (409 `3119`).
+    NotRegistrant,
+    /// J3 ditolak: jendela konfirmasi rekan belum lewat dan masih ada HR aktif lain (409 `3120`).
+    PeerConfirmationPending,
     /// Autentikasi terakhir tidak cukup baru (401 `2008`, KEPUTUSAN-910).
     ReauthRequired,
     /// Fitur belum dinyalakan atau dependensi tidak terpasang (503).
@@ -213,6 +228,9 @@ impl fmt::Display for RecoveryError {
             Self::RateLimited => f.write_str("batas laju"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::SeparationOfDuties => f.write_str("pemisahan tugas"),
+            Self::OfficePhoneRecentlyChanged => f.write_str("nomor kantor baru diubah"),
+            Self::NotRegistrant => f.write_str("bukan pendaftar"),
+            Self::PeerConfirmationPending => f.write_str("konfirmasi rekan ditunggu"),
             Self::ReauthRequired => f.write_str("autentikasi ulang diperlukan"),
             Self::Unavailable => f.write_str("layanan tidak tersedia"),
             Self::Internal(w) => write!(f, "galat internal: {w}"),
@@ -233,6 +251,9 @@ impl ApiError for RecoveryError {
             Self::RateLimited => codes::RATE_LIMITED,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::SeparationOfDuties => codes::RECOVERY_SEPARATION_OF_DUTIES,
+            Self::OfficePhoneRecentlyChanged => codes::RECOVERY_OFFICE_PHONE_CHANGED,
+            Self::NotRegistrant => codes::RECOVERY_NOT_REGISTRANT,
+            Self::PeerConfirmationPending => codes::RECOVERY_PEER_CONFIRMATION_PENDING,
             Self::ReauthRequired => codes::REAUTHENTICATION_REQUIRED,
             Self::Unavailable => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
@@ -796,11 +817,21 @@ pub(super) async fn enqueue_cancel_notice(
     request_id: Uuid,
     now: OffsetDateTime,
 ) -> Result<(), RecoveryError> {
+    enqueue_kind_notice(conn, "request_cancelled", request_id, now).await
+}
+
+/// Pemberitahuan jenis `kind` tanpa kunci dedupe (satu per transisi; hanya `request_created` yang berkunci).
+pub(super) async fn enqueue_kind_notice(
+    conn: &mut PgConnection,
+    kind: &str,
+    request_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), RecoveryError> {
     let queue = |_| RecoveryError::Internal("queue");
     let job = NewJob::new(
         JobType::new(NOTICE_JOB_TYPE).map_err(queue)?,
         JobPayload::new()
-            .with_code(NOTICE_KIND_KEY, "request_cancelled")
+            .with_code(NOTICE_KIND_KEY, kind)
             .map_err(queue)?
             .with_id(NOTICE_REQUEST_KEY, request_id)
             .map_err(queue)?,
