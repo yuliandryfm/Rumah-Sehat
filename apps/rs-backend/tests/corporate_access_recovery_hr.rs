@@ -1000,3 +1000,163 @@ async fn malformed_peer_response_body_is_422_without_effect() {
     assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
     assert!(w.peer_responses(request).await.is_empty());
 }
+
+// trace: rancangan A32-T15 K-11, P6b, ADR-032 7.3 (masa tunggu: pembatalan oleh HR aktif lain): butir rekan memuat
+// `status`; permintaan terbuka yang sudah dikonfirmasi pemanggil pindah ke `confirmed_by_me` sampai final, dan rekan itu
+// dapat membatalkannya (termasuk saat `approved`) sebagai `peer_cancelled`
+#[tokio::test]
+async fn confirmed_by_me_lists_open_requests_the_caller_confirmed_and_allows_peer_cancel() {
+    let w = world().await;
+    let client = w.client().await;
+    let owner = w.hr(client, Some("Budi Pemohon")).await;
+    let owner2 = w.hr(client, None).await;
+    let witness = w.hr(client, None).await;
+    let request = w.open_request(client, &owner).await;
+
+    let d = w.list(&witness).await.json()["data"].clone();
+    assert_eq!(
+        d["awaiting_my_response"][0]["request_id"],
+        request.to_string()
+    );
+    assert_eq!(d["awaiting_my_response"][0]["status"], "new");
+    assert!(d["confirmed_by_me"].as_array().unwrap().is_empty(), "{d}");
+
+    let r = w.respond(&witness, request, "confirm", Some(10)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w.list(&witness).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_envelope("GET", LIST, &r);
+    let d = &r.json()["data"];
+    assert!(
+        d["awaiting_my_response"].as_array().unwrap().is_empty(),
+        "{d}"
+    );
+    let confirmed = d["confirmed_by_me"].as_array().unwrap();
+    assert_eq!(confirmed.len(), 1, "{d}");
+    assert_eq!(confirmed[0]["request_id"], request.to_string());
+    assert_eq!(confirmed[0]["requester"], "Budi Pemohon");
+    assert_eq!(confirmed[0]["status"], "new");
+    assert!(confirmed[0]["created_at"].is_string());
+
+    // Masa tunggu (`approved`): status ikut, rekan yang sudah konfirmasi masih dapat membatalkan.
+    // Pemohon kedua: satu akun hanya boleh punya satu permintaan terbuka (uqp_car_state_open_hr_account_id).
+    let late = w.open_request(client, &owner2).await;
+    w.advance_j1(client, &owner2, &witness, late, true).await;
+    let d = w.list(&witness).await.json()["data"].clone();
+    let statuses: Vec<(String, String)> = d["confirmed_by_me"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["request_id"].as_str().unwrap().to_owned(),
+                c["status"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        statuses,
+        vec![
+            (request.to_string(), "new".to_owned()),
+            (late.to_string(), "approved".to_owned())
+        ]
+    );
+    let r = w.cancel(&witness, late).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        w.state(late).await,
+        ("cancelled".to_owned(), Some("peer_cancelled".to_owned()))
+    );
+    // Permintaan final tidak muncul lagi.
+    let d = w.list(&witness).await.json()["data"].clone();
+    let ids: Vec<&str> = d["confirmed_by_me"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["request_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![request.to_string().as_str()]);
+}
+
+// trace: rancangan A32-T15 P6b (NEGATIF), review keamanan rancangan §6 K-11: `confirmed_by_me` tidak memuat permintaan
+// perusahaan lain, permintaan yang belum dijawab atau ditolak pemanggil, permintaan milik pemanggil sendiri, atau
+// permintaan final
+#[tokio::test]
+async fn confirmed_by_me_excludes_foreign_unanswered_rejected_own_and_final_requests() {
+    let w = world().await;
+    let (a, b) = (w.client().await, w.client().await);
+    let owner_a = w.hr(a, None).await;
+    let owner_a2 = w.hr(a, None).await;
+    let peer_a = w.hr(a, None).await;
+    let bystander_a = w.hr(a, None).await;
+    let owner_b = w.hr(b, None).await;
+    let peer_b = w.hr(b, None).await;
+    let confirmed_a = w.open_request(a, &owner_a).await;
+    let rejected_a = w.open_request(a, &owner_a2).await;
+    let request_b = w.open_request(b, &owner_b).await;
+
+    assert_eq!(
+        w.respond(&peer_a, confirmed_a, "confirm", Some(10))
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        w.respond(&peer_a, rejected_a, "reject", Some(10))
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        w.respond(&peer_b, request_b, "confirm", Some(10))
+            .await
+            .status,
+        200
+    );
+    // Dibuat sesudah konfirmasi (rekan dengan permintaan terbuka sendiri bukan saksi, KEPUTUSAN-905).
+    let own_peer_a = w.open_request(a, &peer_a).await;
+
+    // Rekan A: hanya konfirmasinya sendiri di perusahaan A; tolak (final) dan milik sendiri tidak masuk.
+    let r = w.list(&peer_a).await;
+    let d = &r.json()["data"];
+    let ids: Vec<&str> = d["confirmed_by_me"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["request_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![confirmed_a.to_string().as_str()], "{d}");
+    assert!(!r.body.contains(&request_b.to_string()));
+    assert!(!r.body.contains(&rejected_a.to_string()));
+    assert_eq!(
+        d["my_open_requests"][0]["request_id"],
+        own_peer_a.to_string()
+    );
+
+    // Rekan B tidak melihat konfirmasi A, dan A tidak melihat konfirmasi B.
+    let r = w.list(&peer_b).await;
+    let d = &r.json()["data"];
+    assert_eq!(d["confirmed_by_me"][0]["request_id"], request_b.to_string());
+    assert_eq!(d["confirmed_by_me"].as_array().unwrap().len(), 1);
+    assert!(!r.body.contains(&confirmed_a.to_string()));
+
+    // HR yang belum menjawab: permintaan tetap di `awaiting_my_response`, bukan `confirmed_by_me`.
+    let d = w.list(&bystander_a).await.json()["data"].clone();
+    assert!(d["confirmed_by_me"].as_array().unwrap().is_empty(), "{d}");
+    assert!(
+        d["awaiting_my_response"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["request_id"] == confirmed_a.to_string())
+    );
+
+    // Pemilik: permintaannya sendiri hanya di `my_open_requests`.
+    let d = w.list(&owner_a).await.json()["data"].clone();
+    assert!(d["confirmed_by_me"].as_array().unwrap().is_empty(), "{d}");
+
+    // Final: sesudah pemilik membatalkan, konfirmasi rekan tidak lagi tampil.
+    assert_eq!(w.cancel(&owner_a, confirmed_a).await.status, 200);
+    let d = w.list(&peer_a).await.json()["data"].clone();
+    assert!(d["confirmed_by_me"].as_array().unwrap().is_empty(), "{d}");
+}

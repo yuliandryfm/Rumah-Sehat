@@ -98,11 +98,33 @@ describe("kode halaman bantuan akses (review keamanan S-05, S-07)", () => {
     }
   });
 
-  test("negatif (review keamanan R-01, KEPUTUSAN-1005): halaman batal tanpa next/link, next/navigation, useRouter, atau server action", () => {
+  /**
+   * Rantai tata letak halaman batal (review keamanan b3776a5 C-1): setiap `layout`/`template` dari folder halaman
+   * sampai `app/`, termasuk grup `(publik)` bila kelak dibuat. Dipindai dinamis supaya layout baru ikut terjaga.
+   */
+  const rantaiLayout = (): string[] => {
+    const hasil: string[] = [];
+    const segmen = ["app", "(publik)", "bantuan-akses", "batal"];
+    for (let i = segmen.length; i >= 1; i--) {
+      const folder = join(akar, ...segmen.slice(0, i));
+      for (const n of readdirSync(folder)) {
+        if (/^(layout|template)\.(tsx?|jsx?)$/.test(n)) hasil.push(join(folder, n));
+      }
+    }
+    return hasil;
+  };
+
+  test("rantai layout halaman batal ditemukan (minimal app/layout.tsx)", () => {
+    expect(rantaiLayout()).toContain(join(akar, "app/layout.tsx"));
+  });
+
+  test("negatif (review keamanan R-01 dan C-1, KEPUTUSAN-1005): halaman batal dan rantai layout-nya tanpa next/link, next/navigation, useRouter, atau server action", () => {
     const batal = [
       join(akar, "komponen/bantuan-akses/BatalPemulihan.tsx"),
       join(akar, "app/(publik)/bantuan-akses/batal/page.tsx"),
+      ...rantaiLayout(),
     ];
+    expect(batal.length).toBeGreaterThanOrEqual(3);
     for (const b of batal) {
       const teks = readFileSync(b, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
       expect(teks, b).not.toMatch(/next\/link|next\/navigation|next\/router|useRouter|redirect\(|["']use server["']|<form\b/);

@@ -426,11 +426,12 @@ pub(super) struct OpenRequestRow {
     pub(super) created_at: OffsetDateTime,
     pub(super) hr_account_id: Uuid,
     pub(super) status: String,
-    pub(super) answered_by_me: bool,
+    /// Jawaban HR `viewer` sebagai rekan (`confirm`/`reject`), `None` bila belum menjawab.
+    pub(super) my_response: Option<String>,
 }
 
-/// Permintaan terbuka perusahaan `client_id` (filter tenant di query), urut waktu dibuat; `answered_by_me` = HR
-/// `viewer` sudah menjawab sebagai rekan.
+/// Permintaan terbuka perusahaan `client_id` (filter tenant di query), urut waktu dibuat; `my_response` = jawaban HR
+/// `viewer` sebagai rekan (paling banyak satu, UQ `(request_id, hr_account_id)` yang juga melayani subquery ini).
 pub(super) async fn open_requests_for_client(
     conn: &mut PgConnection,
     client_id: Uuid,
@@ -439,8 +440,8 @@ pub(super) async fn open_requests_for_client(
     sqlx::query_as!(
         OpenRequestRow,
         "SELECT s.request_id, r.created_at, s.hr_account_id, s.status, \
-                EXISTS (SELECT 1 FROM app.corporate_access_recovery_peer_response p \
-                         WHERE p.request_id = s.request_id AND p.hr_account_id = $2) AS \"answered_by_me!\" \
+                (SELECT p.response FROM app.corporate_access_recovery_peer_response p \
+                  WHERE p.request_id = s.request_id AND p.hr_account_id = $2) AS my_response \
            FROM app.corporate_access_recovery_request_state s \
            JOIN app.corporate_access_recovery_request r ON r.id = s.request_id \
           WHERE s.corporate_client_id = $1 \
