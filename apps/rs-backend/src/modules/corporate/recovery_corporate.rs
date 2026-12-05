@@ -5,7 +5,9 @@
 //! - **Daftar**: permintaan terbuka di perusahaan pemanggil. Permintaan HR lain yang belum ia jawab ditampilkan
 //!   dengan identitas akun dari DB (nama akun, selain itu email tersamar `b***@domain`), BUKAN nama/keterangan
 //!   isian pemohon yang dikendalikan penyerang (rancangan R2.6, KEPUTUSAN-919). Permintaan milik pemanggil sendiri
-//!   ikut ditampilkan supaya HR yang menemukan ponselnya dapat membatalkan.
+//!   ikut ditampilkan supaya HR yang menemukan ponselnya dapat membatalkan. Permintaan HR lain yang sudah
+//!   dikonfirmasi pemanggil tampil terpisah (`confirmed_by_me`, rancangan A32-T15 K-11, KEPUTUSAN-1070) sampai final,
+//!   supaya rekan itu dapat membatalkan selama masa tunggu (ADR-032 7.3); butir rekan memuat status.
 //! - **Jawaban rekan (J1)**: objek dicari lebih dulu dan objek perusahaan lain atau milik pemanggil sendiri dijawab
 //!   `404` `3001` (dicatat `corporate_object`); baru sesudah itu autentikasi ulang diperiksa (`auth_time` ≤ 5 menit,
 //!   bila tidak `401` `2008`, KEPUTUSAN-910/945), sehingga kode 2008 tidak membocorkan keberadaan objek. Semua jawaban
@@ -75,11 +77,12 @@ impl PeerAnswer {
     }
 }
 
-/// Permintaan HR lain yang menunggu jawaban pemanggil.
+/// Permintaan terbuka HR lain: menunggu jawaban pemanggil, atau sudah ia konfirmasi.
 #[derive(Debug)]
 pub(super) struct PeerRequestView {
     pub(super) request_id: Uuid,
     pub(super) created_at: OffsetDateTime,
+    pub(super) status: RecoveryStatus,
     /// Nama akun pemohon dari DB bila ada, selain itu email akun tersamar.
     pub(super) requester_display: String,
 }
@@ -97,6 +100,30 @@ pub(super) struct OwnRequestView {
 pub(super) struct HrRecoveryList {
     pub(super) awaiting_my_response: Vec<PeerRequestView>,
     pub(super) my_open_requests: Vec<OwnRequestView>,
+    /// Permintaan terbuka HR lain yang sudah dikonfirmasi pemanggil (K-11).
+    pub(super) confirmed_by_me: Vec<PeerRequestView>,
+}
+
+/// Jawaban rekan yang tercatat di DB (nilai CHECK `ck_car_peer_response_response`).
+const CONFIRM_RESPONSE: &str = "confirm";
+
+/// Ke daftar mana satu baris permintaan terbuka masuk untuk pemanggil.
+#[derive(Debug, PartialEq, Eq)]
+enum ListPlacement {
+    Own,
+    AwaitingMyResponse,
+    ConfirmedByMe,
+    /// Sudah ditolak pemanggil (permintaan semestinya final) atau nilai jawaban tidak dikenal: tidak ditampilkan.
+    Hidden,
+}
+
+fn placement(is_mine: bool, my_response: Option<&str>) -> ListPlacement {
+    match (is_mine, my_response) {
+        (true, _) => ListPlacement::Own,
+        (false, None) => ListPlacement::AwaitingMyResponse,
+        (false, Some(CONFIRM_RESPONSE)) => ListPlacement::ConfirmedByMe,
+        (false, Some(_)) => ListPlacement::Hidden,
+    }
 }
 
 /// Email tersamar untuk ditampilkan: huruf pertama bagian lokal + `***` + `@domain` (KEPUTUSAN-911, -919).
@@ -169,7 +196,12 @@ pub(super) async fn list_for_hr(
         .map_err(repo_error)?;
     let others: Vec<Uuid> = rows
         .iter()
-        .filter(|r| r.hr_account_id != me && !r.answered_by_me)
+        .filter(|r| {
+            matches!(
+                placement(r.hr_account_id == me, r.my_response.as_deref()),
+                ListPlacement::AwaitingMyResponse | ListPlacement::ConfirmedByMe
+            )
+        })
         .map(|r| r.hr_account_id)
         .collect();
     let accounts = recovery_accounts(&mut conn, &others)
@@ -178,26 +210,35 @@ pub(super) async fn list_for_hr(
     let mut list = HrRecoveryList {
         awaiting_my_response: Vec::new(),
         my_open_requests: Vec::new(),
+        confirmed_by_me: Vec::new(),
     };
     for r in rows {
-        if r.hr_account_id == me {
+        let status =
+            RecoveryStatus::parse(&r.status).ok_or(RecoveryError::Internal("corrupt_row"))?;
+        let place = placement(r.hr_account_id == me, r.my_response.as_deref());
+        if place == ListPlacement::Own {
             list.my_open_requests.push(OwnRequestView {
                 request_id: r.request_id,
                 created_at: r.created_at,
-                status: RecoveryStatus::parse(&r.status)
-                    .ok_or(RecoveryError::Internal("corrupt_row"))?,
+                status,
             });
-        } else if !r.answered_by_me {
-            let account = accounts
-                .iter()
-                .find(|a| a.id == r.hr_account_id)
-                .ok_or(RecoveryError::Internal("account_missing"))?;
-            list.awaiting_my_response.push(PeerRequestView {
-                request_id: r.request_id,
-                created_at: r.created_at,
-                requester_display: account_display(account),
-            });
+            continue;
         }
+        let target = match place {
+            ListPlacement::AwaitingMyResponse => &mut list.awaiting_my_response,
+            ListPlacement::ConfirmedByMe => &mut list.confirmed_by_me,
+            ListPlacement::Own | ListPlacement::Hidden => continue,
+        };
+        let account = accounts
+            .iter()
+            .find(|a| a.id == r.hr_account_id)
+            .ok_or(RecoveryError::Internal("account_missing"))?;
+        target.push(PeerRequestView {
+            request_id: r.request_id,
+            created_at: r.created_at,
+            status,
+            requester_display: account_display(account),
+        });
     }
     Ok(list)
 }
@@ -491,6 +532,22 @@ pub(super) async fn cancel_by_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // trace: rancangan A32-T15 K-11, KEPUTUSAN-1070 (NEGATIF): hanya jawaban `confirm` pemanggil yang masuk
+    // `confirmed_by_me`; milik sendiri selalu `Own`; penolakan atau nilai lain tidak ditampilkan
+    #[test]
+    fn list_placement_puts_only_confirmations_of_others_in_confirmed_by_me() {
+        assert_eq!(placement(true, None), ListPlacement::Own);
+        assert_eq!(placement(true, Some("confirm")), ListPlacement::Own);
+        assert_eq!(placement(false, None), ListPlacement::AwaitingMyResponse);
+        assert_eq!(
+            placement(false, Some("confirm")),
+            ListPlacement::ConfirmedByMe
+        );
+        assert_eq!(placement(false, Some("reject")), ListPlacement::Hidden);
+        assert_eq!(placement(false, Some("CONFIRM")), ListPlacement::Hidden);
+        assert_eq!(placement(false, Some("")), ListPlacement::Hidden);
+    }
 
     // trace: rancangan R2.6, KEPUTUSAN-911/919: email ditampilkan tersamar, tidak pernah utuh
     #[test]

@@ -83,7 +83,7 @@ fn body_error(e: &JsonRejection) -> RecoveryError {
     }
 }
 
-/// Permintaan HR lain di perusahaan yang menunggu jawaban Anda.
+/// Permintaan terbuka HR lain di perusahaan Anda: menunggu jawaban Anda, atau sudah Anda konfirmasi.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct PeerRecoveryRequestDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
@@ -93,9 +93,13 @@ pub(super) struct PeerRecoveryRequestDto {
     requester: String,
     #[schema(format = DateTime)]
     created_at: String,
+    /// Status permintaan. Konfirmasi hanya diterima saat `new` atau `awaiting_verification`; penolakan dan
+    /// pembatalan diterima di keempat status.
+    status: OwnRecoveryStatusDto,
 }
 
-/// Status permintaan terbuka milik Anda.
+/// Status permintaan pemulihan terbuka (milik Anda atau milik HR lain di perusahaan Anda). Nama skema
+/// dipertahankan demi kompatibilitas kontrak (KEPUTUSAN-1070).
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum OwnRecoveryStatusDto {
@@ -124,6 +128,23 @@ pub(super) struct OwnRecoveryRequestDto {
 pub(super) struct HrRecoveryListDto {
     awaiting_my_response: Vec<PeerRecoveryRequestDto>,
     my_open_requests: Vec<OwnRecoveryRequestDto>,
+    /// Permintaan terbuka HR lain yang sudah Anda konfirmasi. Anda masih dapat membatalkannya selama permintaan
+    /// belum selesai, termasuk selama masa tunggu.
+    confirmed_by_me: Vec<PeerRecoveryRequestDto>,
+}
+
+/// Status terbuka untuk respons; status final tidak pernah ada di daftar terbuka.
+fn open_status(
+    s: super::recovery_domain::RecoveryStatus,
+) -> Result<OwnRecoveryStatusDto, RecoveryError> {
+    use super::recovery_domain::RecoveryStatus as S;
+    match s {
+        S::New => Ok(OwnRecoveryStatusDto::New),
+        S::AwaitingVerification => Ok(OwnRecoveryStatusDto::AwaitingVerification),
+        S::Verified => Ok(OwnRecoveryStatusDto::Verified),
+        S::Approved => Ok(OwnRecoveryStatusDto::Approved),
+        _ => Err(RecoveryError::Internal("closed_in_open_list")),
+    }
 }
 
 envelope_schema!(
@@ -140,20 +161,13 @@ impl HrRecoveryListDto {
                 request_id: p.request_id.hyphenated().to_string(),
                 requester: p.requester_display,
                 created_at: ts(p.created_at)?,
+                status: open_status(p.status)?,
             })
         };
         let own = |o: OwnRequestView| {
-            use super::recovery_domain::RecoveryStatus as S;
-            let status = match o.status {
-                S::New => OwnRecoveryStatusDto::New,
-                S::AwaitingVerification => OwnRecoveryStatusDto::AwaitingVerification,
-                S::Verified => OwnRecoveryStatusDto::Verified,
-                S::Approved => OwnRecoveryStatusDto::Approved,
-                _ => return Err(RecoveryError::Internal("closed_in_open_list")),
-            };
-            Ok(OwnRecoveryRequestDto {
+            Ok::<_, RecoveryError>(OwnRecoveryRequestDto {
                 request_id: o.request_id.hyphenated().to_string(),
-                status,
+                status: open_status(o.status)?,
                 created_at: ts(o.created_at)?,
             })
         };
@@ -167,6 +181,11 @@ impl HrRecoveryListDto {
                 .my_open_requests
                 .into_iter()
                 .map(own)
+                .collect::<Result<_, _>>()?,
+            confirmed_by_me: v
+                .confirmed_by_me
+                .into_iter()
+                .map(peer)
                 .collect::<Result<_, _>>()?,
         })
     }
@@ -203,8 +222,8 @@ envelope_schema!(
     }
 );
 
-/// Permintaan pemulihan akses terbuka di perusahaan Anda: milik HR lain yang belum Anda jawab dan milik Anda
-/// sendiri.
+/// Permintaan pemulihan akses terbuka di perusahaan Anda: milik HR lain yang belum Anda jawab, milik Anda
+/// sendiri, dan milik HR lain yang sudah Anda konfirmasi (dapat Anda batalkan).
 #[utoipa::path(
     get,
     path = "/v1/corporate/access-recovery-requests",

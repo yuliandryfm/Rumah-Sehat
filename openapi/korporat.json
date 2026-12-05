@@ -11,7 +11,7 @@
         "tags": [
           "corporate-access-recovery"
         ],
-        "summary": "Permintaan pemulihan akses terbuka di perusahaan Anda: milik HR lain yang belum Anda jawab dan milik Anda\nsendiri.",
+        "summary": "Permintaan pemulihan akses terbuka di perusahaan Anda: milik HR lain yang belum Anda jawab, milik Anda\nsendiri, dan milik HR lain yang sudah Anda konfirmasi (dapat Anda batalkan).",
         "operationId": "corporate_access_recovery_list",
         "responses": {
           "200": {
@@ -1987,7 +1987,8 @@
         "description": "Daftar permintaan pemulihan akses terbuka di perusahaan Anda.",
         "required": [
           "awaiting_my_response",
-          "my_open_requests"
+          "my_open_requests",
+          "confirmed_by_me"
         ],
         "properties": {
           "awaiting_my_response": {
@@ -1995,6 +1996,13 @@
             "items": {
               "$ref": "#/components/schemas/PeerRecoveryRequestDto"
             }
+          },
+          "confirmed_by_me": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeerRecoveryRequestDto"
+            },
+            "description": "Permintaan terbuka HR lain yang sudah Anda konfirmasi. Anda masih dapat membatalkannya selama permintaan\nbelum selesai, termasuk selama masa tunggu."
           },
           "my_open_requests": {
             "type": "array",
@@ -2054,7 +2062,7 @@
       },
       "OwnRecoveryStatusDto": {
         "type": "string",
-        "description": "Status permintaan terbuka milik Anda.",
+        "description": "Status permintaan pemulihan terbuka (milik Anda atau milik HR lain di perusahaan Anda). Nama skema\ndipertahankan demi kompatibilitas kontrak (KEPUTUSAN-1070).",
         "enum": [
           "new",
           "awaiting_verification",
@@ -2081,11 +2089,12 @@
       },
       "PeerRecoveryRequestDto": {
         "type": "object",
-        "description": "Permintaan HR lain di perusahaan yang menunggu jawaban Anda.",
+        "description": "Permintaan terbuka HR lain di perusahaan Anda: menunggu jawaban Anda, atau sudah Anda konfirmasi.",
         "required": [
           "request_id",
           "requester",
-          "created_at"
+          "created_at",
+          "status"
         ],
         "properties": {
           "created_at": {
@@ -2099,6 +2108,10 @@
           "requester": {
             "type": "string",
             "description": "Identitas akun pemohon dari data akun: nama akun, atau email tersamar (`b***@domain`). Bukan isian\nformulir pemohon."
+          },
+          "status": {
+            "$ref": "#/components/schemas/OwnRecoveryStatusDto",
+            "description": "Status permintaan. Konfirmasi hanya diterima saat `new` atau `awaiting_verification`; penolakan dan\npembatalan diterima di keempat status."
           }
         }
       },

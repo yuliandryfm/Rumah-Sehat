@@ -12,8 +12,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Permintaan pemulihan akses terbuka di perusahaan Anda: milik HR lain yang belum Anda jawab dan milik Anda
-         *     sendiri.
+         * Permintaan pemulihan akses terbuka di perusahaan Anda: milik HR lain yang belum Anda jawab, milik Anda
+         *     sendiri, dan milik HR lain yang sudah Anda konfirmasi (dapat Anda batalkan).
          */
         get: operations["corporate_access_recovery_list"];
         put?: never;
@@ -599,6 +599,11 @@ export interface components {
         /** @description Daftar permintaan pemulihan akses terbuka di perusahaan Anda. */
         HrRecoveryListDto: {
             awaiting_my_response: components["schemas"]["PeerRecoveryRequestDto"][];
+            /**
+             * @description Permintaan terbuka HR lain yang sudah Anda konfirmasi. Anda masih dapat membatalkannya selama permintaan
+             *     belum selesai, termasuk selama masa tunggu.
+             */
+            confirmed_by_me: components["schemas"]["PeerRecoveryRequestDto"][];
             my_open_requests: components["schemas"]["OwnRecoveryRequestDto"][];
         };
         /** @description Bentuk dokumentasi respons daftar pemulihan akses HR. */
@@ -620,7 +625,8 @@ export interface components {
             status: components["schemas"]["OwnRecoveryStatusDto"];
         };
         /**
-         * @description Status permintaan terbuka milik Anda.
+         * @description Status permintaan pemulihan terbuka (milik Anda atau milik HR lain di perusahaan Anda). Nama skema
+         *     dipertahankan demi kompatibilitas kontrak (KEPUTUSAN-1070).
          * @enum {string}
          */
         OwnRecoveryStatusDto: "new" | "awaiting_verification" | "verified" | "approved";
@@ -635,7 +641,7 @@ export interface components {
          * @enum {string}
          */
         PeerAnswerDto: "confirm" | "reject";
-        /** @description Permintaan HR lain di perusahaan yang menunggu jawaban Anda. */
+        /** @description Permintaan terbuka HR lain di perusahaan Anda: menunggu jawaban Anda, atau sudah Anda konfirmasi. */
         PeerRecoveryRequestDto: {
             /** Format: date-time */
             created_at: string;
@@ -646,6 +652,11 @@ export interface components {
              *     formulir pemohon.
              */
             requester: string;
+            /**
+             * @description Status permintaan. Konfirmasi hanya diterima saat `new` atau `awaiting_verification`; penolakan dan
+             *     pembatalan diterima di keempat status.
+             */
+            status: components["schemas"]["OwnRecoveryStatusDto"];
         };
         /** @description Isian jawaban rekan. */
         PeerResponseRequest: {
