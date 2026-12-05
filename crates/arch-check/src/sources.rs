@@ -240,7 +240,12 @@ fn corporate_document_object_findings(file: &str, sc: &Scanned) -> Vec<Finding> 
 }
 
 /// Token klien pengguna Admin REST Keycloak ber-`manage-users` milik worker IdP (ADR-030 butir 1, langkah 3).
-const IDP_ADMIN_CLIENT_TOKENS: &[&str] = &["IdpUserAdmin", "IdpWorker", "load_idp_credentials"];
+const IDP_ADMIN_CLIENT_TOKENS: &[&str] = &[
+    "IdpUserAdmin",
+    "IdpAdminCalls",
+    "IdpWorker",
+    "load_idp_credentials",
+];
 
 /// Berkas modul worker IdP yang boleh memakai token di atas.
 const IDP_ADMIN_CLIENT_FILES: &[&str] = &[

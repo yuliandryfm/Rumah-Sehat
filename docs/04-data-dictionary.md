@@ -394,7 +394,7 @@ Niat penyediaan identitas di Keycloak yang dijalankan worker IdP (ADR-030 butir 
 | origin_intent_id | uuid | ya | FK komposit | — | Niat `create_user` yang ID-nya menjadi atribut Keycloak `rs_intent_id`; wajib tepat untuk `send_activation`, `delete_orphan`, `reconcile`, `send_wa_reenroll` (CHECK; `send_wa_reenroll` sejak `20261205600000`, niat asalnya niat `reset_wa_factor`). FK komposit `(origin_intent_id, account_id)` → `(id, account_id)`: niat asal milik akun yang sama |
 | correlation_id | uuid | tidak | | — | ID korelasi permintaan pemicu; dipakai event audit hasil worker |
 
-Index: `UQ (id, account_id)` (sasaran FK komposit); `ix (account_id, created_at)`; `UQp (origin_intent_id) WHERE operation = 'send_wa_reenroll'` (satu niat daftar ulang per niat asal; migrasi `20261205700000`, KEPUTUSAN-1033, review keamanan K-5). Hak: kelas T (rs_app S+I, trigger tolak UPDATE/DELETE/TRUNCATE); pekerja privasi SELECT hanya `id`, `created_at`, `account_id`.
+Index: `UQ (id, account_id)` (sasaran FK komposit); `ix (account_id, created_at)`; `UQp (origin_intent_id) WHERE operation = 'send_wa_reenroll'` (satu niat daftar ulang per niat asal; migrasi `20261205700000`, KEPUTUSAN-1033, review keamanan K-5); `UQp (account_id) WHERE operation = 'create_user'` (`uqp_idp_intent_account_id_create_user`: satu niat pembuat pengguna per akun, sehingga pengikatan KEPUTUSAN-986 dan alamat pemberitahuan pemulihan tidak dapat dibelokkan lewat niat `create_user` kedua; migrasi `20261205810000`, KEPUTUSAN-1045, review keamanan B3-B4 M-1). Hak: kelas T (rs_app S+I, trigger tolak UPDATE/DELETE/TRUNCATE); pekerja privasi SELECT hanya `id`, `created_at`, `account_id`.
 
 #### A1.6 `idp_provisioning_intent_status_event` (R)
 

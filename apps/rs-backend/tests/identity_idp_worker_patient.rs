@@ -846,7 +846,8 @@ async fn keycloak_failures_are_retried_and_permanent_failure_compensates_and_fre
         let p = env.register_patient(&mail).await;
         let orphan = match env
             .admin
-            .create_user(IdpRealm::Pasien, &mail, p.intent_id, &SystemClock)
+            .job(&SystemClock, None)
+            .create_user(IdpRealm::Pasien, &mail, p.intent_id)
             .await
             .unwrap()
         {
@@ -1126,7 +1127,8 @@ async fn pending_compensation_of_an_old_registration_never_touches_the_new_one_w
     let a = env.register_patient(&mail).await;
     let orphan = match env
         .admin
-        .create_user(IdpRealm::Pasien, &mail, a.intent_id, &SystemClock)
+        .job(&SystemClock, None)
+        .create_user(IdpRealm::Pasien, &mail, a.intent_id)
         .await
         .unwrap()
     {

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM app.idp_provisioning_intent r\n              WHERE r.id = $2 AND r.account_id = $1 AND r.operation = 'reset_wa_factor'\n                AND EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event e\n                             WHERE e.idp_provisioning_intent_id = r.id AND e.to_status = 'succeeded')\n                AND EXISTS (SELECT 1 FROM app.idp_provisioning_intent n\n                             WHERE n.origin_intent_id = r.id AND n.operation = 'send_wa_reenroll'\n                               AND EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event e2\n                                            WHERE e2.idp_provisioning_intent_id = n.id\n                                              AND e2.to_status IN ('succeeded', 'rejected', 'failed')))\n           ) AS \"settled!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "settled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "55869e867add98fd023b38ac510e0ecc478cb41a609703bc159a0fcfa04fd984"
+}

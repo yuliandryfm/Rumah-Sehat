@@ -55,8 +55,9 @@ pub use super::idp_config::{
 };
 pub use super::idp_domain::{
     HR_ACTIVATION_ACTIONS, HR_ACTIVATION_LIFESPAN_SECONDS, INTENT_ATTRIBUTE, IdpJobKind,
-    IntentPurpose, IntentStatus, KcUserFacts, PAYLOAD_INTENT_KEY, Refusal, ResetPending,
-    WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE, WA_RESET_PENDING_ATTRIBUTE,
+    IntentPurpose, IntentStatus, KcUserFacts, PAYLOAD_INTENT_KEY, RECOVERY_CODES_CREDENTIAL,
+    Refusal, ResetPending, WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE,
+    WA_RESET_PENDING_ATTRIBUTE,
 };
 pub use super::idp_repo::RepoError as IntentRepoError;
 pub use super::idp_service::{
@@ -67,9 +68,9 @@ pub use super::idp_worker::{
     IdpWorker, InvalidIdpWorkerConfig, PROVISIONING_FAILED_REASON, idp_job_types, run_idp_worker,
 };
 pub use super::idp_worker_client::{
-    BruteForceStatus, CreateOutcome, HTTP_SENDS_PER_ADMIN_CALL, IdpUserAdmin, KcCredentialRef,
-    KcUserSnapshot, MAX_ADMIN_CALLS_PER_JOB, MAX_IN_JOB_WAIT_SECS, RESET_BODY_KEYS,
-    RESET_REMOVED_ATTRIBUTES,
+    BruteForceStatus, CreateOutcome, HTTP_SENDS_PER_ADMIN_CALL, IdpAdminCalls, IdpUserAdmin,
+    KcCredentialRef, KcUserSnapshot, LEASE_MARGIN_SECS, MAX_ADMIN_CALLS_PER_JOB,
+    MAX_IN_JOB_WAIT_SECS, RESET_BODY_KEYS, RESET_FORBIDDEN_ATTRIBUTES, RESET_REMOVED_ATTRIBUTES,
 };
 pub use super::jobs::{
     LOGOUT_REVOCATION_TTL, MAX_PAGES_PER_ROUND, PAGE_SIZE_RANGE, PullError, PullOptions, Puller,
@@ -355,9 +356,12 @@ pub async fn bound_email(
     if !admin.serves(realm) {
         return Err(BoundEmailError::NotBound);
     }
-    let user = match admin.user_full(realm, &subject, clock).await {
+    // Satu panggilan; anggaran panggilan tanpa sewa (pembaca di luar job IdP, review keamanan B3-B4 L-3).
+    let user = match admin.job(clock, None).user_full(realm, &subject).await {
         Ok(Some(u)) => u,
         Ok(None) | Err(KeycloakError::NotFound) => return Err(BoundEmailError::Missing),
+        // `idp_subject` yang tidak aman untuk path (review keamanan B3-B4 L-2) bukan pengikatan yang sah.
+        Err(KeycloakError::UnsafeRequest) => return Err(BoundEmailError::NotBound),
         Err(_) => return Err(BoundEmailError::Unavailable),
     };
     // Fakta pengikatan dari representasi yang sama dengan sumber alamat (tanpa kredensial: tidak relevan di sini).

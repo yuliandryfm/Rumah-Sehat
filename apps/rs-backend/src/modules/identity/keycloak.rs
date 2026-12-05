@@ -59,8 +59,12 @@ pub enum KeycloakError {
     Conflict,
     /// Pengguna tidak ditemukan (HTTP 404).
     NotFound,
-    /// Permintaan ditolak penjaga klien sebelum dikirim (badan di luar daftar izin, A32-T14 B4).
+    /// Permintaan ditolak penjaga klien sebelum dikirim (badan di luar daftar izin atau ID tidak aman untuk path,
+    /// A32-T14 B4; review keamanan B3-B4 L-2).
     UnsafeRequest,
+    /// Anggaran panggilan job IdP habis: lebih dari batas panggilan per job, atau sisa sewa job tidak cukup untuk satu
+    /// panggilan lagi (review keamanan B3-B4 L-3). Tidak dikirim.
+    CallBudget,
 }
 
 impl fmt::Display for KeycloakError {
@@ -76,6 +80,9 @@ impl fmt::Display for KeycloakError {
             Self::NotFound => f.write_str("pengguna Keycloak tidak ditemukan"),
             Self::UnsafeRequest => {
                 f.write_str("permintaan Admin REST di luar daftar izin, tidak dikirim")
+            }
+            Self::CallBudget => {
+                f.write_str("anggaran panggilan Admin REST job habis, tidak dikirim")
             }
         }
     }

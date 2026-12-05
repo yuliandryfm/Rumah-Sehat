@@ -1949,7 +1949,18 @@ mod tests {
             assert_eq!(text.parse::<Deployment>(), Ok(dep), "{text}");
             assert_eq!(deploy_env_to_deployment(env), dep, "{text}");
         }
-        for bad in ["", "dev", "Production", "prod", " local", "local "] {
+        // Review kode B0-B2 ulang R2: huruf besar dan spasi belakang ikut daftar.
+        for bad in [
+            "",
+            "dev",
+            "Production",
+            "prod",
+            " local",
+            "local ",
+            "LOCAL",
+            "PRODUCTION",
+            "production ",
+        ] {
             assert!(bad.parse::<DeployEnv>().is_err(), "{bad:?}");
             assert!(bad.parse::<Deployment>().is_err(), "{bad:?}");
         }

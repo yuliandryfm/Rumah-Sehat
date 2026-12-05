@@ -23,7 +23,7 @@ async fn app_pool() -> PgPool {
             )
         });
     PgPoolOptions::new()
-        .max_connections(4)
+        .max_connections(6)
         .connect(url.expose())
         .await
         .unwrap_or_else(|_| panic!("koneksi RS_TEST_DB_APP_URL gagal"))
@@ -179,6 +179,57 @@ fn check(constraint: &str) -> (String, String) {
 
 const CHAIN: &str = "ck_idp_intent_event_version_chain";
 const FORWARD: &str = "ck_idp_intent_state_forward_only";
+
+// trace: review kode B0-B2 ulang R1, review keamanan ulang C-3, AB-36, KEPUTUSAN-1031 (NEGATIF): dua transaksi READ
+// COMMITTED yang SAMA-SAMA masih berjalan menyisipkan versi yang sama. Trigger pihak kedua belum melihat baris pihak
+// pertama (belum di-commit) sehingga lolos rantai versi, lalu UQ (niat, versi) menahan sisipan itu sampai pihak pertama
+// selesai; sesudah commit, ON CONFLICT DO NOTHING memberi 0 baris (Appended::Lost), bukan 23514 atau baris kedua.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_in_flight_appends_of_the_same_version_resolve_to_one_row() {
+    let pool = app_pool().await;
+    let intent = new_pending_intent(&pool).await;
+    let mut first = pool.acquire().await.unwrap();
+    sqlx::query("BEGIN").execute(&mut *first).await.unwrap();
+    assert_eq!(
+        append(&mut first, intent, 2, Some("pending"), "succeeded", true)
+            .await
+            .unwrap(),
+        1
+    );
+    let second_pool = pool.clone();
+    let second = tokio::spawn(async move {
+        let mut conn = second_pool.acquire().await.unwrap();
+        sqlx::query("BEGIN").execute(&mut *conn).await.unwrap();
+        let n = append(&mut conn, intent, 2, Some("pending"), "failed", true).await;
+        sqlx::query("COMMIT").execute(&mut *conn).await.unwrap();
+        n
+    });
+    // Pihak kedua tertahan UQ selama pihak pertama belum selesai.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(
+        !second.is_finished(),
+        "sisipan kedua harus menunggu pihak pertama"
+    );
+    sqlx::query("COMMIT").execute(&mut *first).await.unwrap();
+    let n = tokio::time::timeout(std::time::Duration::from_secs(10), second)
+        .await
+        .expect("pihak kedua selesai sesudah commit")
+        .unwrap()
+        .expect("ON CONFLICT DO NOTHING, bukan galat");
+    assert_eq!(n, 0, "Appended::Lost");
+    let rows: Vec<(i32, String)> = sqlx::query_as(
+        "SELECT version, to_status FROM app.idp_provisioning_intent_status_event \
+         WHERE idp_provisioning_intent_id = $1 ORDER BY version",
+    )
+    .bind(intent)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [(1, "pending".to_owned()), (2, "succeeded".to_owned())]
+    );
+}
 
 // trace: review DBA S1, keamanan K-3, AB-36, KEPUTUSAN-1031 (NEGATIF): transaksi yang kalah balapan sesudah lawan
 // meng-commit hasil terminal pada versi yang sama mendapat 0 baris dari ON CONFLICT DO NOTHING (Appended::Lost),
