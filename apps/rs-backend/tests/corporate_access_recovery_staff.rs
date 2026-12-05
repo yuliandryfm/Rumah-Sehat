@@ -3030,7 +3030,7 @@ async fn reset_job_refuses_a_swapped_subject_and_a_disabled_user() {
     assert_eq!(env.kc.writes(), 0, "tanpa panggilan tulis");
 }
 
-// trace: rancangan A32-T14 §2.2a, §3.2, §9 B5a H7; KEPUTUSAN-989, -1024 (NEGATIF lalu positif): eksekusi berumur 49 jam
+// trace: rancangan A32-T14 §2.2a, §3.2, §9 B5a H7; KEPUTUSAN-1051, -1024 (NEGATIF lalu positif): eksekusi berumur 49 jam
 // (jam server `car_execution.created_at`) = `stale_execution` tanpa panggilan Keycloak; lima reset `succeeded` dalam
 // 24 jam = job ditunda satu jam dengan log `idp_wa_reset_daily_limit`, niat tetap `pending`, tanpa panggilan Keycloak;
 // `rs_wa_reset_pending` berisi pemulihan lama yang sudah `succeeded` dan reenroll-nya final = ditimpa (lulus), yang

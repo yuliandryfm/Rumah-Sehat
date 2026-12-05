@@ -327,7 +327,7 @@ pub enum Refusal {
     RecoveryLinkMismatch,
     /// Pengguna Keycloak tidak terikat ke akun lewat niat `create_user` tunggal (KEPUTUSAN-986, -1045).
     IdpBindingMismatch,
-    /// `rs_wa_reset_pending` berisi pemulihan lain yang belum selesai, atau nilainya tidak sah (KEPUTUSAN-988).
+    /// `rs_wa_reset_pending` berisi pemulihan lain yang belum selesai, atau nilainya tidak sah (KEPUTUSAN-1051).
     ResetPendingConflict,
     /// Riwayat append-only niat sudah memuat status terminal (pemutaran ulang, KEPUTUSAN-1024).
     IntentReplayed,
@@ -372,11 +372,11 @@ impl Refusal {
 }
 
 /// Batas umur eksekusi pemulihan untuk niat reset: `now()` server - `car_execution.created_at` paling lama 48 jam
-/// (rancangan A32-T14 §2.2a, KEPUTUSAN-1024; sama dengan kelonggaran token batal KEPUTUSAN-995).
+/// (rancangan A32-T14 §2.2a, KEPUTUSAN-1024; sama dengan kelonggaran token batal pemulihan di rancangan A32-T14 §2.2a).
 pub const RESET_EXECUTION_MAX_AGE: time::Duration = time::Duration::hours(48);
 
 /// Batas harian reset faktor lapis IdP: paling banyak 5 niat `reset_wa_factor` `succeeded` per 24 jam (jam server),
-/// independen dari batas korporat KEPUTUSAN-969 (KEPUTUSAN-989).
+/// independen dari batas korporat KEPUTUSAN-969 (KEPUTUSAN-1051).
 pub const WA_RESET_DAILY_LIMIT: i64 = 5;
 
 /// Ruang nama kunci advisory transaksi batas harian reset lapis IdP (modul 01 identitas, kunci 02; physical schema
@@ -406,13 +406,13 @@ pub enum ResetGate {
     /// Prasyarat lulus.
     Proceed,
     /// `rs_wa_reset_pending` berisi niat lain: lulus hanya bila niat itu sudah `succeeded` dan niat reenroll-nya
-    /// berstatus terminal (diperiksa di database, KEPUTUSAN-988).
+    /// berstatus terminal (diperiksa di database, KEPUTUSAN-1051).
     NeedsPriorCheck(Uuid),
 }
 
 /// Prasyarat Keycloak `idp_reset_wa_factor` dari GET pengguna dan kredensial (rancangan A32-T14 §3.2): pengikatan
 /// KEPUTUSAN-986 (tepat satu niat `create_user` `succeeded` = `rs_intent_id`), pengguna aktif, dan aturan
-/// `rs_wa_reset_pending` KEPUTUSAN-988 (kosong atau sama dengan niat ini = lanjut; nilai tidak sah = konflik).
+/// `rs_wa_reset_pending` KEPUTUSAN-1051 (kosong atau sama dengan niat ini = lanjut; nilai tidak sah = konflik).
 pub fn reset_gate(
     user: &KcUserFacts,
     create_intents: &[Uuid],
@@ -444,7 +444,7 @@ pub fn intent_id_from_payload(payload: &JobPayload) -> Result<Uuid, Refusal> {
 }
 
 /// Isi atribut `rs_wa_reset_pending` (rancangan A32-T14 §3.1). Nilai yang bukan tepat satu UUID bentuk kanonik
-/// (huruf kecil berhubung) = [`ResetPending::Invalid`], tidak pernah dianggap kosong (gagal-tertutup).
+/// (huruf kecil, dengan tanda hubung) = [`ResetPending::Invalid`], tidak pernah dianggap kosong (gagal-tertutup).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResetPending {
     /// Atribut tidak ada atau tanpa nilai.
@@ -486,7 +486,7 @@ pub struct KcUserFacts {
 }
 
 impl KcUserFacts {
-    /// Atribut berisi tepat satu nilai yang sama persis dengan `intent` (bentuk UUID berhubung huruf kecil).
+    /// Atribut berisi tepat satu nilai yang sama persis dengan `intent` (bentuk UUID huruf kecil dengan tanda hubung).
     pub fn created_by(&self, intent: Uuid) -> bool {
         let want = intent.hyphenated().to_string();
         matches!(self.intent_attribute.as_slice(), [v] if *v == want)

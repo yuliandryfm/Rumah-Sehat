@@ -291,7 +291,7 @@ pub(super) async fn intent_history(
     .map_err(map_db)
 }
 
-/// Pemulihan lama `prior` akun `account_id` sudah selesai menurut riwayat append-only (KEPUTUSAN-988): niat
+/// Pemulihan lama `prior` akun `account_id` sudah selesai menurut riwayat append-only (KEPUTUSAN-1051): niat
 /// `reset_wa_factor` akun ini yang riwayatnya memuat `succeeded`, dan niat `send_wa_reenroll` asal niat itu ada dengan
 /// riwayat berstatus terminal. Selain itu `false` (nilai `rs_wa_reset_pending` tidak boleh ditimpa).
 pub(super) async fn reset_settled(
@@ -321,7 +321,7 @@ pub(super) async fn reset_settled(
 
 /// Jumlah niat `reset_wa_factor` yang riwayatnya mencatat `succeeded` dalam 24 jam terakhir (jam server,
 /// `created_at` event diisi `now()`), dihitung sesudah kunci advisory transaksi batas harian lapis IdP
-/// (KEPUTUSAN-989; physical schema §6.4 namespace 102). Di transaksi pemanggil; kunci lepas saat transaksi selesai.
+/// (KEPUTUSAN-1051; physical schema §6.4 namespace 102). Di transaksi pemanggil; kunci lepas saat transaksi selesai.
 pub(super) async fn wa_resets_last_day(conn: &mut PgConnection) -> Result<i64, RepoError> {
     sqlx::query_scalar!(
         r#"SELECT 1::int4 AS "locked!" FROM pg_advisory_xact_lock($1::int4, $2::int4)"#,

@@ -642,7 +642,7 @@ impl IdpAdminCalls<'_> {
     ///
     /// Review keamanan B3-B4 L-4: jawaban dibangun dari catatan kegagalan login, sehingga untuk pengguna yang tidak ada
     /// (atau tanpa catatan) Keycloak menjawab 200 dengan angka nol, bukan 404 (temuan review atas SRC-1724). Status ini
-    /// tidak pernah menjadi bukti keberadaan pengguna: pemakainya (cabang buka kunci B7c, KEPUTUSAN-993) wajib lebih
+    /// tidak pernah menjadi bukti keberadaan pengguna: pemakainya (cabang buka kunci B7c, TD-277) wajib lebih
     /// dulu memastikan pengguna ada lewat [`Self::user_full`] (TD-277).
     pub async fn brute_force_status(
         &self,

@@ -126,7 +126,7 @@ enum Finish {
     Failed(Refusal),
 }
 
-/// Log batas harian reset lapis IdP (rancangan A32-T14 §11.2, KEPUTUSAN-989).
+/// Log batas harian reset lapis IdP (rancangan A32-T14 §11.2, KEPUTUSAN-1051).
 pub const LOG_WA_RESET_DAILY_LIMIT: &str = "idp_wa_reset_daily_limit";
 /// Log B5a: semua prasyarat reset lulus tetapi urutan tulis (B5b) belum ada; job ditunda tanpa panggilan tulis dan
 /// niat tetap `pending` (KEPUTUSAN-1049).
@@ -605,7 +605,7 @@ impl IdpWorker {
 
     /// Prasyarat `idp_reset_wa_factor` (rancangan A32-T14 §3.2, §9 B5a). Urutan: konteks eksekusi DB (tautan,
     /// permintaan `executed`, masa tunggu, pemisahan peran, keanggotaan; KEPUTUSAN-985), akun tautan = akun niat, umur
-    /// eksekusi ≤ 48 jam (KEPUTUSAN-1024), keadaan akun, fakta pengikatan, batas harian lapis IdP (KEPUTUSAN-989),
+    /// eksekusi ≤ 48 jam (KEPUTUSAN-1024), keadaan akun, fakta pengikatan, batas harian lapis IdP (KEPUTUSAN-1051),
     /// lalu GET pengguna dan GET kredensial Keycloak (hanya baca) untuk pengikatan, `enabled`, dan aturan
     /// `rs_wa_reset_pending` (KEPUTUSAN-986, -988). Setiap penolakan = niat `rejected` tanpa panggilan tulis. Semua
     /// lulus = ditunda (B5a belum menulis; KEPUTUSAN-1049).
@@ -676,7 +676,7 @@ impl IdpWorker {
     }
 
     /// Jumlah reset `succeeded` 24 jam terakhir di bawah kunci advisory batas harian (transaksi singkat, sebelum
-    /// panggilan Keycloak; KEPUTUSAN-125, -989). Sisa risiko job serentak melewati batas: TD-259.
+    /// panggilan Keycloak; KEPUTUSAN-125, -1051). Sisa risiko job serentak melewati batas: TD-259.
     async fn wa_resets_last_day(&self) -> Result<i64, &'static str> {
         let mut tx = self.pool.begin().await.map_err(|_| "database")?;
         let n = idp_repo::wa_resets_last_day(&mut tx)
@@ -975,7 +975,7 @@ async fn write_result(
                     Some(Value::Bool(found.unwrap_or(false))),
                 )),
                 // B5a tidak pernah menghasilkan `Succeeded` untuk reset; peristiwa E-04 `wa_factor_reset` di B5b
-                // (KEPUTUSAN-991).
+                // (rancangan A32-T14 §3.2, TD-279 butir 3).
                 IdpJobKind::CreateUser | IdpJobKind::ResetWaFactor => e,
             };
             events.push(e);

@@ -31,7 +31,7 @@ pub const WA_RESET_PURPOSE: &str = "hr_access_recovery";
 /// pelaksana = gagal start, rancangan R2.9/R3.1, KEPUTUSAN-960). Sejak B5a [`super::idp_domain::IdpJobKind`] mengenal
 /// [`WA_RESET_JOB_TYPE`], tetapi handlernya hanya memeriksa prasyarat; keberadaan jenis job tidak lagi berarti
 /// pelaksana lengkap, jadi nilainya konstanta `false` sampai urutan tulis (B5b), reenroll (B6), dan pemberitahuan
-/// dengan syarat email pemilik (B8a) masuk; diganti `recovery_handlers_available()` di B14 (KEPUTUSAN-999).
+/// dengan syarat email pemilik (B8a) masuk; diganti `recovery_handlers_available()` di B14 (rancangan A32-T14 §3.4).
 pub const fn wa_reset_handler_available() -> bool {
     false
 }
