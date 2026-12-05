@@ -43,7 +43,8 @@ use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 
-const T0: OffsetDateTime = datetime!(2027-01-10 03:00:00 UTC);
+// Jam tetap di masa lalu: DB menolak permintaan bertanggal lebih dari 5 menit di depan jam server (KEPUTUSAN-963).
+const T0: OffsetDateTime = datetime!(2026-10-01 03:00:00 UTC);
 const SUBMIT: &str = "/v1/public/corporate-access-recovery-requests";
 const CANCEL: &str = "/v1/public/corporate-access-recovery-cancellations";
 const MIN_RESPONSE: StdDuration = StdDuration::from_millis(300);

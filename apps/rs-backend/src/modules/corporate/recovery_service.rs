@@ -307,7 +307,10 @@ pub(super) fn repo_error(e: RepoError) -> RecoveryError {
         RepoError::Unavailable => RecoveryError::Unavailable,
         RepoError::OpenRequestExists => RecoveryError::Internal("open_request_exists"),
         RepoError::PeerAlreadyResponded => RecoveryError::StatusConflict,
-        RepoError::WitnessTenure => RecoveryError::SeparationOfDuties,
+        RepoError::WitnessTenure | RepoError::SeparationOfDuties => {
+            RecoveryError::SeparationOfDuties
+        }
+        RepoError::ApprovalExists => RecoveryError::StatusConflict,
         RepoError::ExecuteWaiting => RecoveryError::Internal("execute_waiting"),
         RepoError::Corrupt => RecoveryError::Internal("corrupt_row"),
         RepoError::Database => RecoveryError::Internal("database"),
@@ -857,6 +860,34 @@ mod tests {
         );
         assert_eq!(LOG_CRYPTO_FAILED, "corporate_recovery_crypto_failed");
         assert_eq!(LOG_OWNER_CANCELLED, "corporate_recovery_owner_cancelled");
+    }
+
+    // trace: review keamanan 73186d5 L-1: hanya constraint yang dimaksud dipetakan ke kode bisnis; galat DB lain
+    // tetap Internal (9001, dicatat), bukan 409 3005.
+    #[test]
+    fn only_intended_constraints_map_to_business_codes() {
+        use super::super::recovery_repo::map_constraint;
+        let code = |c: Option<&str>| repo_error(map_constraint(c)).response_code();
+        assert_eq!(
+            code(Some("uq_car_approval_request_id")),
+            codes::STATUS_CONFLICT
+        );
+        assert_eq!(
+            code(Some("ck_car_approval_two_person")),
+            codes::RECOVERY_SEPARATION_OF_DUTIES
+        );
+        assert_eq!(
+            code(Some("ck_car_verification_not_intake")),
+            codes::RECOVERY_SEPARATION_OF_DUTIES
+        );
+        for other in [
+            None,
+            Some("fk_car_approval_verification"),
+            Some("ck_car_approval_route_registrant"),
+            Some("uq_car_status_event_request_id_version"),
+        ] {
+            assert_eq!(code(other), codes::INTERNAL, "{other:?}");
+        }
     }
 
     // trace: review keamanan N-2, KEPUTUSAN-934: 23505 indeks satu-terbuka di jalur pengajuan = penolakan.

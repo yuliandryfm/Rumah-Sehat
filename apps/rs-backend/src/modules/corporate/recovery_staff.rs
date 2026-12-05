@@ -64,7 +64,7 @@ use std::fmt;
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
-/// Jenis job eksekusi pemulihan (masa tunggu sejak persetujuan, KEPUTUSAN-908); handler di `recovery_worker`.
+/// Jenis job eksekusi pemulihan (masa tunggu sejak persetujuan, KEPUTUSAN-908); handler dibangun di A32-T13b bagian 3d.
 pub const EXECUTE_JOB_TYPE: &str = "corporate_recovery_execute";
 /// Kunci payload job eksekusi.
 pub(super) const EXECUTE_REQUEST_KEY: &str = "request_id";
@@ -1791,11 +1791,10 @@ pub(super) async fn approve(
         })
     })
     .await;
-    let r = audited(r).map_err(|e| match e {
-        // Dua Verifikator bersamaan: UQ `uq_car_approval_request_id` (yang kalah = 3005, tanpa baris ganda).
-        RecoveryError::Internal("database") => RecoveryError::StatusConflict,
-        other => other,
-    });
+    // Dua Verifikator bersamaan: yang kalah membaca ulang proyeksi sesudah kunci (3005); bila tetap sampai ke UQ
+    // `uq_car_approval_request_id`, `map_db` memetakannya sendiri ke 3005. Galat DB lain tetap Internal (9001,
+    // dicatat), tidak disamarkan sebagai konflik (review keamanan 73186d5 L-1, review kode N1).
+    let r = audited(r);
     if let Err(e) = &r {
         record_refused_action(ctx, principal, APPROVED_ACTION, request_id, client_id, e).await;
     }

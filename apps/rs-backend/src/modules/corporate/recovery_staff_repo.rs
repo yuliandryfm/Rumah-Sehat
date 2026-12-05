@@ -2,8 +2,9 @@
 //! §3.6, §4; KEPUTUSAN-931, -942, -951): baca antrean dan detail, keanggotaan dan perusahaan terkunci, verifikasi,
 //! pembukaan bukti kewenangan (`proof_view`), persetujuan, dan eksekusi. Tabel T hanya `INSERT` (ADR-004); status
 //! lewat `RecoveryStatusStore` (`recovery_repo`). Semua tabel milik modul `corporate` (`module-tables.toml`); data
-//! akun dibaca lewat `identity::api`. Urutan kunci (KEPUTUSAN-934, -955): keanggotaan (`FOR SHARE`), lalu perusahaan
-//! (`FOR NO KEY UPDATE`), lalu proyeksi permintaan (`FOR UPDATE`), lalu baris job.
+//! akun dibaca lewat `identity::api`. Urutan kunci (KEPUTUSAN-934, -955): keanggotaan pemohon (`FOR SHARE`), lalu
+//! keanggotaan saksi J1 (`FOR SHARE`), lalu perusahaan (`FOR NO KEY UPDATE`), lalu proyeksi permintaan
+//! (`FOR UPDATE`), lalu baris job.
 
 use super::recovery_repo::{RepoError, map_db};
 use foundation::Uuid;

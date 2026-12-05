@@ -52,7 +52,7 @@ SELECT pg_temp.uji_nol('A32 hak per kolom persis: pekerja privasi S permintaan (
          WHERE a.k IS NULL OR h.k IS NULL));
 SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T dan R, jam server pada persetujuan; P hanya lantai masa tunggu eksekusi (A32-T13b, KEPUTUSAN-942); O tanpa trigger',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(g.k, '<kosong>'))
-          FROM (VALUES ('corporate_access_recovery_request', 'tg_car_request_reject_truncate,tg_car_request_reject_ud'),
+          FROM (VALUES ('corporate_access_recovery_request', 'tg_car_request_created_at_not_future,tg_car_request_reject_truncate,tg_car_request_reject_ud'),
                        ('corporate_access_recovery_request_status_event', 'tg_car_status_event_reject_truncate,tg_car_status_event_reject_ud'),
                        ('corporate_access_recovery_peer_response', 'tg_car_peer_response_reject_truncate,tg_car_peer_response_reject_ud,tg_car_peer_response_witness_tenure'),
                        ('corporate_access_recovery_verification', 'tg_car_verification_reject_truncate,tg_car_verification_reject_ud'),
@@ -89,6 +89,24 @@ SELECT pg_temp.uji_nol('A32 fungsi jam server persetujuan: plpgsql, SECURITY INV
   ARRAY(SELECT 'fungsi tidak sesuai' WHERE NOT EXISTS (
     SELECT 1 FROM pg_proc p
      WHERE p.oid = to_regprocedure('app.fn_car_approval_server_time()')
+       AND p.prorettype = 'trigger'::regtype AND NOT p.prosecdef
+       AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+       AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql')
+       AND p.proowner = 'rs_migration'::regrole AND p.proacl IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner))));
+-- Review DBA 73186d5 butir 1b dan 3: trigger waktu permintaan dan atribut ketiga fungsi trigger pemulihan.
+SELECT pg_temp.uji_nol('A32 trigger waktu permintaan tidak di masa depan: BEFORE INSERT FOR EACH ROW, aktif, fungsi app.fn_car_request_created_at_not_future (KEPUTUSAN-963)',
+  ARRAY(SELECT 'trigger tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_trigger g
+     WHERE g.tgrelid = 'app.corporate_access_recovery_request'::regclass AND g.tgname = 'tg_car_request_created_at_not_future'
+       AND g.tgenabled = 'O' AND g.tgtype = 7 AND g.tgnargs = 0
+       AND g.tgfoid = to_regprocedure('app.fn_car_request_created_at_not_future()'))));
+SELECT pg_temp.uji_nol('A32 fungsi trigger pemulihan (masa tunggu, masa keanggotaan saksi, waktu permintaan): plpgsql, SECURITY INVOKER, search_path tetap, milik rs_migration, EXECUTE hanya pemilik',
+  ARRAY(SELECT f FROM unnest(ARRAY['app.fn_car_state_execute_waiting()', 'app.fn_car_peer_response_witness_tenure()',
+                                   'app.fn_car_request_created_at_not_future()']) f
+         WHERE NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+     WHERE p.oid = to_regprocedure(f)
        AND p.prorettype = 'trigger'::regtype AND NOT p.prosecdef
        AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
        AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql')
@@ -337,14 +355,45 @@ SELECT pg_temp.uji_boleh('A32 rekan perusahaan sama mengonfirmasi, rekan lain me
                '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3232', '00000000-0000-7000-8000-0000000a3221', 'confirm'),
               ('00000000-0000-7000-8000-0000000a3282', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
                '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3234', '00000000-0000-7000-8000-0000000a3221', 'reject')$q$, 2);
--- KEPUTUSAN-951 (review keamanan 16e605c H-1, Q-06): keanggotaan saksi yang dibuat tidak lebih dulu dari permintaan
--- ditolak trigger untuk konfirmasi; penolakan tetap boleh.
-SELECT pg_temp.uji_tolak('A32 NEG konfirmasi dari keanggotaan yang dibuat sesudah permintaan (trigger masa keanggotaan saksi)', 'rs_migration',
-  $q$UPDATE app.corporate_member SET created_at = now() + interval '1 second' WHERE id = '00000000-0000-7000-8000-0000000a3234';
-     INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+-- KEPUTUSAN-951 (review keamanan 16e605c H-1, Q-06; dipertajam review DBA 73186d5 butir 3): rekan yang BELUM
+-- menjawab (hr5, HR baru di perusahaan 1) dengan keanggotaan lebih baru atau sama dengan waktu
+-- permintaan ditolak trigger untuk konfirmasi lewat rs_api; penolakan dari keanggotaan baru tetap boleh.
+SELECT pg_temp.uji_boleh('A32 fixture: pemilik membuat HR baru hr5 di perusahaan 1 dengan keanggotaan tepat pada waktu permintaan r1', 'rs_migration',
+  $q$INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name)
+       VALUES ('00000000-0000-7000-8000-0000000a3205', 'corporate_admin', 'korporat', 'sub-a32-hr5', 'a32-hr5@contoh.invalid', 'active', now(), 'HR Baru');
+     INSERT INTO app.corporate_member (id, account_id, corporate_client_id, created_at)
+       SELECT '00000000-0000-7000-8000-0000000a3235', '00000000-0000-7000-8000-0000000a3205', '00000000-0000-7000-8000-0000000a3221', r.created_at
+         FROM app.corporate_access_recovery_request r WHERE r.id = '00000000-0000-7000-8000-0000000a3251'$q$);
+SELECT pg_temp.uji_tolak('A32 NEG konfirmasi dari keanggotaan yang dibuat TEPAT pada waktu permintaan (batas, rs_api)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
        VALUES ('00000000-0000-7000-8000-0000000a3289', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
-               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a3234', '00000000-0000-7000-8000-0000000a3221', 'confirm')$q$,
+               '00000000-0000-7000-8000-0000000a3205', '00000000-0000-7000-8000-0000000a3235', '00000000-0000-7000-8000-0000000a3221', 'confirm')$q$,
   '23514', '^ck_car_peer_response_witness_tenure:');
+SELECT pg_temp.uji_boleh('A32 fixture: pemilik membuat HR baru hr6 di perusahaan 1 dengan keanggotaan satu detik sesudah permintaan r1 (created_at keanggotaan tidak dapat diubah, KEPUTUSAN-962)', 'rs_migration',
+  $q$INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name)
+       VALUES ('00000000-0000-7000-8000-0000000a3206', 'corporate_admin', 'korporat', 'sub-a32-hr6', 'a32-hr6@contoh.invalid', 'active', now(), 'HR Baru Dua');
+     INSERT INTO app.corporate_member (id, account_id, corporate_client_id, created_at)
+       SELECT '00000000-0000-7000-8000-0000000a3236', '00000000-0000-7000-8000-0000000a3206', '00000000-0000-7000-8000-0000000a3221', r.created_at + interval '1 second'
+         FROM app.corporate_access_recovery_request r WHERE r.id = '00000000-0000-7000-8000-0000000a3251'$q$);
+SELECT pg_temp.uji_tolak('A32 NEG konfirmasi dari keanggotaan yang dibuat sesudah permintaan (rs_api)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+       VALUES ('00000000-0000-7000-8000-0000000a3289', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
+               '00000000-0000-7000-8000-0000000a3206', '00000000-0000-7000-8000-0000000a3236', '00000000-0000-7000-8000-0000000a3221', 'confirm')$q$,
+  '23514', '^ck_car_peer_response_witness_tenure:');
+SELECT pg_temp.uji_tolak('A32 NEG rs_api memundurkan created_at keanggotaan saksi (trigger, KEPUTUSAN-962)', 'rs_api',
+  $q$UPDATE app.corporate_member SET created_at = now() - interval '30 days' WHERE id = '00000000-0000-7000-8000-0000000a3236'$q$,
+  '42501', '^immutable_violation: corporate_member');
+SELECT pg_temp.uji_boleh('A32 penolakan dari keanggotaan yang lebih baru dari permintaan diterima (rs_api, rancangan R2.1)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+       VALUES ('00000000-0000-7000-8000-0000000a3289', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',
+               '00000000-0000-7000-8000-0000000a3206', '00000000-0000-7000-8000-0000000a3236', '00000000-0000-7000-8000-0000000a3221', 'reject')$q$);
+-- Review DBA 73186d5 butir 1b: waktu permintaan lebih dari 5 menit di depan jam server ditolak (KEPUTUSAN-963).
+SELECT pg_temp.uji_tolak('A32 NEG permintaan bertanggal 10 menit di depan jam server', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request (id, created_at, created_by, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3254', now() + interval '10 minutes', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3201', '00000000-0000-7000-8000-0000000a3231', 'staff_phone', 'lost_number',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3264')$q$,
+  '23514', '^ck_car_request_created_at_not_future:');
 SELECT pg_temp.uji_tolak('A32 NEG pemohon menjawab permintaannya sendiri', 'rs_api',
   $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
        VALUES ('00000000-0000-7000-8000-0000000a3283', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3201',

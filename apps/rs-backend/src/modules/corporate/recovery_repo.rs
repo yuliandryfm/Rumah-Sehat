@@ -20,6 +20,10 @@ pub(super) enum RepoError {
     /// Konfirmasi rekan dari keanggotaan yang tidak lebih dulu dari permintaan (`ck_car_peer_response_witness_tenure`,
     /// KEPUTUSAN-951).
     WitnessTenure,
+    /// Persetujuan kedua untuk permintaan yang sama (`uq_car_approval_request_id`; review keamanan 73186d5 L-1).
+    ApprovalExists,
+    /// Aturan dua orang ditegakkan DB (`ck_car_approval_two_person`, `ck_car_verification_not_intake`).
+    SeparationOfDuties,
     /// Lantai masa tunggu eksekusi DB (`ck_car_state_execute_waiting`, KEPUTUSAN-942; review DBA 16e605c butir 2).
     ExecuteWaiting,
     /// Data tersimpan tidak sesuai kode yang dikenal.
@@ -37,15 +41,24 @@ pub(super) fn map_db(e: sqlx::Error) -> RepoError {
     ) {
         return RepoError::Unavailable;
     }
-    match e
-        .as_database_error()
-        .and_then(|d| d.constraint().map(str::to_owned))
-        .as_deref()
-    {
+    map_constraint(
+        e.as_database_error()
+            .and_then(|d| d.constraint().map(str::to_owned))
+            .as_deref(),
+    )
+}
+
+/// Pemetaan nama constraint ke galat repository (pure, diuji unit). Constraint yang tidak dikenal = [`RepoError::Database`].
+pub(super) fn map_constraint(constraint: Option<&str>) -> RepoError {
+    match constraint {
         Some("uqp_car_state_open_hr_account_id") => RepoError::OpenRequestExists,
         Some("uq_car_peer_response_request_id_hr_account_id") => RepoError::PeerAlreadyResponded,
         Some("ck_car_peer_response_witness_tenure") => RepoError::WitnessTenure,
         Some("ck_car_state_execute_waiting") => RepoError::ExecuteWaiting,
+        Some("uq_car_approval_request_id") => RepoError::ApprovalExists,
+        Some("ck_car_approval_two_person" | "ck_car_verification_not_intake") => {
+            RepoError::SeparationOfDuties
+        }
         _ => RepoError::Database,
     }
 }

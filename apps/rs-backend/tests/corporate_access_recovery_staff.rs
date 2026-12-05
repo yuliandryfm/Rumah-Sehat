@@ -1040,6 +1040,24 @@ async fn backoffice_recovery_routes_refuse_other_realms_roles_and_unknown_ids() 
     }
     let cs = w.staff(&["customer_service"]).await;
     let verifier = w.staff(&["verifier"]).await;
+    // Review keamanan 73186d5 (catatan): pembagian sub-peran diuji di tingkat HTTP. Layanan Pelanggan tidak membuka
+    // bukti, menyetujui, menolak, atau menutup; Verifikator tidak mencatat, mengambil, atau memverifikasi.
+    for (m, path, body) in endpoints(id) {
+        let verifier_only = ["authority-proof-url", "approve", "reject", "close-as-abuse"]
+            .iter()
+            .any(|s| path.ends_with(s));
+        let cs_only = (m == "POST" && path == BASE)
+            || path.ends_with("claim")
+            || path.ends_with("verifications");
+        if verifier_only {
+            let r = w.call(&cs, m, &path, body.clone()).await;
+            assert_eq!(r.status, 403, "Layanan Pelanggan {m} {path}: {}", r.body);
+        }
+        if cs_only {
+            let r = w.call(&verifier, m, &path, body.clone()).await;
+            assert_eq!(r.status, 403, "Verifikator {m} {path}: {}", r.body);
+        }
+    }
     for (m, path, body) in endpoints(id).into_iter().skip(2) {
         let who = if path.ends_with("claim") || path.ends_with("verifications") {
             &cs
@@ -1063,6 +1081,168 @@ async fn backoffice_recovery_routes_refuse_other_realms_roles_and_unknown_ids() 
         "GET",
         "/backoffice/v1/corporate-access-recovery-requests/{request_id}",
     );
+}
+
+// trace: coding-standards §7.3 butir 1-3 (review kode 73186d5 N2): token kedaluwarsa, audience/issuer salah,
+// algoritma di luar daftar izin, kunci tak dikenal → 401 2001; akun nonaktif dengan token berlaku → 401 2004; sesi
+// dicabut → 401 2001; semuanya untuk 10 endpoint backoffice pemulihan, tanpa efek
+#[tokio::test]
+async fn backoffice_recovery_routes_refuse_invalid_tokens_inactive_accounts_and_revoked_sessions() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let w = world().await;
+    let verifier = w.staff(&["verifier", "customer_service"]).await;
+    let subject: String = sqlx::query_scalar("SELECT idp_subject FROM app.account WHERE id = $1")
+        .bind(verifier.id)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+    let now = SystemClock.now().unix_timestamp();
+    let claims = |iss: &str, aud: &str, iat: i64, exp: i64, sid: &str| {
+        json!({
+            "iss": iss, "aud": aud, "sub": subject, "typ": "Bearer",
+            "sid": sid, "azp": "rs-backoffice-bff", "iat": iat, "exp": exp,
+        })
+    };
+    let alg_none = format!(
+        "{}.{}.",
+        URL_SAFE_NO_PAD.encode(br#"{"alg":"none","kid":"kid-admin","typ":"JWT"}"#),
+        URL_SAFE_NO_PAD.encode(
+            claims(ADMIN_ISS, ADMIN_AUD, now - 5, now + 300, "sesi-uji")
+                .to_string()
+                .as_bytes()
+        )
+    );
+    let invalid = [
+        (
+            "expired",
+            w.keys
+                .admin
+                .sign(&claims(
+                    ADMIN_ISS,
+                    ADMIN_AUD,
+                    now - 900,
+                    now - 600,
+                    "sesi-uji",
+                ))
+                .unwrap(),
+        ),
+        (
+            "wrong_audience",
+            w.keys
+                .admin
+                .sign(&claims(
+                    ADMIN_ISS,
+                    KORPORAT_AUD,
+                    now - 5,
+                    now + 300,
+                    "sesi-uji",
+                ))
+                .unwrap(),
+        ),
+        (
+            "wrong_issuer",
+            w.keys
+                .admin
+                .sign(&claims(
+                    "https://auth.ruang-sehat.invalid/realms/lain",
+                    ADMIN_AUD,
+                    now - 5,
+                    now + 300,
+                    "sesi-uji",
+                ))
+                .unwrap(),
+        ),
+        ("alg_none", alg_none),
+        (
+            "unknown_key",
+            w.keys
+                .korporat
+                .sign(&claims(
+                    ADMIN_ISS,
+                    ADMIN_AUD,
+                    now - 5,
+                    now + 300,
+                    "sesi-uji",
+                ))
+                .unwrap(),
+        ),
+    ];
+    let id = new_id();
+    let send = |tok: String, m: &'static str, path: String, body: Option<Value>| {
+        let addr = w.addr;
+        async move {
+            let h = format!("Authorization: Bearer {tok}");
+            match body {
+                None => common::request(addr, m, &path, &[&h]).await,
+                Some(b) => common::request_json(addr, m, &path, &[&h], &b).await,
+            }
+        }
+    };
+    for (m, path, body) in endpoints(id) {
+        for (why, tok) in &invalid {
+            let r = send(tok.clone(), m, path.clone(), body.clone()).await;
+            assert_eq!(
+                (r.status, code(&r).as_str()),
+                (401, "2001"),
+                "{why} {m} {path}: {}",
+                r.body
+            );
+        }
+    }
+    // Sesi dicabut: token sah dengan `sid` yang tercatat dicabut (PostgreSQL sumber kebenaran, Valkey uji mati).
+    let sid = format!("sesi-dicabut-{}", random_hex(6));
+    sqlx::query(
+        "INSERT INTO app.session_revocation (id, account_id, idp_session_id, reason_code, expires_at) \
+         VALUES ($1, $2, $3, 'logout', now() + interval '1 hour')",
+    )
+    .bind(new_id())
+    .bind(verifier.id)
+    .bind(&sid)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let revoked = w
+        .keys
+        .admin
+        .sign(&claims(ADMIN_ISS, ADMIN_AUD, now - 5, now + 300, &sid))
+        .unwrap();
+    for (m, path, body) in endpoints(id) {
+        let r = send(revoked.clone(), m, path.clone(), body.clone()).await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (401, "2001"),
+            "sesi dicabut {m} {path}: {}",
+            r.body
+        );
+    }
+    // Akun nonaktif dengan token masih berlaku.
+    let inactive = w.staff(&["verifier", "customer_service"]).await;
+    sqlx::query(
+        "UPDATE app.account SET status = 'inactive', status_changed_at = now() WHERE id = $1",
+    )
+    .bind(inactive.id)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    for (m, path, body) in endpoints(id) {
+        let r = w.call(&inactive, m, &path, body).await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (401, "2004"),
+            "nonaktif {m} {path}: {}",
+            r.body
+        );
+    }
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.corporate_access_recovery_request WHERE created_by IN ($1, $2)",
+    )
+    .bind(verifier.id)
+    .bind(inactive.id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(n, 0, "tanpa efek");
 }
 
 // trace: KEPUTUSAN-936, -953; rancangan R2.11 F16: pencatatan oleh petugas tidak berbagi anggaran formulir publik
@@ -1121,4 +1301,179 @@ async fn witness_who_lost_membership_cannot_ground_a_j1_verification() {
         .await;
     assert_eq!((r.status, code(&r).as_str()), (409, "3117"), "{}", r.body);
     assert_eq!(w.status(request).await, "awaiting_verification");
+}
+
+/// Pemilik skema (penyuntikan galat audit).
+async fn owner_pool() -> PgPool {
+    pool("RS_TEST_DB_OWNER_URL").await
+}
+
+/// Trigger sementara di `audit_outbox` yang menolak HANYA event aksi `action` atas objek `object_id` (pola
+/// `support_complaints.rs::staff_open_fails_closed_when_the_audit_write_fails`); dilepas lewat [`unblock_outbox`].
+async fn block_outbox(owner: &PgPool, object_id: Uuid, action: &str) -> String {
+    let suffix = object_id.simple().to_string();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION app.fn_uji_tolak_outbox_{suffix}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN \
+           IF NEW.payload ->> 'object_id' = '{object_id}' AND NEW.payload ->> 'action_name' = '{action}' THEN \
+             RAISE EXCEPTION 'uji: outbox ditolak'; END IF; RETURN NEW; END $f$"
+    )))
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER tg_uji_tolak_outbox_{suffix} BEFORE INSERT ON app.audit_outbox FOR EACH ROW \
+         EXECUTE FUNCTION app.fn_uji_tolak_outbox_{suffix}()"
+    )))
+    .execute(owner)
+    .await
+    .unwrap();
+    suffix
+}
+
+async fn unblock_outbox(owner: &PgPool, suffix: &str) {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP TRIGGER tg_uji_tolak_outbox_{suffix} ON app.audit_outbox"
+    )))
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP FUNCTION app.fn_uji_tolak_outbox_{suffix}()"
+    )))
+    .execute(owner)
+    .await
+    .unwrap();
+}
+
+async fn proof_views(w: &World, request: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM app.corporate_access_recovery_proof_view WHERE request_id = $1",
+    )
+    .bind(request)
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
+/// Permintaan J3 sampai `verified` dengan bukti kewenangan aktif: (permintaan, perusahaan, berkas bukti, Verifikator).
+async fn verified_j3(w: &World) -> (Uuid, Uuid, Uuid, Staff) {
+    let client = w.client().await;
+    let owner = w.hr(client).await;
+    w.make_registrant(client, &owner).await;
+    let file = w.authority_proof(client).await;
+    let recorder = w.staff(&["customer_service"]).await;
+    let cs = w.staff(&["customer_service"]).await;
+    let request = w.recorded(&recorder, &owner).await;
+    assert_eq!(w.act(&recorder, request, "claim", None).await.status, 200);
+    let r = w
+        .act(&cs, request, "verifications", Some(World::j3()))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    (request, client, file, w.staff(&["verifier"]).await)
+}
+
+// trace: rancangan R3.2, KEPUTUSAN-912, -944 (review kode 73186d5 N3): dokumen bukti dihapus lunak di antara baca
+// dan kunci → 404 tanpa baris proof_view; tulis E-05 gagal → tanpa URL dan tanpa baris
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn proof_url_is_atomic_with_the_document_lock_and_the_e05_write() {
+    let w = world().await;
+    let owner = owner_pool().await;
+
+    // (1) Hapus lunak yang belum di-commit saat endpoint membaca dokumen: kunci FOR SHARE di kait menunggu, lalu
+    // mengevaluasi ulang `deleted_at IS NULL` atas versi terbaru dan menolak.
+    let (request, client, _file, verifier) = verified_j3(&w).await;
+    let mut tx = w.app.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE app.corporate_client_document SET deleted_at = now(), delete_reason = 'uji' \
+          WHERE corporate_client_id = $1 AND document_kind = 'authority_proof'",
+    )
+    .bind(client)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let xid: String = sqlx::query_scalar("SELECT pg_current_xact_id()::text")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let (addr, token) = (w.addr, verifier.token.clone());
+    let path = format!("{BASE}/{request}/authority-proof-url");
+    let call = tokio::spawn(async move {
+        let h = format!("Authorization: Bearer {token}");
+        common::request(addr, "POST", &path, &[&h]).await
+    });
+    // Tunggu sampai kait benar-benar menunggu kunci baris dokumen.
+    let mut waited = false;
+    for _ in 0..100 {
+        // Kait menunggu transaksi penghapus (kunci transactionid tidak diberikan).
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks \
+              WHERE locktype = 'transactionid' AND NOT granted AND transactionid::text = $1",
+        )
+        .bind(&xid)
+        .fetch_one(&owner)
+        .await
+        .unwrap();
+        if n > 0 {
+            waited = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    tx.commit().await.unwrap();
+    let r = call.await.unwrap();
+    assert!(waited, "kait tidak pernah menunggu kunci dokumen");
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert_eq!(proof_views(&w, request).await, 0);
+
+    // (2) Tulis E-05 berkas gagal: tanpa URL, tanpa baris proof_view; kontrol positif sesudah dilepas.
+    let (request, _client, file, verifier) = verified_j3(&w).await;
+    let suffix = block_outbox(&owner, file, "stored_file_opened").await;
+    let r = w.act(&verifier, request, "authority-proof-url", None).await;
+    let blocked = (r.status, r.body.clone());
+    unblock_outbox(&owner, &suffix).await;
+    assert!(
+        blocked.0 == 500 || blocked.0 == 503,
+        "{}: {}",
+        blocked.0,
+        blocked.1
+    );
+    assert!(
+        !blocked.1.contains("X-Amz") && !blocked.1.contains("\"url\""),
+        "{}",
+        blocked.1
+    );
+    assert_eq!(proof_views(&w, request).await, 0);
+    let r = w.act(&verifier, request, "authority-proof-url", None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(proof_views(&w, request).await, 1);
+}
+
+// trace: rancangan R2.11 F17, KEPUTUSAN-941 (review kode 73186d5 N3): detail tidak membuka isian pemohon bila E-05
+// pembukaan gagal ditulis
+#[tokio::test]
+async fn detail_returns_no_requester_input_when_the_e05_write_fails() {
+    let w = world().await;
+    let owner = owner_pool().await;
+    let client = w.client().await;
+    let hr = w.hr(client).await;
+    let cs = w.staff(&["customer_service"]).await;
+    let request = w.recorded(&cs, &hr).await;
+    let suffix = block_outbox(&owner, request, "corporate_access_recovery_detail_opened").await;
+    let r = w.call(&cs, "GET", &format!("{BASE}/{request}"), None).await;
+    let blocked = (r.status, r.body.clone());
+    unblock_outbox(&owner, &suffix).await;
+    assert!(
+        blocked.0 == 500 || blocked.0 == 503,
+        "{}: {}",
+        blocked.0,
+        blocked.1
+    );
+    assert!(
+        !blocked.1.contains("pancingan") && !blocked.1.contains("Penelepon"),
+        "isian tidak boleh keluar: {}",
+        blocked.1
+    );
+    let r = w.call(&cs, "GET", &format!("{BASE}/{request}"), None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains("Penelepon"), "kontrol positif");
 }
