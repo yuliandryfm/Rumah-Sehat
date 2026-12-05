@@ -24,31 +24,40 @@ pub(super) struct QueueRow {
     pub(super) last_reason_code: Option<String>,
 }
 
-/// Antrean `(updated_at, request_id)` naik, opsional per status, mulai sesudah kursor.
+/// Antrean `(updated_at, request_id)` naik, opsional per status, mulai sesudah kursor. `reason_codes` (TD-251,
+/// KEPUTUSAN-1044): bila `Some`, hanya permintaan yang kode alasan riwayat status TERAKHIR-nya ada di daftar itu
+/// (subquery yang sama dengan kolom `last_reason_code`, jadi saringan dan nilai yang ditampilkan selalu sama).
 pub(super) async fn staff_queue(
     conn: &mut PgConnection,
     status: Option<&str>,
+    reason_codes: Option<&[String]>,
     after: Option<(OffsetDateTime, Uuid)>,
     limit: i64,
 ) -> Result<Vec<QueueRow>, RepoError> {
     let (after_at, after_id) = after.map_or((None, None), |(t, i)| (Some(t), Some(i)));
     sqlx::query_as!(
         QueueRow,
-        "SELECT s.request_id, s.status, s.updated_at, r.created_at, r.channel, s.hr_account_id, \
-                s.corporate_client_id, c.legal_name, \
-                (SELECT e.reason_code FROM app.corporate_access_recovery_request_status_event e \
-                  WHERE e.request_id = s.request_id ORDER BY e.version DESC LIMIT 1) AS last_reason_code \
-           FROM app.corporate_access_recovery_request_state s \
-           JOIN app.corporate_access_recovery_request r ON r.id = s.request_id \
-           JOIN app.corporate_client c ON c.id = s.corporate_client_id \
-          WHERE ($1::text IS NULL OR s.status = $1) \
-            AND ($2::timestamptz IS NULL OR (s.updated_at, s.request_id) > ($2, $3::uuid)) \
-          ORDER BY s.updated_at, s.request_id \
+        "SELECT q.request_id AS \"request_id!\", q.status AS \"status!\", q.updated_at AS \"updated_at!\", \
+                q.created_at AS \"created_at!\", q.channel AS \"channel!\", q.hr_account_id AS \"hr_account_id!\", \
+                q.corporate_client_id AS \"corporate_client_id!\", q.legal_name AS \"legal_name!\", \
+                q.last_reason_code \
+           FROM (SELECT s.request_id, s.status, s.updated_at, r.created_at, r.channel, s.hr_account_id, \
+                        s.corporate_client_id, c.legal_name, \
+                        (SELECT e.reason_code FROM app.corporate_access_recovery_request_status_event e \
+                          WHERE e.request_id = s.request_id ORDER BY e.version DESC LIMIT 1) AS last_reason_code \
+                   FROM app.corporate_access_recovery_request_state s \
+                   JOIN app.corporate_access_recovery_request r ON r.id = s.request_id \
+                   JOIN app.corporate_client c ON c.id = s.corporate_client_id \
+                  WHERE ($1::text IS NULL OR s.status = $1) \
+                    AND ($2::timestamptz IS NULL OR (s.updated_at, s.request_id) > ($2, $3::uuid))) q \
+          WHERE ($5::text[] IS NULL OR q.last_reason_code = ANY($5)) \
+          ORDER BY q.updated_at, q.request_id \
           LIMIT $4",
         status,
         after_at,
         after_id,
         limit,
+        reason_codes,
     )
     .fetch_all(&mut *conn)
     .await

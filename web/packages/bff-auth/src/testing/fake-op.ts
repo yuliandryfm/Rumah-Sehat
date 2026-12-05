@@ -22,6 +22,17 @@ interface PendingCode {
   nonce: string;
   sub: string;
   sid: string;
+  /** Klaim `auth_time` (detik epoch) di ID token; `null` = tanpa klaim. */
+  authTime: number | null;
+}
+
+/** Opsi tiruan halaman login untuk satu otorisasi. */
+export interface AuthorizeOptions {
+  /**
+   * Klaim `auth_time` ID token (detik epoch). Bawaan: `now` bila URL otorisasi memuat `max_age` (meniru Keycloak
+   * yang menjalankan ulang autentikasi), selain itu tanpa klaim. `null` = klaim tidak dikirim walau `max_age` ada.
+   */
+  readonly authTime?: number | null;
 }
 
 function b64url(buf: Buffer): string {
@@ -39,6 +50,10 @@ export class FakeOp {
   readonly sessions = new Map<string, string>();
   /** Bila diisi, token endpoint membalas galat ini untuk grant refresh. */
   failRefreshWith: { status: number; error: string } | null = null;
+  /** Bila diisi, endpoint logout membalas status HTTP ini (meniru logout Keycloak gagal). */
+  failLogoutWith: number | null = null;
+  /** Parameter URL otorisasi terakhir yang diterima `authorize` (pemeriksaan `max_age` di test). */
+  lastAuthorizeParams: URLSearchParams | null = null;
   #server: Server | null = null;
   #port = 0;
   #codes = new Map<string, PendingCode>();
@@ -87,8 +102,9 @@ export class FakeOp {
    * Meniru halaman login Keycloak: memvalidasi parameter URL otorisasi lalu mengembalikan query string
    * callback (`?code=...&state=...`) seperti redirect ke klien.
    */
-  authorize(authUrl: URL, sub = "f47ac10b-58cc-4372-a567-0e02b2c3d479"): string {
+  authorize(authUrl: URL, sub = "f47ac10b-58cc-4372-a567-0e02b2c3d479", opts: AuthorizeOptions = {}): string {
     const p = authUrl.searchParams;
+    this.lastAuthorizeParams = new URLSearchParams(p);
     if (authUrl.href.split("?")[0] !== `${this.issuer}/protocol/openid-connect/auth`) {
       throw new Error("endpoint otorisasi salah");
     }
@@ -114,6 +130,7 @@ export class FakeOp {
       nonce: p.get("nonce") ?? "",
       sub,
       sid,
+      authTime: opts.authTime !== undefined ? opts.authTime : p.has("max_age") ? Math.floor(Date.now() / 1000) : null,
     });
     return `?${new URLSearchParams({ code, state: p.get("state") ?? "" }).toString()}`;
   }
@@ -147,7 +164,7 @@ export class FakeOp {
     return id === this.options.clientId && secret === this.options.clientSecret;
   }
 
-  async #tokens(sub: string, sid: string, nonce: string | null): Promise<Record<string, unknown>> {
+  async #tokens(sub: string, sid: string, nonce: string | null, authTime: number | null = null): Promise<Record<string, unknown>> {
     if (this.#key === null) {
       throw new Error("belum start");
     }
@@ -155,7 +172,7 @@ export class FakeOp {
     const access = `at-${b64url(randomBytes(24))}`;
     const refresh = `rt-${b64url(randomBytes(24))}`;
     this.#refresh.set(refresh, { sub, sid });
-    const idToken = await new SignJWT({ sub, sid, ...(nonce === null ? {} : { nonce }) })
+    const idToken = await new SignJWT({ sub, sid, ...(nonce === null ? {} : { nonce }), ...(authTime === null ? {} : { auth_time: authTime }) })
       .setProtectedHeader({ alg: "RS256", kid: "uji" })
       .setIssuer(this.issuer)
       .setAudience(this.options.clientId)
@@ -215,7 +232,7 @@ export class FakeOp {
           this.#json(res, 400, { error: "invalid_grant" });
           return;
         }
-        this.#json(res, 200, await this.#tokens(pending.sub, pending.sid, pending.nonce));
+        this.#json(res, 200, await this.#tokens(pending.sub, pending.sid, pending.nonce, pending.authTime));
         return;
       }
       if (form.get("grant_type") === "refresh_token") {
@@ -239,6 +256,10 @@ export class FakeOp {
     }
     if (req.method === "POST" && path === `${base}/protocol/openid-connect/logout`) {
       this.calls.logout++;
+      if (this.failLogoutWith !== null) {
+        this.#json(res, this.failLogoutWith, { error: "server_error" });
+        return;
+      }
       if (!this.#basicOk(req)) {
         this.#json(res, 401, { error: "unauthorized_client" });
         return;

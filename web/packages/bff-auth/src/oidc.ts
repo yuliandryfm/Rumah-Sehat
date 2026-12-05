@@ -86,14 +86,23 @@ export class OidcClient {
     }
   }
 
-  /** Membuat URL otorisasi beserta transaksi yang disimpan server sampai callback. */
-  async beginLogin(returnTo: string): Promise<{ url: URL; tx: LoginTransaction }> {
+  /**
+   * Membuat URL otorisasi beserta transaksi yang disimpan server sampai callback.
+   *
+   * `reauth` (TD-247, KEPUTUSAN-1040): login ulang paksa. URL memuat `max_age=0` (OIDC Core §3.1.2.1: setara
+   * `prompt=login`, dan ID token wajib memuat `auth_time`, SRC-1746) dan transaksi menyimpan `max_age: 0`.
+   * `reauth.sub` = subjek sesi aktif yang dibaca pemanggil dari sesi server (KEPUTUSAN-1041).
+   */
+  async beginLogin(returnTo: string, reauth?: { readonly sub?: string }): Promise<{ url: URL; tx: LoginTransaction }> {
     const codeVerifier = oidc.randomPKCECodeVerifier();
+    const sub = reauth?.sub;
     const tx: LoginTransaction = {
       state: oidc.randomState(),
       nonce: oidc.randomNonce(),
       code_verifier: codeVerifier,
       return_to: returnTo,
+      ...(reauth === undefined ? {} : { max_age: 0 as const }),
+      ...(reauth === undefined || sub === undefined || sub === "" ? {} : { reauth_sub: sub }),
     };
     const url = oidc.buildAuthorizationUrl(this.#config, {
       redirect_uri: this.#options.redirectUri.href,
@@ -103,6 +112,7 @@ export class OidcClient {
       nonce: tx.nonce,
       code_challenge: await oidc.calculatePKCECodeChallenge(codeVerifier),
       code_challenge_method: "S256",
+      ...(tx.max_age === 0 ? { max_age: "0" } : {}),
     });
     return { url, tx };
   }
@@ -111,6 +121,14 @@ export class OidcClient {
    * Menukar kode otorisasi. `callbackSearch` adalah query string permintaan callback; redirect URI yang
    * dikirim ke token endpoint selalu nilai terdaftar dari konfigurasi, bukan URL permintaan (yang di
    * belakang reverse proxy dapat berupa alamat internal).
+   *
+   * Login ulang (`tx.max_age === 0`, KEPUTUSAN-1040): `maxAge: 0` diteruskan ke `authorizationCodeGrant`, hanya dari
+   * transaksi tersegel; parameter `max_age` di query callback tidak pernah dibaca. openid-client 6.9.0/oauth4webapi
+   * 3.8.8 lalu mewajibkan klaim `auth_time` dan menolak bila `auth_time + 0 < sekarang - toleransi`, dengan toleransi
+   * jam bawaan 30 detik (`clockTolerance ?? 30`; `getClockTolerance`, `validateIdTokenAuthTime`, SRC-1747). Jadi ID
+   * token diterima hanya bila autentikasi terjadi paling lama ±30 detik sebelum callback diproses. Login ulang yang
+   * memicu required action panjang di Keycloak dapat berakhir di halaman galat login (gagal-tertutup, diterima);
+   * toleransi itu sengaja tidak dilonggarkan (review keamanan A32-T15 S-02 butir 4).
    */
   async completeLogin(callbackSearch: string, tx: LoginTransaction): Promise<TokenSet> {
     const current = new URL(this.#options.redirectUri.href);
@@ -122,6 +140,7 @@ export class OidcClient {
         expectedState: tx.state,
         expectedNonce: tx.nonce,
         idTokenExpected: true,
+        ...(tx.max_age === 0 ? { maxAge: 0 } : {}),
       });
     } catch (err) {
       throw klasifikasi(err, "penukaran kode otorisasi");

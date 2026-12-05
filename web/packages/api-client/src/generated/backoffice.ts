@@ -4256,6 +4256,12 @@ export interface operations {
             query?: {
                 /** @description Saring menurut status (bawaan: semua). */
                 status?: "new" | "awaiting_verification" | "verified" | "approved" | "executed" | "rejected" | "cancelled" | "expired" | "closed_abuse";
+                /**
+                 * @description `true` = hanya permintaan yang perlu diselidiki: kode alasan riwayat status terakhirnya penolakan rekan,
+                 *     pembatalan rekan, atau pembatalan pemilik (lewat tautan email atau member area). Dapat digabung dengan
+                 *     `status`; urutan dan cursor sama. Bawaan `false` (tanpa saringan).
+                 */
+                investigate?: boolean;
                 /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */

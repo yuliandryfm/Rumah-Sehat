@@ -64,9 +64,34 @@ describe("BatalPemulihan: membaca token dari fragmen (KEPUTUSAN-1006)", () => {
     });
     render(<BatalPemulihan klien={klien()} />);
     expect(await screen.findByRole("button", { name: "Bukan saya, batalkan" })).toBeDefined();
-    expect(panggilan).toEqual([{ url: PATH, adaTombol: false, state: { __router: "state" } }]);
+    expect(panggilan).toEqual([
+      { url: PATH, adaTombol: false, state: { __router: "state" } },
+      { url: PATH, adaTombol: false, state: { __router: "state" } },
+    ]);
     expect(window.location.href).toBe(`${window.location.origin}${PATH}`);
     expect(window.location.hash).toBe("");
+  });
+
+  test("negatif (R-01): router Next.js disinkronkan dengan replaceState kedua TANPA __NA sesudah giliran efek; tombol baru tampil sesudahnya", async () => {
+    // State berbentuk entri riwayat App Router: `__NA` membuat patch Next.js melewati sinkronisasi pada panggilan pertama.
+    window.history.replaceState({ __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: { pohon: 1 } }, "", `${PATH}#t=${TOKEN}`);
+    const asli = window.history.replaceState.bind(window.history);
+    const panggilan: { url: string; adaTombol: boolean; state: unknown; sinkron: boolean }[] = [];
+    let efekSelesai = false;
+    vi.spyOn(window.history, "replaceState").mockImplementation((state: unknown, unused: string, url?: string | URL | null) => {
+      panggilan.push({ url: String(url), adaTombol: tombol() !== null, state, sinkron: !efekSelesai });
+      asli(state, unused, url);
+    });
+    render(<BatalPemulihan klien={klien()} />);
+    efekSelesai = true;
+    expect(panggilan).toHaveLength(1);
+    expect(tombol()).toBeNull();
+    expect(await screen.findByRole("button", { name: "Bukan saya, batalkan" })).toBeDefined();
+    expect(panggilan).toEqual([
+      { url: PATH, adaTombol: false, state: { __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: { pohon: 1 } }, sinkron: true },
+      { url: PATH, adaTombol: false, state: { __PRIVATE_NEXTJS_INTERNALS_TREE: { pohon: 1 } }, sinkron: false },
+    ]);
+    for (const p of panggilan) expect(JSON.stringify(p)).not.toContain(TOKEN);
   });
 
   test("negatif: dibuka tanpa klik → nol panggilan API (pemindai tautan email)", async () => {

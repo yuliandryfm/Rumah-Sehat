@@ -152,6 +152,30 @@ describe("BFF korporat (ADR-027, ADR-011 butir 7)", () => {
     expect(OPSI_ROUTES.keepSessionOnPendingActivation).toBe(true);
   });
 
+  test("opsi runtime: 401 2008 mempertahankan sesi; reauth=1 meminta max_age=0 dan kembali ke halaman rekan (TD-247)", async () => {
+    expect(OPSI_ROUTES.keepSessionOnReauthRequired).toBe(true);
+    const csrf = await login();
+    const sid = browser.cookies.get(SID) ?? "";
+    api.next = {
+      status: 401,
+      headers: { "content-type": "application/json" },
+      body: '{"metadata":{"rc":"2008","message":"Autentikasi ulang diperlukan"},"data":{}}',
+    };
+    const r = await browser.send(routes.proxy.POST, "/bff/v1/corporate/access-recovery-requests/0193a1b2-0000-7000-8000-000000000001/peer-responses", {
+      method: "POST",
+      headers: { "x-csrf-token": csrf, "content-type": "application/json", origin: ORIGIN },
+      body: '{"response":"confirm"}',
+    });
+    expect(r.res.status).toBe(401);
+    expect(browser.cookies.get(SID)).toBe(sid);
+    const r1 = await browser.send(routes.login.GET, "/auth/login?reauth=1&return_to=%2Fkelola-hr%2Fpemulihan-akses");
+    const url = new URL(r1.res.headers.get("location") ?? "");
+    expect(url.searchParams.get("max_age")).toBe("0");
+    const r2 = await browser.send(routes.callback.GET, `/auth/callback${op.authorize(url)}`);
+    expect(r2.res.headers.get("location")).toBe("/kelola-hr/pemulihan-akses");
+    expect(browser.cookies.get(SID)).not.toBe(sid);
+  });
+
   test("galat login mendarat di /masuk-gagal, bukan halaman terautentikasi (pelajaran review F1-T43)", async () => {
     expect(OPSI_ROUTES.loginErrorPath).toBe("/masuk-gagal");
     const r = await browser.send(routes.callback.GET, "/auth/callback?code=x&state=salah");

@@ -173,6 +173,10 @@ pub(super) struct RecoveryQueueParams {
     /// Saring menurut status (bawaan: semua).
     #[param(inline)]
     status: Option<RecoveryStatusDto>,
+    /// `true` = hanya permintaan yang perlu diselidiki: kode alasan riwayat status terakhirnya penolakan rekan,
+    /// pembatalan rekan, atau pembatalan pemilik (lewat tautan email atau member area). Dapat digabung dengan
+    /// `status`; urutan dan cursor sama. Bawaan `false` (tanpa saringan).
+    investigate: Option<bool>,
     /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque).
     cursor: Option<String>,
     /// Jumlah item (1-100, bawaan 20).
@@ -551,6 +555,7 @@ async fn recovery_queue(
         let (items, meta) = staff::queue(
             &c,
             p.status.map(RecoveryStatusDto::to_domain),
+            p.investigate.unwrap_or(false),
             cursor,
             p.limit,
         )

@@ -27,15 +27,17 @@
 //!   tidak berbagi anggaran formulir publik.
 
 use super::domain::QueueCursor;
-use super::recovery_corporate::mask_email;
+use super::recovery_corporate::{
+    OWNER_SESSION_REASON, PEER_CANCELLED_REASON, PEER_REJECTED_REASON, mask_email,
+};
 use super::recovery_domain::{
     ACCOUNT_WINDOW, Actor as FlowActor, Channel, NAME_MAX_CHARS, NOTE_MAX_CHARS, OPEN_PER_COMPANY,
     REQUESTS_PER_ACCOUNT_WINDOW, ReasonCode, RecoveryStatus, normalize_text,
 };
 use super::recovery_repo::{self as repo, EventDetails, Evidence, NewRequest, RepoError};
 use super::recovery_service::{
-    CorporateRecoveryServices, EXECUTE_DEDUPE_PURPOSE, RecoveryError, cancel_execute_job,
-    enqueue_cancel_notice, enqueue_kind_notice, enqueue_notice, transition,
+    CorporateRecoveryServices, EXECUTE_DEDUPE_PURPOSE, OWNER_TOKEN_REASON, RecoveryError,
+    cancel_execute_job, enqueue_cancel_notice, enqueue_kind_notice, enqueue_notice, transition,
 };
 use super::recovery_staff_repo::{self as staff_repo, NewApproval, NewVerification};
 use crate::modules::identity::api::{
@@ -373,10 +375,22 @@ pub(super) struct QueueItemView {
 const DEFAULT_PAGE: i64 = 20;
 const MAX_PAGE: i64 = 100;
 
-/// Antrean petugas, urut `updated_at` naik (KEPUTUSAN-954).
+/// Kode alasan riwayat status yang menandai permintaan "perlu diselidiki" (TD-251, rancangan A32-T15 K-10,
+/// KEPUTUSAN-1044): penolakan rekan (R2.2, F15), pembatalan rekan, dan pembatalan pemilik lewat tautan email atau
+/// member area (ADR-032 butir 7.3: pembatalan "menandai akun"). Ditetapkan server, bukan parameter bebas klien.
+pub(super) const INVESTIGATE_REASON_CODES: [&str; 4] = [
+    PEER_REJECTED_REASON,
+    PEER_CANCELLED_REASON,
+    OWNER_TOKEN_REASON,
+    OWNER_SESSION_REASON,
+];
+
+/// Antrean petugas, urut `updated_at` naik (KEPUTUSAN-954). `investigate` = hanya permintaan yang kode alasan
+/// terakhirnya ada di [`INVESTIGATE_REASON_CODES`]; dapat digabung dengan `status`, urutan dan cursor sama.
 pub(super) async fn queue(
     ctx: &StaffCtx<'_>,
     status: Option<RecoveryStatus>,
+    investigate: bool,
     cursor: Option<QueueCursor>,
     limit: Option<i64>,
 ) -> Result<(Vec<QueueItemView>, Meta), RecoveryError> {
@@ -396,9 +410,16 @@ pub(super) async fn queue(
         .acquire()
         .await
         .map_err(|_| RecoveryError::Unavailable)?;
+    let reason_codes: Option<Vec<String>> = investigate.then(|| {
+        INVESTIGATE_REASON_CODES
+            .iter()
+            .map(|c| (*c).to_owned())
+            .collect()
+    });
     let mut rows = staff_repo::staff_queue(
         &mut conn,
         status.map(RecoveryStatus::as_str),
+        reason_codes.as_deref(),
         cursor.map(|c| (c.submitted_at, c.id)),
         limit.saturating_add(1),
     )

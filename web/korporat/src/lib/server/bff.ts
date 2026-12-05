@@ -26,6 +26,8 @@ export const getCore = (): Promise<BffCore> =>
  * `loginErrorPath` harus halaman publik: halaman terautentikasi mengalihkan ke login lagi (putaran).
  * `keepSessionOnPendingActivation`: 401 `2007` tidak mengakhiri sesi (layar "Aktivasi akun belum selesai" tanpa
  * putaran login SSO, KEPUTUSAN-855/858); hanya BFF ini yang menyalakannya.
+ * `keepSessionOnReauthRequired`: 401 `2008` (autentikasi ulang untuk jawaban rekan pemulihan akses) tidak mengakhiri
+ * sesi; halaman membuka `/auth/login?reauth=1` (login ulang `max_age=0`, TD-247, KEPUTUSAN-1040/1041).
  */
 export const OPSI_ROUTES = {
   allowedApiPrefixes: ["v1/corporate/"],
@@ -33,6 +35,7 @@ export const OPSI_ROUTES = {
   loginErrorPath: "/masuk-gagal",
   afterLogoutPath: "/",
   keepSessionOnPendingActivation: true,
+  keepSessionOnReauthRequired: true,
 } as const;
 
 export const routes = createBffRoutes(getCore, OPSI_ROUTES);
