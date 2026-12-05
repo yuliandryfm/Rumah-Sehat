@@ -1,0 +1,75 @@
+# infra/caddy/snippets/korporat-pemulihan-publik.caddy
+# A32-T15 bagian P2, ADR-032 butir 7.3. Dua rute dalam satu snippet: Q-U1 = A (KEPUTUSAN-1000, keputusan orkestrator
+# atas instruksi user 2026-12-04); rincian snippet KEPUTUSAN-1001; pola snippet pendaftaran
+# `korporat-pendaftaran-publik.caddy` (KEPUTUSAN-372).
+#
+# Rute publik pemulihan akses HR di host web korporat: halaman `/bantuan-akses` (pengajuan) dan
+# `/bantuan-akses/batal` (tautan "Bukan saya, batalkan" dari email) memanggil API publik pada asal (origin) web
+# korporat yang sama, sehingga CSP korporat tetap `connect-src 'self'` dan permintaan tidak lewat server
+# Next.js/BFF. HANYA dua rute POST ini yang diteruskan ke API Rust. GET, HEAD, dan metode lain ke path yang sama,
+# serta jalur `/v1/*` lain, tidak diteruskan dan jatuh ke Next.js (404). Pemindai tautan email yang mengikuti URL
+# dengan GET tidak pernah mencapai API (review keamanan A32-T15 S-08).
+#
+# Caddyfile host belum ada di repo (docs/05-stack.md: dibuat task deploy). Berkas ini diimpor di TINGKAT ATAS
+# Caddyfile, lalu snippet dipakai di blok situs host korporat bersama snippet pendaftaran dan `handle` umum ke
+# Next.js (blok `handle` saling eksklusif):
+#
+#   import snippets/korporat-pendaftaran-publik.caddy
+#   import snippets/korporat-pemulihan-publik.caddy
+#
+#   <host korporat> {
+#   	import korporat_pendaftaran_publik <upstream api, mis. api:8080>
+#   	import korporat_pemulihan_publik <upstream api, mis. api:8080>
+#   	handle {
+#   		reverse_proxy <upstream web korporat>
+#   	}
+#   }
+#
+# Ketergantungan (bukan bagian snippet ini; sama dengan snippet pendaftaran): batas laju pengajuan dan pembatalan
+# di backend berbasis memori per proses dan per alamat klien (`ClientIp`, `recovery_http.rs`). Backend membaca
+# `X-Forwarded-For` hanya bila peer TCP termasuk `TRUSTED_PROXY_CIDRS` proses api (KEPUTUSAN-400, TD-22). Proses
+# api di production WAJIB diberi `TRUSTED_PROXY_CIDRS` = alamat Caddy ini (/32) sebelum snippet dipasang; tanpa
+# itu batas "per IP" pemulihan menjadi batas global, dan satu penyerang dapat menghabiskan kuota pembatalan
+# pemilik akun (review keamanan A32-T15 S-04, KEPUTUSAN-1002, TD-246). Caddy standar tidak memiliki direktif
+# batas laju [SRC-1743]; pilihan modul Caddy non-standar atau limiter terdistribusi diputuskan di TD-246, bukan
+# di sini. Jangan pasang `trusted_proxies` di sini kecuali ada LB di depan Caddy yang terbukti meneruskan IP asli
+# (PT-39) [SRC-925]. Log akses Caddy (task deploy) tidak boleh mencatat badan permintaan: badan rute pembatalan
+# memuat token (review keamanan A32-T15 S-08).
+#
+# Pengerasan (sama dengan review T1 F1-T103): setiap `handle` menulis ulang URI ke path tetap tanpa query sebelum
+# diteruskan (B1: `..%2F`, huruf besar, `//`, dan query tidak dapat membawa URI lain ke API), dan membatasi badan
+# 16 KB (B4; sama dengan batas backend KEPUTUSAN-938; lebih besar dijawab 413 oleh Caddy). Test teks:
+# `web/scripts/caddy-snippet.test.ts` (blok kedua).
+#
+# Sintaks: matcher bernama dengan `method` + `path` (di-AND), `path` tanpa wildcard = cocok persis [SRC-901];
+# snippet `(nama)` + `import nama <arg>` dengan placeholder `{args[0]}` [SRC-902]. Divalidasi dengan `caddy adapt`
+# image caddy:2.11.9 [SRC-1623] pada 2026-12-05 bersama snippet pendaftaran [SRC-1744]: hasilnya empat rute ke
+# upstream API (dua milik pendaftaran; dua milik pemulihan, masing-masing hanya POST dengan path persis) dan satu
+# rute umum ke Next.js dalam satu grup saling eksklusif.
+
+(korporat_pemulihan_publik) {
+	@rs_pemulihan_ajukan {
+		method POST
+		path /v1/public/corporate-access-recovery-requests
+	}
+	@rs_pemulihan_batal {
+		method POST
+		path /v1/public/corporate-access-recovery-cancellations
+	}
+	handle @rs_pemulihan_ajukan {
+		# Matcher `path` mencocokkan path yang sudah dinormalisasi, sedangkan reverse_proxy meneruskan URI asli:
+		# URI ditulis ulang ke nilai tetap (query dibuang) supaya hanya rute ini yang pernah sampai ke API.
+		rewrite * /v1/public/corporate-access-recovery-requests?
+		request_body {
+			max_size 16KB
+		}
+		reverse_proxy {args[0]}
+	}
+	handle @rs_pemulihan_batal {
+		rewrite * /v1/public/corporate-access-recovery-cancellations?
+		request_body {
+			max_size 16KB
+		}
+		reverse_proxy {args[0]}
+	}
+}

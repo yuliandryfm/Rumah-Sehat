@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K02 Pemulihan akses HR: bantuan akses, batal lewat tautan, konfirmasi rekan - Wireframe Ruang Sehat</title>
+<link rel="stylesheet" href="wireframe.css">
+<link rel="stylesheet" href="wireframe-situs.css">
+</head>
+<body>
+<header class="doc-head">
+  <h1>K02 Pemulihan akses HR <code>web/korporat</code>: bantuan akses, batal lewat tautan email, banner, konfirmasi rekan <span class="draft-tag">USULAN CLAUDE, BUKAN DESAIN USER (A32-T15 P1)</span></h1>
+  <p>Dasar: ADR-032 butir 7.2 dan 7.3, US-1904 AC8/AC9, rancangan A32-T15 §3.1–§3.3 dan §4 (K02-1 s.d. K02-4), review keamanan A32-T15. Tidak ada desain user untuk layar ini; bingkai di bawah adalah usulan dan masukan user ditampung (KEPUTUSAN-1009). Desain user yang mengikat dan diikuti apa adanya: lima menu member area (DG v1.4, Q32), token DG tanpa token baru, konfirmasi berupa panel sebaris (pola Tim HR). Kontak Layanan Pelanggan <span class="td">[TIDAK DIKETAHUI]</span> (TD-179): tidak ditampilkan. Halaman publik tidak menyebut angka waktu dan tidak menjanjikan SLA (TD-243). Nama dan email di layar adalah contoh sintetis. <a href="index.html">Kembali ke indeks</a></p>
+</header>
+<main class="flow" style="flex-direction:column">
+
+<!-- K02-1 /bantuan-akses -->
+<section aria-labelledby="p1">
+  <div class="web no-side" style="min-height:640px">
+    <div class="web-top"><span class="logo">Ruang Sehat &middot; Bantuan akses</span></div>
+    <div class="web-main">
+      <h1 class="t-title">Ajukan pemulihan akses akun HR</h1>
+      <p class="t-body">Untuk HR yang tidak dapat masuk karena nomor WhatsApp hilang atau berganti dan tidak memiliki kode pemulihan.</p>
+      <div class="alert info" role="status"><span aria-hidden="true">&#9679;</span><span><b>Petugas Ruang Sehat tidak akan pernah meminta kode masuk, password, atau kode pemulihan Anda.</b></span></div>
+      <form class="form-narrow" novalidate>
+        <div class="field"><label for="b-em">Email akun HR</label><input id="b-em" class="input" type="email" autocomplete="email" value="hr@contoh.id"></div>
+        <div class="field"><label for="b-nm">Nama lengkap</label><input id="b-nm" class="input" autocomplete="name"></div>
+        <fieldset class="field" style="border:0;padding:0;margin:0"><legend>Alasan</legend>
+          <label class="check"><input type="radio" name="b-al"> Nomor WhatsApp hilang</label>
+          <label class="check"><input type="radio" name="b-al"> Ganti nomor WhatsApp</label>
+          <label class="check"><input type="radio" name="b-al"> Lainnya</label>
+        </fieldset>
+        <div class="field"><label for="b-kt">Keterangan (opsional)</label><textarea id="b-kt" class="input" aria-describedby="b-kt-h"></textarea><span class="hint" id="b-kt-h">Maks. 500 karakter. Jangan tulis kode, password, atau kode pemulihan.</span></div>
+        <p class="t-small">Nomor WhatsApp baru tidak diminta di sini. Anda mendaftarkannya sendiri lewat tautan di email setelah permintaan disetujui.</p>
+        <div class="alert danger" role="alert"><span aria-hidden="true">&#10005;</span><span><b>Permintaan belum terkirim</b>Layanan pemulihan akses belum tersedia. (Galat 404 apa pun; isian tetap ada.)</span></div>
+        <div class="row"><button class="btn btn-primary" type="submit">Kirim permintaan</button></div>
+      </form>
+      <p class="t-small">Punya kode pemulihan? <a href="#">Masuk dengan kode pemulihan di halaman masuk.</a></p>
+      <div class="panel"><p class="t-sub">Sesudah 202: Permintaan diterima</p><p class="t-body">[pesan seragam dari server, <code>data.message</code>, dirender sebagai teks biasa; sama untuk email terdaftar maupun tidak]</p><button class="btn btn-primary">Kembali ke halaman masuk</button></div>
+    </div>
+  </div>
+  <p class="web-caption"><b id="p1">K02-1 <code>/bantuan-akses</code> (publik, tanpa sesi; ADR-032 7.3 Pengajuan; US-1904 AC8)</b>Isian: email akun HR, nama lengkap, alasan (tiga pilihan, <code>fieldset</code>/<code>legend</code>), keterangan opsional. Tanpa isian kode, password, kode pemulihan, atau nomor baru. Formulir selalu dirender; 404 apa pun berarti "belum tersedia" dan isian tetap ada (KEPUTUSAN-1003). Sesudah 202 formulir disembunyikan, fokus ke judul, email tidak dipantulkan. Galat per isian dengan teks dan <code>aria-describedby</code>; 429, 503, dan galat jaringan memakai pesan tetap per kode (rancangan §3.1).</p>
+</section>
+
+<!-- K02-2 /bantuan-akses/batal -->
+<section aria-labelledby="p2">
+  <div class="web no-side" style="min-height:420px">
+    <div class="web-top"><span class="logo">Ruang Sehat &middot; Bantuan akses</span></div>
+    <div class="web-main">
+      <h1 class="t-title">Batalkan permintaan pemulihan akses</h1>
+      <p class="t-body">Anda membuka tautan dari email pemberitahuan pemulihan akses. Bila Anda tidak mengajukan permintaan ini, batalkan sekarang.</p>
+      <div class="row"><button class="btn btn-danger">Bukan saya, batalkan</button></div>
+      <div class="alert success" role="status"><span aria-hidden="true">&#10003;</span><span><b>Permintaan pemulihan akses dibatalkan</b>Bila bukan Anda, segera atur ulang password lewat "Lupa kata sandi?" di halaman masuk Member Area HR Ruang Sehat dan hubungi Layanan Pelanggan Ruang Sehat. <a href="#">Ajukan permintaan baru</a></span></div>
+      <div class="alert warning" role="status"><span aria-hidden="true">!</span><span><b>Tautan tidak berlaku</b>Tautan ini tidak berlaku lagi. Tautan mungkin sudah dipakai atau kedaluwarsa, atau permintaannya sudah selesai.</span></div>
+      <div class="alert danger" role="alert"><span aria-hidden="true">&#10005;</span><span><b>Pembatalan belum terkirim (429)</b>Terlalu banyak permintaan. Coba lagi beberapa saat lagi, atau masuk ke Member Area HR dan batalkan dari pemberitahuan di sana, atau hubungi Layanan Pelanggan.</span></div>
+    </div>
+  </div>
+  <p class="web-caption"><b id="p2">K02-2 <code>/bantuan-akses/batal#t=&lt;token&gt;</code> (publik; ADR-032 7.3 Masa tunggu langkah 1)</b>Token hanya di fragmen <code>#t=</code> (43 karakter base64url), dibaca sekali lalu fragmen dibuang dengan <code>history.replaceState</code> sebelum tombol dirender; token hanya di memori. POST hanya sesudah klik eksplisit (pemindai tautan email tidak membatalkan). Format salah dan 404 menampilkan pesan "tidak berlaku" yang sama. Pesan 429 memberi jalur lain yang tidak bergantung IP (review keamanan S-04). Teks sesudah batal memakai teks draf email yang ada (Q-U2 = A, KEPUTUSAN-1007). Tiga keadaan pesan digabung dalam satu bingkai untuk ringkas.</p>
+</section>
+
+<!-- K02-3 Banner member area -->
+<section aria-labelledby="p3">
+  <div class="web">
+    <div class="web-top"><span class="logo">Ruang Sehat &middot; Member area</span><span class="grow"></span><span class="t-small">PT Contoh Sejahtera &middot; hr@contoh.id</span><button class="btn btn-secondary">Keluar</button></div>
+    <nav class="web-side" aria-label="Menu"><a class="on" href="#" aria-current="page">Beranda</a><span class="muted">Pesanan (segera hadir)</span><span class="muted">Peserta (segera hadir)</span><span class="muted">Tagihan (segera hadir)</span><a href="#">Tim HR</a></nav>
+    <div class="web-main">
+      <div class="alert warning" role="status"><span aria-hidden="true">!</span><span><b>Ada permintaan pemulihan akses atas akun Anda</b>Dibuat Sen, 1 Mar 2027 10.00 WIB. Status: Menunggu verifikasi. Bila bukan Anda yang mengajukan, atau Anda sudah dapat masuk lagi, batalkan permintaan ini. <button class="btn btn-secondary btn-sm">Batalkan permintaan</button></span></div>
+      <div class="alert info" role="status"><span aria-hidden="true">&#9679;</span><span><b>1 permintaan pemulihan rekan menunggu jawaban Anda</b><a href="#">Lihat permintaan</a></span></div>
+      <h1 class="t-title">Beranda</h1>
+      <p class="t-body muted">[isi halaman]</p>
+    </div>
+  </div>
+  <p class="web-caption"><b id="p3">K02-3 Banner di semua halaman member area (rancangan K-02, R2.6)</b>Banner pemilik bila ada permintaan atas akunnya sendiri (batal lewat panel sebaris, tanpa login ulang); banner rekan bila ada permintaan menunggu jawaban. Data diambil ulang saat path berubah, tanpa polling. 403, 401 2007, atau galat jaringan: banner tidak tampil. Tidak menambah menu (lima menu, Q32). Dibangun di P7a.</p>
+</section>
+
+<!-- K02-4 /kelola-hr/pemulihan-akses -->
+<section aria-labelledby="p4">
+  <div class="web">
+    <div class="web-top"><span class="logo">Ruang Sehat &middot; Member area</span><span class="grow"></span><span class="t-small">PT Contoh Sejahtera &middot; hr@contoh.id</span><button class="btn btn-secondary">Keluar</button></div>
+    <nav class="web-side" aria-label="Menu"><a href="#">Beranda</a><span class="muted">Pesanan (segera hadir)</span><span class="muted">Peserta (segera hadir)</span><span class="muted">Tagihan (segera hadir)</span><a class="on" href="#" aria-current="page">Tim HR</a></nav>
+    <div class="web-main">
+      <h1 class="t-title">Permintaan pemulihan rekan</h1>
+      <div class="alert warning" role="status"><span aria-hidden="true">!</span><span>Hubungi rekan Anda langsung lewat kanal yang Anda kenal (telepon atau pesan internal) dan pastikan ia sendiri yang mengajukan permintaan ini. Jangan konfirmasi hanya karena menerima email ini.</span></div>
+      <h2 class="t-sub">Menunggu jawaban Anda</h2>
+      <div class="panel"><p class="t-body"><b>Sari A.</b></p><p class="t-small">ID 0193a1b2-...-8057 &middot; Sen, 1 Mar 2027 10.00 WIB &middot; Status: <span class="badge warning">Menunggu verifikasi</span></p>
+        <div class="row" style="justify-content:flex-end"><button class="btn btn-secondary">Tolak</button><button class="btn btn-primary">Konfirmasi</button></div></div>
+      <div class="panel"><p class="t-body">Konfirmasi bahwa Sari A. sendiri yang mengajukan permintaan ini?</p><div class="row" style="justify-content:flex-end"><button class="btn btn-secondary">Batal</button><button class="btn btn-primary">Ya, konfirmasi</button></div></div>
+      <div class="panel"><p class="t-body">Tolak permintaan ini? Satu penolakan menghentikan permintaan, dan Verifikator akan menyelidikinya.</p><div class="row" style="justify-content:flex-end"><button class="btn btn-secondary">Batal</button><button class="btn btn-danger">Ya, tolak</button></div></div>
+      <div class="panel"><p class="t-body">Untuk keamanan, masuk ulang dengan password dan kode WhatsApp, lalu tekan tombol sekali lagi.</p><div class="row" style="justify-content:flex-end"><button class="btn btn-primary">Masuk ulang</button></div></div>
+      <h2 class="t-sub">Sudah Anda konfirmasi</h2>
+      <div class="panel"><p class="t-small">[kartu permintaan] <button class="btn btn-secondary btn-sm">Batalkan permintaan</button></p></div>
+      <h2 class="t-sub">Permintaan atas akun Anda</h2>
+      <div class="panel"><p class="t-small">[kartu seperti banner pemilik] <button class="btn btn-secondary btn-sm">Batalkan permintaan</button></p></div>
+      <div class="state"><p class="t-body">Kosong: Tidak ada permintaan pemulihan rekan</p><button class="btn btn-secondary">Kembali ke Tim HR</button></div>
+    </div>
+  </div>
+  <p class="web-caption"><b id="p4">K02-4 <code>/kelola-hr/pemulihan-akses</code> (menu aktif Tim HR; ADR-032 7.3 J1)</b>Instruksi verbatim ADR di atas daftar. Identitas pemohon dari data akun, bukan isian formulir (R2.5). Konfirmasi dan tolak lewat panel sebaris; jawaban rekan butuh autentikasi ulang: respons 401 2008 menampilkan panel "Masuk ulang" (sesi tetap ada), dan sesudah kembali HR menekan tombol sekali lagi (tanpa POST otomatis). Bila status Terverifikasi atau Disetujui, Konfirmasi tidak tersedia dengan alasan tertulis; Tolak tetap ada. Bagian "Sudah Anda konfirmasi" bergantung pada perluasan kontrak K-11. Dibangun di P7a/P7b.</p>
+</section>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C15 Backoffice: antrean pemulihan akses HR - Wireframe Ruang Sehat</title>
+<link rel="stylesheet" href="wireframe.css">
+<link rel="stylesheet" href="wireframe-situs.css">
+</head>
+<body>
+<header class="doc-head">
+  <h1>C15 Backoffice: antrean dan detail pemulihan akses HR, verifikasi J1/J3, aksi Verifikator <span class="draft-tag">USULAN CLAUDE, BUKAN DESAIN USER (A32-T15 P1)</span></h1>
+  <p>Dasar: ADR-032 butir 7.3 (peran, J1, J2, J3, masa tunggu, status), US-1904 AC9, rancangan A32-T15 §3.4 dan §4 (C15-1 s.d. C15-3), review keamanan A32-T15 S-03. Tidak ada desain user untuk layar ini (KEPUTUSAN-1009). Pola daftar + panel detail C13/C02 dan token DG tanpa token baru. Menu hanya untuk Layanan Pelanggan dan Verifikator; Super Admin dan Auditor tidak melihat menu (API menjawab 403). Membuka detail tercatat E-05, jadi detail hanya diambil saat staf memilih baris (KEPUTUSAN-1011). Waktu dalam WIB berlabel. Nama dan email adalah contoh sintetis. <a href="index.html">Kembali ke indeks</a></p>
+</header>
+<main class="flow" style="flex-direction:column">
+
+<!-- C15-1 Antrean + detail -->
+<section aria-labelledby="q1">
+  <div class="web">
+    <div class="web-top"><span class="logo">Ruang Sehat &middot; Backoffice</span><span class="grow"></span><span class="t-small">Layanan Pelanggan &middot; cs@contoh.id</span><button class="btn btn-secondary">Keluar</button></div>
+    <nav class="web-side" aria-label="Menu"><a href="#">Beranda</a><a href="#">Keluhan pasien</a><a class="on" href="#" aria-current="page">Pemulihan akses HR</a></nav>
+    <div class="web-main">
+      <div class="row between"><h1 class="t-title">Pemulihan akses HR</h1><button class="btn btn-secondary">Catat permintaan dari telepon/email</button></div>
+      <div class="tabs" role="tablist"><span class="tab on" role="tab" aria-selected="true">Baru</span><span class="tab" role="tab">Menunggu verifikasi</span><span class="tab" role="tab">Terverifikasi</span><span class="tab" role="tab">Disetujui</span><span class="tab" role="tab">Perlu diselidiki</span><span class="tab" role="tab">Semua</span></div>
+      <div class="split">
+        <div class="stack">
+          <div class="table-wrap"><table class="tbl"><caption class="t-cap" style="text-align:left;padding:8px">Permintaan pemulihan akses HR</caption>
+            <thead><tr><th scope="col">Diperbarui (WIB)</th><th scope="col">Perusahaan</th><th scope="col">Akun</th><th scope="col">Kanal</th><th scope="col">Status</th></tr></thead>
+            <tbody>
+              <tr class="sel"><td>1 Mar 10.02</td><td>PT Contoh Sejahtera</td><td>s***@contoh.id</td><td>Formulir publik</td><td><span class="badge info">Baru</span></td></tr>
+              <tr><td>2 Mar 09.15</td><td>CV Contoh Makmur</td><td>b***@contoh.id</td><td>Telepon Layanan Pelanggan</td><td><span class="badge danger">Ditolak</span> <span class="badge warning">Perlu diselidiki</span></td></tr>
+            </tbody></table></div>
+          <div class="pager"><button class="btn btn-secondary btn-sm">Muat lebih banyak</button></div>
+        </div>
+        <div class="panel">
+          <p class="t-sub">Permintaan 0193...8057 <span class="badge info">Baru</span></p>
+          <p class="t-small muted">Membuka detail ini tercatat di audit log.</p>
+          <dl class="kv"><dt>Kanal</dt><dd>Formulir publik</dd><dt>Dibuat</dt><dd>Sen, 1 Mar 2027 10.00 WIB</dd><dt>Akun HR</dt><dd>Sari A. &middot; s***@contoh.id &middot; PT Contoh Sejahtera</dd><dt>HR aktif lain</dt><dd>2</dd><dt>Pemohon adalah pendaftar perusahaan</dt><dd>Ya</dd></dl>
+          <div class="note"><b>Isian pemohon, belum diverifikasi</b><br>Nama: [teks isian] &middot; Keterangan: [teks isian] (selalu teks biasa; <code>null</code> = "Data sudah dimusnahkan")</div>
+          <p class="t-small"><b>J1</b> Jawaban rekan: Konfirmasi &middot; 1 Mar 10.40 WIB &middot; ID ... (tanpa identitas rekan)</p>
+          <p class="t-small"><b>J3</b> dapat dicatat mulai Rab, 3 Mar 2027 10.00 WIB</p>
+          <p class="t-small">Riwayat status: Baru (1 Mar 10.00 WIB)</p>
+          <div class="row" style="justify-content:flex-end"><button class="btn btn-secondary">Batalkan</button><button class="btn btn-primary">Ambil</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="web-caption"><b id="q1">C15-1 Antrean dan detail (Layanan Pelanggan)</b>Tab bawaan Layanan Pelanggan "Baru", Verifikator "Terverifikasi". Tab "Perlu diselidiki" memakai saringan server (TD-251). Detail hanya diambil saat baris dipilih: tanpa prefetch tautan, tanpa pemilihan baris otomatis saat halaman, tab, atau "Muat lebih banyak" dimuat, tanpa polling detail (review keamanan S-03). Badge dengan simbol dan teks (DG §5.6). Tombol nonaktif selalu disertai alasan tertulis; API tetap penentu. Dibangun di P8a.</p>
+</section>
+
+<!-- C15-2 Formulir verifikasi -->
+<section aria-labelledby="q2">
+  <div class="web no-side" style="min-height:560px">
+    <div class="web-top"><span class="logo">Ruang Sehat &middot; Backoffice</span></div>
+    <div class="web-main">
+      <h1 class="t-title">Catat verifikasi</h1>
+      <form class="form-narrow" novalidate>
+        <fieldset class="field" style="border:0;padding:0;margin:0"><legend>Jalur</legend>
+          <label class="check"><input type="radio" name="v-j" checked> J1 Konfirmasi HR rekan</label>
+          <label class="check"><input type="radio" name="v-j" disabled> J3 Telepon balik ke nomor kantor</label>
+          <span class="hint">J3 dapat dicatat mulai Rab, 3 Mar 2027 10.00 WIB.</span>
+        </fieldset>
+        <fieldset class="field" style="border:0;padding:0;margin:0"><legend>Jawaban rekan</legend><label class="check"><input type="radio" name="v-r" checked> Konfirmasi &middot; 1 Mar 10.40 WIB &middot; ID ...</label></fieldset>
+        <div class="field"><label for="v-tel">Nomor kantor dari berkas (J3)</label><input id="v-tel" class="input" readonly value="[nomor dari detail]"><span class="hint">Telepon nomor ini dari berkas perusahaan, bukan nomor yang diberikan penelepon.</span></div>
+        <label class="check"><input type="checkbox"> Nomor kantor dari berkas perusahaan sudah ditelepon</label>
+        <label class="check"><input type="checkbox"> Penerima telepon membenarkan permintaan (pemohon sendiri, atau menyambungkan Anda ke pemohon yang menyatakan sendiri mengajukannya)</label>
+        <div class="field"><label for="v-pn">Nama penerima telepon</label><input id="v-pn" class="input"></div>
+        <fieldset class="field" style="border:0;padding:0;margin:0"><legend>Hasil</legend><label class="check"><input type="radio" name="v-h" checked> Berhasil</label><label class="check"><input type="radio" name="v-h"> Gagal (tidak terjawab atau tidak cocok)</label></fieldset>
+        <div class="field"><label for="v-ct">Catatan (opsional)</label><textarea id="v-ct" class="input" aria-describedby="v-ct-h"></textarea><span class="hint" id="v-ct-h">Maks. 500 karakter. Jangan tulis kode, password, atau kode pemulihan.</span></div>
+        <div class="alert warning" role="status"><span aria-hidden="true">!</span><span>Petugas dilarang meminta atau menerima kode OTP, password, atau kode pemulihan.</span></div>
+        <div class="row"><button class="btn btn-primary" type="submit">Simpan verifikasi</button></div>
+      </form>
+    </div>
+  </div>
+  <p class="web-caption"><b id="q2">C15-2 Formulir verifikasi (Layanan Pelanggan; ADR-032 7.3 J1, J2, J3)</b>Tidak ada isian kode atau password. J3 nonaktif sebelum waktunya dengan alasan tertulis. Peringatan nomor kantor baru diubah memakai pesan 3118. "Catat verifikasi" nonaktif dengan alasan bila staf sendiri yang mencatat permintaan (pemisahan tugas). Dibangun di P8b.</p>
+</section>
+
+<!-- C15-3 Detail Verifikator -->
+<section aria-labelledby="q3">
+  <div class="web no-side" style="min-height:360px">
+    <div class="web-top"><span class="logo">Ruang Sehat &middot; Backoffice</span><span class="grow"></span><span class="t-small">Verifikator &middot; v1@contoh.id</span></div>
+    <div class="web-main">
+      <p class="t-sub"><span class="badge info">Terverifikasi</span> Diverifikasi lewat J3 oleh Layanan Pelanggan (bukan Anda)</p>
+      <div class="row"><span class="t-body">Penerima telepon balik: Sari A.</span><button class="btn btn-secondary">Buka bukti kewenangan</button></div>
+      <label class="check"><input type="checkbox"> Nama pada bukti kewenangan cocok dengan penerima telepon balik</label>
+      <p class="t-small">Sesudah disetujui, masa tunggu dimulai. Pemilik akun dan HR lain diberi tahu dan dapat membatalkan.</p>
+      <div class="row" style="justify-content:flex-end"><button class="btn btn-secondary">Tutup sebagai penyalahgunaan</button><button class="btn btn-secondary">Batalkan</button><button class="btn btn-danger">Tolak&hellip;</button><button class="btn btn-primary" disabled>Setujui</button></div>
+      <p class="t-small muted">"Setujui" nonaktif sampai bukti kewenangan dibuka di tampilan ini dan kecocokan nama dinyatakan.</p>
+    </div>
+  </div>
+  <p class="web-caption"><b id="q3">C15-3 Detail Verifikator (J3)</b>Bukti kewenangan dibuka lewat URL berumur pendek di tab baru (<code>noopener noreferrer</code>, <code>no-referrer</code>), URL tidak disimpan. Kotak kecocokan tidak tercentang otomatis. "Setujui" nonaktif dengan alasan bila verifikasi dasar dicatat oleh staf yang sama. Label alasan penolakan sementara sampai daftar bisnis final (TD-249). Dibangun di P9.</p>
+</section>
+
+</main>
+</body>
+</html>

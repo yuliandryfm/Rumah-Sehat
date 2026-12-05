@@ -103,3 +103,8 @@ main:focus { outline: none; }
   .kp-profil { grid-template-columns: 1fr; }
   .kp-profil dd { margin-bottom: var(--s2); }
 }
+/* Pemulihan akses HR publik (A32-T15 P3, wireframe K02-1): pilihan radio dan keterangan; hanya token yang ada. */
+.kp-pilihan__baris { display: flex; align-items: center; gap: var(--s2); min-height: 44px; cursor: pointer; }
+.kp-pilihan__baris input { width: 20px; height: 20px; margin: 0; accent-color: var(--c-primary-strong); }
+.kp-pilihan__baris input:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.kp-textarea { min-height: 96px; resize: vertical; font: inherit; }
