@@ -77,8 +77,8 @@ describe("navigasi menurut sub-peran", () => {
     expect(menuUntuk(["Peran Karangan"], daftar).map((i) => i.href)).toEqual(["/"]);
   });
 
-  test("daftar menu bawaan hanya memuat tautan ke halaman yang ada (Beranda, Konten F1-T95, Verifikasi F1-T64, Audit log US-1502, Keluhan pasien US-1104, Kelola admin US-208)", () => {
-    expect(ITEM_NAV.map((i) => i.href)).toEqual(["/", "/konten", "/verifikasi", "/verifikasi-perusahaan", "/audit-log", "/keluhan", "/kelola-admin"]);
-    expect(menuUntuk(["Layanan Pelanggan"]).map((i) => i.href)).toEqual(["/", "/keluhan"]);
+  test("daftar menu bawaan hanya memuat tautan ke halaman yang ada (Beranda, Konten F1-T95, Verifikasi F1-T64, Audit log US-1502, Keluhan pasien US-1104, Pemulihan akses HR A32-T15, Kelola admin US-208)", () => {
+    expect(ITEM_NAV.map((i) => i.href)).toEqual(["/", "/konten", "/verifikasi", "/verifikasi-perusahaan", "/audit-log", "/keluhan", "/pemulihan-akses", "/kelola-admin"]);
+    expect(menuUntuk(["Layanan Pelanggan"]).map((i) => i.href)).toEqual(["/", "/keluhan", "/pemulihan-akses"]);
   });
 });

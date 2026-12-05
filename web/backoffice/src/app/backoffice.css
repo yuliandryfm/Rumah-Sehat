@@ -71,6 +71,15 @@ main:focus { outline: none; }
 .bo-koreksi__lama { color: var(--c-text-secondary); }
 .bo-json { margin: 0; padding: var(--s3); overflow: auto; max-height: 280px; background: var(--c-bg-neutral); border: 1px solid var(--c-border-divider); border-radius: var(--r-md); font-family: var(--f-mono, monospace); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bo-foto { max-width: 100%; border: 1px solid var(--c-border-divider); border-radius: var(--r-md); }
+/* Pemulihan akses HR (A32-T15 P8a–P9, wireframe C15): radio, kotak isian pemohon, daftar riwayat. Hanya token. */
+.bo-pilihan__baris { display: flex; align-items: center; gap: var(--s2); min-height: 44px; cursor: pointer; }
+.bo-pilihan__baris input { width: 20px; height: 20px; margin: 0; accent-color: var(--c-primary-strong); }
+.bo-pilihan__baris input:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.bo-pilihan__baris input:disabled + span { color: var(--c-text-secondary); }
+.bo-isian-pemohon { border: 2px dashed var(--c-border-divider); border-radius: var(--r-md); padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
+.bo-isian-pemohon h3 { margin: 0; }
+.bo-daftar { margin: 0; padding-left: var(--s6); display: flex; flex-direction: column; gap: var(--s1); overflow-wrap: anywhere; }
+.bo-tab { margin-bottom: var(--s4); }
 @media (max-width: 767px) {
   .bo-editor { grid-template-columns: 1fr; }
   .bo-verif { grid-template-columns: 1fr; }
