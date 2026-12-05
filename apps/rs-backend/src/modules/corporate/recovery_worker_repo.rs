@@ -15,6 +15,8 @@ pub(super) const EXECUTE_LIMIT_LOCK_KEY: i32 = 1;
 
 /// Fakta permintaan `approved` untuk handler eksekusi, dibaca sesudah proyeksi dikunci.
 pub(super) struct ExecuteFacts {
+    /// Persetujuan yang tercatat di proyeksi (dasar tautan eksekusi, KEPUTUSAN-985).
+    pub(super) approval_id: Uuid,
     pub(super) approval_created_at: OffsetDateTime,
     pub(super) hr_account_id: Uuid,
     pub(super) corporate_client_id: Uuid,
@@ -35,7 +37,7 @@ pub(super) async fn execute_facts(
 ) -> Result<Option<ExecuteFacts>, RepoError> {
     sqlx::query_as!(
         ExecuteFacts,
-        r#"SELECT a.created_at AS approval_created_at, r.hr_account_id, r.corporate_client_id, r.corporate_member_id,
+        r#"SELECT a.id AS approval_id, a.created_at AS approval_created_at, r.hr_account_id, r.corporate_client_id, r.corporate_member_id,
                   a.route, p.corporate_member_id AS "peer_member_id?", p.hr_account_id AS "peer_account_id?",
                   (SELECT f.enabled_at FROM app.corporate_access_recovery_flag_state f WHERE f.singleton) AS "flag_enabled_at?",
                   now() AS "db_now!"
@@ -46,6 +48,86 @@ pub(super) async fn execute_facts(
              LEFT JOIN app.corporate_access_recovery_peer_response p ON p.id = v.peer_response_id AND p.request_id = s.request_id
             WHERE s.request_id = $1"#,
         request_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Mencatat tautan eksekusi permintaan ↔ niat reset faktor di transaksi `executed` (KEPUTUSAN-985). `created_at`
+/// diisi trigger jam server; UNIQUE `request_id`/`intent_id` dan FK komposit menolak tautan kedua atau akun lain.
+pub(super) async fn insert_execution(
+    conn: &mut PgConnection,
+    request_id: Uuid,
+    hr_account_id: Uuid,
+    intent_id: Uuid,
+    approval_id: Uuid,
+) -> Result<(), RepoError> {
+    sqlx::query!(
+        "INSERT INTO app.corporate_access_recovery_execution (id, request_id, hr_account_id, intent_id, approval_id) \
+         VALUES ($1, $2, $3, $4, $5)",
+        foundation::new_id(),
+        request_id,
+        hr_account_id,
+        intent_id,
+        approval_id,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    Ok(())
+}
+
+/// Fakta mentah tautan eksekusi untuk prasyarat DB worker IdP (rancangan A32-T14 §3.2), dibaca ulang dari tabel
+/// append-only (permintaan, persetujuan, verifikasi, respons rekan) dan proyeksi status. Penilaiannya murni di
+/// `recovery_worker::evaluate_execution`.
+pub(super) struct ExecutionRow {
+    pub(super) request_id: Uuid,
+    pub(super) hr_account_id: Uuid,
+    pub(super) approval_id: Uuid,
+    /// `car_execution.created_at` (jam server saat transisi `executed`).
+    pub(super) executed_at: OffsetDateTime,
+    pub(super) status: String,
+    pub(super) state_approval_id: Option<Uuid>,
+    pub(super) corporate_client_id: Uuid,
+    /// Pencatat permintaan (petugas); `None` untuk formulir publik.
+    pub(super) request_created_by: Option<Uuid>,
+    pub(super) approval_created_at: OffsetDateTime,
+    pub(super) approved_by: Uuid,
+    pub(super) verified_by: Uuid,
+    /// HR rekan saksi J1 (`None` untuk J3).
+    pub(super) peer_account_id: Option<Uuid>,
+    /// Keanggotaan yang tercatat masih aktif dan milik akun serta perusahaan permintaan.
+    pub(super) member_active: bool,
+    /// `corporate_client.status` (belum terhapus lunak); `None` bila tidak ada.
+    pub(super) client_status: Option<String>,
+    pub(super) db_now: OffsetDateTime,
+}
+
+pub(super) async fn execution_row(
+    conn: &mut PgConnection,
+    intent_id: Uuid,
+) -> Result<Option<ExecutionRow>, RepoError> {
+    sqlx::query_as!(
+        ExecutionRow,
+        r#"SELECT x.request_id, x.hr_account_id, x.approval_id, x.created_at AS executed_at,
+                  s.status, s.approval_id AS "state_approval_id?", r.corporate_client_id,
+                  r.created_by AS request_created_by, a.created_at AS approval_created_at, a.approved_by,
+                  v.verified_by, p.hr_account_id AS "peer_account_id?",
+                  EXISTS (SELECT 1 FROM app.corporate_member m
+                           WHERE m.id = r.corporate_member_id AND m.account_id = r.hr_account_id
+                             AND m.corporate_client_id = r.corporate_client_id AND m.deleted_at IS NULL) AS "member_active!",
+                  (SELECT c.status FROM app.corporate_client c
+                    WHERE c.id = r.corporate_client_id AND c.deleted_at IS NULL) AS "client_status?",
+                  now() AS "db_now!"
+             FROM app.corporate_access_recovery_execution x
+             JOIN app.corporate_access_recovery_request r ON r.id = x.request_id AND r.hr_account_id = x.hr_account_id
+             JOIN app.corporate_access_recovery_request_state s ON s.request_id = x.request_id
+             JOIN app.corporate_access_recovery_approval a ON a.id = x.approval_id AND a.request_id = x.request_id
+             JOIN app.corporate_access_recovery_verification v ON v.id = a.verification_id AND v.request_id = x.request_id
+             LEFT JOIN app.corporate_access_recovery_peer_response p ON p.id = v.peer_response_id AND p.request_id = x.request_id
+            WHERE x.intent_id = $1"#,
+        intent_id,
     )
     .fetch_optional(&mut *conn)
     .await

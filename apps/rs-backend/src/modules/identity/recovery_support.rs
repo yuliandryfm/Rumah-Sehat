@@ -90,7 +90,9 @@ pub async fn recovery_accounts(
 }
 
 /// Mencatat niat reset faktor WhatsApp + status `pending` + job [`WA_RESET_JOB_TYPE`] di transaksi pemanggil
-/// (KEPUTUSAN-908). Pelaku `system` (worker eksekusi). Mengembalikan ID niat.
+/// (KEPUTUSAN-908). Pelaku `system` (worker eksekusi). Mengembalikan ID niat; pemanggil (modul `corporate`) mencatat
+/// tautan eksekusi dengan ID ini di transaksi yang sama (KEPUTUSAN-985). Handler worker IdP (rancangan A32-T14 §9
+/// B5a) menolak niat tanpa tautan.
 pub async fn record_wa_reset_intent(
     conn: &mut PgConnection,
     account_id: Uuid,

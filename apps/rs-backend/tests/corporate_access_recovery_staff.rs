@@ -26,9 +26,11 @@ use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_defau
 use observability::{EnvSource, LogLevel};
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::corporate::api::{
-    CorporateRecoveryServices, DAILY_EXECUTION_LIMIT, RecoveryTimings, RecoveryWorker,
-    RecoveryWorkerSettings, record_recovery_flag_state, recovery_round,
+    CorporateRecoveryServices, DAILY_EXECUTION_LIMIT, RecoveryExecutionContext, RecoveryTimings,
+    RecoveryWorker, RecoveryWorkerSettings, record_recovery_flag_state, recovery_execution_context,
+    recovery_round,
 };
+use rs_backend::modules::identity::api::record_wa_reset_intent;
 use rs_backend::rate_limit::RateBudget;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -2386,4 +2388,155 @@ async fn sweeper_expires_every_unapproved_status_after_seven_days_only() {
         .unwrap();
         assert_eq!(exists, keep, "token {id}");
     }
+}
+
+/// Niat `reset_wa_factor` satu-satunya akun `account` (dicatat eksekusi).
+async fn reset_intent(w: &World, account: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        "SELECT id FROM app.idp_provisioning_intent WHERE account_id = $1 AND operation = 'reset_wa_factor'",
+    )
+    .bind(account)
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
+/// `corporate::api::recovery_execution_context` lewat koneksi `rs_api` (role worker IdP: anggota `rs_app`).
+async fn execution_context(w: &World, intent: Uuid) -> Option<RecoveryExecutionContext> {
+    let mut conn = w.app.acquire().await.unwrap();
+    recovery_execution_context(&mut conn, intent).await.unwrap()
+}
+
+/// Persetujuan yang tercatat di proyeksi permintaan.
+async fn state_approval(w: &World, request: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        "SELECT approval_id FROM app.corporate_access_recovery_request_state WHERE request_id = $1",
+    )
+    .bind(request)
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
+/// Niat reset yang disisipkan langsung lewat `rs_app` (skenario `api` diretas), tanpa permintaan executed.
+async fn injected_reset_intent(w: &World, account: Uuid) -> Uuid {
+    let mut conn = w.app.acquire().await.unwrap();
+    record_wa_reset_intent(
+        &mut conn,
+        account,
+        foundation::CorrelationId::new(),
+        &SystemClock,
+    )
+    .await
+    .unwrap()
+}
+
+// trace: rancangan A32-T14 §2.1, §3.2, §9 B3, KEPUTUSAN-985 (positif lalu NEGATIF, skenario `api` diretas H): eksekusi
+// menulis tautan permintaan <-> niat <-> persetujuan di transaksi `executed` yang sama (xmin sama dengan event status
+// `executed`), konteks mengembalikan fakta permintaan itu; niat reset tanpa tautan, tautan palsu ke permintaan
+// `approved`, persetujuan < 24 jam (jam server), dan keanggotaan dicabut = `None`.
+// Merah dulu: cadangan/review/a32t14-2-b3-konteks-merah.log
+#[tokio::test]
+async fn execution_writes_the_link_and_the_context_requires_an_executed_request() {
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    flag_on_since(&w, &owner_db, 48).await;
+    clear_daily_window(&owner_db).await;
+    let (request, client, owner, _peer) = approved_j1(&w).await;
+    backdate_approval(&owner_db, request, 25).await;
+    make_due(&w, request).await;
+    recovery_round(&w.app, &SystemClock, &worker_settings(true))
+        .await
+        .unwrap();
+    assert_eq!(w.status(request).await, "executed");
+    let intent = reset_intent(&w, owner.account_id).await;
+    let approval = state_approval(&w, request).await;
+
+    // Tautan ada, satu, dan ditulis transaksi yang sama dengan event `executed`.
+    let (linked, same_tx): (i64, Option<bool>) = sqlx::query_as(
+        "SELECT count(*), bool_and(x.xmin::text = e.xmin::text) \
+           FROM app.corporate_access_recovery_execution x \
+           JOIN app.corporate_access_recovery_request_status_event e \
+             ON e.request_id = x.request_id AND e.to_status = 'executed' \
+          WHERE x.request_id = $1 AND x.intent_id = $2 AND x.hr_account_id = $3 AND x.approval_id = $4",
+    )
+    .bind(request)
+    .bind(intent)
+    .bind(owner.account_id)
+    .bind(approval)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        (linked, same_tx),
+        (1, Some(true)),
+        "tautan di transaksi executed"
+    );
+
+    let ctx = execution_context(&w, intent).await.expect("konteks lulus");
+    assert_eq!(
+        (
+            ctx.request_id,
+            ctx.hr_account_id,
+            ctx.corporate_client_id,
+            ctx.approval_id
+        ),
+        (request, owner.account_id, client, approval)
+    );
+    assert!(ctx.executed_at <= ctx.db_now);
+
+    // H: niat reset yang disisipkan langsung (tanpa permintaan executed) tidak punya tautan.
+    let orphan = injected_reset_intent(&w, owner.account_id).await;
+    assert_eq!(
+        execution_context(&w, orphan).await,
+        None,
+        "niat tanpa tautan"
+    );
+
+    // H: `rs_app` memalsukan tautan ke permintaan yang baru `approved` (FK komposit lulus): status bukan executed.
+    let (approved, _, owner2, _) = approved_j1(&w).await;
+    let forged = injected_reset_intent(&w, owner2.account_id).await;
+    sqlx::query(
+        "INSERT INTO app.corporate_access_recovery_execution (id, request_id, hr_account_id, intent_id, approval_id) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(new_id())
+    .bind(approved)
+    .bind(owner2.account_id)
+    .bind(forged)
+    .bind(state_approval(&w, approved).await)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        execution_context(&w, forged).await,
+        None,
+        "permintaan approved"
+    );
+
+    // H: persetujuan kurang dari 24 jam sebelum eksekusi dan sekarang (jam server) = None.
+    backdate_approval(&owner_db, request, 1).await;
+    assert_eq!(
+        execution_context(&w, intent).await,
+        None,
+        "persetujuan < 24 jam"
+    );
+    backdate_approval(&owner_db, request, 25).await;
+    assert!(execution_context(&w, intent).await.is_some());
+
+    // Keanggotaan pemohon yang tercatat dicabut sesudah eksekusi = None.
+    sqlx::query(
+        "UPDATE app.corporate_member SET deleted_at = now(), delete_reason = 'uji dicabut' \
+          WHERE account_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(owner.account_id)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        execution_context(&w, intent).await,
+        None,
+        "keanggotaan dicabut"
+    );
 }

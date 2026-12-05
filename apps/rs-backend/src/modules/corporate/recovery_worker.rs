@@ -10,7 +10,9 @@
 //!   tidak aktif) = `approved -> cancelled` alasan `precondition_failed`, tanpa niat IdP dan tanpa percobaan ulang
 //!   (R2.8). Batas harian 5 eksekusi per 24 jam (kunci advisory transaksi, R2.8) tercapai = ditunda satu jam,
 //!   peringatan. Lolos semua = `approved -> executed`, niat `reset_wa_factor` (`identity::api::record_wa_reset_intent`),
-//!   pemberitahuan, dan E-04 di transaksi yang sama (KEPUTUSAN-908). Lantai DB `ck_car_state_execute_waiting`
+//!   tautan eksekusi permintaan <-> niat <-> persetujuan (`car_execution`, KEPUTUSAN-985), pemberitahuan, dan E-04 di
+//!   transaksi yang sama (KEPUTUSAN-908). Worker IdP membaca tautan itu lewat [`recovery_execution_context`]
+//!   (prasyarat DB murni, rancangan A32-T14 §3.2). Lantai DB `ck_car_state_execute_waiting`
 //!   (KEPUTUSAN-942) yang tetap menolak = ditunda dengan `run_at` dari nilai DB, bukan galat.
 //! - **Kedaluwarsa**: permintaan belum disetujui yang dibuat lebih dari masa kedaluwarsa (Clock) menjadi `expired`
 //!   (pelaku `system`), satu transaksi per permintaan dengan `FOR UPDATE SKIP LOCKED`, pemberitahuan dan E-04.
@@ -641,7 +643,7 @@ async fn execute_job(
             )
             .await
             .map_err(|e| execute_transition_stop(e, &facts, waiting))?;
-            record_wa_reset_intent(
+            let intent_id = record_wa_reset_intent(
                 conn,
                 state.hr_account_id,
                 correlation_id,
@@ -649,6 +651,17 @@ async fn execute_job(
             )
             .await
             .map_err(|_| Stop::Failed(RecoveryError::Internal("wa_reset_intent")))?;
+            // Tautan permintaan <-> niat <-> persetujuan di transaksi `executed` yang sama (KEPUTUSAN-985): worker
+            // IdP hanya menjalankan niat yang tautannya ada (`recovery_execution_context`).
+            worker_repo::insert_execution(
+                conn,
+                request_id,
+                state.hr_account_id,
+                intent_id,
+                facts.approval_id,
+            )
+            .await
+            .map_err(repo_err)?;
             enqueue_kind_notice(conn, "request_executed", request_id, now).await?;
             let event = AuditEvent::new(
                 EventCode::E04,
@@ -731,6 +744,109 @@ async fn defer_job(
     }
 }
 
+/// Prasyarat DB niat reset faktor WhatsApp yang lulus (rancangan A32-T14 §3.2, KEPUTUSAN-985): niat terikat ke
+/// satu permintaan `executed` lewat tautan eksekusi. Hanya ID dan waktu; tanpa email, nama, atau isian pemohon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryExecutionContext {
+    /// Permintaan pemulihan yang dieksekusi.
+    pub request_id: Uuid,
+    /// Akun HR pemilik permintaan (= akun niat, FK komposit tautan).
+    pub hr_account_id: Uuid,
+    /// Perusahaan permintaan (tenant audit).
+    pub corporate_client_id: Uuid,
+    /// Persetujuan yang mendasari eksekusi.
+    pub approval_id: Uuid,
+    /// `car_execution.created_at` (jam server saat transisi `executed`): acuan batas umur KEPUTUSAN-1024.
+    pub executed_at: OffsetDateTime,
+    /// `now()` server saat dibaca.
+    pub db_now: OffsetDateTime,
+}
+
+/// Galat baca konteks eksekusi (tanpa isi).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryContextUnavailable;
+
+/// Masa tunggu minimum sejak persetujuan yang diperiksa ulang worker IdP: batas bawah konfigurasi
+/// (`RecoveryTimings::MINIMUM.waiting`, 24 jam, KEPUTUSAN-916/-920) yang juga lantai DB `ck_car_state_execute_waiting`
+/// (KEPUTUSAN-942). Worker IdP tidak memegang konfigurasi pemulihan, jadi memakai lantai ini.
+const CONTEXT_MIN_WAITING: time::Duration = time::Duration::hours(24);
+
+/// Penilaian murni fakta tautan eksekusi (rancangan A32-T14 §3.2). `Err(alasan)` = prasyarat gagal; alasan statis
+/// untuk test dan diagnosis, tanpa nilai. Waktu hanya dari jam server (`approval.created_at`, `car_execution.created_at`,
+/// `now()`), tidak dari jam aplikasi.
+fn evaluate_execution(
+    row: &worker_repo::ExecutionRow,
+    hr_account_active: bool,
+) -> Result<(), &'static str> {
+    if row.status != RecoveryStatus::Executed.as_str() {
+        return Err("not_executed");
+    }
+    if row.state_approval_id != Some(row.approval_id) {
+        return Err("approval_mismatch");
+    }
+    let earliest = row.approval_created_at + CONTEXT_MIN_WAITING;
+    if row.executed_at < earliest || row.db_now < earliest {
+        return Err("waiting_not_elapsed");
+    }
+    // Pemisahan peran dibaca ulang (review keamanan S-12): penyetuju, verifikator, pemilik akun, pencatat permintaan
+    // (bila ada), dan HR rekan saksi J1 (bila ada) berbeda berpasangan. CHECK DB menegakkan sebagian pasangan; di sini
+    // seluruhnya, termasuk verifikator vs pencatat dan rekan vs pelaku lain.
+    let mut people = vec![row.approved_by, row.verified_by, row.hr_account_id];
+    people.extend(row.request_created_by);
+    people.extend(row.peer_account_id);
+    for (i, a) in people.iter().enumerate() {
+        if people.iter().skip(i + 1).any(|b| b == a) {
+            return Err("roles_not_distinct");
+        }
+    }
+    if !row.member_active {
+        return Err("member_inactive");
+    }
+    if row.client_status.as_deref() != Some("active") {
+        return Err("company_inactive");
+    }
+    if !hr_account_active {
+        return Err("account_inactive");
+    }
+    Ok(())
+}
+
+/// Prasyarat DB niat reset faktor WhatsApp `intent_id` untuk worker IdP (rancangan A32-T14 §3.2, KEPUTUSAN-985):
+/// tautan eksekusi ada untuk niat ini; permintaan `executed` dengan persetujuan yang sama; persetujuan dibuat
+/// minimal 24 jam sebelum eksekusi dan sebelum sekarang (jam server); pelaku berbeda berpasangan; akun HR aktif,
+/// keanggotaan yang tercatat masih aktif, dan perusahaan aktif. `None` bila salah satu tidak terpenuhi (dipakai
+/// handler worker IdP, rancangan §9 B5a, untuk menolak niat tanpa panggilan Keycloak). Hanya baca, di koneksi
+/// pemanggil; pemanggil tidak boleh menahan transaksi terbuka selama panggilan Keycloak (KEPUTUSAN-125). Syarat
+/// "email pemilik terkirim" (rancangan §3.2) ditambahkan bersama tabel pengiriman pemberitahuan (rancangan §9 B8a).
+pub async fn recovery_execution_context(
+    conn: &mut sqlx::PgConnection,
+    intent_id: Uuid,
+) -> Result<Option<RecoveryExecutionContext>, RecoveryContextUnavailable> {
+    let Some(row) = worker_repo::execution_row(conn, intent_id)
+        .await
+        .map_err(|_| RecoveryContextUnavailable)?
+    else {
+        return Ok(None);
+    };
+    let accounts = recovery_accounts(conn, &[row.hr_account_id])
+        .await
+        .map_err(|_| RecoveryContextUnavailable)?;
+    let active = accounts
+        .iter()
+        .any(|a| a.id == row.hr_account_id && a.active && a.account_type == "corporate_admin");
+    if evaluate_execution(&row, active).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(RecoveryExecutionContext {
+        request_id: row.request_id,
+        hr_account_id: row.hr_account_id,
+        corporate_client_id: row.corporate_client_id,
+        approval_id: row.approval_id,
+        executed_at: row.executed_at,
+        db_now: row.db_now,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -742,6 +858,7 @@ mod tests {
         now: OffsetDateTime,
     ) -> ExecuteFacts {
         ExecuteFacts {
+            approval_id: new_id(),
             approval_created_at: approval,
             hr_account_id: new_id(),
             corporate_client_id: new_id(),
@@ -857,6 +974,135 @@ mod tests {
             ERROR_FAILED,
         ] {
             assert!(audit::Code::new(c).is_ok(), "{c}");
+        }
+    }
+
+    fn ready_row() -> worker_repo::ExecutionRow {
+        let executed = datetime!(2027-03-02 10:05 UTC);
+        let approval = executed - time::Duration::hours(25);
+        let id = new_id();
+        worker_repo::ExecutionRow {
+            request_id: new_id(),
+            hr_account_id: new_id(),
+            approval_id: id,
+            executed_at: executed,
+            status: "executed".to_owned(),
+            state_approval_id: Some(id),
+            corporate_client_id: new_id(),
+            request_created_by: Some(new_id()),
+            approval_created_at: approval,
+            approved_by: new_id(),
+            verified_by: new_id(),
+            peer_account_id: Some(new_id()),
+            member_active: true,
+            client_status: Some("active".to_owned()),
+            db_now: executed + time::Duration::hours(1),
+        }
+    }
+
+    // trace: rancangan A32-T14 §3.2, §9 B3, review keamanan S-12 (NEGATIF, H): tautan eksekusi hanya lulus bila
+    // permintaan `executed` dengan persetujuan yang sama, persetujuan >= masa tunggu sebelum eksekusi dan sebelum
+    // sekarang (jam server), pelaku berbeda berpasangan, akun/keanggotaan/perusahaan aktif
+    #[test]
+    fn execution_context_requires_every_db_precondition() {
+        assert_eq!(evaluate_execution(&ready_row(), true), Ok(()));
+        // Formulir publik (tanpa pencatat) dan J3 (tanpa rekan) tetap lulus.
+        let mut r = ready_row();
+        r.request_created_by = None;
+        r.peer_account_id = None;
+        assert_eq!(evaluate_execution(&r, true), Ok(()));
+
+        type Edit = Box<dyn Fn(&mut worker_repo::ExecutionRow)>;
+        let cases: Vec<(&str, Edit, bool)> = vec![
+            (
+                "not_executed",
+                Box::new(|r| r.status = "approved".to_owned()),
+                true,
+            ),
+            (
+                "not_executed",
+                Box::new(|r| r.status = "cancelled".to_owned()),
+                true,
+            ),
+            (
+                "approval_mismatch",
+                Box::new(|r| r.state_approval_id = Some(new_id())),
+                true,
+            ),
+            (
+                "approval_mismatch",
+                Box::new(|r| r.state_approval_id = None),
+                true,
+            ),
+            (
+                "waiting_not_elapsed",
+                Box::new(|r| r.approval_created_at = r.executed_at - time::Duration::hours(23)),
+                true,
+            ),
+            (
+                "waiting_not_elapsed",
+                Box::new(|r| {
+                    r.approval_created_at = r.db_now - time::Duration::hours(23);
+                    r.executed_at = r.db_now - time::Duration::hours(30);
+                }),
+                true,
+            ),
+            (
+                "roles_not_distinct",
+                Box::new(|r| r.verified_by = r.approved_by),
+                true,
+            ),
+            (
+                "roles_not_distinct",
+                Box::new(|r| r.request_created_by = Some(r.approved_by)),
+                true,
+            ),
+            (
+                "roles_not_distinct",
+                Box::new(|r| r.request_created_by = Some(r.verified_by)),
+                true,
+            ),
+            (
+                "roles_not_distinct",
+                Box::new(|r| r.approved_by = r.hr_account_id),
+                true,
+            ),
+            (
+                "roles_not_distinct",
+                Box::new(|r| r.verified_by = r.hr_account_id),
+                true,
+            ),
+            (
+                "roles_not_distinct",
+                Box::new(|r| r.peer_account_id = Some(r.verified_by)),
+                true,
+            ),
+            (
+                "roles_not_distinct",
+                Box::new(|r| r.peer_account_id = Some(r.hr_account_id)),
+                true,
+            ),
+            (
+                "member_inactive",
+                Box::new(|r| r.member_active = false),
+                true,
+            ),
+            (
+                "company_inactive",
+                Box::new(|r| r.client_status = Some("suspended".to_owned())),
+                true,
+            ),
+            (
+                "company_inactive",
+                Box::new(|r| r.client_status = None),
+                true,
+            ),
+            ("account_inactive", Box::new(|_| {}), false),
+        ];
+        for (want, edit, active) in cases {
+            let mut r = ready_row();
+            edit(&mut r);
+            assert_eq!(evaluate_execution(&r, active), Err(want), "{want}");
         }
     }
 }
