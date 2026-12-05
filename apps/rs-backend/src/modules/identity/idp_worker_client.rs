@@ -29,8 +29,8 @@
 
 use super::domain::IdpRealm;
 use super::idp_domain::{
-    ActivationPlan, INTENT_ATTRIBUTE, KcUserFacts, ResetPending, WA_PHONE_ATTRIBUTE,
-    WA_PHONE_PENDING_ATTRIBUTE, WA_RESET_PENDING_ATTRIBUTE,
+    ActivationPlan, INTENT_ATTRIBUTE, KcUserFacts, RECOVERY_CODES_CREDENTIAL, ResetPending,
+    WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE, WA_RESET_PENDING_ATTRIBUTE,
 };
 use super::keycloak::{
     InvalidKeycloakAddress, KeycloakAddress, KeycloakClient, KeycloakError, RealmCredential,
@@ -41,7 +41,9 @@ use http::{Method, StatusCode};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use time::OffsetDateTime;
 
 /// Panggilan Admin REST terbanyak dalam satu job IdP. Sejak A32-T14 B4 terbanyak `idp_reset_wa_factor` (rancangan
 /// A32-T14 §2.5; jumlah `maks_per_job` di `infra/keycloak/test/kontrak-reset-wa.json`): GET pengguna awal dan
@@ -54,6 +56,10 @@ pub const MAX_ADMIN_CALLS_PER_JOB: u64 = 12;
 /// Jeda terlama di dalam satu job (detik): percobaan ulang logout cepat 2 + 4 + 8 detik sebelum job dikembalikan
 /// `Retry` (rancangan A32-T14 §2.5 langkah 7, review keamanan S-13). Ikut dihitung validasi sewa.
 pub const MAX_IN_JOB_WAIT_SECS: u64 = 14;
+
+/// Margin waktu (detik) antara akhir panggilan terlama dan akhir sewa job (review keamanan B3-B4 L-3): menampung
+/// selisih jam antar-instans worker dan penyapu sewa. Ikut validasi sewa saat start dan penjaga [`IdpAdminCalls`].
+pub const LEASE_MARGIN_SECS: u64 = 30;
 
 /// Pengiriman HTTP terbanyak per panggilan Admin REST (`KeycloakClient::admin_call`): token + panggilan, diulang
 /// sekali bila 401; masing-masing dibatasi batas waktu klien.
@@ -72,6 +78,8 @@ pub enum CreateOutcome {
 pub struct IdpUserAdmin {
     client: KeycloakClient,
     realms: Vec<IdpRealm>,
+    /// Batas waktu satu pengiriman HTTP (dipakai anggaran sewa [`IdpAdminCalls`]).
+    timeout: Duration,
 }
 
 impl fmt::Debug for IdpUserAdmin {
@@ -217,17 +225,36 @@ impl KcUserSnapshot {
 /// catatan brute force dan dapat mengaktifkan kembali pengguna yang baru dinonaktifkan (SRC-1721).
 pub const RESET_BODY_KEYS: [&str; 2] = ["attributes", "requiredActions"];
 
+/// Nama field puncak representasi pengguna yang tidak boleh ikut di peta `attributes` badan PUT reset (review keamanan
+/// B3-B4 L-1; kontrak `atribut_terlarang`). GET Keycloak 26.8.2 dapat meneruskan `firstName`/`lastName` lewat atribut
+/// mentah; mengirimnya kembali di `attributes` adalah jalur ubah nama/email/username/status yang tidak direncanakan.
+pub const RESET_FORBIDDEN_ATTRIBUTES: [&str; 7] = [
+    "firstName",
+    "lastName",
+    "username",
+    "email",
+    "emailVerified",
+    "enabled",
+    "locale",
+];
+
 /// Atribut yang dihapus reset (nomor terverifikasi dan nomor calon).
 pub const RESET_REMOVED_ATTRIBUTES: [&str; 2] = [WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE];
 
 /// Badan PUT reset dari daftar izin (rancangan A32-T14 §2.5, KEPUTUSAN-987): semua atribut yang terlihat di GET
 /// awal, dikurangi [`RESET_REMOVED_ATTRIBUTES`], ditambah `rs_wa_reset_pending = [intent]`, serta
 /// `requiredActions: []`. Atribut lain (termasuk `rs_intent_id` dan atribut read-only) dikirim apa adanya supaya tidak
-/// terhapus oleh `profile.update(removeAttributes = true)` (SRC-1721, SRC-1722).
+/// terhapus oleh `profile.update(removeAttributes = true)` (SRC-1721, SRC-1722). Nama field puncak
+/// ([`RESET_FORBIDDEN_ATTRIBUTES`]) yang ikut di atribut mentah GET tidak pernah dikirim ulang (review keamanan B3-B4
+/// L-1); bahwa `firstName`/`lastName` read-only di realm `korporat` sehingga tidak di-null-kan dibuktikan B7a, dan diff
+/// penuh B5b menolak perubahan nama.
 fn reset_body(current: &KcUserSnapshot, intent: Uuid) -> Result<serde_json::Value, KeycloakError> {
     let mut attributes = serde_json::Map::new();
     for (name, values) in &current.attributes {
-        if RESET_REMOVED_ATTRIBUTES.contains(&name.as_str()) || name == WA_RESET_PENDING_ATTRIBUTE {
+        if RESET_REMOVED_ATTRIBUTES.contains(&name.as_str())
+            || RESET_FORBIDDEN_ATTRIBUTES.contains(&name.as_str())
+            || name == WA_RESET_PENDING_ATTRIBUTE
+        {
             continue;
         }
         attributes.insert(name.clone(), serde_json::json!(values));
@@ -245,8 +272,8 @@ fn reset_body(current: &KcUserSnapshot, intent: Uuid) -> Result<serde_json::Valu
 }
 
 /// Penjaga terakhir sebelum PUT reset dikirim: kunci puncak tepat [`RESET_BODY_KEYS`], `requiredActions` kosong,
-/// tanpa atribut nomor, dan `rs_wa_reset_pending` tepat `[intent]`. Selain itu [`KeycloakError::UnsafeRequest`] tanpa
-/// panggilan.
+/// tanpa atribut nomor, tanpa nama field puncak di `attributes` ([`RESET_FORBIDDEN_ATTRIBUTES`]), dan
+/// `rs_wa_reset_pending` tepat `[intent]`. Selain itu [`KeycloakError::UnsafeRequest`] tanpa panggilan.
 fn check_reset_body(body: &serde_json::Value, intent: Uuid) -> Result<(), KeycloakError> {
     let refused = KeycloakError::UnsafeRequest;
     let obj = body.as_object().ok_or(refused)?;
@@ -262,6 +289,7 @@ fn check_reset_body(body: &serde_json::Value, intent: Uuid) -> Result<(), Keyclo
         .ok_or(refused)?;
     let removed_ok = RESET_REMOVED_ATTRIBUTES
         .iter()
+        .chain(RESET_FORBIDDEN_ATTRIBUTES.iter())
         .all(|a| !attrs.contains_key(*a));
     let pending_ok = attrs.get(WA_RESET_PENDING_ATTRIBUTE)
         == Some(&serde_json::json!([intent.hyphenated().to_string()]));
@@ -293,6 +321,7 @@ impl IdpUserAdmin {
         Ok(Self {
             client: KeycloakClient::new(addr, timeout, credentials)?,
             realms,
+            timeout,
         })
     }
 
@@ -301,15 +330,91 @@ impl IdpUserAdmin {
         self.realms.contains(&realm)
     }
 
+    /// Anggaran panggilan Admin REST untuk SATU job (review keamanan B3-B4 L-3): paling banyak
+    /// [`MAX_ADMIN_CALLS_PER_JOB`] panggilan, dan bila `lease_until` diberikan (akhir sewa job, `Lease::locked_until`),
+    /// panggilan baru hanya dikirim bila sebelum `lease_until` masih tersisa waktu satu panggilan terlama
+    /// ([`HTTP_SENDS_PER_ADMIN_CALL`] × batas waktu) ditambah [`LEASE_MARGIN_SECS`]. Selain itu
+    /// [`KeycloakError::CallBudget`] tanpa pengiriman (gagal-tertutup: job tidak memanggil Keycloak bila sewanya mungkin
+    /// sudah diambil worker lain). Semua operasi pengguna hanya ada di [`IdpAdminCalls`].
+    pub fn job<'a>(
+        &'a self,
+        clock: &'a dyn Clock,
+        lease_until: Option<OffsetDateTime>,
+    ) -> IdpAdminCalls<'a> {
+        IdpAdminCalls {
+            admin: self,
+            clock,
+            used: AtomicU64::new(0),
+            lease_until,
+        }
+    }
+
     fn users_path(realm: IdpRealm) -> String {
         format!("/admin/realms/{}/users", realm.as_str())
     }
 
+    /// Path pengguna; ID yang tidak aman untuk path = [`KeycloakError::UnsafeRequest`] tanpa panggilan (review
+    /// keamanan B3-B4 L-2: bukan `NotFound`, yang dibaca beberapa handler sebagai sukses idempoten).
     fn user_path(realm: IdpRealm, user_id: &str) -> Result<String, KeycloakError> {
         if !valid_user_id(user_id) {
-            return Err(KeycloakError::NotFound);
+            return Err(KeycloakError::UnsafeRequest);
         }
         Ok(format!("{}/{user_id}", Self::users_path(realm)))
+    }
+}
+
+/// Anggaran panggilan Admin REST satu job IdP (lihat [`IdpUserAdmin::job`]). Penghitungnya atomik supaya future
+/// handler tetap `Send`.
+pub struct IdpAdminCalls<'a> {
+    admin: &'a IdpUserAdmin,
+    clock: &'a dyn Clock,
+    used: AtomicU64,
+    lease_until: Option<OffsetDateTime>,
+}
+
+impl fmt::Debug for IdpAdminCalls<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IdpAdminCalls")
+            .field("used", &self.used.load(Ordering::SeqCst))
+            .field("lease_until", &self.lease_until)
+            .finish_non_exhaustive()
+    }
+}
+
+impl IdpAdminCalls<'_> {
+    /// Jumlah panggilan yang sudah melewati penjaga anggaran (termasuk yang ditolaknya).
+    pub fn calls_used(&self) -> u64 {
+        self.used.load(Ordering::SeqCst)
+    }
+
+    /// Penjaga anggaran sebelum setiap panggilan (review keamanan B3-B4 L-3).
+    fn admit(&self) -> Result<(), KeycloakError> {
+        let n = self.used.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+        if n > MAX_ADMIN_CALLS_PER_JOB {
+            tracing::warn!(
+                calls = n,
+                limit = MAX_ADMIN_CALLS_PER_JOB,
+                "idp_admin_call_budget_exceeded"
+            );
+            return Err(KeycloakError::CallBudget);
+        }
+        if let Some(until) = self.lease_until {
+            let sends = u32::try_from(HTTP_SENDS_PER_ADMIN_CALL).unwrap_or(u32::MAX);
+            let worst = self
+                .admin
+                .timeout
+                .saturating_mul(sends)
+                .saturating_add(Duration::from_secs(LEASE_MARGIN_SECS));
+            let fits = time::Duration::try_from(worst)
+                .ok()
+                .and_then(|w| self.clock.now().checked_add(w))
+                .is_some_and(|end| end <= until);
+            if !fits {
+                tracing::warn!(calls = n, "idp_admin_call_lease_margin_exhausted");
+                return Err(KeycloakError::CallBudget);
+            }
+        }
+        Ok(())
     }
 
     async fn call(
@@ -318,13 +423,14 @@ impl IdpUserAdmin {
         method: Method,
         path: &str,
         json: Option<Vec<u8>>,
-        clock: &dyn Clock,
     ) -> Result<super::keycloak::Reply, KeycloakError> {
-        if !self.serves(realm) {
+        if !self.admin.serves(realm) {
             return Err(KeycloakError::Token(0));
         }
-        self.client
-            .admin_call(realm, method, path, json, clock)
+        self.admit()?;
+        self.admin
+            .client
+            .admin_call(realm, method, path, json, self.clock)
             .await
     }
 
@@ -335,7 +441,6 @@ impl IdpUserAdmin {
         realm: IdpRealm,
         email: &str,
         intent: Uuid,
-        clock: &dyn Clock,
     ) -> Result<CreateOutcome, KeycloakError> {
         let body = serde_json::to_vec(&serde_json::json!({
             "username": email,
@@ -349,9 +454,8 @@ impl IdpUserAdmin {
             .call(
                 realm,
                 Method::POST,
-                &Self::users_path(realm),
+                &IdpUserAdmin::users_path(realm),
                 Some(body),
-                clock,
             )
             .await?;
         match status(reply.status, StatusCode::CREATED) {
@@ -374,14 +478,13 @@ impl IdpUserAdmin {
         &self,
         realm: IdpRealm,
         intent: Uuid,
-        clock: &dyn Clock,
     ) -> Result<Option<String>, KeycloakError> {
         let want = intent.hyphenated().to_string();
         let path = format!(
             "{}?q={INTENT_ATTRIBUTE}:{want}&briefRepresentation=false&first=0&max=2",
-            Self::users_path(realm)
+            IdpUserAdmin::users_path(realm)
         );
-        let reply = self.call(realm, Method::GET, &path, None, clock).await?;
+        let reply = self.call(realm, Method::GET, &path, None).await?;
         status(reply.status, StatusCode::OK)?;
         let users: Vec<KcUser> =
             serde_json::from_slice(&reply.body).map_err(|_| KeycloakError::Json)?;
@@ -404,9 +507,8 @@ impl IdpUserAdmin {
         &self,
         realm: IdpRealm,
         path: &str,
-        clock: &dyn Clock,
     ) -> Result<Option<Vec<u8>>, KeycloakError> {
-        let reply = self.call(realm, Method::GET, path, None, clock).await?;
+        let reply = self.call(realm, Method::GET, path, None).await?;
         match status(reply.status, StatusCode::OK) {
             Ok(()) => Ok(Some(reply.body.to_vec())),
             Err(KeycloakError::NotFound) => Ok(None),
@@ -419,12 +521,11 @@ impl IdpUserAdmin {
         &self,
         realm: IdpRealm,
         user_id: &str,
-        clock: &dyn Clock,
     ) -> Result<Option<KcUserFacts>, KeycloakError> {
-        let Some(user) = self.user_full(realm, user_id, clock).await? else {
+        let Some(user) = self.user_full(realm, user_id).await? else {
             return Ok(None);
         };
-        let Some(creds) = self.credentials(realm, user_id, clock).await? else {
+        let Some(creds) = self.credentials(realm, user_id).await? else {
             return Ok(None);
         };
         Ok(Some(user.facts(&creds)))
@@ -435,10 +536,9 @@ impl IdpUserAdmin {
         &self,
         realm: IdpRealm,
         user_id: &str,
-        clock: &dyn Clock,
     ) -> Result<Option<KcUserSnapshot>, KeycloakError> {
-        let path = Self::user_path(realm, user_id)?;
-        match self.get_optional(realm, &path, clock).await? {
+        let path = IdpUserAdmin::user_path(realm, user_id)?;
+        match self.get_optional(realm, &path).await? {
             Some(body) => Ok(Some(KcUserSnapshot::parse(&body)?)),
             None => Ok(None),
         }
@@ -450,10 +550,9 @@ impl IdpUserAdmin {
         &self,
         realm: IdpRealm,
         user_id: &str,
-        clock: &dyn Clock,
     ) -> Result<Option<Vec<KcCredentialRef>>, KeycloakError> {
-        let path = format!("{}/credentials", Self::user_path(realm, user_id)?);
-        let Some(body) = self.get_optional(realm, &path, clock).await? else {
+        let path = format!("{}/credentials", IdpUserAdmin::user_path(realm, user_id)?);
+        let Some(body) = self.get_optional(realm, &path).await? else {
             return Ok(None);
         };
         let creds: Vec<KcCredential> =
@@ -482,34 +581,34 @@ impl IdpUserAdmin {
         user_id: &str,
         current: &KcUserSnapshot,
         intent: Uuid,
-        clock: &dyn Clock,
     ) -> Result<(), KeycloakError> {
-        let path = Self::user_path(realm, user_id)?;
+        let path = IdpUserAdmin::user_path(realm, user_id)?;
         let body =
             serde_json::to_vec(&reset_body(current, intent)?).map_err(|_| KeycloakError::Json)?;
-        let reply = self
-            .call(realm, Method::PUT, &path, Some(body), clock)
-            .await?;
+        let reply = self.call(realm, Method::PUT, &path, Some(body)).await?;
         status(reply.status, StatusCode::NO_CONTENT)
     }
 
-    /// `DELETE users/{id}/credentials/{credentialId}` (204). Kredensial atau pengguna tidak ada =
-    /// [`KeycloakError::NotFound`]; keputusan idempotensi milik handler (B5b).
+    /// `DELETE users/{id}/credentials/{credentialId}` (204), hanya untuk kredensial kode pemulihan
+    /// ([`RECOVERY_CODES_CREDENTIAL`], `RecoveryAuthnCodesCredentialModel.TYPE`, SRC-623) yang dibaca lewat
+    /// [`Self::credentials`] (review keamanan B3-B4 L-2). Jenis lain atau ID tidak aman untuk path =
+    /// [`KeycloakError::UnsafeRequest`] tanpa panggilan. Kredensial atau pengguna tidak ada = [`KeycloakError::NotFound`];
+    /// keputusan idempotensi milik handler (B5b).
     pub async fn delete_credential(
         &self,
         realm: IdpRealm,
         user_id: &str,
-        credential_id: &str,
-        clock: &dyn Clock,
+        credential: &KcCredentialRef,
     ) -> Result<(), KeycloakError> {
-        if !valid_user_id(credential_id) {
-            return Err(KeycloakError::NotFound);
+        if credential.kind != RECOVERY_CODES_CREDENTIAL || !valid_user_id(&credential.id) {
+            return Err(KeycloakError::UnsafeRequest);
         }
         let path = format!(
-            "{}/credentials/{credential_id}",
-            Self::user_path(realm, user_id)?
+            "{}/credentials/{}",
+            IdpUserAdmin::user_path(realm, user_id)?,
+            credential.id
         );
-        let reply = self.call(realm, Method::DELETE, &path, None, clock).await?;
+        let reply = self.call(realm, Method::DELETE, &path, None).await?;
         status(reply.status, StatusCode::NO_CONTENT)
     }
 
@@ -518,10 +617,9 @@ impl IdpUserAdmin {
         &self,
         realm: IdpRealm,
         user_id: &str,
-        clock: &dyn Clock,
     ) -> Result<Option<Vec<String>>, KeycloakError> {
-        let path = format!("{}/sessions", Self::user_path(realm, user_id)?);
-        let Some(body) = self.get_optional(realm, &path, clock).await? else {
+        let path = format!("{}/sessions", IdpUserAdmin::user_path(realm, user_id)?);
+        let Some(body) = self.get_optional(realm, &path).await? else {
             return Ok(None);
         };
         let sessions: Vec<KcSession> =
@@ -539,21 +637,26 @@ impl IdpUserAdmin {
             .map(Some)
     }
 
-    /// `GET attack-detection/brute-force/users/{id}` (SRC-1724; `requireView`, izin token worker diuji B7b).
+    /// `GET attack-detection/brute-force/users/{id}` (SRC-1724; `requireView`, izin token worker diuji B7b). ID tidak
+    /// aman untuk path = [`KeycloakError::UnsafeRequest`] tanpa panggilan.
+    ///
+    /// Review keamanan B3-B4 L-4: jawaban dibangun dari catatan kegagalan login, sehingga untuk pengguna yang tidak ada
+    /// (atau tanpa catatan) Keycloak menjawab 200 dengan angka nol, bukan 404 (temuan review atas SRC-1724). Status ini
+    /// tidak pernah menjadi bukti keberadaan pengguna: pemakainya (cabang buka kunci B7c, KEPUTUSAN-993) wajib lebih
+    /// dulu memastikan pengguna ada lewat [`Self::user_full`] (TD-277).
     pub async fn brute_force_status(
         &self,
         realm: IdpRealm,
         user_id: &str,
-        clock: &dyn Clock,
     ) -> Result<BruteForceStatus, KeycloakError> {
         if !valid_user_id(user_id) {
-            return Err(KeycloakError::NotFound);
+            return Err(KeycloakError::UnsafeRequest);
         }
         let path = format!(
             "/admin/realms/{}/attack-detection/brute-force/users/{user_id}",
             realm.as_str()
         );
-        let reply = self.call(realm, Method::GET, &path, None, clock).await?;
+        let reply = self.call(realm, Method::GET, &path, None).await?;
         status(reply.status, StatusCode::OK)?;
         serde_json::from_slice(&reply.body).map_err(|_| KeycloakError::Json)
     }
@@ -565,57 +668,37 @@ impl IdpUserAdmin {
         realm: IdpRealm,
         user_id: &str,
         plan: ActivationPlan,
-        clock: &dyn Clock,
     ) -> Result<(), KeycloakError> {
         let path = format!(
             "{}/execute-actions-email?lifespan={}",
-            Self::user_path(realm, user_id)?,
+            IdpUserAdmin::user_path(realm, user_id)?,
             plan.lifespan_seconds
         );
         let body = serde_json::to_vec(plan.actions).map_err(|_| KeycloakError::Json)?;
-        let reply = self
-            .call(realm, Method::PUT, &path, Some(body), clock)
-            .await?;
+        let reply = self.call(realm, Method::PUT, &path, Some(body)).await?;
         status(reply.status, StatusCode::NO_CONTENT)
     }
 
     /// `PUT users/{id}` `enabled=false`.
-    pub async fn disable(
-        &self,
-        realm: IdpRealm,
-        user_id: &str,
-        clock: &dyn Clock,
-    ) -> Result<(), KeycloakError> {
-        let path = Self::user_path(realm, user_id)?;
+    pub async fn disable(&self, realm: IdpRealm, user_id: &str) -> Result<(), KeycloakError> {
+        let path = IdpUserAdmin::user_path(realm, user_id)?;
         let body = serde_json::to_vec(&serde_json::json!({ "enabled": false }))
             .map_err(|_| KeycloakError::Json)?;
-        let reply = self
-            .call(realm, Method::PUT, &path, Some(body), clock)
-            .await?;
+        let reply = self.call(realm, Method::PUT, &path, Some(body)).await?;
         status(reply.status, StatusCode::NO_CONTENT)
     }
 
     /// `POST users/{id}/logout`.
-    pub async fn logout(
-        &self,
-        realm: IdpRealm,
-        user_id: &str,
-        clock: &dyn Clock,
-    ) -> Result<(), KeycloakError> {
-        let path = format!("{}/logout", Self::user_path(realm, user_id)?);
-        let reply = self.call(realm, Method::POST, &path, None, clock).await?;
+    pub async fn logout(&self, realm: IdpRealm, user_id: &str) -> Result<(), KeycloakError> {
+        let path = format!("{}/logout", IdpUserAdmin::user_path(realm, user_id)?);
+        let reply = self.call(realm, Method::POST, &path, None).await?;
         status(reply.status, StatusCode::NO_CONTENT)
     }
 
     /// `DELETE users/{id}`; sudah tidak ada = sukses.
-    pub async fn delete(
-        &self,
-        realm: IdpRealm,
-        user_id: &str,
-        clock: &dyn Clock,
-    ) -> Result<(), KeycloakError> {
-        let path = Self::user_path(realm, user_id)?;
-        let reply = self.call(realm, Method::DELETE, &path, None, clock).await?;
+    pub async fn delete(&self, realm: IdpRealm, user_id: &str) -> Result<(), KeycloakError> {
+        let path = IdpUserAdmin::user_path(realm, user_id)?;
+        let reply = self.call(realm, Method::DELETE, &path, None).await?;
         match status(reply.status, StatusCode::NO_CONTENT) {
             Err(KeycloakError::NotFound) => Ok(()),
             other => other,
@@ -713,6 +796,54 @@ mod tests {
         assert_eq!(
             check_reset_body(&json!([]), intent),
             Err(KeycloakError::UnsafeRequest)
+        );
+    }
+
+    // trace: review keamanan B3-B4 L-1 (NEGATIF): nama field puncak (`firstName`, `lastName`, `username`, `email`,
+    // `emailVerified`, `enabled`, `locale`) di dalam peta `attributes` tidak pernah dikirim ulang lewat PUT reset (GET
+    // Keycloak 26.8.2 dapat meneruskan `firstName`/`lastName` lewat atribut mentah); penjaga menolak badan yang memuatnya.
+    // Merah dulu: cadangan/review/a32t14-3-l1-merah.log
+    #[test]
+    fn reset_body_never_carries_top_level_names_inside_attributes() {
+        let rep = json!({
+            "id": "0f0e0d0c-0000-4000-8000-000000000001", "email": "hr@contoh.invalid", "enabled": true,
+            "attributes": {
+                "rs_intent_id": ["0f0e0d0c-0000-4000-8000-000000000002"],
+                "firstName": ["A"], "lastName": ["B"], "username": ["hr@contoh.invalid"],
+                "email": ["hr@contoh.invalid"], "emailVerified": ["true"], "enabled": ["true"], "locale": ["id"],
+                "rs_lain": ["tetap"]
+            }
+        });
+        let snap = KcUserSnapshot::parse(&serde_json::to_vec(&rep).unwrap()).unwrap();
+        let intent = new_id();
+        let body = reset_body(&snap, intent).unwrap();
+        let attrs = body["attributes"].as_object().unwrap();
+        let mut names: Vec<&str> = attrs.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            vec!["rs_intent_id", "rs_lain", "rs_wa_reset_pending"]
+        );
+        for k in RESET_FORBIDDEN_ATTRIBUTES {
+            let mut b = body.clone();
+            b["attributes"][k] = json!(["x"]);
+            assert_eq!(
+                check_reset_body(&b, intent),
+                Err(KeycloakError::UnsafeRequest),
+                "{k}"
+            );
+        }
+        assert_eq!(
+            RESET_FORBIDDEN_ATTRIBUTES,
+            [
+                "firstName",
+                "lastName",
+                "username",
+                "email",
+                "emailVerified",
+                "enabled",
+                "locale"
+            ]
         );
     }
 

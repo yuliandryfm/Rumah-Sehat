@@ -1082,6 +1082,22 @@ mod tests {
                 Box::new(|r| r.peer_account_id = Some(r.hr_account_id)),
                 true,
             ),
+            // Review kode B3-B4 butir 2: tiga pasangan yang belum diuji.
+            (
+                "roles_not_distinct",
+                Box::new(|r| r.request_created_by = Some(r.hr_account_id)),
+                true,
+            ),
+            (
+                "roles_not_distinct",
+                Box::new(|r| r.peer_account_id = Some(r.approved_by)),
+                true,
+            ),
+            (
+                "roles_not_distinct",
+                Box::new(|r| r.peer_account_id = r.request_created_by),
+                true,
+            ),
             (
                 "member_inactive",
                 Box::new(|r| r.member_active = false),

@@ -402,10 +402,12 @@ impl KcUserFacts {
         self.credential_types.iter().any(|t| t == "password")
     }
 
-    /// Pengikatan KEPUTUSAN-986: atribut `rs_intent_id` tepat satu nilai yang sama dengan salah satu niat
-    /// `create_user` berstatus `succeeded` milik akun (`create_intents`, dibaca dari riwayat append-only).
+    /// Pengikatan KEPUTUSAN-986: akun punya tepat satu niat `create_user` berstatus `succeeded` (`create_intents`,
+    /// dibaca dari riwayat append-only) dan atribut `rs_intent_id` tepat satu nilai yang sama dengannya. Dua niat
+    /// pembuat atau lebih = tidak terikat (review keamanan B3-B4 M-1, KEPUTUSAN-1045; database menolak niat
+    /// `create_user` kedua lewat `uqp_idp_intent_account_id_create_user`, ini lapis kedua di kode).
     pub fn bound_to(&self, create_intents: &[Uuid]) -> bool {
-        create_intents.iter().any(|i| self.created_by(*i))
+        matches!(create_intents, [only] if self.created_by(*only))
     }
 }
 
@@ -438,6 +440,10 @@ pub fn may_delete_orphan(user: &KcUserFacts, origin: Uuid) -> Result<(), Refusal
 
 /// Jenis kredensial Keycloak untuk TOTP.
 pub const OTP_CREDENTIAL: &str = "otp";
+
+/// Jenis kredensial kode pemulihan Keycloak 26.8.2 (`RecoveryAuthnCodesCredentialModel.TYPE`, SRC-623). Satu-satunya
+/// jenis yang boleh dihapus worker (reset faktor WhatsApp, review keamanan B3-B4 L-2).
+pub const RECOVERY_CODES_CREDENTIAL: &str = "recovery-authn-codes";
 
 /// Prasyarat `idp_delete_orphan` tujuan `registration_expiry` (KEPUTUSAN-526, revisi usulan ADR-030 butir 3):
 /// pengguna dibuat oleh niat asal (atribut `rs_intent_id` sama persis). Berbeda dari [`may_delete_orphan`], pengguna
@@ -756,6 +762,27 @@ mod tests {
                 origin
             ),
             Err(Refusal::IntentAttributeMismatch)
+        );
+    }
+
+    // trace: review keamanan B3-B4 M-1, KEPUTUSAN-1045 (NEGATIF): pengikatan hanya ke niat `create_user` tunggal akun;
+    // dua niat create_user sukses (DB menolaknya sejak migrasi 20261205810000) = tidak terikat, walau atribut cocok
+    // dengan salah satunya. Merah dulu: cadangan/review/a32t14-3-m1-merah.log
+    #[test]
+    fn binding_requires_the_single_create_intent() {
+        let first = new_id();
+        let second = new_id();
+        let attr = first.hyphenated().to_string();
+        let user = facts(&[&attr], &[], true);
+        assert!(user.bound_to(&[first]));
+        assert!(!user.bound_to(&[]));
+        assert!(!user.bound_to(&[second]));
+        assert!(!user.bound_to(&[first, second]), "dua niat pembuat");
+        assert!(!user.bound_to(&[second, first]), "dua niat pembuat");
+        let other = facts(&[&second.hyphenated().to_string()], &[], true);
+        assert!(
+            !other.bound_to(&[first, second]),
+            "niat kedua tidak mengikat"
         );
     }
 

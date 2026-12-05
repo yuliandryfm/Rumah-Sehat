@@ -16,10 +16,10 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use foundation::{Sensitive, SystemClock, Uuid, new_id};
+use foundation::{Clock, Sensitive, SystemClock, Uuid, new_id};
 use rs_backend::modules::identity::api::{
-    IdpRealm, IdpUserAdmin, KeycloakAddress, KeycloakError, MAX_ADMIN_CALLS_PER_JOB,
-    RealmCredential, ResetPending,
+    IdpRealm, IdpUserAdmin, KcCredentialRef, KeycloakAddress, KeycloakError, LEASE_MARGIN_SECS,
+    MAX_ADMIN_CALLS_PER_JOB, RECOVERY_CODES_CREDENTIAL, RealmCredential, ResetPending,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
@@ -72,7 +72,8 @@ impl Kc {
                 "rs_wa_phone": [PHONE],
                 "rs_wa_phone_pending": [PHONE_PENDING],
                 "rs_wa_recovery_bound_at": ["2026-01-01T00:00:00Z"],
-                "rs_lain": ["tetap"]
+                "rs_lain": ["tetap"],
+                "firstName": ["Nama"], "lastName": ["Sintetis"], "locale": ["id"]
             },
             "access": {"manage": true}
         })
@@ -196,6 +197,14 @@ async fn start() -> (S, IdpUserAdmin) {
     (kc, admin)
 }
 
+/// Rujukan kredensial kode pemulihan dengan ID `id` (bentuk yang dikembalikan `credentials`).
+fn recovery_ref(id: &str) -> KcCredentialRef {
+    KcCredentialRef {
+        id: id.to_string(),
+        kind: RECOVERY_CODES_CREDENTIAL.to_string(),
+    }
+}
+
 fn contract() -> Value {
     serde_json::from_str(CONTRACT).unwrap()
 }
@@ -271,9 +280,10 @@ async fn reset_client_calls_match_the_shared_contract() {
         .map(|e| e["maks_per_job"].as_u64().unwrap())
         .sum();
     assert_eq!(total, MAX_ADMIN_CALLS_PER_JOB, "batas panggilan per job");
+    let job = admin.job(&clock, None);
 
-    let snap = admin
-        .user_full(realm, &kc.user_id, &clock)
+    let snap = job
+        .user_full(realm, &kc.user_id)
         .await
         .unwrap()
         .expect("pengguna ada");
@@ -284,8 +294,8 @@ async fn reset_client_calls_match_the_shared_contract() {
         assert!(!dbg.contains(secret), "Debug snapshot: {dbg}");
     }
 
-    let creds = admin
-        .credentials(realm, &kc.user_id, &clock)
+    let creds = job
+        .credentials(realm, &kc.user_id)
         .await
         .unwrap()
         .expect("pengguna ada");
@@ -300,8 +310,7 @@ async fn reset_client_calls_match_the_shared_contract() {
     let dbg = format!("{facts:?}");
     assert!(!dbg.contains(PHONE) && !dbg.contains(PHONE_PENDING) && !dbg.contains(EMAIL));
 
-    admin
-        .put_reset_attributes(realm, &kc.user_id, &snap, intent, &clock)
+    job.put_reset_attributes(realm, &kc.user_id, &snap, intent)
         .await
         .unwrap();
     let body = assert_call(&kc, &c, "put_reset_attributes", "");
@@ -310,6 +319,27 @@ async fn reset_client_calls_match_the_shared_contract() {
     assert_eq!(keys, strings(&rule["kunci_puncak"]), "{body}");
     for k in strings(&rule["kunci_puncak_terlarang"]) {
         assert!(body.get(&k).is_none(), "kunci terlarang {k}");
+    }
+    // Review keamanan B3-B4 L-1: nama field puncak di dalam `attributes` (GET meneruskan firstName/lastName/locale
+    // tiruan di atas) tidak pernah dikirim ulang.
+    let forbidden = strings(&rule["atribut_terlarang"]);
+    assert_eq!(
+        forbidden,
+        strings(&json!([
+            "firstName",
+            "lastName",
+            "username",
+            "email",
+            "emailVerified",
+            "enabled",
+            "locale"
+        ]))
+    );
+    for k in &forbidden {
+        assert!(
+            body["attributes"].get(k).is_none(),
+            "atribut terlarang {k}: {body}"
+        );
     }
     assert_eq!(body["requiredActions"], rule["requiredActions"]);
     let attrs = body["attributes"].as_object().unwrap();
@@ -331,9 +361,10 @@ async fn reset_client_calls_match_the_shared_contract() {
     assert_eq!(attrs["rs_lain"], json!(["tetap"]));
     let text = body.to_string();
     assert!(!text.contains(PHONE) && !text.contains(PHONE_PENDING) && !text.contains(EMAIL));
+    assert!(!text.contains("Sintetis"), "{text}");
 
-    let sessions = admin
-        .sessions(realm, &kc.user_id, &clock)
+    let sessions = job
+        .sessions(realm, &kc.user_id)
         .await
         .unwrap()
         .expect("pengguna ada");
@@ -347,19 +378,34 @@ async fn reset_client_calls_match_the_shared_contract() {
         .iter()
         .find(|k| k.kind == "recovery-authn-codes")
         .unwrap();
-    admin
-        .delete_credential(realm, &kc.user_id, &recovery.id, &clock)
+    let delete = c["panggilan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["nama"] == "delete_credential")
+        .unwrap();
+    assert_eq!(delete["jenis_kredensial"], RECOVERY_CODES_CREDENTIAL);
+    job.delete_credential(realm, &kc.user_id, recovery)
         .await
         .unwrap();
     assert_call(&kc, &c, "delete_credential", &recovery.id);
+    // Review keamanan B3-B4 L-2: kredensial selain kode pemulihan tidak pernah dihapus (tanpa panggilan).
+    let calls = kc.calls().len();
+    let password = creds.iter().find(|k| k.kind == "password").unwrap();
+    assert_eq!(
+        job.delete_credential(realm, &kc.user_id, password).await,
+        Err(KeycloakError::UnsafeRequest)
+    );
+    assert_eq!(
+        kc.calls().len(),
+        calls,
+        "tanpa panggilan untuk kredensial password"
+    );
 
-    admin.logout(realm, &kc.user_id, &clock).await.unwrap();
+    job.logout(realm, &kc.user_id).await.unwrap();
     assert_call(&kc, &c, "logout", "");
 
-    let brute = admin
-        .brute_force_status(realm, &kc.user_id, &clock)
-        .await
-        .unwrap();
+    let brute = job.brute_force_status(realm, &kc.user_id).await.unwrap();
     assert_call(&kc, &c, "brute_force_status", "");
     assert!(brute.disabled && brute.permanently_locked());
     assert_eq!((brute.num_failures, brute.num_temporary_lockouts), (3, 2));
@@ -380,42 +426,25 @@ async fn reset_client_errors_carry_no_reply_content() {
         (Mode::BrokenJson, KeycloakError::Json),
     ] {
         kc.set(mode);
+        let job = admin.job(&clock, None);
         let mut errs = Vec::new();
+        errs.push(job.user_full(realm, &kc.user_id).await.unwrap_err());
+        errs.push(job.credentials(realm, &kc.user_id).await.unwrap_err());
+        errs.push(job.sessions(realm, &kc.user_id).await.unwrap_err());
         errs.push(
-            admin
-                .user_full(realm, &kc.user_id, &clock)
-                .await
-                .unwrap_err(),
-        );
-        errs.push(
-            admin
-                .credentials(realm, &kc.user_id, &clock)
-                .await
-                .unwrap_err(),
-        );
-        errs.push(
-            admin
-                .sessions(realm, &kc.user_id, &clock)
-                .await
-                .unwrap_err(),
-        );
-        errs.push(
-            admin
-                .brute_force_status(realm, &kc.user_id, &clock)
+            job.brute_force_status(realm, &kc.user_id)
                 .await
                 .unwrap_err(),
         );
         if mode != Mode::BrokenJson {
             errs.push(
-                admin
-                    .delete_credential(
-                        realm,
-                        &kc.user_id,
-                        "c0a8f5d2-0000-4000-8000-000000000002",
-                        &clock,
-                    )
-                    .await
-                    .unwrap_err(),
+                job.delete_credential(
+                    realm,
+                    &kc.user_id,
+                    &recovery_ref("c0a8f5d2-0000-4000-8000-000000000002"),
+                )
+                .await
+                .unwrap_err(),
             );
         }
         for e in errs {
@@ -425,18 +454,32 @@ async fn reset_client_errors_carry_no_reply_content() {
         }
     }
     kc.set(Mode::Normal);
+    let job = admin.job(&clock, None);
     let before = kc.calls().len();
+    // Review keamanan B3-B4 L-2: ID yang tidak aman untuk path = permintaan tidak sah (UnsafeRequest), bukan
+    // "tidak ditemukan" yang dapat dibaca handler sebagai sukses idempoten. Merah dulu: a32t14-3-l2-merah.log
     for bad in ["../logout", "a/b", "", "x y"] {
         assert_eq!(
-            admin
-                .delete_credential(realm, &kc.user_id, bad, &clock)
+            job.delete_credential(realm, &kc.user_id, &recovery_ref(bad))
                 .await
                 .unwrap_err(),
-            KeycloakError::NotFound
+            KeycloakError::UnsafeRequest
         );
         assert_eq!(
-            admin.sessions(realm, bad, &clock).await.unwrap_err(),
-            KeycloakError::NotFound
+            job.sessions(realm, bad).await.unwrap_err(),
+            KeycloakError::UnsafeRequest
+        );
+        assert_eq!(
+            job.user_full(realm, bad).await.unwrap_err(),
+            KeycloakError::UnsafeRequest
+        );
+        assert_eq!(
+            job.brute_force_status(realm, bad).await.unwrap_err(),
+            KeycloakError::UnsafeRequest
+        );
+        assert_eq!(
+            job.logout(realm, bad).await.unwrap_err(),
+            KeycloakError::UnsafeRequest
         );
     }
     assert_eq!(
@@ -444,6 +487,68 @@ async fn reset_client_errors_carry_no_reply_content() {
         before,
         "tanpa panggilan untuk ID tidak aman"
     );
+}
+
+// trace: review keamanan B3-B4 L-3 (NEGATIF): anggaran panggilan per job ditegakkan saat berjalan, bukan hanya
+// validasi sewa statis: panggilan ke-13 dalam satu job ditolak tanpa pengiriman, dan panggilan yang tidak lagi muat
+// sebelum akhir sewa dikurangi margin (4 pengiriman x batas waktu 5 detik + 30 detik) ditolak tanpa pengiriman.
+// Merah dulu: cadangan/review/a32t14-3-l3-merah.log
+#[tokio::test]
+async fn admin_calls_are_capped_per_job_and_stop_before_the_lease_ends() {
+    let (kc, admin) = start().await;
+    let realm = IdpRealm::Korporat;
+    let clock = SystemClock;
+    let job = admin.job(&clock, None);
+    for _ in 0..MAX_ADMIN_CALLS_PER_JOB {
+        job.sessions(realm, &kc.user_id).await.unwrap();
+    }
+    assert_eq!(job.calls_used(), MAX_ADMIN_CALLS_PER_JOB);
+    let before = kc.calls().len();
+    assert_eq!(
+        job.sessions(realm, &kc.user_id).await.unwrap_err(),
+        KeycloakError::CallBudget
+    );
+    assert_eq!(
+        job.logout(realm, &kc.user_id).await.unwrap_err(),
+        KeycloakError::CallBudget
+    );
+    assert_eq!(
+        kc.calls().len(),
+        before,
+        "tanpa pengiriman sesudah anggaran habis"
+    );
+    // Job berikutnya mendapat anggaran baru.
+    admin
+        .job(&clock, None)
+        .sessions(realm, &kc.user_id)
+        .await
+        .unwrap();
+
+    assert_eq!(LEASE_MARGIN_SECS, 30);
+    let now = clock.now();
+    let short = admin.job(&clock, Some(now + time::Duration::seconds(49)));
+    let before = kc.calls().len();
+    assert_eq!(
+        short.user_full(realm, &kc.user_id).await.unwrap_err(),
+        KeycloakError::CallBudget
+    );
+    assert_eq!(
+        kc.calls().len(),
+        before,
+        "tanpa pengiriman dekat akhir sewa"
+    );
+    let expired = admin.job(&clock, Some(now - time::Duration::seconds(1)));
+    assert_eq!(
+        expired.logout(realm, &kc.user_id).await.unwrap_err(),
+        KeycloakError::CallBudget
+    );
+    assert_eq!(
+        kc.calls().len(),
+        before,
+        "tanpa pengiriman sesudah sewa habis"
+    );
+    let roomy = admin.job(&clock, Some(now + time::Duration::seconds(120)));
+    assert!(roomy.user_full(realm, &kc.user_id).await.unwrap().is_some());
 }
 
 fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

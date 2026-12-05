@@ -246,7 +246,8 @@ pub(super) async fn live_patient_email(
 
 /// Fakta pengikatan akun ↔ pengguna Keycloak (KEPUTUSAN-986): realm, `idp_subject`, dan niat `create_user` akun yang
 /// riwayat append-only-nya memuat `succeeded` (bukan proyeksi yang dapat diubah `rs_app`). `None` bila akun tidak
-/// ada, terhapus lunak, atau dianonimkan.
+/// ada, terhapus lunak, atau dianonimkan. Paling banyak satu niat menurut indeks `uqp_idp_intent_account_id_create_user`
+/// (KEPUTUSAN-1045); pemeriksa pengikatan ([`super::idp_domain::KcUserFacts::bound_to`]) tetap menolak lebih dari satu.
 pub(super) struct BindingFacts {
     pub(super) idp_realm: String,
     pub(super) idp_subject: Option<String>,

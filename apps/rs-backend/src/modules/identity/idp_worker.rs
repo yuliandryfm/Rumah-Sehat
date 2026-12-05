@@ -32,7 +32,7 @@ use super::idp_domain::{
 };
 use super::idp_repo::{self, IntentEventDetails, IntentRow, IntentStatusStore, RepoError};
 use super::idp_service::{IntentActor, IntentError, IntentRequest, record_intent};
-use super::idp_worker_client::{CreateOutcome, IdpUserAdmin};
+use super::idp_worker_client::{CreateOutcome, IdpAdminCalls, IdpUserAdmin};
 use super::keycloak::KeycloakError;
 use super::registration;
 use super::registration_expiry::{FinalizeError, finalize_expired};
@@ -301,13 +301,17 @@ impl IdpWorker {
                 .transient(&intent, &lease, last_attempt, "realm_not_configured")
                 .await;
         }
+        // Anggaran panggilan Admin REST job ini: batas jumlah dan sisa sewa (review keamanan B3-B4 L-3).
+        let kc = self
+            .admin
+            .job(self.clock.as_ref(), Some(lease.locked_until()));
         let decision = match intent.kind {
-            IdpJobKind::CreateUser => self.create_user(&intent).await,
-            IdpJobKind::SendActivation => self.send_activation(&intent).await,
-            IdpJobKind::DisableUser => self.disable_user(&intent).await,
-            IdpJobKind::LogoutUser => self.logout_user(&intent).await,
-            IdpJobKind::DeleteOrphan => self.delete_orphan(&intent).await,
-            IdpJobKind::Reconcile => self.reconcile(&intent).await,
+            IdpJobKind::CreateUser => self.create_user(&intent, &kc).await,
+            IdpJobKind::SendActivation => self.send_activation(&intent, &kc).await,
+            IdpJobKind::DisableUser => self.disable_user(&intent, &kc).await,
+            IdpJobKind::LogoutUser => self.logout_user(&intent, &kc).await,
+            IdpJobKind::DeleteOrphan => self.delete_orphan(&intent, &kc).await,
+            IdpJobKind::Reconcile => self.reconcile(&intent, &kc).await,
         };
         match decision {
             Ok(finish) => self.finish(&intent, &lease, finish).await,
@@ -332,18 +336,20 @@ impl IdpWorker {
             .map_err(|_| "database")
     }
 
-    async fn create_user(&self, i: &Intent) -> Result<Finish, &'static str> {
+    async fn create_user(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<Finish, &'static str> {
         if i.account_deleted
             || i.account_status != "pending_provisioning"
             || i.idp_subject.is_some()
         {
             return Ok(Finish::Rejected(Refusal::AccountState));
         }
-        let clock = self.clock.as_ref();
         // Adopsi dulu: pengguna dari percobaan sebelumnya yang sudah dibuat tidak pernah dibuat ulang.
-        if let Some(id) = self
-            .admin
-            .find_by_intent(i.realm, i.id, clock)
+        if let Some(id) = kc
+            .find_by_intent(i.realm, i.id)
             .await
             .map_err(transient_code)?
         {
@@ -355,9 +361,8 @@ impl IdpWorker {
         let Some(email) = self.account_email(i.account_id).await? else {
             return Ok(Finish::Rejected(Refusal::AccountState));
         };
-        match self
-            .admin
-            .create_user(i.realm, &email, i.id, clock)
+        match kc
+            .create_user(i.realm, &email, i.id)
             .await
             .map_err(transient_code)?
         {
@@ -367,9 +372,8 @@ impl IdpWorker {
             }),
             CreateOutcome::Conflict => {
                 // Balapan dengan percobaan lain niat yang sama: cari lagi menurut atribut.
-                match self
-                    .admin
-                    .find_by_intent(i.realm, i.id, clock)
+                match kc
+                    .find_by_intent(i.realm, i.id)
                     .await
                     .map_err(transient_code)?
                 {
@@ -383,7 +387,11 @@ impl IdpWorker {
         }
     }
 
-    async fn send_activation(&self, i: &Intent) -> Result<Finish, &'static str> {
+    async fn send_activation(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<Finish, &'static str> {
         let Some(origin) = i.origin else {
             return Ok(Finish::Rejected(Refusal::OriginState));
         };
@@ -400,10 +408,8 @@ impl IdpWorker {
         let Some(plan) = activation_plan(i.realm, i.purpose) else {
             return Ok(Finish::Rejected(Refusal::InvalidIntent));
         };
-        let clock = self.clock.as_ref();
-        let Some(facts) = self
-            .admin
-            .user_facts(i.realm, subject, clock)
+        let Some(facts) = kc
+            .user_facts(i.realm, subject)
             .await
             .map_err(transient_code)?
         else {
@@ -412,11 +418,7 @@ impl IdpWorker {
         if let Err(r) = may_send_activation(&facts, origin) {
             return Ok(Finish::Rejected(r));
         }
-        match self
-            .admin
-            .send_actions_email(i.realm, subject, plan, clock)
-            .await
-        {
+        match kc.send_actions_email(i.realm, subject, plan).await {
             Ok(()) => Ok(Finish::Succeeded {
                 adopt: None,
                 found: None,
@@ -426,7 +428,11 @@ impl IdpWorker {
         }
     }
 
-    async fn disable_user(&self, i: &Intent) -> Result<Finish, &'static str> {
+    async fn disable_user(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<Finish, &'static str> {
         // ADR-030 butir 3: akun di database aplikasi sudah `inactive` (KU-10 sudah menolak akses) sebelum pengguna
         // Keycloak dinonaktifkan; selain itu ditolak tanpa panggilan Keycloak.
         if i.account_status != "inactive" {
@@ -435,12 +441,11 @@ impl IdpWorker {
         let Some(subject) = i.idp_subject.as_deref() else {
             return Ok(Finish::Rejected(Refusal::AccountState));
         };
-        let clock = self.clock.as_ref();
-        match self.admin.disable(i.realm, subject, clock).await {
+        match kc.disable(i.realm, subject).await {
             Ok(()) | Err(KeycloakError::NotFound) => {}
             Err(e) => return Err(transient_code(e)),
         }
-        match self.admin.logout(i.realm, subject, clock).await {
+        match kc.logout(i.realm, subject).await {
             Ok(()) | Err(KeycloakError::NotFound) => Ok(Finish::Succeeded {
                 adopt: None,
                 found: None,
@@ -449,15 +454,15 @@ impl IdpWorker {
         }
     }
 
-    async fn logout_user(&self, i: &Intent) -> Result<Finish, &'static str> {
+    async fn logout_user(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<Finish, &'static str> {
         let Some(subject) = i.idp_subject.as_deref() else {
             return Ok(Finish::Rejected(Refusal::AccountState));
         };
-        match self
-            .admin
-            .logout(i.realm, subject, self.clock.as_ref())
-            .await
-        {
+        match kc.logout(i.realm, subject).await {
             Ok(()) | Err(KeycloakError::NotFound) => Ok(Finish::Succeeded {
                 adopt: None,
                 found: None,
@@ -466,7 +471,11 @@ impl IdpWorker {
         }
     }
 
-    async fn delete_orphan(&self, i: &Intent) -> Result<Finish, &'static str> {
+    async fn delete_orphan(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<Finish, &'static str> {
         let Some(origin) = i.origin else {
             return Ok(Finish::Rejected(Refusal::OriginState));
         };
@@ -486,11 +495,9 @@ impl IdpWorker {
                     && i.account_status == "pending_activation" => {}
             _ => return Ok(Finish::Rejected(Refusal::OriginState)),
         }
-        let clock = self.clock.as_ref();
         // Sasaran dicari menurut atribut niat asal, tidak pernah dari `idp_subject` atau muatan job.
-        let Some(user) = self
-            .admin
-            .find_by_intent(i.realm, origin, clock)
+        let Some(user) = kc
+            .find_by_intent(i.realm, origin)
             .await
             .map_err(transient_code)?
         else {
@@ -499,9 +506,8 @@ impl IdpWorker {
                 found: Some(false),
             });
         };
-        let Some(facts) = self
-            .admin
-            .user_facts(i.realm, &user, clock)
+        let Some(facts) = kc
+            .user_facts(i.realm, &user)
             .await
             .map_err(transient_code)?
         else {
@@ -531,17 +537,14 @@ impl IdpWorker {
         if holder.is_some_and(|h| !expiry || h != i.account_id) {
             return Ok(Finish::Rejected(Refusal::AccountState));
         }
-        self.admin
-            .delete(i.realm, &user, clock)
-            .await
-            .map_err(transient_code)?;
+        kc.delete(i.realm, &user).await.map_err(transient_code)?;
         Ok(Finish::Succeeded {
             adopt: None,
             found: Some(true),
         })
     }
 
-    async fn reconcile(&self, i: &Intent) -> Result<Finish, &'static str> {
+    async fn reconcile(&self, i: &Intent, kc: &IdpAdminCalls<'_>) -> Result<Finish, &'static str> {
         let Some(origin) = i.origin else {
             return Ok(Finish::Rejected(Refusal::OriginState));
         };
@@ -549,9 +552,8 @@ impl IdpWorker {
             Some((op, _)) if op == "create_user" => {}
             _ => return Ok(Finish::Rejected(Refusal::OriginState)),
         }
-        let found = self
-            .admin
-            .find_by_intent(i.realm, origin, self.clock.as_ref())
+        let found = kc
+            .find_by_intent(i.realm, origin)
             .await
             .map_err(transient_code)?;
         let adoptable = i.account_status == "pending_provisioning"

@@ -78,12 +78,13 @@ SELECT pg_temp.uji_nol('ADR-030 komentar kelas: idp_provisioning_intent T, _stat
                        ('idp_provisioning_intent_status_event', 'class:R module:identitas alias:idp_intent_event'),
                        ('idp_provisioning_intent_state', 'class:P module:identitas alias:idp_intent_state')) v(t, k)
          WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k));
-SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent: index persis pk, uq (id, account_id), ix (account_id, created_at), uqp niat asal send_wa_reenroll (A32-T14, KEPUTUSAN-1033)',
+SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent: index persis pk, uq (id, account_id), ix (account_id, created_at), uqp niat asal send_wa_reenroll (A32-T14, KEPUTUSAN-1033), uqp satu create_user per akun (KEPUTUSAN-1045)',
   ARRAY(SELECT pg_temp.uji_indeks('app.idp_provisioning_intent', ARRAY[
     'CREATE UNIQUE INDEX pk_idp_provisioning_intent ON app.idp_provisioning_intent USING btree (id)',
     'CREATE UNIQUE INDEX uq_idp_provisioning_intent_id_account_id ON app.idp_provisioning_intent USING btree (id, account_id)',
     'CREATE INDEX ix_idp_provisioning_intent_account_id_created_at ON app.idp_provisioning_intent USING btree (account_id, created_at)',
-    'CREATE UNIQUE INDEX uqp_idp_intent_origin_intent_id_send_wa_reenroll ON app.idp_provisioning_intent USING btree (origin_intent_id) WHERE (operation = ''send_wa_reenroll''::text)'])));
+    'CREATE UNIQUE INDEX uqp_idp_intent_origin_intent_id_send_wa_reenroll ON app.idp_provisioning_intent USING btree (origin_intent_id) WHERE (operation = ''send_wa_reenroll''::text)',
+    'CREATE UNIQUE INDEX uqp_idp_intent_account_id_create_user ON app.idp_provisioning_intent USING btree (account_id) WHERE (operation = ''create_user''::text)'])));
 SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent_status_event: index persis pk, uq (niat, versi), uq (niat, versi, to_status)',
   ARRAY(SELECT pg_temp.uji_indeks('app.idp_provisioning_intent_status_event', ARRAY[
     'CREATE UNIQUE INDEX pk_idp_provisioning_intent_status_event ON app.idp_provisioning_intent_status_event USING btree (id)',
@@ -273,6 +274,14 @@ SELECT pg_temp.uji_boleh('ADR-030 adopsi idp_subject dan naik ke pending_activat
   'UPDATE app.account SET idp_subject = ''sub-hr-2'', status = ''pending_activation'', status_changed_at = now() WHERE id = ''00000000-0000-7000-8000-00000000a011'' AND status = ''pending_provisioning''', 1);
 SELECT pg_temp.uji_boleh('ADR-030 rs_api INSERT niat create_user (hr_self_registration, korporat)', 'rs_api',
   'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b001'', ''00000000-0000-7000-8000-00000000a010'', ''korporat'', ''create_user'', ''hr_self_registration'', ''00000000-0000-7000-8000-00000000c001'')', 1);
+-- A32-T14 perbaikan review B3-B4 (review keamanan M-1, KEPUTUSAN-1045): satu niat create_user per akun; niat kedua
+-- (akun dikembalikan ke pending_provisioning oleh rs_app yang diretas) ditolak indeks untuk semua role.
+SELECT pg_temp.uji_tolak('A32-T14 NEG niat create_user kedua untuk akun yang sama (23505, rs_api)', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b00e'', ''00000000-0000-7000-8000-00000000a010'', ''korporat'', ''create_user'', ''hr_invitation'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23505', 'uqp_idp_intent_account_id_create_user');
+SELECT pg_temp.uji_tolak('A32-T14 NEG niat create_user kedua untuk akun yang sama (pemilik; indeks, bukan hak)', 'rs_migration',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b00e'', ''00000000-0000-7000-8000-00000000a010'', ''korporat'', ''create_user'', ''hr_self_registration'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23505', 'uqp_idp_intent_account_id_create_user');
 SELECT pg_temp.uji_boleh('ADR-030 niat send_activation dengan niat asal akun yang sama', 'rs_api',
   'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b002'', ''00000000-0000-7000-8000-00000000a010'', ''korporat'', ''send_activation'', ''hr_self_registration'', ''00000000-0000-7000-8000-00000000b001'', ''00000000-0000-7000-8000-00000000c001'')', 1);
 SELECT pg_temp.uji_tolak('ADR-030 NEG niat asal milik akun lain (FK komposit)', 'rs_api',
@@ -417,6 +426,10 @@ SELECT pg_temp.uji_tolak('A32-T14 NEG from_status palsu (bukan to_status pendahu
   $q$INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id)
        VALUES ('00000000-0000-7000-8000-00000000d012', '00000000-0000-7000-8000-00000000b00d', 2, 'approved', 'succeeded', 'system', '00000000-0000-7000-8000-00000000c001')$q$,
   '23514', '^ck_idp_intent_event_version_chain:');
+-- Catatan (review kode B0-B2 ulang R3): VALUES banyak baris ini bergantung pada urutan pemrosesan baris oleh
+-- PostgreSQL; trigger BEFORE baris v3 melihat v2 karena v2 diproses lebih dulu di perintah yang sama, dan urutan itu
+-- tidak dijamin dokumentasi (SRC-1730: "the ordering of these change events is not in general predictable"). Bila
+-- urutan berubah, v3 ditolak ck_idp_intent_event_version_chain (gagal-tertutup), dan test ini perlu dipecah per baris.
 SELECT pg_temp.uji_boleh('A32-T14 riwayat b00d v2, v3 pending (rantai sah, satu pernyataan)', 'rs_api',
   $q$INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id)
        VALUES ('00000000-0000-7000-8000-00000000d012', '00000000-0000-7000-8000-00000000b00d', 2, 'pending', 'pending', 'system', '00000000-0000-7000-8000-00000000c001'),

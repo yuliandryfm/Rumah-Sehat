@@ -548,7 +548,8 @@ async fn create_user_adopts_after_crash_and_lease_loss_without_duplicates() {
     let job_a = env.claim_as(&a, &env.claim_clock).await.unwrap();
     let created = env
         .admin
-        .create_user(IdpRealm::Korporat, &mail, p.intent_id, &SystemClock)
+        .job(&SystemClock, None)
+        .create_user(IdpRealm::Korporat, &mail, p.intent_id)
         .await
         .unwrap();
     let CreateOutcome::Created(kc_id) = created else {
@@ -769,7 +770,8 @@ async fn activation_and_orphan_deletion_refuse_credentialed_or_foreign_users() {
         let p = env.register(&mail, IntentPurpose::HrInvitation).await;
         let orphan = match env
             .admin
-            .create_user(IdpRealm::Korporat, &mail, p.intent_id, &SystemClock)
+            .job(&SystemClock, None)
+            .create_user(IdpRealm::Korporat, &mail, p.intent_id)
             .await
             .unwrap()
         {
@@ -1026,7 +1028,7 @@ async fn unknown_job_kinds_and_foreign_payloads_fail_without_keycloak_calls() {
 // pemberitahuan pemulihan dibaca dari Keycloak hanya bila pengguna `idp_subject` dibuat niat `create_user` sukses akun
 // ini. `idp_subject` ditukar ke pengguna akun lain, atribut `rs_intent_id` diganti/digandakan/dihapus, akun tanpa
 // `idp_subject` = NotBound; pengguna hilang = Missing; Keycloak 503 = Unavailable; `app.account.email` tidak dipakai.
-// Merah dulu: cadangan/review/a32t14-2-b4-terikat-merah.log
+// Merah dulu: cadangan/review/a32t14-2-b4-kontrak-merah.log
 #[tokio::test]
 async fn bound_email_requires_the_creating_intent_binding() {
     let _g = SERIAL.lock().await;
@@ -1148,4 +1150,61 @@ async fn bound_email_requires_the_creating_intent_binding() {
             .err(),
         Some(BoundEmailError::NotBound)
     );
+}
+
+// trace: review keamanan B3-B4 M-1, KEPUTUSAN-1045, KEPUTUSAN-986 (NEGATIF, H `api` diretas): `rs_app` mengembalikan
+// akun HR yang sudah disediakan ke `pending_provisioning` tanpa `idp_subject` dengan email penyerang lalu mencatat niat
+// `create_user` kedua. Database menolak niat kedua (23505 `uqp_idp_intent_account_id_create_user`), sehingga worker
+// tidak pernah membuat pengguna Keycloak kedua dan `bound_email` tetap menunjuk pengguna niat pembuat pertama.
+// Merah dulu: cadangan/review/a32t14-3-m1-merah.log
+#[tokio::test]
+async fn a_second_create_user_intent_cannot_redirect_the_bound_email() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let mail = email("pemilik-m1");
+    let p = env.register(&mail, IntentPurpose::HrInvitation).await;
+    let kc = env.provision(&p).await;
+    env.cancel_queued_idp_jobs().await;
+    let attacker = email("penyerang-m1");
+    sqlx::query(
+        "UPDATE app.account SET status = 'pending_provisioning', idp_subject = NULL, email = $1 WHERE id = $2",
+    )
+    .bind(&attacker)
+    .bind(p.account_id)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let second = env
+        .record(
+            p.account_id,
+            IdpRealm::Korporat,
+            IdpJobKind::CreateUser,
+            IntentPurpose::HrInvitation,
+        )
+        .await;
+    assert_eq!(
+        second,
+        Err(IntentError::Repo(IntentRepoError::Database(Some(
+            "23505".to_string()
+        )))),
+        "niat create_user kedua untuk akun yang sama"
+    );
+    assert_eq!(
+        env.kc.count("POST", USERS),
+        1,
+        "tidak ada pengguna Keycloak kedua"
+    );
+    // Akun dipulihkan ke pengikatan semula: alamat tetap dari pengguna niat pembuat pertama.
+    sqlx::query(
+        "UPDATE app.account SET status = 'pending_activation', idp_subject = $1 WHERE id = $2",
+    )
+    .bind(&kc)
+    .bind(p.account_id)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let got = bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+        .await
+        .unwrap();
+    assert_eq!(got.expose(), &mail);
 }

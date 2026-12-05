@@ -10,7 +10,7 @@
 
 use super::domain::IdpRealm;
 use super::idp_worker_client::{
-    HTTP_SENDS_PER_ADMIN_CALL, MAX_ADMIN_CALLS_PER_JOB, MAX_IN_JOB_WAIT_SECS,
+    HTTP_SENDS_PER_ADMIN_CALL, LEASE_MARGIN_SECS, MAX_ADMIN_CALLS_PER_JOB, MAX_IN_JOB_WAIT_SECS,
 };
 use super::keycloak::{KeycloakAddress, RealmCredential};
 use foundation::Sensitive;
@@ -113,20 +113,25 @@ pub struct IdpWorkerConfig {
     /// `IDP_WORKER_BATCH_SIZE` (bawaan 1: platform-jobs memberi satu sewa untuk seluruh batch, TD-14).
     pub batch_size: IdpBatchSize,
     /// `IDP_WORKER_LEASE_SECS` (bawaan 600); wajib ≥ batch × ([`MAX_ADMIN_CALLS_PER_JOB`] ×
-    /// [`HTTP_SENDS_PER_ADMIN_CALL`] × batas waktu + [`MAX_IN_JOB_WAIT_SECS`]), selain itu start gagal (review T1
-    /// ADR-030 catatan 3; A32-T14 B4: reset faktor WhatsApp 12 panggilan + jeda percobaan ulang logout).
+    /// [`HTTP_SENDS_PER_ADMIN_CALL`] × batas waktu + [`MAX_IN_JOB_WAIT_SECS`]) + [`LEASE_MARGIN_SECS`], selain itu
+    /// start gagal (review T1 ADR-030 catatan 3; A32-T14 B4: reset faktor WhatsApp 12 panggilan + jeda percobaan ulang
+    /// logout; review keamanan B3-B4 L-3: margin sewa).
     pub lease_secs: u32,
 }
 
 /// Satu sewa platform-jobs menutup seluruh batch: sewa harus lebih lama dari batch × (panggilan Admin REST
 /// terbanyak per job × pengiriman HTTP per panggilan × batas waktu + jeda terlama di dalam job), supaya job tidak
 /// diambil worker lain selagi panggilan Keycloak-nya masih berjalan.
+/// Ditambah [`LEASE_MARGIN_SECS`] (review keamanan B3-B4 L-3): penjaga runtime [`super::idp_worker_client::IdpAdminCalls`]
+/// menolak panggilan yang tidak lagi muat sebelum akhir sewa dikurangi margin ini.
 fn lease_covers_batch(lease_secs: u32, batch_size: u16, timeout_secs: u64) -> bool {
     let per_job = MAX_ADMIN_CALLS_PER_JOB
         .saturating_mul(HTTP_SENDS_PER_ADMIN_CALL)
         .saturating_mul(timeout_secs)
         .saturating_add(MAX_IN_JOB_WAIT_SECS);
-    let worst = u64::from(batch_size).saturating_mul(per_job);
+    let worst = u64::from(batch_size)
+        .saturating_mul(per_job)
+        .saturating_add(LEASE_MARGIN_SECS);
     u64::from(lease_secs) >= worst
 }
 
@@ -343,20 +348,27 @@ mod tests {
             IdpWorkerConfig::load(&EnvSource::from_pairs([("IDP_WORKER_LEASE_SECS", "300")]))
                 .is_err()
         );
-        // Batas tepat: 7 job x (12 panggilan x 4 pengiriman x 10 detik + 14 detik) = 3458 detik.
+        // Batas tepat: 7 job x (12 panggilan x 4 pengiriman x 10 detik + 14 detik) + margin 30 detik = 3488 detik
+        // (review keamanan B3-B4 L-3; merah dulu: cadangan/review/a32t14-3-l3-merah.log).
+        assert_eq!(LEASE_MARGIN_SECS, 30);
         let ok = IdpWorkerConfig::load(&EnvSource::from_pairs([
             ("IDP_WORKER_BATCH_SIZE", "7"),
-            ("IDP_WORKER_LEASE_SECS", "3458"),
+            ("IDP_WORKER_LEASE_SECS", "3488"),
         ]))
         .unwrap();
         assert_eq!(ok.batch_size(), 7);
-        assert!(
-            IdpWorkerConfig::load(&EnvSource::from_pairs([
-                ("IDP_WORKER_BATCH_SIZE", "7"),
-                ("IDP_WORKER_LEASE_SECS", "3457"),
-            ]))
-            .is_err()
-        );
+        for short in ["3487", "3458"] {
+            assert!(
+                IdpWorkerConfig::load(&EnvSource::from_pairs([
+                    ("IDP_WORKER_BATCH_SIZE", "7"),
+                    ("IDP_WORKER_LEASE_SECS", short),
+                ]))
+                .is_err(),
+                "{short}"
+            );
+        }
+        // Satu job reset: 494 + 30 = 524 detik; bawaan 600 tetap cukup.
+        assert!(lease_covers_batch(524, 1, 10) && !lease_covers_batch(523, 1, 10));
     }
 
     #[test]

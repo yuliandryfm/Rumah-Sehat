@@ -1,6 +1,6 @@
 {
-  "keterangan": "Kontrak Admin REST reset faktor WhatsApp worker IdP realm korporat (A32-T14 B4, KEPUTUSAN-992, KEPUTUSAN-987; rancangan A32-T14 Revisi 1 §2.5; review keamanan S-2). Dibaca test Rust apps/rs-backend/tests/identity_idp_reset_client.rs (klien IdpUserAdmin terhadap server tiruan) dan kelak keycloak-check dengan token worker (B7a). Endpoint dan status dari kode sumber Keycloak 26.8.2 (SRC-1721 UserResource, SRC-1724 AttackDetectionResource). Mengubah berkas ini = mengubah kontrak T1 (review keamanan).",
-  "versi": 1,
+  "keterangan": "Kontrak Admin REST reset faktor WhatsApp worker IdP realm korporat (A32-T14 B4, KEPUTUSAN-992, KEPUTUSAN-987; rancangan A32-T14 Revisi 1 §2.5; review keamanan S-2). Dibaca test Rust apps/rs-backend/tests/identity_idp_reset_client.rs (klien IdpUserAdmin terhadap server tiruan) dan kelak keycloak-check dengan token worker (B7a). Endpoint dan status dari kode sumber Keycloak 26.8.2 (SRC-1721 UserResource, SRC-1724 AttackDetectionResource). Versi 2 (perbaikan review keamanan B3-B4 L-1, L-2): `atribut_terlarang` = nama field puncak yang tidak boleh ada di peta `attributes` badan PUT; `delete_credential` hanya untuk kredensial bertipe `jenis_kredensial` (RecoveryAuthnCodesCredentialModel.TYPE, SRC-623). Mengubah berkas ini = mengubah kontrak T1 (review keamanan).",
+  "versi": 2,
   "realm": "korporat",
   "atribut": {
     "niat_pembuat": "rs_intent_id",
@@ -10,6 +10,7 @@
   "badan_put_reset": {
     "kunci_puncak": ["attributes", "requiredActions"],
     "kunci_puncak_terlarang": ["enabled", "email", "emailVerified", "username", "firstName", "lastName", "credentials", "id"],
+    "atribut_terlarang": ["firstName", "lastName", "username", "email", "emailVerified", "enabled", "locale"],
     "requiredActions": []
   },
   "panggilan": [
@@ -17,7 +18,7 @@
     {"nama": "credentials", "metode": "GET", "path": "/admin/realms/{realm}/users/{id}/credentials", "status_sukses": 200, "maks_per_job": 1},
     {"nama": "put_reset_attributes", "metode": "PUT", "path": "/admin/realms/{realm}/users/{id}", "status_sukses": 204, "maks_per_job": 1},
     {"nama": "sessions", "metode": "GET", "path": "/admin/realms/{realm}/users/{id}/sessions", "status_sukses": 200, "maks_per_job": 2},
-    {"nama": "delete_credential", "metode": "DELETE", "path": "/admin/realms/{realm}/users/{id}/credentials/{credentialId}", "status_sukses": 204, "maks_per_job": 1},
+    {"nama": "delete_credential", "metode": "DELETE", "path": "/admin/realms/{realm}/users/{id}/credentials/{credentialId}", "status_sukses": 204, "maks_per_job": 1, "jenis_kredensial": "recovery-authn-codes"},
     {"nama": "logout", "metode": "POST", "path": "/admin/realms/{realm}/users/{id}/logout", "status_sukses": 204, "maks_per_job": 4},
     {"nama": "brute_force_status", "metode": "GET", "path": "/admin/realms/{realm}/attack-detection/brute-force/users/{id}", "status_sukses": 200, "maks_per_job": 1}
   ]
