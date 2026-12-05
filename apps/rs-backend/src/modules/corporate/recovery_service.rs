@@ -71,7 +71,7 @@ const TOKEN_BYTES: usize = 32;
 pub(super) const TOKEN_CHARS: usize = 43;
 
 /// Alasan riwayat status pembatalan oleh pemilik lewat token (tidak dihitung kuota).
-const OWNER_TOKEN_REASON: &str = "owner_token";
+pub(super) const OWNER_TOKEN_REASON: &str = "owner_token";
 
 /// Nama event log (pesan `tracing`) yang dipakai aturan peringatan TD-240; jangan diganti tanpa memperbarui TD-240.
 /// Galat sesudah percabangan akun pada pengajuan publik (jawaban tetap 202, rancangan R2.3).

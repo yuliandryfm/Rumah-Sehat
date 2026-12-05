@@ -26,7 +26,7 @@ use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::corporate::api::{
     CorporateRecoveryServices, DAILY_EXECUTION_LIMIT, RecoveryTimings, RecoveryWorker,
-    RecoveryWorkerSettings, record_recovery_flag_state, recovery_round,
+    RecoveryWorkerSettings, issue_cancel_token, record_recovery_flag_state, recovery_round,
 };
 use rs_backend::rate_limit::RateBudget;
 use serde_json::{Value, json};
@@ -971,9 +971,262 @@ async fn reject_close_and_cancel_follow_the_status_rules() {
     }
 }
 
+/// Jawaban atau pembatalan oleh HR lewat member area korporat (autentikasi 10 detik lalu).
+async fn hr_post(w: &World, hr: &Hr, path: &str, body: Option<Value>) -> Resp {
+    let h = format!(
+        "Authorization: Bearer {}",
+        token_with_auth_time(
+            &w.keys.korporat,
+            KORPORAT_ISS,
+            KORPORAT_AUD,
+            &hr.subject,
+            Some(SystemClock.now().unix_timestamp() - 10),
+        )
+    );
+    match body {
+        None => common::request(w.addr, "POST", path, &[&h]).await,
+        Some(b) => common::request_json(w.addr, "POST", path, &[&h], &b).await,
+    }
+}
+
+/// Seluruh antrean untuk `query` (tanpa `limit`/`cursor`), mengikuti cursor sampai habis; setiap halaman diperiksa
+/// envelope-nya terhadap OpenAPI.
+async fn queue_all(w: &World, who: &Staff, query: &str, limit: u32) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let sep = if query.is_empty() { "" } else { "&" };
+        let mut path = format!("{BASE}?{query}{sep}limit={limit}");
+        if let Some(c) = &cursor {
+            path.push_str(&format!("&cursor={c}"));
+        }
+        let r = w.call(who, "GET", &path, None).await;
+        common::assert_envelope("GET", BASE, &r);
+        assert_eq!(r.status, 200, "{path}: {}", r.body);
+        let j = r.json();
+        out.extend(j["data"]["items"].as_array().unwrap().iter().cloned());
+        if j["data"]["has_more"] != true {
+            break;
+        }
+        cursor = Some(j["data"]["next_cursor"].as_str().unwrap().to_owned());
+    }
+    out
+}
+
+fn ids_in(items: &[Value], mine: &[Uuid]) -> Vec<String> {
+    let mine: Vec<String> = mine.iter().map(|u| u.hyphenated().to_string()).collect();
+    items
+        .iter()
+        .filter_map(|i| i["request_id"].as_str())
+        .filter(|id| mine.iter().any(|m| m == id))
+        .map(str::to_owned)
+        .collect()
+}
+
+// trace: TD-251, rancangan A32-T15 K-10 dan P6a, R2.2/F15 (tanda "perlu diselidiki"), ADR-032 7.3 (pembatalan
+// menandai akun), KEPUTUSAN-954, -964, -1044: `investigate=true` hanya mengembalikan permintaan yang kode alasan
+// terakhirnya penolakan rekan, pembatalan rekan, atau pembatalan pemilik (token/sesi); dapat digabung dengan status;
+// urutan dan cursor sama; nilai selain true/false = 422; tanpa isian pemohon
+#[tokio::test]
+async fn investigate_filter_returns_only_requests_whose_last_reason_marks_them_for_investigation() {
+    let w = world().await;
+    let cs = w.staff(&["customer_service"]).await;
+    let verifier = w.staff(&["verifier"]).await;
+    // Satu perusahaan per permintaan (batas permintaan terbuka per perusahaan), pemilik dan rekan di perusahaan itu.
+    let mut owners = Vec::new();
+    let mut ids = Vec::new();
+    for _ in 0..7 {
+        let client = w.client().await;
+        let (owner, peer) = (w.hr(client).await, w.hr(client).await);
+        let id = w.recorded(&cs, &owner).await;
+        owners.push((owner, peer));
+        ids.push(id);
+    }
+    let [
+        peer_rejected,
+        owner_session,
+        peer_cancelled,
+        owner_token,
+        staff_cancelled,
+        verifier_rejected,
+        open,
+    ] = <[Uuid; 7]>::try_from(ids.clone()).unwrap();
+    let r = hr_post(
+        &w,
+        &owners[0].1,
+        &format!("/v1/corporate/access-recovery-requests/{peer_rejected}/peer-responses"),
+        Some(json!({ "response": "reject" })),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = hr_post(
+        &w,
+        &owners[1].0,
+        &format!("/v1/corporate/access-recovery-requests/{owner_session}/cancel"),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = hr_post(
+        &w,
+        &owners[2].1,
+        &format!("/v1/corporate/access-recovery-requests/{peer_cancelled}/cancel"),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let token = {
+        let mut tx = w.app.begin().await.unwrap();
+        let now = SystemClock.now();
+        let t = issue_cancel_token(&mut tx, owner_token, now, now + time::Duration::days(7))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        t.expose().to_owned()
+    };
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        "/v1/public/corporate-access-recovery-cancellations",
+        &[],
+        &json!({ "token": token }),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        w.act(&cs, staff_cancelled, "cancel", None).await.status,
+        200
+    );
+    let r = w
+        .act(
+            &verifier,
+            verifier_rejected,
+            "reject",
+            Some(json!({ "reason": "identity_mismatch" })),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    for (id, reason) in [
+        (peer_rejected, Some("peer_rejected")),
+        (owner_session, Some("owner_session")),
+        (peer_cancelled, Some("peer_cancelled")),
+        (owner_token, Some("owner_token")),
+        (staff_cancelled, Some("staff_cancelled")),
+        (verifier_rejected, Some("identity_mismatch")),
+        (open, None),
+    ] {
+        assert_eq!(last_reason(&w, id).await.as_deref(), reason, "{id}");
+    }
+    let s = |u: &[Uuid]| -> Vec<String> { u.iter().map(|x| x.hyphenated().to_string()).collect() };
+
+    // Positif: tepat empat permintaan bertanda selidiki milik test ini, urut (updated_at, request_id) naik.
+    let all = queue_all(&w, &verifier, "investigate=true", 100).await;
+    let mut expected = s(&[peer_rejected, owner_session, peer_cancelled, owner_token]);
+    let got = ids_in(&all, &ids);
+    let mut sorted = got.clone();
+    sorted.sort();
+    expected.sort();
+    assert_eq!(sorted, expected);
+    // NEGATIF: tidak satu pun butir (dari test mana pun) membawa kode alasan di luar himpunan K-10.
+    for i in &all {
+        let code = i["last_reason_code"].as_str().unwrap_or("<null>");
+        assert!(
+            [
+                "peer_rejected",
+                "peer_cancelled",
+                "owner_token",
+                "owner_session"
+            ]
+            .contains(&code),
+            "{code}"
+        );
+    }
+    // Urutan dan cursor sama: halaman berisi satu butir menghasilkan urutan identik tanpa duplikat.
+    let paged = queue_all(&w, &cs, "investigate=true", 1).await;
+    let paged_ids: Vec<&str> = paged
+        .iter()
+        .filter_map(|i| i["request_id"].as_str())
+        .collect();
+    let all_ids: Vec<&str> = all
+        .iter()
+        .filter_map(|i| i["request_id"].as_str())
+        .collect();
+    assert_eq!(paged_ids, all_ids);
+    let mut keys: Vec<(String, String)> = all
+        .iter()
+        .map(|i| {
+            (
+                i["updated_at"].as_str().unwrap().to_owned(),
+                i["request_id"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let before = keys.clone();
+    keys.sort();
+    assert_eq!(keys, before, "urut (updated_at, request_id) naik");
+
+    // Digabung status: dibatalkan + selidiki = tiga pembatalan; ditolak + selidiki = penolakan rekan saja.
+    let mut c = ids_in(
+        &queue_all(&w, &cs, "investigate=true&status=cancelled", 100).await,
+        &ids,
+    );
+    c.sort();
+    let mut e = s(&[owner_session, peer_cancelled, owner_token]);
+    e.sort();
+    assert_eq!(c, e);
+    assert_eq!(
+        ids_in(
+            &queue_all(&w, &cs, "status=rejected&investigate=true", 100).await,
+            &ids
+        ),
+        s(&[peer_rejected])
+    );
+    // investigate=false sama dengan tanpa saringan.
+    let mut f = ids_in(&queue_all(&w, &cs, "investigate=false", 100).await, &ids);
+    let mut n = ids_in(&queue_all(&w, &cs, "", 100).await, &ids);
+    f.sort();
+    n.sort();
+    let mut every = s(&ids);
+    every.sort();
+    assert_eq!(f, every);
+    assert_eq!(n, every);
+
+    // NEGATIF: nilai selain true/false, berulang, atau kosong → 422 tanpa data.
+    for q in [
+        "investigate=1",
+        "investigate=yes",
+        "investigate=TRUE",
+        "investigate=",
+        "investigate=true&investigate=false",
+    ] {
+        let r = w.call(&cs, "GET", &format!("{BASE}?{q}"), None).await;
+        common::assert_envelope("GET", BASE, &r);
+        assert_eq!(r.status, 422, "{q}: {}", r.body);
+    }
+    // NEGATIF: saringan tidak membocorkan isian pemohon atau email lengkap.
+    let r = w
+        .call(
+            &verifier,
+            "GET",
+            &format!("{BASE}?investigate=true&limit=100"),
+            None,
+        )
+        .await;
+    assert!(!r.body.contains("pancingan"));
+    for (owner, _) in &owners {
+        assert!(!r.body.contains(&owner.email));
+    }
+}
+
 fn endpoints(id: Uuid) -> Vec<(&'static str, String, Option<Value>)> {
     vec![
         ("GET", BASE.to_owned(), None),
+        // TD-251 (KEPUTUSAN-1044): saringan selidiki tidak mengubah kebijakan peran antrean.
+        (
+            "GET",
+            format!("{BASE}?investigate=true&status=cancelled"),
+            None,
+        ),
         (
             "POST",
             BASE.to_owned(),
@@ -1061,7 +1314,10 @@ async fn backoffice_recovery_routes_refuse_other_realms_roles_and_unknown_ids() 
             assert_eq!(r.status, 403, "Verifikator {m} {path}: {}", r.body);
         }
     }
-    for (m, path, body) in endpoints(id).into_iter().skip(2) {
+    for (m, path, body) in endpoints(id)
+        .into_iter()
+        .filter(|(_, p, _)| p.starts_with(&format!("{BASE}/")))
+    {
         let who = if path.ends_with("claim") || path.ends_with("verifications") {
             &cs
         } else {

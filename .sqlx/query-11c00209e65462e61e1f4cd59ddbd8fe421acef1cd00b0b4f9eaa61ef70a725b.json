@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.request_id, s.status, s.updated_at, r.created_at, r.channel, s.hr_account_id, s.corporate_client_id, c.legal_name, (SELECT e.reason_code FROM app.corporate_access_recovery_request_status_event e WHERE e.request_id = s.request_id ORDER BY e.version DESC LIMIT 1) AS last_reason_code FROM app.corporate_access_recovery_request_state s JOIN app.corporate_access_recovery_request r ON r.id = s.request_id JOIN app.corporate_client c ON c.id = s.corporate_client_id WHERE ($1::text IS NULL OR s.status = $1) AND ($2::timestamptz IS NULL OR (s.updated_at, s.request_id) > ($2, $3::uuid)) ORDER BY s.updated_at, s.request_id LIMIT $4",
+  "query": "SELECT q.request_id AS \"request_id!\", q.status AS \"status!\", q.updated_at AS \"updated_at!\", q.created_at AS \"created_at!\", q.channel AS \"channel!\", q.hr_account_id AS \"hr_account_id!\", q.corporate_client_id AS \"corporate_client_id!\", q.legal_name AS \"legal_name!\", q.last_reason_code FROM (SELECT s.request_id, s.status, s.updated_at, r.created_at, r.channel, s.hr_account_id, s.corporate_client_id, c.legal_name, (SELECT e.reason_code FROM app.corporate_access_recovery_request_status_event e WHERE e.request_id = s.request_id ORDER BY e.version DESC LIMIT 1) AS last_reason_code FROM app.corporate_access_recovery_request_state s JOIN app.corporate_access_recovery_request r ON r.id = s.request_id JOIN app.corporate_client c ON c.id = s.corporate_client_id WHERE ($1::text IS NULL OR s.status = $1) AND ($2::timestamptz IS NULL OR (s.updated_at, s.request_id) > ($2, $3::uuid))) q WHERE ($5::text[] IS NULL OR q.last_reason_code = ANY($5)) ORDER BY q.updated_at, q.request_id LIMIT $4",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "request_id",
+        "name": "request_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "status",
+        "name": "status!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "updated_at",
+        "name": "updated_at!",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "created_at",
+        "name": "created_at!",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -49,7 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "channel",
+        "name": "channel!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +60,7 @@
       },
       {
         "ordinal": 5,
-        "name": "hr_account_id",
+        "name": "hr_account_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -71,7 +71,7 @@
       },
       {
         "ordinal": 6,
-        "name": "corporate_client_id",
+        "name": "corporate_client_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -82,7 +82,7 @@
       },
       {
         "ordinal": 7,
-        "name": "legal_name",
+        "name": "legal_name!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -103,7 +103,8 @@
         "Text",
         "Timestamptz",
         "Uuid",
-        "Int8"
+        "Int8",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -118,5 +119,5 @@
       null
     ]
   },
-  "hash": "673d8d96bedd3d7aa2640be385b30b8c36863987747032204613867b9b406621"
+  "hash": "11c00209e65462e61e1f4cd59ddbd8fe421acef1cd00b0b4f9eaa61ef70a725b"
 }

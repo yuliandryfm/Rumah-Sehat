@@ -45,9 +45,9 @@ pub(super) const PEER_RESPONSE_ROUTE: &str =
 pub(super) const CANCEL_ROUTE: &str = "/v1/corporate/access-recovery-requests/{request_id}/cancel";
 
 const PEER_RESPONDED_ACTION: &str = "corporate_access_recovery_peer_responded";
-const PEER_REJECTED_REASON: &str = "peer_rejected";
-const OWNER_SESSION_REASON: &str = "owner_session";
-const PEER_CANCELLED_REASON: &str = "peer_cancelled";
+pub(super) const PEER_REJECTED_REASON: &str = "peer_rejected";
+pub(super) const OWNER_SESSION_REASON: &str = "owner_session";
+pub(super) const PEER_CANCELLED_REASON: &str = "peer_cancelled";
 /// Alasan E-04 gagal untuk rekan yang tidak memenuhi syarat saksi (tanpa rincian syarat yang gagal di respons).
 const PEER_NOT_ELIGIBLE: &str = "peer_not_eligible";
 

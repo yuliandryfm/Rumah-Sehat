@@ -2726,6 +2726,15 @@
             }
           },
           {
+            "name": "investigate",
+            "in": "query",
+            "description": "`true` = hanya permintaan yang perlu diselidiki: kode alasan riwayat status terakhirnya penolakan rekan,\npembatalan rekan, atau pembatalan pemilik (lewat tautan email atau member area). Dapat digabung dengan\n`status`; urutan dan cursor sama. Bawaan `false` (tanpa saringan).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "cursor",
             "in": "query",
             "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
