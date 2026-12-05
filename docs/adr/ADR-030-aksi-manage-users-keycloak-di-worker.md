@@ -1,6 +1,7 @@
 # ADR-030: Aksi Keycloak Admin REST yang membutuhkan `manage-users` hanya dijalankan proses `worker`, lewat niat dan job outbox dengan daftar jenis tertutup
 
 Status: **Diterima** (2026-11-22, `[USER]` Telegram "A"; `[KEPUTUSAN-302]`). Satu butir menunggu keputusan user: butir 4, jalur password pada pendaftaran mandiri (pasien US-101, HR US-1901). Lihat bagian "Butir yang menunggu keputusan user". Usulan revisi butir 3 (penghapusan pengguna Keycloak berkredensial untuk pendaftaran pasien kedaluwarsa) berstatus **Diusulkan**, bukan Diterima (bagian "Usulan revisi butir 3", P30-3).
+Catatan 2026-12-05: **diamandemen A32-T14 bagian B0** (bagian "Amandemen 2026-12-05" sebelum riwayat revisi): dua jenis job pemulihan akses HR (`idp_reset_wa_factor`, `idp_send_wa_reenroll`) yang sudah disetujui sebagai tabel amandemen di ADR-032 butir 7.3 `[USER]` KEPUTUSAN-920, ditambah perincian teknis dan peta izin admin event per jenis job (KEPUTUSAN-1028). Butir 1–11 tidak diubah. Status review amandemen: review keamanan T1 atas B0–B2 (e2953a8) **LULUS DENGAN CATATAN**, dengan butir "amandemen ADR-030 tidak memperluas kuasa" lulus; fact-check B0 (4006238) **TIDAK LULUS** dengan satu blokir pada KEPUTUSAN-994 dan catatan ADR-032, bukan pada isi amandemen ini. Blokir dan catatan non-blokir (lokasi SRC-1721, syarat `disabled == true`, rujukan KEPUTUSAN-1025) diperbaiki di perbaikan review B0–B2 dan menunggu fact-check ulang.
 Catatan 2026-11-30: **dipengaruhi CR-048** (`docs/backlog.md`). Amandemen ADR-032 untuk ADR ini (job `idp_reset_wa_factor`, `idp_send_wa_reenroll`, dan nomor belum terverifikasi di `idp_create_user`) akan berlaku juga untuk realm selain `korporat` bila CR-048 disetujui; isi ADR ini belum diubah.
 Mengubah: ADR-011 butir 2 (klien Admin REST backend), butir 6 (pendaftaran dan pembuatan akun), dan butir 8 (penonaktifan di Keycloak); ADR-027 butir 3 (klien Admin REST realm `korporat`, pendaftaran mandiri dengan kompensasi). Juga KEPUTUSAN-201 kolom "alternatif ditolak" dan `docs/07-klarifikasi-ac-fase-1.md` §2.7 butir 4 poin 2 (pembuatan akun asinkron ditolak), dengan syarat butir 4 ADR ini.
 Tidak mengubah: ADR-019 (topologi proses `api`/`realtime`/`worker` tetap), ADR-007 (antrean job di PostgreSQL dipakai apa adanya), ADR-009 (audit lewat outbox).
@@ -268,12 +269,70 @@ Status usulan: **Diusulkan** (F1-T50, review putaran 2, KEPUTUSAN-537). BELUM Di
 
 **Keputusan yang diminta dari user.** Setujui atau tolak penghapusan pengguna Keycloak berkredensial pada pendaftaran pasien kedaluwarsa dengan pengaman di atas. Bila ditolak, kode kembali ke "pengguna berkredensial tidak pernah dihapus" dan emailnya terblokir sampai dibersihkan manual (TD-76).
 
+## Amandemen 2026-12-05 (A32-T14 bagian B0): jenis job `idp_reset_wa_factor` dan `idp_send_wa_reenroll`
+
+**Status dan dasar.**
+- Dua jenis job ini sudah disetujui sebagai tabel "Amandemen ADR-030 (analisis ancaman)" di ADR-032 butir 7.3, bersama bagian pemulihan akses HR `[USER]` Telegram 2026-12-04 (KEPUTUSAN-920) `[DOK: adr/ADR-032-mfa-otp-whatsapp-korporat.md]`. Butir 3 ADR ini mensyaratkan revisi ADR dan review keamanan T1 untuk setiap jenis job baru. Bagian ini adalah revisi itu.
+- Teks butir 1 sampai 11 di atas **tidak diubah**. Bagian ini menambah dua baris pada daftar jenis butir 3, pengecualian sempit atas daftar larangannya, metode klien baru, dan peta izin admin event butir 9 (a).
+- Perincian teknis (badan PUT daftar izin, prasyarat riwayat niat, pencabutan per sesi, peta izin) berasal dari rancangan A32-T14 Revisi 1 dan review keamanan T1 atas rancangan itu (putusan LAYAK DENGAN PERUBAHAN, temuan S-1 sampai S-13) `[DOK: cadangan/review/a32t14-rancangan.md]` `[DOK: cadangan/review/a32t14-rancangan-review-keamanan.md]`. Perincian ini keputusan teknis, bukan keputusan bisnis baru, dan menjalani review keamanan serta fact-check bagian B0.
+- Prasyarat `enabled` tetap sama dengan tabel yang disetujui. Pelonggaran untuk buka kunci permanen **tidak** termasuk amandemen ini. Pelonggaran itu hanya mungkin lewat jawaban user atas UQ-3 (ditanyakan sesudah pengukuran B7b) dan akan menjadi revisi tersendiri (review S-3, S-7, S-10).
+
+**Tambahan daftar jenis job butir 3.**
+
+| Jenis | Panggilan Keycloak (urutan, tanpa transaksi DB terbuka selama HTTP) | Prasyarat yang diperiksa worker | Dampak bila `api` diretas lalu menyisipkan job jenis ini |
+| --- | --- | --- | --- |
+| `idp_reset_wa_factor` (operasi `reset_wa_factor`, tujuan `hr_access_recovery`, realm `korporat` saja) | 1. `GET users/{id}` (representasi awal, disimpan di memori untuk perbandingan) dan `GET users/{id}/credentials` (jenis dan ID saja). 2. `PUT users/{id}` dengan badan daftar izin: hanya peta `attributes` (semua atribut terkelola yang terlihat admin di langkah 1, dikurangi `rs_wa_phone` dan `rs_wa_phone_pending`, ditambah `rs_wa_reset_pending` = ID niat) dan `requiredActions: []`. Field puncak `enabled`, `email`, `emailVerified`, `username`, `firstName`, `lastName`, `credentials`, dan `id` tidak pernah dikirim (review S-2). 3. `GET users/{id}/sessions`, lalu pencatatan `session_revocation` per ID sesi dengan alasan `factor_reset` sebelum logout (KEPUTUSAN-1023). 4. `DELETE users/{id}/credentials/{credentialId}` hanya untuk kredensial bertipe kode pemulihan. 5. `POST users/{id}/logout`, dengan percobaan ulang cepat di dalam job. 6. Verifikasi: `GET users/{id}` dibandingkan penuh dengan langkah 1 (hanya tiga atribut di atas dan `requiredActions` yang boleh berbeda), dan `GET users/{id}/sessions` harus kosong | **Riwayat:** riwayat status append-only niat belum memuat status terminal, dan umur eksekusi ≤ 48 jam sejak `corporate_access_recovery_execution.created_at` (jam server) (KEPUTUSAN-1024). **Database:** niat terikat ke tepat satu permintaan pemulihan lewat tabel tautan eksekusi (KEPUTUSAN-985); permintaan berstatus `executed`; persetujuan dibuat ≥ masa tunggu yang lalu menurut jam server; penyetuju, pemverifikasi, dan pemohon berbeda berpasangan (review S-12); akun HR, keanggotaan yang tercatat, dan perusahaan masih aktif; email pemilik "dibuat" dan "disetujui" tercatat terkirim (KEPUTUSAN-1025). **Identitas:** atribut `rs_intent_id` pengguna Keycloak sama persis dengan ID niat `create_user` akun itu yang berhasil. Akun tanpa `rs_intent_id` tidak dapat dipulihkan worker (gagal-tertutup). **Keycloak:** pengguna ada di realm `korporat` dan `enabled == true`; `rs_wa_reset_pending` kosong, sama dengan niat ini (pengulangan), atau berisi niat lama yang sudah final (selain itu ditolak); batas harian lapis IdP 5 per 24 jam (jam server), terlampaui = ditunda. Prasyarat gagal = niat `rejected`, security log, nol panggilan tulis | Sama dengan tabel ADR-032 butir 7.3: faktor kedua beberapa akun terhapus (penolakan layanan dan penurunan sementara ke satu faktor). Pengambilalihan tetap menuntut mailbox pemilik dan password saat ini. Pemutaran ulang niat yang sudah berhasil ditolak trigger DB dan pemeriksaan riwayat (review S-1). Badan PUT tanpa `enabled` tidak menghapus catatan brute force dan tidak mengaktifkan kembali pengguna yang baru dinonaktifkan (review S-2). "Catatan jujur" ADR-032 tetap berlaku: rantai persetujuan palsu yang lengkap oleh `rs_app` masih mungkin sesudah 24 jam |
+| `idp_send_wa_reenroll` (operasi `send_wa_reenroll`, tujuan `hr_access_recovery`, realm `korporat` saja) | `PUT users/{id}/execute-actions-email` dengan aksi tetap di kode `["rs-wa-enroll"]` dan `lifespan` 86400 detik, tanpa `UPDATE_PASSWORD`, tanpa `redirect_uri` atau `client_id` dari muatan job maupun baris niat `[SRC-672]` | Niat ini wajib punya niat asal (`origin_intent_id`, CHECK DB) berupa niat `reset_wa_factor` akun yang sama yang berstatus `succeeded` (KEPUTUSAN-990); riwayat kedua niat lulus pemeriksaan status terminal (KEPUTUSAN-1024); `rs_wa_reset_pending` di Keycloak sama persis dengan ID niat asal; pengguna `enabled`; `rs_wa_phone` tidak ada. Alamat email tidak pernah diambil dari muatan: Keycloak mengirim ke alamat akun | Email aksi terkirim ke alamat pemilik yang sah. Tautan menuntut password saat ini sebelum nomor baru diikat (ADR-032 butir 7.3 langkah 2). Tidak ada pengambilalihan |
+
+**Larangan butir 3 sesudah amandemen.**
+- Tetap dilarang untuk semua jenis job: `reset-password`; mengubah email atau username; pemetaan peran, keanggotaan grup, dan impersonasi; resource selain `users`, kecuali pembacaan `GET attack-detection/brute-force/users/{id}` di bawah.
+- "Menghapus kredensial" hanya diizinkan untuk `idp_reset_wa_factor`, dan hanya kredensial bertipe kode pemulihan. Nama tipe kredensial itu di Keycloak 26.8.2 `[TIDAK DIKETAHUI]`, dibaca dari Keycloak saat build (rancangan A32-T14 §2.5 langkah 6).
+- "Mengubah atribut pengguna yang sudah ada" hanya diizinkan untuk `idp_reset_wa_factor`, terbatas pada `rs_wa_phone` dan `rs_wa_phone_pending` (dihapus), `rs_wa_reset_pending` (ditulis), dan pengosongan `requiredActions`.
+- Kedua jenis job tidak pernah mengirim `enabled`.
+
+**Metode klien Admin REST baru** (worker, modul identitas; arch-check butir 1 tetap berlaku).
+- Membaca representasi pengguna lengkap untuk perbandingan. Isinya tidak diuraikan ke tipe Rust selain fakta keberadaan; nomor dan email tidak pernah masuk `Debug` atau log.
+- `PUT users/{id}` dengan badan daftar izin di atas. Bentuk badan dibekukan di berkas kontrak bersama Rust dan `keycloak-check`; test menolak badan yang memuat kunci di luar daftar.
+- `GET users/{id}/credentials` dan `DELETE users/{id}/credentials/{credentialId}`.
+- `GET users/{id}/sessions`.
+- `GET attack-detection/brute-force/users/{id}` (status brute force, `requireView(user)`) `[SRC-1724]`. Dipakai pengukuran B7b. Apakah token `manage-users` worker lolos pemeriksaan itu `[TIDAK DIKETAHUI]`, diuji B7b.
+- `PUT users/{id}` dengan badan terpisah `{"enabled": true}` **tidak berlaku** sampai user menjawab UQ-3. Bila jawaban user menuntut cabang buka kunci permanen, cabang itu hanya berjalan bila keempat syarat review S-3 terpenuhi: `enabled == false`; status brute force `disabled == true` dan `failedLoginNotBefore` bernilai `Long.MAX_VALUE`; tidak ada niat `idp_disable_user` berhasil untuk akun itu; akun aplikasi aktif. Amandemen ini lalu direvisi lagi, karena prasyarat `enabled` yang disetujui berubah.
+
+**Perilaku Keycloak 26.8.2 yang menjadi dasar** (kode sumber resmi, dibaca ulang developer saat build).
+- `PUT users/{id}` tanpa peta `attributes` menggabungkan atribut lama (`putIfAbsent`). Dengan peta, `profile.update(rep.getAttributes() != null)` menghapus atribut yang tidak dikirim `[SRC-1721]`. Atribut read-only dilewati saat penghapusan, dan `email`/`username` tidak dihapus `[SRC-1722]`. Atribut tak terkelola read-only bila penyuntingannya tidak diizinkan `[SRC-1726]`.
+- `requiredActions` yang dikirim (tidak null) menghapus aksi tingkat pengguna yang tidak ada di daftar. `enabled: true` memanggil `removeUserLoginFailure`, dan pengguna yang terkunci permanen ikut dibersihkan (`cleanUpPermanentLockout`). Karena itu `enabled` tidak dikirim `[SRC-1721]`.
+- `POST users/{id}/logout` memanggil `setNotBeforeForUser`, lalu `backchannelLogout` atas sesi online pengguna. `DELETE credentials/{credentialId}` menuntut `requireManage`, ditambah `requireResetPassword` hanya untuk tipe password atau tanpa tipe `[SRC-1721]` `[SRC-842]`.
+
+**Peta izin admin event per jenis job (butir 9 (a))** `[KEPUTUSAN-1028]`.
+
+| Jenis job | Panggilan tulis yang diizinkan (metode dan path relatif realm) |
+| --- | --- |
+| `idp_create_user` | `POST users` |
+| `idp_send_activation` | `PUT users/{id}/execute-actions-email` |
+| `idp_disable_user` | `PUT users/{id}`, `POST users/{id}/logout` |
+| `idp_logout_user` | `POST users/{id}/logout` |
+| `idp_delete_orphan` | `DELETE users/{id}` |
+| `idp_reconcile` | Tidak ada (hanya baca) |
+| `idp_reset_wa_factor` | `PUT users/{id}`, `DELETE users/{id}/credentials/{credentialId}`, `POST users/{id}/logout` |
+| `idp_send_wa_reenroll` | `PUT users/{id}/execute-actions-email` |
+
+- Resource `credentials` hanya diizinkan untuk `idp_reset_wa_factor`. Admin event klien worker atas `credentials` tanpa catatan operasi reset yang cocok tetap memicu peringatan (butir 9 (a) dan (b)).
+- Peta (a) saja tidak membedakan `PUT users/{id}` milik `idp_disable_user` dari milik `idp_reset_wa_factor`. Pembedanya pencocokan catatan operasi worker (butir 9 (b)).
+- Nilai `operationType`, `resourcePath`, dan `authClient` untuk setiap baris tetap diamati lewat `scripts/keycloak-check.sh`, tidak diasumsikan (paragraf terakhir butir 9). Apakah panggilan baca (`GET`) juga menghasilkan admin event `[TIDAK DIKETAHUI]`, diamati di B7a.
+- Pemantauan butir 9 (b) belum ada di kode, padahal cakupan worker bertambah. Ini dicatat sebagai TD-260, blokir sebelum production (review S-9).
+
+**Test negatif tambahan** (dikerjakan di bagian pelaksana A32-T14, rancangan A32-T14 §9):
+- Pemutaran ulang: event status niat yang keluar dari `succeeded`, `rejected`, atau `failed` ditolak DB, begitu juga event yang melompati versi atau memalsukan `from_status` (KEPUTUSAN-1031) dan proyeksi status yang dimundurkan (KEPUTUSAN-1032). Niat `succeeded` yang diproyeksikan ulang lalu diberi job baru ditolak `intent_replayed` tanpa panggilan Keycloak.
+- Niat tanpa tautan eksekusi, dua niat untuk satu permintaan, niat milik akun lain, dan `send_wa_reenroll` tanpa niat asal ditolak (DB dan worker).
+- Badan PUT yang memuat `enabled`, `email`, `username`, atau `firstName` menggagalkan test kontrak. Pengguna terkunci sementara yang direset tidak kehilangan penghitung brute force.
+- Reenroll tanpa reset, dengan `rs_wa_reset_pending` milik niat lain, atau saat `rs_wa_phone` ada: `rejected`, tanpa email aksi.
 
 ## Riwayat revisi
 
 | Tanggal | Revisi | Sumber |
 | --- | --- | --- |
 | 2026-11-22 | Diterima: aksi `manage-users` dipindah ke `worker`, niat dan job tertutup, keadaan `pending_provisioning`, idempotensi, peringatan admin event, FGAP v2 opsional. Butir 4 menunggu P30-1 | `[USER]` Telegram "A" (KEPUTUSAN-302) |
-
 | 2026-11-22 | P30-1 diputuskan R1 (formulir pendaftaran mandiri tanpa password; password diatur lewat tautan aktivasi), P30-2 tampilan seragam `[USER]` (KEPUTUSAN-303) |
 | 2026-11-29 | **Diusulkan** (belum Diterima): revisi butir 3, penghapusan pengguna Keycloak berkredensial untuk pendaftaran pasien kedaluwarsa dengan pengaman butir 1 s.d. 5 (lihat "Usulan revisi butir 3"). Butuh persetujuan user dan review keamanan T1 | F1-T50 review putaran 2 (KEPUTUSAN-537) |
+| 2026-12-05 | Amandemen (bagian "Amandemen 2026-12-05"): jenis job `idp_reset_wa_factor` dan `idp_send_wa_reenroll` sesuai tabel amandemen ADR-032 butir 7.3 yang disetujui user, dengan prasyarat, badan PUT daftar izin, metode klien baru, pengecualian sempit atas larangan butir 3, dan peta izin admin event per jenis job. Prasyarat `enabled` tidak dilonggarkan. Teks butir 1–11 tidak diubah | `[USER]` KEPUTUSAN-920 (tabel amandemen ADR-032); rancangan A32-T14 Revisi 1 dan review keamanannya (S-1–S-13); KEPUTUSAN-1028 |
+| 2026-12-05 | Perbaikan sesudah review amandemen: review keamanan T1 B0–B2 (e2953a8) LULUS DENGAN CATATAN; fact-check B0 (4006238) TIDAK LULUS karena KEPUTUSAN-994 (catatan ADR-032), dikoreksi. Di bagian amandemen: syarat `disabled == true` ditambahkan ke syarat buka kunci (bila kelak dibuka UQ-3), rujukan KEPUTUSAN-1025 untuk syarat email pemilik terkirim, dan test negatif menyebut rantai versi riwayat serta proyeksi maju saja (KEPUTUSAN-1031, -1032). Isi kuasa job tidak berubah; menunggu fact-check ulang | Fact-check B0 B-1 dan catatan non-blokir; review keamanan K-1, K-2; KEPUTUSAN-994, -1031, -1032 |

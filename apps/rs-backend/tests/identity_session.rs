@@ -703,3 +703,59 @@ async fn resolver_ignores_soft_deleted_accounts_and_corrupt_cache_values() {
     );
     assert_eq!(get(addr, "/patient/v1/me", &t).await.code(), "2001");
 }
+
+/// A32-T14 B2 (KEPUTUSAN-1023, review keamanan S-4): worker mencatat pencabutan per sesi Keycloak sesudah reset
+/// faktor WhatsApp dengan alasan `factor_reset`; CHECK `ck_session_revocation_reason_code` menerimanya dan sesi itu
+/// langsung ditolak penjaga sesi.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factor_reset_revocation_is_recorded_and_enforced() {
+    let pool = app_pool().await;
+    let keys = keys();
+    let (id, sub) = new_account(&pool, "patient", "pasien", "active").await;
+    let base = now();
+    let clock = Arc::new(FixedClock::new(base));
+    let dir = AccountDirectory::new(
+        pool.clone(),
+        dead_valkey(),
+        clock.clone(),
+        Duration::from_secs(30),
+    );
+    let sid = format!("sid-{}", random_hex(6));
+    let mut conn = pool.acquire().await.unwrap();
+    dir.record_revocation(
+        &mut conn,
+        id,
+        &sid,
+        RevocationReason::FactorReset,
+        base + time::Duration::seconds(360),
+    )
+    .await
+    .expect("pencabutan factor_reset tercatat");
+    drop(conn);
+    let reason: String = sqlx::query_scalar(
+        "SELECT reason_code FROM app.session_revocation WHERE idp_session_id = $1",
+    )
+    .bind(&sid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(reason, "factor_reset");
+    assert_eq!(RevocationReason::FactorReset.as_str(), "factor_reset");
+    let ctx = context(&keys, "pasien", &sub, &sid).await;
+    assert!(dir.is_revoked(&ctx).await.unwrap(), "sesi tidak dicabut");
+    // Pencabutan per sid (review kode B1-B2 butir 5): sesi lain akun yang sama tidak ikut dicabut, dan hanya satu
+    // baris pencabutan yang tercatat untuk akun itu.
+    let other_sid = format!("sid-{}", random_hex(6));
+    let other = context(&keys, "pasien", &sub, &other_sid).await;
+    assert!(
+        !dir.is_revoked(&other).await.unwrap(),
+        "sesi lain akun yang sama ikut dicabut"
+    );
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM app.session_revocation WHERE account_id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, 1);
+}

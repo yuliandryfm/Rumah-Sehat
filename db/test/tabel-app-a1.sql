@@ -78,11 +78,12 @@ SELECT pg_temp.uji_nol('ADR-030 komentar kelas: idp_provisioning_intent T, _stat
                        ('idp_provisioning_intent_status_event', 'class:R module:identitas alias:idp_intent_event'),
                        ('idp_provisioning_intent_state', 'class:P module:identitas alias:idp_intent_state')) v(t, k)
          WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k));
-SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent: index persis pk, uq (id, account_id), ix (account_id, created_at)',
+SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent: index persis pk, uq (id, account_id), ix (account_id, created_at), uqp niat asal send_wa_reenroll (A32-T14, KEPUTUSAN-1033)',
   ARRAY(SELECT pg_temp.uji_indeks('app.idp_provisioning_intent', ARRAY[
     'CREATE UNIQUE INDEX pk_idp_provisioning_intent ON app.idp_provisioning_intent USING btree (id)',
     'CREATE UNIQUE INDEX uq_idp_provisioning_intent_id_account_id ON app.idp_provisioning_intent USING btree (id, account_id)',
-    'CREATE INDEX ix_idp_provisioning_intent_account_id_created_at ON app.idp_provisioning_intent USING btree (account_id, created_at)'])));
+    'CREATE INDEX ix_idp_provisioning_intent_account_id_created_at ON app.idp_provisioning_intent USING btree (account_id, created_at)',
+    'CREATE UNIQUE INDEX uqp_idp_intent_origin_intent_id_send_wa_reenroll ON app.idp_provisioning_intent USING btree (origin_intent_id) WHERE (operation = ''send_wa_reenroll''::text)'])));
 SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent_status_event: index persis pk, uq (niat, versi), uq (niat, versi, to_status)',
   ARRAY(SELECT pg_temp.uji_indeks('app.idp_provisioning_intent_status_event', ARRAY[
     'CREATE UNIQUE INDEX pk_idp_provisioning_intent_status_event ON app.idp_provisioning_intent_status_event USING btree (id)',
@@ -328,6 +329,147 @@ SELECT pg_temp.uji_tolak('ADR-030 NEG pekerja privasi membaca operasi niat', 'rs
   'SELECT operation FROM app.idp_provisioning_intent', '42501', 'permission denied for table idp_provisioning_intent');
 SELECT pg_temp.uji_tolak('ADR-030 NEG pekerja privasi membaca riwayat status niat', 'rs_privacy_worker_login',
   'SELECT * FROM app.idp_provisioning_intent_status_event', '42501', 'permission denied for table idp_provisioning_intent_status_event');
+-- A32-T14 B2 (KEPUTUSAN-1024, review keamanan S-1): status niat terminal final, ditegakkan trigger untuk semua
+-- jenis niat (skenario H-replay DB: rs_app diretas menyisipkan transisi keluar dari status terminal).
+-- tgtype 7 = ROW | BEFORE | INSERT.
+SELECT pg_temp.uji_nol('A32-T14 trigger status niat terminal final: BEFORE INSERT FOR EACH ROW, aktif, tanpa argumen, fungsi app.fn_idp_intent_event_terminal_final (KEPUTUSAN-1024)',
+  ARRAY(SELECT 'trigger tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_trigger g
+     WHERE g.tgrelid = 'app.idp_provisioning_intent_status_event'::regclass AND g.tgname = 'tg_idp_intent_event_terminal_final'
+       AND g.tgenabled = 'O' AND g.tgtype = 7 AND g.tgnargs = 0
+       AND g.tgfoid = to_regprocedure('app.fn_idp_intent_event_terminal_final()'))));
+SELECT pg_temp.uji_nol('A32-T14 fungsi status niat terminal final: plpgsql, SECURITY INVOKER, search_path tetap, milik rs_migration, EXECUTE hanya pemilik',
+  ARRAY(SELECT 'fungsi tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+     WHERE p.oid = to_regprocedure('app.fn_idp_intent_event_terminal_final()')
+       AND p.prorettype = 'trigger'::regtype AND NOT p.prosecdef
+       AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+       AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql')
+       AND p.proowner = 'rs_migration'::regrole AND p.proacl IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner))));
+SELECT pg_temp.uji_boleh('A32-T14 niat b001 pending -> succeeded (jalur sah)', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d005'', ''00000000-0000-7000-8000-00000000b001'', 2, ''pending'', ''succeeded'', ''system'', ''00000000-0000-7000-8000-00000000c001'')', 1);
+SELECT pg_temp.uji_boleh('A32-T14 proyeksi b001 succeeded v2', 'rs_api',
+  'UPDATE app.idp_provisioning_intent_state SET status = ''succeeded'', version = 2 WHERE idp_provisioning_intent_id = ''00000000-0000-7000-8000-00000000b001''', 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG H-replay: succeeded -> pending (rs_api)', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d006'', ''00000000-0000-7000-8000-00000000b001'', 3, ''succeeded'', ''pending'', ''system'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', '^ck_idp_intent_event_terminal_final:');
+SELECT pg_temp.uji_tolak('A32-T14 NEG H-replay: from_status berbohong (pending) sesudah succeeded tercatat (rs_worker)', 'rs_worker',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d006'', ''00000000-0000-7000-8000-00000000b001'', 3, ''pending'', ''pending'', ''system'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', '^ck_idp_intent_event_terminal_final:');
+SELECT pg_temp.uji_tolak('A32-T14 NEG H-replay: from_status berbohong ke hasil kedua (succeeded -> failed lewat pending)', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, reason_code, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d006'', ''00000000-0000-7000-8000-00000000b001'', 3, ''pending'', ''failed'', ''idp_unavailable'', ''system'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', '^ck_idp_intent_event_terminal_final:');
+SELECT pg_temp.uji_tolak('A32-T14 NEG pemilik pun ditolak (trigger, bukan hak)', 'rs_migration',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d006'', ''00000000-0000-7000-8000-00000000b001'', 3, ''succeeded'', ''pending'', ''system'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', '^ck_idp_intent_event_terminal_final:');
+SELECT pg_temp.uji_boleh('A32-T14 niat b002 v1 pending, lalu rejected (jalur sah)', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, reason_code, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d007'', ''00000000-0000-7000-8000-00000000b002'', 1, NULL, ''pending'', NULL, ''system'', ''00000000-0000-7000-8000-00000000c001''), (''00000000-0000-7000-8000-00000000d008'', ''00000000-0000-7000-8000-00000000b002'', 2, ''pending'', ''rejected'', ''idp_conflict'', ''system'', ''00000000-0000-7000-8000-00000000c001'')', 2);
+SELECT pg_temp.uji_tolak('A32-T14 NEG H-replay: rejected -> pending', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d009'', ''00000000-0000-7000-8000-00000000b002'', 3, ''rejected'', ''pending'', ''system'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', '^ck_idp_intent_event_terminal_final:');
+SELECT pg_temp.uji_boleh('A32-T14 niat b00b disable_user dengan riwayat v1 pending lalu failed (jalur sah)', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b00b'', ''00000000-0000-7000-8000-00000000a010'', ''korporat'', ''disable_user'', ''account_deactivation'', ''00000000-0000-7000-8000-00000000c001'')', 1);
+SELECT pg_temp.uji_boleh('A32-T14 riwayat b00b v1 pending, v2 failed', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, reason_code, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d00a'', ''00000000-0000-7000-8000-00000000b00b'', 1, NULL, ''pending'', NULL, ''system'', ''00000000-0000-7000-8000-00000000c001''), (''00000000-0000-7000-8000-00000000d00b'', ''00000000-0000-7000-8000-00000000b00b'', 2, ''pending'', ''failed'', ''idp_unavailable'', ''system'', ''00000000-0000-7000-8000-00000000c001'')', 2);
+SELECT pg_temp.uji_tolak('A32-T14 NEG H-replay: failed -> succeeded', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d00c'', ''00000000-0000-7000-8000-00000000b00b'', 3, ''failed'', ''succeeded'', ''system'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', '^ck_idp_intent_event_terminal_final:');
+SELECT pg_temp.uji_boleh('A32-T14 niat b00c disable_user dengan riwayat v1 pending saja', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b00c'', ''00000000-0000-7000-8000-00000000a010'', ''korporat'', ''disable_user'', ''account_deactivation'', ''00000000-0000-7000-8000-00000000c001'')', 1);
+SELECT pg_temp.uji_boleh('A32-T14 riwayat b00c v1 pending', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d00d'', ''00000000-0000-7000-8000-00000000b00c'', 1, NULL, ''pending'', ''system'', ''00000000-0000-7000-8000-00000000c001'')', 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG from_status terminal walau riwayat belum terminal (succeeded -> pending)', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d00e'', ''00000000-0000-7000-8000-00000000b00c'', 2, ''succeeded'', ''pending'', ''system'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', '^ck_idp_intent_event_terminal_final:');
+SELECT pg_temp.uji_boleh('A32-T14 niat b00c pending -> succeeded tetap boleh sesudah penolakan', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-00000000d00e'', ''00000000-0000-7000-8000-00000000b00c'', 2, ''pending'', ''succeeded'', ''system'', ''00000000-0000-7000-8000-00000000c001'')', 1);
+-- A32-T14 perbaikan review B0-B2 (review keamanan K-2, K-3; review DBA S1; KEPUTUSAN-1031): rantai versi ketat.
+-- Versi yang sudah ada diserahkan ke UQ/ON CONFLICT (AB-36), selain itu versi = max+1 dan from_status = to_status
+-- pendahulu; event pertama versi 1. Konkurensi lintas koneksi diuji apps/rs-backend/tests/identity_intent_history.rs.
+SELECT pg_temp.uji_boleh('A32-T14 ON CONFLICT DO NOTHING atas versi yang sudah ada sesudah terminal (b001 v2): 0 baris, bukan 23514 (AB-36 Lost)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, reason_code, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-00000000d010', '00000000-0000-7000-8000-00000000b001', 2, 'pending', 'failed', 'idp_unavailable', 'system', '00000000-0000-7000-8000-00000000c001')
+       ON CONFLICT ON CONSTRAINT uq_idp_intent_event_intent_id_version DO NOTHING$q$, 0);
+SELECT pg_temp.uji_tolak('A32-T14 NEG INSERT biasa atas versi yang sudah ada sesudah terminal: 23505 UQ, bukan 23514', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, reason_code, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-00000000d010', '00000000-0000-7000-8000-00000000b001', 2, 'pending', 'failed', 'idp_unavailable', 'system', '00000000-0000-7000-8000-00000000c001')$q$,
+  '23505', 'uq_idp_intent_event_intent_id_version');
+SELECT pg_temp.uji_boleh('A32-T14 niat b00d disable_user tanpa riwayat', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id)
+       VALUES ('00000000-0000-7000-8000-00000000b00d', '00000000-0000-7000-8000-00000000a010', 'korporat', 'disable_user', 'account_deactivation', '00000000-0000-7000-8000-00000000c001')$q$, 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG event pertama bukan versi 1 (rantai versi)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-00000000d011', '00000000-0000-7000-8000-00000000b00d', 2, 'pending', 'pending', 'system', '00000000-0000-7000-8000-00000000c001')$q$,
+  '23514', '^ck_idp_intent_event_version_chain:');
+SELECT pg_temp.uji_boleh('A32-T14 riwayat b00d v1 pending', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-00000000d011', '00000000-0000-7000-8000-00000000b00d', 1, NULL, 'pending', 'system', '00000000-0000-7000-8000-00000000c001')$q$, 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG versi melompat (v1 -> v3, rs_api)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-00000000d012', '00000000-0000-7000-8000-00000000b00d', 3, 'pending', 'succeeded', 'system', '00000000-0000-7000-8000-00000000c001')$q$,
+  '23514', '^ck_idp_intent_event_version_chain:');
+SELECT pg_temp.uji_tolak('A32-T14 NEG versi melompat oleh pemilik (trigger, bukan hak)', 'rs_migration',
+  $q$INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-00000000d012', '00000000-0000-7000-8000-00000000b00d', 3, 'pending', 'succeeded', 'system', '00000000-0000-7000-8000-00000000c001')$q$,
+  '23514', '^ck_idp_intent_event_version_chain:');
+SELECT pg_temp.uji_tolak('A32-T14 NEG from_status palsu (bukan to_status pendahulu, rs_worker)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-00000000d012', '00000000-0000-7000-8000-00000000b00d', 2, 'approved', 'succeeded', 'system', '00000000-0000-7000-8000-00000000c001')$q$,
+  '23514', '^ck_idp_intent_event_version_chain:');
+SELECT pg_temp.uji_boleh('A32-T14 riwayat b00d v2, v3 pending (rantai sah, satu pernyataan)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent_status_event (id, idp_provisioning_intent_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-00000000d012', '00000000-0000-7000-8000-00000000b00d', 2, 'pending', 'pending', 'system', '00000000-0000-7000-8000-00000000c001'),
+              ('00000000-0000-7000-8000-00000000d013', '00000000-0000-7000-8000-00000000b00d', 3, 'pending', 'pending', 'system', '00000000-0000-7000-8000-00000000c001')$q$, 2);
+-- A32-T14 perbaikan review B0-B2 (review keamanan K-1, KEPUTUSAN-1032): proyeksi hanya maju satu versi dari status
+-- non-terminal dan tidak berpindah niat. Setiap UPDATE NEG di bawah lolos FK komposit (riwayat versi sasaran ada),
+-- jadi hanya trigger yang menolak. b001 sudah succeeded v2 (di atas).
+SELECT pg_temp.uji_nol('A32-T14 trigger proyeksi maju saja: BEFORE UPDATE FOR EACH ROW, aktif, tanpa argumen, fungsi app.fn_idp_intent_state_forward_only (KEPUTUSAN-1032)',
+  ARRAY(SELECT 'trigger tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_trigger g
+     WHERE g.tgrelid = 'app.idp_provisioning_intent_state'::regclass AND g.tgname = 'tg_idp_intent_state_forward_only'
+       AND g.tgenabled = 'O' AND g.tgtype = 19 AND g.tgnargs = 0
+       AND g.tgfoid = to_regprocedure('app.fn_idp_intent_state_forward_only()'))));
+SELECT pg_temp.uji_nol('A32-T14 fungsi proyeksi maju saja: plpgsql, SECURITY INVOKER, search_path tetap, milik rs_migration, EXECUTE hanya pemilik',
+  ARRAY(SELECT 'fungsi tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+     WHERE p.oid = to_regprocedure('app.fn_idp_intent_state_forward_only()')
+       AND p.prorettype = 'trigger'::regtype AND NOT p.prosecdef
+       AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+       AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql')
+       AND p.proowner = 'rs_migration'::regrole AND p.proacl IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner))));
+SELECT pg_temp.uji_tolak('A32-T14 NEG K-1: proyeksi b001 succeeded v2 kembali ke pending v1 (rs_api)', 'rs_api',
+  $q$UPDATE app.idp_provisioning_intent_state SET status = 'pending', version = 1 WHERE idp_provisioning_intent_id = '00000000-0000-7000-8000-00000000b001'$q$,
+  '23514', '^ck_idp_intent_state_forward_only:');
+SELECT pg_temp.uji_tolak('A32-T14 NEG K-1: proyeksi b001 succeeded v2 kembali ke pending v1 (pemilik; trigger, bukan hak)', 'rs_migration',
+  $q$UPDATE app.idp_provisioning_intent_state SET status = 'pending', version = 1 WHERE idp_provisioning_intent_id = '00000000-0000-7000-8000-00000000b001'$q$,
+  '23514', '^ck_idp_intent_state_forward_only:');
+SELECT pg_temp.uji_boleh('A32-T14 proyeksi b00d v1 pending', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent_state (idp_provisioning_intent_id, status, version) VALUES ('00000000-0000-7000-8000-00000000b00d', 'pending', 1)$q$, 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG K-1: proyeksi melompat v1 -> v3 (rs_api)', 'rs_api',
+  $q$UPDATE app.idp_provisioning_intent_state SET version = 3 WHERE idp_provisioning_intent_id = '00000000-0000-7000-8000-00000000b00d'$q$,
+  '23514', '^ck_idp_intent_state_forward_only:');
+SELECT pg_temp.uji_tolak('A32-T14 NEG K-1: proyeksi versi tidak naik (rs_worker)', 'rs_worker',
+  $q$UPDATE app.idp_provisioning_intent_state SET updated_at = now() WHERE idp_provisioning_intent_id = '00000000-0000-7000-8000-00000000b00d'$q$,
+  '23514', '^ck_idp_intent_state_forward_only:');
+SELECT pg_temp.uji_tolak('A32-T14 NEG K-1: proyeksi berpindah niat (b00d -> b00c v2 succeeded, rs_api)', 'rs_api',
+  $q$UPDATE app.idp_provisioning_intent_state SET idp_provisioning_intent_id = '00000000-0000-7000-8000-00000000b00c', status = 'succeeded', version = 2 WHERE idp_provisioning_intent_id = '00000000-0000-7000-8000-00000000b00d'$q$,
+  '23514', '^ck_idp_intent_state_forward_only:');
+SELECT pg_temp.uji_tolak('A32-T14 NEG K-1: proyeksi berpindah niat (pemilik)', 'rs_migration',
+  $q$UPDATE app.idp_provisioning_intent_state SET idp_provisioning_intent_id = '00000000-0000-7000-8000-00000000b00c', status = 'succeeded', version = 2 WHERE idp_provisioning_intent_id = '00000000-0000-7000-8000-00000000b00d'$q$,
+  '23514', '^ck_idp_intent_state_forward_only:');
+SELECT pg_temp.uji_boleh('A32-T14 jalur project() tetap: b00d v1 -> v2 (rs_worker)', 'rs_worker',
+  $q$UPDATE app.idp_provisioning_intent_state SET status = 'pending', version = 2, updated_at = now() WHERE idp_provisioning_intent_id = '00000000-0000-7000-8000-00000000b00d' AND version = 1$q$, 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG K-1: proyeksi mundur v2 -> v1 (rs_api)', 'rs_api',
+  $q$UPDATE app.idp_provisioning_intent_state SET version = 1 WHERE idp_provisioning_intent_id = '00000000-0000-7000-8000-00000000b00d'$q$,
+  '23514', '^ck_idp_intent_state_forward_only:');
+-- A32-T14 B2 (KEPUTUSAN-1023, review keamanan S-4): alasan pencabutan sesudah reset faktor WhatsApp.
+SELECT pg_temp.uji_boleh('A32-T14 rs_worker mencatat pencabutan sesi alasan factor_reset', 'rs_worker',
+  'INSERT INTO app.session_revocation (id, account_id, idp_session_id, reason_code, expires_at) VALUES (''00000000-0000-7000-8000-00000000c003'', ''00000000-0000-7000-8000-00000000a002'', ''sid-3'', ''factor_reset'', now() + interval ''6 minutes'')', 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG alasan pencabutan tak dikenal (factor_changed)', 'rs_worker',
+  'INSERT INTO app.session_revocation (id, account_id, idp_session_id, reason_code, expires_at) VALUES (''00000000-0000-7000-8000-00000000c004'', ''00000000-0000-7000-8000-00000000a002'', ''sid-4'', ''factor_changed'', now() + interval ''6 minutes'')',
+  '23514', 'ck_session_revocation_reason_code');
 ROLLBACK;
 
 DO $$

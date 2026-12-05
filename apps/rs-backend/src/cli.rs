@@ -7,7 +7,7 @@
 use crate::access_audit::AuditDenialRecorder;
 use crate::app::{AppServices, AppState, build_router};
 use crate::config::{
-    ApiConfig, AuditRelayConfig, AuditVerifyConfig, EmailRelayConfig, OtpRelayConfig,
+    ApiConfig, AuditRelayConfig, AuditVerifyConfig, DeployEnv, EmailRelayConfig, OtpRelayConfig,
     OtpSenderKind, StaticCodeSource, WorkerConfig,
 };
 use crate::http_support::EnvelopeRenderer;
@@ -913,8 +913,7 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         Arc::clone(&clock),
     )
     .with_staff_nik_index(staff_nik_index);
-    let production =
-        config.files.object_storage.deployment == object_storage::Deployment::Production;
+    let production = config.deploy_env == DeployEnv::Production;
     let mut readiness: Vec<Arc<dyn ReadinessCheck>> =
         vec![Arc::new(DatabaseReadiness::new(pool.clone()))];
     // KEPUTUSAN-289: production tidak siap selama teks persetujuan yang berlaku masih draf.

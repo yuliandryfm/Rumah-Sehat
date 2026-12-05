@@ -166,8 +166,20 @@ impl FileStorageConfig {
     /// `OBJECT_STORAGE_SECRET_ACCESS_KEY` (rahasia), `OBJECT_STORAGE_BUCKET_PREFIX`; opsional
     /// `OBJECT_STORAGE_TIMEOUT_SECONDS`, `UPLOAD_SLOT_TTL_SECONDS`, `UPLOAD_METHOD` (`post`|`put`),
     /// `FILE_VALIDATION_CONCURRENCY`, `FILE_VALIDATION_QUEUE_TIMEOUT_SECONDS`.
+    ///
+    /// Hanya untuk test: proses produksi (`ApiConfig::load`) memakai [`Self::load_for`] dengan lingkungan yang sudah
+    /// diurai sekali (KEPUTUSAN-998). Fungsi ini tetap `pub` (bukan `#[cfg(test)]`) karena test integrasi di
+    /// `apps/rs-backend/tests/common/mod.rs` adalah crate terpisah yang tidak melihat item `cfg(test)` milik library.
+    /// Pengurai `Deployment` dan `config::DeployEnv` dijaga menerima dan menolak teks yang sama oleh test
+    /// `config::tests::deploy_env_maps_to_the_object_storage_deployment_for_every_value`.
     pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
-        let deployment: Deployment = env.required("DEPLOY_ENV")?;
+        Self::load_for(env, env.required("DEPLOY_ENV")?)
+    }
+
+    /// Seperti [`Self::load`], dengan lingkungan penerapan yang sudah diurai pemanggil. `ApiConfig` mengurai
+    /// `DEPLOY_ENV` sekali sebagai `config::DeployEnv` lalu menurunkan `Deployment` darinya (KEPUTUSAN-998), sehingga
+    /// pemeriksaan production dan object storage tidak dapat membaca lingkungan yang berbeda.
+    pub fn load_for(env: &EnvSource, deployment: Deployment) -> Result<Self, ConfigError> {
         let timeout: u64 = env.optional_or(
             "OBJECT_STORAGE_TIMEOUT_SECONDS",
             DEFAULT_OBJECT_STORAGE_TIMEOUT_SECONDS,

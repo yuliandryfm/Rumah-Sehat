@@ -22,7 +22,8 @@ use common::{
 use crypto::{Keyring, KeyringConfig, System};
 use foundation::{Clock, SystemClock, Uuid, new_id};
 use identity_support::TestKek;
-use observability::EnvSource;
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
+use observability::{EnvSource, LogLevel};
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::corporate::api::{
     CorporateRecoveryServices, DAILY_EXECUTION_LIMIT, RecoveryTimings, RecoveryWorker,
@@ -2116,9 +2117,11 @@ async fn worker_skips_execution_until_its_flag_state_is_recorded() {
     assert_eq!(wa_reset_intents(&w, owner.account_id).await, 1);
 }
 
-// trace: rancangan R2.8, review kode 07774a0 butir 2 (NEGATIF prasyarat): perusahaan tidak aktif, akun pemohon tidak
-// aktif, dan keanggotaan saksi J1 dicabut sebelum eksekusi = `cancelled` alasan `precondition_failed`, tanpa niat IdP,
-// job selesai tanpa percobaan ulang
+// trace: rancangan R2.8, review kode 07774a0 butir 2 dan catatan A, rancangan A32-T14 §7, KEPUTUSAN-1021 (NEGATIF
+// prasyarat): perusahaan tidak aktif, akun pemohon tidak aktif, keanggotaan pemohon dicabut, keanggotaan saksi J1
+// dicabut, dan akun saksi J1 tidak aktif sebelum eksekusi = `cancelled` alasan `precondition_failed`, tanpa niat
+// IdP, job selesai tanpa percobaan ulang. Setiap cabang dibedakan lewat alasan di log
+// `corporate_recovery_execute_precondition_failed` milik request_id-nya (penangkap TD-230)
 #[tokio::test]
 async fn worker_cancels_with_precondition_failed_for_inactive_company_requester_or_witness() {
     let _guard = WORKER_LOCK.lock().await;
@@ -2132,35 +2135,83 @@ async fn worker_cancels_with_precondition_failed_for_inactive_company_requester_
         .execute(&w.app)
         .await
         .unwrap();
+    let deactivate =
+        "UPDATE app.account SET status = 'inactive', status_changed_at = now() WHERE id = $1";
+    let revoke_member = "UPDATE app.corporate_member SET deleted_at = now(), delete_reason = 'uji keanggotaan dicabut' \
+          WHERE account_id = $1 AND deleted_at IS NULL";
     let (requester, _, requester_owner, _) = approved_j1(&w).await;
-    sqlx::query(
-        "UPDATE app.account SET status = 'inactive', status_changed_at = now() WHERE id = $1",
-    )
-    .bind(requester_owner.account_id)
-    .execute(&w.app)
-    .await
-    .unwrap();
+    sqlx::query(deactivate)
+        .bind(requester_owner.account_id)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    let (membership, _, membership_owner, _) = approved_j1(&w).await;
+    sqlx::query(revoke_member)
+        .bind(membership_owner.account_id)
+        .execute(&w.app)
+        .await
+        .unwrap();
     let (witness, _, witness_owner, peer) = approved_j1(&w).await;
-    sqlx::query(
-        "UPDATE app.corporate_member SET deleted_at = now(), delete_reason = 'uji saksi dicabut' \
-          WHERE account_id = $1 AND deleted_at IS NULL",
-    )
-    .bind(peer.account_id)
-    .execute(&w.app)
-    .await
-    .unwrap();
-    for request in [company, requester, witness] {
+    sqlx::query(revoke_member)
+        .bind(peer.account_id)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    let (witness_account, _, witness_account_owner, inactive_peer) = approved_j1(&w).await;
+    sqlx::query(deactivate)
+        .bind(inactive_peer.account_id)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    let cases = [
+        ("company_inactive", company, &company_owner),
+        ("requester_account_inactive", requester, &requester_owner),
+        (
+            "requester_membership_changed",
+            membership,
+            &membership_owner,
+        ),
+        ("witness_membership_changed", witness, &witness_owner),
+        (
+            "witness_account_inactive",
+            witness_account,
+            &witness_account_owner,
+        ),
+    ];
+    for (_, request, _) in cases {
         backdate_approval(&owner_db, request, 25).await;
         make_due(&w, request).await;
     }
+    let logs = MemorySink::default();
+    let layer = JsonLogLayer::new(Component::Worker, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(logs.clone()) as Arc<dyn LogSink>,
+            Arc::new(MemorySink::default()) as Arc<dyn LogSink>,
+        );
+    let log_guard = set_default_for_test(layer);
     recovery_round(&w.app, &SystemClock, &worker_settings(true))
         .await
         .unwrap();
-    for (label, request, owner) in [
-        ("company_inactive", company, &company_owner),
-        ("requester_account_inactive", requester, &requester_owner),
-        ("witness_inactive", witness, &witness_owner),
-    ] {
+    drop(log_guard);
+    let lines: Vec<Value> = logs
+        .lines()
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    for (label, request, owner) in cases {
+        let reasons: Vec<&Value> = lines
+            .iter()
+            .filter(|l| {
+                l["message"] == "corporate_recovery_execute_precondition_failed"
+                    && l["request_id"] == request.hyphenated().to_string()
+            })
+            .map(|l| &l["reason"])
+            .collect();
+        assert_eq!(
+            reasons,
+            vec![&json!(label)],
+            "{label}: alasan di log per request_id"
+        );
         assert_eq!(w.status(request).await, "cancelled", "{label}");
         assert_eq!(
             last_reason(&w, request).await.as_deref(),

@@ -25,6 +25,10 @@ pub const DEFAULT_PROBLEM_TYPE_BASE: &str = "https://problems.ruang-sehat.invali
 pub struct ApiConfig {
     /// `LOG_LEVEL` dan `HTTP_BIND`.
     pub base: BaseConfig,
+    /// `DEPLOY_ENV` (`local`|`staging`|`production`), diurai sekali (KEPUTUSAN-998). Keempat pemeriksaan production
+    /// di [`ApiConfig::load`], kesiapan teks persetujuan, dan lingkungan object storage
+    /// ([`deploy_env_to_deployment`]) memakai nilai ini. Nilai tidak dikenal = start gagal.
+    pub deploy_env: DeployEnv,
     /// `PROBLEM_TYPE_BASE`: awalan URI `type` pada respons galat.
     pub problem_type_base: String,
     /// `API_DATABASE_URL`: login `rs_api` (anggota `rs_app`) ke `ruang_sehat` (rahasia, F1-T92).
@@ -193,8 +197,10 @@ impl std::str::FromStr for PoolSize {
 impl ApiConfig {
     /// Memuat dari sumber; nilai tidak valid menggagalkan start tanpa mencetak nilainya.
     pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
+        let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
         let config = Self {
             base: BaseConfig::load(env)?,
+            deploy_env,
             problem_type_base: env
                 .optional_or("PROBLEM_TYPE_BASE", DEFAULT_PROBLEM_TYPE_BASE.to_string())?,
             database_url: env.required_secret("API_DATABASE_URL")?,
@@ -229,7 +235,7 @@ impl ApiConfig {
                 dek_cache_ttl: env.required("API_DEK_CACHE_TTL_SECONDS")?,
                 dek_cache_capacity: env.required("API_DEK_CACHE_CAPACITY")?,
             },
-            files: FileStorageConfig::load(env)?,
+            files: FileStorageConfig::load_for(env, deploy_env_to_deployment(deploy_env))?,
             pdf_inspector: load_pdf_inspector(env)?,
             patient_rate: RateLimitSettings::load(env)?,
             public_rate: RateBudget {
@@ -250,27 +256,20 @@ impl ApiConfig {
         };
         // KEPUTUSAN-567: rekanan tujuan penerusan belum divalidasi (tabel partner belum ada) dan baris penerusan tidak
         // dapat dibersihkan; di production endpoint wajib mati.
-        if config.files.object_storage.deployment == object_storage::Deployment::Production
-            && config.complaint_partner_forwarding
-        {
+        if config.deploy_env == DeployEnv::Production && config.complaint_partner_forwarding {
             return Err(ConfigError::invalid("COMPLAINT_PARTNER_FORWARDING_ENABLED"));
         }
         // TD-242: pemberitahuan dan reset faktor (A32-T14) belum ada; di production flag pemulihan wajib mati.
-        if config.files.object_storage.deployment == object_storage::Deployment::Production
-            && config.corporate_recovery_enabled
-        {
+        if config.deploy_env == DeployEnv::Production && config.corporate_recovery_enabled {
             return Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED"));
         }
         // KEPUTUSAN-403: production selalu di balik Caddy; tanpa proxy tepercaya batas laju per sumber menjadi
         // global (ADR-031), jadi `TRUSTED_PROXY_CIDRS` wajib diisi (start gagal bila tidak).
-        if config.files.object_storage.deployment == object_storage::Deployment::Production
-            && config.trusted_proxies.is_empty()
-        {
+        if config.deploy_env == DeployEnv::Production && config.trusted_proxies.is_empty() {
             return Err(ConfigError::invalid("TRUSTED_PROXY_CIDRS"));
         }
         // US-1502: production tanpa pembaca database audit berarti halaman Audit Log mati; start gagal.
-        if config.files.object_storage.deployment == object_storage::Deployment::Production
-            && config.audit_reader_database_url.is_none()
+        if config.deploy_env == DeployEnv::Production && config.audit_reader_database_url.is_none()
         {
             return Err(ConfigError::invalid("API_AUDIT_READER_DATABASE_URL"));
         }
@@ -479,7 +478,8 @@ impl AuditVerifyConfig {
     }
 }
 
-/// Lingkungan penerapan (`DEPLOY_ENV`) untuk `email-relay` dan `otp-relay`: `local`, `staging`, atau `production`.
+/// Lingkungan penerapan (`DEPLOY_ENV`): `local`, `staging`, atau `production`. Satu tipe untuk `api` (pemeriksaan
+/// production, KEPUTUSAN-998), `worker` (flag pemulihan, KEPUTUSAN-980), `email-relay`, dan `otp-relay`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeployEnv {
     /// Laptop developer dan test.
@@ -488,6 +488,16 @@ pub enum DeployEnv {
     Staging,
     /// Production.
     Production,
+}
+
+/// Lingkungan object storage dari [`DeployEnv`] (KEPUTUSAN-998). Pemetaan lengkap tanpa wildcard, sehingga varian baru
+/// di salah satu tipe gagal dikompilasi; test memastikan kedua pengurai menerima dan menolak teks yang sama.
+pub const fn deploy_env_to_deployment(env: DeployEnv) -> object_storage::Deployment {
+    match env {
+        DeployEnv::Local => object_storage::Deployment::Local,
+        DeployEnv::Staging => object_storage::Deployment::Staging,
+        DeployEnv::Production => object_storage::Deployment::Production,
+    }
 }
 
 impl std::str::FromStr for DeployEnv {
@@ -966,11 +976,18 @@ fn worker_recovery_flag(env: &EnvSource) -> Result<bool, ConfigError> {
 
 /// Penjaga flag pemulihan worker. Lapis kedua di samping pelaksana reset faktor (review keamanan 07774a0 L-1,
 /// KEPUTUSAN-980; padanan `ApiConfig`, TD-242): flag hidup menuntut `DEPLOY_ENV` terisi dan bukan `production`
-/// (kosong atau tidak dikenal = start gagal, gagal-tertutup). Flag mati tidak membaca `DEPLOY_ENV`.
+/// (kosong atau tidak dikenal = start gagal, gagal-tertutup). `DEPLOY_ENV` yang diisi selalu diurai (KEPUTUSAN-998),
+/// jadi nilai kosong atau tidak dikenal menggagalkan start walau flag mati; hanya `DEPLOY_ENV` yang tidak diisi sama
+/// sekali yang diterima selama flag mati.
 fn check_worker_recovery_flag(
     env: &EnvSource,
     wa_reset_handler_available: bool,
 ) -> Result<bool, ConfigError> {
+    // Galat selain `Missing` langsung menggagalkan start; `Missing` disimpan dan baru dikembalikan bila flag hidup.
+    let deploy_env = match env.required::<DeployEnv>("DEPLOY_ENV") {
+        Err(e) if e.kind() != ConfigErrorKind::Missing => return Err(e),
+        parsed => parsed,
+    };
     let enabled = env.optional_or("CORPORATE_RECOVERY_ENABLED", false)?;
     if !enabled {
         return Ok(false);
@@ -978,11 +995,10 @@ fn check_worker_recovery_flag(
     if !wa_reset_handler_available {
         return Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED"));
     }
-    let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
-    if deploy_env == DeployEnv::Production {
-        return Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED"));
+    match deploy_env? {
+        DeployEnv::Production => Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED")),
+        DeployEnv::Local | DeployEnv::Staging => Ok(true),
     }
-    Ok(true)
 }
 
 #[cfg(test)]
@@ -1861,7 +1877,14 @@ mod tests {
             refused(check(&[on])),
             (ConfigErrorKind::Missing, "DEPLOY_ENV".to_owned())
         );
-        for bad in ["", "Production", "prod"] {
+        for bad in [
+            "",
+            "Production",
+            "prod",
+            "PRODUCTION",
+            "production ",
+            "LOCAL",
+        ] {
             assert_eq!(
                 refused(check(&[on, ("DEPLOY_ENV", bad)])).1,
                 "DEPLOY_ENV",
@@ -1871,7 +1894,8 @@ mod tests {
         // Kontrol positif: lingkungan non-production dengan pelaksana tersedia diterima.
         assert!(check(&[on, ("DEPLOY_ENV", "local")]).unwrap());
         assert!(check(&[on, ("DEPLOY_ENV", "staging")]).unwrap());
-        // Flag mati: DEPLOY_ENV tidak dibaca (production maupun kosong).
+        // Flag mati: DEPLOY_ENV tidak diwajibkan dan production tidak ditolak (nilai tidak dikenal tetap ditolak,
+        // KEPUTUSAN-998, test di bawah).
         assert!(!check(&[("DEPLOY_ENV", "production")]).unwrap());
         assert!(!check(&[("CORPORATE_RECOVERY_ENABLED", "false")]).unwrap());
         // Tanpa pelaksana: tetap ditolak di lingkungan apa pun, juga tanpa DEPLOY_ENV (KEPUTUSAN-960).
@@ -1880,6 +1904,101 @@ mod tests {
             assert_eq!(
                 (e.kind(), e.name()),
                 (ConfigErrorKind::Invalid, "CORPORATE_RECOVERY_ENABLED")
+            );
+        }
+    }
+
+    // trace: rancangan A32-T14 §3.5, KEPUTUSAN-998 (NEGATIF): DEPLOY_ENV tidak dikenal menggagalkan start worker
+    // walaupun flag pemulihan mati; DEPLOY_ENV tidak diisi tetap diterima selama flag mati (KEPUTUSAN-980)
+    #[test]
+    fn worker_refuses_an_unknown_deploy_env_even_with_the_recovery_flag_off() {
+        // Huruf besar dan spasi di depan/belakang tidak dinormalisasi (review kode B1-B2 butir 2).
+        for bad in [
+            "",
+            "dev",
+            "Production",
+            "prod",
+            " local",
+            "local ",
+            "LOCAL",
+            "PRODUCTION",
+            "production ",
+        ] {
+            for flag in [vec![], vec![("CORPORATE_RECOVERY_ENABLED", "false")]] {
+                let mut pairs = flag.clone();
+                pairs.push(("DEPLOY_ENV", bad));
+                let e =
+                    check_worker_recovery_flag(&EnvSource::from_pairs(pairs), true).expect_err(bad);
+                assert_eq!(e.name(), "DEPLOY_ENV", "{bad:?}");
+            }
+        }
+        assert!(!check_worker_recovery_flag(&EnvSource::from_pairs([]), true).unwrap());
+    }
+
+    // trace: rancangan A32-T14 §3.5, KEPUTUSAN-998: DeployEnv dan object_storage::Deployment menerima dan menolak teks
+    // yang sama, dan pemetaannya tetap per nilai (kedua tipe tidak dapat menyimpang)
+    #[test]
+    fn deploy_env_maps_to_the_object_storage_deployment_for_every_value() {
+        use object_storage::Deployment;
+        for (text, env, dep) in [
+            ("local", DeployEnv::Local, Deployment::Local),
+            ("staging", DeployEnv::Staging, Deployment::Staging),
+            ("production", DeployEnv::Production, Deployment::Production),
+        ] {
+            assert_eq!(text.parse::<DeployEnv>(), Ok(env), "{text}");
+            assert_eq!(text.parse::<Deployment>(), Ok(dep), "{text}");
+            assert_eq!(deploy_env_to_deployment(env), dep, "{text}");
+        }
+        for bad in ["", "dev", "Production", "prod", " local", "local "] {
+            assert!(bad.parse::<DeployEnv>().is_err(), "{bad:?}");
+            assert!(bad.parse::<Deployment>().is_err(), "{bad:?}");
+        }
+    }
+
+    // trace: rancangan A32-T14 §3.5, KEPUTUSAN-998 (NEGATIF dan positif): ApiConfig mengurai DEPLOY_ENV sekali; nilai
+    // tidak dikenal menggagalkan start; object storage memakai lingkungan yang sama dengan pemeriksaan production
+    #[test]
+    fn api_config_parses_deploy_env_once_and_refuses_unknown_values() {
+        // Huruf besar dan spasi di depan/belakang tidak dinormalisasi (review kode B1-B2 butir 2).
+        for bad in [
+            "",
+            "dev",
+            "Production",
+            "prod",
+            " local",
+            "local ",
+            "LOCAL",
+            "PRODUCTION",
+            "production ",
+        ] {
+            let e = ApiConfig::load(&api_env(&[("DEPLOY_ENV", bad)])).unwrap_err();
+            assert_eq!(e.name(), "DEPLOY_ENV", "{bad:?}");
+        }
+        let https = (
+            "OBJECT_STORAGE_ENDPOINT",
+            "https://objek.ruang-sehat.invalid",
+        );
+        for (pairs, want) in [
+            (vec![("DEPLOY_ENV", "local")], DeployEnv::Local),
+            (vec![("DEPLOY_ENV", "staging"), https], DeployEnv::Staging),
+            (
+                vec![
+                    ("DEPLOY_ENV", "production"),
+                    https,
+                    ("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"),
+                    (
+                        "API_AUDIT_READER_DATABASE_URL",
+                        "postgres://127.0.0.1:15433/ruang_sehat_audit",
+                    ),
+                ],
+                DeployEnv::Production,
+            ),
+        ] {
+            let c = ApiConfig::load(&api_env(&pairs)).unwrap();
+            assert_eq!(c.deploy_env, want);
+            assert_eq!(
+                c.files.object_storage.deployment,
+                deploy_env_to_deployment(want)
             );
         }
     }

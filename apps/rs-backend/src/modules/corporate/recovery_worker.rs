@@ -501,11 +501,14 @@ async fn precondition_failure(
         let peer = staff_repo::lock_member(conn, peer_member)
             .await
             .map_err(repo_err)?;
+        // Label per cabang (catatan A review kode, KEPUTUSAN-1021): keanggotaan saksi dan akun saksi dibedakan.
         if !peer.is_some_and(|m| {
             m.account_id == peer_account && m.corporate_client_id == facts.corporate_client_id
-        }) || !active(peer_account)
-        {
-            return Ok(Some("witness_inactive"));
+        }) {
+            return Ok(Some("witness_membership_changed"));
+        }
+        if !active(peer_account) {
+            return Ok(Some("witness_account_inactive"));
         }
     }
     Ok(None)

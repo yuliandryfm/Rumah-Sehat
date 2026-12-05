@@ -19,7 +19,8 @@ SELECT pg_temp.uji_nol('A32 komentar kelas dan alias, modul korporat',
                        ('corporate_access_recovery_verification', 'class:T module:korporat alias:car_verification'),
                        ('corporate_access_recovery_proof_view', 'class:T module:korporat alias:car_proof_view'),
                        ('corporate_access_recovery_approval', 'class:T module:korporat alias:car_approval'),
-                       ('corporate_access_recovery_cancel_token', 'class:O module:korporat alias:car_cancel_token')) v(t, k)
+                       ('corporate_access_recovery_cancel_token', 'class:O module:korporat alias:car_cancel_token'),
+                       ('corporate_access_recovery_execution', 'class:T module:korporat alias:car_execution')) v(t, k)
          WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k));
 SELECT pg_temp.uji_nol('A32 hak tabel persis: T dan R rs_app S,I; P rs_app S,I; O rs_app S,I,D; UPDATE P dan O hanya per kolom (KEPUTUSAN-913, -932); tanpa PUBLIC, relay, rotasi kunci',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(a.k, '<kosong>'))
@@ -30,7 +31,8 @@ SELECT pg_temp.uji_nol('A32 hak tabel persis: T dan R rs_app S,I; P rs_app S,I; 
                        ('corporate_access_recovery_verification', 'rs_app:INSERT,rs_app:SELECT'),
                        ('corporate_access_recovery_proof_view', 'rs_app:INSERT,rs_app:SELECT'),
                        ('corporate_access_recovery_approval', 'rs_app:INSERT,rs_app:SELECT'),
-                       ('corporate_access_recovery_cancel_token', 'rs_app:DELETE,rs_app:INSERT,rs_app:SELECT')) v(t, harap)
+                       ('corporate_access_recovery_cancel_token', 'rs_app:DELETE,rs_app:INSERT,rs_app:SELECT'),
+                       ('corporate_access_recovery_execution', 'rs_app:INSERT,rs_app:SELECT')) v(t, harap)
           LEFT JOIN LATERAL (
             SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
                               ',' ORDER BY CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type) AS k
@@ -60,7 +62,8 @@ SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T da
                        ('corporate_access_recovery_approval', 'tg_car_approval_reject_truncate,tg_car_approval_reject_ud,tg_car_approval_server_time'),
                        ('corporate_access_recovery_request_state', 'tg_car_state_execute_waiting'),
                        ('corporate_access_recovery_cancel_token', NULL),
-                       ('corporate_access_recovery_flag_state', 'tg_car_flag_state_server_time')) v(t, harap)
+                       ('corporate_access_recovery_flag_state', 'tg_car_flag_state_server_time'),
+                       ('corporate_access_recovery_execution', 'tg_car_execution_reject_truncate,tg_car_execution_reject_ud,tg_car_execution_server_time')) v(t, harap)
           LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
                               WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) g ON true
          WHERE g.k IS DISTINCT FROM v.harap));
@@ -105,7 +108,7 @@ SELECT pg_temp.uji_nol('A32 trigger waktu permintaan tidak di masa depan: BEFORE
 SELECT pg_temp.uji_nol('A32 fungsi trigger pemulihan (masa tunggu, masa keanggotaan saksi, waktu permintaan): plpgsql, SECURITY INVOKER, search_path tetap, milik rs_migration, EXECUTE hanya pemilik',
   ARRAY(SELECT f FROM unnest(ARRAY['app.fn_car_state_execute_waiting()', 'app.fn_car_peer_response_witness_tenure()',
                                    'app.fn_car_request_created_at_not_future()', 'app.fn_recorded_at_server_time()',
-                                   'app.fn_car_flag_state_server_time()']) f
+                                   'app.fn_car_flag_state_server_time()', 'app.fn_car_execution_server_time()']) f
          WHERE NOT EXISTS (
     SELECT 1 FROM pg_proc p
      WHERE p.oid = to_regprocedure(f)
@@ -1034,6 +1037,136 @@ SELECT pg_temp.uji_tolak('A32 NEG niat reset_wa_factor dengan niat asal', 'rs_ap
   $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
        VALUES ('00000000-0000-7000-8000-0000000a32a2', '00000000-0000-7000-8000-0000000a3201', 'korporat', 'reset_wa_factor', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a1', '00000000-0000-7000-8000-0000000a32f6')$q$,
   '23514', 'ck_idp_provisioning_intent_origin');
+-- A32-T14 B2 (KEPUTUSAN-985): tautan eksekusi permintaan <-> niat reset faktor. Permintaan a3252 (HR a3204) sudah
+-- executed dengan persetujuan 32b5; niat a32a1 milik HR a3201, persetujuan 32b1 milik permintaan a3251.
+SELECT pg_temp.uji_nol('A32-T14 trigger jam server tautan eksekusi: BEFORE INSERT FOR EACH ROW, aktif, tanpa argumen, fungsi app.fn_car_execution_server_time (KEPUTUSAN-1024)',
+  ARRAY(SELECT 'trigger tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_trigger g
+     WHERE g.tgrelid = 'app.corporate_access_recovery_execution'::regclass AND g.tgname = 'tg_car_execution_server_time'
+       AND g.tgenabled = 'O' AND g.tgtype = 7 AND g.tgnargs = 0
+       AND g.tgfoid = to_regprocedure('app.fn_car_execution_server_time()'))));
+SELECT pg_temp.uji_nol('A32-T14 kolom tautan eksekusi persis: id, created_at now(), request_id, hr_account_id, intent_id, approval_id (uuid NOT NULL)',
+  ARRAY(SELECT coalesce(a.k, '<tidak ada> ' || h.k) || ' / ' || coalesce(h.k, '<tidak diharapkan>')
+          FROM (SELECT format('%s %s %s default=%s', att.attname, format_type(att.atttypid, att.atttypmod),
+                              CASE WHEN att.attnotnull THEN 'NOT NULL' ELSE 'NULL' END,
+                              coalesce(pg_get_expr(d.adbin, d.adrelid), '-')) AS k
+                  FROM pg_attribute att
+                  LEFT JOIN pg_attrdef d ON d.adrelid = att.attrelid AND d.adnum = att.attnum
+                 WHERE att.attrelid = 'app.corporate_access_recovery_execution'::regclass AND att.attnum > 0
+                   AND NOT att.attisdropped) a
+          FULL JOIN (VALUES ('id uuid NOT NULL default=-'),
+                            ('created_at timestamp with time zone NOT NULL default=now()'),
+                            ('request_id uuid NOT NULL default=-'),
+                            ('hr_account_id uuid NOT NULL default=-'),
+                            ('intent_id uuid NOT NULL default=-'),
+                            ('approval_id uuid NOT NULL default=-')) h(k) ON h.k = a.k
+         WHERE a.k IS NULL OR h.k IS NULL));
+SELECT pg_temp.uji_nol('A32-T14 index tautan eksekusi persis: pk, uq request_id, uq intent_id',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_access_recovery_execution', ARRAY[
+    'CREATE UNIQUE INDEX pk_corporate_access_recovery_execution ON app.corporate_access_recovery_execution USING btree (id)',
+    'CREATE UNIQUE INDEX uq_car_execution_request_id ON app.corporate_access_recovery_execution USING btree (request_id)',
+    'CREATE UNIQUE INDEX uq_car_execution_intent_id ON app.corporate_access_recovery_execution USING btree (intent_id)'])));
+SELECT pg_temp.uji_nol('A32-T14 FK komposit tautan eksekusi: (request_id, hr_account_id) ke permintaan, (intent_id, hr_account_id) ke niat, (approval_id, request_id) ke persetujuan',
+  ARRAY(SELECT coalesce(a.k, '<tidak ada> ' || h.k) || ' / ' || coalesce(h.k, '<tidak diharapkan>')
+          FROM (SELECT conname || ' ' || pg_get_constraintdef(oid) AS k FROM pg_constraint
+                 WHERE conrelid = 'app.corporate_access_recovery_execution'::regclass AND contype = 'f') a
+          FULL JOIN (VALUES ('fk_car_execution_request_id_hr_account_id FOREIGN KEY (request_id, hr_account_id) REFERENCES app.corporate_access_recovery_request(id, hr_account_id)'),
+                            ('fk_car_execution_intent_id_hr_account_id FOREIGN KEY (intent_id, hr_account_id) REFERENCES app.idp_provisioning_intent(id, account_id)'),
+                            ('fk_car_execution_approval_id_request_id FOREIGN KEY (approval_id, request_id) REFERENCES app.corporate_access_recovery_approval(id, request_id)')) h(k) ON h.k = a.k
+         WHERE a.k IS NULL OR h.k IS NULL));
+SELECT pg_temp.uji_boleh('A32-T14 fixture: niat reset_wa_factor a32a3 untuk HR a3204', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'reset_wa_factor', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32f7')$q$, 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG H3: tautan ke niat milik akun lain (23503)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_execution (id, request_id, hr_account_id, intent_id, approval_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3301', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3204',
+               '00000000-0000-7000-8000-0000000a32a1', '00000000-0000-7000-8000-0000000a32b5')$q$,
+  '23503', 'fk_car_execution_intent_id_hr_account_id');
+SELECT pg_temp.uji_tolak('A32-T14 NEG tautan dengan akun HR yang bukan pemilik permintaan (23503)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_execution (id, request_id, hr_account_id, intent_id, approval_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3301', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3201',
+               '00000000-0000-7000-8000-0000000a32a1', '00000000-0000-7000-8000-0000000a32b5')$q$,
+  '23503', 'fk_car_execution_request_id_hr_account_id');
+SELECT pg_temp.uji_tolak('A32-T14 NEG tautan dengan persetujuan permintaan lain (23503)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_execution (id, request_id, hr_account_id, intent_id, approval_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3301', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3204',
+               '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32b1')$q$,
+  '23503', 'fk_car_execution_approval_id_request_id');
+SELECT pg_temp.uji_boleh('A32-T14 rs_worker mencatat tautan eksekusi a3252 -> a32a3 (created_at pemanggil 2020 diabaikan)', 'rs_worker',
+  $q$INSERT INTO app.corporate_access_recovery_execution (id, created_at, request_id, hr_account_id, intent_id, approval_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3301', '2020-01-01 00:00:00+00', '00000000-0000-7000-8000-0000000a3252',
+               '00000000-0000-7000-8000-0000000a3204', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32b5')$q$, 1);
+SELECT pg_temp.uji_nol('A32-T14 created_at tautan eksekusi = jam server',
+  ARRAY(SELECT 'created_at bukan now()' FROM app.corporate_access_recovery_execution
+         WHERE id = '00000000-0000-7000-8000-0000000a3301' AND created_at <> now()));
+SELECT pg_temp.uji_boleh('A32-T14 fixture: niat reset_wa_factor kedua a32a4 untuk HR a3204', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a4', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'reset_wa_factor', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32f7')$q$, 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG dua niat untuk satu permintaan (23505)', 'rs_worker',
+  $q$INSERT INTO app.corporate_access_recovery_execution (id, request_id, hr_account_id, intent_id, approval_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3302', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3204',
+               '00000000-0000-7000-8000-0000000a32a4', '00000000-0000-7000-8000-0000000a32b5')$q$,
+  '23505', 'uq_car_execution_request_id');
+-- Review DBA S4: niat yang sudah terikat tidak dapat diikat ke permintaan lain. Permintaan a3251 belum bertaut;
+-- indeks unik diperiksa sebelum FK (FK di akhir pernyataan), jadi galat yang muncul adalah UQ yang diuji.
+SELECT pg_temp.uji_tolak('A32-T14 NEG satu niat untuk dua permintaan (23505, review DBA S4)', 'rs_worker',
+  $q$INSERT INTO app.corporate_access_recovery_execution (id, request_id, hr_account_id, intent_id, approval_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3303', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3204',
+               '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32b1')$q$,
+  '23505', 'uq_car_execution_intent_id');
+SELECT pg_temp.uji_nol('A32-T14 UNIQUE pendukung FK persetujuan ada: uq_car_approval_id_request_id UNIQUE (id, request_id) (review DBA S4)',
+  ARRAY(SELECT 'uq_car_approval_id_request_id tidak ada atau berbeda' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'app.corporate_access_recovery_approval'::regclass AND conname = 'uq_car_approval_id_request_id'
+       AND contype = 'u' AND pg_get_constraintdef(oid) = 'UNIQUE (id, request_id)')));
+SELECT pg_temp.uji_tolak('A32-T14 NEG rs_api UPDATE tautan eksekusi (T, ADR-004)', 'rs_api',
+  $q$UPDATE app.corporate_access_recovery_execution SET intent_id = '00000000-0000-7000-8000-0000000a32a4'$q$,
+  '42501', 'permission denied for table corporate_access_recovery_execution');
+SELECT pg_temp.uji_tolak('A32-T14 NEG rs_worker DELETE tautan eksekusi', 'rs_worker',
+  $q$DELETE FROM app.corporate_access_recovery_execution$q$, '42501', 'permission denied for table corporate_access_recovery_execution');
+SELECT pg_temp.uji_tolak('A32-T14 NEG rs_api TRUNCATE tautan eksekusi', 'rs_api',
+  $q$TRUNCATE app.corporate_access_recovery_execution$q$, '42501', 'permission denied for table corporate_access_recovery_execution');
+SELECT pg_temp.uji_tolak('A32-T14 NEG pemilik UPDATE tautan eksekusi (trigger penolak)', 'rs_migration',
+  $q$UPDATE app.corporate_access_recovery_execution SET created_at = now() - interval '1 hour'$q$, '42501', '^immutable_violation: UPDATE');
+SELECT pg_temp.uji_tolak('A32-T14 NEG pemilik DELETE tautan eksekusi (trigger penolak)', 'rs_migration',
+  $q$DELETE FROM app.corporate_access_recovery_execution$q$, '42501', '^immutable_violation: DELETE');
+SELECT pg_temp.uji_tolak('A32-T14 NEG pekerja privasi membaca tautan eksekusi', 'rs_privacy_worker_login',
+  $q$SELECT id FROM app.corporate_access_recovery_execution$q$, '42501', 'permission denied for table corporate_access_recovery_execution');
+-- A32-T14 B2 (KEPUTUSAN-990): niat send_wa_reenroll wajib berasal dari niat akun yang sama.
+SELECT pg_temp.uji_boleh('A32-T14 rs_worker mencatat niat send_wa_reenroll dengan niat asal a32a3 (akun sama)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a5', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32f7')$q$, 1);
+-- A32-T14 perbaikan review B0-B2 (review keamanan K-5, KEPUTUSAN-1033): satu niat send_wa_reenroll per niat asal.
+SELECT pg_temp.uji_tolak('A32-T14 NEG niat send_wa_reenroll kedua untuk niat asal yang sama (23505)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a6', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32f7')$q$,
+  '23505', 'uqp_idp_intent_origin_intent_id_send_wa_reenroll');
+SELECT pg_temp.uji_tolak('A32-T14 NEG niat send_wa_reenroll kedua untuk niat asal yang sama (pemilik; indeks, bukan hak)', 'rs_migration',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a6', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32f7')$q$,
+  '23505', 'uqp_idp_intent_origin_intent_id_send_wa_reenroll');
+SELECT pg_temp.uji_boleh('A32-T14 niat asal yang sama tetap boleh untuk operasi lain (indeks parsial: delete_orphan dari a32a3)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a7', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'delete_orphan', 'provisioning_compensation', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32f7')$q$, 1);
+SELECT pg_temp.uji_boleh('A32-T14 niat send_wa_reenroll untuk niat asal lain (a32a4) tetap boleh', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a8', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a4', '00000000-0000-7000-8000-0000000a32f7')$q$, 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG send_wa_reenroll tanpa niat asal (23514)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a6', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32f7')$q$,
+  '23514', 'ck_idp_provisioning_intent_origin');
+SELECT pg_temp.uji_tolak('A32-T14 NEG send_wa_reenroll dengan niat asal milik akun lain (23503)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a6', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a1', '00000000-0000-7000-8000-0000000a32f7')$q$,
+  '23503', 'fk_idp_intent_origin_intent_id_account_id');
+SELECT pg_temp.uji_tolak('A32-T14 NEG send_wa_reenroll dengan tujuan lain', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a6', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'session_revocation', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32f7')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('A32-T14 NEG send_wa_reenroll di realm pasien', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a6', '00000000-0000-7000-8000-0000000a3204', 'pasien', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32f7')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
 SELECT pg_temp.uji_boleh('A32 pekerja privasi membaca ID, akun HR, DEK permintaan', 'rs_privacy_worker_login',
   $q$SELECT id, created_at, hr_account_id, data_key_id FROM app.corporate_access_recovery_request$q$, 3);
 SELECT pg_temp.uji_tolak('A32 NEG pekerja privasi membaca nama pemohon terenkripsi', 'rs_privacy_worker_login',
