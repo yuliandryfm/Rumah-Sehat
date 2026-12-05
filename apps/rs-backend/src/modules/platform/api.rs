@@ -166,6 +166,12 @@ impl FileStorageConfig {
     /// `OBJECT_STORAGE_SECRET_ACCESS_KEY` (rahasia), `OBJECT_STORAGE_BUCKET_PREFIX`; opsional
     /// `OBJECT_STORAGE_TIMEOUT_SECONDS`, `UPLOAD_SLOT_TTL_SECONDS`, `UPLOAD_METHOD` (`post`|`put`),
     /// `FILE_VALIDATION_CONCURRENCY`, `FILE_VALIDATION_QUEUE_TIMEOUT_SECONDS`.
+    ///
+    /// Hanya untuk test: proses produksi (`ApiConfig::load`) memakai [`Self::load_for`] dengan lingkungan yang sudah
+    /// diurai sekali (KEPUTUSAN-998). Fungsi ini tetap `pub` (bukan `#[cfg(test)]`) karena test integrasi di
+    /// `apps/rs-backend/tests/common/mod.rs` adalah crate terpisah yang tidak melihat item `cfg(test)` milik library.
+    /// Pengurai `Deployment` dan `config::DeployEnv` dijaga menerima dan menolak teks yang sama oleh test
+    /// `config::tests::deploy_env_maps_to_the_object_storage_deployment_for_every_value`.
     pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
         Self::load_for(env, env.required("DEPLOY_ENV")?)
     }

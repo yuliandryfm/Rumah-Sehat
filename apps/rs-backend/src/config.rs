@@ -974,26 +974,20 @@ fn worker_recovery_flag(env: &EnvSource) -> Result<bool, ConfigError> {
     )
 }
 
-/// `DEPLOY_ENV` worker (KEPUTUSAN-998): bila diisi wajib dikenal (kosong atau tidak dikenal = start gagal, juga saat flag
-/// pemulihan mati); tidak diisi = `None`, tetap diterima selama flag mati (KEPUTUSAN-980).
-fn worker_deploy_env(env: &EnvSource) -> Result<Option<DeployEnv>, ConfigError> {
-    match env.required::<DeployEnv>("DEPLOY_ENV") {
-        Ok(d) => Ok(Some(d)),
-        Err(e) if e.kind() == ConfigErrorKind::Missing => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
 /// Penjaga flag pemulihan worker. Lapis kedua di samping pelaksana reset faktor (review keamanan 07774a0 L-1,
 /// KEPUTUSAN-980; padanan `ApiConfig`, TD-242): flag hidup menuntut `DEPLOY_ENV` terisi dan bukan `production`
-/// (kosong atau tidak dikenal = start gagal, gagal-tertutup). `DEPLOY_ENV` yang diisi selalu diurai lewat
-/// [`worker_deploy_env`] (KEPUTUSAN-998), jadi nilai tidak dikenal menggagalkan start walau flag mati; flag mati tidak
-/// mewajibkan `DEPLOY_ENV`.
+/// (kosong atau tidak dikenal = start gagal, gagal-tertutup). `DEPLOY_ENV` yang diisi selalu diurai (KEPUTUSAN-998),
+/// jadi nilai kosong atau tidak dikenal menggagalkan start walau flag mati; hanya `DEPLOY_ENV` yang tidak diisi sama
+/// sekali yang diterima selama flag mati.
 fn check_worker_recovery_flag(
     env: &EnvSource,
     wa_reset_handler_available: bool,
 ) -> Result<bool, ConfigError> {
-    let deploy_env = worker_deploy_env(env)?;
+    // Galat selain `Missing` langsung menggagalkan start; `Missing` disimpan dan baru dikembalikan bila flag hidup.
+    let deploy_env = match env.required::<DeployEnv>("DEPLOY_ENV") {
+        Err(e) if e.kind() != ConfigErrorKind::Missing => return Err(e),
+        parsed => parsed,
+    };
     let enabled = env.optional_or("CORPORATE_RECOVERY_ENABLED", false)?;
     if !enabled {
         return Ok(false);
@@ -1001,11 +995,9 @@ fn check_worker_recovery_flag(
     if !wa_reset_handler_available {
         return Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED"));
     }
-    match deploy_env {
-        // Tidak diisi: galat `Missing` dari pengurai yang sama (`None` hanya bila variabel tidak ada).
-        None => env.required::<DeployEnv>("DEPLOY_ENV").map(|_| true),
-        Some(DeployEnv::Production) => Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED")),
-        Some(DeployEnv::Local | DeployEnv::Staging) => Ok(true),
+    match deploy_env? {
+        DeployEnv::Production => Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED")),
+        DeployEnv::Local | DeployEnv::Staging => Ok(true),
     }
 }
 
@@ -1885,7 +1877,14 @@ mod tests {
             refused(check(&[on])),
             (ConfigErrorKind::Missing, "DEPLOY_ENV".to_owned())
         );
-        for bad in ["", "Production", "prod"] {
+        for bad in [
+            "",
+            "Production",
+            "prod",
+            "PRODUCTION",
+            "production ",
+            "LOCAL",
+        ] {
             assert_eq!(
                 refused(check(&[on, ("DEPLOY_ENV", bad)])).1,
                 "DEPLOY_ENV",
@@ -1913,7 +1912,18 @@ mod tests {
     // walaupun flag pemulihan mati; DEPLOY_ENV tidak diisi tetap diterima selama flag mati (KEPUTUSAN-980)
     #[test]
     fn worker_refuses_an_unknown_deploy_env_even_with_the_recovery_flag_off() {
-        for bad in ["", "dev", "Production", "prod", " local"] {
+        // Huruf besar dan spasi di depan/belakang tidak dinormalisasi (review kode B1-B2 butir 2).
+        for bad in [
+            "",
+            "dev",
+            "Production",
+            "prod",
+            " local",
+            "local ",
+            "LOCAL",
+            "PRODUCTION",
+            "production ",
+        ] {
             for flag in [vec![], vec![("CORPORATE_RECOVERY_ENABLED", "false")]] {
                 let mut pairs = flag.clone();
                 pairs.push(("DEPLOY_ENV", bad));
@@ -1949,7 +1959,18 @@ mod tests {
     // tidak dikenal menggagalkan start; object storage memakai lingkungan yang sama dengan pemeriksaan production
     #[test]
     fn api_config_parses_deploy_env_once_and_refuses_unknown_values() {
-        for bad in ["", "dev", "Production", "prod", " local"] {
+        // Huruf besar dan spasi di depan/belakang tidak dinormalisasi (review kode B1-B2 butir 2).
+        for bad in [
+            "",
+            "dev",
+            "Production",
+            "prod",
+            " local",
+            "local ",
+            "LOCAL",
+            "PRODUCTION",
+            "production ",
+        ] {
             let e = ApiConfig::load(&api_env(&[("DEPLOY_ENV", bad)])).unwrap_err();
             assert_eq!(e.name(), "DEPLOY_ENV", "{bad:?}");
         }

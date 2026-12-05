@@ -743,4 +743,19 @@ async fn factor_reset_revocation_is_recorded_and_enforced() {
     assert_eq!(RevocationReason::FactorReset.as_str(), "factor_reset");
     let ctx = context(&keys, "pasien", &sub, &sid).await;
     assert!(dir.is_revoked(&ctx).await.unwrap(), "sesi tidak dicabut");
+    // Pencabutan per sid (review kode B1-B2 butir 5): sesi lain akun yang sama tidak ikut dicabut, dan hanya satu
+    // baris pencabutan yang tercatat untuk akun itu.
+    let other_sid = format!("sid-{}", random_hex(6));
+    let other = context(&keys, "pasien", &sub, &other_sid).await;
+    assert!(
+        !dir.is_revoked(&other).await.unwrap(),
+        "sesi lain akun yang sama ikut dicabut"
+    );
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM app.session_revocation WHERE account_id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, 1);
 }

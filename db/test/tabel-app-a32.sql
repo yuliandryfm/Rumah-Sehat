@@ -1107,6 +1107,18 @@ SELECT pg_temp.uji_tolak('A32-T14 NEG dua niat untuk satu permintaan (23505)', '
        VALUES ('00000000-0000-7000-8000-0000000a3302', '00000000-0000-7000-8000-0000000a3252', '00000000-0000-7000-8000-0000000a3204',
                '00000000-0000-7000-8000-0000000a32a4', '00000000-0000-7000-8000-0000000a32b5')$q$,
   '23505', 'uq_car_execution_request_id');
+-- Review DBA S4: niat yang sudah terikat tidak dapat diikat ke permintaan lain. Permintaan a3251 belum bertaut;
+-- indeks unik diperiksa sebelum FK (FK di akhir pernyataan), jadi galat yang muncul adalah UQ yang diuji.
+SELECT pg_temp.uji_tolak('A32-T14 NEG satu niat untuk dua permintaan (23505, review DBA S4)', 'rs_worker',
+  $q$INSERT INTO app.corporate_access_recovery_execution (id, request_id, hr_account_id, intent_id, approval_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3303', '00000000-0000-7000-8000-0000000a3251', '00000000-0000-7000-8000-0000000a3204',
+               '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32b1')$q$,
+  '23505', 'uq_car_execution_intent_id');
+SELECT pg_temp.uji_nol('A32-T14 UNIQUE pendukung FK persetujuan ada: uq_car_approval_id_request_id UNIQUE (id, request_id) (review DBA S4)',
+  ARRAY(SELECT 'uq_car_approval_id_request_id tidak ada atau berbeda' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'app.corporate_access_recovery_approval'::regclass AND conname = 'uq_car_approval_id_request_id'
+       AND contype = 'u' AND pg_get_constraintdef(oid) = 'UNIQUE (id, request_id)')));
 SELECT pg_temp.uji_tolak('A32-T14 NEG rs_api UPDATE tautan eksekusi (T, ADR-004)', 'rs_api',
   $q$UPDATE app.corporate_access_recovery_execution SET intent_id = '00000000-0000-7000-8000-0000000a32a4'$q$,
   '42501', 'permission denied for table corporate_access_recovery_execution');
@@ -1124,6 +1136,21 @@ SELECT pg_temp.uji_tolak('A32-T14 NEG pekerja privasi membaca tautan eksekusi', 
 SELECT pg_temp.uji_boleh('A32-T14 rs_worker mencatat niat send_wa_reenroll dengan niat asal a32a3 (akun sama)', 'rs_worker',
   $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
        VALUES ('00000000-0000-7000-8000-0000000a32a5', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32f7')$q$, 1);
+-- A32-T14 perbaikan review B0-B2 (review keamanan K-5, KEPUTUSAN-1033): satu niat send_wa_reenroll per niat asal.
+SELECT pg_temp.uji_tolak('A32-T14 NEG niat send_wa_reenroll kedua untuk niat asal yang sama (23505)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a6', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32f7')$q$,
+  '23505', 'uqp_idp_intent_origin_intent_id_send_wa_reenroll');
+SELECT pg_temp.uji_tolak('A32-T14 NEG niat send_wa_reenroll kedua untuk niat asal yang sama (pemilik; indeks, bukan hak)', 'rs_migration',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a6', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32f7')$q$,
+  '23505', 'uqp_idp_intent_origin_intent_id_send_wa_reenroll');
+SELECT pg_temp.uji_boleh('A32-T14 niat asal yang sama tetap boleh untuk operasi lain (indeks parsial: delete_orphan dari a32a3)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a7', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'delete_orphan', 'provisioning_compensation', '00000000-0000-7000-8000-0000000a32a3', '00000000-0000-7000-8000-0000000a32f7')$q$, 1);
+SELECT pg_temp.uji_boleh('A32-T14 niat send_wa_reenroll untuk niat asal lain (a32a4) tetap boleh', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a8', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a4', '00000000-0000-7000-8000-0000000a32f7')$q$, 1);
 SELECT pg_temp.uji_tolak('A32-T14 NEG send_wa_reenroll tanpa niat asal (23514)', 'rs_worker',
   $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id)
        VALUES ('00000000-0000-7000-8000-0000000a32a6', '00000000-0000-7000-8000-0000000a3204', 'korporat', 'send_wa_reenroll', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32f7')$q$,
