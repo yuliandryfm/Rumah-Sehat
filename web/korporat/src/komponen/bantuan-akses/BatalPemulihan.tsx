@@ -32,10 +32,25 @@ export function BatalPemulihan({ klien }: BatalPemulihanProps) {
     if (dibaca.current) return;
     dibaca.current = true;
     const hash = window.location.hash;
-    // Pertahankan state router; buang query dan fragmen (S-05).
+    // (1) Bilah alamat dibersihkan SEGERA: pertahankan state router; buang query dan fragmen (S-05).
     window.history.replaceState(window.history.state, "", window.location.pathname);
     token.current = bacaTokenFragmen(hash);
-    setKeadaan(token.current === null ? "tidak-berlaku" : "siap");
+    // (2) Review keamanan R-01 (KEPUTUSAN-1005): App Router Next.js 16.4.6 menyimpan URL awal berfragmen sebagai
+    // `canonicalUrl` (create-initial-router-state.js), dan panggilan (1) tidak menyinkronkannya karena state berisi
+    // `__NA` (app-router.js melewati sinkronisasi) dan efek anak berjalan sebelum patch `history` AppRouter
+    // terpasang. Tanpa langkah ini, perubahan state router berikutnya (Link, refresh, server action, HMR) menulis
+    // ulang URL beserta `#t=<token>`. Sesudah giliran efek selesai (patch sudah terpasang), `replaceState` tanpa
+    // `__NA` dipanggil sekali lagi: patch Next.js menyalin state internalnya dan memperbarui URL router ke path tanpa
+    // fragmen. Tombol baru dirender SESUDAH sinkronisasi ini, jadi tidak pernah tampil selama token ada di URL atau
+    // di state router. PENJAGA: halaman ini tidak memakai `next/link`, `useRouter`/`next/navigation`, atau server
+    // action (test statis `batal.test.ts`) sampai sinkronisasi dibuktikan e2e (TD-276).
+    setTimeout(() => {
+      const state: unknown = window.history.state;
+      const sisa: Record<string, unknown> = typeof state === "object" && state !== null ? { ...(state as Record<string, unknown>) } : {};
+      Reflect.deleteProperty(sisa, "__NA");
+      window.history.replaceState(sisa, "", window.location.pathname);
+      setKeadaan(token.current === null ? "tidak-berlaku" : "siap");
+    }, 0);
   }, []);
 
   const batalkan = async () => {

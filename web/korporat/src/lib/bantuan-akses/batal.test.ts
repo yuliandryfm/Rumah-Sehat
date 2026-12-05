@@ -97,4 +97,15 @@ describe("kode halaman bantuan akses (review keamanan S-05, S-07)", () => {
       expect(teks, b).not.toMatch(/window\.open|localStorage|sessionStorage|console\.|sendBeacon/);
     }
   });
+
+  test("negatif (review keamanan R-01, KEPUTUSAN-1005): halaman batal tanpa next/link, next/navigation, useRouter, atau server action", () => {
+    const batal = [
+      join(akar, "komponen/bantuan-akses/BatalPemulihan.tsx"),
+      join(akar, "app/(publik)/bantuan-akses/batal/page.tsx"),
+    ];
+    for (const b of batal) {
+      const teks = readFileSync(b, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+      expect(teks, b).not.toMatch(/next\/link|next\/navigation|next\/router|useRouter|redirect\(|["']use server["']|<form\b/);
+    }
+  });
 });
