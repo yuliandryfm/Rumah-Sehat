@@ -104,9 +104,16 @@ describe("klien bantuan akses publik: langsung ke API publik di asal yang sama, 
     expect(await buatKlienBantuan({ basis: BASIS, fetch: tolak }).ajukan(ISIAN)).toEqual({ ok: false, status: 0, pesan: PESAN_TERHUBUNG_BANTUAN, isian: {} });
     const lambat = ((r: Request) =>
       new Promise<Response>((_ok, gagal) => {
-        r.signal.addEventListener("abort", () => {
+        const tolakBatas = () => {
           gagal(r.signal.reason instanceof Error ? r.signal.reason : new Error("batas waktu"));
-        });
+        };
+        // AbortSignal.timeout(5) dibuat sebelum Request; di runner yang sibuk sinyal bisa sudah batal
+        // saat fetch tiruan dipanggil, dan event "abort" tidak akan terpicu lagi (CI run 47533753805).
+        if (r.signal.aborted) {
+          tolakBatas();
+          return;
+        }
+        r.signal.addEventListener("abort", tolakBatas, { once: true });
       })) as typeof fetch;
     expect(await buatKlienBantuan({ basis: BASIS, fetch: lambat, batasMs: 5 }).ajukan(ISIAN)).toMatchObject({ ok: false, status: 0 });
   });
