@@ -9,6 +9,7 @@ use crate::modules::content_support;
 use crate::modules::content_support::api::ComplaintServices;
 use crate::modules::corporate;
 use crate::modules::corporate::api::CorporateDirectory;
+use crate::modules::corporate::api::CorporateRecoveryServices;
 use crate::modules::identity;
 use crate::modules::identity::api::{AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard};
 use crate::modules::platform;
@@ -101,6 +102,7 @@ pub struct AppState {
     complaints: Option<Arc<ComplaintServices>>,
     audit_log: Option<Arc<AuditLogReader>>,
     admin_accounts: Option<Arc<AdminAccounts>>,
+    corporate_recovery: Option<Arc<CorporateRecoveryServices>>,
 }
 
 /// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
@@ -131,7 +133,15 @@ impl AppState {
             complaints: None,
             audit_log: None,
             admin_accounts: None,
+            corporate_recovery: None,
         }
+    }
+
+    /// Memasang pemulihan akses HR (A32-T13); tanpa pemasangan endpointnya menjawab `503`.
+    #[must_use]
+    pub fn with_corporate_recovery(mut self, services: CorporateRecoveryServices) -> Self {
+        self.corporate_recovery = Some(Arc::new(services));
+        self
     }
 
     /// Memasang dependensi tiket keluhan (US-1103/US-1104: keyring DEK). Tanpa pemasangan, endpoint tiket
@@ -242,6 +252,10 @@ impl AppState {
 
     pub(crate) fn patient_registration(&self) -> &PatientRegistrationGuard {
         &self.patient_registration
+    }
+
+    pub(crate) fn corporate_recovery(&self) -> Option<&CorporateRecoveryServices> {
+        self.corporate_recovery.as_deref()
     }
 
     pub(crate) fn registration(&self) -> &RegistrationGuard {
@@ -540,9 +554,19 @@ mod tests {
         let router = public_router();
         let entries: Vec<_> = router.registry().iter().collect();
         // 5 konten situs (GET; CR-043 menambah teks situs) + 2 pendaftaran perusahaan mandiri (F1-T101: POST + GET
-        // teks persetujuan)
-        assert_eq!(entries.len(), 7);
+        // teks persetujuan) + 2 pemulihan akses HR (A32-T13: pengajuan, pembatalan dengan token; keduanya POST)
+        assert_eq!(entries.len(), 9);
         for ((method, path), policy) in entries {
+            if path.starts_with("/v1/public/corporate-access-recovery-") {
+                // trace: ADR-032 butir 7.3, KEPUTUSAN-915
+                assert_eq!(method, "POST", "{path}");
+                assert_eq!(
+                    policy,
+                    &Policy::Public(PublicReason::CorporateAccessRecovery),
+                    "{path}"
+                );
+                continue;
+            }
             if path.starts_with("/v1/public/corporate-registrations") {
                 // trace: US-1901, ADR-012 butir 3 (amandemen KEPUTUSAN-323)
                 assert!(method == "POST" || method == "GET", "{path}");

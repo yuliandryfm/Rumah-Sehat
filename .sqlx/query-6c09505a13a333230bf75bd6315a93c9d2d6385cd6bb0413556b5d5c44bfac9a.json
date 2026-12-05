@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM app.corporate_access_recovery_request r JOIN app.corporate_access_recovery_request_state s ON s.request_id = r.id WHERE r.hr_account_id = $1 AND r.created_at >= $2 AND s.status <> 'closed_abuse' AND NOT EXISTS (SELECT 1 FROM app.corporate_access_recovery_request_status_event e WHERE e.request_id = r.id AND e.to_status = 'cancelled' AND e.reason_code = 'owner_token')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6c09505a13a333230bf75bd6315a93c9d2d6385cd6bb0413556b5d5c44bfac9a"
+}

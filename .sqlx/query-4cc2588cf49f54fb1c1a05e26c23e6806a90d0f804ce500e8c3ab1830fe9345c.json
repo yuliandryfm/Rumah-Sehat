@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_access_recovery_request_state SET status = $2, version = $3, updated_at = $4, verification_id = COALESCE($5, verification_id), verification_outcome = CASE WHEN $5::uuid IS NULL THEN verification_outcome ELSE $7 END, approval_id = COALESCE($6, approval_id) WHERE request_id = $1 AND version = $3 - 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4cc2588cf49f54fb1c1a05e26c23e6806a90d0f804ce500e8c3ab1830fe9345c"
+}

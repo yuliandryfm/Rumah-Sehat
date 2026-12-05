@@ -330,6 +330,9 @@ BEGIN
       v_harap := ARRAY['rs_app:INSERT', 'rs_app:SELECT', 'rs_privacy_worker:INSERT', 'rs_privacy_worker:SELECT'];
     ELSIF t.relname = 'data_key_retention_anchor' THEN                -- §4.12 (CR-014)
       v_harap := v_harap || 'rs_privacy_worker:SELECT'::text;
+    ELSIF t.relname IN ('corporate_access_recovery_request_state',    -- DD A21, KEPUTUSAN-932: UPDATE rs_app
+                        'corporate_access_recovery_cancel_token') THEN --   hanya per kolom (diperiksa di bawah)
+      v_harap := array_remove(v_harap, 'rs_app:UPDATE');
     END IF;
 
     SELECT coalesce(array_agg(x ORDER BY x), '{}') INTO v_aktual FROM (
@@ -384,6 +387,16 @@ BEGIN
       ELSIF r.grantee = 'rs_key_rotation' AND v_kelas = 'MK' AND r.hak = 'SELECT' THEN
         IF EXISTS (SELECT 1 FROM unnest(r.kolom) k WHERE k NOT IN ('id', 'wrapped_dek', 'kek_ref', 'shredded_at')) THEN
           RETURN NEXT format('T-06 %s: SELECT per kolom rs_key_rotation %s', t.relname, r.kolom);
+        END IF;
+      ELSIF r.grantee = 'rs_app' AND r.hak = 'UPDATE'
+            AND t.relname IN ('corporate_access_recovery_request_state', 'corporate_access_recovery_cancel_token') THEN
+        -- DD A21, KEPUTUSAN-932: daftar kolom persis; kolom identitas dan tenant tidak dapat diubah.
+        v_kolom := ARRAY['used_at'];
+        IF t.relname = 'corporate_access_recovery_request_state' THEN
+          v_kolom := ARRAY['approval_id', 'status', 'updated_at', 'verification_id', 'verification_outcome', 'version'];
+        END IF;
+        IF r.kolom IS DISTINCT FROM v_kolom THEN
+          RETURN NEXT format('T-06 %s: UPDATE per kolom rs_app %s (KEPUTUSAN-932)', t.relname, r.kolom);
         END IF;
       ELSIF r.grantee = 'rs_key_rotation' AND v_kelas = 'MK' AND r.hak = 'UPDATE' THEN
         IF NOT (r.kolom @> ARRAY['kek_ref', 'wrapped_dek'] AND ARRAY['kek_ref', 'wrapped_dek'] @> r.kolom) THEN

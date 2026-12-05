@@ -719,6 +719,9 @@ GRANT UPDATE (wrapped_dek, kek_ref) ON app.data_key TO rs_key_rotation;
 | `consent_text_version` | Ditambah `published_lock` (baris, UPDATE) | `[KEPUTUSAN-154]` |
 | `consent_item` | `published_lock` (baris, INSERT dan UPDATE) | `[KEPUTUSAN-154]` |
 | `patient` | `profile_confirmed_once` (baris, UPDATE kolom `profile_confirmed_at`): konfirmasi data diri satu arah, tidak dapat dikosongkan atau diubah setelah terisi | `[KEPUTUSAN-525]` |
+| `corporate_access_recovery_approval` (T) | Ditambah `server_time` (baris, BEFORE INSERT, `app.fn_car_approval_server_time`): `created_at := now()`, awal masa tunggu eksekusi tidak dapat dimundurkan pemanggil (pola `fn_journal_server_time`) | `[KEPUTUSAN-931]`, `[KEPUTUSAN-786]` |
+
+Pengecualian hak per kolom `rs_app` (A32-T13, `[KEPUTUSAN-932]`): `corporate_access_recovery_request_state` (P) mendapat `UPDATE` hanya atas `(status, version, verification_id, verification_outcome, approval_id, updated_at)` dan `corporate_access_recovery_cancel_token` (O) hanya atas `(used_at)`, bukan `UPDATE` tingkat tabel templat kelasnya. Pemeriksaan kelas `uji_kelas_app` (T-06, `db/test/lib.sql`) mencantumkan kedua tabel secara eksplisit.
 
 ### 4.12 Tabel acuan retensi DEK sekali-isi (berlaku setelah CR-014)
 

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT used_at IS NOT NULL AS \"used!\" FROM app.corporate_access_recovery_cancel_token\n               WHERE request_id = $1 ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "used!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "da194c73f7f8b0ecd7283b9d6a0f8070ae8815d4efcc3a625392883ae6cc6b70"
+}

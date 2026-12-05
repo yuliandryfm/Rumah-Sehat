@@ -13,6 +13,7 @@ use crate::config::{
 use crate::http_support::EnvelopeRenderer;
 use crate::modules::audit_log::api::{AuditLogReader, reader_pool};
 use crate::modules::content_support::api::ComplaintServices;
+use crate::modules::corporate::api::CorporateRecoveryServices;
 use crate::modules::identity::api::{
     AccountChangeListener, AccountDirectory, AdminAccounts, CorporateHrAccounts, EmailQuota,
     IdpNotConfigured, PatientRegistrationGuard, ProvisionerNotConfigured,
@@ -923,6 +924,12 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     );
     let state = state.with_trusted_proxies(config.trusted_proxies.clone());
     // US-1103/US-1104: tiket keluhan memakai keyring DEK yang sama dengan use case identitas.
+    // A32-T13: pemulihan akses HR memakai keyring DEK yang sama (wadah `corporate_access_recovery`).
+    let state = state.with_corporate_recovery(CorporateRecoveryServices::new(
+        Arc::clone(&dek_keyring),
+        config.corporate_recovery_enabled,
+        config.corporate_recovery_timings,
+    ));
     let state = state.with_complaints(ComplaintServices::new(
         dek_keyring,
         complaint_valkey,

@@ -95,6 +95,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/corporate-access-recovery-cancellations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * "Bukan saya, batalkan": pemilik akun membatalkan permintaan pemulihan dengan token dari email. Token tidak
+         *     dikenal, bekas, kedaluwarsa, atau permintaan yang sudah final dijawab `404` `3001` yang sama.
+         */
+        post: operations["corporate_access_recovery_cancel_with_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/corporate-access-recovery-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pengajuan pemulihan akses HR tanpa login (ADR-032 butir 7.3). Jawaban `202` sama untuk email terdaftar dan
+         *     tidak terdaftar, akun yang tidak memenuhi syarat, dan kuota habis, dengan waktu respons yang disamakan.
+         */
+        post: operations["corporate_access_recovery_submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/corporate-registrations": {
         parameters: {
             query?: never;
@@ -140,6 +180,55 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Jawaban seragam pengajuan. */
+        AccessRecoveryAcceptedDto: {
+            message: string;
+            /**
+             * @description Selalu `processing`, juga untuk email yang tidak terdaftar (anti-enumerasi).
+             * @example processing
+             */
+            status: string;
+        };
+        /** @description Bentuk dokumentasi respons pengajuan. */
+        AccessRecoveryAcceptedEnvelope: {
+            data: components["schemas"]["AccessRecoveryAcceptedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Isian pembatalan dengan token dari email. */
+        AccessRecoveryCancellationRequest: {
+            /** @description Token dari tautan email (base64url, 43 karakter). */
+            token: string;
+        };
+        /** @description Hasil pembatalan. */
+        AccessRecoveryCancelledDto: {
+            /** @example cancelled */
+            status: string;
+        };
+        /** @description Bentuk dokumentasi respons pembatalan. */
+        AccessRecoveryCancelledEnvelope: {
+            data: components["schemas"]["AccessRecoveryCancelledDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Isian pengajuan pemulihan akses HR. */
+        AccessRecoveryRequest: {
+            /**
+             * @description Email akun HR yang tidak dapat masuk.
+             * @example hr@perusahaan.example
+             */
+            email: string;
+            /** @description Keterangan tambahan (opsional, maks 500 karakter). */
+            note?: string | null;
+            /**
+             * @description Alasan: `lost_number` (nomor WhatsApp hilang), `changed_number` (nomor berganti), `other`.
+             * @example lost_number
+             */
+            reason_code: string;
+            /**
+             * @description Nama pemohon (maks 120 karakter).
+             * @example Nama HR Sintetis
+             */
+            requester_name: string;
+        };
         /**
          * @description ID butir persetujuan (UUID bertanda hubung); skema memuat pola yang sama dengan penguraian server.
          * @example 01a2008d-7400-7000-8000-000000000b02
@@ -662,6 +751,198 @@ export interface operations {
             };
             /** @description Galat tak terduga. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_access_recovery_cancel_with_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRecoveryCancellationRequest"];
+            };
+        };
+        responses: {
+            /** @description Permintaan dibatalkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRecoveryCancelledEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: token tidak dikenal, sudah dipakai, kedaluwarsa, atau permintaan sudah selesai. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 16.384 byte (KEPUTUSAN-938). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak lengkap atau bertipe salah. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas laju terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_access_recovery_submit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Permintaan diterima; jawaban sama untuk email terdaftar maupun tidak. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRecoveryAcceptedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: layanan pemulihan akses belum tersedia. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 16.384 byte (KEPUTUSAN-938). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid per field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas laju terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

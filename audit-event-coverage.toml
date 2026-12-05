@@ -257,3 +257,13 @@ codes = ["E08"]
 tests = [
   "apps/rs-backend/tests/payment_journal_api.rs::posting_and_reversal_commit_with_complete_e08",
 ]
+
+# E-04 pemulihan akses HR, bagian publik (A32-T13a, ADR-032 butir 7.3): permintaan dibuat, pengajuan ditolak diam-diam
+# (objek percobaan), pembatalan pemilik dengan token. Tanpa email, nama, catatan, token, atau hash token.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/recovery_service.rs"
+codes = ["E04"]
+tests = [
+  "apps/rs-backend/tests/corporate_access_recovery_public.rs::registered_hr_request_is_stored_encrypted_queued_and_audited_without_personal_data",
+  "apps/rs-backend/tests/corporate_access_recovery_public.rs::owner_token_cancels_once_and_every_other_token_gets_the_same_404",
+]

@@ -2,6 +2,7 @@
 
 use crate::http_support::TrustedProxies;
 use crate::modules::content_support::api::ComplaintLimits;
+use crate::modules::corporate::api::RecoveryTimings;
 use crate::modules::identity::api::{
     ExpirySettings, IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings,
 };
@@ -64,6 +65,15 @@ pub struct ApiConfig {
     /// `COMPLAINT_PARTNER_FORWARDING_ENABLED` (bawaan `false`, KEPUTUSAN-567, TD-94): endpoint penerusan tiket ke
     /// rekanan. Di `DEPLOY_ENV=production` nilai `true` menggagalkan start sampai tabel partner dan FK ada.
     pub complaint_partner_forwarding: bool,
+    /// `CORPORATE_RECOVERY_ENABLED` (bawaan `false`, KEPUTUSAN-914): pengajuan pemulihan akses HR baru dan eksekusinya.
+    /// Di `DEPLOY_ENV=production` nilai `true` menggagalkan start sampai penyusun email pemberitahuan dan pelaksana reset
+    /// (A32-T14) ada (TD-242).
+    pub corporate_recovery_enabled: bool,
+    /// Nilai waktu pemulihan (KEPUTUSAN-916, `[USER]` KEPUTUSAN-920): `CORPORATE_RECOVERY_WAITING_HOURS` (≥ 24),
+    /// `CORPORATE_RECOVERY_PEER_WINDOW_HOURS` (≥ 48), `CORPORATE_RECOVERY_OFFICE_PHONE_BLOCK_DAYS` (≥ 30),
+    /// `CORPORATE_RECOVERY_RECENT_RECOVERY_BLOCK_DAYS` (≥ 7), `CORPORATE_RECOVERY_EXPIRY_DAYS` (≥ 7, dan ≥ masa
+    /// tunggu + 1 hari, KEPUTUSAN-938). Nilai di bawah batas bawah menggagalkan start.
+    pub corporate_recovery_timings: RecoveryTimings,
     /// Batas laju pendaftaran pasien dan kirim ulang verifikasi, terdistribusi di Valkey (F1-T50, review S2):
     /// `PATIENT_REGISTRATION_RATE_*`.
     pub patient_rate: RateLimitSettings,
@@ -230,6 +240,8 @@ impl ApiConfig {
             complaint_limits: load_complaint_limits(env)?,
             complaint_partner_forwarding: env
                 .optional_or("COMPLAINT_PARTNER_FORWARDING_ENABLED", false)?,
+            corporate_recovery_enabled: env.optional_or("CORPORATE_RECOVERY_ENABLED", false)?,
+            corporate_recovery_timings: load_recovery_timings(env)?,
             audit_reader_database_url: match env.required_secret("API_AUDIT_READER_DATABASE_URL") {
                 Ok(url) => Some(url),
                 Err(e) if e.kind() == ConfigErrorKind::Missing => None,
@@ -242,6 +254,12 @@ impl ApiConfig {
             && config.complaint_partner_forwarding
         {
             return Err(ConfigError::invalid("COMPLAINT_PARTNER_FORWARDING_ENABLED"));
+        }
+        // TD-242: pemberitahuan dan reset faktor (A32-T14) belum ada; di production flag pemulihan wajib mati.
+        if config.files.object_storage.deployment == object_storage::Deployment::Production
+            && config.corporate_recovery_enabled
+        {
+            return Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED"));
         }
         // KEPUTUSAN-403: production selalu di balik Caddy; tanpa proxy tepercaya batas laju per sumber menjadi
         // global (ADR-031), jadi `TRUSTED_PROXY_CIDRS` wajib diisi (start gagal bila tidak).
@@ -276,6 +294,43 @@ fn load_complaint_limits(env: &EnvSource) -> Result<ComplaintLimits, ConfigError
         replies_per_day: get("COMPLAINT_REPLIES_PER_DAY", d.replies_per_day)?,
         open_tickets: get("COMPLAINT_OPEN_TICKETS_PER_PATIENT", d.open_tickets)?,
         messages_per_ticket: get("COMPLAINT_MESSAGES_PER_TICKET", d.messages_per_ticket)?,
+    })
+}
+
+fn load_recovery_timings(env: &EnvSource) -> Result<RecoveryTimings, ConfigError> {
+    const HOUR: u64 = 3_600;
+    const DAY: u64 = 86_400;
+    let m = RecoveryTimings::MINIMUM;
+    let get = |name: &str, unit: u64, default: Duration| -> Result<Duration, ConfigError> {
+        let v: u64 = env.optional_or(name, default.as_secs() / unit)?;
+        v.checked_mul(unit)
+            .filter(|s| *s <= 365 * DAY)
+            .map(Duration::from_secs)
+            .ok_or_else(|| ConfigError::invalid(name))
+    };
+    let t = RecoveryTimings {
+        waiting: get("CORPORATE_RECOVERY_WAITING_HOURS", HOUR, m.waiting)?,
+        peer_window: get("CORPORATE_RECOVERY_PEER_WINDOW_HOURS", HOUR, m.peer_window)?,
+        office_phone_block: get(
+            "CORPORATE_RECOVERY_OFFICE_PHONE_BLOCK_DAYS",
+            DAY,
+            m.office_phone_block,
+        )?,
+        recent_recovery_block: get(
+            "CORPORATE_RECOVERY_RECENT_RECOVERY_BLOCK_DAYS",
+            DAY,
+            m.recent_recovery_block,
+        )?,
+        expiry: get("CORPORATE_RECOVERY_EXPIRY_DAYS", DAY, m.expiry)?,
+    };
+    t.validate().map_err(|field| {
+        ConfigError::invalid(match field {
+            "waiting" => "CORPORATE_RECOVERY_WAITING_HOURS",
+            "peer_window" => "CORPORATE_RECOVERY_PEER_WINDOW_HOURS",
+            "office_phone_block" => "CORPORATE_RECOVERY_OFFICE_PHONE_BLOCK_DAYS",
+            "recent_recovery_block" => "CORPORATE_RECOVERY_RECENT_RECOVERY_BLOCK_DAYS",
+            _ => "CORPORATE_RECOVERY_EXPIRY_DAYS",
+        })
     })
 }
 
@@ -1373,6 +1428,53 @@ mod tests {
                 "COMPLAINT_PARTNER_FORWARDING_ENABLED"
             )
         );
+        // A32-T13 (KEPUTUSAN-914, -916): flag pemulihan mati bawaan, dilarang di production; nilai waktu di bawah
+        // batas bawah konstanta menggagalkan start.
+        assert!(!c.corporate_recovery_enabled);
+        assert_eq!(c.corporate_recovery_timings, RecoveryTimings::MINIMUM);
+        let mut prod_recovery = prod_on.to_vec();
+        prod_recovery.retain(|(k, _)| *k != "COMPLAINT_PARTNER_FORWARDING_ENABLED");
+        prod_recovery.push(("CORPORATE_RECOVERY_ENABLED", "true"));
+        let e = ApiConfig::load(&api_env(&prod_recovery)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "CORPORATE_RECOVERY_ENABLED")
+        );
+        let mut longer = staging.to_vec();
+        longer.push(("CORPORATE_RECOVERY_WAITING_HOURS", "48"));
+        longer.push(("CORPORATE_RECOVERY_ENABLED", "true"));
+        let c2 = ApiConfig::load(&api_env(&longer)).unwrap();
+        assert!(c2.corporate_recovery_enabled);
+        assert_eq!(
+            c2.corporate_recovery_timings.waiting,
+            Duration::from_secs(48 * 3_600)
+        );
+        for (name, value) in [
+            ("CORPORATE_RECOVERY_WAITING_HOURS", "23"),
+            ("CORPORATE_RECOVERY_PEER_WINDOW_HOURS", "47"),
+            ("CORPORATE_RECOVERY_OFFICE_PHONE_BLOCK_DAYS", "29"),
+            ("CORPORATE_RECOVERY_RECENT_RECOVERY_BLOCK_DAYS", "6"),
+            ("CORPORATE_RECOVERY_EXPIRY_DAYS", "6"),
+            ("CORPORATE_RECOVERY_EXPIRY_DAYS", "100000"),
+            ("CORPORATE_RECOVERY_WAITING_HOURS", "abc"),
+        ] {
+            let mut v = staging.to_vec();
+            v.push((name, value));
+            let e = ApiConfig::load(&api_env(&v)).unwrap_err();
+            assert_eq!((e.kind(), e.name()), (ConfigErrorKind::Invalid, name));
+        }
+        // Kedaluwarsa 7 hari (bawaan) kurang dari masa tunggu 145 jam + 1 hari: nilai kedaluwarsa yang ditolak
+        // (rancangan R2.12, KEPUTUSAN-938).
+        let mut tight = staging.to_vec();
+        tight.push(("CORPORATE_RECOVERY_WAITING_HOURS", "145"));
+        let e = ApiConfig::load(&api_env(&tight)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "CORPORATE_RECOVERY_EXPIRY_DAYS")
+        );
+        let mut edge = staging.to_vec();
+        edge.push(("CORPORATE_RECOVERY_WAITING_HOURS", "144"));
+        assert!(ApiConfig::load(&api_env(&edge)).is_ok(), "tepat 6 + 1 hari");
         for (name, value) in [
             ("COMPLAINT_TICKETS_PER_DAY", "0"),
             ("COMPLAINT_REPLIES_PER_DAY", "10001"),

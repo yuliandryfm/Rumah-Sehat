@@ -26,6 +26,11 @@ pub use super::admin_create::{CreatedCorporateClientView, NewCorporateClientInpu
 pub use super::correction::CompanyCorrectionInput;
 pub use super::domain::QueueCursor;
 pub use super::error::CorporateError;
+pub use super::recovery_domain::RecoveryTimings;
+pub use super::recovery_service::{
+    CancelToken, CancelTokenError, CorporateRecoveryServices, NOTICE_JOB_TYPE, NOTICE_KIND_KEY,
+    NOTICE_REQUEST_KEY, issue_cancel_token,
+};
 pub use super::registration::{NewCorporateRegistration, RegistrationDeps};
 
 /// Pembaca keanggotaan aktif HR di atas pool role `rs_app`.

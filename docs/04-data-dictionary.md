@@ -228,6 +228,7 @@ Role `rme_auth` dan `rme_worker` menambah daftar role ADR-012 butir 8 `[KEPUTUSA
 | `data_subject_request` | satu permintaan hak subjek data | rincian permintaan dan teks tanggapan | `[KEPUTUSAN-43]` |
 | `status_note` | satu entitas induk riwayat status yang tidak punya wadah sendiri (misalnya satu pesanan atau satu permintaan verifikasi) | `note_enc` di riwayat status | Keputusan orkestrator atas F-10, ADR-013 §3 |
 | RME: `rme_visit` | satu kunjungan | rekam medis, hasil lab, alasan koreksi | ADR-013 §3 |
+| `corporate_access_recovery` | satu permintaan pemulihan akses HR korporat (A32-T13) | `requester_name_enc`, `note_enc` permintaan; `note_enc` riwayat status; `contact_name_enc`, `note_enc` verifikasi | KEPUTUSAN-903, ADR-032 butir 12; migrasi `20261204300000` |
 | RME: `status_note` | satu entitas induk riwayat status RME tanpa wadah sendiri | `note_enc` di riwayat status RME | Keputusan orkestrator atas F-10 |
 | RME: `rme_patient_identity`, `rme_health_worker_identity` | NIK satu pasien atau satu tenaga kesehatan fasyankes | NIK | ADR-020 §3–§4 |
 | RME: `satusehat_credential`, `rs_integration_credential`, `external_access_token` | satu kredensial | rahasia dan token pihak luar | ADR-020 §1, ADR-013 §3 |
@@ -2503,6 +2504,7 @@ Catatan:
 - `reason_code` penolakan perusahaan berupa teks kode; konteks A6.7 `corporate_rejection` ditambahkan F1-T104 (migrasi `20261124200000`), dengan daftar awal **draf** (`nib_document_invalid`, `npwp_document_invalid`, `company_data_mismatch`, `authority_proof_insufficient`; hanya yang terakhir disebut PRD US-1902 AC3, sisanya usulan F1-T104 `[TIDAK DIKETAHUI]` persetujuan user). Keanggotaan kode diperiksa aplikasi di transaksi keputusan.
 - Status `corporate_client.status` diubah langsung di baris Master oleh keputusan Verifikator (F1-T104), dengan penjaga: kunci baris `FOR UPDATE`, UQ `(corporate_client_id, submission_round)`, dan `UPDATE ... WHERE status = 'pending_verification' AND submission_round = n`; skema K1 tidak memakai pasangan `_status_event`/`_state`.
 - Dokumen perusahaan disimpan sebagai `stored_file` bucket `license_document` kategori `corporate_document` (usulan teknis F1-T104, preseden A5.3; jalur unggah F1-T102 memakai bucket dan kategori yang sama; wadah retensi dan pemusnahan dokumen ini belum ditetapkan, lihat TD-49).
+- A32-T13 (migrasi `20261204300000`, KEPUTUSAN-902, -912) menambah dua UQ sasaran FK komposit pemulihan akses (§A21): `uq_corporate_member_id_account_id_corporate_client_id (id, account_id, corporate_client_id)` di `corporate_member` dan `uq_corporate_client_document_id_corporate_client_id (id, corporate_client_id)` di `corporate_client_document`. UQ `(account_id, corporate_client_id)` tidak dipakai karena keanggotaan dapat dihapus lunak lalu disisipkan ulang.
 - Dengan F1-T99, CHECK realm `idp_event_cursor` dan `idp_event_receipt` (pengambil event Keycloak, F1-T34) juga menerima `korporat`. `actor_type` riwayat status verifikasi identitas tidak diperluas, karena HR tidak menulis tabel itu.
 
 **Catatan untuk DBA (review keamanan CR-021 putaran 2, R2-01)** atas `bank_statement_entry`, diputuskan di task migrasinya:
@@ -2516,6 +2518,87 @@ Komposisi kunci juga diverifikasi terhadap format mutasi bank yang dipakai.
 - A19.7 `data_key.container_type`: + `corporate_participant_identity`, `corporate_import_preview`, `corporate_result_summary` `[KEPUTUSAN-258]` (Fase 3).
 - A13.1 `journal_account`: piutang korporat per perusahaan, pendapatan margin korporat, dan (bila L-21 memilih penerimaan penuh oleh PT. Arunika) kewajiban kepada rekanan atas pesanan korporat (ADR-029, Fase 3).
 - B3 `audit_event_subject`: subjek dapat berupa `corporate_participant` sebelum peserta tertaut ke `care_recipient` (ADR-028 butir 7).
+
+### A21. Pemulihan akses HR korporat (A32-T13)
+
+Status: **final** untuk skema (migrasi `db/migrations/app/20261204300000_corporate_access_recovery.sql`, test `db/test/tabel-app-a32.sql`). Pemulihan akses HR yang kehilangan faktor WhatsApp lewat tiket Layanan Pelanggan: pengajuan (formulir publik atau dicatat petugas), konfirmasi HR rekan (J1) atau jalur HR tunggal (J3), verifikasi Layanan Pelanggan, persetujuan Verifikator (aturan dua orang), masa tunggu, lalu eksekusi. Sumber: ADR-032 butir 7.3 dan 12 (bagian pemulihan disetujui user, KEPUTUSAN-920); KEPUTUSAN-900–920, -930–939; rancangan `cadangan/review/a32t13-rancangan.md` Revisi 1–3. Semua tabel modul `korporat`, FK tanpa `CASCADE`, satu DEK per permintaan (wadah `corporate_access_recovery`, §0.7) dengan AAD `<tabel>:<kolom>:<id baris>` untuk setiap kolom `*_enc` (KEPUTUSAN-903). Kolom `*_enc` berformat amplop v1 (`octet_length ≥ 29`, byte pertama `1`). Hak hanya ke `rs_app` (api dan worker berbagi role, KEPUTUSAN-913) dan `SELECT` per kolom ke `rs_privacy_worker` bila disebut. Masa retensi menunggu PT-24 (TD-241, blokir production).
+
+#### A21.1 `corporate_access_recovery_request` (T)
+
+Satu permintaan pemulihan untuk satu akun HR. Tenant diikat lewat keanggotaan aktif saat pengajuan (KEPUTUSAN-902).
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| id | uuid | tidak | PK | — | UUIDv7; juga `container_id` DEK |
+| created_at | timestamptz | tidak | | — | Dasar kuota 3 per 30 hari |
+| created_by | uuid | ya | FK→account | — | Petugas pencatat; `NULL` = formulir publik. CHECK `(channel = 'public_form') = (created_by IS NULL)` |
+| created_by_key | uuid | tidak | | — | Kolom terbangkit `coalesce(created_by, UUID nol)`, sasaran FK pemisahan tugas (KEPUTUSAN-906) |
+| corporate_client_id | uuid | tidak | FK komposit | — | |
+| hr_account_id | uuid | tidak | FK komposit | — | Akun HR target |
+| corporate_member_id | uuid | tidak | FK komposit | — | FK `(corporate_member_id, hr_account_id, corporate_client_id)` → `corporate_member (id, account_id, corporate_client_id)` |
+| channel | text | tidak | | — | CHECK (`public_form`, `staff_phone`, `staff_email`) (Q-09) |
+| reason_code | text | tidak | | — | CHECK (`lost_number`, `changed_number`, `other`) |
+| requester_name_enc | bytea | tidak | | PII, Enc | Nama yang diketik pemohon (maks 120 karakter sebelum enkripsi) |
+| note_enc | bytea | ya | | PII, Enc | Keterangan pemohon (maks 500 karakter, KEPUTUSAN-938) |
+| data_key_id | uuid | tidak | FK→data_key, UQ | — | FK `(data_key_id, id)` → `data_key (id, container_id)` |
+
+UQ sasaran FK: `(id, hr_account_id)`, `(id, corporate_client_id)`, `(id, created_by_key)`. Index `ix (hr_account_id, created_at)` (kuota per akun). Trigger penolak UPDATE/DELETE/TRUNCATE (§4.11 skema fisik). Hak: `rs_app` S, I; `rs_privacy_worker` S `(id, created_at, hr_account_id, data_key_id)`.
+
+#### A21.2 `corporate_access_recovery_request_status_event` (R)
+
+*STD-R* dengan `request_id`. `to_status` CHECK (`new`, `awaiting_verification`, `verified`, `approved`, `executed`, `rejected`, `cancelled`, `expired`, `closed_abuse`); `from_status` hanya status terbuka. Kolom tambahan: `reason_code` (pola kode `^[a-z][a-z0-9_]{0,63}$`, misalnya `owner_token`, `peer_rejected`, `precondition_failed`), `note_enc` + `note_data_key_id` (keduanya terisi atau keduanya `NULL`; FK `(note_data_key_id, request_id)` → `data_key (id, container_id)`, jadi catatan hanya boleh memakai DEK permintaan itu sendiri), `actor_type` CHECK (`corporate_admin`, `rs_admin`, `anonymous`, `system`), `actor_account_id` (wajib bila dan hanya bila aktor staf atau HR), `correlation_id`.
+
+Pelaku per status tujuan `ck_car_status_event_actor_type_to_status` (KEPUTUSAN-933): `new` oleh `anonymous` atau `rs_admin`; `awaiting_verification`, `verified`, `approved`, `closed_abuse` hanya `rs_admin`; `executed`, `expired` hanya `system`; `rejected` oleh `rs_admin` atau `corporate_admin`; `cancelled` oleh pelaku mana pun. UQ `(request_id, version)` dan `(request_id, version, to_status)` (sasaran FK proyeksi). Index parsial `ix (created_at) WHERE to_status = 'executed'` (batas eksekusi harian, KEPUTUSAN-917). Hak: `rs_app` S, I; `rs_privacy_worker` S `(id, note_data_key_id)`.
+
+#### A21.3 `corporate_access_recovery_peer_response` (T)
+
+Jawaban HR rekan (J1): `request_id`, `requester_account_id`, `hr_account_id` (rekan), `corporate_member_id`, `corporate_client_id`, `response` CHECK (`confirm`, `reject`). FK `(request_id, corporate_client_id)` dan `(request_id, requester_account_id)` ke permintaan; FK keanggotaan komposit seperti A21.1. CHECK rekan bukan pemohon. UQ `(request_id, hr_account_id)` (satu jawaban per rekan) dan `(id, request_id, response)` (sasaran FK verifikasi J1). Syarat saksi untuk konfirmasi diperiksa aplikasi (KEPUTUSAN-905). Hak: `rs_app` S, I.
+
+#### A21.4 `corporate_access_recovery_verification` (T)
+
+Catatan verifikasi Layanan Pelanggan, berhasil atau gagal.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-T* | | | | | |
+| request_id | uuid | tidak | FK komposit | — | |
+| corporate_client_id | uuid | tidak | FK komposit | — | FK `(request_id, corporate_client_id)` |
+| requester_account_id | uuid | tidak | FK komposit | — | FK `(request_id, requester_account_id)`; CHECK `verified_by <> requester_account_id` |
+| request_created_by_key | uuid | tidak | FK komposit | — | FK `(request_id, request_created_by_key)` → permintaan `(id, created_by_key)`; CHECK `verified_by <> request_created_by_key` (KEPUTUSAN-906) |
+| verified_by | uuid | tidak | FK→account | — | Petugas Layanan Pelanggan |
+| route | text | tidak | | — | CHECK (`j1`, `j3`) |
+| outcome | text | tidak | | — | CHECK (`confirmed`, `failed`) |
+| peer_response_id, peer_response | uuid, text | ya | FK komposit | — | J1 wajib menunjuk jawaban rekan permintaan yang sama; J3 wajib keduanya `NULL` (`ck_car_verification_j1`, `ck_car_verification_j3`) |
+| office_phone_called, requester_confirmed_in_person | boolean | tidak | | — | J3 `confirmed` wajib keduanya benar dan nama penerima terisi (KEPUTUSAN-918) |
+| contact_name_enc | bytea | ya | | PII, Enc | Nama penerima telepon kantor |
+| note_enc | bytea | ya | | PII, Enc | |
+| data_key_id | uuid | tidak | FK komposit | — | FK `(data_key_id, request_id)` → `data_key (id, container_id)` |
+
+UQ sasaran FK: `(id, request_id, verified_by, route, outcome)` (persetujuan, F12) dan `(id, request_id, outcome)` (proyeksi, KEPUTUSAN-931). Index `ix (request_id)`. Hak: `rs_app` S, I.
+
+#### A21.5 `corporate_access_recovery_proof_view` (T)
+
+Jejak Verifikator membuka bukti kewenangan untuk satu permintaan, disisipkan di transaksi yang sama dengan E-05 (KEPUTUSAN-912): `request_id`, `corporate_client_id`, `viewed_by`, `corporate_client_document_id` (FK `(corporate_client_document_id, corporate_client_id)` → `corporate_client_document (id, corporate_client_id)`, sehingga dokumen perusahaan lain ditolak). UQ `(id, request_id, viewed_by)` (sasaran FK persetujuan J3). Index `ix (request_id)`. Hak: `rs_app` S, I.
+
+#### A21.6 `corporate_access_recovery_approval` (T)
+
+Persetujuan Verifikator, satu per permintaan (UQ `request_id`); penolakan dan penutupan hanya di riwayat status (KEPUTUSAN-901). Kolom: `request_id`, `corporate_client_id`, `requester_account_id`, `request_created_by_key`, `verification_id`, `verified_by`, `route`, `outcome` (CHECK `confirmed`), `approved_by`, `registrant_match` (J3 wajib benar), `proof_view_id` (wajib bila dan hanya bila J3). FK `(verification_id, request_id, verified_by, route, outcome)` ke verifikasi, sehingga persetujuan tidak dapat menunjuk verifikasi gagal atau milik permintaan lain; FK `(proof_view_id, request_id, approved_by)` ke pembukaan bukti milik penyetuju sendiri. Aturan dua orang `ck_car_approval_two_person`: penyetuju bukan pemverifikasi, pemohon, atau pencatat. `created_at` = awal masa tunggu eksekusi, selalu jam server (trigger `tg_car_approval_server_time`, KEPUTUSAN-931). UQ `(id, request_id, verification_id)` (sasaran FK proyeksi). Hak: `rs_app` S, I.
+
+#### A21.7 `corporate_access_recovery_request_state` (P)
+
+*STD-P* dengan `request_id` (FK `(request_id, version, status)` ke riwayat, KEPUTUSAN-142), ditambah kolom tenant `hr_account_id` dan `corporate_client_id` (FK komposit ke permintaan) dan kolom bukti (KEPUTUSAN-931):
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| verification_id | uuid | ya | FK komposit | — | FK `(verification_id, request_id, verification_outcome)` → verifikasi `(id, request_id, outcome)` |
+| verification_outcome | text | ya | | — | CHECK `= 'confirmed'`; terisi bila dan hanya bila `verification_id` terisi |
+| approval_id | uuid | ya | FK komposit | — | FK `(approval_id, request_id, verification_id)` → persetujuan `(id, request_id, verification_id)`; menuntut `verification_id` |
+
+CHECK `ck_car_state_evidence`: `new` dan `awaiting_verification` tanpa bukti; `verified` dengan verifikasi tanpa persetujuan; `approved` dan `executed` dengan persetujuan; `cancelled` bebas (dapat dibatalkan dari status terbuka mana pun); `rejected`, `expired`, `closed_abuse` tanpa persetujuan. Index unik parsial `uqp (hr_account_id) WHERE status` terbuka (satu permintaan terbuka per akun, ADR-032 butir 12.3), `ix (status, updated_at, request_id)` (antrean), `ix (corporate_client_id) WHERE status` terbuka (batas 3 terbuka per perusahaan). Hak: `rs_app` S, I, dan `UPDATE` hanya `(status, version, verification_id, verification_outcome, approval_id, updated_at)` (KEPUTUSAN-932); tanpa `DELETE`.
+
+#### A21.8 `corporate_access_recovery_cancel_token` (O)
+
+Token "Bukan saya, batalkan" yang dikirim lewat email (ADR-032 butir 12.7): `request_id`, `token_hash` (SHA-256, CHECK 32 byte, UQ; token mentah tidak disimpan), `expires_at` (CHECK `> created_at`), `used_at` (CHECK `NULL` atau `≥ created_at`). Sekali pakai lewat `UPDATE ... SET used_at WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now_clock`. Index `ix (request_id)`, `ix (expires_at)` (penyapu A32-T13b). Hak: `rs_app` S, I, D, dan `UPDATE` hanya `(used_at)` (KEPUTUSAN-932).
 
 ## B. Database audit
 
