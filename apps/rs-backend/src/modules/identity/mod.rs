@@ -60,6 +60,7 @@ mod notice;
 mod policy;
 mod quota;
 mod rate;
+mod recovery_support;
 mod registration;
 mod registration_expiry;
 mod repo;

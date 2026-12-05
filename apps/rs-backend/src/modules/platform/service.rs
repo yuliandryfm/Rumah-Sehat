@@ -1004,6 +1004,18 @@ pub(super) async fn issue_download_url(
     audit: &AuditContext,
     request: DownloadRequest<'_>,
 ) -> Result<DownloadTicket, FileError> {
+    issue_download_url_with(pool, clock, storage, principal, audit, request, None).await
+}
+
+pub(super) async fn issue_download_url_with(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    principal: &Principal,
+    audit: &AuditContext,
+    request: DownloadRequest<'_>,
+    hook: Option<super::api::DownloadTxHook>,
+) -> Result<DownloadTicket, FileError> {
     let purpose = request.purpose;
     let found = repo::find_file_for_download(pool, request.stored_file_id)
         .await
@@ -1044,10 +1056,26 @@ pub(super) async fn issue_download_url(
             request.access,
             Outcome::success(),
         )?;
-        // E-05 di-commit sebelum URL dibuat; gagal → akses ditolak (coding-standards §4.4 butir 2).
-        write_events(pool, clock, vec![event])
+        // E-05 di-commit sebelum URL dibuat; gagal → akses ditolak (coding-standards §4.4 butir 2). Penulisan
+        // tambahan pemanggil (A32-T13b) ikut transaksi yang sama, sebelum event.
+        match hook {
+            None => write_events(pool, clock, vec![event])
+                .await
+                .map_err(audit_error)?,
+            Some(hook) => in_audited_tx(pool, clock, move |conn| {
+                Box::pin(async move {
+                    hook(conn).await?;
+                    Ok::<_, FileError>(((), vec![event]))
+                })
+            })
             .await
-            .map_err(audit_error)?;
+            .map_err(|e| match e {
+                AuditedTxError::Work(e) => e,
+                other => audit_error(other),
+            })?,
+        }
+    } else if hook.is_some() {
+        return Err(FileError::Internal("download_hook_without_audit"));
     }
     let bucket = LogicalBucket::parse(&file.bucket).ok_or(FileError::Internal("bucket"))?;
     let disposition = format!(

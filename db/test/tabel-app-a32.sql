@@ -50,7 +50,7 @@ SELECT pg_temp.uji_nol('A32 hak per kolom persis: pekerja privasi S permintaan (
                             ('app.corporate_access_recovery_request_state UPDATE rs_app: approval_id,status,updated_at,verification_id,verification_outcome,version'),
                             ('app.corporate_access_recovery_cancel_token UPDATE rs_app: used_at')) h(k) ON h.k = a.k
          WHERE a.k IS NULL OR h.k IS NULL));
-SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T dan R, jam server pada persetujuan; P dan O tanpa trigger',
+SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T dan R, jam server pada persetujuan; P hanya lantai masa tunggu eksekusi (A32-T13b, KEPUTUSAN-942); O tanpa trigger',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(g.k, '<kosong>'))
           FROM (VALUES ('corporate_access_recovery_request', 'tg_car_request_reject_truncate,tg_car_request_reject_ud'),
                        ('corporate_access_recovery_request_status_event', 'tg_car_status_event_reject_truncate,tg_car_status_event_reject_ud'),
@@ -58,7 +58,7 @@ SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T da
                        ('corporate_access_recovery_verification', 'tg_car_verification_reject_truncate,tg_car_verification_reject_ud'),
                        ('corporate_access_recovery_proof_view', 'tg_car_proof_view_reject_truncate,tg_car_proof_view_reject_ud'),
                        ('corporate_access_recovery_approval', 'tg_car_approval_reject_truncate,tg_car_approval_reject_ud,tg_car_approval_server_time'),
-                       ('corporate_access_recovery_request_state', NULL),
+                       ('corporate_access_recovery_request_state', 'tg_car_state_execute_waiting'),
                        ('corporate_access_recovery_cancel_token', NULL)) v(t, harap)
           LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
                               WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) g ON true
@@ -727,6 +727,120 @@ SELECT pg_temp.uji_tolak('A32 NEG pemilik DELETE verifikasi ditolak trigger', 'r
 SELECT pg_temp.uji_tolak('A32 NEG pemilik UPDATE jawaban rekan ditolak trigger', 'rs_migration',
   $q$UPDATE app.corporate_access_recovery_peer_response SET response = 'confirm'$q$, '42501',
   '^immutable_violation: UPDATE on app\.corporate_access_recovery_peer_response rejected$');
+-- A32-T13b (KEPUTUSAN-942, review DBA putaran 2 butir 2-3): lantai masa tunggu eksekusi dan CHECK bukti.
+-- r2 (3252): verifikasi J3 3295 confirmed, persetujuan 32b5 dibuat jam server transaksi ini (kurang dari 24 jam).
+SELECT pg_temp.uji_tolak('A32 NEG eksekusi sebelum 24 jam sejak persetujuan (trigger lantai masa tunggu)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e1', '00000000-0000-7000-8000-0000000a3252', 2, 'new', 'awaiting_verification', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f1'),
+              ('00000000-0000-7000-8000-0000000a32e2', '00000000-0000-7000-8000-0000000a3252', 3, 'awaiting_verification', 'verified', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f2'),
+              ('00000000-0000-7000-8000-0000000a32e3', '00000000-0000-7000-8000-0000000a3252', 4, 'verified', 'approved', 'rs_admin', '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a32f3');
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e4', '00000000-0000-7000-8000-0000000a3252', 5, 'approved', 'executed', 'system', '00000000-0000-7000-8000-0000000a32f4');
+     UPDATE app.corporate_access_recovery_request_state SET status = 'awaiting_verification', version = 2 WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state
+        SET status = 'verified', version = 3, verification_id = '00000000-0000-7000-8000-0000000a3295', verification_outcome = 'confirmed' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'approved', version = 4, approval_id = '00000000-0000-7000-8000-0000000a32b5' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'executed', version = 5 WHERE request_id = '00000000-0000-7000-8000-0000000a3252'$q$,
+  '23514', '^ck_car_state_execute_waiting:');
+SELECT pg_temp.uji_tolak('A32 NEG proyeksi dibuat langsung berstatus executed (trigger juga BEFORE INSERT)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e5', '00000000-0000-7000-8000-0000000a3253', 1, NULL, 'new', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f5');
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e6', '00000000-0000-7000-8000-0000000a3253', 2, 'new', 'executed', 'system', '00000000-0000-7000-8000-0000000a32f6');
+     INSERT INTO app.corporate_access_recovery_request_state (request_id, status, version, hr_account_id, corporate_client_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3253', 'executed', 2, '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3221')$q$,
+  '23514', '^ck_car_state_execute_waiting:');
+-- CHECK bukti diuji dengan trigger lantai dimatikan di sub-transaksi (pemilik), supaya CHECK yang diuji, bukan trigger.
+SELECT pg_temp.uji_tolak('A32 NEG proyeksi Dieksekusi tanpa persetujuan (CHECK bukti)', 'rs_migration',
+  $q$ALTER TABLE app.corporate_access_recovery_request_state DISABLE TRIGGER tg_car_state_execute_waiting;
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e1', '00000000-0000-7000-8000-0000000a3252', 2, 'new', 'awaiting_verification', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f1'),
+              ('00000000-0000-7000-8000-0000000a32e2', '00000000-0000-7000-8000-0000000a3252', 3, 'awaiting_verification', 'verified', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f2');
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e4', '00000000-0000-7000-8000-0000000a3252', 4, 'verified', 'executed', 'system', '00000000-0000-7000-8000-0000000a32f4');
+     UPDATE app.corporate_access_recovery_request_state SET status = 'awaiting_verification', version = 2 WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state
+        SET status = 'verified', version = 3, verification_id = '00000000-0000-7000-8000-0000000a3295', verification_outcome = 'confirmed' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'executed', version = 4 WHERE request_id = '00000000-0000-7000-8000-0000000a3252'$q$,
+  '23514', 'ck_car_state_evidence');
+SELECT pg_temp.uji_tolak('A32 NEG proyeksi rejected dengan approval_id (CHECK bukti)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e1', '00000000-0000-7000-8000-0000000a3252', 2, 'new', 'awaiting_verification', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f1'),
+              ('00000000-0000-7000-8000-0000000a32e2', '00000000-0000-7000-8000-0000000a3252', 3, 'awaiting_verification', 'verified', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f2'),
+              ('00000000-0000-7000-8000-0000000a32e3', '00000000-0000-7000-8000-0000000a3252', 4, 'verified', 'approved', 'rs_admin', '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a32f3');
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e5', '00000000-0000-7000-8000-0000000a3252', 5, 'approved', 'rejected', 'rs_admin', '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a32f5');
+     UPDATE app.corporate_access_recovery_request_state SET status = 'awaiting_verification', version = 2 WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state
+        SET status = 'verified', version = 3, verification_id = '00000000-0000-7000-8000-0000000a3295', verification_outcome = 'confirmed' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'approved', version = 4, approval_id = '00000000-0000-7000-8000-0000000a32b5' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'rejected', version = 5 WHERE request_id = '00000000-0000-7000-8000-0000000a3252'$q$,
+  '23514', 'ck_car_state_evidence');
+SELECT pg_temp.uji_tolak('A32 NEG proyeksi expired dengan approval_id (CHECK bukti)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e1', '00000000-0000-7000-8000-0000000a3252', 2, 'new', 'awaiting_verification', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f1'),
+              ('00000000-0000-7000-8000-0000000a32e2', '00000000-0000-7000-8000-0000000a3252', 3, 'awaiting_verification', 'verified', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f2'),
+              ('00000000-0000-7000-8000-0000000a32e3', '00000000-0000-7000-8000-0000000a3252', 4, 'verified', 'approved', 'rs_admin', '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a32f3');
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e5', '00000000-0000-7000-8000-0000000a3252', 5, 'approved', 'expired', 'system', '00000000-0000-7000-8000-0000000a32f5');
+     UPDATE app.corporate_access_recovery_request_state SET status = 'awaiting_verification', version = 2 WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state
+        SET status = 'verified', version = 3, verification_id = '00000000-0000-7000-8000-0000000a3295', verification_outcome = 'confirmed' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'approved', version = 4, approval_id = '00000000-0000-7000-8000-0000000a32b5' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'expired', version = 5 WHERE request_id = '00000000-0000-7000-8000-0000000a3252'$q$,
+  '23514', 'ck_car_state_evidence');
+SELECT pg_temp.uji_tolak('A32 NEG proyeksi closed_abuse dengan approval_id (CHECK bukti)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e1', '00000000-0000-7000-8000-0000000a3252', 2, 'new', 'awaiting_verification', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f1'),
+              ('00000000-0000-7000-8000-0000000a32e2', '00000000-0000-7000-8000-0000000a3252', 3, 'awaiting_verification', 'verified', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f2'),
+              ('00000000-0000-7000-8000-0000000a32e3', '00000000-0000-7000-8000-0000000a3252', 4, 'verified', 'approved', 'rs_admin', '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a32f3');
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e5', '00000000-0000-7000-8000-0000000a3252', 5, 'approved', 'closed_abuse', 'rs_admin', '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a32f5');
+     UPDATE app.corporate_access_recovery_request_state SET status = 'awaiting_verification', version = 2 WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state
+        SET status = 'verified', version = 3, verification_id = '00000000-0000-7000-8000-0000000a3295', verification_outcome = 'confirmed' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'approved', version = 4, approval_id = '00000000-0000-7000-8000-0000000a32b5' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'closed_abuse', version = 5 WHERE request_id = '00000000-0000-7000-8000-0000000a3252'$q$,
+  '23514', 'ck_car_state_evidence');
+-- Positif: persetujuan berumur lebih dari 24 jam (dimundurkan pemilik dengan trigger penolak dimatikan sesaat;
+-- hanya fixture, aplikasi tidak dapat melakukannya) boleh dieksekusi.
+SELECT pg_temp.uji_boleh('A32 fixture: pemilik memundurkan created_at persetujuan 32b5 menjadi 25 jam lalu', 'rs_migration',
+  $q$ALTER TABLE app.corporate_access_recovery_approval DISABLE TRIGGER tg_car_approval_reject_ud;
+     UPDATE app.corporate_access_recovery_approval SET created_at = now() - interval '25 hours' WHERE id = '00000000-0000-7000-8000-0000000a32b5';
+     ALTER TABLE app.corporate_access_recovery_approval ENABLE TRIGGER tg_car_approval_reject_ud$q$);
+SELECT pg_temp.uji_boleh('A32 eksekusi setelah 24 jam sejak persetujuan diterima trigger lantai', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e1', '00000000-0000-7000-8000-0000000a3252', 2, 'new', 'awaiting_verification', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f1'),
+              ('00000000-0000-7000-8000-0000000a32e2', '00000000-0000-7000-8000-0000000a3252', 3, 'awaiting_verification', 'verified', 'rs_admin', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a32f2'),
+              ('00000000-0000-7000-8000-0000000a32e3', '00000000-0000-7000-8000-0000000a3252', 4, 'verified', 'approved', 'rs_admin', '00000000-0000-7000-8000-0000000a3213', '00000000-0000-7000-8000-0000000a32f3');
+     INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32e4', '00000000-0000-7000-8000-0000000a3252', 5, 'approved', 'executed', 'system', '00000000-0000-7000-8000-0000000a32f4');
+     UPDATE app.corporate_access_recovery_request_state SET status = 'awaiting_verification', version = 2 WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state
+        SET status = 'verified', version = 3, verification_id = '00000000-0000-7000-8000-0000000a3295', verification_outcome = 'confirmed' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'approved', version = 4, approval_id = '00000000-0000-7000-8000-0000000a32b5' WHERE request_id = '00000000-0000-7000-8000-0000000a3252';
+     UPDATE app.corporate_access_recovery_request_state SET status = 'executed', version = 5 WHERE request_id = '00000000-0000-7000-8000-0000000a3252'$q$);
+
+-- A32-T13b: niat reset faktor WhatsApp (perluasan CHECK idp_provisioning_intent, KEPUTUSAN-908).
+SELECT pg_temp.uji_boleh('A32 rs_api mencatat niat reset_wa_factor hr_access_recovery realm korporat tanpa niat asal', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a1', '00000000-0000-7000-8000-0000000a3201', 'korporat', 'reset_wa_factor', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32f6')$q$, 1);
+SELECT pg_temp.uji_tolak('A32 NEG niat reset_wa_factor di realm pasien', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a2', '00000000-0000-7000-8000-0000000a3201', 'pasien', 'reset_wa_factor', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32f6')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
+SELECT pg_temp.uji_tolak('A32 NEG niat reset_wa_factor dengan tujuan lain', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a2', '00000000-0000-7000-8000-0000000a3201', 'korporat', 'reset_wa_factor', 'session_revocation', '00000000-0000-7000-8000-0000000a32f6')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('A32 NEG tujuan hr_access_recovery untuk operasi lain', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a2', '00000000-0000-7000-8000-0000000a3201', 'korporat', 'logout_user', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32f6')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('A32 NEG niat reset_wa_factor dengan niat asal', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id)
+       VALUES ('00000000-0000-7000-8000-0000000a32a2', '00000000-0000-7000-8000-0000000a3201', 'korporat', 'reset_wa_factor', 'hr_access_recovery', '00000000-0000-7000-8000-0000000a32a1', '00000000-0000-7000-8000-0000000a32f6')$q$,
+  '23514', 'ck_idp_provisioning_intent_origin');
 SELECT pg_temp.uji_boleh('A32 pekerja privasi membaca ID, akun HR, DEK permintaan', 'rs_privacy_worker_login',
   $q$SELECT id, created_at, hr_account_id, data_key_id FROM app.corporate_access_recovery_request$q$, 3);
 SELECT pg_temp.uji_tolak('A32 NEG pekerja privasi membaca nama pemohon terenkripsi', 'rs_privacy_worker_login',

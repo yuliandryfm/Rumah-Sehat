@@ -359,6 +359,53 @@ pub async fn fail<'e, E: PgExecutor<'e>>(
     Ok(outcome(done.rows_affected()))
 }
 
+/// Menunda job yang sedang dipegang ke `run_at` tanpa menghabiskan percobaan (A32-T13b): job kembali `queued`,
+/// `attempt_count` dikembalikan ke nilai sebelum diambil, dan `last_error` tidak diubah. Untuk handler yang
+/// syaratnya belum terpenuhi (misalnya masa tunggu belum habis), bukan untuk galat. `run_at` wajib di masa depan
+/// menurut `clock`; selain itu galat `InvalidConfig` (mencegah putaran tanpa jeda).
+pub async fn defer<'e, E: PgExecutor<'e>>(
+    executor: E,
+    lease: &Lease,
+    run_at: OffsetDateTime,
+    clock: &dyn Clock,
+) -> Result<LeaseOutcome, JobError> {
+    if run_at <= clock.now() {
+        return Err(JobError::new(JobErrorKind::InvalidConfig));
+    }
+    let done = sqlx::query!(
+        "UPDATE app.job \
+            SET status = 'queued', run_at = $4, locked_by = NULL, locked_until = NULL, \
+                attempt_count = attempt_count - 1 \
+          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND attempt_count = $3 AND attempt_count >= 1",
+        lease.job_id.as_uuid(),
+        lease.worker.as_str(),
+        lease.attempt,
+        run_at,
+    )
+    .execute(executor)
+    .await?;
+    Ok(outcome(done.rows_affected()))
+}
+
+/// Membatalkan job `queued` berkunci deduplikasi `key` (A32-T13b: pembatalan permintaan pemulihan membatalkan job
+/// eksekusinya, review kode R9). Job yang sedang `running` tidak disentuh: handler wajib memeriksa ulang keadaan
+/// entitasnya di transaksinya sendiri. Mengembalikan jumlah job yang dibatalkan.
+pub async fn cancel_queued<'e, E: PgExecutor<'e>>(
+    executor: E,
+    key: &DedupeKey,
+    clock: &dyn Clock,
+) -> Result<u64, JobError> {
+    let done = sqlx::query!(
+        "UPDATE app.job SET status = 'cancelled', finished_at = $2, locked_until = NULL \
+          WHERE dedupe_key = $1 AND status = 'queued'",
+        key.as_str(),
+        clock.now(),
+    )
+    .execute(executor)
+    .await?;
+    Ok(done.rows_affected())
+}
+
 /// Menggagalkan job `queued` yang `job_type`-nya berawalan `prefix` tetapi tidak ada di `known` (ADR-030
 /// butir 3: jenis job IdP adalah daftar tertutup; job jenis lain yang disisipkan langsung ke tabel tidak
 /// pernah diambil [`claim`], dan di sini ditandai `failed` dengan `last_error = error` supaya terlihat dan

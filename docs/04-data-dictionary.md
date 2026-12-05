@@ -389,7 +389,7 @@ Niat penyediaan identitas di Keycloak yang dijalankan worker IdP (ADR-030 butir 
 | *STD-T* | | | | | `created_by` = akun pelaku (NULL bila sistem atau pendaftar mandiri) |
 | account_id | uuid | tidak | FK→account | — | Akun sasaran |
 | idp_realm | text | tidak | FK komposit | — | CHECK (`pasien`, `nakes`, `admin`, `korporat`). FK komposit `(account_id, idp_realm)` → `account (id, idp_realm)`: realm niat selalu realm akun (review T1 ADR-030) |
-| operation | text | tidak | | — | CHECK (`create_user`, `send_activation`, `disable_user`, `logout_user`, `delete_orphan`, `reconcile`), sama dengan daftar tertutup jenis job ADR-030 butir 3 (`idp_<operation>`) |
+| operation | text | tidak | | — | CHECK (`create_user`, `send_activation`, `disable_user`, `logout_user`, `delete_orphan`, `reconcile`, `reset_wa_factor`), sama dengan daftar tertutup jenis job ADR-030 butir 3 (`idp_<operation>`). `reset_wa_factor` (A32-T13b, migrasi `20261205100000`, KEPUTUSAN-942/946) hanya dengan tujuan `hr_access_recovery` di realm `korporat` dan tanpa niat asal; jenis job `idp_reset_wa_factor` masuk daftar tertutup bersama pelaksananya di A32-T14 |
 | purpose | text | tidak | | — | CHECK pasangan dengan `operation`: `create_user`/`send_activation` → `hr_self_registration` atau `hr_invitation` (hanya realm `korporat`) atau `patient_self_registration` (hanya realm `pasien`, KEPUTUSAN-495); `delete_orphan` → `provisioning_compensation`, atau `registration_expiry` (hanya realm `pasien`, KEPUTUSAN-526); `disable_user` → `account_deactivation`; `logout_user` → `session_revocation`; `reconcile` → `reconciliation`. Susunan required action dan `lifespan` email aksi ditetapkan kode per realm dan tujuan, tidak disimpan |
 | origin_intent_id | uuid | ya | FK komposit | — | Niat `create_user` yang ID-nya menjadi atribut Keycloak `rs_intent_id`; wajib tepat untuk `send_activation`, `delete_orphan`, `reconcile` (CHECK). FK komposit `(origin_intent_id, account_id)` → `(id, account_id)`: niat asal milik akun yang sama |
 | correlation_id | uuid | tidak | | — | ID korelasi permintaan pemicu; dipakai event audit hasil worker |
@@ -2586,7 +2586,7 @@ Persetujuan Verifikator, satu per permintaan (UQ `request_id`); penolakan dan pe
 
 #### A21.7 `corporate_access_recovery_request_state` (P)
 
-*STD-P* dengan `request_id` (FK `(request_id, version, status)` ke riwayat, KEPUTUSAN-142), ditambah kolom tenant `hr_account_id` dan `corporate_client_id` (FK komposit ke permintaan) dan kolom bukti (KEPUTUSAN-931):
+*STD-P* dengan `request_id` (FK `(request_id, version, status)` ke riwayat, KEPUTUSAN-142), ditambah kolom tenant `hr_account_id` dan `corporate_client_id` (FK komposit ke permintaan) dan kolom bukti (KEPUTUSAN-931). Trigger `tg_car_state_execute_waiting` (BEFORE INSERT OR UPDATE OF status, A32-T13b, KEPUTUSAN-942) menolak `executed` sebelum 24 jam sejak `approval.created_at` jam server:
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |

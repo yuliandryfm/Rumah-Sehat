@@ -662,6 +662,33 @@ pub async fn issue_download_url(
     service::issue_download_url(pool, clock, storage, principal, audit, request).await
 }
 
+/// Penulisan tambahan di transaksi yang sama dengan event akses berkas (E-05/E-12) [`issue_download_url_in_tx`]
+/// (A32-T13b, rancangan A32-T13 R3.2: baris `corporate_access_recovery_proof_view` wajib satu transaksi dengan
+/// E-05). Galat membatalkan transaksi: tidak ada event, tidak ada baris tambahan, dan tidak ada URL.
+pub type DownloadTxHook = Box<
+    dyn for<'c> FnOnce(
+            &'c mut PgConnection,
+        ) -> Pin<Box<dyn Future<Output = Result<(), FileError>> + Send + 'c>>
+        + Send,
+>;
+
+/// Seperti [`issue_download_url`], ditambah `hook` yang dijalankan di transaksi audit event akses SEBELUM event
+/// ditulis dan sebelum URL dibuat (urutan: berkas dicari dan diperiksa aksesnya, transaksi: `hook` lalu event,
+/// commit, lalu URL). Hanya untuk dasar akses yang mencatat event (staf atau HR); [`FileAccess::Owner`] dengan
+/// `hook` = galat internal tanpa efek.
+pub async fn issue_download_url_in_tx(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    principal: &Principal,
+    audit: &AuditContext,
+    request: DownloadRequest<'_>,
+    hook: DownloadTxHook,
+) -> Result<DownloadTicket, FileError> {
+    service::issue_download_url_with(pool, clock, storage, principal, audit, request, Some(hook))
+        .await
+}
+
 /// Hasil satu putaran [`purge_expired_upload_slots`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SlotPurgeReport {

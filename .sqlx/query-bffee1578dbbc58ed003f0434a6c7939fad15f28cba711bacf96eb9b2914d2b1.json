@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM pg_stat_activity\n               WHERE wait_event_type = 'Lock' AND query LIKE '%corporate_access_recovery_request_state%'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "bffee1578dbbc58ed003f0434a6c7939fad15f28cba711bacf96eb9b2914d2b1"
+}

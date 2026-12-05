@@ -26,6 +26,11 @@ mod http;
 mod policy;
 mod recovery_domain;
 mod recovery_http;
+#[expect(
+    dead_code,
+    reason = "dipakai endpoint jawaban rekan HR A32-T13b (commit korporat)"
+)]
+mod recovery_reauth;
 mod recovery_repo;
 mod recovery_service;
 mod registration;

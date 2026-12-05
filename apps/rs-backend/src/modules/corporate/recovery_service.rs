@@ -62,6 +62,9 @@ pub const NOTICE_KIND_KEY: &str = "kind";
 pub const NOTICE_REQUEST_KEY: &str = "request_id";
 const NOTICE_MAX_ATTEMPTS: i16 = 8;
 const NOTICE_DEDUPE_PURPOSE: &str = "car_notice_created";
+/// Kunci dedupe job eksekusi pemulihan (masa tunggu sejak persetujuan, KEPUTUSAN-908): satu job per permintaan,
+/// dijadwalkan saat disetujui dan dibatalkan saat permintaan dibatalkan.
+pub(super) const EXECUTE_DEDUPE_PURPOSE: &str = "car_execute";
 
 /// Panjang token pembatalan (byte acak) dan bentuk base64url tanpa padding (43 karakter).
 const TOKEN_BYTES: usize = 32;
@@ -414,6 +417,8 @@ pub(super) async fn submit_public(
     input: &PublicSubmission,
 ) -> Result<(), RecoveryError> {
     // Flag mati: fitur belum tersedia = 404 (bukan 503 yang berarti gangguan layanan), tanpa membaca isian.
+    // Lapis kedua (review kode O3): handler sudah memeriksa flag sebelum batas laju; pemeriksaan di use case
+    // menjaga pemanggil lain (mis. kanal petugas atau test) supaya tidak melewati flag.
     if !ctx.services.enabled {
         return Err(RecoveryError::NotFound);
     }
@@ -722,6 +727,7 @@ pub(super) async fn cancel_with_token(
             )
             .await
             .map_err(transition_error)?;
+            cancel_execute_job(conn, request_id, now).await?;
             enqueue_cancel_notice(conn, request_id, now).await?;
             let event = AuditEvent::new(
                 EventCode::E04,
@@ -753,6 +759,22 @@ pub(super) async fn cancel_with_token(
     Ok(())
 }
 
+/// Membatalkan job eksekusi yang masih antre untuk permintaan yang dibatalkan (rancangan R9). Job yang sedang
+/// berjalan tidak tersentuh di sini; handler eksekusi mengunci proyeksi dan berhenti tanpa efek bila status sudah
+/// bukan `approved`.
+pub(super) async fn cancel_execute_job(
+    conn: &mut PgConnection,
+    request_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), RecoveryError> {
+    let queue = |_| RecoveryError::Internal("queue");
+    let key = DedupeKey::for_entity(EXECUTE_DEDUPE_PURPOSE, request_id).map_err(queue)?;
+    platform_jobs::cancel_queued(&mut *conn, &key, &foundation::FixedClock::new(now))
+        .await
+        .map_err(queue)?;
+    Ok(())
+}
+
 async fn enqueue_cancel_notice(
     conn: &mut PgConnection,
     request_id: Uuid,
@@ -771,4 +793,36 @@ async fn enqueue_cancel_notice(
     );
     enqueue(&mut *conn, &job).await.map_err(queue)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // trace: KEPUTUSAN-939, TD-240, review kode O2: nama event log adalah kontrak aturan peringatan; mengubahnya
+    // wajib memperbarui aturan peringatan di task yang sama.
+    #[test]
+    fn log_event_names_are_stable() {
+        assert_eq!(LOG_PUBLIC_ERROR, "corporate_recovery_public_error");
+        assert_eq!(
+            LOG_REFUSAL_AUDIT_FAILED,
+            "corporate_recovery_refusal_audit_failed"
+        );
+        assert_eq!(LOG_CRYPTO_FAILED, "corporate_recovery_crypto_failed");
+        assert_eq!(LOG_OWNER_CANCELLED, "corporate_recovery_owner_cancelled");
+    }
+
+    // trace: review keamanan N-2, KEPUTUSAN-934: 23505 indeks satu-terbuka di jalur pengajuan = penolakan.
+    #[test]
+    fn open_request_unique_violation_maps_to_a_refusal() {
+        let e = TransitionError::Store(RepoError::OpenRequestExists);
+        assert!(matches!(
+            submit_transition_error(e),
+            Work::Refused(Refusal::OpenRequest)
+        ));
+        assert!(matches!(
+            submit_transition_error(TransitionError::Store(RepoError::Database)),
+            Work::Failed(RecoveryError::Internal("database"))
+        ));
+    }
 }

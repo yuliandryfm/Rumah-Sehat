@@ -91,6 +91,7 @@ struct Setup {
     cancel: RateBudget,
     keyring: Option<Arc<dyn DataKeyring>>,
     peer: bool,
+    min_response: StdDuration,
 }
 
 impl Setup {
@@ -101,6 +102,7 @@ impl Setup {
             cancel: ROOMY,
             keyring: None,
             peer: true,
+            min_response: MIN_RESPONSE,
         }
     }
 }
@@ -207,7 +209,7 @@ async fn world_setup(o: Setup) -> World {
                 matches!(mode, Mode::Enabled),
                 RecoveryTimings::MINIMUM,
             )
-            .with_limits(o.submit, o.cancel, MIN_RESPONSE),
+            .with_limits(o.submit, o.cancel, o.min_response),
         );
     }
     let auth = common::auth_state(&keys, Arc::new(SystemClock));
@@ -968,8 +970,16 @@ async fn abuse_closures_do_not_count_toward_the_account_quota() {
 // trace: review kode S1 (f), KEPUTUSAN-937: flag mati = 404 3001 seketika; pembatalan token tetap berjalan
 #[tokio::test]
 async fn disabled_flag_refuses_submission_at_once_but_owner_token_still_cancels() {
+    // Waktu minimum dunia mati dibuat sangat panjang (review kode O5): "seketika" = jauh di bawah waktu minimum,
+    // tanpa bergantung pada beban mesin test (batas 300 ms sebelumnya rawan gagal di CI yang sibuk).
+    let off_min_response = StdDuration::from_secs(30);
     let on = world().await;
-    let off = world_with(Mode::Disabled, ROOMY).await;
+    let off = world_setup(Setup {
+        mode: Mode::Disabled,
+        min_response: off_min_response,
+        ..Setup::standard()
+    })
+    .await;
     let client = on.client("active").await;
     let hr = on.hr(client, "active").await;
     assert_eq!(on.submit(&body(&hr.email)).await.status, 202);
@@ -979,7 +989,11 @@ async fn disabled_flag_refuses_submission_at_once_but_owner_token_still_cancels(
     let started = Instant::now();
     let r = off.submit(&body(&hr.email)).await;
     assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
-    assert!(started.elapsed() < MIN_RESPONSE, "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < off_min_response / 2,
+        "{:?}",
+        started.elapsed()
+    );
     assert!(!r.body.contains("CORPORATE_RECOVERY"));
     assert_eq!(on.requests(hr.account_id).await.len(), 1);
 
@@ -1053,4 +1067,103 @@ async fn bodies_above_sixteen_kibibytes_are_refused_with_413() {
     .await;
     assert_eq!((r.status, code(&r).as_str()), (413, "1005"), "{}", r.body);
     assert!(w.requests(hr.account_id).await.is_empty());
+}
+
+// trace: review keamanan putaran 2 N-2 (KEPUTUSAN-934): pengajuan yang benar-benar menabrak indeks unik
+// `uqp_car_state_open_hr_account_id` (23505) dijawab 202 seragam dan dicatat penolakan `open_request_exists`.
+// Deterministik: transaksi lain menyisipkan permintaan terbuka untuk akun yang sama tanpa commit, sehingga
+// pemeriksaan "sudah ada terbuka" pengajuan tidak melihatnya; penyisipan proyeksi pengajuan menunggu indeks unik,
+// lalu transaksi lain commit dan pengajuan mendapat 23505.
+#[tokio::test]
+async fn submission_racing_an_uncommitted_open_request_hits_the_unique_index_and_is_refused() {
+    let w = world().await;
+    let client = w.client("active").await;
+    let hr = w.hr(client, "active").await;
+    let member: Uuid = sqlx::query_scalar!(
+        "SELECT id FROM app.corporate_member WHERE account_id = $1",
+        hr.account_id
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let (other, key) = (new_id(), new_id());
+    let mut tx = w.app.begin().await.unwrap();
+    sqlx::query!(
+        "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) \
+         VALUES ($1, 'corporate_access_recovery', $2, '\\x0102', 'openbao-transit:transit:rs-dek-kek:v1')",
+        key,
+        other,
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_access_recovery_request \
+             (id, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id) \
+         VALUES ($1, $2, $3, $4, 'public_form', 'lost_number', decode(repeat('01', 30), 'hex'), $5)",
+        other,
+        client,
+        hr.account_id,
+        member,
+        key,
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_access_recovery_request_status_event \
+             (id, request_id, version, from_status, to_status, actor_type, correlation_id) \
+         VALUES ($1, $2, 1, NULL, 'new', 'anonymous', $3)",
+        new_id(),
+        other,
+        new_id(),
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_access_recovery_request_state (request_id, status, version, hr_account_id, corporate_client_id) \
+         VALUES ($1, 'new', 1, $2, $3)",
+        other,
+        hr.account_id,
+        client,
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    let addr = w.addr;
+    let b = body(&hr.email);
+    let pending =
+        tokio::spawn(async move { common::request_json(addr, "POST", SUBMIT, &[], &b).await });
+    // Tunggu sampai pengajuan benar-benar tertahan di indeks unik (menunggu kunci transaksi ini).
+    let mut waited = 0;
+    loop {
+        let blocked: i64 = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM pg_stat_activity
+               WHERE wait_event_type = 'Lock' AND query LIKE '%corporate_access_recovery_request_state%'"#
+        )
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        if blocked > 0 {
+            break;
+        }
+        waited += 1;
+        assert!(waited < 400, "pengajuan tidak pernah menunggu indeks unik");
+        tokio::time::sleep(StdDuration::from_millis(25)).await;
+    }
+    tx.commit().await.unwrap();
+    let r = pending.await.unwrap();
+    assert_eq!(r.status, 202, "{}", r.body);
+    let rows = w.requests(hr.account_id).await;
+    assert_eq!(
+        rows.len(),
+        1,
+        "hanya permintaan transaksi lain yang tersimpan"
+    );
+    assert_eq!(rows[0].0, other);
+    let refusals = w.refusals(&[correlation(&r)]).await;
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0]["outcome_reason_code"], "open_request_exists");
 }

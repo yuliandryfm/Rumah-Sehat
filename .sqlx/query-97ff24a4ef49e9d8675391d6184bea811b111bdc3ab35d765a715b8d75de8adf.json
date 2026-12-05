@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.job SET status = 'cancelled', finished_at = $2, locked_until = NULL WHERE dedupe_key = $1 AND status = 'queued'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "97ff24a4ef49e9d8675391d6184bea811b111bdc3ab35d765a715b8d75de8adf"
+}

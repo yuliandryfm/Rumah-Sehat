@@ -60,8 +60,13 @@ impl RecoveryStatus {
     }
 }
 
-/// Kanal pengajuan (CHECK `ck_car_request_channel`). Kanal petugas dipakai pencatatan Layanan Pelanggan (A32-T13b).
-#[expect(dead_code, reason = "kanal petugas dipakai A32-T13b")]
+/// Kanal pengajuan (CHECK `ck_car_request_channel`). Pengajuan publik memakai [`Channel::PublicForm`]; kanal
+/// petugas (`StaffPhone`, `StaffEmail`) dipakai pencatatan Layanan Pelanggan di backoffice (A32-T13b). `expect`
+/// hanya menutupi dua varian petugas dan dilepas begitu keduanya dipakai (review kode O4).
+#[expect(
+    dead_code,
+    reason = "kanal petugas dipakai pencatatan Layanan Pelanggan A32-T13b"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Channel {
     PublicForm,
