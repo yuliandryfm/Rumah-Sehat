@@ -1160,3 +1160,64 @@ async fn confirmed_by_me_excludes_foreign_unanswered_rejected_own_and_final_requ
     let d = w.list(&peer_a).await.json()["data"].clone();
     assert!(d["confirmed_by_me"].as_array().unwrap().is_empty(), "{d}");
 }
+
+// trace: review keamanan A32-T15 bagian 3 R-1, KEPUTUSAN-1080 (NEGATIF): daftar tidak memotong permintaan terbuka
+// perusahaan. Dengan 51 permintaan terbuka (fixture langsung di DB, melewati kuota tiga terbuka per perusahaan yang
+// hanya ditegakkan saat pengajuan), permintaan `approved` terbaru tetap tampil di `confirmed_by_me` rekan yang sudah
+// mengonfirmasinya, sehingga rekan itu masih dapat membatalkannya selama masa tunggu
+#[tokio::test]
+async fn newest_approved_request_stays_listed_for_its_witness_beyond_fifty_open_requests() {
+    let w = world().await;
+    let client = w.client().await;
+    let witness = w.hr(client, None).await;
+    let bystander = w.hr(client, None).await;
+    let mut owners = Vec::new();
+    for _ in 0..51 {
+        owners.push(w.hr(client, None).await);
+    }
+    let mut requests = Vec::new();
+    for owner in &owners {
+        requests.push(w.open_request(client, owner).await);
+    }
+    let newest = *requests.last().unwrap();
+    let newest_owner = owners.last().unwrap().clone();
+    w.advance_j1(client, &newest_owner, &witness, newest, true)
+        .await;
+    assert_eq!(w.state(newest).await.0, "approved");
+
+    let r = w.list(&witness).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = &r.json()["data"];
+    let confirmed: Vec<(&str, &str)> = d["confirmed_by_me"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["request_id"].as_str().unwrap(),
+                c["status"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        confirmed,
+        vec![(newest.to_string().as_str(), "approved")],
+        "permintaan approved terbaru terpotong dari daftar rekan yang mengonfirmasinya"
+    );
+    assert_eq!(
+        d["awaiting_my_response"].as_array().unwrap().len(),
+        50,
+        "{d}"
+    );
+    // HR yang belum menjawab melihat seluruh 51 permintaan, termasuk yang terbaru.
+    let d = w.list(&bystander).await.json()["data"].clone();
+    let awaiting = d["awaiting_my_response"].as_array().unwrap();
+    assert_eq!(awaiting.len(), 51, "{d}");
+    assert_eq!(awaiting[50]["request_id"], newest.to_string());
+
+    assert_eq!(w.cancel(&witness, newest).await.status, 200);
+    assert_eq!(
+        w.state(newest).await,
+        ("cancelled".to_owned(), Some("peer_cancelled".to_owned()))
+    );
+}

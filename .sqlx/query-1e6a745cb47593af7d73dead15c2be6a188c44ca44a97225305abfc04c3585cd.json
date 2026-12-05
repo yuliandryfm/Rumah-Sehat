@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.request_id, r.created_at, s.hr_account_id, s.status, (SELECT p.response FROM app.corporate_access_recovery_peer_response p WHERE p.request_id = s.request_id AND p.hr_account_id = $2) AS my_response FROM app.corporate_access_recovery_request_state s JOIN app.corporate_access_recovery_request r ON r.id = s.request_id WHERE s.corporate_client_id = $1 AND s.status IN ('new','awaiting_verification','verified','approved') ORDER BY r.created_at, s.request_id LIMIT 50",
+  "query": "SELECT s.request_id, r.created_at, s.hr_account_id, s.status, (SELECT p.response FROM app.corporate_access_recovery_peer_response p WHERE p.request_id = s.request_id AND p.hr_account_id = $2) AS my_response FROM app.corporate_access_recovery_request_state s JOIN app.corporate_access_recovery_request r ON r.id = s.request_id WHERE s.corporate_client_id = $1 AND s.status IN ('new','awaiting_verification','verified','approved') ORDER BY r.created_at, s.request_id",
   "describe": {
     "columns": [
       {
@@ -68,5 +68,5 @@
       null
     ]
   },
-  "hash": "1d22dffae32e4cef8681590863c7e3ed4b7df2ca36e2d0c0eaaf024191794d07"
+  "hash": "1e6a745cb47593af7d73dead15c2be6a188c44ca44a97225305abfc04c3585cd"
 }
