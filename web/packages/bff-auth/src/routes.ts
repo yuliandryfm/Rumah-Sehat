@@ -32,6 +32,7 @@ import {
   rebuildEnvelopeError,
   rebuiltErrorHasCode,
   RC_KEEPS_SESSION_ON_401,
+  RC_REAUTH_REQUIRED,
   upstreamError,
   upstreamProblem,
 } from "./http.ts";
@@ -89,6 +90,12 @@ export interface BffRoutesOptions {
    * `2007`; aplikasi lain tetap mengakhiri sesi walaupun API keliru memancarkan kode itu.
    */
   readonly keepSessionOnPendingActivation?: boolean;
+  /**
+   * Pertahankan sesi BFF pada 401 `2008` (autentikasi ulang diperlukan, TD-247, KEPUTUSAN-1040). Bawaan `false`. Hanya
+   * BFF korporat yang menyalakannya (jawaban rekan pemulihan akses, ADR-032 butir 7.3 J1); browser lalu membuka
+   * `/auth/login?reauth=1`. Isi yang bukan envelope sah berkode `2008` untuk status 401 tetap mengakhiri sesi.
+   */
+  readonly keepSessionOnReauthRequired?: boolean;
   readonly logger?: BffLogger;
   /** Pengganti `fetch` untuk panggilan ke API Rust (test). */
   readonly fetch?: typeof fetch;
@@ -265,10 +272,28 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
   });
 
   // --- /auth/login ---
+  // `?reauth=1` (persis satu parameter bernilai `1`, TD-247, KEPUTUSAN-1040/1041): login ulang paksa `max_age=0`.
+  // Subjek pembanding (`reauth_sub`) dibaca dari token sesi BFF aktif di server, tidak pernah dari query. Tanpa sesi
+  // aktif (tidak ada, kedaluwarsa, atau token tidak terbuka) login ulang tetap `max_age=0` tanpa `reauth_sub`, jadi
+  // diperlakukan sebagai login biasa. Nilai lain (`2`, `true`, kosong, berulang) diabaikan: login biasa.
   const login = guard("login", async (request, core, cid) => {
-    const returnTo = safeReturnPath(new URL(request.url).searchParams.get("return_to"), defaultReturn);
+    const params = new URL(request.url).searchParams;
+    const returnTo = safeReturnPath(params.get("return_to"), defaultReturn);
+    const reauthValues = params.getAll("reauth");
+    let reauth: { sub?: string } | undefined;
+    if (reauthValues.length === 1 && reauthValues[0] === "1") {
+      reauth = {};
+      const r = await core.sessions.load(readCookie(request, cookieNames(core.config.appName).session));
+      if (r.status === "active") {
+        const tokens = await core.sessions.tokens(r.session).catch(() => null);
+        if (tokens !== null) {
+          reauth = { sub: tokens.sub };
+        }
+      }
+      logger?.security("bff_reauth_started", { with_session: reauth.sub === undefined ? "false" : "true", correlation_id: cid });
+    }
     const oidc = await core.oidc();
-    const { url, tx } = await oidc.beginLogin(returnTo);
+    const { url, tx } = await oidc.beginLogin(returnTo, reauth);
     const loginId = await core.sessions.saveLogin(tx);
     return redirect(url.href, cid, [setCookie(cookieNames(core.config.appName).login, loginId, LOGIN_TX_TTL_MS / 1000)]);
   });
@@ -297,6 +322,26 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
     const old = readCookie(request, names.session);
     if (old !== undefined) {
       await core.sessions.destroy(old);
+    }
+    // Login ulang menghasilkan subjek lain (KEPUTUSAN-1041, review keamanan S-02 butir 3): gagal-tertutup. Sesi lama
+    // sudah diakhiri di atas, sesi baru tidak dibuat, dan token baru diakhiri di Keycloak supaya sesi SSO akun lain
+    // tidak tertinggal di peramban bersama. Log tanpa subjek, token, atau ID sesi.
+    if (tx.reauth_sub !== undefined && tokens.sub !== tx.reauth_sub) {
+      logger?.security("bff_reauth_subject_mismatch", { correlation_id: cid });
+      try {
+        await oidc.logout(tokens);
+      } catch (err) {
+        logger?.security("bff_keycloak_logout_failed", {
+          reason: err instanceof OidcError ? err.kind : "unknown",
+          correlation_id: cid,
+        });
+        // Cadangan yang sama dengan /auth/logout: browser diarahkan ke end_session_endpoint (hanya `client_id`).
+        const fallbackUrl = oidc.endSessionUrl();
+        if (fallbackUrl !== null) {
+          return redirect(fallbackUrl.href, cid, [clearLogin, clearCookie(names.session)]);
+        }
+      }
+      return redirect(withError(errorPath, "failed"), cid, [clearLogin, clearCookie(names.session)]);
     }
     const session = await core.sessions.create(tokens);
     return redirect(tx.return_to, cid, [clearLogin, setCookie(names.session, session.id)]);
@@ -457,8 +502,9 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
       }
     }
     // API Rust menolak token yang masih berlaku: sesi dicabut atau akun nonaktif (KU-10). Sesi BFF diakhiri, kecuali
-    // 401 `2007` (aktivasi akun belum selesai, KEPUTUSAN-855): sesi dipertahankan. Isi yang tidak dapat dibaca atau
-    // bukan envelope sah selalu mengakhiri sesi (gagal-tertutup).
+    // 401 `2007` (aktivasi akun belum selesai, KEPUTUSAN-855) atau 401 `2008` (autentikasi ulang, KEPUTUSAN-1040),
+    // masing-masing hanya bila opsinya menyala: sesi dipertahankan. Isi yang tidak dapat dibaca atau bukan envelope
+    // sah selalu mengakhiri sesi (gagal-tertutup).
     const endSession = async (): Promise<void> => {
       await core.sessions.destroy(touched.id);
       logger?.security("bff_session_revoked", { reason: "upstream_401", correlation_id: cid });
@@ -478,6 +524,8 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
       if (upstream.status === 401) {
         if (options.keepSessionOnPendingActivation === true && rebuiltErrorHasCode(rebuilt, RC_KEEPS_SESSION_ON_401)) {
           logger?.security("bff_session_kept", { reason: "account_pending_activation", correlation_id: cid });
+        } else if (options.keepSessionOnReauthRequired === true && rebuiltErrorHasCode(rebuilt, RC_REAUTH_REQUIRED)) {
+          logger?.security("bff_session_kept", { reason: "reauth_required", correlation_id: cid });
         } else {
           await endSession();
         }

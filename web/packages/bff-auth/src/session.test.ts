@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { constantTimeEqual, isWellFormedId, newRandomId } from "./session.ts";
+import { SessionManager, constantTimeEqual, isWellFormedId, newRandomId, type LoginTransaction } from "./session.ts";
+import { randomKey } from "./testing/fixtures.ts";
+import { TokenSealer } from "./token-crypto.ts";
 import { MemoryBackend } from "./testing/memory-backend.ts";
 import { sessionSuite } from "./testing/session-suite.ts";
 
@@ -34,5 +36,42 @@ describe("ID acak dan perbandingan", () => {
     expect(constantTimeEqual("abc", "abc")).toBe(true);
     expect(constantTimeEqual("abc", "abd")).toBe(false);
     expect(constantTimeEqual("abc", "abcd")).toBe(false);
+  });
+});
+
+describe("bentuk transaksi login (trace: TD-247, review keamanan A32-T15 S-02 butir 2)", () => {
+  const sm = (): SessionManager =>
+    new SessionManager({
+      appName: "ujitx",
+      backend: new MemoryBackend(() => Date.now()),
+      sealer: new TokenSealer({ current: { id: "k1", key: randomKey() } }),
+    });
+  const dasar = { state: "s", nonce: "n", code_verifier: "v", return_to: "/" };
+  const SUBJEK = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
+
+  test.each([
+    ["login biasa", dasar],
+    ["login ulang dengan subjek", { ...dasar, max_age: 0, reauth_sub: SUBJEK }],
+    ["login ulang tanpa sesi aktif", { ...dasar, max_age: 0 }],
+  ])("diterima: %s", async (_n, tx) => {
+    const m = sm();
+    expect(await m.takeLogin(await m.saveLogin(tx as LoginTransaction))).toEqual(tx);
+  });
+
+  test.each([
+    ["max_age 300", { max_age: 300 }],
+    ["max_age 1", { max_age: 1 }],
+    ["max_age -1", { max_age: -1 }],
+    ["max_age string", { max_age: "0" }],
+    ["max_age null", { max_age: null }],
+    ["max_age true", { max_age: true }],
+    ["reauth_sub kosong", { max_age: 0, reauth_sub: "" }],
+    ["reauth_sub angka", { max_age: 0, reauth_sub: 7 }],
+    ["reauth_sub null", { max_age: 0, reauth_sub: null }],
+    ["reauth_sub tanpa max_age", { reauth_sub: SUBJEK }],
+    ["kunci tambahan", { prompt: "none" }],
+  ])("NEGATIF ditolak (gagal-tertutup): %s", async (_n, ubah) => {
+    const m = sm();
+    expect(await m.takeLogin(await m.saveLogin({ ...dasar, ...ubah } as unknown as LoginTransaction))).toBeNull();
   });
 });

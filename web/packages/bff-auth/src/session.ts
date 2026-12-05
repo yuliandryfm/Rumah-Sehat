@@ -43,7 +43,20 @@ export interface LoginTransaction {
   readonly code_verifier: string;
   /** Path relatif tujuan setelah login. */
   readonly return_to: string;
+  /**
+   * Login ulang paksa (`GET /auth/login?reauth=1`, TD-247): selalu tepat `0` bila ada. Callback meneruskan nilai ini
+   * (hanya dari transaksi tersegel, tidak pernah dari query callback) sebagai `maxAge` ke penukaran kode, sehingga ID
+   * token wajib memuat `auth_time` yang segar (KEPUTUSAN-1040).
+   */
+  readonly max_age?: 0;
+  /**
+   * Subjek sesi BFF aktif saat login ulang dimulai, dibaca dari token sesi di server (tidak pernah dari query). Tidak
+   * ada bila tidak ada sesi aktif. Callback menolak subjek lain (KEPUTUSAN-1041).
+   */
+  readonly reauth_sub?: string;
 }
+
+const LOGIN_TX_KEYS = new Set(["state", "nonce", "code_verifier", "return_to", "max_age", "reauth_sub"]);
 
 export interface Session {
   /** ID sesi mentah dari cookie. Hanya hash-nya yang disimpan di Valkey. */
@@ -113,7 +126,23 @@ function isLoginTransaction(v: unknown): v is LoginTransaction {
     return false;
   }
   const t = v as Record<string, unknown>;
-  return ["state", "nonce", "code_verifier", "return_to"].every((k) => typeof t[k] === "string" && t[k] !== "");
+  if (!["state", "nonce", "code_verifier", "return_to"].every((k) => typeof t[k] === "string" && t[k] !== "")) {
+    return false;
+  }
+  // Review keamanan A32-T15 S-02 butir 2 (gagal-tertutup): kunci tak dikenal, `max_age` selain angka 0, `reauth_sub`
+  // selain string tidak kosong, atau `reauth_sub` tanpa `max_age` berarti transaksi ditolak.
+  if (Object.keys(t).some((k) => !LOGIN_TX_KEYS.has(k))) {
+    return false;
+  }
+  if (Object.hasOwn(t, "max_age") && t["max_age"] !== 0) {
+    return false;
+  }
+  if (Object.hasOwn(t, "reauth_sub")) {
+    if (typeof t["reauth_sub"] !== "string" || t["reauth_sub"] === "" || t["max_age"] !== 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export interface SessionManagerOptions {

@@ -158,6 +158,14 @@ function hasUnsafeChar(s: string): boolean {
  */
 export const RC_KEEPS_SESSION_ON_401 = "2007";
 
+/**
+ * 401 API "autentikasi ulang diperlukan" (TD-247, KEPUTUSAN-1040; `docs/05-response-codes.md` 2008): token sah tetapi
+ * `auth_time` terlalu lama untuk aksi berisiko (jawaban rekan pemulihan akses, ADR-032 butir 7.3 J1). Sesi BFF
+ * dipertahankan hanya bila opsi `keepSessionOnReauthRequired` menyala dan isi 401 adalah envelope sah berkode ini;
+ * browser lalu membuka `/auth/login?reauth=1` (login ulang `max_age=0`).
+ */
+export const RC_REAUTH_REQUIRED = "2008";
+
 /** `true` bila isi galat yang sudah dibangun ulang ([`rebuildEnvelopeError`]) berkode `rc`. */
 export function rebuiltErrorHasCode(rebuilt: string | null, rc: string): boolean {
   if (rebuilt === null) return false;
