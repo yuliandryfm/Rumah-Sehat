@@ -25,8 +25,8 @@ use identity_support::TestKek;
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::corporate::api::{
-    CorporateRecoveryServices, DAILY_EXECUTION_LIMIT, RecoveryTimings, RecoveryWorkerSettings,
-    record_recovery_flag_state, recovery_round,
+    CorporateRecoveryServices, DAILY_EXECUTION_LIMIT, RecoveryTimings, RecoveryWorker,
+    RecoveryWorkerSettings, record_recovery_flag_state, recovery_round,
 };
 use rs_backend::rate_limit::RateBudget;
 use serde_json::{Value, json};
@@ -1564,6 +1564,71 @@ async fn execute_job(w: &World, request: Uuid) -> (String, f64) {
     .unwrap()
 }
 
+/// Jumlah percobaan job eksekusi terbaru permintaan.
+async fn execute_attempts(w: &World, request: Uuid) -> i16 {
+    sqlx::query_scalar(
+        "SELECT attempt_count FROM app.job WHERE dedupe_key = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(format!("car_execute:{}", request.hyphenated()))
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
+/// Mengantrekan ulang job eksekusi terbaru permintaan (apa pun statusnya) dan membuatnya jatuh tempo: mensimulasikan job
+/// yang tertinggal sesudah permintaannya final (job ganda, sewa lama, atau pengantrean ulang manual).
+async fn requeue(w: &World, request: Uuid) {
+    sqlx::query(
+        "UPDATE app.job SET status = 'queued', run_at = now() - interval '1 second', locked_by = NULL, \
+                locked_until = NULL, finished_at = NULL           WHERE id = (SELECT id FROM app.job WHERE dedupe_key = $1 ORDER BY created_at DESC LIMIT 1)",
+    )
+    .bind(format!("car_execute:{}", request.hyphenated()))
+    .execute(&w.app)
+    .await
+    .unwrap();
+}
+
+/// Jumlah job `idp_reset_wa_factor` untuk niat akun `account`.
+async fn wa_reset_jobs(w: &World, account: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM app.job WHERE job_type = 'idp_reset_wa_factor' AND payload ->> 'intent_id' IN \
+            (SELECT id::text FROM app.idp_provisioning_intent WHERE account_id = $1)",
+    )
+    .bind(account)
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
+/// `application_name` koneksi worker yang berebut di batas harian (penanda di `pg_stat_activity`).
+const RACER_APP: &str = "car_recovery_racer";
+
+/// Pool `rs_api` khusus worker yang berebut, ditandai [`RACER_APP`].
+async fn racer_pool() -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret("RS_TEST_DB_APP_URL")
+        .unwrap_or_else(|_| {
+            panic!("RS_TEST_DB_APP_URL tidak diset: jalankan lewat scripts/db-ephemeral.sh")
+        });
+    let options: sqlx::postgres::PgConnectOptions = url.expose().parse().unwrap();
+    PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with(options.application_name(RACER_APP))
+        .await
+        .unwrap()
+}
+
+/// Jumlah event `executed` 24 jam terakhir (jendela batas harian, jam server).
+async fn executed_last_day(w: &World) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM app.corporate_access_recovery_request_status_event \
+          WHERE to_status = 'executed' AND created_at > now() - interval '24 hours'",
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
 async fn make_due(w: &World, request: Uuid) {
     sqlx::query("UPDATE app.job SET run_at = now() - interval '1 second' WHERE dedupe_key = $1 AND status = 'queued'")
         .bind(format!("car_execute:{}", request.hyphenated()))
@@ -1621,12 +1686,13 @@ async fn worker_executes_only_after_the_server_clock_waiting_period_and_flag_rul
     flag_on_since(&w, &owner_db, 48).await;
     let (request, client, owner, peer) = approved_j1(&w).await;
 
-    // Job belum jatuh tempo: tidak diambil.
-    let r = recovery_round(&w.app, &clock, &worker_settings(true))
+    // Job belum jatuh tempo: tidak diambil (status dan jumlah percobaan tetap; review kode 07774a0 butir 3).
+    let attempts = execute_attempts(&w, request).await;
+    recovery_round(&w.app, &clock, &worker_settings(true))
         .await
         .unwrap();
     assert_eq!(execute_job(&w, request).await.0, "queued");
-    let _ = r;
+    assert_eq!(execute_attempts(&w, request).await, attempts);
     // Dipaksa jatuh tempo sebelum 24 jam: ditunda ke approval.created_at + 24 jam + jeda (jam server), tanpa transisi.
     make_due(&w, request).await;
     recovery_round(&w.app, &clock, &worker_settings(true))
@@ -1801,66 +1867,93 @@ async fn worker_cancels_with_precondition_failed_when_the_membership_changed() {
     );
 }
 
-// trace: rancangan R2.8, R2.10 butir 9, §8 "Batas harian tercapai" (NEGATIF konkurensi): dua putaran worker
-// serentak tidak melewati batas 5 eksekusi per 24 jam (kunci advisory transaksi); sisanya tetap `approved` dan ditunda
+// trace: rancangan R2.8, R2.10 butir 9, §8 "Batas harian tercapai", review kode 07774a0 butir 1 (NEGATIF
+// konkurensi, KEPUTUSAN-983): jendela diisi sampai sisa ruang 1, lalu empat worker serentak (masing-masing mengklaim
+// satu job, total klaim > sisa ruang) berebut di batas; kunci advisory transaksi menjamin tepat satu yang dieksekusi,
+// sisanya tetap `approved` dan ditunda sekitar satu jam. Merah tanpa kunci: cadangan/review/a32t13b6-cap-merah.log
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_workers_never_exceed_the_daily_execution_limit() {
+    const RACERS: usize = 4;
     let _guard = WORKER_LOCK.lock().await;
     let w = world().await;
     let owner_db = owner_pool().await;
     flag_on_since(&w, &owner_db, 48).await;
     clear_daily_window(&owner_db).await;
-    let executed_before: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM app.corporate_access_recovery_request_status_event \
-          WHERE to_status = 'executed' AND created_at > now() - interval '24 hours'",
-    )
-    .fetch_one(&w.app)
-    .await
-    .unwrap();
-    let room = DAILY_EXECUTION_LIMIT - executed_before;
-    assert!(
-        room >= 1,
-        "batas harian sudah habis oleh test lain: {executed_before}"
-    );
-    let mut requests = Vec::new();
-    for _ in 0..=room {
+    assert_eq!(executed_last_day(&w).await, 0, "jendela dikosongkan");
+    // Isi jendela sampai sisa ruang 1 lewat worker sendiri (berurutan, satu putaran).
+    let mut seeded = Vec::new();
+    for _ in 1..DAILY_EXECUTION_LIMIT {
         let (request, ..) = approved_j1(&w).await;
         backdate_approval(&owner_db, request, 25).await;
-        requests.push(request);
+        seeded.push(request);
     }
-    for r in &requests {
+    for r in &seeded {
+        make_due(&w, *r).await;
+    }
+    recovery_round(&w.app, &SystemClock, &worker_settings(true))
+        .await
+        .unwrap();
+    for r in &seeded {
+        assert_eq!(w.status(*r).await, "executed");
+    }
+    assert_eq!(executed_last_day(&w).await, DAILY_EXECUTION_LIMIT - 1);
+
+    let mut racing = Vec::new();
+    for _ in 0..RACERS {
+        let (request, ..) = approved_j1(&w).await;
+        backdate_approval(&owner_db, request, 25).await;
+        racing.push(request);
+    }
+    for r in &racing {
         make_due(&w, *r).await;
     }
     let settings = RecoveryWorkerSettings {
-        batch: 2,
+        batch: 1,
         ..worker_settings(true)
     };
-    let (a, b) = tokio::join!(
-        recovery_round(&w.app, &SystemClock, &settings),
-        recovery_round(&w.app, &SystemClock, &settings)
-    );
-    a.unwrap();
-    b.unwrap();
-    // Putaran berikutnya mengambil sisa job yang belum terambil.
-    for _ in 0..4 {
-        for r in &requests {
-            if w.status(*r).await == "approved" && execute_job(&w, *r).await.1 < 0.0 {
-                let _ = recovery_round(&w.app, &SystemClock, &settings)
-                    .await
-                    .unwrap();
-            }
+    // Balapan dibuat pasti: pemilik memegang kunci SHARE atas tabel niat IdP, sehingga setiap transaksi eksekusi
+    // tertahan SESUDAH menghitung batas harian (sisipan niat) dan sebelum commit. Kunci dilepas hanya bila keempat
+    // worker sudah menunggu (kunci tabel ini, atau kunci advisory batas harian bila kunci itu ada).
+    let racer_pool = racer_pool().await;
+    let mut hold = owner_db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE app.idp_provisioning_intent IN SHARE MODE")
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let handles: Vec<_> = (0..RACERS)
+        .map(|_| {
+            let pool = racer_pool.clone();
+            tokio::spawn(async move { recovery_round(&pool, &SystemClock, &settings).await })
+        })
+        .collect();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
+              WHERE NOT l.granted AND a.application_name = $1",
+        )
+        .bind(RACER_APP)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        if waiting >= i64::try_from(RACERS).unwrap() {
+            break;
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "worker tidak tertahan di kunci: {waiting} menunggu"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    let executed_after: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM app.corporate_access_recovery_request_status_event \
-          WHERE to_status = 'executed' AND created_at > now() - interval '24 hours'",
-    )
-    .fetch_one(&w.app)
-    .await
-    .unwrap();
-    assert_eq!(executed_after, DAILY_EXECUTION_LIMIT);
+    hold.commit().await.unwrap();
+    let mut claimed = 0;
+    for h in handles {
+        claimed += h.await.unwrap().unwrap().execute.claimed;
+    }
+    assert_eq!(claimed, RACERS, "setiap worker mengklaim satu job");
+    assert_eq!(executed_last_day(&w).await, DAILY_EXECUTION_LIMIT);
     let mut still = 0;
-    for r in &requests {
+    for r in &racing {
         if w.status(*r).await == "approved" {
             still += 1;
             let (status, wait) = execute_job(&w, *r).await;
@@ -1868,7 +1961,7 @@ async fn concurrent_workers_never_exceed_the_daily_execution_limit() {
             assert!(wait > 3_000.0, "ditunda sekitar satu jam: {wait}");
         }
     }
-    assert_eq!(still, 1);
+    assert_eq!(still, RACERS - 1);
 }
 
 // trace: rancangan §4.1, §4.2, §8 "Kedaluwarsa tepat 7 hari; approved tidak kedaluwarsa", R3.1 (penyapu tetap jalan
@@ -1883,7 +1976,7 @@ async fn sweeper_expires_unapproved_requests_and_purges_old_tokens_with_the_flag
     let hr = w.hr(client).await;
     let cs = w.staff(&["customer_service"]).await;
     let open = w.recorded(&cs, &hr).await;
-    let (approved, approved_client, ..) = approved_j1(&w).await;
+    let (approved, ..) = approved_j1(&w).await;
     let backdate = |id: Uuid, days: i32| {
         format!(
             "UPDATE app.corporate_access_recovery_request SET created_at = now() - interval '{days} days' WHERE id = '{id}'"
@@ -1958,5 +2051,288 @@ async fn sweeper_expires_unapproved_requests_and_purges_old_tokens_with_the_flag
         Some(&client.hyphenated().to_string()),
         &[&hr.email],
     );
-    let _ = approved_client;
+}
+
+// trace: review keamanan 07774a0 L-2, review DBA butir 3, KEPUTUSAN-981 (NEGATIF): proses dengan flag hidup yang gagal
+// mencatat status flagnya tidak mengeksekusi apa pun walau baris flag lama hidup sejak 48 jam (enabled_at lama tidak
+// dipercaya); penyapu tetap jalan. Sesudah pencatatan berhasil, putaran berikutnya mengeksekusi (kontrol positif)
+#[tokio::test]
+async fn worker_skips_execution_until_its_flag_state_is_recorded() {
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    flag_on_since(&w, &owner_db, 48).await;
+    clear_daily_window(&owner_db).await;
+    let (request, _, owner, _) = approved_j1(&w).await;
+    backdate_approval(&owner_db, request, 25).await;
+    make_due(&w, request).await;
+    // Pencatatan gagal: hak tulis rs_app atas tabel flag dicabut sesaat (dipulihkan sebelum assert).
+    owner_exec(
+        &owner_db,
+        &["REVOKE INSERT, UPDATE ON app.corporate_access_recovery_flag_state FROM rs_app"],
+    )
+    .await;
+    let mut worker = RecoveryWorker::new(worker_settings(true)).unwrap();
+    let first = worker.tick(&w.app, &SystemClock).await;
+    owner_exec(
+        &owner_db,
+        &["GRANT INSERT, UPDATE ON app.corporate_access_recovery_flag_state TO rs_app"],
+    )
+    .await;
+    let first = first.unwrap();
+    assert!(!worker.flag_recorded());
+    assert!(first.execute_skipped, "{first:?}");
+    assert_eq!(first.execute.claimed, 0, "{first:?}");
+    assert_eq!(w.status(request).await, "approved");
+    let (status, wait) = execute_job(&w, request).await;
+    assert_eq!(status, "queued");
+    assert!(wait < 0.0, "job tidak disentuh: {wait}");
+    assert_eq!(wa_reset_intents(&w, owner.account_id).await, 0);
+
+    // Flag mati yang gagal dicatat tidak menghalangi apa pun (tidak pernah mengeksekusi).
+    let mut off = RecoveryWorker::new(worker_settings(false)).unwrap();
+    owner_exec(
+        &owner_db,
+        &["REVOKE INSERT, UPDATE ON app.corporate_access_recovery_flag_state FROM rs_app"],
+    )
+    .await;
+    let r_off = off.tick(&w.app, &SystemClock).await;
+    owner_exec(
+        &owner_db,
+        &["GRANT INSERT, UPDATE ON app.corporate_access_recovery_flag_state TO rs_app"],
+    )
+    .await;
+    let r_off = r_off.unwrap();
+    assert!(!off.flag_recorded() && !r_off.execute_skipped, "{r_off:?}");
+    assert_eq!(w.status(request).await, "approved");
+    assert_eq!(wa_reset_intents(&w, owner.account_id).await, 0);
+
+    // Kontrol positif: pencatatan berhasil (flag tetap hidup, enabled_at lama dipertahankan trigger) lalu dieksekusi.
+    make_due(&w, request).await;
+    let second = worker.tick(&w.app, &SystemClock).await.unwrap();
+    assert!(worker.flag_recorded());
+    assert!(!second.execute_skipped, "{second:?}");
+    assert_eq!(w.status(request).await, "executed");
+    assert_eq!(wa_reset_intents(&w, owner.account_id).await, 1);
+}
+
+// trace: rancangan R2.8, review kode 07774a0 butir 2 (NEGATIF prasyarat): perusahaan tidak aktif, akun pemohon tidak
+// aktif, dan keanggotaan saksi J1 dicabut sebelum eksekusi = `cancelled` alasan `precondition_failed`, tanpa niat IdP,
+// job selesai tanpa percobaan ulang
+#[tokio::test]
+async fn worker_cancels_with_precondition_failed_for_inactive_company_requester_or_witness() {
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    flag_on_since(&w, &owner_db, 48).await;
+    clear_daily_window(&owner_db).await;
+    let (company, company_client, company_owner, _) = approved_j1(&w).await;
+    sqlx::query("UPDATE app.corporate_client SET status = 'inactive' WHERE id = $1")
+        .bind(company_client)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    let (requester, _, requester_owner, _) = approved_j1(&w).await;
+    sqlx::query(
+        "UPDATE app.account SET status = 'inactive', status_changed_at = now() WHERE id = $1",
+    )
+    .bind(requester_owner.account_id)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let (witness, _, witness_owner, peer) = approved_j1(&w).await;
+    sqlx::query(
+        "UPDATE app.corporate_member SET deleted_at = now(), delete_reason = 'uji saksi dicabut' \
+          WHERE account_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(peer.account_id)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    for request in [company, requester, witness] {
+        backdate_approval(&owner_db, request, 25).await;
+        make_due(&w, request).await;
+    }
+    recovery_round(&w.app, &SystemClock, &worker_settings(true))
+        .await
+        .unwrap();
+    for (label, request, owner) in [
+        ("company_inactive", company, &company_owner),
+        ("requester_account_inactive", requester, &requester_owner),
+        ("witness_inactive", witness, &witness_owner),
+    ] {
+        assert_eq!(w.status(request).await, "cancelled", "{label}");
+        assert_eq!(
+            last_reason(&w, request).await.as_deref(),
+            Some("precondition_failed"),
+            "{label}"
+        );
+        assert_eq!(execute_job(&w, request).await.0, "succeeded", "{label}");
+        assert_eq!(
+            execute_attempts(&w, request).await,
+            1,
+            "{label}: tanpa percobaan ulang"
+        );
+        assert_eq!(wa_reset_intents(&w, owner.account_id).await, 0, "{label}");
+    }
+    assert_eq!(executed_last_day(&w).await, 0, "tidak ada eksekusi");
+}
+
+// trace: rancangan §4.3, KEPUTUSAN-947, review kode 07774a0 butir 2 (NEGATIF eksekusi ganda): job eksekusi yang
+// tertinggal untuk permintaan yang sudah dibatalkan atau sudah dieksekusi selesai tanpa efek (Noop): status tetap,
+// tanpa niat reset faktor WhatsApp kedua, tanpa job IdP kedua
+#[tokio::test]
+async fn leftover_execute_job_for_a_cancelled_or_executed_request_is_a_noop() {
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    flag_on_since(&w, &owner_db, 48).await;
+    clear_daily_window(&owner_db).await;
+    let (cancelled, _, cancelled_owner, _) = approved_j1(&w).await;
+    let cs = w.staff(&["customer_service"]).await;
+    let r = w.act(&cs, cancelled, "cancel", Some(json!({}))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(w.status(cancelled).await, "cancelled");
+    let (executed, _, executed_owner, _) = approved_j1(&w).await;
+    backdate_approval(&owner_db, executed, 25).await;
+    make_due(&w, executed).await;
+    recovery_round(&w.app, &SystemClock, &worker_settings(true))
+        .await
+        .unwrap();
+    assert_eq!(w.status(executed).await, "executed");
+    assert_eq!(wa_reset_intents(&w, executed_owner.account_id).await, 1);
+    assert_eq!(wa_reset_jobs(&w, executed_owner.account_id).await, 1);
+
+    backdate_approval(&owner_db, cancelled, 25).await;
+    requeue(&w, cancelled).await;
+    requeue(&w, executed).await;
+    let r = recovery_round(&w.app, &SystemClock, &worker_settings(true))
+        .await
+        .unwrap();
+    assert!(r.execute.succeeded >= 2, "{r:?}");
+    assert_eq!(w.status(cancelled).await, "cancelled");
+    assert_eq!(execute_job(&w, cancelled).await.0, "succeeded");
+    assert_eq!(wa_reset_intents(&w, cancelled_owner.account_id).await, 0);
+    assert_eq!(w.status(executed).await, "executed");
+    assert_eq!(execute_job(&w, executed).await.0, "succeeded");
+    assert_eq!(
+        wa_reset_intents(&w, executed_owner.account_id).await,
+        1,
+        "tanpa niat kedua"
+    );
+    assert_eq!(
+        wa_reset_jobs(&w, executed_owner.account_id).await,
+        1,
+        "tanpa job IdP kedua"
+    );
+    assert_eq!(executed_last_day(&w).await, 1);
+}
+
+// trace: rancangan §4.1, §4.2, §8 "Kedaluwarsa tepat 7 hari", review kode 07774a0 butir 2 (batas): permintaan berumur
+// 8 hari berstatus `new`, `awaiting_verification`, dan `verified` menjadi `expired`; permintaan berumur 6 hari tetap;
+// token kedaluwarsa atau terpakai kurang dari 7 hari lalu tetap, yang lebih dari 7 hari dihapus
+#[tokio::test]
+async fn sweeper_expires_every_unapproved_status_after_seven_days_only() {
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    let cs = w.staff(&["customer_service"]).await;
+    let cs2 = w.staff(&["customer_service"]).await;
+    // Satu perusahaan per permintaan (pencatatan petugas bersifat seragam 202, jadi penolakan tidak terlihat).
+    let h_new = w.hr(w.client().await).await;
+    let h_young = w.hr(w.client().await).await;
+    let h_claimed = w.hr(w.client().await).await;
+    let client = w.client().await;
+    let fresh = w.recorded(&cs, &h_new).await;
+    let young = w.recorded(&cs, &h_young).await;
+    let claimed = w.recorded(&cs, &h_claimed).await;
+    assert_eq!(w.act(&cs, claimed, "claim", None).await.status, 200);
+    let (h_owner, h_peer) = (w.hr(client).await, w.hr(client).await);
+    let (verified, _) = verified_j1(&w, &cs, &cs2, &h_owner, &h_peer).await;
+    assert_eq!(w.status(fresh).await, "new");
+    assert_eq!(w.status(claimed).await, "awaiting_verification");
+    assert_eq!(w.status(verified).await, "verified");
+    let backdate = |id: Uuid, days: i32| {
+        format!(
+            "UPDATE app.corporate_access_recovery_request SET created_at = now() - interval '{days} days' WHERE id = '{id}'"
+        )
+    };
+    let (a, b, c, d) = (
+        backdate(fresh, 8),
+        backdate(claimed, 8),
+        backdate(verified, 8),
+        backdate(young, 6),
+    );
+    owner_exec(
+        &owner_db,
+        &[
+            "ALTER TABLE app.corporate_access_recovery_request DISABLE TRIGGER tg_car_request_reject_ud",
+            &a,
+            &b,
+            &c,
+            &d,
+            "ALTER TABLE app.corporate_access_recovery_request ENABLE TRIGGER tg_car_request_reject_ud",
+        ],
+    )
+    .await;
+    let mut kept = Vec::new();
+    for (created, expires, used, keep) in [
+        (
+            "now() - interval '10 days'",
+            "now() - interval '6 days'",
+            "NULL",
+            true,
+        ),
+        (
+            "now() - interval '10 days'",
+            "now() + interval '1 day'",
+            "now() - interval '6 days'",
+            true,
+        ),
+        (
+            "now() - interval '10 days'",
+            "now() - interval '8 days'",
+            "NULL",
+            false,
+        ),
+    ] {
+        let id = new_id();
+        let mut hash = vec![0u8; 32];
+        crypto::fill_random(&mut hash).unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO app.corporate_access_recovery_cancel_token (id, created_at, request_id, token_hash, expires_at, used_at) \
+             VALUES ($1, {created}, $2, $3, {expires}, {used})"
+        )))
+        .bind(id)
+        .bind(young)
+        .bind(hash)
+        .execute(&w.app)
+        .await
+        .unwrap();
+        kept.push((id, keep));
+    }
+    // Penyapu memproses paling banyak `batch` kandidat terlama per putaran; dua putaran menghabiskan sisa test lain.
+    for _ in 0..2 {
+        recovery_round(&w.app, &SystemClock, &worker_settings(false))
+            .await
+            .unwrap();
+    }
+    for (label, id) in [
+        ("new", fresh),
+        ("awaiting_verification", claimed),
+        ("verified", verified),
+    ] {
+        assert_eq!(w.status(id).await, "expired", "{label} berumur 8 hari");
+    }
+    assert_eq!(w.status(young).await, "new", "6 hari belum kedaluwarsa");
+    for (id, keep) in kept {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM app.corporate_access_recovery_cancel_token WHERE id = $1)",
+        )
+        .bind(id)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert_eq!(exists, keep, "token {id}");
+    }
 }
