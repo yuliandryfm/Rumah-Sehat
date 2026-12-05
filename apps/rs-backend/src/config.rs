@@ -929,7 +929,8 @@ pub struct WorkerConfig {
     /// Pembersihan pendaftaran pasien yang tidak diaktivasi (F1-T50, `[USER]` S1): `PATIENT_REGISTRATION_EXPIRY_*`.
     pub registration_expiry: ExpirySettings,
     /// `CORPORATE_RECOVERY_ENABLED` (bawaan `false`): eksekusi pemulihan akses HR. Hidup hanya bila build ini punya
-    /// pelaksana reset faktor WhatsApp (A32-T14); bila tidak, start gagal (KEPUTUSAN-946, -960; TD-242).
+    /// pelaksana reset faktor WhatsApp (A32-T14); bila tidak, start gagal (KEPUTUSAN-946, -960; TD-242). Nilai `true`
+    /// juga menuntut `DEPLOY_ENV` non-production (KEPUTUSAN-980).
     pub corporate_recovery_enabled: bool,
     /// Masa tunggu dan kedaluwarsa pemulihan (`CORPORATE_RECOVERY_*`), sama dengan `ApiConfig` (A32-T13b bagian 3e).
     pub corporate_recovery_timings: RecoveryTimings,
@@ -957,11 +958,31 @@ impl WorkerConfig {
 /// Penjaga start worker (review keamanan L-3, KEPUTUSAN-946, -960): flag pemulihan hidup tanpa pelaksana job
 /// `idp_reset_wa_factor` akan menandai permintaan `executed` tanpa reset faktor, jadi start ditolak.
 fn worker_recovery_flag(env: &EnvSource) -> Result<bool, ConfigError> {
+    check_worker_recovery_flag(
+        env,
+        crate::modules::identity::api::wa_reset_handler_available(),
+    )
+}
+
+/// Penjaga flag pemulihan worker. Lapis kedua di samping pelaksana reset faktor (review keamanan 07774a0 L-1,
+/// KEPUTUSAN-980; padanan `ApiConfig`, TD-242): flag hidup menuntut `DEPLOY_ENV` terisi dan bukan `production`
+/// (kosong atau tidak dikenal = start gagal, gagal-tertutup). Flag mati tidak membaca `DEPLOY_ENV`.
+fn check_worker_recovery_flag(
+    env: &EnvSource,
+    wa_reset_handler_available: bool,
+) -> Result<bool, ConfigError> {
     let enabled = env.optional_or("CORPORATE_RECOVERY_ENABLED", false)?;
-    if enabled && !crate::modules::identity::api::wa_reset_handler_available() {
+    if !enabled {
+        return Ok(false);
+    }
+    if !wa_reset_handler_available {
         return Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED"));
     }
-    Ok(enabled)
+    let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+    if deploy_env == DeployEnv::Production {
+        return Err(ConfigError::invalid("CORPORATE_RECOVERY_ENABLED"));
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -1814,6 +1835,53 @@ mod tests {
             (e.kind(), e.name()),
             (ConfigErrorKind::Invalid, "CORPORATE_RECOVERY_ENABLED")
         );
+    }
+
+    // trace: review keamanan 07774a0 L-1, KEPUTUSAN-980, TD-242 (NEGATIF): walau pelaksana reset faktor kelak ada,
+    // worker menolak flag pemulihan hidup di production dan tanpa DEPLOY_ENV yang sah; flag mati tidak membaca
+    // DEPLOY_ENV
+    #[test]
+    fn worker_refuses_recovery_enabled_in_production_even_with_a_wa_reset_handler() {
+        let check = |pairs: &[(&'static str, &'static str)]| {
+            check_worker_recovery_flag(&EnvSource::from_pairs(pairs.to_vec()), true)
+        };
+        let on = ("CORPORATE_RECOVERY_ENABLED", "true");
+        let refused = |r: Result<bool, ConfigError>| {
+            let e = r.unwrap_err();
+            (e.kind(), e.name().to_owned())
+        };
+        assert_eq!(
+            refused(check(&[on, ("DEPLOY_ENV", "production")])),
+            (
+                ConfigErrorKind::Invalid,
+                "CORPORATE_RECOVERY_ENABLED".to_owned()
+            )
+        );
+        assert_eq!(
+            refused(check(&[on])),
+            (ConfigErrorKind::Missing, "DEPLOY_ENV".to_owned())
+        );
+        for bad in ["", "Production", "prod"] {
+            assert_eq!(
+                refused(check(&[on, ("DEPLOY_ENV", bad)])).1,
+                "DEPLOY_ENV",
+                "{bad:?}"
+            );
+        }
+        // Kontrol positif: lingkungan non-production dengan pelaksana tersedia diterima.
+        assert!(check(&[on, ("DEPLOY_ENV", "local")]).unwrap());
+        assert!(check(&[on, ("DEPLOY_ENV", "staging")]).unwrap());
+        // Flag mati: DEPLOY_ENV tidak dibaca (production maupun kosong).
+        assert!(!check(&[("DEPLOY_ENV", "production")]).unwrap());
+        assert!(!check(&[("CORPORATE_RECOVERY_ENABLED", "false")]).unwrap());
+        // Tanpa pelaksana: tetap ditolak di lingkungan apa pun, juga tanpa DEPLOY_ENV (KEPUTUSAN-960).
+        for pairs in [vec![on, ("DEPLOY_ENV", "local")], vec![on]] {
+            let e = check_worker_recovery_flag(&EnvSource::from_pairs(pairs), false).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, "CORPORATE_RECOVERY_ENABLED")
+            );
+        }
     }
 
     // trace: review T1 F1-T102 (jalur qpdf wajib absolut; kosong = tidak dipasang; temp dir dari env)

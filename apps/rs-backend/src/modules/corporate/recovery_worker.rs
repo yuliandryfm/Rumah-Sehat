@@ -16,7 +16,9 @@
 //!   (pelaku `system`), satu transaksi per permintaan dengan `FOR UPDATE SKIP LOCKED`, pemberitahuan dan E-04.
 //! - **Pembersihan token**: token pembatalan yang kedaluwarsa atau terpakai lebih dari 7 hari dihapus bertahap.
 //!
-//! Penyapu dan pembersihan tetap berjalan saat flag mati (R3.1: permintaan yang ada tetap dapat dihentikan). Pelaksana
+//! Penyapu dan pembersihan tetap berjalan saat flag mati (R3.1: permintaan yang ada tetap dapat dihentikan). Selama
+//! proses dengan flag hidup belum berhasil mencatat status flagnya di DB, eksekusi dilewati seluruhnya (baris flag
+//! lama tidak dipercaya; review keamanan 07774a0 L-2, DBA butir 3, KEPUTUSAN-981). Pelaksana
 //! reset faktor WhatsApp milik A32-T14; sampai itu penjaga start worker (KEPUTUSAN-960) menolak flag hidup, jadi jalur
 //! eksekusi production saat ini hanya menunda. Nama event log stabil untuk aturan peringatan TD-240.
 
@@ -24,15 +26,15 @@ use super::recovery_domain::{Actor as FlowActor, RecoveryStatus, RecoveryTimings
 use super::recovery_repo::{self as repo, EventDetails, Evidence, RepoError};
 use super::recovery_service::{
     REQUEST_CANCELLED_ACTION, REQUEST_POLICY, RecoveryError, audit_code, enqueue_cancel_notice,
-    enqueue_kind_notice, transition,
+    enqueue_kind_notice, transition, transition_error,
 };
 use super::recovery_staff::{EXECUTE_JOB_TYPE, EXECUTE_REQUEST_KEY};
 use super::recovery_staff_repo as staff_repo;
 use super::recovery_worker_repo::{self as worker_repo, ExecuteFacts};
 use crate::modules::identity::api::{record_wa_reset_intent, recovery_accounts};
 use audit::{
-    Actor as AuditActor, AuditContext, AuditEvent, AuditedTxError, EventCode, FieldChange,
-    ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
+    Actor as AuditActor, AuditContext, AuditErrorKind, AuditEvent, AuditedTxError, EventCode,
+    FieldChange, ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
 };
 use foundation::{Clock, CorrelationId, Uuid, new_id};
 use platform_jobs::{
@@ -65,6 +67,10 @@ pub const LOG_PRECONDITION_FAILED: &str = "corporate_recovery_execute_preconditi
 pub const LOG_DEFERRED: &str = "corporate_recovery_execute_deferred";
 pub const LOG_FAILED: &str = "corporate_recovery_execute_failed";
 pub const LOG_EXPIRED: &str = "corporate_recovery_expired";
+/// Eksekusi satu putaran dilewati karena status flag proses ini belum tercatat (KEPUTUSAN-981).
+pub const LOG_EXECUTE_SKIPPED: &str = "corporate_recovery_execute_skipped";
+/// Alasan eksekusi dilewati/ditunda saat nilai flag tidak dapat dipercaya (gagal-tertutup, R3.1 (c)).
+const FLAG_STATE_UNKNOWN: &str = "flag_state_unknown";
 
 /// Pengaturan pekerja pemulihan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +106,35 @@ pub struct RecoveryRoundReport {
     pub expired: usize,
     /// Token pembatalan yang dihapus.
     pub tokens_purged: u64,
+    /// Eksekusi dilewati karena status flag proses ini belum tercatat (`flag_state_unknown`, KEPUTUSAN-981).
+    pub execute_skipped: bool,
+}
+
+/// Jenis galat pustaka audit sebagai teks statis untuk log (tanpa Debug objek; ADR-010 butir 1).
+fn audit_kind_code(kind: AuditErrorKind) -> &'static str {
+    match kind {
+        AuditErrorKind::InvalidCode => "invalid_code",
+        AuditErrorKind::MissingField => "missing_field",
+        AuditErrorKind::ForbiddenField => "forbidden_field",
+        AuditErrorKind::FieldNotAllowed => "field_not_allowed",
+        AuditErrorKind::ValueNotAllowed => "value_not_allowed",
+        AuditErrorKind::InvalidPolicy => "invalid_policy",
+        AuditErrorKind::InvalidCombination => "invalid_combination",
+        AuditErrorKind::InvalidValue => "invalid_value",
+        AuditErrorKind::Serialization => "serialization",
+        AuditErrorKind::Write => "write",
+        AuditErrorKind::TransactionEscaped => "transaction_escaped",
+    }
+}
+
+/// Rincian galat transaksi teraudit di luar galat aksi: `(error_kind, sqlstate)`, keduanya teks statis atau kode
+/// SQLSTATE (tanpa pesan/DETAIL yang dapat memuat isi baris; review keamanan 07774a0 L-3, KEPUTUSAN-982).
+fn tx_failure<E>(e: &AuditedTxError<E>) -> (&'static str, &str) {
+    match e {
+        AuditedTxError::Work(_) => ("work", "-"),
+        AuditedTxError::Audit(a) => (audit_kind_code(a.kind()), "-"),
+        AuditedTxError::Database { sqlstate } => ("database", sqlstate.as_deref().unwrap_or("-")),
+    }
 }
 
 fn worker_config(batch: u16) -> Result<WorkerConfig, JobError> {
@@ -123,31 +158,67 @@ pub async fn record_recovery_flag_state(
         .map_err(super::recovery_service::repo_error)
 }
 
-/// Perulangan pekerja: catat flag saat start (gagal = coba lagi sebelum putaran), lalu putaran setiap `interval`.
+/// Pekerja pemulihan satu proses: mengingat apakah status flag proses ini sudah tercatat di DB (KEPUTUSAN-968, -981).
+pub struct RecoveryWorker {
+    settings: RecoveryWorkerSettings,
+    cfg: WorkerConfig,
+    flag_recorded: bool,
+}
+
+impl RecoveryWorker {
+    /// Pekerja baru; status flag belum tercatat.
+    pub fn new(settings: RecoveryWorkerSettings) -> Result<Self, RecoveryError> {
+        let cfg = worker_config(settings.batch).map_err(|_| RecoveryError::Internal("queue"))?;
+        Ok(Self {
+            settings,
+            cfg,
+            flag_recorded: false,
+        })
+    }
+
+    /// `true` bila status flag proses ini sudah berhasil dicatat.
+    pub fn flag_recorded(&self) -> bool {
+        self.flag_recorded
+    }
+
+    /// Satu putaran: bila status flag belum tercatat, catat dulu (gagal = peringatan, dicoba lagi putaran berikut);
+    /// lalu sapu, kedaluwarsa, pembersihan token, dan eksekusi. Flag hidup yang belum tercatat = eksekusi dilewati
+    /// (`flag_state_unknown`): baris flag lama dapat memuat `enabled_at` dari penyalaan sebelumnya sehingga masa tunggu
+    /// sejak penyalaan ulang terlewati (review keamanan 07774a0 L-2). Flag mati tidak pernah mengeksekusi.
+    pub async fn tick(
+        &mut self,
+        pool: &PgPool,
+        clock: &dyn Clock,
+    ) -> Result<RecoveryRoundReport, RecoveryError> {
+        if !self.flag_recorded {
+            match record_recovery_flag_state(pool, self.settings.enabled).await {
+                Ok(_) => {
+                    tracing::info!(
+                        enabled = self.settings.enabled,
+                        "corporate_recovery_flag_recorded"
+                    );
+                    self.flag_recorded = true;
+                }
+                Err(e) => tracing::warn!(error = %e, "corporate_recovery_flag_record_failed"),
+            }
+        }
+        let execute = !self.settings.enabled || self.flag_recorded;
+        recovery_round_with(pool, clock, &self.settings, &self.cfg, execute).await
+    }
+}
+
+/// Perulangan pekerja: putaran setiap `interval` lewat [`RecoveryWorker::tick`].
 pub async fn run_recovery_worker(
     pool: PgPool,
     clock: Arc<dyn Clock>,
     settings: RecoveryWorkerSettings,
 ) {
-    let Ok(cfg) = worker_config(settings.batch) else {
+    let Ok(mut worker) = RecoveryWorker::new(settings) else {
         tracing::error!("corporate_recovery_worker_config_invalid");
         return;
     };
-    let mut flag_recorded = false;
     loop {
-        if !flag_recorded {
-            match record_recovery_flag_state(&pool, settings.enabled).await {
-                Ok(_) => {
-                    tracing::info!(
-                        enabled = settings.enabled,
-                        "corporate_recovery_flag_recorded"
-                    );
-                    flag_recorded = true;
-                }
-                Err(_) => tracing::warn!("corporate_recovery_flag_record_failed"),
-            }
-        }
-        match recovery_round_with(&pool, clock.as_ref(), &settings, &cfg).await {
+        match worker.tick(&pool, clock.as_ref()).await {
             Ok(r) if r.expired > 0 || r.tokens_purged > 0 || r.execute.claimed > 0 => {
                 tracing::info!(
                     expired = r.expired,
@@ -160,20 +231,21 @@ pub async fn run_recovery_worker(
                 );
             }
             Ok(_) => {}
-            Err(_) => tracing::warn!("corporate_recovery_round_failed"),
+            Err(e) => tracing::warn!(error = %e, "corporate_recovery_round_failed"),
         }
         tokio::time::sleep(settings.interval).await;
     }
 }
 
-/// Satu putaran (dipakai test): sapu sewa job eksekusi yang habis, kedaluwarsa, pembersihan token, lalu eksekusi.
+/// Satu putaran (dipakai test) dengan anggapan pemanggil sudah mencatat status flag (`record_recovery_flag_state`):
+/// sapu sewa job eksekusi yang habis, kedaluwarsa, pembersihan token, lalu eksekusi.
 pub async fn recovery_round(
     pool: &PgPool,
     clock: &dyn Clock,
     settings: &RecoveryWorkerSettings,
 ) -> Result<RecoveryRoundReport, RecoveryError> {
     let cfg = worker_config(settings.batch).map_err(|_| RecoveryError::Internal("queue"))?;
-    recovery_round_with(pool, clock, settings, &cfg).await
+    recovery_round_with(pool, clock, settings, &cfg, true).await
 }
 
 async fn recovery_round_with(
@@ -181,6 +253,7 @@ async fn recovery_round_with(
     clock: &dyn Clock,
     settings: &RecoveryWorkerSettings,
     cfg: &WorkerConfig,
+    execute: bool,
 ) -> Result<RecoveryRoundReport, RecoveryError> {
     let queue = |_| RecoveryError::Internal("queue");
     sweep_expired(pool, cfg.job_types(), clock)
@@ -194,6 +267,15 @@ async fn recovery_round_with(
     )
     .await
     .map_err(super::recovery_service::repo_error)?;
+    if !execute {
+        tracing::warn!(reason = FLAG_STATE_UNKNOWN, "{}", LOG_EXECUTE_SKIPPED);
+        return Ok(RecoveryRoundReport {
+            execute: BatchReport::default(),
+            expired,
+            tokens_purged,
+            execute_skipped: true,
+        });
+    }
     let execute = run_batch(pool, cfg, clock, |job| async move {
         execute_job(pool, clock, settings, &job).await
     })
@@ -203,6 +285,7 @@ async fn recovery_round_with(
         execute,
         expired,
         tokens_purged,
+        execute_skipped: false,
     })
 }
 
@@ -260,7 +343,7 @@ async fn expire_requests(
                     RecoveryStatus::Expired,
                 )
                 .await
-                .map_err(|_| ExpiryStop::Failed)?;
+                .map_err(|e| ExpiryStop::Failed(transition_error(e)))?;
                 enqueue_kind_notice(conn, "request_expired", request_id, now).await?;
                 let event = AuditEvent::new(
                     EventCode::E04,
@@ -283,7 +366,18 @@ async fn expire_requests(
             }
             // Sudah ditangani instans lain atau statusnya berubah.
             Err(AuditedTxError::Work(ExpiryStop::Skip)) => {}
-            Err(_) => tracing::warn!(request_id = %request_id, "corporate_recovery_expiry_failed"),
+            Err(AuditedTxError::Work(ExpiryStop::Failed(e))) => {
+                tracing::warn!(request_id = %request_id, error = %e, "corporate_recovery_expiry_failed");
+            }
+            Err(other) => {
+                let (error_kind, sqlstate) = tx_failure(&other);
+                tracing::warn!(
+                    request_id = %request_id,
+                    error_kind,
+                    sqlstate,
+                    "corporate_recovery_expiry_failed"
+                );
+            }
         }
     }
     Ok(expired)
@@ -294,13 +388,14 @@ async fn expire_requests(
 enum ExpiryStop {
     /// Sudah ditangani instans lain, sedang dikunci, atau statusnya berubah.
     Skip,
-    /// Galat repositori atau transisi; dicatat sebagai peringatan tanpa isi (ADR-010 butir 1).
-    Failed,
+    /// Galat repositori atau transisi; dicatat sebagai peringatan dengan Display statis `RecoveryError` (ADR-010
+    /// butir 1; review kode 07774a0 butir 5).
+    Failed(RecoveryError),
 }
 
 impl From<RecoveryError> for ExpiryStop {
-    fn from(_: RecoveryError) -> Self {
-        Self::Failed
+    fn from(e: RecoveryError) -> Self {
+        Self::Failed(e)
     }
 }
 
@@ -462,7 +557,7 @@ async fn execute_job(
             let Some(due) = execute_due(&facts, waiting) else {
                 return Err(Stop::Defer {
                     run_at: now + RECHECK,
-                    why: "flag_state_unknown",
+                    why: FLAG_STATE_UNKNOWN,
                 });
             };
             if facts.db_now < due {
@@ -589,8 +684,9 @@ async fn execute_job(
             tracing::warn!(request_id = %request_id, error = %e, "{}", LOG_FAILED);
             JobOutcome::Retry(ErrorCode::or_invalid(ERROR_FAILED))
         }
-        Err(_) => {
-            tracing::warn!(request_id = %request_id, error = "audit_or_database", "{}", LOG_FAILED);
+        Err(other) => {
+            let (error_kind, sqlstate) = tx_failure(&other);
+            tracing::warn!(request_id = %request_id, error_kind, sqlstate, "{}", LOG_FAILED);
             JobOutcome::Retry(ErrorCode::or_invalid(ERROR_FAILED))
         }
     }
@@ -710,6 +806,35 @@ mod tests {
         ));
     }
 
+    // trace: review keamanan 07774a0 L-3, review kode butir 5, KEPUTUSAN-982: rincian galat transaksi teraudit di log
+    // berupa kode statis snake_case dan SQLSTATE, tanpa Debug objek
+    #[test]
+    fn tx_failure_reports_static_kinds_and_sqlstate_only() {
+        let db: AuditedTxError<Stop> = AuditedTxError::Database {
+            sqlstate: Some("40001".to_owned()),
+        };
+        assert_eq!(tx_failure(&db), ("database", "40001"));
+        let none: AuditedTxError<Stop> = AuditedTxError::Database { sqlstate: None };
+        assert_eq!(tx_failure(&none), ("database", "-"));
+        assert_eq!(tx_failure(&AuditedTxError::Work(Stop::Noop)), ("work", "-"));
+        for kind in [
+            AuditErrorKind::InvalidCode,
+            AuditErrorKind::MissingField,
+            AuditErrorKind::ForbiddenField,
+            AuditErrorKind::FieldNotAllowed,
+            AuditErrorKind::ValueNotAllowed,
+            AuditErrorKind::InvalidPolicy,
+            AuditErrorKind::InvalidCombination,
+            AuditErrorKind::InvalidValue,
+            AuditErrorKind::Serialization,
+            AuditErrorKind::Write,
+            AuditErrorKind::TransactionEscaped,
+        ] {
+            let c = audit_kind_code(kind);
+            assert!(audit::Code::new(c).is_ok(), "{c}");
+        }
+    }
+
     #[test]
     fn log_event_names_and_limits_are_stable() {
         assert_eq!(DAILY_EXECUTION_LIMIT, 5, "rancangan §4.3 butir 2");
@@ -720,6 +845,8 @@ mod tests {
             "corporate_recovery_execute_precondition_failed"
         );
         assert_eq!(LOG_EXPIRED, "corporate_recovery_expired");
+        assert_eq!(LOG_EXECUTE_SKIPPED, "corporate_recovery_execute_skipped");
+        assert_eq!(FLAG_STATE_UNKNOWN, "flag_state_unknown");
         for c in [
             EXPIRED_ACTION,
             EXECUTED_ACTION,

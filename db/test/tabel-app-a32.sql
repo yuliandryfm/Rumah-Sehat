@@ -1049,6 +1049,46 @@ SELECT pg_temp.uji_nol('A32 trigger jam server flag: BEFORE INSERT OR UPDATE FOR
      WHERE g.tgrelid = 'app.corporate_access_recovery_flag_state'::regclass AND g.tgname = 'tg_car_flag_state_server_time'
        AND g.tgenabled = 'O' AND g.tgtype = 23 AND g.tgnargs = 0
        AND g.tgfoid = to_regprocedure('app.fn_car_flag_state_server_time()'))));
+-- Review DBA 07774a0 butir 4b: struktur pasti tabel flag (kolom, tipe, NULL, default, constraint, komentar kelas, hak).
+SELECT pg_temp.uji_nol('A32 kolom flag persis: id uuid, created_at timestamptz now(), singleton boolean true, enabled boolean, enabled_at timestamptz NULL, updated_at timestamptz now()',
+  ARRAY(SELECT coalesce(a.k, '<tidak ada> ' || h.k) || ' / ' || coalesce(h.k, '<tidak diharapkan>')
+          FROM (SELECT format('%s %s %s default=%s', att.attname, format_type(att.atttypid, att.atttypmod),
+                              CASE WHEN att.attnotnull THEN 'NOT NULL' ELSE 'NULL' END,
+                              coalesce(pg_get_expr(d.adbin, d.adrelid), '-')) AS k
+                  FROM pg_attribute att
+                  LEFT JOIN pg_attrdef d ON d.adrelid = att.attrelid AND d.adnum = att.attnum
+                 WHERE att.attrelid = 'app.corporate_access_recovery_flag_state'::regclass AND att.attnum > 0
+                   AND NOT att.attisdropped) a
+          FULL JOIN (VALUES ('id uuid NOT NULL default=-'),
+                            ('created_at timestamp with time zone NOT NULL default=now()'),
+                            ('singleton boolean NOT NULL default=true'),
+                            ('enabled boolean NOT NULL default=-'),
+                            ('enabled_at timestamp with time zone NULL default=-'),
+                            ('updated_at timestamp with time zone NOT NULL default=now()')) h(k) ON h.k = a.k
+         WHERE a.k IS NULL OR h.k IS NULL));
+SELECT pg_temp.uji_nol('A32 constraint flag persis (selain NOT NULL PG18 yang diperiksa per kolom): pk, uq_car_flag_state_singleton, ck_car_flag_state_singleton, ck_car_flag_state_enabled_at',
+  ARRAY(SELECT coalesce(a.k, '<tidak ada> ' || h.k) || ' / ' || coalesce(h.k, '<tidak diharapkan>')
+          FROM (SELECT format('%s: %s', conname, pg_get_constraintdef(oid)) AS k FROM pg_constraint
+                 WHERE conrelid = 'app.corporate_access_recovery_flag_state'::regclass AND contype <> 'n') a
+          FULL JOIN (VALUES ('pk_corporate_access_recovery_flag_state: PRIMARY KEY (id)'),
+                            ('uq_car_flag_state_singleton: UNIQUE (singleton)'),
+                            ('ck_car_flag_state_singleton: CHECK (singleton)'),
+                            ('ck_car_flag_state_enabled_at: CHECK ((enabled = (enabled_at IS NOT NULL)))')) h(k) ON h.k = a.k
+         WHERE a.k IS NULL OR h.k IS NULL));
+SELECT pg_temp.uji_nol('A32 komentar kelas flag dan hak tabel persis: class:O module:korporat alias:car_flag_state; rs_app S,I,U,D tanpa hak per kolom; tanpa PUBLIC',
+  ARRAY(SELECT 'komentar: ' || coalesce(obj_description('app.corporate_access_recovery_flag_state'::regclass, 'pg_class'), '<tidak ada>')
+         WHERE obj_description('app.corporate_access_recovery_flag_state'::regclass, 'pg_class')
+               IS DISTINCT FROM 'class:O module:korporat alias:car_flag_state'
+        UNION ALL
+        SELECT 'hak: ' || coalesce(k, '<kosong>') FROM (
+          SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                            ',' ORDER BY CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type) AS k
+            FROM pg_class c, aclexplode(c.relacl) x
+           WHERE c.oid = 'app.corporate_access_recovery_flag_state'::regclass AND x.grantee <> c.relowner) g
+         WHERE k IS DISTINCT FROM 'rs_app:DELETE,rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE'
+        UNION ALL
+        SELECT 'hak per kolom: ' || att.attname FROM pg_attribute att
+         WHERE att.attrelid = 'app.corporate_access_recovery_flag_state'::regclass AND att.attacl IS NOT NULL));
 DELETE FROM app.corporate_access_recovery_flag_state;
 SELECT pg_temp.uji_boleh('A32 rs_api menyalakan flag; enabled_at pemanggil (mundur 9 hari) diabaikan', 'rs_api',
   $q$INSERT INTO app.corporate_access_recovery_flag_state (id, enabled, enabled_at)
@@ -1073,6 +1113,45 @@ SELECT pg_temp.uji_nol('A32 flag mati: enabled_at NULL meski pemanggil mengisiny
   ARRAY(SELECT 'enabled_at tidak NULL' FROM app.corporate_access_recovery_flag_state WHERE enabled OR enabled_at IS NOT NULL));
 SELECT pg_temp.uji_tolak('A32 NEG pekerja privasi membaca flag', 'rs_privacy_worker_login',
   $q$SELECT id FROM app.corporate_access_recovery_flag_state$q$, '42501', 'permission denied for table corporate_access_recovery_flag_state');
+-- Review DBA 07774a0 butir 4a (KEPUTUSAN-966, -984): permintaan lama tanpa recorded_at (sebelum migrasi
+-- 20261205400000) tidak dapat menjadi dasar konfirmasi saksi (NULL gagal-tertutup). Baris seperti itu tidak dapat
+-- dibuat lagi: CHECK NOT VALID tetap berlaku untuk baris baru, jadi fixture pemilik melepas CHECK, menonaktifkan
+-- trigger jam server sesaat, lalu memasang ulang CHECK yang sama NOT VALID (seluruh berkas di-ROLLBACK).
+SELECT pg_temp.uji_boleh('A32 fixture: pemilik membuat HR hr9 (keanggotaan sehari lalu) dan permintaan lama r7 tanpa recorded_at', 'rs_migration',
+  $q$INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name)
+       VALUES ('00000000-0000-7000-8000-0000000a3209', 'corporate_admin', 'korporat', 'sub-a32-hr9', 'a32-hr9@contoh.invalid', 'active', now(), 'HR Permintaan Lama');
+     INSERT INTO app.corporate_member (id, account_id, corporate_client_id, created_at)
+       VALUES ('00000000-0000-7000-8000-0000000a3240', '00000000-0000-7000-8000-0000000a3209', '00000000-0000-7000-8000-0000000a3221', now() - interval '1 day');
+     ALTER TABLE app.corporate_member DISABLE TRIGGER tg_corporate_member_identity_immutable;
+     UPDATE app.corporate_member SET recorded_at = created_at WHERE id = '00000000-0000-7000-8000-0000000a3240';
+     ALTER TABLE app.corporate_member ENABLE TRIGGER tg_corporate_member_identity_immutable;
+     INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref)
+       VALUES ('00000000-0000-7000-8000-0000000a3267', 'corporate_access_recovery', '00000000-0000-7000-8000-0000000a3257', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1');
+     ALTER TABLE app.corporate_access_recovery_request DROP CONSTRAINT ck_car_request_recorded_at_not_null;
+     ALTER TABLE app.corporate_access_recovery_request DISABLE TRIGGER tg_car_request_server_time;
+     INSERT INTO app.corporate_access_recovery_request (id, created_by, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id, recorded_at)
+       VALUES ('00000000-0000-7000-8000-0000000a3257', '00000000-0000-7000-8000-0000000a3211', '00000000-0000-7000-8000-0000000a3221',
+               '00000000-0000-7000-8000-0000000a3209', '00000000-0000-7000-8000-0000000a3240', 'staff_phone', 'lost_number',
+               decode(repeat('01', 30), 'hex'), '00000000-0000-7000-8000-0000000a3267', NULL);
+     ALTER TABLE app.corporate_access_recovery_request ENABLE TRIGGER tg_car_request_server_time;
+     ALTER TABLE app.corporate_access_recovery_request ADD CONSTRAINT ck_car_request_recorded_at_not_null CHECK (recorded_at IS NOT NULL) NOT VALID$q$);
+SELECT pg_temp.uji_nol('A32 fixture permintaan lama: recorded_at NULL, trigger jam server aktif lagi, CHECK NOT VALID terpasang ulang sama persis',
+  ARRAY(SELECT 'recorded_at r7 tidak NULL' FROM app.corporate_access_recovery_request
+         WHERE id = '00000000-0000-7000-8000-0000000a3257' AND recorded_at IS NOT NULL
+        UNION ALL
+        SELECT 'trigger jam server tidak aktif' WHERE NOT EXISTS (
+          SELECT 1 FROM pg_trigger WHERE tgrelid = 'app.corporate_access_recovery_request'::regclass
+             AND tgname = 'tg_car_request_server_time' AND tgenabled = 'O')
+        UNION ALL
+        SELECT 'CHECK tidak sesuai' WHERE NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conrelid = 'app.corporate_access_recovery_request'::regclass
+             AND conname = 'ck_car_request_recorded_at_not_null' AND NOT convalidated
+             AND pg_get_constraintdef(oid) = 'CHECK ((recorded_at IS NOT NULL)) NOT VALID')));
+SELECT pg_temp.uji_tolak('A32 NEG konfirmasi saksi lama (keanggotaan sehari lalu) atas permintaan lama tanpa recorded_at (rs_api, gagal-tertutup)', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_peer_response (id, request_id, requester_account_id, hr_account_id, corporate_member_id, corporate_client_id, response)
+       VALUES ('00000000-0000-7000-8000-0000000a3286', '00000000-0000-7000-8000-0000000a3257', '00000000-0000-7000-8000-0000000a3209',
+               '00000000-0000-7000-8000-0000000a3202', '00000000-0000-7000-8000-0000000a3232', '00000000-0000-7000-8000-0000000a3221', 'confirm')$q$,
+  '23514', '^ck_car_peer_response_witness_tenure:');
 ROLLBACK;
 
 DO $$
