@@ -38,6 +38,8 @@ mod recovery_service;
 mod recovery_staff;
 mod recovery_staff_http;
 mod recovery_staff_repo;
+mod recovery_worker;
+mod recovery_worker_repo;
 mod registration;
 mod registration_http;
 mod repo;

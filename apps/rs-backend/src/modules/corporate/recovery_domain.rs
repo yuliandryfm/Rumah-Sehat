@@ -105,7 +105,6 @@ impl ReasonCode {
 
 /// Pelaku transisi. Pelaku selain pengaju publik dipakai jalur backoffice, korporat, dan worker (A32-T13b).
 /// `actor_type` di riwayat: Layanan Pelanggan dan Verifikator = `rs_admin`.
-#[cfg_attr(not(test), expect(dead_code, reason = "pelaku lain dipakai A32-T13b"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Actor {
     /// Pengaju tanpa login (formulir publik) atau pemegang token "Bukan saya, batalkan".

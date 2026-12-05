@@ -931,6 +931,8 @@ pub struct WorkerConfig {
     /// `CORPORATE_RECOVERY_ENABLED` (bawaan `false`): eksekusi pemulihan akses HR. Hidup hanya bila build ini punya
     /// pelaksana reset faktor WhatsApp (A32-T14); bila tidak, start gagal (KEPUTUSAN-946, -960; TD-242).
     pub corporate_recovery_enabled: bool,
+    /// Masa tunggu dan kedaluwarsa pemulihan (`CORPORATE_RECOVERY_*`), sama dengan `ApiConfig` (A32-T13b bagian 3e).
+    pub corporate_recovery_timings: RecoveryTimings,
 }
 
 impl WorkerConfig {
@@ -947,6 +949,7 @@ impl WorkerConfig {
             notice_email: NoticeEmailConfig::load(env)?,
             registration_expiry: ExpirySettings::load(env)?,
             corporate_recovery_enabled: worker_recovery_flag(env)?,
+            corporate_recovery_timings: load_recovery_timings(env)?,
         })
     }
 }

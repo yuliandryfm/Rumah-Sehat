@@ -31,6 +31,10 @@ pub use super::recovery_service::{
     CancelToken, CancelTokenError, CorporateRecoveryServices, NOTICE_JOB_TYPE, NOTICE_KIND_KEY,
     NOTICE_REQUEST_KEY, issue_cancel_token,
 };
+pub use super::recovery_worker::{
+    DAILY_EXECUTION_LIMIT, RecoveryRoundReport, RecoveryWorkerSettings, record_recovery_flag_state,
+    recovery_round, run_recovery_worker,
+};
 pub use super::registration::{NewCorporateRegistration, RegistrationDeps};
 
 /// Pembaca keanggotaan aktif HR di atas pool role `rs_app`.

@@ -2600,6 +2600,10 @@ CHECK `ck_car_state_evidence`: `new` dan `awaiting_verification` tanpa bukti; `v
 
 Token "Bukan saya, batalkan" yang dikirim lewat email (ADR-032 butir 12.7): `request_id`, `token_hash` (SHA-256, CHECK 32 byte, UQ; token mentah tidak disimpan), `expires_at` (CHECK `> created_at`), `used_at` (CHECK `NULL` atau `≥ created_at`). Sekali pakai lewat `UPDATE ... SET used_at WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now_clock`. Index `ix (request_id)`, `ix (expires_at)` (penyapu A32-T13b). Hak: `rs_app` S, I, D, dan `UPDATE` hanya `(used_at)` (KEPUTUSAN-932).
 
+#### A21.9 `corporate_access_recovery_flag_state` (O)
+
+Status flag `CORPORATE_RECOVERY_ENABLED` yang terlihat worker (A32-T13b bagian 3e, rancangan R3.1): tepat satu baris (`singleton` boolean `DEFAULT true`, UQ + CHECK `true`), `enabled`, `enabled_at` (CHECK `enabled = (enabled_at IS NOT NULL)`), `created_at`, `updated_at`. Worker menulis `enabled` saat start (upsert). Trigger `tg_car_flag_state_server_time` (BEFORE INSERT OR UPDATE) mengisi `enabled_at = now()` pada transisi mati->hidup, mempertahankannya selama hidup, mengosongkannya saat mati, dan mengabaikan nilai pemanggil; `id`, `created_at`, `singleton` tidak berubah saat UPDATE. Eksekusi pemulihan mensyaratkan `now() >= max(approval.created_at, enabled_at) + masa tunggu`; baris tidak ada atau `enabled_at` NULL = ditunda (gagal-tertutup). Hak: standar kelas O (`rs_app` S, I, U, D) `[KEPUTUSAN-968]`.
+
 ## B. Database audit
 
 Skema yang sama dipakai dua database terpisah: database audit Ruang Sehat dan database audit RME, masing-masing dengan role sendiri (ADR-009 butir 4, ADR-019). Semua tabel kelas Log. Isi klinis, foto dokumen, dan nilai hasil lab tidak pernah disalin ke sini; yang disimpan hanya referensi objek dan versi (PRD §7.3). Password, token, OTP, dan rahasia MFA tidak pernah diterima pustaka audit (ADR-009 butir 7); dengan Keycloak, event autentikasi E-01–E-04 dibentuk aplikasi dari hasil autentikasi tanpa nilai kredensial `[USER] T4-Q4`.

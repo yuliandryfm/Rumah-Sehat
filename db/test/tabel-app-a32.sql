@@ -50,7 +50,7 @@ SELECT pg_temp.uji_nol('A32 hak per kolom persis: pekerja privasi S permintaan (
                             ('app.corporate_access_recovery_request_state UPDATE rs_app: approval_id,status,updated_at,verification_id,verification_outcome,version'),
                             ('app.corporate_access_recovery_cancel_token UPDATE rs_app: used_at')) h(k) ON h.k = a.k
          WHERE a.k IS NULL OR h.k IS NULL));
-SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T dan R, jam server pada persetujuan; P hanya lantai masa tunggu eksekusi (A32-T13b, KEPUTUSAN-942); O tanpa trigger',
+SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T dan R, jam server pada persetujuan; P hanya lantai masa tunggu eksekusi (A32-T13b, KEPUTUSAN-942); O token tanpa trigger, O flag jam server (KEPUTUSAN-968)',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(g.k, '<kosong>'))
           FROM (VALUES ('corporate_access_recovery_request', 'tg_car_request_created_at_not_future,tg_car_request_reject_truncate,tg_car_request_reject_ud,tg_car_request_server_time'),
                        ('corporate_access_recovery_request_status_event', 'tg_car_status_event_reject_truncate,tg_car_status_event_reject_ud'),
@@ -59,7 +59,8 @@ SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T da
                        ('corporate_access_recovery_proof_view', 'tg_car_proof_view_reject_truncate,tg_car_proof_view_reject_ud'),
                        ('corporate_access_recovery_approval', 'tg_car_approval_reject_truncate,tg_car_approval_reject_ud,tg_car_approval_server_time'),
                        ('corporate_access_recovery_request_state', 'tg_car_state_execute_waiting'),
-                       ('corporate_access_recovery_cancel_token', NULL)) v(t, harap)
+                       ('corporate_access_recovery_cancel_token', NULL),
+                       ('corporate_access_recovery_flag_state', 'tg_car_flag_state_server_time')) v(t, harap)
           LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
                               WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) g ON true
          WHERE g.k IS DISTINCT FROM v.harap));
@@ -103,7 +104,8 @@ SELECT pg_temp.uji_nol('A32 trigger waktu permintaan tidak di masa depan: BEFORE
        AND g.tgfoid = to_regprocedure('app.fn_car_request_created_at_not_future()'))));
 SELECT pg_temp.uji_nol('A32 fungsi trigger pemulihan (masa tunggu, masa keanggotaan saksi, waktu permintaan): plpgsql, SECURITY INVOKER, search_path tetap, milik rs_migration, EXECUTE hanya pemilik',
   ARRAY(SELECT f FROM unnest(ARRAY['app.fn_car_state_execute_waiting()', 'app.fn_car_peer_response_witness_tenure()',
-                                   'app.fn_car_request_created_at_not_future()', 'app.fn_recorded_at_server_time()']) f
+                                   'app.fn_car_request_created_at_not_future()', 'app.fn_recorded_at_server_time()',
+                                   'app.fn_car_flag_state_server_time()']) f
          WHERE NOT EXISTS (
     SELECT 1 FROM pg_proc p
      WHERE p.oid = to_regprocedure(f)
@@ -1040,6 +1042,37 @@ SELECT pg_temp.uji_tolak('A32 NEG pekerja privasi membaca verifikasi', 'rs_priva
   $q$SELECT id FROM app.corporate_access_recovery_verification$q$, '42501', 'permission denied for table corporate_access_recovery_verification');
 SELECT pg_temp.uji_tolak('A32 NEG relay audit membaca permintaan', 'rs_audit_relay_login',
   $q$SELECT id FROM app.corporate_access_recovery_request$q$, '42501', 'permission denied for table corporate_access_recovery_request');
+-- A32-T13b bagian 3e (KEPUTUSAN-968): status flag pemulihan, satu baris, enabled_at dari jam server.
+SELECT pg_temp.uji_nol('A32 trigger jam server flag: BEFORE INSERT OR UPDATE FOR EACH ROW, aktif, tanpa argumen, fungsi app.fn_car_flag_state_server_time',
+  ARRAY(SELECT 'trigger tidak sesuai' WHERE NOT EXISTS (
+    SELECT 1 FROM pg_trigger g
+     WHERE g.tgrelid = 'app.corporate_access_recovery_flag_state'::regclass AND g.tgname = 'tg_car_flag_state_server_time'
+       AND g.tgenabled = 'O' AND g.tgtype = 23 AND g.tgnargs = 0
+       AND g.tgfoid = to_regprocedure('app.fn_car_flag_state_server_time()'))));
+DELETE FROM app.corporate_access_recovery_flag_state;
+SELECT pg_temp.uji_boleh('A32 rs_api menyalakan flag; enabled_at pemanggil (mundur 9 hari) diabaikan', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_flag_state (id, enabled, enabled_at)
+       VALUES ('00000000-0000-7000-8000-0000000a32c1', true, now() - interval '9 days') RETURNING id$q$, 1);
+SELECT pg_temp.uji_nol('A32 enabled_at flag = jam server saat dinyalakan',
+  ARRAY(SELECT 'enabled_at bukan now()' FROM app.corporate_access_recovery_flag_state
+         WHERE enabled_at IS DISTINCT FROM now() OR created_at <> now() OR updated_at <> now()));
+SELECT pg_temp.uji_boleh('A32 rs_api memundurkan enabled_at selagi hidup: baris diperbarui tetapi nilai dipertahankan', 'rs_api',
+  $q$UPDATE app.corporate_access_recovery_flag_state SET enabled_at = now() - interval '9 days', created_at = now() - interval '9 days' WHERE singleton RETURNING id$q$, 1);
+SELECT pg_temp.uji_nol('A32 enabled_at dan created_at flag tetap sesudah upaya memundurkan',
+  ARRAY(SELECT 'nilai berubah' FROM app.corporate_access_recovery_flag_state
+         WHERE enabled_at IS DISTINCT FROM now() OR created_at <> now()));
+SELECT pg_temp.uji_tolak('A32 NEG baris flag kedua', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_flag_state (id, enabled) VALUES ('00000000-0000-7000-8000-0000000a32c2', true)$q$,
+  '23505', 'uq_car_flag_state_singleton');
+SELECT pg_temp.uji_tolak('A32 NEG baris flag bukan singleton', 'rs_api',
+  $q$INSERT INTO app.corporate_access_recovery_flag_state (id, singleton, enabled) VALUES ('00000000-0000-7000-8000-0000000a32c2', false, true)$q$,
+  '23514', 'ck_car_flag_state_singleton');
+SELECT pg_temp.uji_boleh('A32 rs_api mematikan flag', 'rs_api',
+  $q$UPDATE app.corporate_access_recovery_flag_state SET enabled = false, enabled_at = now() WHERE singleton RETURNING id$q$, 1);
+SELECT pg_temp.uji_nol('A32 flag mati: enabled_at NULL meski pemanggil mengisinya',
+  ARRAY(SELECT 'enabled_at tidak NULL' FROM app.corporate_access_recovery_flag_state WHERE enabled OR enabled_at IS NOT NULL));
+SELECT pg_temp.uji_tolak('A32 NEG pekerja privasi membaca flag', 'rs_privacy_worker_login',
+  $q$SELECT id FROM app.corporate_access_recovery_flag_state$q$, '42501', 'permission denied for table corporate_access_recovery_flag_state');
 ROLLBACK;
 
 DO $$

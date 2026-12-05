@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_access_recovery_flag_state (id, enabled) VALUES ($1, $2) ON CONFLICT (singleton) DO UPDATE SET enabled = EXCLUDED.enabled RETURNING enabled_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "enabled_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_flag_state",
+            "name": "enabled_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "2ed8bc18619bf4df13eb33bfdc04b93196abb06913996c8df0540e3c7fafd4fc"
+}
