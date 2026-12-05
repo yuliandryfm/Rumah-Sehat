@@ -85,14 +85,15 @@ pub const LOG_OWNER_CANCELLED: &str = "corporate_recovery_owner_cancelled";
 
 const REQUEST_CREATED_ACTION: &str = "corporate_access_recovery_requested";
 const REQUEST_REJECTED_ACTION: &str = "corporate_access_recovery_request_refused";
-const REQUEST_CANCELLED_ACTION: &str = "corporate_access_recovery_cancelled";
+pub(super) const REQUEST_CANCELLED_ACTION: &str = "corporate_access_recovery_cancelled";
 
 /// Objek event: satu permintaan pemulihan; hanya field kode (ADR-005).
-static REQUEST_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+pub(super) static REQUEST_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     "corporate_access_recovery_request",
     &[
         FieldRule::value("channel"),
         FieldRule::value("reason_code"),
+        FieldRule::value("response"),
         FieldRule::value("status"),
     ],
 );
@@ -190,6 +191,12 @@ pub enum RecoveryError {
     NotFound,
     Validation(Vec<FieldError>),
     RateLimited,
+    /// Permintaan sudah final atau aksi sudah dilakukan (409 `3005`).
+    StatusConflict,
+    /// Pemisahan tugas atau syarat saksi tidak terpenuhi (409 `3117`).
+    SeparationOfDuties,
+    /// Autentikasi terakhir tidak cukup baru (401 `2008`, KEPUTUSAN-910).
+    ReauthRequired,
     /// Fitur belum dinyalakan atau dependensi tidak terpasang (503).
     Unavailable,
     Internal(&'static str),
@@ -204,6 +211,9 @@ impl fmt::Display for RecoveryError {
             Self::NotFound => f.write_str("data tidak ditemukan"),
             Self::Validation(_) => f.write_str("data tidak valid"),
             Self::RateLimited => f.write_str("batas laju"),
+            Self::StatusConflict => f.write_str("konflik status"),
+            Self::SeparationOfDuties => f.write_str("pemisahan tugas"),
+            Self::ReauthRequired => f.write_str("autentikasi ulang diperlukan"),
             Self::Unavailable => f.write_str("layanan tidak tersedia"),
             Self::Internal(w) => write!(f, "galat internal: {w}"),
         }
@@ -221,6 +231,9 @@ impl ApiError for RecoveryError {
             Self::NotFound => codes::NOT_FOUND,
             Self::Validation(_) => codes::INVALID,
             Self::RateLimited => codes::RATE_LIMITED,
+            Self::StatusConflict => codes::STATUS_CONFLICT,
+            Self::SeparationOfDuties => codes::RECOVERY_SEPARATION_OF_DUTIES,
+            Self::ReauthRequired => codes::REAUTHENTICATION_REQUIRED,
             Self::Unavailable => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
         }
@@ -257,7 +270,7 @@ impl fmt::Debug for PublicSubmission {
     }
 }
 
-fn audit_code(v: &str) -> Result<Code, RecoveryError> {
+pub(super) fn audit_code(v: &str) -> Result<Code, RecoveryError> {
     Code::new(v).map_err(|_| RecoveryError::Internal("audit_code"))
 }
 
@@ -268,10 +281,11 @@ fn audit_context(ctx: &Ctx<'_>, ip: IpAddr) -> AuditContext {
     )
 }
 
-fn repo_error(e: RepoError) -> RecoveryError {
+pub(super) fn repo_error(e: RepoError) -> RecoveryError {
     match e {
         RepoError::Unavailable => RecoveryError::Unavailable,
         RepoError::OpenRequestExists => RecoveryError::Internal("open_request_exists"),
+        RepoError::PeerAlreadyResponded => RecoveryError::StatusConflict,
         RepoError::Corrupt => RecoveryError::Internal("corrupt_row"),
         RepoError::Database => RecoveryError::Internal("database"),
     }
@@ -282,7 +296,7 @@ fn crypto_error(e: CryptoError) -> RecoveryError {
     RecoveryError::Unavailable
 }
 
-fn transition_error(e: TransitionError<RecoveryStatus, RepoError>) -> RecoveryError {
+pub(super) fn transition_error(e: TransitionError<RecoveryStatus, RepoError>) -> RecoveryError {
     match e {
         TransitionError::NotAllowed { .. } => RecoveryError::NotFound,
         TransitionError::Store(e) => repo_error(e),
@@ -339,7 +353,7 @@ impl From<RepoError> for Work {
     }
 }
 
-async fn transition(
+pub(super) async fn transition(
     conn: &mut PgConnection,
     request_id: Uuid,
     actor: FlowActor,
@@ -355,7 +369,7 @@ async fn transition(
     Ok(())
 }
 
-async fn enqueue_notice(
+pub(super) async fn enqueue_notice(
     conn: &mut PgConnection,
     kind: &str,
     request_id: Uuid,
@@ -775,7 +789,7 @@ pub(super) async fn cancel_execute_job(
     Ok(())
 }
 
-async fn enqueue_cancel_notice(
+pub(super) async fn enqueue_cancel_notice(
     conn: &mut PgConnection,
     request_id: Uuid,
     now: OffsetDateTime,

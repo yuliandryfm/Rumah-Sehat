@@ -6,6 +6,276 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/v1/corporate/access-recovery-requests": {
+      "get": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Permintaan pemulihan akses terbuka di perusahaan Anda: milik HR lain yang belum Anda jawab dan milik Anda\nsendiri.",
+        "operationId": "corporate_access_recovery_list",
+        "responses": {
+          "200": {
+            "description": "Permintaan terbuka di perusahaan pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HrRecoveryListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/access-recovery-requests/{request_id}/cancel": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Pembatalan permintaan pemulihan akses oleh pemilik (sesi sendiri) atau HR rekan di perusahaan yang sama.",
+        "operationId": "corporate_access_recovery_hr_cancel",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan pemulihan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Permintaan dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HrRecoveryActionEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: permintaan tidak ada atau milik perusahaan lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: permintaan sudah selesai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/access-recovery-requests/{request_id}/peer-responses": {
+      "post": {
+        "tags": [
+          "corporate-access-recovery"
+        ],
+        "summary": "Jawaban rekan HR atas permintaan pemulihan akses HR lain di perusahaan yang sama. Wajib login ulang dalam\n5 menit terakhir.",
+        "operationId": "corporate_access_recovery_peer_respond",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan pemulihan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeerResponseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Jawaban tercatat; penolakan menghentikan permintaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HrRecoveryActionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "2008: autentikasi ulang diperlukan (login dalam 5 menit terakhir); atau belum login, sesi dicabut, akun/perusahaan nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: permintaan tidak ada, milik perusahaan lain, atau milik Anda sendiri.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: permintaan sudah selesai atau sudah Anda jawab. 3117: Anda tidak dapat menjadi saksi (punya permintaan pemulihan terbuka atau baru dipulihkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/catalog": {
       "get": {
         "tags": [
@@ -1683,6 +1953,73 @@
           }
         }
       },
+      "HrRecoveryActionDto": {
+        "type": "object",
+        "description": "Hasil aksi.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "recorded"
+          }
+        }
+      },
+      "HrRecoveryActionEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons aksi HR atas permintaan pemulihan akses.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HrRecoveryActionDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "HrRecoveryListDto": {
+        "type": "object",
+        "description": "Daftar permintaan pemulihan akses terbuka di perusahaan Anda.",
+        "required": [
+          "awaiting_my_response",
+          "my_open_requests"
+        ],
+        "properties": {
+          "awaiting_my_response": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeerRecoveryRequestDto"
+            }
+          },
+          "my_open_requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnRecoveryRequestDto"
+            }
+          }
+        }
+      },
+      "HrRecoveryListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar pemulihan akses HR.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HrRecoveryListDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "HrStatusDto": {
         "type": "string",
         "description": "Status akun HR.",
@@ -1693,6 +2030,38 @@
           "inactive"
         ]
       },
+      "OwnRecoveryRequestDto": {
+        "type": "object",
+        "description": "Permintaan terbuka milik Anda (dapat dibatalkan bila Anda tidak mengajukannya atau sudah menemukan ponsel).",
+        "required": [
+          "request_id",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "request_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OwnRecoveryStatusDto"
+          }
+        }
+      },
+      "OwnRecoveryStatusDto": {
+        "type": "string",
+        "description": "Status permintaan terbuka milik Anda.",
+        "enum": [
+          "new",
+          "awaiting_verification",
+          "verified",
+          "approved"
+        ]
+      },
       "PackageKind": {
         "type": "string",
         "description": "Jenis paket korporat (DD A20 `corporate_package.package_kind`; kode sama dengan CHECK\n`ck_service_type_package_kind`).",
@@ -1701,6 +2070,50 @@
           "mass_mcu",
           "mass_lab"
         ]
+      },
+      "PeerAnswerDto": {
+        "type": "string",
+        "description": "Jawaban rekan.",
+        "enum": [
+          "confirm",
+          "reject"
+        ]
+      },
+      "PeerRecoveryRequestDto": {
+        "type": "object",
+        "description": "Permintaan HR lain di perusahaan yang menunggu jawaban Anda.",
+        "required": [
+          "request_id",
+          "requester",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "request_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "requester": {
+            "type": "string",
+            "description": "Identitas akun pemohon dari data akun: nama akun, atau email tersamar (`b***@domain`). Bukan isian\nformulir pemohon."
+          }
+        }
+      },
+      "PeerResponseRequest": {
+        "type": "object",
+        "description": "Isian jawaban rekan.",
+        "required": [
+          "response"
+        ],
+        "properties": {
+          "response": {
+            "$ref": "#/components/schemas/PeerAnswerDto"
+          }
+        },
+        "additionalProperties": false
       },
       "SuccessMetadata": {
         "type": "object",

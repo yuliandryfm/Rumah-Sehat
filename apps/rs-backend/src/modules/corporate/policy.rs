@@ -30,3 +30,9 @@ pub(super) fn hr_documents() -> Policy {
 pub(super) fn access_recovery() -> Policy {
     Policy::Public(PublicReason::CorporateAccessRecovery)
 }
+
+/// Pemulihan akses HR di member area HR (`/v1/corporate/access-recovery-requests*`, A32-T13b, rancangan §3.4): HR
+/// perusahaan Aktif. Objek perusahaan lain `404` (tercatat); jawaban rekan menuntut autentikasi ulang di use case.
+pub(super) fn hr_recovery() -> Policy {
+    Policy::corporate_hr()
+}

@@ -267,3 +267,13 @@ tests = [
   "apps/rs-backend/tests/corporate_access_recovery_public.rs::registered_hr_request_is_stored_encrypted_queued_and_audited_without_personal_data",
   "apps/rs-backend/tests/corporate_access_recovery_public.rs::owner_token_cancels_once_and_every_other_token_gets_the_same_404",
 ]
+
+# E-04 pemulihan akses HR, member area HR (A32-T13b, rancangan §3.4): jawaban rekan (berhasil dan gagal
+# `peer_not_eligible`), penolakan rekan, pembatalan lewat sesi. Aktor akun HR, tenant perusahaan, hanya field kode.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/recovery_corporate.rs"
+codes = ["E04"]
+tests = [
+  "apps/rs-backend/tests/corporate_access_recovery_hr.rs::peer_confirmation_is_recorded_once_and_audited_without_changing_status",
+  "apps/rs-backend/tests/corporate_access_recovery_hr.rs::owner_or_peer_cancels_by_session_and_final_requests_conflict",
+]

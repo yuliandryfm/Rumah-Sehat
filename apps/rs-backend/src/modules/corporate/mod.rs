@@ -12,6 +12,8 @@
 //! F1-T102: dokumen NIB, NPWP, dan bukti kewenangan diunggah HR setelah aktivasi akun (`documents.rs`,
 //! `/v1/corporate/documents`); antrean Verifikator hanya memuat pengajuan yang dokumennya lengkap.
 //! A32-T13a: pemulihan akses HR lewat tiket (`recovery_*`, ADR-032 butir 12): pengajuan publik dan pembatalan dengan token.
+//! A32-T13b: member area HR (`recovery_corporate*`, `/v1/corporate/access-recovery-requests`): daftar, jawaban rekan
+//! dengan autentikasi ulang, pembatalan lewat sesi.
 
 mod admin_create;
 mod admin_create_http;
@@ -24,12 +26,10 @@ mod dto;
 mod error;
 mod http;
 mod policy;
+mod recovery_corporate;
+mod recovery_corporate_http;
 mod recovery_domain;
 mod recovery_http;
-#[expect(
-    dead_code,
-    reason = "dipakai endpoint jawaban rekan HR A32-T13b (commit korporat)"
-)]
 mod recovery_reauth;
 mod recovery_repo;
 mod recovery_service;
@@ -50,7 +50,7 @@ pub(crate) fn public_router() -> PolicyRouter<AppState> {
 /// Rute API korporat dokumen perusahaan oleh HR (`/v1/corporate/documents`, `openapi/korporat.json`, F1-T102):
 /// realm `korporat`, perusahaan dari keanggotaan sesi.
 pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
-    documents_http::router()
+    documents_http::router().merge(recovery_corporate_http::router())
 }
 
 /// Rute backoffice verifikasi perusahaan (`/backoffice/v1`, realm `admin`, sub-peran Verifikator).
