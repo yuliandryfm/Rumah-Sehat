@@ -8,6 +8,10 @@
 # Pakai (dari akar repo; butuh docker, cargo, pnpm, python3, psql, openssl, curl, node, flock):
 #   bash scripts/e2e-korporat.sh [argumen playwright...]
 #   E2E_LEWATI_BUILD=1 bash scripts/e2e-korporat.sh   # pakai build Next.js dan rs-backend yang sudah ada
+#   E2E_SIMPAN_LOG=<dir>        # salin log proses (tanpa cuplikan halaman) sebelum direktori kerja dihapus
+#   E2E_SIMPAN_CUPLIKAN=<dir>   # salin cuplikan halaman yang gagal (dapat memuat rahasia uji; debugging lokal saja)
+# Perbaikan review F1-T110 (KEPUTUSAN-974..979): penanda db-ephemeral wajib, rahasia tidak pernah di argumen proses,
+# kode tetap otp-relay selalu memuat huruf, cuplikan halaman tidak disalin bawaan.
 #
 # Lingkungan sekali pakai, semuanya di 127.0.0.1 dengan port acak dan rahasia acak per run (pola
 # scripts/keycloak-check.sh mode ephemeral; image dipin satu kali di infra/local/compose.yaml dan
@@ -33,10 +37,31 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-# Database aplikasi dan audit sekali pakai: jalankan ulang skrip ini di dalam scripts/db-ephemeral.sh.
-if [ -z "${RS_TEST_DB_APP_URL:-}" ]; then
+# Database aplikasi dan audit sekali pakai: jalankan ulang skrip ini di dalam scripts/db-ephemeral.sh. Keberadaan
+# RS_TEST_DB_APP_URL saja TIDAK cukup (review keamanan F1-T110 I-1, KEPUTUSAN-977): skrip ini mengubah password role
+# dan menulis fixture, jadi URL database dari lingkungan pemanggil (mis. database dev) selalu dibuang. Penanda
+# E2E_KORPORAT_DB_EPHEMERAL berisi PID proses luar; proses dalam hanya menerimanya bila induknya proses itu (exec
+# mempertahankan PID, db-ephemeral.sh menjalankan perintah sebagai anak) dan induk itu menjalankan db-ephemeral.sh.
+if [ -z "${E2E_KORPORAT_DB_EPHEMERAL:-}" ]; then
+  unset RS_TEST_DB_APP_URL RS_TEST_DB_RELAY_URL RS_TEST_DB_OWNER_URL RS_TEST_DB_AUDIT_WRITER_URL \
+    RS_TEST_DB_AUDIT_VERIFIER_URL RS_TEST_DB_AUDIT_READER_URL RS_TEST_DB_AUDIT_TAMPER_URL AUDIT_DATABASE_URL
+  export E2E_KORPORAT_DB_EPHEMERAL="$$"
   exec bash "$ROOT/scripts/db-ephemeral.sh" bash "$ROOT/scripts/e2e-korporat.sh" "$@"
 fi
+penanda_db_sah() {
+  [ "$E2E_KORPORAT_DB_EPHEMERAL" = "$PPID" ] || return 1
+  if [ -r "/proc/$PPID/cmdline" ]; then
+    tr '\0' '\n' <"/proc/$PPID/cmdline" | grep -qx "$ROOT/scripts/db-ephemeral.sh" || return 1
+  fi
+  case "${RS_TEST_DB_APP_URL:-}" in *@127.0.0.1:*) ;; *) return 1 ;; esac
+  case "${RS_TEST_DB_AUDIT_TAMPER_URL:-}" in *@127.0.0.1:*) ;; *) return 1 ;; esac
+}
+if ! penanda_db_sah; then
+  echo "e2e-korporat: penanda database sekali pakai tidak sah; jalankan \`bash scripts/e2e-korporat.sh\` tanpa" \
+    "E2E_KORPORAT_DB_EPHEMERAL di lingkungan" >&2
+  exit 1
+fi
+unset E2E_KORPORAT_DB_EPHEMERAL
 
 for alat in docker cargo pnpm python3 psql openssl curl node flock; do
   if ! command -v "$alat" >/dev/null 2>&1; then
@@ -80,8 +105,14 @@ bersihkan() {
   done
   if [ -n "${E2E_SIMPAN_LOG:-}" ] && [ -d "$KERJA/log" ]; then
     mkdir -p "$E2E_SIMPAN_LOG" && cp -r "$KERJA/log/." "$E2E_SIMPAN_LOG/" 2>/dev/null || true
-    # Cuplikan aksesibilitas halaman yang gagal (hanya untuk debugging lokal; data sintetis sekali pakai).
-    if [ -d "$KERJA/hasil-playwright" ]; then cp -r "$KERJA/hasil-playwright" "$E2E_SIMPAN_LOG/" 2>/dev/null || true; fi
+  fi
+  # Cuplikan aksesibilitas halaman yang gagal (error-context.md) dapat memuat kunci TOTP, kode pemulihan, atau NPWP
+  # yang sedang tampil (review keamanan F1-T110 F-2): tidak pernah ikut E2E_SIMPAN_LOG. Hanya disalin bila diminta
+  # tersendiri lewat E2E_SIMPAN_CUPLIKAN=<direktori> untuk debugging lokal; jangan dilampirkan ke laporan atau CI.
+  if [ -n "${E2E_SIMPAN_CUPLIKAN:-}" ] && [ -d "$KERJA/hasil-playwright" ]; then
+    mkdir -p "$E2E_SIMPAN_CUPLIKAN" && chmod 700 "$E2E_SIMPAN_CUPLIKAN" &&
+      cp -r "$KERJA/hasil-playwright" "$E2E_SIMPAN_CUPLIKAN/" 2>/dev/null || true
+    echo "e2e-korporat: cuplikan halaman disalin ke E2E_SIMPAN_CUPLIKAN (dapat memuat rahasia uji; hapus sesudah dipakai)" >&2
   fi
   rm -rf "$KERJA"
 }
@@ -159,7 +190,18 @@ SES_P12_PASSWORD="$(acak)"
 # sama di kedua sisi; kode tetap acak per run (pengirim static hanya dengan DEPLOY_ENV=local, ADR-032 butir 4).
 KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN="$(acak)"
 KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY="$(python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
-OTP_STATIC_CODE="$(python3 -c 'import secrets, string; a = string.ascii_uppercase + string.digits; print("".join(secrets.choice(a) for _ in range(6)))')"
+# Kode tetap selalu memuat sedikitnya satu huruf (review kode F1-T110 L2, KEPUTUSAN-978): kode murni angka dapat
+# kebetulan muncul di isi audit (angka acak lain, cap waktu) sehingga pencarian E2E-8 gagal palsu.
+OTP_STATIC_CODE="$(python3 -c '
+import secrets, string
+a = string.ascii_uppercase + string.digits
+while True:
+    k = "".join(secrets.choice(a) for _ in range(6))
+    if any(c.isalpha() for c in k):
+        print(k)
+        break
+')"
+case "$OTP_STATIC_CODE" in *[A-Z]*) ;; *) gagal "kode tetap otp-relay tanpa huruf" ;; esac
 OTP_RELAY_PORT=18444
 export KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY OTP_STATIC_CODE
 export KC_ADMIN_PASSWORD BAO_TOKEN VALKEY_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY KC_DB_PASSWORD SES_P12_PASSWORD
@@ -225,7 +267,8 @@ BAO_DEV_ROOT_TOKEN_ID="$BAO_TOKEN" docker run -d --name "$BAO" --network "contai
   -e BAO_DEV_ROOT_TOKEN_ID -e BAO_DEV_LISTEN_ADDRESS=0.0.0.0:8200 "$IMG_BAO" server -dev >/dev/null
 VK="rs-e2e-valkey-$$-$RANDOM"
 docker run -d --name "$VK" --network "container:$NS" -e VALKEY_PASSWORD "$IMG_VALKEY" \
-  sh -c 'exec valkey-server --bind 0.0.0.0 --port 6379 --requirepass "$VALKEY_PASSWORD"' >/dev/null
+  sh -c 'umask 077 && printf "bind 0.0.0.0\nport 6379\nrequirepass %s\n" "$VALKEY_PASSWORD" >/tmp/valkey.conf &&
+    exec valkey-server /tmp/valkey.conf' >/dev/null
 S3C="rs-e2e-s3-$$-$RANDOM"
 docker run -d --name "$S3C" --network "container:$NS" -e S3_ACCESS_KEY -e S3_SECRET_KEY --entrypoint sh "$IMG_S3" -c \
   'printf "{\"identities\":[{\"name\":\"dev\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$S3_ACCESS_KEY" "$S3_SECRET_KEY" >/tmp/s3.json && exec weed server -dir=/data -ip.bind=0.0.0.0 -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=64 -volume.max=100 -volume.port=18080' >/dev/null
@@ -243,18 +286,29 @@ BIDX="$(head -c 32 /dev/urandom | base64 | tr -d '\n')" SK_KORPORAT="$(acak_b64u
   docker exec -i -e BAO_ADDR=http://127.0.0.1:8200 -e BAO_TOKEN -e BIDX -e SK_KORPORAT -e SK_BACKOFFICE \
   -e RS_KC_KORPORAT_BFF_SECRET -e RS_KC_BACKOFFICE_BFF_SECRET -e RS_KC_IDP_WORKER_KORPORAT_SECRET -e VALKEY_PASSWORD \
   -e SES_TIRUAN_KEY_ID -e SES_TIRUAN_SECRET \
-  -e OTP_BEARER="$KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN" -e OTP_MAC_KEY="$KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY" \
+  -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY \
   "$BAO" sh -euc '
+    # Nilai rahasia hanya lewat variabel lingkungan (-e NAMA) dan berkas sementara di kontainer (`kunci=@berkas`),
+    # tidak pernah di argumen proses docker atau bao (review F1-T110 L3/F-1, KEPUTUSAN-976).
+    d=$(mktemp -d)
+    for v in BIDX SK_KORPORAT SK_BACKOFFICE RS_KC_KORPORAT_BFF_SECRET RS_KC_BACKOFFICE_BFF_SECRET \
+      RS_KC_IDP_WORKER_KORPORAT_SECRET VALKEY_PASSWORD SES_TIRUAN_KEY_ID SES_TIRUAN_SECRET \
+      KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY; do
+      eval "printf %s \"\$$v\"" >"$d/$v"
+    done
     bao secrets enable transit >/dev/null
     bao write -f transit/keys/rs-dek-kek type=aes256-gcm96 >/dev/null
-    bao kv put secret/ruang-sehat/blind-index/nik 1="$BIDX" >/dev/null
-    bao kv put secret/rs/bff/korporat oidc_client_secret="$RS_KC_KORPORAT_BFF_SECRET" valkey_password="$VALKEY_PASSWORD" \
-      session_key="$SK_KORPORAT" session_key_id=e2e-1 >/dev/null
-    bao kv put secret/rs/bff/backoffice oidc_client_secret="$RS_KC_BACKOFFICE_BFF_SECRET" valkey_password="$VALKEY_PASSWORD" \
-      session_key="$SK_BACKOFFICE" session_key_id=e2e-1 >/dev/null
-    bao kv put secret/ruang-sehat/idp-worker/korporat client_secret="$RS_KC_IDP_WORKER_KORPORAT_SECRET" >/dev/null
-    bao kv put secret/ruang-sehat/ses/email-relay access_key_id="$SES_TIRUAN_KEY_ID" secret_access_key="$SES_TIRUAN_SECRET" >/dev/null
-    bao kv put secret/ruang-sehat/otp-relay bearer="$OTP_BEARER" mac_key="$OTP_MAC_KEY" mac_key_id=e2e-1 >/dev/null
+    bao kv put secret/ruang-sehat/blind-index/nik 1=@"$d/BIDX" >/dev/null
+    bao kv put secret/rs/bff/korporat oidc_client_secret=@"$d/RS_KC_KORPORAT_BFF_SECRET" \
+      valkey_password=@"$d/VALKEY_PASSWORD" session_key=@"$d/SK_KORPORAT" session_key_id=e2e-1 >/dev/null
+    bao kv put secret/rs/bff/backoffice oidc_client_secret=@"$d/RS_KC_BACKOFFICE_BFF_SECRET" \
+      valkey_password=@"$d/VALKEY_PASSWORD" session_key=@"$d/SK_BACKOFFICE" session_key_id=e2e-1 >/dev/null
+    bao kv put secret/ruang-sehat/idp-worker/korporat client_secret=@"$d/RS_KC_IDP_WORKER_KORPORAT_SECRET" >/dev/null
+    bao kv put secret/ruang-sehat/ses/email-relay access_key_id=@"$d/SES_TIRUAN_KEY_ID" \
+      secret_access_key=@"$d/SES_TIRUAN_SECRET" >/dev/null
+    bao kv put secret/ruang-sehat/otp-relay bearer=@"$d/KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN" \
+      mac_key=@"$d/KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY" mac_key_id=e2e-1 >/dev/null
+    rm -rf "$d"
   ' || gagal "kunci sintetis OpenBao tidak tertulis"
 
 siap=""
@@ -379,41 +433,75 @@ tail -n 1 "$KERJA/log/penjaga-pasca-impor.log"
 # (password login rs_worker, fixture admin), tidak pernah dipakai proses aplikasi.
 SU_APP_URL="${RS_TEST_DB_AUDIT_TAMPER_URL/\/ruang_sehat_audit\?/\/ruang_sehat?}"
 WORKER_PW="$(acak | tr -dc 'a-zA-Z0-9')"
-printf "ALTER ROLE rs_worker PASSWORD '%s';\n" "$WORKER_PW" | psql -q -v ON_ERROR_STOP=1 "$SU_APP_URL" >/dev/null ||
+# psql_url <NAMA_VARIABEL_URL> [argumen psql...]: URL berpassword tidak pernah menjadi argumen proses (review F1-T110
+# L3/F-1, KEPUTUSAN-976). URL dibaca Python lewat variabel lingkungan dan diteruskan ke psql sebagai PG*.
+psql_url() {
+  local nama="$1" host port user pass db
+  shift
+  {
+    read -r host
+    read -r port
+    read -r user
+    read -r pass
+    read -r db
+  } < <(URL_PG="${!nama}" python3 -I -c 'import os, urllib.parse as u
+p = u.urlsplit(os.environ["URL_PG"])
+print(p.hostname); print(p.port); print(u.unquote(p.username or "")); print(u.unquote(p.password or "")); print(p.path.lstrip("/"))')
+  PGHOST="$host" PGPORT="$port" PGUSER="$user" PGPASSWORD="$pass" PGDATABASE="$db" PGSSLMODE=disable psql -X "$@"
+}
+printf "ALTER ROLE rs_worker PASSWORD '%s';\n" "$WORKER_PW" | psql_url SU_APP_URL -q -v ON_ERROR_STOP=1 >/dev/null ||
   gagal "password rs_worker"
-WORKER_DB_URL="$(python3 -c 'import sys, urllib.parse as u; p = u.urlsplit(sys.argv[1]); print(p._replace(netloc=f"rs_worker:{sys.argv[2]}@{p.hostname}:{p.port}").geturl())' "$RS_TEST_DB_APP_URL" "$WORKER_PW")"
+WORKER_DB_URL="$(URL_PG="$RS_TEST_DB_APP_URL" PW_PG="$WORKER_PW" python3 -I -c 'import os, urllib.parse as u
+p = u.urlsplit(os.environ["URL_PG"])
+print(p._replace(netloc="rs_worker:" + os.environ["PW_PG"] + "@" + str(p.hostname) + ":" + str(p.port)).geturl())')"
 
 # ---------------------------------------------------------------- rs-backend api, worker, audit-relay
 VALKEY_URL="redis://:$VALKEY_PASSWORD@127.0.0.1:$VALKEY_PORT"
 export LOG_LEVEL=info DEPLOY_ENV=local OPENBAO_ADDR="$BAO_ADDR" OPENBAO_TOKEN="$BAO_TOKEN"
-mulai() { # mulai <nama log> <perintah...>: proses latar, PID dicatat untuk dibersihkan
+mulai() { # mulai <nama log> <fungsi>: proses latar (subshell), PID dicatat untuk dibersihkan
   local nama="$1"
   shift
   "$@" >"$KERJA/log/$nama.log" 2>&1 &
   PIDS="$PIDS $!"
 }
+# Konfigurasi proses lewat `export` di subshell latar, bukan `env VAR=nilai`: URL database, URL Valkey, dan rahasia
+# klien tidak pernah menjadi argumen proses (review F1-T110 L3/F-1).
+proses_api() {
+  export HTTP_BIND="127.0.0.1:$API_PORT" API_DATABASE_URL="$RS_TEST_DB_APP_URL" API_VALKEY_URL="$VALKEY_URL" \
+    API_AUDIT_READER_DATABASE_URL="$RS_TEST_DB_AUDIT_READER_URL" \
+    AUTH_ADMIN_ISSUER="$KC_URL/realms/admin" AUTH_ADMIN_JWKS_URL="$KC_URL/realms/admin/protocol/openid-connect/certs" \
+    AUTH_ADMIN_AUDIENCE=rs-backoffice-api \
+    AUTH_PATIENT_ISSUER="$KC_URL/realms/pasien" AUTH_PATIENT_JWKS_URL="$KC_URL/realms/pasien/protocol/openid-connect/certs" \
+    AUTH_PATIENT_AUDIENCE=rs-patient-api \
+    AUTH_CORPORATE_ISSUER="$KC_URL/realms/korporat" \
+    AUTH_CORPORATE_JWKS_URL="$KC_URL/realms/korporat/protocol/openid-connect/certs" \
+    AUTH_CORPORATE_AUDIENCE=rs-corporate-api \
+    NIK_BLIND_INDEX_KV_PATH=ruang-sehat/blind-index/nik API_DEK_CACHE_TTL_SECONDS=300 API_DEK_CACHE_CAPACITY=1024 \
+    OBJECT_STORAGE_ENDPOINT="$S3_URL" OBJECT_STORAGE_REGION=us-east-1 OBJECT_STORAGE_ADDRESSING=path \
+    OBJECT_STORAGE_ACCESS_KEY_ID="$S3_ACCESS_KEY" OBJECT_STORAGE_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
+    OBJECT_STORAGE_BUCKET_PREFIX="$BUCKET_PREFIX"
+  exec "$BIN" api
+}
+proses_worker() {
+  # KEYCLOAK_EVENT_POLL_SECS=2 mempercepat pengambil event dibanding bawaan; latensi aktivasi production tidak diuji
+  # (TD-191).
+  export WORKER_DATABASE_URL="$WORKER_DB_URL" WORKER_VALKEY_URL="$VALKEY_URL" \
+    KEYCLOAK_ADMIN_URL="$KC_URL" KEYCLOAK_EVENT_POLL_SECS=2 KEYCLOAK_EVENT_RETRY_SECS=2 \
+    KEYCLOAK_EVENT_SECRET_PASIEN="$RS_KC_EVENT_READER_PASIEN_SECRET" \
+    KEYCLOAK_EVENT_SECRET_ADMIN="$RS_KC_EVENT_READER_ADMIN_SECRET" \
+    KEYCLOAK_EVENT_SECRET_KORPORAT="$RS_KC_EVENT_READER_KORPORAT_SECRET" \
+    IDP_WORKER_REALMS=korporat IDP_WORKER_KV_PATH_KORPORAT=ruang-sehat/idp-worker/korporat IDP_WORKER_POLL_MS=500
+  exec "$BIN" worker
+}
+proses_audit_relay() {
+  export AUDIT_RELAY_DATABASE_URL="$RS_TEST_DB_RELAY_URL" AUDIT_WRITER_DATABASE_URL="$RS_TEST_DB_AUDIT_WRITER_URL" \
+    AUDIT_ANCHOR_DIR="$KERJA/anchor" AUDIT_RELAY_POLL_MS=200
+  exec "$BIN" audit-relay
+}
 echo "==> rs-backend api (127.0.0.1:$API_PORT), worker, audit-relay"
-mulai api env HTTP_BIND="127.0.0.1:$API_PORT" API_DATABASE_URL="$RS_TEST_DB_APP_URL" API_VALKEY_URL="$VALKEY_URL" \
-  API_AUDIT_READER_DATABASE_URL="$RS_TEST_DB_AUDIT_READER_URL" \
-  AUTH_ADMIN_ISSUER="$KC_URL/realms/admin" AUTH_ADMIN_JWKS_URL="$KC_URL/realms/admin/protocol/openid-connect/certs" \
-  AUTH_ADMIN_AUDIENCE=rs-backoffice-api \
-  AUTH_PATIENT_ISSUER="$KC_URL/realms/pasien" AUTH_PATIENT_JWKS_URL="$KC_URL/realms/pasien/protocol/openid-connect/certs" \
-  AUTH_PATIENT_AUDIENCE=rs-patient-api \
-  AUTH_CORPORATE_ISSUER="$KC_URL/realms/korporat" AUTH_CORPORATE_JWKS_URL="$KC_URL/realms/korporat/protocol/openid-connect/certs" \
-  AUTH_CORPORATE_AUDIENCE=rs-corporate-api \
-  NIK_BLIND_INDEX_KV_PATH=ruang-sehat/blind-index/nik API_DEK_CACHE_TTL_SECONDS=300 API_DEK_CACHE_CAPACITY=1024 \
-  OBJECT_STORAGE_ENDPOINT="$S3_URL" OBJECT_STORAGE_REGION=us-east-1 OBJECT_STORAGE_ADDRESSING=path \
-  OBJECT_STORAGE_ACCESS_KEY_ID="$S3_ACCESS_KEY" OBJECT_STORAGE_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
-  OBJECT_STORAGE_BUCKET_PREFIX="$BUCKET_PREFIX" \
-  "$BIN" api
-mulai worker env WORKER_DATABASE_URL="$WORKER_DB_URL" WORKER_VALKEY_URL="$VALKEY_URL" \
-  KEYCLOAK_ADMIN_URL="$KC_URL" KEYCLOAK_EVENT_POLL_SECS=2 KEYCLOAK_EVENT_RETRY_SECS=2 \
-  KEYCLOAK_EVENT_SECRET_PASIEN="$RS_KC_EVENT_READER_PASIEN_SECRET" KEYCLOAK_EVENT_SECRET_ADMIN="$RS_KC_EVENT_READER_ADMIN_SECRET" \
-  KEYCLOAK_EVENT_SECRET_KORPORAT="$RS_KC_EVENT_READER_KORPORAT_SECRET" \
-  IDP_WORKER_REALMS=korporat IDP_WORKER_KV_PATH_KORPORAT=ruang-sehat/idp-worker/korporat IDP_WORKER_POLL_MS=500 \
-  "$BIN" worker
-mulai audit-relay env AUDIT_RELAY_DATABASE_URL="$RS_TEST_DB_RELAY_URL" AUDIT_WRITER_DATABASE_URL="$RS_TEST_DB_AUDIT_WRITER_URL" \
-  AUDIT_ANCHOR_DIR="$KERJA/anchor" AUDIT_RELAY_POLL_MS=200 "$BIN" audit-relay
+mulai api proses_api
+mulai worker proses_worker
+mulai audit-relay proses_audit_relay
 
 siap=""
 for _ in $(seq 1 120); do
@@ -499,15 +587,17 @@ echo "==> rantai audit (rs-backend audit-verify, sekali jalan)"
 AUDIT_STATUS=0
 sisa=""
 for _ in $(seq 1 120); do
-  sisa="$(psql -At "$RS_TEST_DB_RELAY_URL" -c 'SELECT count(*) FROM app.audit_outbox' 2>/dev/null || echo "?")"
+  sisa="$(psql_url RS_TEST_DB_RELAY_URL -At -c 'SELECT count(*) FROM app.audit_outbox' 2>/dev/null || echo "?")"
   [ "$sisa" = "0" ] && break
   sleep 1
 done
 if [ "$sisa" != "0" ]; then
   echo "outbox audit tidak habis direlay (sisa: $sisa)" >&2
   AUDIT_STATUS=1
-elif ! env AUDIT_VERIFIER_DATABASE_URL="$RS_TEST_DB_AUDIT_VERIFIER_URL" AUDIT_ANCHOR_DIR="$KERJA/anchor" AUDIT_VERIFY_ONCE=true \
-  "$BIN" audit-verify >"$KERJA/log/audit-verify.log" 2>&1; then
+elif ! (
+  export AUDIT_VERIFIER_DATABASE_URL="$RS_TEST_DB_AUDIT_VERIFIER_URL" AUDIT_ANCHOR_DIR="$KERJA/anchor" AUDIT_VERIFY_ONCE=true
+  exec "$BIN" audit-verify
+) >"$KERJA/log/audit-verify.log" 2>&1; then
   tail -n 20 "$KERJA/log/audit-verify.log" >&2
   AUDIT_STATUS=1
 else

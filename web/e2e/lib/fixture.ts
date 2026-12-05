@@ -5,7 +5,7 @@
 // di peramban (Configure OTP wajib di realm `admin`).
 
 import { randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { E2E } from "./lingkungan.ts";
 import { akunBaru, type Akun } from "./mfa.ts";
 
@@ -43,11 +43,37 @@ function envPg(url: string): NodeJS.ProcessEnv {
   };
 }
 
-/** Menjalankan SQL lewat psql; URL koneksi lewat variabel lingkungan PG* (tidak tampil di argumen proses). */
+/**
+ * Nilai variabel psql sebagai baris `\set` di stdin, bukan argumen proses. Teks berkutip tunggal meta-command psql
+ * menafsirkan `\` dan `''`, jadi keduanya di-escape; nilai berbaris ganda ditolak (meta-command satu baris).
+ */
+function setPsql(nama: string, nilai: string): string {
+  if (!/^[a-z_][a-z0-9_]*$/.test(nama)) throw new Error("nama variabel psql tidak sah");
+  if (/[\r\n]/.test(nilai)) throw new Error(`variabel psql ${nama} berbaris ganda`);
+  return `\\set ${nama} '${nilai.replace(/\\/g, "\\\\").replace(/'/g, "''")}'\n`;
+}
+
+/**
+ * Menjalankan SQL lewat psql. URL koneksi lewat variabel lingkungan PG* dan variabel `:'nama'` lewat stdin, sehingga
+ * password, rahasia uji, dan nilai yang dicari tidak pernah muncul di argumen proses (review keamanan F1-T110 F-1).
+ * Galat psql dilaporkan tanpa pesan, perintah, stdout, atau stderr asli (dapat memuat nilai yang dicari).
+ */
 export function sql(url: string, perintah: string, variabel: Record<string, string> = {}): string {
-  const args = ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"];
-  for (const [k, v] of Object.entries(variabel)) args.push("-v", `${k}=${v}`);
-  return execFileSync("psql", args, { input: perintah, env: envPg(url), encoding: "utf8" }).trim();
+  const masukan = Object.entries(variabel)
+    .map(([k, v]) => setPsql(k, v))
+    .join("");
+  // spawnSync tidak melempar galat berisi argumen, stdout, atau stderr (berbeda dengan execFileSync).
+  const r = spawnSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
+    input: masukan + perintah,
+    env: envPg(url),
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe"],
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  if (r.error !== undefined || r.status !== 0) {
+    throw new Error(`psql gagal (status keluar ${r.status === null ? "?" : String(r.status)}); keluaran tidak ditampilkan`);
+  }
+  return r.stdout.trim();
 }
 
 async function tokenAdminMaster(): Promise<string> {

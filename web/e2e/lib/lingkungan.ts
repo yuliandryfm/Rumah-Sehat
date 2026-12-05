@@ -19,8 +19,10 @@ export const E2E = {
   keycloak: (): string => wajib("E2E_KEYCLOAK"),
   direktoriEmail: (): string => wajib("E2E_MAIL_DIR"),
   /**
-   * Kode tetap otp-relay pengirim `static` (realm `korporat`, TD-200/TD-189): acak per run, 6 karakter A-Z0-9, hanya
-   * di memori proses test. Pengirim `static` hanya berjalan dengan DEPLOY_ENV=local (ADR-032 butir 4).
+   * Kode tetap otp-relay pengirim `static` (realm `korporat`, TD-200/TD-189): acak per run, 6 karakter A-Z0-9 dengan
+   * sedikitnya satu huruf (kode murni angka bisa kebetulan muncul di audit dan menggagalkan E2E-8 secara palsu, review
+   * kode F1-T110 L2), hanya di memori proses test. Pengirim `static` hanya berjalan dengan DEPLOY_ENV=local (ADR-032
+   * butir 4).
    */
   kodeWa: (): string => wajib("E2E_OTP_CODE"),
   direktoriKerja: (): string => wajib("E2E_KERJA"),

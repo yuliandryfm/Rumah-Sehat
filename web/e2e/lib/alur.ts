@@ -28,9 +28,10 @@ export async function masuk(page: Page, asal: string, akun: Akun): Promise<void>
 }
 
 /**
- * Aktivasi akun HR dari email (US-1903 AC1, US-1904 AC1 porsi Fase 1): buka tautan token aksi lalu selesaikan
- * required action yang muncul (verifikasi email, atur password, daftarkan nomor WhatsApp `rs-wa-enroll` dengan kode
- * dari otp-relay, buat dan simpan kode pemulihan; KEPUTUSAN-843) sampai Keycloak tidak meminta apa pun lagi.
+ * Aktivasi akun HR dari email (US-1901 AC1 verifikasi email, US-1904 AC1 porsi Fase 1; undangan HR lain US-1904
+ * AC2. Bukan US-1903, perusahaan buatan Verifikator, yang tidak diuji E2E, lihat TD-191): buka tautan token aksi lalu
+ * selesaikan required action yang muncul (verifikasi email, atur password, daftarkan nomor WhatsApp `rs-wa-enroll`
+ * dengan kode dari otp-relay, buat dan simpan kode pemulihan; KEPUTUSAN-843) sampai Keycloak tidak meminta apa pun lagi.
  */
 export async function aktivasiDariEmail(page: Page, akun: Akun, sudah: Set<string>): Promise<void> {
   const email = await tungguEmail(akun.email, sudah);
