@@ -60,8 +60,8 @@ impl RecoveryStatus {
     }
 }
 
-/// Kanal pengajuan (CHECK `ck_car_request_channel`). Kanal petugas dipakai pencatatan Layanan Pelanggan (A32-T13b).
-#[expect(dead_code, reason = "kanal petugas dipakai A32-T13b")]
+/// Kanal pengajuan (CHECK `ck_car_request_channel`). Pengajuan publik memakai [`Channel::PublicForm`]; kanal
+/// petugas (`StaffPhone`, `StaffEmail`) dipakai pencatatan Layanan Pelanggan di backoffice (A32-T13b).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Channel {
     PublicForm,
@@ -105,7 +105,6 @@ impl ReasonCode {
 
 /// Pelaku transisi. Pelaku selain pengaju publik dipakai jalur backoffice, korporat, dan worker (A32-T13b).
 /// `actor_type` di riwayat: Layanan Pelanggan dan Verifikator = `rs_admin`.
-#[cfg_attr(not(test), expect(dead_code, reason = "pelaku lain dipakai A32-T13b"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Actor {
     /// Pengaju tanpa login (formulir publik) atau pemegang token "Bukan saya, batalkan".

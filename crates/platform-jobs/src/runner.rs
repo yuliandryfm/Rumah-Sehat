@@ -92,6 +92,8 @@ pub enum JobOutcome {
     /// Handler sudah memanggil [`fail`](crate::fail) di transaksinya sendiri bersama pencatatan kegagalannya
     /// (misalnya hasil akhir niat IdP ADR-030 saat percobaan habis); ini hasilnya beserta kodenya.
     FailedInTx(LeaseOutcome, ErrorCode),
+    /// Handler sudah memanggil [`defer`](crate::defer): job ditunda tanpa menghabiskan percobaan; ini hasilnya.
+    Deferred(LeaseOutcome),
     /// Gagal sementara: dicoba ulang dengan backoff sampai `max_attempts`.
     Retry(ErrorCode),
     /// Gagal permanen: langsung `failed`.
@@ -144,6 +146,8 @@ where
             },
             JobOutcome::Completed(LeaseOutcome::Applied) => ("succeeded", None),
             JobOutcome::Completed(LeaseOutcome::LeaseLost) => ("lease_lost", None),
+            JobOutcome::Deferred(LeaseOutcome::Applied) => ("deferred", None),
+            JobOutcome::Deferred(LeaseOutcome::LeaseLost) => ("lease_lost", None),
             JobOutcome::FailedInTx(LeaseOutcome::Applied, code) => ("failed", Some(code)),
             JobOutcome::FailedInTx(LeaseOutcome::LeaseLost, code) => ("lease_lost", Some(code)),
             JobOutcome::Retry(code) => {
@@ -163,6 +167,10 @@ where
             "succeeded" => {
                 report.succeeded += 1;
                 tracing::debug!(job_id = %lease.job_id(), job_type = %job_type, attempt = lease.attempt(), "job_succeeded");
+            }
+            "deferred" => {
+                report.requeued += 1;
+                tracing::debug!(job_id = %lease.job_id(), job_type = %job_type, attempt = lease.attempt(), "job_deferred");
             }
             "requeued" => {
                 report.requeued += 1;

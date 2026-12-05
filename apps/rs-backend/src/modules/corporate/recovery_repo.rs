@@ -15,6 +15,17 @@ use time::OffsetDateTime;
 pub(super) enum RepoError {
     /// Akun sudah punya permintaan terbuka (`uqp_car_state_open_hr_account_id`).
     OpenRequestExists,
+    /// Rekan sudah menjawab permintaan ini (`uq_car_peer_response_request_id_hr_account_id`).
+    PeerAlreadyResponded,
+    /// Konfirmasi rekan dari keanggotaan yang tidak lebih dulu dari permintaan (`ck_car_peer_response_witness_tenure`,
+    /// KEPUTUSAN-951).
+    WitnessTenure,
+    /// Persetujuan kedua untuk permintaan yang sama (`uq_car_approval_request_id`; review keamanan 73186d5 L-1).
+    ApprovalExists,
+    /// Aturan dua orang ditegakkan DB (`ck_car_approval_two_person`, `ck_car_verification_not_intake`).
+    SeparationOfDuties,
+    /// Lantai masa tunggu eksekusi DB (`ck_car_state_execute_waiting`, KEPUTUSAN-942; review DBA 16e605c butir 2).
+    ExecuteWaiting,
     /// Data tersimpan tidak sesuai kode yang dikenal.
     Corrupt,
     /// PostgreSQL tidak terjangkau (503).
@@ -30,12 +41,24 @@ pub(super) fn map_db(e: sqlx::Error) -> RepoError {
     ) {
         return RepoError::Unavailable;
     }
-    match e
-        .as_database_error()
-        .and_then(|d| d.constraint().map(str::to_owned))
-        .as_deref()
-    {
+    map_constraint(
+        e.as_database_error()
+            .and_then(|d| d.constraint().map(str::to_owned))
+            .as_deref(),
+    )
+}
+
+/// Pemetaan nama constraint ke galat repository (pure, diuji unit). Constraint yang tidak dikenal = [`RepoError::Database`].
+pub(super) fn map_constraint(constraint: Option<&str>) -> RepoError {
+    match constraint {
         Some("uqp_car_state_open_hr_account_id") => RepoError::OpenRequestExists,
+        Some("uq_car_peer_response_request_id_hr_account_id") => RepoError::PeerAlreadyResponded,
+        Some("ck_car_peer_response_witness_tenure") => RepoError::WitnessTenure,
+        Some("ck_car_state_execute_waiting") => RepoError::ExecuteWaiting,
+        Some("uq_car_approval_request_id") => RepoError::ApprovalExists,
+        Some("ck_car_approval_two_person" | "ck_car_verification_not_intake") => {
+            RepoError::SeparationOfDuties
+        }
         _ => RepoError::Database,
     }
 }
@@ -44,6 +67,9 @@ pub(super) fn map_db(e: sqlx::Error) -> RepoError {
 pub(super) struct Membership {
     pub(super) member_id: Uuid,
     pub(super) corporate_client_id: Uuid,
+    /// Jam server saat keanggotaan disisipkan (`recorded_at`, syarat saksi Q-06: sebelum permintaan tercatat,
+    /// KEPUTUSAN-951, -966). Bukan `created_at` (Clock aplikasi, dapat dimundurkan pemanggil INSERT).
+    pub(super) recorded_at: OffsetDateTime,
 }
 
 /// Keanggotaan aktif (belum dihapus lunak) akun `account_id`, dikunci `FOR SHARE` sampai akhir transaksi supaya
@@ -56,7 +82,7 @@ pub(super) async fn lock_active_membership(
 ) -> Result<Option<Membership>, RepoError> {
     sqlx::query_as!(
         Membership,
-        "SELECT id AS member_id, corporate_client_id FROM app.corporate_member \
+        "SELECT id AS member_id, corporate_client_id, recorded_at FROM app.corporate_member \
           WHERE account_id = $1 AND deleted_at IS NULL \
             FOR SHARE",
         account_id,
@@ -115,8 +141,10 @@ pub(super) async fn has_open_request(
     Ok(n > 0)
 }
 
-/// Permintaan akun sejak `since` yang dihitung kuota: tanpa `closed_abuse` dan tanpa pembatalan pemilik lewat
-/// token (`reason_code = owner_token`), supaya penyerang tidak menghabiskan kuota korban (rancangan R2.0).
+/// Permintaan akun sejak `since` yang dihitung kuota: tanpa `closed_abuse`, tanpa pembatalan pemilik lewat token atau
+/// sesi (`owner_token`/`owner_session`), dan tanpa penghentian oleh HR rekan (`peer_cancelled`/`peer_rejected`),
+/// supaya penyerang maupun rekan jahat tidak menghabiskan kuota korban (rancangan R2.0; keputusan orkestrator review
+/// keamanan 16e605c L-2, OWASP "no lockouts", KEPUTUSAN-952).
 pub(super) async fn counted_requests_since(
     conn: &mut PgConnection,
     account_id: Uuid,
@@ -127,8 +155,8 @@ pub(super) async fn counted_requests_since(
            JOIN app.corporate_access_recovery_request_state s ON s.request_id = r.id \
           WHERE r.hr_account_id = $1 AND r.created_at >= $2 AND s.status <> 'closed_abuse' \
             AND NOT EXISTS (SELECT 1 FROM app.corporate_access_recovery_request_status_event e \
-                             WHERE e.request_id = r.id AND e.to_status = 'cancelled' \
-                               AND e.reason_code = 'owner_token')",
+                             WHERE e.request_id = r.id AND e.to_status IN ('cancelled','rejected') \
+                               AND e.reason_code IN ('owner_token','owner_session','peer_cancelled','peer_rejected'))",
         account_id,
         since,
     )
@@ -367,4 +395,133 @@ impl StatusStore<RecoveryStatus> for RecoveryStatusStore<'_> {
         .rows_affected();
         Ok(n == 1)
     }
+}
+
+/// Pemilik permintaan (tenant dan akun HR), dibaca tanpa filter tenant supaya percobaan lintas perusahaan dapat
+/// dikenali dan dicatat (`authz::corporate_object`); pemanggil WAJIB memeriksa tenant sebelum memakai isinya.
+pub(super) struct RequestOwner {
+    pub(super) corporate_client_id: Uuid,
+    pub(super) hr_account_id: Uuid,
+}
+
+/// Pemilik permintaan `request_id`, bila ada.
+pub(super) async fn request_owner(
+    conn: &mut PgConnection,
+    request_id: Uuid,
+) -> Result<Option<RequestOwner>, RepoError> {
+    sqlx::query_as!(
+        RequestOwner,
+        "SELECT corporate_client_id, hr_account_id FROM app.corporate_access_recovery_request_state \
+          WHERE request_id = $1",
+        request_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Satu permintaan terbuka di perusahaan, dari sudut pandang HR `viewer`.
+pub(super) struct OpenRequestRow {
+    pub(super) request_id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) hr_account_id: Uuid,
+    pub(super) status: String,
+    pub(super) answered_by_me: bool,
+}
+
+/// Permintaan terbuka perusahaan `client_id` (filter tenant di query), urut waktu dibuat; `answered_by_me` = HR
+/// `viewer` sudah menjawab sebagai rekan.
+pub(super) async fn open_requests_for_client(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    viewer: Uuid,
+) -> Result<Vec<OpenRequestRow>, RepoError> {
+    sqlx::query_as!(
+        OpenRequestRow,
+        "SELECT s.request_id, r.created_at, s.hr_account_id, s.status, \
+                EXISTS (SELECT 1 FROM app.corporate_access_recovery_peer_response p \
+                         WHERE p.request_id = s.request_id AND p.hr_account_id = $2) AS \"answered_by_me!\" \
+           FROM app.corporate_access_recovery_request_state s \
+           JOIN app.corporate_access_recovery_request r ON r.id = s.request_id \
+          WHERE s.corporate_client_id = $1 \
+            AND s.status IN ('new','awaiting_verification','verified','approved') \
+          ORDER BY r.created_at, s.request_id \
+          LIMIT 50",
+        client_id,
+        viewer,
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Jam server saat permintaan `request_id` disisipkan (`recorded_at`, syarat saksi Q-06, KEPUTUSAN-951, -966). Luar
+/// `None` = permintaan tidak ada; dalam `None` = permintaan lama sebelum migrasi 20261205400000 (gagal-tertutup).
+pub(super) async fn request_recorded_at(
+    conn: &mut PgConnection,
+    request_id: Uuid,
+) -> Result<Option<Option<OffsetDateTime>>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT recorded_at FROM app.corporate_access_recovery_request WHERE id = $1",
+        request_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Apakah akun dipulihkan (permintaan `executed`) sejak `since` (syarat saksi, KEPUTUSAN-905).
+pub(super) async fn executed_since(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    since: OffsetDateTime,
+) -> Result<bool, RepoError> {
+    let n = sqlx::query_scalar!(
+        "SELECT count(*) AS \"n!\" FROM app.corporate_access_recovery_request_status_event e \
+           JOIN app.corporate_access_recovery_request r ON r.id = e.request_id \
+          WHERE r.hr_account_id = $1 AND e.to_status = 'executed' AND e.created_at >= $2",
+        account_id,
+        since,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    Ok(n > 0)
+}
+
+/// Baris jawaban rekan baru.
+pub(super) struct NewPeerResponse<'a> {
+    pub(super) id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) request_id: Uuid,
+    pub(super) requester_account_id: Uuid,
+    pub(super) hr_account_id: Uuid,
+    pub(super) corporate_member_id: Uuid,
+    pub(super) corporate_client_id: Uuid,
+    pub(super) response: &'a str,
+}
+
+/// Menyimpan jawaban rekan. Jawaban kedua rekan yang sama = [`RepoError::PeerAlreadyResponded`].
+pub(super) async fn insert_peer_response(
+    conn: &mut PgConnection,
+    p: &NewPeerResponse<'_>,
+) -> Result<(), RepoError> {
+    sqlx::query!(
+        "INSERT INTO app.corporate_access_recovery_peer_response \
+             (id, created_at, request_id, requester_account_id, hr_account_id, corporate_member_id, \
+              corporate_client_id, response) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        p.id,
+        p.created_at,
+        p.request_id,
+        p.requester_account_id,
+        p.hr_account_id,
+        p.corporate_member_id,
+        p.corporate_client_id,
+        p.response,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    Ok(())
 }

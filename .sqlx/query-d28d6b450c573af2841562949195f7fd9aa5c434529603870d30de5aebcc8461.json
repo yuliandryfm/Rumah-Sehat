@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT hr_account_id, response FROM app.corporate_access_recovery_peer_response WHERE request_id = $1 ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hr_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_peer_response",
+            "name": "hr_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "response",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_peer_response",
+            "name": "response"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "d28d6b450c573af2841562949195f7fd9aa5c434529603870d30de5aebcc8461"
+}

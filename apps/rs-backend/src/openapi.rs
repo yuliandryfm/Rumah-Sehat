@@ -157,6 +157,7 @@ pub struct OpsApiDoc;
         (name = "cms", description = "Konten (CMS) aplikasi dan situs"),
         (name = "identity-verification", description = "Verifikasi identitas oleh Verifikator (US-201)"),
         (name = "corporate-verification", description = "Verifikasi perusahaan oleh Verifikator (US-1902)"),
+        (name = "corporate-access-recovery", description = "Pemulihan akses HR oleh Layanan Pelanggan dan Verifikator (ADR-032 butir 7.3)"),
         (name = "service-catalog", description = "Master jenis layanan, layanan dan harga rekanan saat onboarding (CR-047 C8, KEPUTUSAN-547)"),
         (name = "complaint", description = "Tiket keluhan oleh Layanan Pelanggan (US-1104)"),
         (name = "audit-log", description = "Halaman Audit Log, hanya baca, untuk Auditor dan Super Admin (US-1502)"),

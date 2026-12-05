@@ -93,6 +93,11 @@ pub use super::rate::{
     Decision as PatientRateDecision, DistributedLimiter, RateLimitSettings,
     Scope as PatientRateScope,
 };
+// A32-T13b: dukungan pemulihan akses HR korporat (fakta akun, niat reset faktor WhatsApp).
+pub use super::recovery_support::{
+    RecoveryAccount, RecoveryAccountLookupFailed, WA_RESET_JOB_TYPE, WA_RESET_OPERATION,
+    WA_RESET_PURPOSE, record_wa_reset_intent, recovery_accounts, wa_reset_handler_available,
+};
 pub use super::registration::{
     CONSENT_ITEMS_MAX, NewPatientRegistration, PatientRegistrationDeps, PatientRegistrationGuard,
     register_patient, resend_verification,

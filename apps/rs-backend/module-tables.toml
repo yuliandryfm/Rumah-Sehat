@@ -60,6 +60,7 @@ tables = [
   "corporate_access_recovery_proof_view",
   "corporate_access_recovery_approval",
   "corporate_access_recovery_cancel_token",
+  "corporate_access_recovery_flag_state",
 ]
 
 # A5.1 partner, A6.1 margin_rule, A7.8-A7.10 service_type, partner_service_offer, partner_service_price (CR-047 C8,

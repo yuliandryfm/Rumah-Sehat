@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_access_recovery_approval (id, request_id, corporate_client_id, requester_account_id, request_created_by_key, verification_id, verified_by, route, outcome, approved_by, registrant_match, proof_view_id) VALUES ($1, $2, $3, $4, coalesce($5, '00000000-0000-0000-0000-000000000000'::uuid), $6, $7, $8, 'confirmed', $9, $10, $11) RETURNING id, verification_id, created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_approval",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "verification_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_approval",
+            "name": "verification_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_approval",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Bool",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c4d901131df83a0a259b3a3ebc8916a2ba50574dbbf63d33800f13fd7a7af5bf"
+}

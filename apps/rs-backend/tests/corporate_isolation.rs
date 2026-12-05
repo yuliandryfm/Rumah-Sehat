@@ -32,6 +32,9 @@
 )] // berkas test
 
 mod common;
+mod files;
+mod identity_support;
+mod valkey_support;
 
 use authz::{
     CorporateScope, DenialSink, EndpointKey, Enforcement, Policy, PolicyRouter, Principal,
@@ -44,7 +47,7 @@ use common::{
     ADMIN_AUD, ADMIN_ISS, KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token,
 };
 use envelope::CommonError;
-use foundation::{SystemClock, Uuid, new_id};
+use foundation::{Clock as _, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{
     AppServices, AppState, corporate_endpoints, non_corporate_authenticated_endpoints,
@@ -169,7 +172,33 @@ const PRODUCTION_CASES: &[Case] = &[
             body: Some(company_correction_body),
         },
     },
+    // A32-T13b: pemulihan akses HR. Daftar tanpa ID (filter tenant di query); jawaban rekan dan pembatalan dengan
+    // `{request_id}` milik HR kedua perusahaan fixture. Objek perusahaan lain `404` sebelum pemeriksaan autentikasi
+    // ulang; token harness membawa `auth_time` baru sehingga pembanding positif mencapai objek (jawaban `200`, atau
+    // `409` `3005` bila permintaan sudah dibatalkan kasus pembatalan).
+    Case {
+        method: "GET",
+        path: "/v1/corporate/access-recovery-requests",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/access-recovery-requests/{request_id}/peer-responses",
+        probe: Probe::Hr {
+            body: Some(peer_response_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/access-recovery-requests/{request_id}/cancel",
+        probe: Probe::Hr { body: None },
+    },
 ];
+
+/// Isi jawaban rekan yang sah (konfirmasi: tidak mengubah status permintaan).
+fn peer_response_body(_t: &Tenant) -> Value {
+    json!({ "response": "confirm" })
+}
 
 /// Isi koreksi data perusahaan yang sah (nilai sintetis).
 fn company_correction_body(_t: &Tenant) -> Value {
@@ -350,6 +379,9 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
     let (client_id, legal_name, nib, npwp) = insert_client(pool, status, tag).await;
     let (account_id, subject, email, member_id) = insert_hr(pool, client_id).await;
     let mut ids = HashMap::from([("corporate_member_id", member_id)]);
+    if status == "active" {
+        ids.insert("request_id", seed_recovery_request(pool, client_id).await);
+    }
     if status == "pending_verification" {
         let file = new_id();
         sqlx::query!(
@@ -386,6 +418,58 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
     }
 }
 
+/// A32-T13b: HR kedua perusahaan dengan permintaan pemulihan terbuka (`{request_id}`), supaya HR utama perusahaan
+/// itu menjadi rekan yang dapat menjawab atau membatalkan (pembanding positif). Nama terenkripsi palsu: jalur HR
+/// tidak pernah membukanya.
+async fn seed_recovery_request(pool: &PgPool, client_id: Uuid) -> Uuid {
+    let (owner, _, _, member) = insert_hr(pool, client_id).await;
+    let (id, key) = (new_id(), new_id());
+    sqlx::query!(
+        "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) \
+         VALUES ($1, 'corporate_access_recovery', $2, '\\x0102', 'openbao-transit:transit:rs-dek-kek:v1')",
+        key,
+        id,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_access_recovery_request \
+             (id, corporate_client_id, hr_account_id, corporate_member_id, channel, reason_code, requester_name_enc, data_key_id) \
+         VALUES ($1, $2, $3, $4, 'public_form', 'lost_number', decode(repeat('01', 30), 'hex'), $5)",
+        id,
+        client_id,
+        owner,
+        member,
+        key,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_access_recovery_request_status_event \
+             (id, request_id, version, from_status, to_status, actor_type, correlation_id) \
+         VALUES ($1, $2, 1, NULL, 'new', 'anonymous', $3)",
+        new_id(),
+        id,
+        new_id(),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_access_recovery_request_state (request_id, status, version, hr_account_id, corporate_client_id) \
+         VALUES ($1, 'new', 1, $2, $3)",
+        id,
+        owner,
+        client_id,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
 // ===== mesin harness =====
 
 struct Harness<'a> {
@@ -400,8 +484,16 @@ fn bearer(t: &str) -> String {
     format!("Authorization: Bearer {t}")
 }
 
+/// Token HR dengan `auth_time` baru (A32-T13b): endpoint jawaban rekan menuntut autentikasi ulang ≤ 5 menit
+/// (`401` `2008`), sehingga tanpa klaim ini pembanding positif tidak pernah mencapai objek.
 fn hr_token(keys: &TestKeys, tenant: &Tenant) -> String {
-    token(&keys.korporat, KORPORAT_ISS, KORPORAT_AUD, &tenant.subject)
+    common::token_with_auth_time(
+        &keys.korporat,
+        KORPORAT_ISS,
+        KORPORAT_AUD,
+        &tenant.subject,
+        Some(SystemClock.now().unix_timestamp() - 5),
+    )
 }
 
 /// Mengisi parameter path `{nama}` dengan objek `tenant`; parameter tanpa objek fixture = galat harness.
@@ -677,6 +769,26 @@ fn app_state(pool: &PgPool) -> AppState {
             consent_text_limit: common::roomy_limiter(),
             corporate_hr: common::corporate_hr(pool.clone()),
         },
+    )
+    // A32-T13b: layanan pemulihan akses terpasang (flag mati tidak menutup rute HR, KEPUTUSAN-914); keyring tidak
+    // dipakai jalur HR.
+    .with_corporate_recovery(
+        rs_backend::modules::corporate::api::CorporateRecoveryServices::new(
+            Arc::new(
+                crypto::Keyring::new(
+                    identity_support::TestKek,
+                    crypto::KeyringConfig {
+                        system: crypto::System::RuangSehat,
+                        cache_ttl: time::Duration::minutes(5),
+                        cache_capacity: 8,
+                    },
+                    Arc::new(SystemClock) as Arc<dyn foundation::Clock>,
+                )
+                .unwrap(),
+            ),
+            false,
+            rs_backend::modules::corporate::api::RecoveryTimings::MINIMUM,
+        ),
     )
 }
 

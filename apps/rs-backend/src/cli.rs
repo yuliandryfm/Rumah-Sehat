@@ -432,6 +432,10 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let notice = config.notice_email.clone();
     let notification = config.notice_email.clone();
     let expiry = config.registration_expiry;
+    let recovery_settings = crate::modules::corporate::api::RecoveryWorkerSettings::new(
+        config.corporate_recovery_enabled,
+        config.corporate_recovery_timings,
+    );
     let settings = PullerSettings {
         options: events.options(),
         database_url: config.database_url,
@@ -537,6 +541,23 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 return false;
             }
         };
+        // Pemulihan akses HR (A32-T13b bagian 3e): eksekusi, kedaluwarsa, dan pembersihan token. Antrean memakai
+        // FOR UPDATE SKIP LOCKED dan kunci advisory batas harian, aman dijalankan semua instans worker.
+        let recovery_loop = match PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_lazy(directory_url.expose())
+        {
+            Ok(p) => crate::modules::corporate::api::run_recovery_worker(
+                p,
+                Arc::clone(&clock),
+                recovery_settings,
+            ),
+            Err(_) => {
+                tracing::error!("worker_database_url_invalid");
+                return false;
+            }
+        };
         let poll = idp_config.poll_interval();
         let idp_loop = async move {
             match idp {
@@ -550,6 +571,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = notice_loop => {}
             () = notification_loop => {}
             () = expiry_loop => {}
+            () = recovery_loop => {}
             () = shutdown_signal() => {}
         }
         true

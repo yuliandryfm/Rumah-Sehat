@@ -166,6 +166,22 @@ fn corporate_detail_exempt(code: EventCode, p: &Map<String, Json>) -> bool {
         && p.get("tenant_id") == p.get("object_id")
 }
 
+/// Jenis objek permintaan pemulihan akses HR korporat (A32-T13, ADR-032 butir 7.3). ID objek = ID permintaan.
+pub const CORPORATE_ACCESS_RECOVERY_OBJECT_TYPE: &str = "corporate_access_recovery_request";
+
+/// A32-T13b (rancangan R2.11 F17, KEPUTUSAN-941; gaya KEPUTUSAN-304/CR-037): pembukaan isian pemohon yang
+/// didekripsi (nama dan keterangan permintaan, nama penerima telepon) oleh staf dicatat E-05. Akun HR pemohon
+/// adalah orang perseorangan, tetapi `subject_kind` hanya mengenal `care_recipient` dan `rme_patient`, sehingga
+/// subjek tidak dapat diisi. Pengecualian SEMPIT: E-05 atas objek [`CORPORATE_ACCESS_RECOVERY_OBJECT_TYPE`] boleh
+/// tanpa subjek **hanya bila** `tenant_id` (perusahaan pemohon) terisi UUID. Objek lain, tenant kosong, atau kode
+/// event lain (E-06, E-07, ...) atas objek ini tetap wajib subjek.
+fn corporate_access_recovery_exempt(code: EventCode, p: &Map<String, Json>) -> bool {
+    code == EventCode::E05
+        && p.get("object_type").and_then(Json::as_str)
+            == Some(CORPORATE_ACCESS_RECOVERY_OBJECT_TYPE)
+        && is_uuid(p.get("tenant_id"))
+}
+
 /// Daftar field berubah wajib untuk kode ini (lihat dokumentasi modul).
 fn changes_required(code: EventCode, success: bool) -> bool {
     success
@@ -378,6 +394,7 @@ pub fn check_payload(payload: &Json) -> Vec<Violation> {
             && subjects.is_none_or(Vec::is_empty)
             && !corporate_document_exempt(c, p)
             && !corporate_detail_exempt(c, p)
+            && !corporate_access_recovery_exempt(c, p)
             && !corporate_hr_consent_exempt(c, p)
         {
             push("subjects", "required_for_event_code", MissingField);
@@ -744,6 +761,44 @@ mod tests {
             .copied(),
             Some(("subjects", "required_for_event_code"))
         );
+        // A32-T13b (KEPUTUSAN-941): E-05 isian pemohon pemulihan akses HR tanpa subjek hanya dengan tenant UUID.
+        let recovery = with(
+            e05.clone(),
+            "object_type",
+            json!(CORPORATE_ACCESS_RECOVERY_OBJECT_TYPE),
+        );
+        assert_eq!(
+            rules(&with(recovery.clone(), "tenant_id", tenant.clone())),
+            []
+        );
+        assert_eq!(rules(&recovery), [("subjects", "required_for_event_code")]);
+        assert_eq!(
+            rules(&with(recovery.clone(), "tenant_id", json!("bukan-uuid"))),
+            [("subjects", "required_for_event_code")]
+        );
+        assert_eq!(
+            rules(&with(recovery.clone(), "tenant_id", json!(null))),
+            [("subjects", "required_for_event_code")]
+        );
+        for code in ["e_06", "e_07", "e_13"] {
+            assert!(
+                rules(&with(
+                    with(recovery.clone(), "tenant_id", tenant.clone()),
+                    "event_code",
+                    json!(code)
+                ))
+                .contains(&("subjects", "required_for_event_code")),
+                "{code}"
+            );
+        }
+        for other in ["corporate_access_recovery_attempt", "corporate_member"] {
+            let p = with(e05.clone(), "object_type", json!(other));
+            assert_eq!(
+                rules(&with(p, "tenant_id", tenant.clone())),
+                [("subjects", "required_for_event_code")],
+                "{other}"
+            );
+        }
         // KEPUTUSAN-322: E-13 persetujuan HR hanya dikecualikan dengan tenant terisi dan jenis objek yang tepat.
         let e13 = with(base(), "event_code", json!("e_13"));
         assert_eq!(rules(&e13), [("subjects", "required_for_event_code")]);

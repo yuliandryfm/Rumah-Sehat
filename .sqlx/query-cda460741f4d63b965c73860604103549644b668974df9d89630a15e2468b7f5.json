@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.request_id, r.created_at, s.hr_account_id, s.status, EXISTS (SELECT 1 FROM app.corporate_access_recovery_peer_response p WHERE p.request_id = s.request_id AND p.hr_account_id = $2) AS \"answered_by_me!\" FROM app.corporate_access_recovery_request_state s JOIN app.corporate_access_recovery_request r ON r.id = s.request_id WHERE s.corporate_client_id = $1 AND s.status IN ('new','awaiting_verification','verified','approved') ORDER BY r.created_at, s.request_id LIMIT 50",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "request_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_state",
+            "name": "request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "hr_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_state",
+            "name": "hr_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "answered_by_me!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "cda460741f4d63b965c73860604103549644b668974df9d89630a15e2468b7f5"
+}

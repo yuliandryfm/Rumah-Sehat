@@ -103,7 +103,14 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('journal_line', 'tg_journal_line_balanced'),                    -- US-803, DD A13.3 lapis 2 (KEPUTUSAN-700)
                                              ('journal_entry', 'tg_journal_entry_server_time'),               -- US-803, jam server (KEPUTUSAN-708, 786)
                                              ('journal_line', 'tg_journal_line_server_time'),                 -- US-803, jam server (KEPUTUSAN-708, 786)
-                                             ('corporate_access_recovery_approval', 'tg_car_approval_server_time'))));  -- A32-T13, jam server (KEPUTUSAN-931)
+                                             ('corporate_access_recovery_approval', 'tg_car_approval_server_time'),  -- A32-T13, jam server (KEPUTUSAN-931)
+                                             ('corporate_access_recovery_request_state', 'tg_car_state_execute_waiting'),  -- A32-T13b, lantai masa tunggu (KEPUTUSAN-942)
+                                             ('corporate_access_recovery_peer_response', 'tg_car_peer_response_witness_tenure'),  -- A32-T13b, masa keanggotaan saksi (KEPUTUSAN-951)
+                                             ('corporate_access_recovery_request', 'tg_car_request_created_at_not_future'),  -- A32-T13b, waktu permintaan (KEPUTUSAN-963)
+                                             ('corporate_member', 'tg_corporate_member_identity_immutable'),  -- A32-T13b, kolom identitas keanggotaan (KEPUTUSAN-962)
+                                             ('corporate_member', 'tg_corporate_member_server_time'),  -- A32-T13b, jam server recorded_at (KEPUTUSAN-966)
+                                             ('corporate_access_recovery_request', 'tg_car_request_server_time'),  -- A32-T13b, jam server recorded_at (KEPUTUSAN-966)
+                                             ('corporate_access_recovery_flag_state', 'tg_car_flag_state_server_time'))));  -- A32-T13b, jam server penyalaan flag (KEPUTUSAN-968)
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;

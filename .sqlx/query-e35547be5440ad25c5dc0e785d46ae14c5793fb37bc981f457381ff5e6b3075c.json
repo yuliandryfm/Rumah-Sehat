@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.idp_provisioning_intent (id, created_at, created_by, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ($1, $2, NULL, $3, 'korporat', $4, $5, NULL, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e35547be5440ad25c5dc0e785d46ae14c5793fb37bc981f457381ff5e6b3075c"
+}

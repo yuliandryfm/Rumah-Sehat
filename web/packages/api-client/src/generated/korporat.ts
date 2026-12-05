@@ -4,6 +4,63 @@
  */
 
 export interface paths {
+    "/v1/corporate/access-recovery-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Permintaan pemulihan akses terbuka di perusahaan Anda: milik HR lain yang belum Anda jawab dan milik Anda
+         *     sendiri.
+         */
+        get: operations["corporate_access_recovery_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/access-recovery-requests/{request_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pembatalan permintaan pemulihan akses oleh pemilik (sesi sendiri) atau HR rekan di perusahaan yang sama. */
+        post: operations["corporate_access_recovery_hr_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/access-recovery-requests/{request_id}/peer-responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Jawaban rekan HR atas permintaan pemulihan akses HR lain di perusahaan yang sama. Wajib login ulang dalam
+         *     5 menit terakhir.
+         */
+        post: operations["corporate_access_recovery_peer_respond"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/catalog": {
         parameters: {
             query?: never;
@@ -529,17 +586,71 @@ export interface components {
             data: components["schemas"]["HrMembersData"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Hasil aksi. */
+        HrRecoveryActionDto: {
+            /** @example recorded */
+            status: string;
+        };
+        /** @description Bentuk dokumentasi respons aksi HR atas permintaan pemulihan akses. */
+        HrRecoveryActionEnvelope: {
+            data: components["schemas"]["HrRecoveryActionDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Daftar permintaan pemulihan akses terbuka di perusahaan Anda. */
+        HrRecoveryListDto: {
+            awaiting_my_response: components["schemas"]["PeerRecoveryRequestDto"][];
+            my_open_requests: components["schemas"]["OwnRecoveryRequestDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar pemulihan akses HR. */
+        HrRecoveryListEnvelope: {
+            data: components["schemas"]["HrRecoveryListDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Status akun HR.
          * @enum {string}
          */
         HrStatusDto: "pending_activation" | "invitation_processing" | "active" | "inactive";
+        /** @description Permintaan terbuka milik Anda (dapat dibatalkan bila Anda tidak mengajukannya atau sudah menemukan ponsel). */
+        OwnRecoveryRequestDto: {
+            /** Format: date-time */
+            created_at: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            request_id: string;
+            status: components["schemas"]["OwnRecoveryStatusDto"];
+        };
+        /**
+         * @description Status permintaan terbuka milik Anda.
+         * @enum {string}
+         */
+        OwnRecoveryStatusDto: "new" | "awaiting_verification" | "verified" | "approved";
         /**
          * @description Jenis paket korporat (DD A20 `corporate_package.package_kind`; kode sama dengan CHECK
          *     `ck_service_type_package_kind`).
          * @enum {string}
          */
         PackageKind: "mass_vaccination" | "mass_mcu" | "mass_lab";
+        /**
+         * @description Jawaban rekan.
+         * @enum {string}
+         */
+        PeerAnswerDto: "confirm" | "reject";
+        /** @description Permintaan HR lain di perusahaan yang menunggu jawaban Anda. */
+        PeerRecoveryRequestDto: {
+            /** Format: date-time */
+            created_at: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            request_id: string;
+            /**
+             * @description Identitas akun pemohon dari data akun: nama akun, atau email tersamar (`b***@domain`). Bukan isian
+             *     formulir pemohon.
+             */
+            requester: string;
+        };
+        /** @description Isian jawaban rekan. */
+        PeerResponseRequest: {
+            response: components["schemas"]["PeerAnswerDto"];
+        };
         /** @description `metadata` respons sukses. */
         SuccessMetadata: {
             /**
@@ -567,6 +678,220 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    corporate_access_recovery_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Permintaan terbuka di perusahaan pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HrRecoveryListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif, atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_access_recovery_hr_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID permintaan pemulihan (UUID). */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Permintaan dibatalkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HrRecoveryActionEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: permintaan tidak ada atau milik perusahaan lain. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: permintaan sudah selesai. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_access_recovery_peer_respond: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID permintaan pemulihan (UUID). */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeerResponseRequest"];
+            };
+        };
+        responses: {
+            /** @description Jawaban tercatat; penolakan menghentikan permintaan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HrRecoveryActionEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2008: autentikasi ulang diperlukan (login dalam 5 menit terakhir); atau belum login, sesi dicabut, akun/perusahaan nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: permintaan tidak ada, milik perusahaan lain, atau milik Anda sendiri. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: permintaan sudah selesai atau sudah Anda jawab. 3005 juga untuk konfirmasi sesudah permintaan terverifikasi. 3117 (hanya konfirmasi): Anda tidak dapat menjadi saksi untuk permintaan ini. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_catalog_list: {
         parameters: {
             query?: never;

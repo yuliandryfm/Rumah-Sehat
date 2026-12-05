@@ -246,6 +246,38 @@ pub mod codes {
         StatusCode::CONFLICT,
         "NIB sudah dipakai perusahaan Aktif lain. Pengajuan ini tidak dapat disetujui",
     );
+    /// Aksi berisiko menuntut autentikasi ulang: `auth_time` token tidak ada, lebih tua dari jendela, atau di masa
+    /// depan melewati toleransi jam (A32-T13b, KEPUTUSAN-910; ADR-011 butir 9). BFF memicu login ulang `max_age=0`.
+    pub const REAUTHENTICATION_REQUIRED: ResponseCode = ResponseCode::new(
+        "2008",
+        StatusCode::UNAUTHORIZED,
+        "Autentikasi ulang diperlukan",
+    );
+    /// Pemulihan akses HR: petugas tidak boleh memproses permintaan ini (pemisahan tugas atau staf terkait akun
+    /// HR target; A32-T13b, KEPUTUSAN-906).
+    pub const RECOVERY_SEPARATION_OF_DUTIES: ResponseCode = ResponseCode::new(
+        "3117",
+        StatusCode::CONFLICT,
+        "Permintaan ini tidak dapat Anda proses (pemisahan tugas)",
+    );
+    /// Pemulihan akses HR: telepon balik (J3) ditolak karena nomor kantor baru dikoreksi (KEPUTUSAN-918).
+    pub const RECOVERY_OFFICE_PHONE_CHANGED: ResponseCode = ResponseCode::new(
+        "3118",
+        StatusCode::CONFLICT,
+        "Telepon balik tidak dapat dipakai karena nomor kantor baru diubah. Eskalasikan ke Verifikator",
+    );
+    /// Pemulihan akses HR: J3 hanya untuk pendaftar berkas perusahaan (P32-14, KEPUTUSAN-918).
+    pub const RECOVERY_NOT_REGISTRANT: ResponseCode = ResponseCode::new(
+        "3119",
+        StatusCode::CONFLICT,
+        "Pemulihan tanpa konfirmasi rekan hanya untuk pendaftar perusahaan",
+    );
+    /// Pemulihan akses HR: J3 dicatat sebelum jendela konfirmasi rekan berakhir padahal ada HR aktif lain.
+    pub const RECOVERY_PEER_CONFIRMATION_PENDING: ResponseCode = ResponseCode::new(
+        "3120",
+        StatusCode::CONFLICT,
+        "Konfirmasi rekan HR masih ditunggu",
+    );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
         StatusCode::CONFLICT,
@@ -325,8 +357,9 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 26] = [
+    pub const MODULE: [ResponseCode; 31] = [
         CSRF_REJECTED,
+        REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
         SELF_ACTION_REJECTED,
         LAST_SUPER_ADMIN,
@@ -341,6 +374,10 @@ pub mod codes {
         DOCUMENTS_CHANGED,
         RESUBMISSION_DOCUMENTS_INCOMPLETE,
         NIB_IN_USE_BY_ACTIVE,
+        RECOVERY_SEPARATION_OF_DUTIES,
+        RECOVERY_OFFICE_PHONE_CHANGED,
+        RECOVERY_NOT_REGISTRANT,
+        RECOVERY_PEER_CONFIRMATION_PENDING,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,

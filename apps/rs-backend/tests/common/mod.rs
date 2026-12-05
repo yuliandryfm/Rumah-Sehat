@@ -181,6 +181,25 @@ pub fn token(key: &TestRealmKey, iss: &str, aud: &str, sub: &str) -> String {
     .unwrap()
 }
 
+/// Seperti [`token`], dengan klaim `auth_time` (detik Unix) bila diberikan (autentikasi ulang, KEPUTUSAN-910).
+pub fn token_with_auth_time(
+    key: &TestRealmKey,
+    iss: &str,
+    aud: &str,
+    sub: &str,
+    auth_time: Option<i64>,
+) -> String {
+    let now = SystemClock.now().unix_timestamp();
+    let mut claims = json!({
+        "iss": iss, "aud": aud, "sub": sub, "typ": "Bearer",
+        "sid": "sesi-uji", "azp": "rs-backoffice-bff", "iat": now - 5, "exp": now + 300,
+    });
+    if let Some(at) = auth_time {
+        claims["auth_time"] = json!(at);
+    }
+    key.sign(&claims).unwrap()
+}
+
 /// Resolver yang tidak mengenal akun mana pun (untuk test endpoint publik).
 pub struct NoAccounts;
 

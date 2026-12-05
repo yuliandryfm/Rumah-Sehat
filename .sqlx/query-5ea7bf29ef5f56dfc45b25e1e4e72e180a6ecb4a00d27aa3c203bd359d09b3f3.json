@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_access_recovery_request_status_event (id, request_id, version, from_status, to_status, actor_type, correlation_id) VALUES ($1, $2, 3, 'new', 'cancelled', 'system', $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5ea7bf29ef5f56dfc45b25e1e4e72e180a6ecb4a00d27aa3c203bd359d09b3f3"
+}

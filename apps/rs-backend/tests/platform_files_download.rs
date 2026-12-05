@@ -45,7 +45,7 @@ use platform_jobs::{LockAttempt, SingletonLock};
 use rs_backend::modules::platform::api::{
     DOWNLOAD_URL_TTL, DownloadRequest, FileAccess, FileError, FileStorage, LogicalBucket,
     MAX_PHOTO_BYTES, UploadMethod, UploadPurpose, UploadSlotRequest, create_upload_slot,
-    issue_download_url, record_stored_file, validate_upload,
+    issue_download_url, issue_download_url_in_tx, record_stored_file, validate_upload,
 };
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool};
@@ -63,6 +63,7 @@ const CID: &str = "01936f8e-9c01-7e02-8f03-1a2b3c4d5e6f";
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const OWNER_ROUTE: &str = "/patient/v1/uji-files/{file_id}/download-url";
+const OWNER_HOOK_ROUTE: &str = "/patient/v1/uji-hooked-files/{file_id}/download-url";
 const VERIFIER_ROUTE: &str = "/backoffice/v1/uji-identity-files/{file_id}/download-url";
 /// Subjek data uji untuk akses Verifikator (penerima layanan sintetis; outbox tidak memeriksa FK).
 const SUBJECT: Uuid = Uuid::from_u128(0x0193_6f8e_9c01_7e02_8f03_aaaa_bbbb_cc01);
@@ -83,6 +84,8 @@ struct Harness {
     clock: Arc<dyn Clock>,
     /// Konteks audit tanpa alamat IP (event akun ditolak pustaka) untuk test kegagalan pencatatan.
     broken_audit: std::sync::atomic::AtomicBool,
+    /// Kait transaksi rute pemilik berkait pernah dijalankan (harus tidak pernah, A32-T13b).
+    hook_ran: std::sync::atomic::AtomicBool,
 }
 
 type Shared = Arc<Harness>;
@@ -148,6 +151,47 @@ async fn issue(h: &Harness, p: &Principal, id: &str, route: &str, access: FileAc
 #[utoipa::path(get, path = "/patient/v1/uji-files/{file_id}/download-url", params(("file_id" = String, Path)), responses((status = 200)))]
 async fn owner_download(State(h): State<Shared>, p: Principal, Path(id): Path<String>) -> Response {
     issue(&h, &p, &id, OWNER_ROUTE, FileAccess::Owner).await
+}
+
+/// Rute pemilik dengan kait transaksi: akses pemilik tanpa E-05, sehingga kait ditolak
+/// (`download_hook_without_audit`, KEPUTUSAN-944; review kode 73186d5 N3).
+#[utoipa::path(get, path = "/patient/v1/uji-hooked-files/{file_id}/download-url", params(("file_id" = String, Path)), responses((status = 200)))]
+async fn owner_download_hooked(
+    State(h): State<Shared>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> Response {
+    let Ok(stored_file_id) = Uuid::parse_str(&id) else {
+        return render(&FileError::NotFound);
+    };
+    let audit = audit_context(&h);
+    let flag = Arc::clone(&h);
+    let hook: rs_backend::modules::platform::api::DownloadTxHook = Box::new(move |_conn| {
+        Box::pin(async move {
+            flag.hook_ran
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+    });
+    match issue_download_url_in_tx(
+        &h.pool,
+        h.clock.as_ref(),
+        &h.storage,
+        &p,
+        &audit,
+        DownloadRequest {
+            stored_file_id,
+            purpose: UploadPurpose::KtpPhoto,
+            route: OWNER_HOOK_ROUTE,
+            access: FileAccess::Owner,
+        },
+        hook,
+    )
+    .await
+    {
+        Ok(t) => axum::Json(json!({ "url": t.url })).into_response(),
+        Err(e) => render(&e),
+    }
 }
 
 #[utoipa::path(get, path = "/backoffice/v1/uji-identity-files/{file_id}/download-url", params(("file_id" = String, Path)), responses((status = 200)))]
@@ -272,6 +316,7 @@ async fn spawn(keys: &Keys, resolver: Arc<MemResolver>, harness: Shared) -> Sock
     let auth = AuthState::new(Arc::new(authenticator(keys)), Arc::new(Renderer));
     let (router, _spec) = PolicyRouter::<Shared>::new()
         .routes(Policy::patient(), routes!(owner_download))
+        .routes(Policy::patient(), routes!(owner_download_hooked))
         .routes(
             Policy::rs_admin(&[AdminSubRole::Verifier]),
             routes!(verifier_download),
@@ -550,6 +595,7 @@ async fn world(clock: Arc<dyn Clock>) -> World {
         storage,
         clock,
         broken_audit: std::sync::atomic::AtomicBool::new(false),
+        hook_ran: std::sync::atomic::AtomicBool::new(false),
     });
     let addr = spawn(&keys, resolver, Arc::clone(&harness)).await;
     World {
@@ -767,6 +813,24 @@ async fn audit_failure_denies_access_without_url() {
     .await;
     assert_eq!(r.status, 500, "{}", r.body);
     assert!(r.json().get("url").is_none());
+    assert!(e05_events(file_id).await.is_empty());
+}
+
+// trace: KEPUTUSAN-944, review kode 73186d5 N3: kait transaksi hanya untuk akses yang mencatat E-05; akses pemilik
+// dengan kait ditolak sebelum kait berjalan, tanpa URL dan tanpa E-05
+#[tokio::test(flavor = "current_thread")]
+async fn download_hook_without_audit_is_refused_before_the_hook_runs() {
+    let _serial = SERIAL.lock().await;
+    let w = world(Arc::new(SystemClock)).await;
+    let (file_id, _) = stored_ktp(&w.harness.pool, &w.harness.storage, w.owner, &jpeg(4, 4)).await;
+    let path = OWNER_HOOK_ROUTE.replace("{file_id}", &file_id.to_string());
+    let r = call(w.addr, &path, Some(&w.tok("pemilik"))).await;
+    assert_eq!(r.status, 500, "{}", r.body);
+    assert!(r.json().get("url").is_none());
+    assert!(
+        !w.harness.hook_ran.load(std::sync::atomic::Ordering::SeqCst),
+        "kait tidak boleh berjalan"
+    );
     assert!(e05_events(file_id).await.is_empty());
 }
 

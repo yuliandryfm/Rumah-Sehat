@@ -32,6 +32,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `2003` | Tidak diizinkan | `4030001` |
 | `2004` baru | Akun nonaktif | `4010002` |
 | `2007` baru | Aktivasi akun belum selesai (realm `korporat`, KEPUTUSAN-855) | `4010003` |
+| `2008` baru | Autentikasi ulang diperlukan (A32-T13b, KEPUTUSAN-910) | `4010004` |
 | `2005` baru | Permintaan tidak dapat diverifikasi (CSRF) | `4030101` |
 | `2006` baru | Akun belum diizinkan mengelola master jenis layanan | `4030501` |
 | `3001` | Data tidak ditemukan (juga objek terlarang dan 405, KU-03) | `4040001` |
@@ -39,6 +40,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3006` baru | Kunci idempotensi dipakai dengan isi berbeda | `4090002` |
 | `3101`–`3106` baru | Akun dan HR, urutan sama | `4090101`–`4090106` |
 | `3110`–`3116` baru | Registrasi dan dokumen korporat, urutan sama | `4090110`–`4090116` |
+| `3117`–`3120` baru | Pemulihan akses HR korporat (A32-T13b), urutan sama | `4090117`–`4090120` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |
