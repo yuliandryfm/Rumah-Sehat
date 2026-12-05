@@ -1074,6 +1074,17 @@ else
   gagal "keycloak-provider" "infra/keycloak/providers/rs-wa-otp/pom.xml (A32-T1) tidak ada"
 fi
 
+# --- Langkah 4c: Test unit penjaga penerapan realm Keycloak (TD-226, KEPUTUSAN-884; persetujuan user di terminal
+# 2026-12-04, dipasang ulang atas persetujuan user di terminal 2026-12-05) ---
+# Python stdlib saja dengan Admin tiruan, tanpa Docker dan tanpa jaringan (< 1 detik): pra-impor menolak berkas
+# realm korporat yang terbuka, pasca-impor menutup realm yang berbeda/tak terbaca dan hanya pasca-impor yang
+# membuka korporat. Tanpa cache sidik karena murah. Hilangnya berkas test GAGAL.
+if [ -f infra/keycloak/test/test_keycloak_deploy_guard.py ]; then
+  jalankan "keycloak-penjaga-realm" python3 -I -B infra/keycloak/test/test_keycloak_deploy_guard.py
+else
+  gagal "keycloak-penjaga-realm" "infra/keycloak/test/test_keycloak_deploy_guard.py (TD-226) tidak ada"
+fi
+
 # --- Langkah 5: Web (§6 butir 5) ---
 # F1-T39: workspace pnpm di web/ (Node 26, pnpm 12.21.0, TypeScript ketat, ESLint, Vitest). Versi dipin di
 # web/package.json dan docs/sources.md (SRC-500 s.d. SRC-509). Begitu web/ ada, semua langkah wajib lulus.
