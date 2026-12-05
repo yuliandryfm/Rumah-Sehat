@@ -116,14 +116,54 @@ describe("aksi Verifikator J3 (P9, K-15)", () => {
     }
   });
 
-  test("negatif pemisahan tugas: verified_by_me → Setujui nonaktif dengan alasan, juga sesudah bukti dibuka", async () => {
+  test("negatif pemisahan tugas: verified_by_me atau recorded_by_me → Buka bukti dan Setujui nonaktif dengan alasan, URL bukti tidak diminta", async () => {
+    for (const [o, d] of [[{ verified_by_me: true }, {}], [{}, { recorded_by_me: true }]] as const) {
+      const buktiUrl = vi.fn(() => klienUji().buktiUrl(ID));
+      const { panel } = await buka({ detail: () => ok(terverifikasiJ3(o, d)), buktiUrl });
+      const tombolBukti = within(panel).getByRole<HTMLButtonElement>("button", { name: "Buka bukti kewenangan" });
+      expect(tombolBukti.disabled).toBe(true);
+      expect(alasanDari(tombolBukti)).toBe("Permintaan ini tidak dapat Anda proses (pemisahan tugas)");
+      fireEvent.click(tombolBukti);
+      fireEvent.click(within(panel).getByLabelText("Nama pada bukti kewenangan cocok dengan penerima telepon balik"));
+      expect(buktiUrl).not.toHaveBeenCalled();
+      expect(within(panel).queryByRole("link", { name: /bukti kewenangan/ })).toBeNull();
+      expect(tombolSetujui(panel).disabled).toBe(true);
+      expect(alasanDari(tombolSetujui(panel))).toBe("Permintaan ini tidak dapat Anda proses (pemisahan tugas)");
+      cleanup();
+    }
     const { panel } = await buka({ detail: () => ok(terverifikasiJ3({ verified_by_me: true })) });
     expect(within(panel).getByText("Diverifikasi lewat J3 oleh Layanan Pelanggan (oleh Anda)")).toBeTruthy();
+  });
+
+  test("negatif kedaluwarsa: URL bukti kedaluwarsa → Setujui nonaktif lagi sampai bukti dibuka ulang", async () => {
+    const setujui = vi.fn(() => ok(null));
+    const { panel } = await buka({
+      detail: () => ok(terverifikasiJ3()),
+      buktiUrl: () => ok({ url: URL_BUKTI, expires_at: new Date(Date.now() + 300).toISOString(), mime_type: "image/png", size_bytes: 1 }),
+      setujui,
+    });
     fireEvent.click(within(panel).getByRole("button", { name: "Buka bukti kewenangan" }));
     await within(panel).findByRole("link", { name: /bukti kewenangan/ });
     fireEvent.click(within(panel).getByLabelText("Nama pada bukti kewenangan cocok dengan penerima telepon balik"));
+    expect(tombolSetujui(panel).disabled).toBe(false);
+    await waitFor(() => { expect(tombolSetujui(panel).disabled).toBe(true); }, { timeout: 2000 });
+    expect(alasanDari(tombolSetujui(panel))).toBe(TEKS_NONAKTIF_SETUJUI);
+    expect(within(panel).queryByRole("link", { name: /bukti kewenangan/ })).toBeNull();
+    fireEvent.click(tombolSetujui(panel));
+    expect(setujui).not.toHaveBeenCalled();
+  });
+
+  test("negatif pemisahan tugas: recorded_by_me (pencatat permintaan) → Setujui nonaktif dengan alasan, J3 dan J1", async () => {
+    const { panel } = await buka({ detail: () => ok(terverifikasiJ3({}, { recorded_by_me: true })) });
     expect(tombolSetujui(panel).disabled).toBe(true);
     expect(alasanDari(tombolSetujui(panel))).toBe("Permintaan ini tidak dapat Anda proses (pemisahan tugas)");
+    cleanup();
+    const setujui = vi.fn(() => ok(null));
+    const p2 = (await buka({ detail: () => ok(detail({ status: "verified", recorded_by_me: true, verifications: [verifikasi({ route: "j1" })] })), setujui })).panel;
+    expect(tombolSetujui(p2).disabled).toBe(true);
+    expect(alasanDari(tombolSetujui(p2))).toBe("Permintaan ini tidak dapat Anda proses (pemisahan tugas)");
+    fireEvent.click(tombolSetujui(p2));
+    expect(setujui).not.toHaveBeenCalled();
   });
 
   test("422 persetujuan → pesan bukti kewenangan", async () => {

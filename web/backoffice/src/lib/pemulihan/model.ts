@@ -378,6 +378,17 @@ export function alasanNonaktifSetujui(d: DetailPemulihan, buktiDibuka: boolean, 
   return null;
 }
 
+/**
+ * Alasan "Buka bukti kewenangan" nonaktif: pemanggil pemverifikasi dasar atau pencatat permintaan (pemisahan tugas)
+ * tidak dapat menyetujui, jadi tidak perlu membuka berkas identitas/kewenangan (minimisasi akses, ADR-018). `null` =
+ * aktif. Penolakan server untuk `proof_url` dicatat sebagai TD-321.
+ */
+export function alasanNonaktifBukti(d: DetailPemulihan): string | null {
+  const dasar = verifikasiDasar(d);
+  if (dasar === null) return TEKS.statusBerubah;
+  return dasar.verified_by_me || d.recorded_by_me ? TEKS.pemisahanTugas : null;
+}
+
 /** "Batalkan" tersedia untuk Layanan Pelanggan dan Verifikator pada status terbuka, termasuk `approved`. */
 export function bolehBatalkan(status: StatusPemulihan): boolean {
   return STATUS_TERBUKA.includes(status);

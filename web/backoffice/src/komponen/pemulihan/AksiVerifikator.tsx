@@ -7,6 +7,7 @@ import {
   ALASAN_TOLAK,
   LABEL_JALUR,
   aksiVerifikator,
+  alasanNonaktifBukti,
   alasanNonaktifSetujui,
   verifikasiDasar,
   type AlasanTolak,
@@ -63,7 +64,14 @@ export function AksiVerifikator({ detail: d, api, sibuk, jalankan, onGagal }: Ak
             <>
               <p>Penerima telepon balik: {dasar.contact_name ?? "-"}</p>
               {aksi.bukti ? (
-                <TautanBukti api={api} requestId={d.request_id} onDibuka={() => { setBuktiDibuka(true); }} onGagal={onGagal} />
+                <TautanBukti
+                  api={api}
+                  requestId={d.request_id}
+                  alasanNonaktif={alasanNonaktifBukti(d)}
+                  onDibuka={() => { setBuktiDibuka(true); }}
+                  onKedaluwarsa={() => { setBuktiDibuka(false); }}
+                  onGagal={onGagal}
+                />
               ) : null}
               <Checkbox
                 label="Nama pada bukti kewenangan cocok dengan penerima telepon balik"
