@@ -1,0 +1,11 @@
+node_modules/
+.next/
+dist/
+dist-gallery/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+next-env.d.ts
+pnpm-lock.yaml
+packages/api-client/src/generated/

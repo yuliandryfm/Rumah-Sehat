@@ -1258,5 +1258,6 @@ Keputusan: **Diajukan, menunggu persetujuan user** atas isi §2–§5 dan jawaba
 | TD-374 | A32-T14 P4 review kode (catatan 3): `check_reset_body` membandingkan email dengan snapshot yang sama dengan sumber salinannya, sehingga tautologis di jalur normal (hanya penjaga regresi). | Code-reviewer A32-T14 P4 | Terbuka |
 | TD-375 | A32-T14 P4 review kode (catatan 4): email kosong/hilang di Keycloak membuat reset ditolak permanen sebagai `IdpBindingMismatch`; kode alasan menyesatkan operator, perlu refusal tersendiri. | Code-reviewer A32-T14 P4 | Terbuka |
 | TD-376 | A32-T14 P4 review kode (catatan 5): belum dipastikan ada test eksplisit `reset_gate`/`reset_diff` untuk retry setelah PUT sukses dan logout gagal (`before` sudah memuat `rs_wa_reset_pending` niat yang sama). | Code-reviewer A32-T14 P4 | Terbuka |
+| TD-410 | Prettier langkah 2 (KEPUTUSAN-1280): jalankan `pnpm format` di `web/` (±159 berkas) setelah CR-047 Paket 3 dan A32-T15 P10/P11 merge, lalu tambah langkah `web-format` (`pnpm run format:check`) di `scripts/verify.sh` (persetujuan user di terminal). | Orkestrator | Terbuka |
 
 _Belum ada._
