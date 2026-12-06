@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienPesanan, type DetailPesanan as Detail, type Gagal, type KlienPesanan } from "../../lib/pesanan/klien.ts";
-import { labelLokasi, labelStatusPesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
+import { formatRupiah } from "../../lib/katalog/model.ts";
+import { labelBarisPajak, labelLokasi, labelStatusPesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 
 export interface DetailPesananProps {
@@ -19,7 +20,7 @@ export interface DetailPesananProps {
 
 /**
  * Detail pesanan (brief web korporat KR-26, CR-047 Paket 2): status, ringkasan (paket, rekanan, lokasi, jumlah
- * peserta), dan linimasa status. Pesanan perusahaan lain, termasuk dengan mengganti ID di URL, tampil sama persis
+ * peserta), rincian harga terkunci (CR-047 Paket 3, AB-81), dan linimasa status. Pesanan perusahaan lain, termasuk dengan mengganti ID di URL, tampil sama persis
  * dengan pesanan yang tidak ada: "Data tidak ditemukan" (KR-14, US-1904 AC3, KU-03). Nomor pesanan, panel
  * "Langkah berikutnya", dan tab invoice/peserta/jadwal/rekap belum ada karena data dan halamannya belum ada (TD-351).
  */
@@ -95,6 +96,38 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
         <dt>Dipesan</dt>
         <dd>{formatWib(data.created_at)}</dd>
       </dl>
+      {data.price === null || data.price === undefined ? null : (
+        <>
+          <h2>Rincian harga</h2>
+          <table className="kp-tabel">
+            <caption>Harga terkunci saat konfirmasi ({formatWib(data.price.priced_at)})</caption>
+            <tbody>
+              <tr>
+                <th scope="row">Harga per peserta</th>
+                <td>{formatRupiah(data.price.unit_price_idr)}</td>
+              </tr>
+              <tr>
+                <th scope="row">Jumlah ditagih</th>
+                <td>{teksJumlahPeserta(data.price.billed_participants)}</td>
+              </tr>
+              <tr>
+                <th scope="row">Subtotal</th>
+                <td>{formatRupiah(data.price.subtotal_idr)}</td>
+              </tr>
+              <tr>
+                <th scope="row">{labelBarisPajak(data.price.tax_treatment, data.price.tax_rate_bp)}</th>
+                <td>{formatRupiah(data.price.tax_idr)}</td>
+              </tr>
+              <tr>
+                <th scope="row">Total</th>
+                <td>
+                  <strong>{formatRupiah(data.price.total_idr)}</strong>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </>
+      )}
       <h2>Riwayat status</h2>
       <ol className="kp-linimasa" aria-label="Riwayat status pesanan">
         {data.status_history.map((r, i) => {

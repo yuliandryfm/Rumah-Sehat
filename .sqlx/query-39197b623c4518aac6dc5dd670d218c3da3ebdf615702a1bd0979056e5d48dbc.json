@@ -1,0 +1,137 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.priced_at, l.unit_price_idr, l.min_participants, l.billed_participants, l.subtotal_idr,\n                  l.tax_treatment, l.tax_rate_bp, l.tax_base_idr, l.tax_idr, l.total_idr\n           FROM app.corporate_order_price_lock l\n           JOIN app.corporate_order o ON o.id = l.corporate_order_id\n           WHERE l.corporate_order_id = $1 AND o.corporate_client_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "priced_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "priced_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "unit_price_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "unit_price_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "min_participants",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "min_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "billed_participants",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "billed_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "subtotal_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "subtotal_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "tax_treatment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "tax_treatment"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "tax_rate_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "tax_rate_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "tax_base_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "tax_base_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "tax_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "tax_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "total_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "39197b623c4518aac6dc5dd670d218c3da3ebdf615702a1bd0979056e5d48dbc"
+}

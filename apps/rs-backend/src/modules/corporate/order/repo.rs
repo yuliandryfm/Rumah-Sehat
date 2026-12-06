@@ -44,6 +44,10 @@ pub(super) struct OrderRow {
     pub(super) onsite_address: Option<String>,
     pub(super) participant_count: i32,
     pub(super) status: String,
+    /// Nama paket dan rekanan yang disalin saat konfirmasi (harga terkunci, TD-353); `None` hanya untuk pesanan tanpa
+    /// harga terkunci (tidak dibuat jalur produksi; nama dibaca dari master).
+    pub(super) locked_service_name: Option<String>,
+    pub(super) locked_partner_name: Option<String>,
 }
 
 /// Satu baris riwayat status untuk linimasa HR (tanpa pelaku dan catatan).
@@ -63,10 +67,12 @@ pub(super) async fn list_orders(
     sqlx::query_as!(
         OrderRow,
         r#"SELECT o.id, o.created_at, o.partner_service_offer_id, o.location_kind, o.onsite_address,
-                  o.participant_count, s.status
+                  o.participant_count, s.status,
+                  l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?"
            FROM app.corporate_order o
            JOIN app.corporate_order_state s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
+           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
            WHERE o.corporate_client_id = $1
              AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (o.created_at, o.id) < ($2, $3))
            ORDER BY o.created_at DESC, o.id DESC
@@ -102,10 +108,12 @@ pub(super) async fn find_order(
     sqlx::query_as!(
         OrderRow,
         r#"SELECT o.id, o.created_at, o.partner_service_offer_id, o.location_kind, o.onsite_address,
-                  o.participant_count, s.status
+                  o.participant_count, s.status,
+                  l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?"
            FROM app.corporate_order o
            JOIN app.corporate_order_state s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
+           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
            WHERE o.id = $1 AND o.corporate_client_id = $2"#,
         order_id,
         client_id,
@@ -283,4 +291,191 @@ impl StatusStore<CorporateOrderStatus> for OrderStatusStore<'_> {
         .rows_affected();
         Ok(n == 1)
     }
+}
+
+// ---------------------------------------------------------------- konfirmasi pesanan (CR-047 Paket 3)
+
+/// Pesanan baru (baris `corporate_order`, US-1906 AC1). Tenant dan pembuat dari sesi HR, bukan dari permintaan.
+pub(super) struct NewOrder<'a> {
+    pub(super) id: Uuid,
+    pub(super) created_by: Uuid,
+    pub(super) corporate_client_id: Uuid,
+    pub(super) partner_service_offer_id: Uuid,
+    pub(super) partner_id: Uuid,
+    pub(super) location_kind: &'static str,
+    pub(super) onsite_address: Option<&'a str>,
+    pub(super) participant_count: i32,
+}
+
+/// Menyisipkan baris pesanan di transaksi konfirmasi.
+pub(super) async fn insert_order(
+    conn: &mut PgConnection,
+    o: &NewOrder<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, \
+                                          location_kind, onsite_address, participant_count) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        o.id,
+        o.created_by,
+        o.corporate_client_id,
+        o.partner_service_offer_id,
+        o.partner_id,
+        o.location_kind,
+        o.onsite_address,
+        o.participant_count,
+    )
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+/// Harga terkunci satu pesanan (`corporate_order_price_lock`, AB-81, KEPUTUSAN-1145): ID baris harga, margin, dan
+/// tarif beserta nilainya (DD §0.8 butir 4).
+pub(super) struct NewPriceLock<'a> {
+    pub(super) id: Uuid,
+    pub(super) created_by: Uuid,
+    pub(super) corporate_order_id: Uuid,
+    pub(super) quote_id: Uuid,
+    pub(super) priced_at: OffsetDateTime,
+    pub(super) partner_service_offer_id: Uuid,
+    pub(super) partner_id: Uuid,
+    pub(super) service_name: &'a str,
+    pub(super) partner_name: &'a str,
+    pub(super) partner_service_price_id: Uuid,
+    pub(super) partner_unit_price_idr: i64,
+    pub(super) margin_rule_id: Uuid,
+    pub(super) margin_type: &'static str,
+    pub(super) margin_percent_bp: Option<i32>,
+    pub(super) margin_fixed_idr: Option<i64>,
+    pub(super) unit_margin_idr: i64,
+    pub(super) unit_price_idr: i64,
+    pub(super) min_participants: i32,
+    pub(super) max_participants: i32,
+    pub(super) billed_participants: i32,
+    pub(super) subtotal_idr: i64,
+    pub(super) tax_treatment: &'static str,
+    pub(super) tax_rate_id: Uuid,
+    pub(super) tax_rate_bp: i32,
+    pub(super) tax_base_idr: i64,
+    pub(super) tax_idr: i64,
+    pub(super) partner_tax_idr: i64,
+    pub(super) platform_tax_idr: i64,
+    pub(super) total_idr: i64,
+}
+
+/// Nama constraint unik `quote_id` (KU-05): pelanggarannya = konfirmasi ganda yang bersaing.
+pub(super) const QUOTE_ID_UNIQUE: &str = "uq_co_price_lock_quote_id";
+
+/// Menyisipkan harga terkunci di transaksi konfirmasi. `quote_id` yang sudah dipakai = galat database dengan
+/// constraint [`QUOTE_ID_UNIQUE`] (transaksi pemanggil batal).
+pub(super) async fn insert_price_lock(
+    conn: &mut PgConnection,
+    l: &NewPriceLock<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.corporate_order_price_lock \
+             (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, \
+              service_name, partner_name, partner_service_price_id, partner_unit_price_idr, margin_rule_id, \
+              margin_type, margin_percent_bp, margin_fixed_idr, unit_margin_idr, unit_price_idr, min_participants, \
+              max_participants, billed_participants, subtotal_idr, tax_treatment, tax_rate_id, tax_rate_bp, \
+              tax_base_idr, tax_idr, partner_tax_idr, platform_tax_idr, total_idr) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, \
+                 $22, $23, $24, $25, $26, $27, $28, $29)",
+        l.id,
+        l.created_by,
+        l.corporate_order_id,
+        l.quote_id,
+        l.priced_at,
+        l.partner_service_offer_id,
+        l.partner_id,
+        l.service_name,
+        l.partner_name,
+        l.partner_service_price_id,
+        l.partner_unit_price_idr,
+        l.margin_rule_id,
+        l.margin_type,
+        l.margin_percent_bp,
+        l.margin_fixed_idr,
+        l.unit_margin_idr,
+        l.unit_price_idr,
+        l.min_participants,
+        l.max_participants,
+        l.billed_participants,
+        l.subtotal_idr,
+        l.tax_treatment,
+        l.tax_rate_id,
+        l.tax_rate_bp,
+        l.tax_base_idr,
+        l.tax_idr,
+        l.partner_tax_idr,
+        l.platform_tax_idr,
+        l.total_idr,
+    )
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+/// Pesanan yang sudah dibuat dengan satu `quote_id` (perusahaan mana pun; hanya untuk keputusan ulangan/konflik KU-05,
+/// isinya tidak pernah dikirim ke pemanggil perusahaan lain).
+pub(super) struct QuoteUse {
+    pub(super) corporate_order_id: Uuid,
+    pub(super) corporate_client_id: Uuid,
+    pub(super) partner_service_offer_id: Uuid,
+    pub(super) location_kind: String,
+    pub(super) onsite_address: Option<String>,
+    pub(super) participant_count: i32,
+}
+
+/// Pesanan yang memakai `quote_id`, bila ada.
+pub(super) async fn order_by_quote(
+    pool: &PgPool,
+    quote_id: Uuid,
+) -> Result<Option<QuoteUse>, sqlx::Error> {
+    sqlx::query_as!(
+        QuoteUse,
+        r#"SELECT o.id AS corporate_order_id, o.corporate_client_id, o.partner_service_offer_id, o.location_kind,
+                  o.onsite_address, o.participant_count
+           FROM app.corporate_order_price_lock l
+           JOIN app.corporate_order o ON o.id = l.corporate_order_id
+           WHERE l.quote_id = $1"#,
+        quote_id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Rincian harga terkunci untuk HR (tanpa harga rekanan, margin, dan pembagian PPN; AB-13).
+pub(super) struct LockedPriceRow {
+    pub(super) priced_at: OffsetDateTime,
+    pub(super) unit_price_idr: i64,
+    pub(super) min_participants: i32,
+    pub(super) billed_participants: i32,
+    pub(super) subtotal_idr: i64,
+    pub(super) tax_treatment: String,
+    pub(super) tax_rate_bp: i32,
+    pub(super) tax_base_idr: i64,
+    pub(super) tax_idr: i64,
+    pub(super) total_idr: i64,
+}
+
+/// Harga terkunci pesanan `order_id` milik perusahaan `client_id` (selain itu `None`).
+pub(super) async fn locked_price(
+    pool: &PgPool,
+    client_id: Uuid,
+    order_id: Uuid,
+) -> Result<Option<LockedPriceRow>, sqlx::Error> {
+    sqlx::query_as!(
+        LockedPriceRow,
+        r#"SELECT l.priced_at, l.unit_price_idr, l.min_participants, l.billed_participants, l.subtotal_idr,
+                  l.tax_treatment, l.tax_rate_bp, l.tax_base_idr, l.tax_idr, l.total_idr
+           FROM app.corporate_order_price_lock l
+           JOIN app.corporate_order o ON o.id = l.corporate_order_id
+           WHERE l.corporate_order_id = $1 AND o.corporate_client_id = $2"#,
+        order_id,
+        client_id,
+    )
+    .fetch_optional(pool)
+    .await
 }

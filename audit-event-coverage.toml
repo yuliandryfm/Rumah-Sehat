@@ -304,3 +304,13 @@ tests = [
   "apps/rs-backend/tests/corporate_access_recovery_staff.rs::worker_cancels_with_precondition_failed_when_the_membership_changed",
   "apps/rs-backend/tests/corporate_access_recovery_staff.rs::sweeper_expires_unapproved_requests_and_purges_old_tokens_with_the_flag_off",
 ]
+
+# Konfirmasi pesanan korporat oleh HR (CR-047 Paket 3, US-1906 AC2): E-09 pembuatan pesanan berstatus Menunggu
+# pembayaran beserta harga terkunci, dalam transaksi yang sama dengan pesanan, status v1, proyeksi, dan harga terkunci
+# (TD-352). Hanya kode, jumlah, dan ID; tanpa alamat pelaksanaan, nama paket, atau nama rekanan.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/order/confirm.rs"
+codes = ["E09"]
+tests = [
+  "apps/rs-backend/tests/corporate_order_confirm.rs::hr_quotes_then_confirms_one_order_with_locked_price_and_audit",
+]

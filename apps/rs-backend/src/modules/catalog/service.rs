@@ -858,13 +858,20 @@ pub(super) async fn corporate_quote(
     let tax_rate_id = rate
         .map(|r| r.id)
         .ok_or_else(|| internal("tax_rate_missing_after_amounts"))?;
+    let package_kind =
+        PackageKind::parse(&row.package_kind).ok_or_else(|| internal("package_kind_invalid"))?;
     Ok(CorporateQuote {
         at: row.at,
         offer_id: row.offer_id,
         partner_id: row.partner_id,
         service_type_id: row.service_type_id,
+        service_name: row.service_name,
+        package_kind,
+        partner_name: row.partner_name,
+        onsite_available: row.onsite_available,
         partner_service_price_id: row.price_id,
         margin_rule_id: row.margin_rule_id,
+        margin: margin.into(),
         tax_rate_id,
         tax_treatment: amounts.tax_treatment,
         tax_rate_bp: amounts.rate_bp,

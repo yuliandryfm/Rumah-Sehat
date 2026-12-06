@@ -558,6 +558,12 @@ pub(super) struct CorporateQuoteRow {
     pub(super) offer_id: Uuid,
     pub(super) partner_id: Uuid,
     pub(super) service_type_id: Uuid,
+    /// Nama jenis layanan dan rekanan saat ringkasan (disalin ke harga terkunci, CR-047 Paket 3, TD-353).
+    pub(super) service_name: String,
+    pub(super) package_kind: String,
+    pub(super) partner_name: String,
+    /// Rekanan dapat melaksanakan di kantor perusahaan (US-1906 AC1 lokasi on-site).
+    pub(super) onsite_available: bool,
     pub(super) tax_treatment: Option<String>,
     pub(super) price_id: Uuid,
     pub(super) partner_price_idr: i64,
@@ -597,6 +603,10 @@ pub(super) async fn corporate_quote_row(
                   o.id AS offer_id,
                   p.id AS partner_id,
                   st.id AS service_type_id,
+                  st.name AS service_name,
+                  st.package_kind AS "package_kind!",
+                  p.display_name AS partner_name,
+                  o.onsite_available,
                   st.tax_treatment,
                   pr.id AS "price_id!",
                   pr.price_idr AS "partner_price_idr!",

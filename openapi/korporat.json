@@ -1149,12 +1149,138 @@
         ]
       }
     },
+    "/v1/corporate/order-quotes": {
+      "post": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah ditagih (minimal paket bila dipesan\nkurang), PPN sebagai baris terpisah, dan total. Tidak menyimpan apa pun; harga dikunci saat konfirmasi.",
+        "operationId": "corporate_order_quote",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateOrderQuoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ringkasan pesanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderQuoteEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Paket tidak ada atau tidak tersedia untuk perusahaan (termasuk paket yang belum siap dijual).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (paket, lokasi tidak tersedia untuk paket, alamat, jumlah peserta) atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/orders": {
       "get": {
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80). Tanpa harga: harga terkunci\nditambahkan saat alur konfirmasi pesanan tersedia.",
+        "summary": "Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80). Tanpa harga: harga terkunci ada di\ndetail pesanan.",
         "operationId": "corporate_order_list",
         "parameters": [
           {
@@ -1236,6 +1362,140 @@
             "bearer": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Konfirmasi pesanan (US-1906 AC2-AC4): menghitung ulang ringkasan, membuat pesanan berstatus Menunggu pembayaran,\ndan mengunci harganya dalam satu transaksi beraudit. Kiriman ulang dengan `quote_id` dan isian yang sama\nmengembalikan pesanan yang sama (`200`, KU-05).",
+        "operationId": "corporate_order_confirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateOrderConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kiriman ulang: pesanan yang sudah dibuat dengan `quote_id` ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderEnvelope"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Pesanan dibuat dengan harga terkunci.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Paket tidak ada atau tidak lagi tersedia untuk perusahaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3123: harga, pajak, atau ketersediaan berubah sejak ringkasan; tinjau ringkasan terbaru. 3006: `quote_id` sudah dipakai dengan isian berbeda. 3005: status pesanan sedang diubah bersamaan; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (rujukan atau versi ringkasan, paket, lokasi, alamat, jumlah peserta) atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v1/corporate/orders/{corporate_order_id}": {
@@ -1243,7 +1503,7 @@
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Detail satu pesanan perusahaan Anda: ringkasan dan linimasa status. Pesanan perusahaan lain dijawab sama dengan\npesanan yang tidak ada (US-1904 AC3, KU-03).",
+        "summary": "Detail satu pesanan perusahaan Anda: ringkasan, harga terkunci saat konfirmasi, dan linimasa status. Pesanan perusahaan lain dijawab sama dengan\npesanan yang tidak ada (US-1904 AC3, KU-03).",
         "operationId": "corporate_order_get",
         "parameters": [
           {
@@ -1609,6 +1869,66 @@
           }
         }
       },
+      "CorporateOrderConfirmRequest": {
+        "type": "object",
+        "description": "Isian konfirmasi pesanan (US-1906 AC2-AC4): isian ringkasan yang sama ditambah rujukan dan versi ringkasan yang\ndisetujui HR.",
+        "required": [
+          "quote_id",
+          "quote_version",
+          "catalog_item_id",
+          "location_kind",
+          "participant_count"
+        ],
+        "properties": {
+          "catalog_item_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "location_kind": {
+            "$ref": "#/components/schemas/CorporateOrderLocationDto"
+          },
+          "onsite_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alamat pelaksanaan, wajib untuk `onsite` dan tidak diisi untuk `partner_site`."
+          },
+          "participant_count": {
+            "type": "integer",
+            "format": "int32",
+            "example": 25,
+            "maximum": 100000,
+            "minimum": 1
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "`quote_id` dari ringkasan. Konfirmasi ulang dengan `quote_id` dan isian yang sama tidak membuat pesanan kedua\n(KU-05); isian berbeda ditolak `3006`.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8058"
+          },
+          "quote_version": {
+            "type": "string",
+            "description": "`quote_version` dari ringkasan. Berbeda dari ringkasan terkini = `3123` (harga/ketersediaan berubah)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorporateOrderCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons konfirmasi pesanan korporat (pesanan baru).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateOrderDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "CorporateOrderDetailDto": {
         "type": "object",
         "description": "Detail pesanan: ringkasan, alamat on-site, dan linimasa status (versi terlama dulu).",
@@ -1664,6 +1984,17 @@
             "type": "string",
             "description": "Nama rekanan pelaksana.",
             "example": "Klinik Sehat Sentosa"
+          },
+          "price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateOrderLockedPriceDto",
+                "description": "Harga yang dikunci saat HR mengonfirmasi (AB-81). Selalu ada untuk pesanan yang dibuat lewat konfirmasi."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "service_name": {
             "type": "string",
@@ -1722,6 +2053,84 @@
           "partner_site"
         ]
       },
+      "CorporateOrderLockedPriceDto": {
+        "type": "object",
+        "description": "Rincian harga yang dikunci saat konfirmasi (US-1906 AC1-AC2, AB-81). PPN sebagai baris terpisah (AB-10a).",
+        "required": [
+          "priced_at",
+          "unit_price_idr",
+          "min_participants",
+          "billed_participants",
+          "subtotal_idr",
+          "tax_treatment",
+          "tax_rate_bp",
+          "tax_base_idr",
+          "tax_idr",
+          "total_idr"
+        ],
+        "properties": {
+          "billed_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah peserta yang ditagih = maks(jumlah dipesan, minimum) (KEPUTUSAN-737).",
+            "example": 25,
+            "minimum": 1
+          },
+          "min_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Peserta minimum paket saat dikunci.",
+            "example": 10,
+            "minimum": 1
+          },
+          "priced_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu harga dihitung (jam server, saat konfirmasi)."
+          },
+          "subtotal_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah ditagih × harga per peserta.",
+            "example": 2750000
+          },
+          "tax_base_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Dasar PPN (0 bila bebas PPN).",
+            "example": 2750000
+          },
+          "tax_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Baris \"Pajak PPN\" dalam Rupiah.",
+            "example": 302500
+          },
+          "tax_rate_bp": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tarif PPN dalam basis poin (100 = 1%), dari pengaturan Keuangan.",
+            "example": 1100,
+            "maximum": 10000,
+            "minimum": 0
+          },
+          "tax_treatment": {
+            "$ref": "#/components/schemas/TaxTreatment"
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Subtotal + PPN.",
+            "example": 3052500
+          },
+          "unit_price_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Harga per peserta dalam Rupiah (KEPUTUSAN-736).",
+            "example": 110000
+          }
+        }
+      },
       "CorporateOrderPageData": {
         "type": "object",
         "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
@@ -1749,6 +2158,189 @@
             "description": "Cursor halaman berikutnya; `null` bila tidak ada."
           }
         }
+      },
+      "CorporateOrderQuoteDto": {
+        "type": "object",
+        "description": "Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah, PPN sebagai baris terpisah, total.",
+        "required": [
+          "quote_id",
+          "quote_version",
+          "priced_at",
+          "catalog_item_id",
+          "service_name",
+          "package_kind",
+          "partner_name",
+          "location_kind",
+          "participant_count",
+          "min_participants",
+          "max_participants",
+          "billed_participants",
+          "billed_at_minimum",
+          "unit_price_idr",
+          "subtotal_idr",
+          "tax_treatment",
+          "tax_rate_bp",
+          "tax_base_idr",
+          "tax_idr",
+          "total_idr"
+        ],
+        "properties": {
+          "billed_at_minimum": {
+            "type": "boolean",
+            "description": "Tagihan memakai peserta minimum karena jumlah dipesan kurang dari minimum (peringatan sebelum konfirmasi)."
+          },
+          "billed_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah yang ditagih = maks(dipesan, minimum) (KEPUTUSAN-737).",
+            "example": 10,
+            "minimum": 1
+          },
+          "catalog_item_id": {
+            "type": "string"
+          },
+          "location_kind": {
+            "$ref": "#/components/schemas/CorporateOrderLocationDto"
+          },
+          "max_participants": {
+            "type": "integer",
+            "format": "int32",
+            "example": 50,
+            "minimum": 1
+          },
+          "min_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Peserta minimum dan maksimum paket.",
+            "example": 10,
+            "minimum": 1
+          },
+          "onsite_address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "package_kind": {
+            "$ref": "#/components/schemas/PackageKind"
+          },
+          "participant_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah peserta yang dipesan.",
+            "example": 8,
+            "minimum": 1
+          },
+          "partner_name": {
+            "type": "string",
+            "example": "Klinik Sehat Sentosa"
+          },
+          "priced_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Rujukan ringkasan, dikirim kembali saat konfirmasi.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8058"
+          },
+          "quote_version": {
+            "type": "string",
+            "description": "Sidik ringkasan (opaque), dikirim kembali saat konfirmasi."
+          },
+          "service_name": {
+            "type": "string",
+            "example": "Paket MCU dasar"
+          },
+          "subtotal_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 1100000
+          },
+          "tax_base_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 1100000
+          },
+          "tax_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Baris \"Pajak PPN\".",
+            "example": 121000
+          },
+          "tax_rate_bp": {
+            "type": "integer",
+            "format": "int32",
+            "example": 1100,
+            "maximum": 10000,
+            "minimum": 0
+          },
+          "tax_treatment": {
+            "$ref": "#/components/schemas/TaxTreatment"
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 1221000
+          },
+          "unit_price_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 110000
+          }
+        }
+      },
+      "CorporateOrderQuoteEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons ringkasan pesanan korporat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateOrderQuoteDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateOrderQuoteRequest": {
+        "type": "object",
+        "description": "Isian ringkasan pesanan (US-1906 AC1). Perusahaan selalu dari sesi; isian lain ditolak.",
+        "required": [
+          "catalog_item_id",
+          "location_kind",
+          "participant_count"
+        ],
+        "properties": {
+          "catalog_item_id": {
+            "type": "string",
+            "description": "`catalog_item_id` paket dari katalog (`GET /v1/corporate/catalog`).",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "location_kind": {
+            "$ref": "#/components/schemas/CorporateOrderLocationDto"
+          },
+          "onsite_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alamat pelaksanaan, wajib untuk `onsite` (1-500 karakter) dan tidak diisi untuk `partner_site`.",
+            "example": "Jl. Jenderal Sudirman Kav. 1, Jakarta Pusat"
+          },
+          "participant_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah peserta (1-100.000; di atas maksimal paket ditolak `3121`).",
+            "example": 25,
+            "maximum": 100000,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
       },
       "CorporateOrderStatusChangeDto": {
         "type": "object",
@@ -2540,6 +3132,14 @@
             "pattern": "^[0-9]{4}$"
           }
         }
+      },
+      "TaxTreatment": {
+        "type": "string",
+        "description": "Perlakuan PPN satu jenis layanan (`service_type.tax_treatment`, CHECK `ck_service_type_tax_treatment`), diatur\nKeuangan (`[KEPUTUSAN-674]`). Kolom kosong (belum ditandai) tidak punya varian di sini: layanan itu tidak dapat\ndipesan (`[KEPUTUSAN-1140]`, keputusan D2). \"Bebas PPN\" berbeda dari tarif 0% (TD-120).",
+        "enum": [
+          "taxable",
+          "exempt"
+        ]
       },
       "VerificationStatusDto": {
         "type": "string",

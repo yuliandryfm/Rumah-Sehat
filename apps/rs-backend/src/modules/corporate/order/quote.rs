@@ -1,0 +1,482 @@
+//! Aturan murni ringkasan dan konfirmasi pesanan korporat tanpa I/O (CR-047 Paket 3, US-1906 AC1-AC4; T1 harga).
+//!
+//! - [`validate`]: isian pesanan (paket, lokasi, alamat on-site, jumlah peserta) diperiksa sebelum database; galat per
+//!   isian (`422`, KU-01).
+//! - [`check_location`]: lokasi on-site hanya untuk paket yang rekanannya dapat on-site (US-1906 AC1; area layanan
+//!   rekanan `[TIDAK DIKETAHUI]` PT-74, AC5, tidak diperiksa).
+//! - [`quote_version`]: sidik ringkasan yang dilihat HR (isian + angka yang ditampilkan + tanda dan tarif PPN). Konfirmasi
+//!   membawa sidik itu; server menghitung ulang di transaksi konfirmasi dan menolak bila berbeda (`409` `3123`, US-1906
+//!   AC4 pola AB-15, KEPUTUSAN-1221). ID baris harga/margin/tarif tidak ikut: HR menyetujui nilai, bukan baris, sehingga
+//!   baris baru bernilai sama tidak memaksa persetujuan ulang; baris yang dikunci tetap baris yang berlaku saat
+//!   konfirmasi (AB-81).
+//! - [`same_request`]: konfirmasi ulang dengan `quote_id` yang sudah dipakai (KU-05) hanya dijawab sebagai ulangan bila
+//!   isiannya sama; selain itu `409` `3006` (KEPUTUSAN-1220).
+
+use super::domain::LocationKind;
+use crate::modules::catalog::api::CorporateQuote;
+use envelope::FieldError;
+use foundation::Uuid;
+
+/// Batas teknis jumlah peserta per pesanan (sama dengan `ck_corporate_order_participant_count`, KEPUTUSAN-576).
+pub(in crate::modules::corporate) const PARTICIPANTS_MAX: i32 = 100_000;
+/// Batas panjang alamat on-site setelah dipangkas (sama dengan `ck_corporate_order_onsite_address_length`).
+const ONSITE_ADDRESS_MAX_CHARS: usize = 500;
+
+/// Isian pesanan mentah dari permintaan (sudah lolos bentuk JSON).
+pub(in crate::modules::corporate) struct RawOrderRequest<'a> {
+    pub(in crate::modules::corporate) offer_id: &'a str,
+    pub(in crate::modules::corporate) location_kind: LocationKind,
+    pub(in crate::modules::corporate) onsite_address: Option<&'a str>,
+    pub(in crate::modules::corporate) participant_count: i32,
+}
+
+/// Isian pesanan yang sah.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::modules::corporate) struct OrderRequest {
+    /// Butir katalog (`partner_service_offer.id`, = `catalog_item_id` katalog HR).
+    pub(in crate::modules::corporate) offer_id: Uuid,
+    pub(in crate::modules::corporate) location: LocationKind,
+    /// Alamat on-site yang sudah dipangkas; selalu ada untuk on-site dan tidak ada untuk di rekanan.
+    pub(in crate::modules::corporate) onsite_address: Option<String>,
+    pub(in crate::modules::corporate) participants: i32,
+}
+
+/// Memeriksa isian pesanan. Semua galat isian dikumpulkan (bukan berhenti di yang pertama).
+pub(in crate::modules::corporate) fn validate(
+    raw: &RawOrderRequest<'_>,
+) -> Result<OrderRequest, Vec<FieldError>> {
+    let mut errors = Vec::new();
+    let offer_id = Uuid::parse_str(raw.offer_id).ok();
+    if offer_id.is_none() {
+        errors.push(FieldError::new(
+            "catalog_item_id",
+            "invalid_format",
+            "Paket tidak valid",
+        ));
+    }
+    let address = raw.onsite_address.map(str::trim).filter(|a| !a.is_empty());
+    let onsite_address = match (raw.location_kind, address) {
+        (LocationKind::Onsite, None) => {
+            errors.push(FieldError::new(
+                "onsite_address",
+                "required",
+                "Isi alamat kantor untuk layanan di kantor perusahaan",
+            ));
+            None
+        }
+        (LocationKind::Onsite, Some(a)) if a.chars().count() > ONSITE_ADDRESS_MAX_CHARS => {
+            errors.push(FieldError::new(
+                "onsite_address",
+                "too_long",
+                "Alamat paling banyak 500 karakter",
+            ));
+            None
+        }
+        (LocationKind::Onsite, Some(a)) if a.chars().any(char::is_control) => {
+            errors.push(FieldError::new(
+                "onsite_address",
+                "invalid_format",
+                "Alamat tidak boleh memuat karakter kontrol",
+            ));
+            None
+        }
+        (LocationKind::Onsite, Some(a)) => Some(a.to_string()),
+        (LocationKind::PartnerSite, Some(_)) => {
+            errors.push(FieldError::new(
+                "onsite_address",
+                "not_allowed",
+                "Alamat hanya diisi untuk layanan di kantor perusahaan",
+            ));
+            None
+        }
+        (LocationKind::PartnerSite, None) => None,
+    };
+    if !(1..=PARTICIPANTS_MAX).contains(&raw.participant_count) {
+        errors.push(FieldError::new(
+            "participant_count",
+            "out_of_range",
+            "Jumlah peserta harus 1 sampai 100.000",
+        ));
+    }
+    match offer_id {
+        Some(offer_id) if errors.is_empty() => Ok(OrderRequest {
+            offer_id,
+            location: raw.location_kind,
+            onsite_address,
+            participants: raw.participant_count,
+        }),
+        _ => Err(errors),
+    }
+}
+
+/// Lokasi on-site hanya untuk paket yang rekanannya dapat melaksanakan di kantor perusahaan (US-1906 AC1, KR-22 "hanya
+/// opsi yang tersedia untuk paket"). Galat isian `location_kind`.
+pub(in crate::modules::corporate) fn check_location(
+    req: &OrderRequest,
+    quote: &CorporateQuote,
+) -> Result<(), FieldError> {
+    if req.location == LocationKind::Onsite && !quote.onsite_available {
+        return Err(FieldError::new(
+            "location_kind",
+            "not_available",
+            "Paket ini tidak tersedia di kantor perusahaan. Pilih di klinik/lab rekanan",
+        ));
+    }
+    Ok(())
+}
+
+fn push_text(bytes: &mut Vec<u8>, s: &str) {
+    // Panjang lebih dulu supaya batas antarisian tidak ambigu.
+    bytes.extend_from_slice(&u64::try_from(s.len()).unwrap_or(u64::MAX).to_be_bytes());
+    bytes.extend_from_slice(s.as_bytes());
+}
+
+/// Sidik ringkasan (64 karakter heksadesimal SHA-256): isian pesanan dan angka yang dilihat HR (harga per peserta,
+/// jumlah ditagih, subtotal, tanda PPN, tarif, dasar, PPN, total). Margin dan harga rekanan tidak ikut sebagai nilai
+/// tersendiri karena sudah tercermin di harga per peserta (AB-13: tidak terlihat HR).
+pub(in crate::modules::corporate) fn quote_version(
+    req: &OrderRequest,
+    quote: &CorporateQuote,
+) -> String {
+    let mut b = Vec::with_capacity(160);
+    b.extend_from_slice(b"rs.corporate_order_quote.v1");
+    b.extend_from_slice(req.offer_id.as_bytes());
+    push_text(&mut b, req.location.as_str());
+    match &req.onsite_address {
+        Some(a) => {
+            b.push(1);
+            push_text(&mut b, a);
+        }
+        None => b.push(0),
+    }
+    b.extend_from_slice(&req.participants.to_be_bytes());
+    b.extend_from_slice(&quote.billed_participants.to_be_bytes());
+    b.extend_from_slice(&quote.unit_price_idr.to_be_bytes());
+    b.extend_from_slice(&quote.subtotal_idr.to_be_bytes());
+    push_text(&mut b, quote.tax_treatment.as_str());
+    b.extend_from_slice(&quote.tax_rate_bp.to_be_bytes());
+    b.extend_from_slice(&quote.tax_base_idr.to_be_bytes());
+    b.extend_from_slice(&quote.ppn.tax_idr.to_be_bytes());
+    b.extend_from_slice(&quote.total_idr.to_be_bytes());
+    crypto::sha256(&b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+
+/// Bentuk sidik ringkasan yang sah (64 heksadesimal huruf kecil); selain itu `422`.
+pub(in crate::modules::corporate) fn is_quote_version(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Isian pesanan yang sudah tersimpan untuk satu `quote_id`.
+pub(in crate::modules::corporate) struct StoredRequest {
+    pub(in crate::modules::corporate) corporate_client_id: Uuid,
+    pub(in crate::modules::corporate) offer_id: Uuid,
+    pub(in crate::modules::corporate) location: Option<LocationKind>,
+    pub(in crate::modules::corporate) onsite_address: Option<String>,
+    pub(in crate::modules::corporate) participants: i32,
+}
+
+/// Konfirmasi ulang sah sebagai ulangan (KU-05) hanya dari perusahaan yang sama dengan isian yang sama.
+pub(in crate::modules::corporate) fn same_request(
+    stored: &StoredRequest,
+    corporate_client_id: Uuid,
+    req: &OrderRequest,
+) -> bool {
+    stored.corporate_client_id == corporate_client_id
+        && stored.offer_id == req.offer_id
+        && stored.location == Some(req.location)
+        && stored.onsite_address == req.onsite_address
+        && stored.participants == req.participants
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::catalog::api::{MarginTerms, PackageKind, PpnSplit, TaxTreatment};
+    use foundation::new_id;
+    use time::OffsetDateTime;
+
+    fn raw<'a>(
+        offer: &'a str,
+        loc: LocationKind,
+        addr: Option<&'a str>,
+        n: i32,
+    ) -> RawOrderRequest<'a> {
+        RawOrderRequest {
+            offer_id: offer,
+            location_kind: loc,
+            onsite_address: addr,
+            participant_count: n,
+        }
+    }
+
+    fn fields(e: Vec<FieldError>) -> Vec<(String, String)> {
+        e.into_iter().map(|f| (f.field, f.code)).collect()
+    }
+
+    fn quote(offer_id: Uuid) -> CorporateQuote {
+        CorporateQuote {
+            at: OffsetDateTime::UNIX_EPOCH,
+            offer_id,
+            partner_id: new_id(),
+            service_type_id: new_id(),
+            service_name: "Paket MCU".into(),
+            package_kind: PackageKind::MassMcu,
+            partner_name: "Klinik".into(),
+            onsite_available: true,
+            partner_service_price_id: new_id(),
+            margin_rule_id: new_id(),
+            margin: MarginTerms::PercentBp(1_000),
+            tax_rate_id: new_id(),
+            tax_treatment: TaxTreatment::Taxable,
+            tax_rate_bp: 1_100,
+            requested_participants: 12,
+            billed_participants: 12,
+            min_participants: 10,
+            max_participants: 50,
+            unit_price_idr: 110_000,
+            partner_unit_price_idr: 100_000,
+            subtotal_idr: 1_320_000,
+            tax_base_idr: 1_320_000,
+            ppn: PpnSplit {
+                tax_idr: 145_200,
+                partner_tax_idr: 132_000,
+                platform_tax_idr: 13_200,
+            },
+            total_idr: 1_465_200,
+        }
+    }
+
+    // trace: US-1906 AC1 (lokasi on-site dengan alamat atau di rekanan, jumlah peserta), KU-01
+    #[test]
+    fn order_input_is_validated_per_field() {
+        let id = new_id().to_string();
+        let ok = validate(&raw(
+            &id,
+            LocationKind::Onsite,
+            Some("  Jl. Kantor 1  "),
+            25,
+        ))
+        .unwrap();
+        assert_eq!(
+            ok.onsite_address.as_deref(),
+            Some("Jl. Kantor 1"),
+            "dipangkas"
+        );
+        assert_eq!(ok.participants, 25);
+        let ok = validate(&raw(&id, LocationKind::PartnerSite, Some("   "), 1)).unwrap();
+        assert_eq!(
+            ok.onsite_address, None,
+            "alamat kosong di rekanan = tidak ada"
+        );
+        assert!(validate(&raw(&id, LocationKind::PartnerSite, None, PARTICIPANTS_MAX)).is_ok());
+
+        let long = "a".repeat(501);
+        let cases: Vec<(RawOrderRequest<'_>, Vec<(&str, &str)>)> = vec![
+            (
+                raw("bukan-uuid", LocationKind::PartnerSite, None, 5),
+                vec![("catalog_item_id", "invalid_format")],
+            ),
+            (
+                raw(&id, LocationKind::Onsite, None, 5),
+                vec![("onsite_address", "required")],
+            ),
+            (
+                raw(&id, LocationKind::Onsite, Some("  \t "), 5),
+                vec![("onsite_address", "required")],
+            ),
+            (
+                raw(&id, LocationKind::Onsite, Some(&long), 5),
+                vec![("onsite_address", "too_long")],
+            ),
+            (
+                raw(&id, LocationKind::Onsite, Some("Jl.\u{0007} Uji"), 5),
+                vec![("onsite_address", "invalid_format")],
+            ),
+            (
+                raw(&id, LocationKind::PartnerSite, Some("Jl. X"), 5),
+                vec![("onsite_address", "not_allowed")],
+            ),
+            (
+                raw(&id, LocationKind::PartnerSite, None, 0),
+                vec![("participant_count", "out_of_range")],
+            ),
+            (
+                raw(&id, LocationKind::PartnerSite, None, PARTICIPANTS_MAX + 1),
+                vec![("participant_count", "out_of_range")],
+            ),
+            (
+                raw("x", LocationKind::Onsite, None, -1),
+                vec![
+                    ("catalog_item_id", "invalid_format"),
+                    ("onsite_address", "required"),
+                    ("participant_count", "out_of_range"),
+                ],
+            ),
+        ];
+        for (input, expected) in cases {
+            let got = fields(validate(&input).unwrap_err());
+            let expected: Vec<(String, String)> = expected
+                .into_iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect();
+            assert_eq!(got, expected);
+        }
+        // Tepat 500 karakter (setelah dipangkas) masih sah.
+        let max = "b".repeat(500);
+        assert!(validate(&raw(&id, LocationKind::Onsite, Some(&max), 5)).is_ok());
+    }
+
+    // trace: US-1906 AC1, KR-22 (on-site hanya bila tersedia untuk paket)
+    #[test]
+    fn onsite_is_refused_when_the_partner_cannot_serve_onsite() {
+        let id = new_id();
+        let mut q = quote(id);
+        let onsite = OrderRequest {
+            offer_id: id,
+            location: LocationKind::Onsite,
+            onsite_address: Some("Jl. Kantor".into()),
+            participants: 12,
+        };
+        let partner_site = OrderRequest {
+            location: LocationKind::PartnerSite,
+            onsite_address: None,
+            ..onsite.clone()
+        };
+        assert!(check_location(&onsite, &q).is_ok());
+        q.onsite_available = false;
+        let e = check_location(&onsite, &q).unwrap_err();
+        assert_eq!(
+            (e.field.as_str(), e.code.as_str()),
+            ("location_kind", "not_available")
+        );
+        assert!(check_location(&partner_site, &q).is_ok());
+    }
+
+    // trace: US-1906 AC4 (harga/tarif berubah = persetujuan ulang), KEPUTUSAN-1221
+    #[test]
+    fn quote_version_changes_with_any_visible_term_or_input_only() {
+        let id = new_id();
+        let req = OrderRequest {
+            offer_id: id,
+            location: LocationKind::Onsite,
+            onsite_address: Some("Jl. Kantor".into()),
+            participants: 12,
+        };
+        let base = quote(id);
+        let v = quote_version(&req, &base);
+        assert!(is_quote_version(&v), "{v}");
+        assert_eq!(v, quote_version(&req, &base.clone()), "deterministik");
+
+        // Baris lain bernilai sama (harga/margin/tarif baru, waktu lain): sidik sama.
+        let mut same_values = base.clone();
+        same_values.partner_service_price_id = new_id();
+        same_values.margin_rule_id = new_id();
+        same_values.tax_rate_id = new_id();
+        same_values.at += time::Duration::hours(1);
+        assert_eq!(v, quote_version(&req, &same_values));
+
+        let mut changed: Vec<CorporateQuote> = Vec::new();
+        let mut c = base.clone();
+        c.unit_price_idr += 1;
+        changed.push(c);
+        let mut c = base.clone();
+        c.tax_rate_bp = 1_200;
+        changed.push(c);
+        let mut c = base.clone();
+        c.tax_treatment = TaxTreatment::Exempt;
+        changed.push(c);
+        let mut c = base.clone();
+        c.ppn.tax_idr += 1;
+        changed.push(c);
+        let mut c = base.clone();
+        c.total_idr += 1;
+        changed.push(c);
+        let mut c = base.clone();
+        c.billed_participants = 13;
+        changed.push(c);
+        let mut c = base.clone();
+        c.subtotal_idr += 1;
+        changed.push(c);
+        let mut c = base.clone();
+        c.tax_base_idr = 0;
+        changed.push(c);
+        for c in &changed {
+            assert_ne!(v, quote_version(&req, c));
+        }
+        let other_inputs = [
+            OrderRequest {
+                participants: 13,
+                ..req.clone()
+            },
+            OrderRequest {
+                onsite_address: Some("Jl. Kantor 2".into()),
+                ..req.clone()
+            },
+            OrderRequest {
+                location: LocationKind::PartnerSite,
+                onsite_address: None,
+                ..req.clone()
+            },
+            OrderRequest {
+                offer_id: new_id(),
+                ..req.clone()
+            },
+        ];
+        for r in &other_inputs {
+            assert_ne!(v, quote_version(r, &base));
+        }
+        assert!(!is_quote_version(&v.to_uppercase()));
+        assert!(!is_quote_version(&v[1..]));
+        assert!(!is_quote_version(""));
+    }
+
+    // trace: US-1906 AC3, KU-05 (ulangan hanya bila perusahaan dan isian sama), KEPUTUSAN-1220
+    #[test]
+    fn replay_requires_the_same_company_and_the_same_input() {
+        let client = new_id();
+        let req = OrderRequest {
+            offer_id: new_id(),
+            location: LocationKind::Onsite,
+            onsite_address: Some("Jl. Kantor".into()),
+            participants: 12,
+        };
+        let stored = StoredRequest {
+            corporate_client_id: client,
+            offer_id: req.offer_id,
+            location: Some(LocationKind::Onsite),
+            onsite_address: Some("Jl. Kantor".into()),
+            participants: 12,
+        };
+        assert!(same_request(&stored, client, &req));
+        assert!(!same_request(&stored, new_id(), &req), "perusahaan lain");
+        for other in [
+            OrderRequest {
+                participants: 11,
+                ..req.clone()
+            },
+            OrderRequest {
+                onsite_address: Some("Jl. Lain".into()),
+                ..req.clone()
+            },
+            OrderRequest {
+                location: LocationKind::PartnerSite,
+                onsite_address: None,
+                ..req.clone()
+            },
+            OrderRequest {
+                offer_id: new_id(),
+                ..req.clone()
+            },
+        ] {
+            assert!(!same_request(&stored, client, &other));
+        }
+        let corrupt = StoredRequest {
+            location: None,
+            ..stored
+        };
+        assert!(!same_request(&corrupt, client, &req));
+    }
+}

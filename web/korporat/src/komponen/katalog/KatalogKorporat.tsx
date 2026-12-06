@@ -1,10 +1,12 @@
 "use client";
 
 import { Alert, Skeleton } from "@rs/ui";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienKatalog, type ButirKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
 import { formatRupiah, kelompokkan, teksLokasi, teksPeserta } from "../../lib/katalog/model.ts";
+import { ruteBuatPesanan } from "../../lib/pesanan/model.ts";
 
 export interface KatalogKorporatProps {
   readonly csrfToken: string;
@@ -63,6 +65,7 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
                 <th scope="col">Rekanan dan lokasi</th>
                 <th scope="col">Harga per peserta</th>
                 <th scope="col">Kapasitas</th>
+                <th scope="col">Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -73,6 +76,11 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
                   <td>{teksLokasi(b)}</td>
                   <td>{formatRupiah(b.unit_price_idr)}</td>
                   <td>{teksPeserta(b)}</td>
+                  <td>
+                    <Link href={ruteBuatPesanan(b.catalog_item_id)} aria-label={`Pesan ${b.service_name} di ${b.partner_name}`}>
+                      Pesan
+                    </Link>
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -35,3 +35,28 @@ export const teksJumlahPeserta = (n: number): string => `${String(n)} orang`;
 
 /** Rute detail pesanan; ID di-encode supaya tidak pernah membentuk jalur lain. */
 export const rutePesanan = (id: string): string => `/pesanan/${encodeURIComponent(id)}`;
+
+/** Rute formulir pesanan untuk satu paket katalog (KR-22); ID di-encode. */
+export const ruteBuatPesanan = (paketId: string): string => `/pesanan/baru?paket=${encodeURIComponent(paketId)}`;
+
+/** Tarif dari basis poin (100 = 1%), misalnya `11%` atau `11,5%`; nilai dari server, tidak ditebak. */
+export function teksTarif(bp: number): string {
+  const utuh = Math.trunc(bp / 100);
+  const sisa = bp % 100;
+  if (sisa === 0) return `${String(utuh)}%`;
+  return `${String(utuh)},${String(sisa).padStart(2, "0").replace(/0$/, "")}%`;
+}
+
+/** Label baris pajak (AB-10a, KEPUTUSAN-675): "Pajak PPN (11%)", atau "Pajak PPN (bebas PPN)" untuk layanan bebas PPN. */
+export function labelBarisPajak(perlakuan: string, tarifBp: number): string {
+  return perlakuan === "exempt" ? "Pajak PPN (bebas PPN)" : `Pajak PPN (${teksTarif(tarifBp)})`;
+}
+
+/** Batas panjang alamat on-site (server: 1-500 karakter). */
+export const PANJANG_ALAMAT_MAKS = 500;
+
+/**
+ * Teks kotak centang syarat pemesanan (KR-23). DUMMY atas keputusan user B (KEPUTUSAN-1224): kalimat netral tanpa
+ * aturan bisnis; wajib diganti teks yang disetujui legal sebelum produksi (TD-381). Satu-satunya tempat teks ini.
+ */
+export const TEKS_SYARAT_PEMESANAN = "Saya menyetujui syarat dan ketentuan pemesanan layanan korporat Ruang Sehat.";

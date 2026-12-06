@@ -1,9 +1,11 @@
-//! DTO pesanan korporat untuk HR (`/v1/corporate/orders*`, `openapi/korporat.json`, CR-047 Paket 2). Tanpa harga:
-//! harga terkunci pesanan dibuat Paket 3 (menunggu D1). Tanpa data pribadi.
+//! DTO pesanan korporat untuk HR (`/v1/corporate/orders*`, `/v1/corporate/order-quotes`, `openapi/korporat.json`;
+//! CR-047 Paket 2 dan 3). Harga yang keluar hanya harga per peserta, jumlah, PPN, dan total; margin, harga rekanan,
+//! dan pembagian PPN tidak pernah ada di respons (AB-13). Tanpa data pribadi.
 
+use super::confirm::QuoteView;
 use super::domain::{CorporateOrderStatus, LocationKind};
-use super::service::{HistoryView, OrderDetailView, OrderView};
-use crate::modules::catalog::api::PackageKind;
+use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderView};
+use crate::modules::catalog::api::{PackageKind, TaxTreatment};
 use crate::modules::corporate::error::CorporateError;
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
@@ -40,13 +42,22 @@ impl From<CorporateOrderStatus> for CorporateOrderStatusDto {
 }
 
 /// Lokasi pelaksanaan.
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum CorporateOrderLocationDto {
     /// Di kantor perusahaan (on-site).
     Onsite,
     /// Di klinik/lab rekanan.
     PartnerSite,
+}
+
+impl From<CorporateOrderLocationDto> for LocationKind {
+    fn from(l: CorporateOrderLocationDto) -> Self {
+        match l {
+            CorporateOrderLocationDto::Onsite => Self::Onsite,
+            CorporateOrderLocationDto::PartnerSite => Self::PartnerSite,
+        }
+    }
 }
 
 impl From<LocationKind> for CorporateOrderLocationDto {
@@ -125,14 +136,147 @@ pub(super) struct CorporateOrderDetailDto {
     /// Jumlah peserta yang dipesan.
     #[schema(minimum = 1, example = 25)]
     participant_count: i32,
+    /// Harga yang dikunci saat HR mengonfirmasi (AB-81). Selalu ada untuk pesanan yang dibuat lewat konfirmasi.
+    price: Option<CorporateOrderLockedPriceDto>,
     /// Linimasa status, terlama dulu.
     status_history: Vec<CorporateOrderStatusChangeDto>,
+}
+
+/// Rincian harga yang dikunci saat konfirmasi (US-1906 AC1-AC2, AB-81). PPN sebagai baris terpisah (AB-10a).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderLockedPriceDto {
+    /// Waktu harga dihitung (jam server, saat konfirmasi).
+    #[schema(format = DateTime)]
+    priced_at: String,
+    /// Harga per peserta dalam Rupiah (KEPUTUSAN-736).
+    #[schema(example = 110000)]
+    unit_price_idr: i64,
+    /// Peserta minimum paket saat dikunci.
+    #[schema(minimum = 1, example = 10)]
+    min_participants: i32,
+    /// Jumlah peserta yang ditagih = maks(jumlah dipesan, minimum) (KEPUTUSAN-737).
+    #[schema(minimum = 1, example = 25)]
+    billed_participants: i32,
+    /// Jumlah ditagih × harga per peserta.
+    #[schema(example = 2750000)]
+    subtotal_idr: i64,
+    tax_treatment: TaxTreatment,
+    /// Tarif PPN dalam basis poin (100 = 1%), dari pengaturan Keuangan.
+    #[schema(minimum = 0, maximum = 10000, example = 1100)]
+    tax_rate_bp: i32,
+    /// Dasar PPN (0 bila bebas PPN).
+    #[schema(example = 2750000)]
+    tax_base_idr: i64,
+    /// Baris "Pajak PPN" dalam Rupiah.
+    #[schema(example = 302500)]
+    tax_idr: i64,
+    /// Subtotal + PPN.
+    #[schema(example = 3052500)]
+    total_idr: i64,
+}
+
+/// Isian ringkasan pesanan (US-1906 AC1). Perusahaan selalu dari sesi; isian lain ditolak.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorporateOrderQuoteRequest {
+    /// `catalog_item_id` paket dari katalog (`GET /v1/corporate/catalog`).
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    pub(super) catalog_item_id: String,
+    pub(super) location_kind: CorporateOrderLocationDto,
+    /// Alamat pelaksanaan, wajib untuk `onsite` (1-500 karakter) dan tidak diisi untuk `partner_site`.
+    #[schema(example = "Jl. Jenderal Sudirman Kav. 1, Jakarta Pusat")]
+    pub(super) onsite_address: Option<String>,
+    /// Jumlah peserta (1-100.000; di atas maksimal paket ditolak `3121`).
+    #[schema(minimum = 1, maximum = 100000, example = 25)]
+    pub(super) participant_count: i32,
+}
+
+/// Isian konfirmasi pesanan (US-1906 AC2-AC4): isian ringkasan yang sama ditambah rujukan dan versi ringkasan yang
+/// disetujui HR.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorporateOrderConfirmRequest {
+    /// `quote_id` dari ringkasan. Konfirmasi ulang dengan `quote_id` dan isian yang sama tidak membuat pesanan kedua
+    /// (KU-05); isian berbeda ditolak `3006`.
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8058")]
+    pub(super) quote_id: String,
+    /// `quote_version` dari ringkasan. Berbeda dari ringkasan terkini = `3123` (harga/ketersediaan berubah).
+    pub(super) quote_version: String,
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    pub(super) catalog_item_id: String,
+    pub(super) location_kind: CorporateOrderLocationDto,
+    /// Alamat pelaksanaan, wajib untuk `onsite` dan tidak diisi untuk `partner_site`.
+    pub(super) onsite_address: Option<String>,
+    #[schema(minimum = 1, maximum = 100000, example = 25)]
+    pub(super) participant_count: i32,
+}
+
+/// Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah, PPN sebagai baris terpisah, total.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderQuoteDto {
+    /// Rujukan ringkasan, dikirim kembali saat konfirmasi.
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8058")]
+    quote_id: String,
+    /// Sidik ringkasan (opaque), dikirim kembali saat konfirmasi.
+    quote_version: String,
+    #[schema(format = DateTime)]
+    priced_at: String,
+    catalog_item_id: String,
+    #[schema(example = "Paket MCU dasar")]
+    service_name: String,
+    package_kind: PackageKind,
+    #[schema(example = "Klinik Sehat Sentosa")]
+    partner_name: String,
+    location_kind: CorporateOrderLocationDto,
+    onsite_address: Option<String>,
+    /// Jumlah peserta yang dipesan.
+    #[schema(minimum = 1, example = 8)]
+    participant_count: i32,
+    /// Peserta minimum dan maksimum paket.
+    #[schema(minimum = 1, example = 10)]
+    min_participants: i32,
+    #[schema(minimum = 1, example = 50)]
+    max_participants: i32,
+    /// Jumlah yang ditagih = maks(dipesan, minimum) (KEPUTUSAN-737).
+    #[schema(minimum = 1, example = 10)]
+    billed_participants: i32,
+    /// Tagihan memakai peserta minimum karena jumlah dipesan kurang dari minimum (peringatan sebelum konfirmasi).
+    billed_at_minimum: bool,
+    #[schema(example = 110000)]
+    unit_price_idr: i64,
+    #[schema(example = 1100000)]
+    subtotal_idr: i64,
+    tax_treatment: TaxTreatment,
+    #[schema(minimum = 0, maximum = 10000, example = 1100)]
+    tax_rate_bp: i32,
+    #[schema(example = 1100000)]
+    tax_base_idr: i64,
+    /// Baris "Pajak PPN".
+    #[schema(example = 121000)]
+    tax_idr: i64,
+    #[schema(example = 1221000)]
+    total_idr: i64,
 }
 
 envelope_schema!(
     /// Bentuk dokumentasi respons detail pesanan korporat.
     CorporateOrderEnvelope {
         data: CorporateOrderDetailDto
+    }
+);
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons ringkasan pesanan korporat.
+    CorporateOrderQuoteEnvelope {
+        data: CorporateOrderQuoteDto
+    }
+);
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons konfirmasi pesanan korporat (pesanan baru).
+    CorporateOrderCreatedEnvelope {
+        data: CorporateOrderDetailDto,
+        created
     }
 );
 
@@ -177,6 +321,10 @@ impl CorporateOrderDetailDto {
             location_kind: o.location_kind.into(),
             onsite_address: o.onsite_address,
             participant_count: o.participant_count,
+            price: v
+                .price
+                .map(CorporateOrderLockedPriceDto::from_view)
+                .transpose()?,
             status_history: v
                 .history
                 .into_iter()
@@ -187,6 +335,52 @@ impl CorporateOrderDetailDto {
                     })
                 })
                 .collect::<Result<_, CorporateError>>()?,
+        })
+    }
+}
+
+impl CorporateOrderLockedPriceDto {
+    fn from_view(p: LockedPriceView) -> Result<Self, CorporateError> {
+        Ok(Self {
+            priced_at: ts(p.priced_at)?,
+            unit_price_idr: p.unit_price_idr,
+            min_participants: p.min_participants,
+            billed_participants: p.billed_participants,
+            subtotal_idr: p.subtotal_idr,
+            tax_treatment: p.tax_treatment,
+            tax_rate_bp: p.tax_rate_bp,
+            tax_base_idr: p.tax_base_idr,
+            tax_idr: p.tax_idr,
+            total_idr: p.total_idr,
+        })
+    }
+}
+
+impl CorporateOrderQuoteDto {
+    pub(super) fn from_view(v: QuoteView) -> Result<Self, CorporateError> {
+        let q = v.quote;
+        Ok(Self {
+            quote_id: v.quote_id.hyphenated().to_string(),
+            quote_version: v.quote_version,
+            priced_at: ts(q.at)?,
+            catalog_item_id: q.offer_id.hyphenated().to_string(),
+            billed_at_minimum: q.requested_participants < q.min_participants,
+            service_name: q.service_name,
+            package_kind: q.package_kind,
+            partner_name: q.partner_name,
+            location_kind: v.request.location.into(),
+            onsite_address: v.request.onsite_address,
+            participant_count: v.request.participants,
+            min_participants: q.min_participants,
+            max_participants: q.max_participants,
+            billed_participants: q.billed_participants,
+            unit_price_idr: q.unit_price_idr,
+            subtotal_idr: q.subtotal_idr,
+            tax_treatment: q.tax_treatment,
+            tax_rate_bp: q.tax_rate_bp,
+            tax_base_idr: q.tax_base_idr,
+            tax_idr: q.ppn.tax_idr,
+            total_idr: q.total_idr,
         })
     }
 }
