@@ -3577,6 +3577,22 @@ def cek_amr_dan_autentikasi_ulang(realm):
         a3 = klaim(t3.json()["access_token"]) if t3 is not None and t3.status == 200 else {}
         periksa(a3.get("amr") == ["pwd", "wa_otp"] and a3.get("auth_time", 0) > a1.get("auth_time", 0),
                 f"[{realm}] {nama}: sesudah kode benar amr [pwd, wa_otp] dengan auth_time baru", f"{a3.get('amr')} {a3.get('auth_time')}")
+    # TD-274 butir 1 (gerbang P7b A32-T15, KEPUTUSAN-1043/1085), negatif: login ulang max_age=0 dengan sesi SSO aktif
+    # (cookie `b` dari login di atas), password benar lalu kode WhatsApp SALAH: tidak ada code= sehingga tidak ada token,
+    # dan halaman kode WhatsApp tetap ditampilkan. Kiriman relay ke-4 untuk user ini (batas 5).
+    time.sleep(1.1)
+    b, v4, r = mulai(realm, browser=b, ekstra={"max_age": "0"})
+    r = ikuti(b, r)
+    if not periksa(k.Page(r.body).form("kc-form-login") is not None and kode_dari(r, realm) is None,
+                   f"[{realm}] max_age=0 dengan sesi SSO aktif: cookie tidak cukup, formulir password diminta (TD-274)"):
+        return
+    r = kirim_password_ulang(b, r, u.password)
+    r = kirim_f2(realm, b, r, kode_f2_salah(realm, u))
+    c4 = kode_dari(r, realm)
+    t4 = tukar_kode(realm, c4, v4) if c4 else None
+    periksa(c4 is None and t4 is None and k.Page(r.body).form("kc-rs-wa-otp-form") is not None,
+            f"[{realm}] max_age=0: kode WhatsApp salah tidak menerbitkan code= maupun token, halaman kode tetap (TD-274)",
+            f"code={'ada' if c4 else 'tidak ada'} token={'HTTP ' + str(t4.status) if t4 is not None else 'tidak ada'}")
 
 
 def cek_verifikasi_email_dulu_wa(realm):

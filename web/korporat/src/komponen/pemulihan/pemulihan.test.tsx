@@ -377,6 +377,26 @@ describe("HalamanPemulihan: login ulang dan niat (P7b)", () => {
     expect(k.jawab).toHaveBeenCalledExactlyOnceWith(ID_A, "confirm");
   });
 
+  // trace: TD-274 butir 1 (KEPUTUSAN-1085), NEGATIF: login ulang ditinggal di halaman kode lalu kembali dengan sesi lama
+  // (subjek sama): niat hanya membuka panel, tidak dieksekusi; klik berikutnya tetap 2008 → panel "Masuk ulang" lagi
+  test("negatif: login ulang ditinggal lalu kembali → niat tidak dieksekusi, klik tetap 2008 dan panel Masuk ulang lagi (TD-274)", async () => {
+    simpanNiat(window.sessionStorage, { request_id: ID_A, response: "confirm", subjek: SUBJEK }, T0);
+    const arahkan = vi.fn();
+    const k = klien({ jawab: vi.fn(() => gagal(401, RC.autentikasiUlang)) });
+    halamanUji(k, { arahkan });
+    const panel = await screen.findByRole("group", { name: "Konfirmasi bahwa Budi Santoso sendiri yang mengajukan permintaan ini?" });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(k.jawab).not.toHaveBeenCalled();
+    fireEvent.click(within(panel).getByRole("button", { name: "Ya, konfirmasi" }));
+    expect(await screen.findByRole("group", { name: "Masuk ulang" })).toBeDefined();
+    expect(k.jawab).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Jawaban Anda tercatat.")).toBeNull();
+    expect(arahkan).not.toHaveBeenCalled();
+    expect(niatTersimpan()).toBeNull();
+  });
+
   test("niat tolak sah membuka panel tolak (juga untuk status Terverifikasi)", async () => {
     simpanNiat(window.sessionStorage, { request_id: ID_B, response: "reject", subjek: SUBJEK }, T0);
     const k = klien();
