@@ -466,6 +466,41 @@ pub(super) async fn active_patient_email(
     .map_err(map_db)
 }
 
+/// Email akun HR korporat yang boleh menerima email aplikasi korporat (CR-047 Paket 4, KEPUTUSAN-1290): jenis
+/// `corporate_admin` realm `korporat`, `active`, belum dihapus lunak dan belum dianonimkan. Satu pernyataan, hanya
+/// SELECT; tidak pernah ditulis ke log.
+pub(super) async fn active_corporate_hr_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<String>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT email FROM app.account \
+          WHERE id = $1 AND idp_realm = 'korporat' AND account_type = 'corporate_admin' \
+            AND deleted_at IS NULL AND status = 'active' AND anonymized_at IS NULL",
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Dari `ids`, akun HR korporat yang memenuhi syarat [`active_corporate_hr_email`] (tanpa membaca alamat), urut ID.
+pub(super) async fn active_corporate_hr_ids(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT id FROM app.account \
+          WHERE id = ANY($1) AND idp_realm = 'korporat' AND account_type = 'corporate_admin' \
+            AND deleted_at IS NULL AND status = 'active' AND anonymized_at IS NULL \
+          ORDER BY id",
+        ids,
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Akun HR korporat aktif dengan email `email` (bentuk ternormalisasi `normalize_hr_email`); hanya baca.
 pub(super) async fn active_corporate_hr_by_email(
     pool: &sqlx::PgPool,

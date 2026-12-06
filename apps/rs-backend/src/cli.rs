@@ -434,6 +434,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let recovery_notice_email = config.notice_email.clone();
     let recovery_cancel_url = config.corporate_recovery_cancel_url.clone();
     let recovery_timings = config.corporate_recovery_timings;
+    let corporate_notification = config.notice_email.clone();
     let expiry = config.registration_expiry;
     let recovery_settings = crate::modules::corporate::api::RecoveryWorkerSettings::new(
         config.corporate_recovery_enabled,
@@ -591,6 +592,38 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 }
             }
         };
+        // Email HR korporat (CR-047 Paket 4, KEPUTUSAN-1292): mati bila NOTICE_EMAIL_FROM, NOTICE_CORPORATE_APP_LINK, atau
+        // NOTICE_SUPPORT_CONTACT tidak diisi (gagal-tertutup, job tetap antre). Antrean terpisah dari email pasien.
+        let corporate_pool_url = directory_url.clone();
+        let corporate_clock = Arc::clone(&clock);
+        let corporate_notification_loop = async move {
+            let Some((cfg, branding)) =
+                corporate_notification.and_then(|c| c.corporate_branding.clone().map(|b| (c, b)))
+            else {
+                tracing::warn!("notification_corporate_worker_disabled");
+                std::future::pending::<()>().await;
+                return;
+            };
+            loop {
+                let started = corporate_notification_worker(
+                    &cfg,
+                    branding.clone(),
+                    &corporate_pool_url,
+                    Arc::clone(&corporate_clock),
+                )
+                .await;
+                match started {
+                    Ok(jobs) => jobs.run(Duration::from_secs(2)).await,
+                    Err(stage) => {
+                        tracing::error!(
+                            stage,
+                            "notification_corporate_worker_start_failed_retrying"
+                        );
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                    }
+                }
+            }
+        };
         // Pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari (KEPUTUSAN-526). Penyapu per akun memakai
         // FOR UPDATE SKIP LOCKED, aman dijalankan semua instans worker.
         let expiry_loop = match PgPoolOptions::new()
@@ -633,6 +666,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = idp_loop => {}
             () = notice_loop => {}
             () = notification_loop => {}
+            () = corporate_notification_loop => {}
             () = expiry_loop => {}
             () = recovery_loop => {}
             () = recovery_notice_loop => {}
@@ -766,6 +800,41 @@ async fn notification_worker(
     let config = worker_config().map_err(|_| "notification_worker_config")?;
     tracing::info!("notification_worker_starting");
     Ok(NotificationJobs::new(
+        pool,
+        Arc::new(directory),
+        Arc::new(sender),
+        branding,
+        clock,
+        config,
+    ))
+}
+
+/// Merakit pekerja email HR korporat (CR-047 Paket 4). Galat = tahap (tanpa nilai rahasia).
+async fn corporate_notification_worker(
+    cfg: &crate::config::NoticeEmailConfig,
+    branding: email_template::Branding,
+    database_url: &Sensitive<String>,
+    clock: Arc<dyn Clock>,
+) -> Result<crate::modules::notification::api::CorporateNotificationJobs, &'static str> {
+    use crate::modules::notification::api::{
+        CorporateHrRecipientDirectory, CorporateNotificationJobs, SesMailSender,
+        corporate_worker_config,
+    };
+    let sender = SesMailSender::new(
+        notice_ses_client(cfg).await?,
+        cfg.from_address.clone(),
+        cfg.from_header(),
+        Arc::clone(&clock),
+    );
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_lazy(database_url.expose())
+        .map_err(|_| "notification_corporate_database_url")?;
+    let directory = CorporateHrRecipientDirectory::new(pool.clone());
+    let config = corporate_worker_config().map_err(|_| "notification_corporate_worker_config")?;
+    tracing::info!("notification_corporate_worker_starting");
+    Ok(CorporateNotificationJobs::new(
         pool,
         Arc::new(directory),
         Arc::new(sender),

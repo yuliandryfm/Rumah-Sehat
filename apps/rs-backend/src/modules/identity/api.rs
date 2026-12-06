@@ -134,6 +134,35 @@ pub async fn patient_notification_email(
         .map(Sensitive::new))
 }
 
+/// Alamat email akun HR korporat `account_id` untuk email aplikasi korporat modul `notification` (CR-047 Paket 4,
+/// US-1909 AC7, KEPUTUSAN-1290); hanya baca. `None` bila akun tidak ada, bukan HR realm `korporat`, terhapus,
+/// dianonimkan, belum/tidak aktif (termasuk `pending_activation`), atau alamatnya bukan bentuk [`normalize_hr_email`]
+/// (gagal-tertutup). Keanggotaan dan status perusahaan diperiksa pemanggil lewat `corporate::api`. Sumbernya
+/// `app.account.email`, bukan email terikat Keycloak ([`bound_email`], khusus pemberitahuan pemulihan akses,
+/// KEPUTUSAN-1025): email ini hanya pemberitahuan tanpa tautan bertoken, isinya dibaca di member area.
+pub async fn corporate_hr_notification_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<Sensitive<String>>, RecipientLookupFailed> {
+    let email = super::idp_repo::active_corporate_hr_email(pool, account_id)
+        .await
+        .map_err(|_| RecipientLookupFailed)?;
+    Ok(email
+        .filter(|e| normalize_hr_email(e).as_deref() == Some(e.as_str()))
+        .map(Sensitive::new))
+}
+
+/// Dari `account_ids`, akun HR korporat yang aktif (syarat sama dengan [`corporate_hr_notification_email`] tanpa
+/// membaca alamat), urut ID; dipakai penjadwal email korporat di transaksi pemanggil.
+pub async fn active_corporate_hr_accounts(
+    conn: &mut sqlx::PgConnection,
+    account_ids: &[Uuid],
+) -> Result<Vec<Uuid>, RecipientLookupFailed> {
+    super::idp_repo::active_corporate_hr_ids(conn, account_ids)
+        .await
+        .map_err(|_| RecipientLookupFailed)
+}
+
 /// Akun HR korporat AKTIF dengan email ternormalisasi `email` untuk pengajuan pemulihan akses (A32-T13, ADR-032
 /// butir 7.3); hanya baca. `None` untuk email tak dikenal, akun belum/tidak aktif, terhapus, atau dianonimkan;
 /// pemanggil menjawab seragam untuk semua kasus itu.

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM app.account WHERE id = ANY($1) AND idp_realm = 'korporat' AND account_type = 'corporate_admin' AND deleted_at IS NULL AND status = 'active' AND anonymized_at IS NULL ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8b08c92705cc3ab46913d0ea7bc44dbaa547c6863194c39c5e02f8a4ea125956"
+}

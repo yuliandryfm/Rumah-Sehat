@@ -19,12 +19,52 @@ fn renders_base_layout_for_every_catalog_entry() {
         let r = render(&n, &Recipient::named("Sari"), &branding());
         assert!(r.html.contains("Halo Sari,"));
         assert!(r.text.starts_with("Halo Sari,"));
-        assert!(r.html.contains("Buka aplikasi Ruang Sehat"));
+        assert!(r.html.contains(n.button_label()));
+        assert!(r.text.contains(&format!(
+            "{}: https://app.example.test/buka",
+            n.button_label()
+        )));
         assert!(r.html.contains("lang=\"id\""));
         assert!(r.html.contains("platform"));
         assert!(r.text.contains("Layanan pelanggan: bantuan@example.test"));
         assert_eq!(r.subject, n.subject());
     }
+}
+
+// trace: US-1909 AC7 (email invoice tanpa lampiran, mengarah ke member area; teks DRAF TD-420)
+#[test]
+fn corporate_invoice_template_points_to_member_area_without_figures() {
+    let n = catalog::corporate_invoice_issued();
+    assert!(catalog::all().contains(&n));
+    let r = render(&n, &Recipient::anonymous(), &branding());
+    assert_eq!(r.subject, "Invoice pesanan layanan korporat sudah terbit");
+    assert_eq!(n.button_label(), "Buka member area korporat");
+    assert!(r.html.contains("Buka member area korporat"));
+    assert!(
+        r.text
+            .contains("Buka member area korporat: https://app.example.test/buka")
+    );
+    // Bukan email pasien: tombol aplikasi pasien tidak muncul.
+    assert!(!r.html.contains("Buka aplikasi Ruang Sehat"));
+    assert!(!r.text.contains("Buka aplikasi Ruang Sehat"));
+    // Tanpa nominal, jatuh tempo, atau data rekening di email (semuanya di member area).
+    let hay = r.text.to_lowercase();
+    for banned in [
+        "rp ",
+        "rp.",
+        "idr",
+        "jatuh tempo",
+        "rekening",
+        "lampiran",
+        "transfer ke",
+    ] {
+        assert!(!hay.contains(banned), "{banned}");
+    }
+    // Templat pasien tetap memakai tombol aplikasi.
+    assert_eq!(
+        catalog::identity_decision(true).button_label(),
+        "Buka aplikasi Ruang Sehat"
+    );
 }
 
 // trace: UI-04 (escape HTML dan anti injeksi, KEPUTUSAN-175)

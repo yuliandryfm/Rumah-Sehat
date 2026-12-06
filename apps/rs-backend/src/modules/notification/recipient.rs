@@ -1,6 +1,8 @@
 //! Pencarian alamat penerima saat kirim; alamat tidak pernah disimpan di job dan tidak ditulis ke log.
 
-use crate::modules::identity::api::patient_notification_email;
+use crate::modules::corporate::api::CorporateDirectory;
+use crate::modules::identity::api::{corporate_hr_notification_email, patient_notification_email};
+use authz::CorporateClientStatus;
 use foundation::{Sensitive, Uuid};
 use sqlx::PgPool;
 use std::future::Future;
@@ -29,6 +31,55 @@ impl IdentityRecipientDirectory {
     /// Direktori atas pool database aplikasi.
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+}
+
+/// Sumber alamat email HR korporat (CR-047 Paket 4). Produksi: [`CorporateHrRecipientDirectory`]; test dapat memakai
+/// tiruan.
+pub trait CorporateRecipientDirectory: Send + Sync {
+    /// Alamat akun `account_id` bila akun itu saat ini HR aktif perusahaan `corporate_client_id` yang berstatus Aktif;
+    /// `None` bila tidak (HR perusahaan lain, keanggotaan dicabut, perusahaan tidak Aktif, akun tidak aktif, alamat
+    /// tidak sah).
+    fn email(&self, account_id: Uuid, corporate_client_id: Uuid) -> RecipientFuture<'_>;
+}
+
+/// Alamat HR dari api modul `corporate` (keanggotaan dan status perusahaan) dan `identity` (akun dan alamat).
+pub struct CorporateHrRecipientDirectory {
+    pool: PgPool,
+    memberships: CorporateDirectory,
+}
+
+impl CorporateHrRecipientDirectory {
+    /// Direktori atas pool database aplikasi.
+    pub fn new(pool: PgPool) -> Self {
+        Self {
+            memberships: CorporateDirectory::new(pool.clone()),
+            pool,
+        }
+    }
+}
+
+impl CorporateRecipientDirectory for CorporateHrRecipientDirectory {
+    fn email(&self, account_id: Uuid, corporate_client_id: Uuid) -> RecipientFuture<'_> {
+        Box::pin(async move {
+            // Keanggotaan aktif dibaca segar (tanpa cache), sama dengan penjaga endpoint HR (ADR-028 butir 1): email
+            // hanya ke HR yang saat ini dapat membuka member area perusahaan itu.
+            let membership = self
+                .memberships
+                .membership(account_id)
+                .await
+                .map_err(|_| DirectoryError)?;
+            let member_here = membership.is_some_and(|m| {
+                m.corporate_client_id == corporate_client_id
+                    && m.client_status == CorporateClientStatus::Active
+            });
+            if !member_here {
+                return Ok(None);
+            }
+            corporate_hr_notification_email(&self.pool, account_id)
+                .await
+                .map_err(|_| DirectoryError)
+        })
     }
 }
 

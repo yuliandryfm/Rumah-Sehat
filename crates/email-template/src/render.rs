@@ -5,7 +5,6 @@ use crate::escape::html;
 use crate::types::{Branding, Notification, Recipient};
 use std::fmt;
 
-const BUTTON_LABEL: &str = "Buka aplikasi Ruang Sehat";
 /// DRAF `[TIDAK DIKETAHUI]`: PRD hanya mewajibkan pernyataan peran platform di kaki email.
 const PLATFORM_NOTE: &str =
     "Ruang Sehat adalah platform yang menghubungkan Anda dengan layanan rekanan.";
@@ -45,7 +44,7 @@ pub fn render(n: &Notification, to: &Recipient, branding: &Branding) -> Rendered
     if let Some(r) = &n.reference {
         text.push_str(&format!("\r\n{}: {}\r\n", r.label, r.value));
     }
-    text.push_str(&format!("\r\n{BUTTON_LABEL}: {link}\r\n"));
+    text.push_str(&format!("\r\n{}: {link}\r\n", n.button));
     text.push_str(&format!(
         "\r\n--\r\n{PLATFORM_NOTE}\r\n{SUPPORT_LABEL} {support}\r\n{AUTOMATIC_NOTE}\r\n"
     ));
@@ -77,7 +76,7 @@ pub fn render(n: &Notification, to: &Recipient, branding: &Branding) -> Rendered
         greeting = html(&greeting),
         sentence = html(n.sentence),
         link = html(link),
-        button = html(BUTTON_LABEL),
+        button = html(n.button),
         platform = html(PLATFORM_NOTE),
         support_label = html(SUPPORT_LABEL),
         support = html(support),

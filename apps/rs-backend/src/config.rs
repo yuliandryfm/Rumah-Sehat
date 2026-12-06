@@ -794,6 +794,10 @@ pub struct NoticeEmailConfig {
     /// Keduanya tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga pekerja notifikasi mati
     /// (gagal-tertutup) dan job notifikasi tetap antre (KEPUTUSAN-716).
     pub branding: Option<email_template::Branding>,
+    /// Email HR korporat (CR-047 Paket 4, KEPUTUSAN-1292): `NOTICE_CORPORATE_APP_LINK` (member area web korporat)
+    /// dan `NOTICE_SUPPORT_CONTACT` yang sama. Tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga
+    /// pekerja email korporat mati dan job `notification_corporate_email` tetap antre (gagal-tertutup).
+    pub corporate_branding: Option<email_template::Branding>,
 }
 
 /// `SES_TIMEOUT_MS` (bawaan 8000): 1 ms sampai [`ses::MAX_TIMEOUT`] (9 detik), ditolak saat start bila di luar itu.
@@ -808,11 +812,25 @@ fn ses_timeout_ms(env: &EnvSource) -> Result<u64, ConfigError> {
 
 /// `NOTICE_APP_LINK` dan `NOTICE_SUPPORT_CONTACT`: nilai yang diisi tetapi tidak valid ditolak saat start.
 fn notice_branding(env: &EnvSource) -> Result<Option<email_template::Branding>, ConfigError> {
-    const LINK: &str = "NOTICE_APP_LINK";
+    branding_from(env, "NOTICE_APP_LINK")
+}
+
+/// `NOTICE_CORPORATE_APP_LINK` dan `NOTICE_SUPPORT_CONTACT` (email HR korporat); aturan sama dengan
+/// [`notice_branding`].
+fn notice_corporate_branding(
+    env: &EnvSource,
+) -> Result<Option<email_template::Branding>, ConfigError> {
+    branding_from(env, "NOTICE_CORPORATE_APP_LINK")
+}
+
+fn branding_from(
+    env: &EnvSource,
+    link_name: &'static str,
+) -> Result<Option<email_template::Branding>, ConfigError> {
     const CONTACT: &str = "NOTICE_SUPPORT_CONTACT";
-    let link = match env.optional_or(LINK, String::new())? {
+    let link = match env.optional_or(link_name, String::new())? {
         v if v.is_empty() => None,
-        v => Some(email_template::AppLink::new(&v).map_err(|_| ConfigError::invalid(LINK))?),
+        v => Some(email_template::AppLink::new(&v).map_err(|_| ConfigError::invalid(link_name))?),
     };
     let support = match env.optional_or(CONTACT, String::new())? {
         v if v.is_empty() => None,
@@ -905,6 +923,7 @@ impl NoticeEmailConfig {
                 .optional_or("NOTICE_SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
             ses_kv_path: notice_kv_path(env)?,
             branding: notice_branding(env)?,
+            corporate_branding: notice_corporate_branding(env)?,
         }))
     }
 
@@ -1750,6 +1769,49 @@ mod tests {
         }
         let without_from = EnvSource::from_pairs([link, contact]);
         assert!(NoticeEmailConfig::load(&without_from).unwrap().is_none());
+    }
+
+    // trace: CR-047 Paket 4 (KEPUTUSAN-1292): tautan email HR korporat terpisah dari tautan pasien, tanpa nilai bawaan;
+    // nilai tidak sah ditolak saat start tanpa mencetak nilainya.
+    #[test]
+    fn corporate_branding_has_its_own_link_and_no_default() {
+        let patient = ("NOTICE_APP_LINK", "https://app.example.test/buka");
+        let corporate = (
+            "NOTICE_CORPORATE_APP_LINK",
+            "https://korporat.example.test/tagihan",
+        );
+        let contact = ("NOTICE_SUPPORT_CONTACT", "bantuan@example.test");
+        for (extra, patient_on, corporate_on) in [
+            (vec![patient, contact], true, false),
+            (vec![corporate], false, false),
+            (vec![corporate, contact], false, true),
+            (vec![patient, corporate, contact], true, true),
+        ] {
+            let c = NoticeEmailConfig::load(&notice_env(&extra))
+                .unwrap()
+                .unwrap();
+            assert_eq!(c.branding.is_some(), patient_on);
+            assert_eq!(c.corporate_branding.is_some(), corporate_on);
+        }
+        let c = NoticeEmailConfig::load(&notice_env(&[patient, corporate, contact]))
+            .unwrap()
+            .unwrap();
+        assert_ne!(
+            c.branding.unwrap().app_link,
+            c.corporate_branding.unwrap().app_link
+        );
+        for bad in [
+            "http://korporat.example.test/rahasia",
+            "https://korporat.example.test/x?token=rahasia",
+        ] {
+            let e = NoticeEmailConfig::load(&notice_env(&[
+                ("NOTICE_CORPORATE_APP_LINK", bad),
+                contact,
+            ]))
+            .unwrap_err();
+            assert_eq!(e.name(), "NOTICE_CORPORATE_APP_LINK");
+            assert!(!format!("{e} {e:?}").contains("rahasia"));
+        }
     }
 
     #[test]
