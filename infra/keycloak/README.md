@@ -157,9 +157,18 @@ Klien:
 
 | Realm | Klien | Jenis | Catatan |
 | --- | --- | --- | --- |
-| `pasien` | `rs-pasien-mobile` | Publik | Authorization Code + PKCE S256 wajib, redirect URI tepat satu dari `RS_KC_PASIEN_MOBILE_REDIRECT_URI` (ADR-011 butir 7, RFC 8252) |
+| `pasien` | `rs-pasien-mobile` | Publik | Authorization Code + PKCE S256 wajib, redirect URI tepat satu dari `RS_KC_PASIEN_MOBILE_REDIRECT_URI` (ADR-011 butir 7, RFC 8252), lihat "Redirect aplikasi pasien" di bawah |
 | `admin` | `rs-backoffice-bff`, `rs-portal-bff` | Rahasia | Authorization Code + PKCE S256, secret dari `RS_KC_*_BFF_SECRET` (lokal: `infra/local/.env`; staging/production: OpenBao lewat skrip deploy) |
 | `pasien`, `admin`, `korporat` | `rs-backend-event-reader` | Rahasia, service account | Pengambil event `rs-backend worker` (F1-T34, ADR-011 butir 10; realm `korporat` termasuk realm bawaan sejak F1-T109, KEPUTUSAN-380): hanya client credentials, `fullScopeAllowed` mati, peran service account dan scope mapping hanya `realm-management/view-events`, cakupan bawaan hanya `kc-admin-api` (audience Admin REST yang diwajibkan Keycloak 26.8.2). Secret dari `RS_KC_EVENT_READER_<REALM>_SECRET` (satu per realm); di sisi backend dibaca sebagai `KEYCLOAK_EVENT_SECRET_<REALM>` (`PASIEN`, `ADMIN`, `KORPORAT`, ketiganya wajib dengan daftar realm bawaan). `KEYCLOAK_EVENT_REALMS` eksplisit yang menghilangkan realm bawaan padahal secret realm itu diset ditolak saat start |
+
+Redirect aplikasi pasien (rencana mobile D-02, KEPUTUSAN-1391, KEPUTUSAN-1400): `rs-pasien-mobile` memuat tepat satu `redirectUris`, `$(env:RS_KC_PASIEN_MOBILE_REDIRECT_URI)`, sehingga satu lingkungan hanya menerima satu aplikasi. Bentuknya skema private-use RFC 8252 §7.1 `[SRC-77]`: nama domain terbalik (sama dengan application ID Android/bundle ID iOS), lalu satu garis miring sesudah titik dua.
+
+| Lingkungan | Nilai `RS_KC_PASIEN_MOBILE_REDIRECT_URI` | Aplikasi |
+| --- | --- | --- |
+| Lokal, dev, demo, test (`.env.example`, `scripts/keycloak-check.sh`, `scripts/e2e-korporat.sh`) | `id.ruangsehat.pasien.dev:/oauth2redirect` | flavor dev `id.ruangsehat.pasien.dev` |
+| Staging, production | `id.ruangsehat.pasien:/oauth2redirect` | rilis `id.ruangsehat.pasien` |
+
+Nilai staging/production diberikan skrip deploy (A32-T9/EN-15, belum ada; TD-481). Domain asal ID (`ruangsehat.id`) belum dimiliki, padahal RFC 8252 §7.1 mewajibkan skema dari domain yang dikuasai; ID masih boleh diganti sebelum rilis pertama di store (KEPUTUSAN-1391, TD-480). Aplikasi tenaga kesehatan (`id.ruangsehat.nakes`, aplikasi terpisah) belum punya realm maupun klien di realm-as-code; redirect-nya ditetapkan saat realm itu dibuat. Penjaga: `web/scripts/realm-pasien-redirect.test.ts`.
 
 Audience API backend (ADR-011 butir 8, CR-028, TD-176, KEPUTUSAN-811): setiap klien login memuat tepat satu `oidc-audience-mapper` bernama `audience-<audiens>`, hanya di access token (`id.token.claim`, `introspection.token.claim`, `lightweight.claim` mati), dengan nilai sama dengan variabel `AUTH_*_AUDIENCE` rs-backend: `rs-pasien-mobile` → `rs-patient-api` (`AUTH_PATIENT_AUDIENCE`), `rs-backoffice-bff` → `rs-backoffice-api` (`AUTH_ADMIN_AUDIENCE`), `rs-korporat-bff` → `rs-corporate-api` (`AUTH_CORPORATE_AUDIENCE`). `rs-portal-bff` belum memuat audience karena portal belum memanggil API backend (TD-186). Tanpa mapper, backend menolak token dengan 401 rc 2001. Penjaga: `web/scripts/realm-audience.test.ts` (setiap klien login di setiap realm wajib digolongkan: audiens API atau pengecualian beralasan; nilai dicocokkan dengan `.env.example`) dan `scripts/keycloak-check.sh` (konfigurasi hidup, serta klaim `aud` token akses hasil Authorization Code + PKCE dan token penyegar tepat audiens API realm itu, ID token tanpa audiens API).
 

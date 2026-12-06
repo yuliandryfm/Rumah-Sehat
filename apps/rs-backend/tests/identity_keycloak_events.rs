@@ -373,7 +373,7 @@ fn login_details(email: &str) -> Value {
     json!({"auth_method": "openid-connect", "token_id": TOKEN_ID, "grant_type": "authorization_code",
            "refresh_token_type": "Refresh", "scope": "openid email profile", "refresh_token_id": REFRESH_TOKEN_ID,
            "code_id": SESSION_ID, "client_auth_method": "client-secret", "username": email,
-           "redirect_uri": "com.example.ruangsehat.pasien:/oauth2redirect"})
+           "redirect_uri": "id.ruangsehat.pasien.dev:/oauth2redirect"})
 }
 
 // ------------------------------------------------------------------------------------ pembantu

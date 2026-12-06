@@ -47,7 +47,7 @@ export class EphemeralKeycloak {
         RS_KC_SMTP_HOST: "email-relay",
         RS_KC_SMTP_PORT: "2525",
         RS_KC_SMTP_FROM: "noreply@uji.invalid",
-        RS_KC_PASIEN_MOBILE_REDIRECT_URI: "com.example.ruangsehat.pasien:/oauth2redirect",
+        RS_KC_PASIEN_MOBILE_REDIRECT_URI: "id.ruangsehat.pasien.dev:/oauth2redirect",
         RS_KC_BACKOFFICE_BFF_REDIRECT_URI: BACKOFFICE_REDIRECT,
         RS_KC_PORTAL_BFF_REDIRECT_URI: "http://127.0.0.1:3001/auth/callback",
         RS_KC_KORPORAT_BFF_REDIRECT_URI: "http://127.0.0.1:3002/auth/callback",
