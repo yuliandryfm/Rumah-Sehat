@@ -1,6 +1,6 @@
 import { RC } from "@rs/api-client";
 import { amplop, amplopGalat } from "@rs/api-client/testing";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import * as halaman from "../../app/(terautentikasi)/kelola-hr/pemulihan-akses/page.tsx";
@@ -9,6 +9,7 @@ import { buatKlienPemulihan, galatPemulihan, type DaftarPemulihan, type KlienPem
 import { JALUR_PEMULIHAN, TEKS, URL_MASUK_ULANG } from "../../lib/pemulihan/model.ts";
 import { KUNCI_NIAT, UMUR_NIAT_MS, simpanNiat } from "../../lib/pemulihan/niat.ts";
 import { hashSubjek } from "../../lib/server/subjek.ts";
+import { GalatAkses } from "../hr/GalatAkses.tsx";
 import { KelolaHr } from "../hr/KelolaHr.tsx";
 import { KerangkaKorporat } from "../KerangkaKorporat.tsx";
 import { BannerPemulihan } from "./BannerPemulihan.tsx";
@@ -79,6 +80,34 @@ const kartu = (id: string): HTMLElement => {
 
 const niatTersimpan = () => window.sessionStorage.getItem(KUNCI_NIAT);
 
+/**
+ * Menuntaskan pekerjaan React dan janji tiruan tanpa tenggat jam dinding (review keamanan P7 N-3): klien tiruan
+ * langsung selesai, jadi urutan microtask dan macrotask tetap sama berapa pun beban host. `findBy*`/`waitFor` dipakai
+ * sebelumnya punya tenggat 1 detik dan gagal bila host lambat. Jumlah putaran cukup untuk rantai terpanjang (klik,
+ * POST, muat ulang daftar, efek pengalihan) termasuk klien sungguhan dengan `Response` tiruan.
+ */
+async function tuntas(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    await act(async () => {
+      await new Promise<void>((r) => {
+        setTimeout(r, 0);
+      });
+    });
+  }
+}
+async function peranTuntas(...a: Parameters<typeof screen.getByRole>): Promise<HTMLElement> {
+  await tuntas();
+  return screen.getByRole(...a);
+}
+async function teksTuntas(...a: Parameters<typeof screen.getByText>): Promise<HTMLElement> {
+  await tuntas();
+  return screen.getByText(...a);
+}
+async function semuaPeranTuntas(...a: Parameters<typeof screen.getAllByRole>): Promise<HTMLElement[]> {
+  await tuntas();
+  return screen.getAllByRole(...a);
+}
+
 function halamanUji(k: KlienPemulihan, o: { arahkan?: (url: string) => void; subjek?: string; sekarang?: () => number } = {}) {
   return render(
     <HalamanPemulihan csrfToken="t" subjek={o.subjek ?? SUBJEK} klien={k} arahkan={o.arahkan ?? vi.fn()} sekarang={o.sekarang ?? jam} />,
@@ -89,7 +118,7 @@ function halamanUji(k: KlienPemulihan, o: { arahkan?: (url: string) => void; sub
 describe("BannerPemulihan (P7a)", () => {
   test("pemilik: peringatan, waktu WIB, status, saran; rekan: jumlah menunggu dan tautan ke halaman rekan", async () => {
     render(<BannerPemulihan csrfToken="t" klien={klien()} />);
-    const pemilik = await screen.findByText(TEKS.bannerPemilik);
+    const pemilik = await teksTuntas(TEKS.bannerPemilik);
     const kotak = pemilik.closest(".rs-alert");
     expect(kotak?.textContent).toMatch(/Dibuat .+ WIB\. Status: !?Menunggu verifikasi/);
     expect(kotak?.textContent).toContain(TEKS.saranPemilik);
@@ -103,9 +132,8 @@ describe("BannerPemulihan (P7a)", () => {
   test("daftar kosong: banner tidak tampil", async () => {
     const k = klien({}, KOSONG);
     const { container } = render(<BannerPemulihan csrfToken="t" klien={k} />);
-    await waitFor(() => {
-      expect(k.daftar).toHaveBeenCalledTimes(1);
-    });
+    await tuntas();
+    expect(k.daftar).toHaveBeenCalledTimes(1);
     expect(container.textContent).toBe("");
   });
 
@@ -118,9 +146,8 @@ describe("BannerPemulihan (P7a)", () => {
     const arahkan = vi.fn();
     const k = klien({ daftar: vi.fn(daftar) });
     const { container } = render(<BannerPemulihan csrfToken="t" klien={k} arahkan={arahkan} />);
-    await waitFor(() => {
-      expect(k.daftar).toHaveBeenCalledTimes(1);
-    });
+    await tuntas();
+    expect(k.daftar).toHaveBeenCalledTimes(1);
     await act(async () => {
       await Promise.resolve();
     });
@@ -163,10 +190,10 @@ describe("BannerPemulihan (P7a)", () => {
   test("pembatalan pemilik: panel sebaris menerima fokus, Batal mengembalikan fokus tanpa API; Ya, batalkan → 200", async () => {
     const k = klien();
     render(<BannerPemulihan csrfToken="t" klien={k} />);
-    const tombol = await screen.findByRole("button", { name: "Batalkan permintaan" });
+    const tombol = await peranTuntas("button", { name: "Batalkan permintaan" });
     tombol.focus();
     fireEvent.click(tombol);
-    const panel = await screen.findByRole("group", { name: TEKS.judulPanelBatal });
+    const panel = await peranTuntas("group", { name: TEKS.judulPanelBatal });
     expect(document.activeElement).toBe(panel);
     fireEvent.click(within(panel).getByRole("button", { name: "Batal" }));
     expect(screen.queryByRole("group")).toBeNull();
@@ -175,13 +202,12 @@ describe("BannerPemulihan (P7a)", () => {
 
     k.daftar.mockImplementation(() => ok(KOSONG));
     fireEvent.click(tombol);
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Ya, batalkan" }));
-    expect(await screen.findByText("Permintaan dibatalkan.")).toBeDefined();
+    fireEvent.click(within(await peranTuntas("group")).getByRole("button", { name: "Ya, batalkan" }));
+    expect(await teksTuntas("Permintaan dibatalkan.")).toBeDefined();
     expect(k.batalkan).toHaveBeenCalledExactlyOnceWith(ID_MILIK);
     expect(k.jawab).not.toHaveBeenCalled();
-    await waitFor(() => {
-      expect(screen.queryByText(TEKS.bannerPemilik)).toBeNull();
-    });
+    await tuntas();
+    expect(screen.queryByText(TEKS.bannerPemilik)).toBeNull();
   });
 
   test.each([
@@ -190,12 +216,11 @@ describe("BannerPemulihan (P7a)", () => {
   ])("pembatalan pemilik %i → pesan dari kode, daftar dimuat ulang", async (status, kode, pesan) => {
     const k = klien({ batalkan: vi.fn(() => gagal(status, kode)) });
     render(<BannerPemulihan csrfToken="t" klien={k} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Batalkan permintaan" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Ya, batalkan" }));
-    expect((await screen.findByRole("alert")).textContent).toContain(pesan);
-    await waitFor(() => {
-      expect(k.daftar).toHaveBeenCalledTimes(2);
-    });
+    fireEvent.click(await peranTuntas("button", { name: "Batalkan permintaan" }));
+    fireEvent.click(within(await peranTuntas("group")).getByRole("button", { name: "Ya, batalkan" }));
+    expect((await peranTuntas("alert")).textContent).toContain(pesan);
+    await tuntas();
+    expect(k.daftar).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -209,7 +234,7 @@ describe("HalamanPemulihan: daftar dan aksi (P7a/P7b)", () => {
         "Hubungi rekan Anda langsung lewat kanal yang Anda kenal (telepon atau pesan internal) dan pastikan ia sendiri yang mengajukan permintaan ini. Jangan konfirmasi hanya karena menerima email ini.",
       ),
     ).toBeDefined();
-    expect((await screen.findAllByRole("heading", { level: 2 })).map((h) => h.textContent)).toEqual([
+    expect((await semuaPeranTuntas("heading", { level: 2 })).map((h) => h.textContent)).toEqual([
       "Menunggu jawaban Anda",
       "Sudah Anda konfirmasi",
       "Permintaan atas akun Anda",
@@ -231,7 +256,8 @@ describe("HalamanPemulihan: daftar dan aksi (P7a/P7b)", () => {
   test("NEGATIF K-11: Konfirmasi nonaktif beralasan untuk Terverifikasi/Disetujui; Tolak tetap ada", async () => {
     halamanUji(klien({}, { ...KOSONG, awaiting_my_response: [rekan({ request_id: ID_A, status: "verified" }), rekan({ request_id: ID_B, status: "approved" })] }));
     for (const id of [ID_A, ID_B]) {
-      const k = await waitFor(() => kartu(id));
+      await tuntas();
+      const k = kartu(id);
       const konfirmasi = within(k).getByRole("button", { name: "Konfirmasi" });
       expect(konfirmasi.hasAttribute("disabled")).toBe(true);
       expect(within(k).getByText("Permintaan ini sudah terverifikasi")).toBeDefined();
@@ -242,52 +268,54 @@ describe("HalamanPemulihan: daftar dan aksi (P7a/P7b)", () => {
 
   test("kosong: 'Tidak ada permintaan pemulihan rekan' dan 'Kembali ke Tim HR'", async () => {
     halamanUji(klien({}, KOSONG));
-    expect(await screen.findByText("Tidak ada permintaan pemulihan rekan")).toBeDefined();
+    expect(await teksTuntas("Tidak ada permintaan pemulihan rekan")).toBeDefined();
     expect(screen.getByRole("link", { name: "Kembali ke Tim HR" }).getAttribute("href")).toBe("/kelola-hr");
   });
 
   test("konfirmasi: panel bertanya dengan nama pemohon, fokus ke panel; Ya, konfirmasi → 200, pesan, daftar dimuat ulang", async () => {
     const k = klien();
     halamanUji(k);
-    await waitFor(() => kartu(ID_A));
+    await tuntas();
+    kartu(ID_A);
     const tombol = within(kartu(ID_A)).getByRole("button", { name: "Konfirmasi" });
     fireEvent.click(tombol);
-    const panel = await screen.findByRole("group", { name: "Konfirmasi bahwa Budi Santoso sendiri yang mengajukan permintaan ini?" });
+    const panel = await peranTuntas("group", { name: "Konfirmasi bahwa Budi Santoso sendiri yang mengajukan permintaan ini?" });
     expect(document.activeElement).toBe(panel);
     expect(k.jawab).not.toHaveBeenCalled();
     fireEvent.click(within(panel).getByRole("button", { name: "Ya, konfirmasi" }));
-    expect(await screen.findByText("Jawaban Anda tercatat.")).toBeDefined();
+    expect(await teksTuntas("Jawaban Anda tercatat.")).toBeDefined();
     expect(k.jawab).toHaveBeenCalledExactlyOnceWith(ID_A, "confirm");
-    await waitFor(() => {
-      expect(k.daftar).toHaveBeenCalledTimes(2);
-    });
+    await tuntas();
+    expect(k.daftar).toHaveBeenCalledTimes(2);
   });
 
   test("tolak: panel menyebut dampak; Batal mengembalikan fokus ke pemicu tanpa API; Ya, tolak → jawab reject", async () => {
     const k = klien();
     halamanUji(k);
-    await waitFor(() => kartu(ID_B));
+    await tuntas();
+    kartu(ID_B);
     const tombol = within(kartu(ID_B)).getByRole("button", { name: "Tolak" });
     tombol.focus();
     fireEvent.click(tombol);
-    const panel = await screen.findByRole("group", { name: "Tolak permintaan ini?" });
+    const panel = await peranTuntas("group", { name: "Tolak permintaan ini?" });
     expect(panel.textContent).toContain("Satu penolakan menghentikan permintaan, dan Verifikator akan menyelidikinya.");
     fireEvent.click(within(panel).getByRole("button", { name: "Batal" }));
     expect(document.activeElement).toBe(tombol);
     expect(k.jawab).not.toHaveBeenCalled();
     fireEvent.click(tombol);
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Ya, tolak" }));
-    await screen.findByText("Jawaban Anda tercatat.");
+    fireEvent.click(within(await peranTuntas("group")).getByRole("button", { name: "Ya, tolak" }));
+    await teksTuntas("Jawaban Anda tercatat.");
     expect(k.jawab).toHaveBeenCalledExactlyOnceWith(ID_B, "reject");
   });
 
   test("sudah Anda konfirmasi: Batalkan permintaan → panel → batalkan tanpa login ulang", async () => {
     const k = klien();
     halamanUji(k);
-    await waitFor(() => kartu(ID_C));
+    await tuntas();
+    kartu(ID_C);
     fireEvent.click(within(kartu(ID_C)).getByRole("button", { name: "Batalkan permintaan" }));
-    fireEvent.click(within(await screen.findByRole("group", { name: TEKS.judulPanelBatal })).getByRole("button", { name: "Ya, batalkan" }));
-    expect(await screen.findByText("Permintaan dibatalkan.")).toBeDefined();
+    fireEvent.click(within(await peranTuntas("group", { name: TEKS.judulPanelBatal })).getByRole("button", { name: "Ya, batalkan" }));
+    expect(await teksTuntas("Permintaan dibatalkan.")).toBeDefined();
     expect(k.batalkan).toHaveBeenCalledExactlyOnceWith(ID_C);
     expect(k.jawab).not.toHaveBeenCalled();
   });
@@ -302,10 +330,11 @@ describe("HalamanPemulihan: daftar dan aksi (P7a/P7b)", () => {
     const arahkan = vi.fn();
     const k = klien({ jawab: vi.fn(() => gagal(status, kode)) });
     halamanUji(k, { arahkan });
-    await waitFor(() => kartu(ID_A));
+    await tuntas();
+    kartu(ID_A);
     fireEvent.click(within(kartu(ID_A)).getByRole("button", { name: "Konfirmasi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Ya, konfirmasi" }));
-    const alert = await screen.findByRole("alert");
+    fireEvent.click(within(await peranTuntas("group")).getByRole("button", { name: "Ya, konfirmasi" }));
+    const alert = await peranTuntas("alert");
     expect(alert.textContent).toContain(pesan);
     expect(alert.textContent).not.toMatch(/keanggotaan|7 hari|Pesan uji/);
     expect(arahkan).not.toHaveBeenCalled();
@@ -314,17 +343,17 @@ describe("HalamanPemulihan: daftar dan aksi (P7a/P7b)", () => {
   test("401 lain (sesi berakhir) saat menjawab → layar sesi berakhir dan pengalihan ke login biasa", async () => {
     const arahkan = vi.fn();
     halamanUji(klien({ jawab: vi.fn(() => gagal(401, RC.belumLogin)) }), { arahkan });
-    await waitFor(() => kartu(ID_A));
+    await tuntas();
+    kartu(ID_A);
     fireEvent.click(within(kartu(ID_A)).getByRole("button", { name: "Konfirmasi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Ya, konfirmasi" }));
-    await waitFor(() => {
-      expect(arahkan).toHaveBeenCalledWith("/auth/login");
-    });
+    fireEvent.click(within(await peranTuntas("group")).getByRole("button", { name: "Ya, konfirmasi" }));
+    await tuntas();
+    expect(arahkan).toHaveBeenCalledWith("/auth/login");
   });
 
   test("403 (perusahaan belum Aktif) saat memuat → layar akses, bukan daftar", async () => {
     halamanUji(klien({ daftar: vi.fn(() => gagal(403)) }));
-    expect(await screen.findByText("Perusahaan Anda belum aktif")).toBeDefined();
+    expect(await teksTuntas("Perusahaan Anda belum aktif")).toBeDefined();
   });
 });
 
@@ -332,10 +361,11 @@ describe("HalamanPemulihan: daftar dan aksi (P7a/P7b)", () => {
 describe("HalamanPemulihan: login ulang dan niat (P7b)", () => {
   async function sampaiPanelMasukUlang(k: ReturnType<typeof klien>, arahkan = vi.fn()) {
     halamanUji(k, { arahkan });
-    await waitFor(() => kartu(ID_A));
+    await tuntas();
+    kartu(ID_A);
     fireEvent.click(within(kartu(ID_A)).getByRole("button", { name: "Konfirmasi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Ya, konfirmasi" }));
-    return screen.findByRole("group", { name: "Masuk ulang" });
+    fireEvent.click(within(await peranTuntas("group")).getByRole("button", { name: "Ya, konfirmasi" }));
+    return peranTuntas("group", { name: "Masuk ulang" });
   }
 
   test("401 2008 → panel login ulang dengan teks bantuan; tanpa navigasi otomatis; sesi tidak dianggap berakhir", async () => {
@@ -366,14 +396,12 @@ describe("HalamanPemulihan: login ulang dan niat (P7b)", () => {
     simpanNiat(window.sessionStorage, { request_id: ID_A, response: "confirm", subjek: SUBJEK }, T0);
     const k = klien();
     halamanUji(k);
-    const panel = await screen.findByRole("group", { name: "Konfirmasi bahwa Budi Santoso sendiri yang mengajukan permintaan ini?" });
+    const panel = await peranTuntas("group", { name: "Konfirmasi bahwa Budi Santoso sendiri yang mengajukan permintaan ini?" });
     expect(niatTersimpan()).toBeNull();
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
+    await tuntas();
     expect(k.jawab).not.toHaveBeenCalled();
     fireEvent.click(within(panel).getByRole("button", { name: "Ya, konfirmasi" }));
-    await screen.findByText("Jawaban Anda tercatat.");
+    await teksTuntas("Jawaban Anda tercatat.");
     expect(k.jawab).toHaveBeenCalledExactlyOnceWith(ID_A, "confirm");
   });
 
@@ -384,13 +412,11 @@ describe("HalamanPemulihan: login ulang dan niat (P7b)", () => {
     const arahkan = vi.fn();
     const k = klien({ jawab: vi.fn(() => gagal(401, RC.autentikasiUlang)) });
     halamanUji(k, { arahkan });
-    const panel = await screen.findByRole("group", { name: "Konfirmasi bahwa Budi Santoso sendiri yang mengajukan permintaan ini?" });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
+    const panel = await peranTuntas("group", { name: "Konfirmasi bahwa Budi Santoso sendiri yang mengajukan permintaan ini?" });
+    await tuntas();
     expect(k.jawab).not.toHaveBeenCalled();
     fireEvent.click(within(panel).getByRole("button", { name: "Ya, konfirmasi" }));
-    expect(await screen.findByRole("group", { name: "Masuk ulang" })).toBeDefined();
+    expect(await peranTuntas("group", { name: "Masuk ulang" })).toBeDefined();
     expect(k.jawab).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Jawaban Anda tercatat.")).toBeNull();
     expect(arahkan).not.toHaveBeenCalled();
@@ -401,15 +427,14 @@ describe("HalamanPemulihan: login ulang dan niat (P7b)", () => {
     simpanNiat(window.sessionStorage, { request_id: ID_B, response: "reject", subjek: SUBJEK }, T0);
     const k = klien();
     halamanUji(k);
-    expect(await screen.findByRole("group", { name: "Tolak permintaan ini?" })).toBeDefined();
+    expect(await peranTuntas("group", { name: "Tolak permintaan ini?" })).toBeDefined();
     expect(k.jawab).not.toHaveBeenCalled();
   });
 
   async function tanpaPanelTanpaPost(k: ReturnType<typeof klien>) {
-    await waitFor(() => kartu(ID_A));
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
+    await tuntas();
+    kartu(ID_A);
+    await tuntas();
     expect(screen.queryByRole("group")).toBeNull();
     expect(k.jawab).not.toHaveBeenCalled();
     expect(k.batalkan).not.toHaveBeenCalled();
@@ -482,10 +507,10 @@ describe("HalamanPemulihan: login ulang dan niat (P7b)", () => {
     simpanNiat(window.sessionStorage, { request_id: ID_A, response: "confirm", subjek: SUBJEK }, T0);
     const k = klien({ jawab: vi.fn(jawab) });
     halamanUji(k);
-    const panel = await screen.findByRole("group");
+    const panel = await peranTuntas("group");
     window.sessionStorage.setItem(KUNCI_NIAT, "sisa"); // penanda: harus hilang sesudah jawaban
     fireEvent.click(within(panel).getByRole("button", { name: "Ya, konfirmasi" }));
-    expect(await screen.findByText(pesan)).toBeDefined();
+    expect(await teksTuntas(pesan)).toBeDefined();
     expect(niatTersimpan()).toBeNull();
   });
 
@@ -500,13 +525,13 @@ describe("HalamanPemulihan: login ulang dan niat (P7b)", () => {
     const k = buatKlienPemulihan("t", { basis: "http://127.0.0.1/bff", fetch: fetchUji });
     // Pembacaan pertama sudah membuang niat lama; niat baru ditanam sebelum aksi.
     halamanUji(k, { arahkan });
-    await waitFor(() => kartu(ID_A));
+    await tuntas();
+    kartu(ID_A);
     window.sessionStorage.setItem(KUNCI_NIAT, "niat-lain");
     fireEvent.click(within(kartu(ID_A)).getByRole("button", { name: "Konfirmasi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Ya, konfirmasi" }));
-    await waitFor(() => {
-      expect(arahkan).toHaveBeenCalledWith("/auth/login");
-    });
+    fireEvent.click(within(await peranTuntas("group")).getByRole("button", { name: "Ya, konfirmasi" }));
+    await tuntas();
+    expect(arahkan).toHaveBeenCalledWith("/auth/login");
     expect(niatTersimpan()).toBeNull();
   });
 
@@ -518,11 +543,12 @@ describe("HalamanPemulihan: login ulang dan niat (P7b)", () => {
       return Promise.resolve(new Response(JSON.stringify(badan), { status: r.method === "GET" ? 200 : 401, headers: { "content-type": "application/json" } }));
     });
     halamanUji(buatKlienPemulihan("t", { basis: "http://127.0.0.1/bff", fetch: fetchUji }), { arahkan });
-    await waitFor(() => kartu(ID_A));
+    await tuntas();
+    kartu(ID_A);
     window.sessionStorage.setItem(KUNCI_NIAT, "penanda");
     fireEvent.click(within(kartu(ID_A)).getByRole("button", { name: "Konfirmasi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Ya, konfirmasi" }));
-    expect(await screen.findByRole("group", { name: "Masuk ulang" })).toBeDefined();
+    fireEvent.click(within(await peranTuntas("group")).getByRole("button", { name: "Ya, konfirmasi" }));
+    expect(await peranTuntas("group", { name: "Masuk ulang" })).toBeDefined();
     expect(niatTersimpan()).toBe("penanda");
     expect(arahkan).not.toHaveBeenCalled();
   });
@@ -544,6 +570,47 @@ describe("HalamanPemulihan: login ulang dan niat (P7b)", () => {
   });
 });
 
+// trace: review kode A32-T15 P7 C-2 dan review keamanan P7 N-1, KEPUTUSAN-1083
+describe("catatan review P7: daftar hanya confirmed_by_me, muat gagal, 401 di layar akses", () => {
+  test("hanya ada permintaan yang sudah Anda konfirmasi: bagian itu tampil, bukan keadaan kosong", async () => {
+    halamanUji(klien({}, { ...KOSONG, confirmed_by_me: [rekan({ request_id: ID_C, status: "approved" })] }));
+    await tuntas();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Sudah Anda konfirmasi"]);
+    expect(screen.queryByText("Tidak ada permintaan pemulihan rekan")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Kembali ke Tim HR" })).toBeNull();
+    expect(within(kartu(ID_C)).getByRole("button", { name: "Batalkan permintaan" })).toBeDefined();
+  });
+
+  test("NEGATIF: memuat daftar gagal (503) → niat dihapus tanpa panel dan tanpa POST", async () => {
+    simpanNiat(window.sessionStorage, { request_id: ID_A, response: "confirm", subjek: SUBJEK }, T0);
+    const k = klien({ daftar: vi.fn(() => gagal(503)) });
+    halamanUji(k);
+    await tuntas();
+    expect(screen.getByText("Daftar permintaan tidak dapat dimuat")).toBeDefined();
+    expect(screen.queryByRole("group")).toBeNull();
+    expect(k.jawab).not.toHaveBeenCalled();
+    expect(niatTersimpan()).toBeNull();
+  });
+
+  test.each([
+    ["2001 sesi berakhir", RC.belumLogin],
+    ["2004 akun nonaktif", RC.akunNonaktif],
+    ["2007 aktivasi diproses", RC.aktivasiDiproses],
+  ])("N-1: layar akses untuk 401 %s menghapus niat (klien lain, mis. Tim HR)", async (_n, kode) => {
+    window.sessionStorage.setItem(KUNCI_NIAT, "niat");
+    render(<GalatAkses galat={galatHr(401, amplopGalat(kode))} arahkan={vi.fn()} muatUlang={vi.fn()} />);
+    await tuntas();
+    expect(niatTersimpan()).toBeNull();
+  });
+
+  test("N-1: layar akses 403 (perusahaan belum Aktif) tidak menghapus niat", async () => {
+    window.sessionStorage.setItem(KUNCI_NIAT, "niat");
+    render(<GalatAkses galat={galatHr(403, {})} />);
+    await tuntas();
+    expect(niatTersimpan()).toBe("niat");
+  });
+});
+
 describe("kerangka, Tim HR, rute, dan aksesibilitas", () => {
   test("banner tampil di kerangka member area (di atas isi <main>); Tim HR tetap menu aktif di halaman rekan", async () => {
     render(
@@ -552,7 +619,7 @@ describe("kerangka, Tim HR, rute, dan aksesibilitas", () => {
       </KerangkaKorporat>,
     );
     const main = screen.getByRole("main");
-    const banner = await within(main).findByText(TEKS.bannerPemilik);
+    const banner = await teksTuntas(TEKS.bannerPemilik);
     const isi = within(main).getByText("isi halaman");
     expect(banner.compareDocumentPosition(isi) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     cleanup();
@@ -570,13 +637,12 @@ describe("kerangka, Tim HR, rute, dan aksesibilitas", () => {
     const hr = { daftar: () => Promise.resolve({ ok: true as const, data: [] }), nonaktifkan: () => Promise.resolve(galatHr(500, {})), undang: () => Promise.resolve(galatHr(500, {})) };
     const k = klien({}, { ...KOSONG, confirmed_by_me: [rekan({ request_id: ID_C, status: "approved" })] });
     render(<KelolaHr csrfToken="t" klien={hr} klienPemulihan={k} />);
-    expect((await screen.findByRole("link", { name: "Permintaan pemulihan rekan" })).getAttribute("href")).toBe(JALUR_PEMULIHAN);
+    expect((await peranTuntas("link", { name: "Permintaan pemulihan rekan" })).getAttribute("href")).toBe(JALUR_PEMULIHAN);
     cleanup();
     const kosong = klien({}, KOSONG);
     render(<KelolaHr csrfToken="t" klien={hr} klienPemulihan={kosong} />);
-    await waitFor(() => {
-      expect(kosong.daftar).toHaveBeenCalled();
-    });
+    await tuntas();
+    expect(kosong.daftar).toHaveBeenCalled();
     expect(screen.queryByRole("link", { name: "Permintaan pemulihan rekan" })).toBeNull();
   });
 
@@ -587,18 +653,20 @@ describe("kerangka, Tim HR, rute, dan aksesibilitas", () => {
 
   test("aksesibilitas: halaman dengan kartu dan panel terbuka, banner dalam kerangka", async () => {
     const { container, unmount } = halamanUji(klien());
-    await waitFor(() => kartu(ID_A));
+    await tuntas();
+    kartu(ID_A);
     expect(await pelanggaranA11y(container)).toEqual([]);
     fireEvent.click(within(kartu(ID_A)).getByRole("button", { name: "Konfirmasi" }));
-    await screen.findByRole("group");
+    await peranTuntas("group");
     expect(await pelanggaranA11y(container)).toEqual([]);
     unmount();
     const k = klien({ jawab: vi.fn(() => gagal(401, RC.autentikasiUlang)) });
     const h = halamanUji(k);
-    await waitFor(() => kartu(ID_A));
+    await tuntas();
+    kartu(ID_A);
     fireEvent.click(within(kartu(ID_A)).getByRole("button", { name: "Konfirmasi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Ya, konfirmasi" }));
-    await screen.findByRole("group", { name: "Masuk ulang" });
+    fireEvent.click(within(await peranTuntas("group")).getByRole("button", { name: "Ya, konfirmasi" }));
+    await peranTuntas("group", { name: "Masuk ulang" });
     expect(await pelanggaranA11y(h.container)).toEqual([]);
     h.unmount();
     const kerangka = render(
@@ -606,9 +674,9 @@ describe("kerangka, Tim HR, rute, dan aksesibilitas", () => {
         <h1>Beranda</h1>
       </KerangkaKorporat>,
     );
-    await screen.findByText(TEKS.bannerPemilik);
+    await teksTuntas(TEKS.bannerPemilik);
     fireEvent.click(screen.getByRole("button", { name: "Batalkan permintaan" }));
-    await screen.findByRole("group");
+    await peranTuntas("group");
     expect(await pelanggaranA11y(kerangka.container)).toEqual([]);
   });
 });
