@@ -15,7 +15,11 @@
 name: CI
 
 on:
+  # KEPUTUSAN-1211 [USER]: CI hanya untuk push ke main (plus pull_request ke main, schedule, dan workflow_dispatch).
+  # Push ke cabang kerja tidak memicu CI; gerbang commit di cabang kerja adalah scripts/verify.sh lokal (hook).
+  # Cabang kerja dapat diverifikasi di runner bersih kapan saja lewat workflow_dispatch.
   push:
+    branches: [main]
   pull_request:
     branches: [main]
   # Harian 23:00 UTC (06:00 WIB) di branch default: advisory baru terdeteksi walau tidak ada commit
@@ -31,10 +35,9 @@ permissions:
 
 # KEPUTUSAN-392 (N-2): grup memuat jenis event supaya run terjadwal tidak dibatalkan oleh push ke ref yang sama;
 # run di main tidak pernah dibatalkan (setiap commit main tetap punya hasil lengkap), cabang lain membatalkan
-# run lama yang sudah usang. `push` sengaja tidak dibatasi ke cabang tertentu: cabang kerja digabung ke
-# tahap-08-fase-1 tanpa PR (PR hanya ke main), jadi push adalah satu-satunya pemicu CI untuk cabang itu; pembatasan
-# akan membuat cabang tanpa PR tidak terverifikasi di runner bersih. Cabang yang punya PR ke main memang dijalankan
-# dua kali (push dan pull_request); itu biaya yang diterima, dibatalkan otomatis bila ada push berikutnya.
+# run lama yang sudah usang. Sejak KEPUTUSAN-1211 `push` dibatasi ke main (menggantikan alasan lama bahwa push
+# adalah satu-satunya pemicu CI untuk tahap-08-fase-1); cabang lain hanya lewat pull_request ke main atau
+# workflow_dispatch.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}

@@ -30,6 +30,16 @@ Cek rujukan register per paket memakai `python3 -I scripts/cek-rujukan.py <basis
 
 Tetap berlaku tanpa pengecualian: hanya commit hijau (`scripts/verify.sh`), test negatif untuk logika bisnis, tanpa fakta karangan, dan keputusan bisnis dibawa ke user.
 
+## 1b. Pemangkasan alur Tahap 8 (KEPUTUSAN-1211)
+
+Berlaku sejak 2026-12-06 bersama §1a `[USER]`:
+
+1. CI hanya berjalan untuk push ke `main` (plus pull request ke `main`, jadwal harian, `workflow_dispatch`). Push ke `tahap-08-fase-1` tidak lagi menunggu CI. `main` diperbarui fast-forward dari commit yang hijau lokal; bila CI di `main` merah, perbaikan jadi prioritas pertama.
+2. Verify sekali per paket: developer menjalankan test terarah selama bekerja, tidak commit sebelum review, dan code-reviewer membaca diff yang belum di-commit di worktree developer. Setelah BLOKIR (bila ada) diperbaiki, developer membuat satu commit; hook menjalankan `scripts/verify.sh`.
+3. Merge tanpa verify ulang bila memungkinkan: sebelum commit, developer me-rebase/mendasarkan worktree pada ujung `tahap-08-fase-1` terbaru, sehingga orkestrator cukup `git merge --ff-only` (tanpa commit merge, hook tidak perlu jalan ulang). Bila ujung sudah bergerak, merge biasa dengan hook tetap berlaku.
+4. Paket lebih besar: satu story utuh (atau seluruh sisa bagian satu task) per developer, selama tetap satu bidang dan satu reviewer sanggup membacanya.
+5. Register dokumen (`docs/backlog.md`, `docs/decision-log.md`, `docs/traceability.md`, `docs/sources.md`) ditulis orkestrator saat merge dari laporan developer (nomor yang dipesan, status, path). Developer hanya mengubah dokumen rancangan/kontrak yang langsung terkait kodenya, dan melaporkan baris register yang perlu ditambahkan.
+
 ## 2. Kriteria blokir fact-checker
 
 Fact-checker dan reviewer hanya boleh memberi status **blokir** untuk:

@@ -35,6 +35,8 @@ Ikuti aturan kode di `anti-halu.md` bagian 5: tidak memanggil API yang belum dip
 
 ## Siklus per task
 
+> Sejak 2026-12-06 (KEPUTUSAN-1210, KEPUTUSAN-1211) siklus di bawah dijalankan dengan pemangkasan `aturan-kerja.md` §1a dan §1b: review atas diff yang belum di-commit, satu commit per paket setelah BLOKIR ditutup, register dokumen ditulis orkestrator saat merge, dan tanpa commit tambahan pencatat hash.
+
 1. Ambil task berikutnya dari `docs/backlog.md` yang memenuhi Definition of Ready.
 2. Tulis kode + unit/integration test, mengikuti pola reference implementation.
 3. Sertakan file migrasi kalau ada perubahan skema. Perubahan manual di database dilarang.
