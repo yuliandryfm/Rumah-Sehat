@@ -488,6 +488,11 @@ proses_api() {
   # Pemulihan akses HR (A32-T15 P10, KEPUTUSAN-1260): pengajuan publik dan alur petugas hidup hanya di proses ini.
   # Bukan production (DEPLOY_ENV=local; config menolak flag ini di production, TD-242). Worker tidak diberi flag.
   export CORPORATE_RECOVERY_ENABLED=true
+  # Rekening penagihan DUMMY untuk invoice pesanan korporat (CR-047 Paket 5a, KEPUTUSAN-1321, E2E pesan KEPUTUSAN-1360):
+  # nomor semua nol dibolehkan di luar production dan bukan rekening sungguhan. Tanpa ketiganya konfirmasi pesanan
+  # ditolak 3124. Jangka jatuh tempo memakai bawaan 14 hari kalender (KEPUTUSAN-1322).
+  export CORPORATE_BILLING_BANK_NAME="Bank Uji Sintetis" CORPORATE_BILLING_ACCOUNT_HOLDER="PT Uji Sintetis Ruang Sehat" \
+    CORPORATE_BILLING_ACCOUNT_NUMBER="0000000000"
   exec "$BIN" api
 }
 proses_worker() {
