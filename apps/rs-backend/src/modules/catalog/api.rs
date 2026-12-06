@@ -16,6 +16,30 @@ pub use super::pricing::{
     CorporateQuote, CorporateQuoteError, EffectiveTaxRate, PpnSplit, QuoteRejection, TaxRateError,
 };
 
+/// Nama paket dan rekanan satu pilihan layanan (`partner_service_offer`) untuk tampilan pesanan korporat (CR-047
+/// Paket 2, D3 KEPUTUSAN-1160). Tanpa harga dan margin (AB-13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferLabel {
+    /// `partner_service_offer.id`.
+    pub offer_id: foundation::Uuid,
+    /// Nama jenis layanan di master (`service_type.name`).
+    pub service_name: String,
+    /// Jenis paket korporat; `None` bila jenis layanan kemudian dikeluarkan dari paket korporat.
+    pub package_kind: Option<PackageKind>,
+    /// Nama tampilan rekanan (`partner.display_name`).
+    pub partner_name: String,
+}
+
+/// Nama pilihan layanan `offer_ids`, termasuk yang sudah dihapus lunak (pesanan tetap menunjuk pilihan layanan yang
+/// dipesan); nama yang dikembalikan adalah nama saat ini.
+/// ID yang tidak ada tidak muncul di hasil.
+pub async fn offer_labels(
+    pool: &PgPool,
+    offer_ids: &[foundation::Uuid],
+) -> Result<Vec<OfferLabel>, CatalogError> {
+    service::offer_labels(pool, offer_ids).await
+}
+
 /// Tarif PPN PB-21 yang berlaku pada instan `at` (DD A6.8, pola berlaku-mulai §0.8). Belum diatur Keuangan =
 /// [`TaxRateError::NotSet`] (gagal-tertutup, tidak pernah 0%, KEPUTUSAN-673 butir 5). Database tidak tersedia =
 /// [`CatalogError::Database`]; baris di luar CHECK = [`CatalogError::Internal`], keduanya di [`TaxRateError::Catalog`].

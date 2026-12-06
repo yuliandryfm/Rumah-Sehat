@@ -18,6 +18,9 @@ pub enum CorporateError {
     PayloadTooLarge,
     /// Perusahaan atau dokumen tidak ada (404, KU-03).
     NotFound,
+    /// Perusahaan pemanggil belum Aktif untuk fitur ini (403 `2003`; pertahanan berlapis di belakang middleware
+    /// kebijakan `corporate_hr`, CR-047 Paket 2).
+    Forbidden,
     /// Masukan tidak valid (422).
     Validation(Vec<FieldError>),
     /// Keputusan atas pengajuan yang sudah diputuskan atau tidak lagi menunggu verifikasi (409,
@@ -58,6 +61,7 @@ impl fmt::Display for CorporateError {
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
             Self::PayloadTooLarge => f.write_str("permintaan terlalu besar"),
             Self::NotFound => f.write_str("data tidak ditemukan"),
+            Self::Forbidden => f.write_str("tidak diizinkan"),
             Self::Validation(_) => f.write_str("data tidak valid"),
             Self::AlreadyDecided => f.write_str("pengajuan sudah diputuskan"),
             Self::NibAlreadyRegistered => f.write_str("NIB sudah terdaftar"),
@@ -88,6 +92,7 @@ impl ApiError for CorporateError {
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::NotFound => codes::NOT_FOUND,
+            Self::Forbidden => codes::FORBIDDEN,
             Self::Validation(_) => codes::INVALID,
             Self::AlreadyDecided => codes::STATUS_CONFLICT,
             Self::NibAlreadyRegistered => codes::NIB_ALREADY_REGISTERED,
@@ -126,6 +131,7 @@ mod tests {
             (CorporateError::UnsupportedMediaType, "1004"),
             (CorporateError::PayloadTooLarge, "1005"),
             (CorporateError::NotFound, "3001"),
+            (CorporateError::Forbidden, "2003"),
             (CorporateError::Validation(vec![]), "1001"),
             (CorporateError::AlreadyDecided, "3005"),
             (CorporateError::NibAlreadyRegistered, "3110"),

@@ -80,10 +80,10 @@ describe("Beranda: satu status dan SATU tombol langkah berikutnya", () => {
     expect(document.body.textContent).not.toContain("company_data_mismatch");
   });
 
-  test("aktif: Pesanan, Peserta, Tagihan hanya disebut 'segera hadir', bukan tautan", async () => {
+  test("aktif: Peserta dan Tagihan hanya disebut 'segera hadir', bukan tautan", async () => {
     render(<Beranda csrfToken="t" klien={klien(() => ok({ jenis: "aktif" }))} />);
-    expect(await screen.findByText("Menu Pesanan, Peserta, dan Tagihan segera hadir.")).toBeDefined();
-    expect(screen.queryByRole("link", { name: /Pesanan|Peserta|Tagihan/ })).toBeNull();
+    expect(await screen.findByText("Menu Peserta dan Tagihan segera hadir.")).toBeDefined();
+    expect(screen.queryByRole("link", { name: /Peserta|Tagihan/ })).toBeNull();
   });
 
   test("memuat: kerangka tampil, belum ada tombol aksi", () => {

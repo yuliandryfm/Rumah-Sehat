@@ -47,3 +47,9 @@ pub(super) fn recovery_staff() -> Policy {
 pub(super) fn recovery_customer_service() -> Policy {
     Policy::rs_admin(&[AdminSubRole::CustomerService])
 }
+
+/// Pesanan korporat HR (`/v1/corporate/orders*`, CR-047 Paket 2): HR perusahaan **Aktif** (perusahaan Menunggu
+/// verifikasi atau Ditolak `403`, Nonaktif `401`); pesanan perusahaan lain `404` (tercatat).
+pub(super) fn hr_orders() -> Policy {
+    Policy::corporate_hr()
+}

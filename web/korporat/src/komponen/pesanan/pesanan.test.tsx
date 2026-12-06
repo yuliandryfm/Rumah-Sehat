@@ -1,0 +1,267 @@
+import { RC } from "@rs/api-client";
+import type React from "react";
+import { amplop, amplopDaftar, amplopGalat } from "@rs/api-client/testing";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import axe from "axe-core";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { galat } from "../../lib/hr/klien.ts";
+import {
+  buatKlienPesanan,
+  type DetailPesanan as Detail,
+  type HalamanApi,
+  type KlienPesanan,
+  type RingkasanPesanan,
+} from "../../lib/pesanan/klien.ts";
+import { LABEL_STATUS_PESANAN, labelLokasi, labelStatusPesanan, rutePesanan } from "../../lib/pesanan/model.ts";
+import { DaftarPesanan } from "./DaftarPesanan.tsx";
+import { DetailPesanan } from "./DetailPesanan.tsx";
+
+beforeAll(() => {
+  document.documentElement.lang = "id";
+});
+afterEach(cleanup);
+
+/** Pola `beranda/a11y.test.tsx`: axe WCAG 2.x A/AA; kontras diperiksa `pnpm kontras` (jsdom tanpa gaya). */
+async function pelanggaranA11y(wadah: HTMLElement): Promise<string[]> {
+  const hasil = await axe.run(wadah, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
+    rules: { "color-contrast": { enabled: false } },
+  });
+  return hasil.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+}
+
+/** Komponen halaman dirender di dalam `<main>` kerangka (KerangkaKorporat). */
+const dalamMain = { wrapper: ({ children }: { children: React.ReactNode }) => <main>{children}</main> };
+
+const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
+
+const ringkasan = (o: Partial<RingkasanPesanan> = {}): RingkasanPesanan => ({
+  corporate_order_id: ID,
+  created_at: "2026-12-01T03:00:00Z",
+  status: "awaiting_payment",
+  service_name: "Paket MCU dasar",
+  package_kind: "mass_mcu",
+  partner_name: "Klinik Sehat Sentosa",
+  location_kind: "partner_site",
+  participant_count: 25,
+  ...o,
+});
+
+const detail = (o: Partial<Detail> = {}): Detail => ({
+  ...ringkasan(),
+  onsite_address: null,
+  status_history: [{ status: "awaiting_payment", changed_at: "2026-12-01T03:00:00Z" }],
+  ...o,
+});
+
+const halaman = (items: readonly RingkasanPesanan[], nextCursor: string | null = null): HalamanApi<RingkasanPesanan> => ({
+  items,
+  hasMore: nextCursor !== null,
+  nextCursor,
+});
+
+const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
+const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
+const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({ daftar: tidakDipakai, detail: tidakDipakai, ...o });
+
+const json = (status: number, badan: unknown) =>
+  Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));
+
+describe("model pesanan", () => {
+  test("nama status persis UP-80 dengan nada KR-25; status tak dikenal tampil netral, tidak ditebak", () => {
+    expect(Object.values(LABEL_STATUS_PESANAN).map((s) => `${s.label}=${s.tone}`)).toEqual([
+      "Menunggu pembayaran=warning",
+      "Lunas, menunggu jadwal=info",
+      "Terjadwal=info",
+      "Selesai=success",
+      "Dibatalkan=neutral",
+    ]);
+    expect(labelStatusPesanan("overdue")).toEqual({ label: "Status belum diketahui", tone: "neutral" });
+    expect(labelStatusPesanan("toString")).toEqual({ label: "Status belum diketahui", tone: "neutral" });
+    expect(labelLokasi("onsite")).toBe("On-site (di kantor perusahaan)");
+    expect(labelLokasi("partner_site")).toBe("Di rekanan");
+    expect(labelLokasi("online")).toBe("-");
+  });
+  test("negatif: rute detail meng-encode ID sehingga tidak membentuk jalur lain", () => {
+    expect(rutePesanan(ID)).toBe(`/pesanan/${ID}`);
+    expect(rutePesanan("../kelola-hr")).toBe("/pesanan/..%2Fkelola-hr");
+  });
+});
+
+describe("klien pesanan", () => {
+  test("daftar memanggil GET /v1/corporate/orders lewat BFF dengan limit dan cursor; detail memanggil path pesanan", async () => {
+    const dipanggil: string[] = [];
+    const f = vi.fn((r: Request) => {
+      const u = new URL(r.url);
+      dipanggil.push(`${r.method} ${u.pathname}${u.search} csrf=${r.headers.get("x-csrf-token") ?? ""}`);
+      if (u.pathname.endsWith("/orders")) return json(200, amplopDaftar([ringkasan()], { has_more: true, next_cursor: "k2" }));
+      return json(200, amplop(detail()));
+    });
+    const k = buatKlienPesanan("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const h = await k.daftar();
+    expect(h.ok && h.data).toEqual({ items: [ringkasan()], hasMore: true, nextCursor: "k2" });
+    await k.daftar("k2");
+    const d = await k.detail(ID);
+    expect(d.ok && d.data.status_history).toHaveLength(1);
+    expect(dipanggil).toEqual([
+      "GET /bff/v1/corporate/orders?limit=20 csrf=c",
+      "GET /bff/v1/corporate/orders?limit=20&cursor=k2 csrf=c",
+      `GET /bff/v1/corporate/orders/${ID} csrf=c`,
+    ]);
+  });
+  test("404, 403, dan galat jaringan menjadi galat terkendali", async () => {
+    const opsi = (f: () => Promise<Response>) => ({ fetch: f, basis: "http://bff.invalid/bff" });
+    expect(await buatKlienPesanan("c", opsi(() => json(404, amplopGalat(RC.tidakDitemukan)))).detail(ID)).toMatchObject({ ok: false, status: 404, kode: RC.tidakDitemukan });
+    expect(await buatKlienPesanan("c", opsi(() => json(403, amplopGalat(RC.tidakDiizinkan)))).daftar()).toMatchObject({ ok: false, status: 403 });
+    expect(await buatKlienPesanan("c", opsi(() => Promise.reject(new Error("x")))).daftar()).toMatchObject({ ok: false, status: 503 });
+  });
+});
+
+describe("DaftarPesanan", () => {
+  test("menampilkan paket, rekanan, lokasi, jumlah peserta, dan status bersimbol; paket menaut ke detail; tanpa harga", async () => {
+    render(
+      <DaftarPesanan
+        csrfToken="c"
+        klien={klien({
+          daftar: () =>
+            ok(
+              halaman([
+                ringkasan(),
+                ringkasan({ corporate_order_id: "b", status: "scheduled", location_kind: "onsite", service_name: "Vaksin influenza", participant_count: 40 }),
+              ]),
+            ),
+        })}
+      />,
+    );
+    const tabel = await screen.findByRole("table", { name: "Pesanan perusahaan Anda, terbaru di atas" });
+    expect(within(tabel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Paket",
+      "Rekanan",
+      "Lokasi",
+      "Jumlah peserta",
+      "Status pesanan",
+    ]);
+    const baris = within(tabel).getAllByRole("row").slice(1);
+    expect(baris.map((b) => within(b).getAllByRole("cell").map((c) => c.textContent))).toEqual([
+      ["Paket MCU dasar", "Klinik Sehat Sentosa", "Di rekanan", "25 orang", "!Menunggu pembayaran"],
+      ["Vaksin influenza", "Klinik Sehat Sentosa", "On-site (di kantor perusahaan)", "40 orang", "●Terjadwal"],
+    ]);
+    expect(within(tabel).getByRole("link", { name: "Paket MCU dasar" }).getAttribute("href")).toBe(`/pesanan/${ID}`);
+    expect(document.body.textContent).not.toMatch(/Rp|margin|harga/i);
+    expect(screen.queryByRole("button", { name: "Muat lebih banyak" })).toBeNull();
+  });
+  test("kosong: 'Belum ada pesanan' dengan tautan 'Lihat katalog'", async () => {
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([])) })} />);
+    expect(await screen.findByRole("heading", { level: 2, name: "Belum ada pesanan" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Lihat katalog" }).getAttribute("href")).toBe("/katalog");
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+  test("halaman berikutnya dimuat dengan cursor dan digabung; tombol hilang saat habis", async () => {
+    const daftar = vi.fn((cursor?: string) =>
+      cursor === undefined ? ok(halaman([ringkasan()], "k2")) : ok(halaman([ringkasan({ corporate_order_id: "b", service_name: "Paket lab" })])),
+    );
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Muat lebih banyak" }));
+    expect(await screen.findByText("Paket lab")).toBeTruthy();
+    expect(screen.getByText("Paket MCU dasar")).toBeTruthy();
+    expect(daftar).toHaveBeenLastCalledWith("k2");
+    expect(screen.queryByRole("button", { name: "Muat lebih banyak" })).toBeNull();
+  });
+  test("galat halaman berikutnya tampil sebagai pesan; data yang sudah ada tetap", async () => {
+    const daftar = (cursor?: string) => (cursor === undefined ? ok(halaman([ringkasan()], "k2")) : Promise.resolve(galat(503, null)));
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Muat lebih banyak" }));
+    expect(await screen.findByText("Pesanan berikutnya tidak dapat dimuat")).toBeTruthy();
+    expect(screen.getByText("Paket MCU dasar")).toBeTruthy();
+  });
+  test("perusahaan belum Aktif (403) menampilkan layar akses, bukan data", async () => {
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => Promise.resolve(galat(403, amplopGalat(RC.tidakDiizinkan))) })} />);
+    expect(await screen.findByText("Perusahaan Anda belum aktif")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+  test("akun atau perusahaan nonaktif (401 2004) menampilkan layar akun nonaktif", async () => {
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => Promise.resolve(galat(401, amplopGalat(RC.akunNonaktif))) })} />);
+    expect(await screen.findByText("Akun atau perusahaan Anda dinonaktifkan")).toBeTruthy();
+  });
+  test("sesi berakhir (401) mengalihkan ke login", async () => {
+    const arahkan = vi.fn();
+    render(<DaftarPesanan csrfToken="c" arahkan={arahkan} klien={klien({ daftar: () => Promise.resolve(galat(401, null)) })} />);
+    await screen.findByText("Sesi berakhir");
+    await waitFor(() => { expect(arahkan).toHaveBeenCalledWith("/auth/login"); });
+  });
+  test("galat lain (503) tampil sebagai pesan tanpa tabel", async () => {
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => Promise.resolve(galat(503, null)) })} />);
+    expect(await screen.findByText("Daftar pesanan tidak dapat dimuat")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+  test("aksesibilitas: daftar dan keadaan kosong tanpa pelanggaran", async () => {
+    const { container, unmount } = render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([ringkasan()], "k2")) })} />, dalamMain);
+    await screen.findByRole("table");
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    unmount();
+    const kosong = render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([])) })} />, dalamMain);
+    await screen.findByText("Belum ada pesanan");
+    expect(await pelanggaranA11y(kosong.container)).toEqual([]);
+  });
+});
+
+describe("DetailPesanan", () => {
+  test("ringkasan, status bersimbol, dan linimasa status terlama dulu; langkah terakhir ditandai", async () => {
+    const d = detail({
+      status: "paid_awaiting_schedule",
+      location_kind: "onsite",
+      onsite_address: "Jl. Jenderal Sudirman Kav. 1, Jakarta Pusat",
+      status_history: [
+        { status: "awaiting_payment", changed_at: "2026-12-01T03:00:00Z" },
+        { status: "paid_awaiting_schedule", changed_at: "2026-12-02T04:30:00Z" },
+      ],
+    });
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(d) })} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Paket MCU dasar" })).toBeTruthy();
+    expect(screen.getByText("Lunas, menunggu jadwal", { selector: ".rs-badge span" })).toBeTruthy();
+    expect(screen.getByText("Jl. Jenderal Sudirman Kav. 1, Jakarta Pusat")).toBeTruthy();
+    expect(screen.getByText("On-site (di kantor perusahaan)")).toBeTruthy();
+    expect(screen.getByText("25 orang")).toBeTruthy();
+    const linimasa = screen.getByRole("list", { name: "Riwayat status pesanan" });
+    const langkah = within(linimasa).getAllByRole("listitem");
+    expect(langkah.map((l) => l.textContent)).toEqual([
+      "Menunggu pembayaran (1 Des 2026, 10.00 WIB)",
+      "Lunas, menunggu jadwal (2 Des 2026, 11.30 WIB)",
+    ]);
+    expect(langkah[1]?.getAttribute("aria-current")).toBe("step");
+    expect(langkah[0]?.getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("link", { name: "Kembali ke daftar pesanan" }).getAttribute("href")).toBe("/pesanan");
+    expect(document.body.textContent).not.toMatch(/Rp|margin|harga/i);
+  });
+  test("lokasi di rekanan tidak menampilkan alamat on-site", async () => {
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ onsite_address: "Alamat lama" })) })} />);
+    await screen.findByRole("heading", { level: 1, name: "Paket MCU dasar" });
+    expect(screen.queryByText("Alamat pelaksanaan")).toBeNull();
+    expect(screen.queryByText("Alamat lama")).toBeNull();
+  });
+  test("negatif: pesanan perusahaan lain atau tidak ada (404) = 'Data tidak ditemukan' tanpa membedakan alasan", async () => {
+    const detailFn = vi.fn(() => Promise.resolve(galat(404, amplopGalat(RC.tidakDitemukan))));
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: detailFn })} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeTruthy();
+    expect(detailFn).toHaveBeenCalledWith(ID);
+    expect(document.body.textContent).not.toMatch(/tidak berhak|izin|forbidden|403|perusahaan lain/i);
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+  test("perusahaan belum Aktif (403) menampilkan layar akses", async () => {
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => Promise.resolve(galat(403, amplopGalat(RC.tidakDiizinkan))) })} />);
+    expect(await screen.findByText("Perusahaan Anda belum aktif")).toBeTruthy();
+  });
+  test("galat lain (503) tampil sebagai pesan", async () => {
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => Promise.resolve(galat(503, null)) })} />);
+    expect(await screen.findByText("Detail pesanan tidak dapat dimuat")).toBeTruthy();
+  });
+  test("aksesibilitas: detail dan 'Data tidak ditemukan' tanpa pelanggaran", async () => {
+    const { container, unmount } = render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail()) })} />, dalamMain);
+    await screen.findByRole("list");
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    unmount();
+    const tidakAda = render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => Promise.resolve(galat(404, null)) })} />, dalamMain);
+    await screen.findByText("Data tidak ditemukan");
+    expect(await pelanggaranA11y(tidakAda.container)).toEqual([]);
+  });
+});

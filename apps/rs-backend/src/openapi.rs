@@ -214,7 +214,8 @@ pub struct PublicApiDoc;
     tags(
         (name = "corporate-hr", description = "Anggota HR perusahaan (US-1904)"),
         (name = "corporate-documents", description = "Dokumen NIB, NPWP, dan bukti kewenangan perusahaan (US-1901 AC2)"),
-        (name = "corporate-catalog", description = "Katalog paket korporat (US-1905)")
+        (name = "corporate-catalog", description = "Katalog paket korporat (US-1905)"),
+        (name = "corporate-orders", description = "Pesanan korporat: daftar dan detail (US-1906, CR-047 Paket 2)")
     ),
     modifiers(&BearerAuth)
 )]

@@ -624,7 +624,7 @@ mod tests {
     fn every_corporate_route_requires_corporate_hr_under_v1_corporate() {
         let router = corporate_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 13); // + 3 rute pemulihan akses HR (A32-T13b)
+        assert_eq!(entries.len(), 15); // + 3 rute pemulihan akses HR (A32-T13b), + 2 rute pesanan (CR-047 Paket 2)
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -632,7 +632,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 13);
+        assert_eq!(corporate_endpoints().len(), 15);
     }
 
     #[test]

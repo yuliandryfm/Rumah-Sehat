@@ -1149,6 +1149,172 @@
         ]
       }
     },
+    "/v1/corporate/orders": {
+      "get": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80). Tanpa harga: harga terkunci\nditambahkan saat alur konfirmasi pesanan tersedia.",
+        "operationId": "corporate_order_list",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar pesanan perusahaan Anda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/orders/{corporate_order_id}": {
+      "get": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Detail satu pesanan perusahaan Anda: ringkasan dan linimasa status. Pesanan perusahaan lain dijawab sama dengan\npesanan yang tidak ada (US-1904 AC3, KU-03).",
+        "operationId": "corporate_order_get",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail pesanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/verification-resubmissions": {
       "post": {
         "tags": [
@@ -1440,6 +1606,232 @@
           },
           "value": {
             "type": "string"
+          }
+        }
+      },
+      "CorporateOrderDetailDto": {
+        "type": "object",
+        "description": "Detail pesanan: ringkasan, alamat on-site, dan linimasa status (versi terlama dulu).",
+        "required": [
+          "corporate_order_id",
+          "created_at",
+          "status",
+          "service_name",
+          "partner_name",
+          "location_kind",
+          "participant_count",
+          "status_history"
+        ],
+        "properties": {
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "location_kind": {
+            "$ref": "#/components/schemas/CorporateOrderLocationDto"
+          },
+          "onsite_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alamat pelaksanaan; hanya untuk lokasi `onsite`.",
+            "example": "Jl. Jenderal Sudirman Kav. 1, Jakarta Pusat"
+          },
+          "package_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackageKind",
+                "description": "Jenis paket korporat; kosong bila jenis layanan itu kemudian dikeluarkan dari katalog korporat."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "participant_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah peserta yang dipesan.",
+            "example": 25,
+            "minimum": 1
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama rekanan pelaksana.",
+            "example": "Klinik Sehat Sentosa"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat\nkonfirmasi menyusul bersama harga terkunci, TD-353).",
+            "example": "Paket MCU dasar"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateOrderStatusDto"
+          },
+          "status_history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateOrderStatusChangeDto"
+            },
+            "description": "Linimasa status, terlama dulu."
+          }
+        }
+      },
+      "CorporateOrderEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail pesanan korporat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateOrderDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateOrderListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar pesanan korporat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateOrderPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateOrderLocationDto": {
+        "type": "string",
+        "description": "Lokasi pelaksanaan.",
+        "enum": [
+          "onsite",
+          "partner_site"
+        ]
+      },
+      "CorporateOrderPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateOrderSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "CorporateOrderStatusChangeDto": {
+        "type": "object",
+        "description": "Satu langkah linimasa status pesanan.",
+        "required": [
+          "status",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateOrderStatusDto"
+          }
+        }
+      },
+      "CorporateOrderStatusDto": {
+        "type": "string",
+        "description": "Status pesanan korporat (UP-80).",
+        "enum": [
+          "awaiting_payment",
+          "paid_awaiting_schedule",
+          "scheduled",
+          "completed",
+          "cancelled"
+        ]
+      },
+      "CorporateOrderSummaryDto": {
+        "type": "object",
+        "description": "Satu pesanan di daftar pesanan perusahaan Anda.",
+        "required": [
+          "corporate_order_id",
+          "created_at",
+          "status",
+          "service_name",
+          "partner_name",
+          "location_kind",
+          "participant_count"
+        ],
+        "properties": {
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "location_kind": {
+            "$ref": "#/components/schemas/CorporateOrderLocationDto"
+          },
+          "package_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackageKind",
+                "description": "Jenis paket korporat; kosong bila jenis layanan itu kemudian dikeluarkan dari katalog korporat."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "participant_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah peserta yang dipesan.",
+            "example": 25,
+            "minimum": 1
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama rekanan pelaksana.",
+            "example": "Klinik Sehat Sentosa"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat\nkonfirmasi menyusul bersama harga terkunci, TD-353).",
+            "example": "Paket MCU dasar"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateOrderStatusDto"
           }
         }
       },
@@ -2178,6 +2570,10 @@
     {
       "name": "corporate-catalog",
       "description": "Katalog paket korporat (US-1905)"
+    },
+    {
+      "name": "corporate-orders",
+      "description": "Pesanan korporat: daftar dan detail (US-1906, CR-047 Paket 2)"
     }
   ]
 }

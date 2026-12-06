@@ -26,6 +26,9 @@ pub use super::admin_create::{CreatedCorporateClientView, NewCorporateClientInpu
 pub use super::correction::CompanyCorrectionInput;
 pub use super::domain::QueueCursor;
 pub use super::error::CorporateError;
+pub use super::order::domain::CorporateOrderStatus;
+pub use super::order::repo::OrderActor;
+pub use super::order::service::OrderTransitionError;
 pub use super::recovery_domain::RecoveryTimings;
 pub use super::recovery_service::{
     CancelToken, CancelTokenError, CorporateRecoveryServices, NOTICE_JOB_TYPE, NOTICE_KIND_KEY,
@@ -37,6 +40,31 @@ pub use super::recovery_worker::{
     recovery_execution_context, recovery_round, run_recovery_worker,
 };
 pub use super::registration::{NewCorporateRegistration, RegistrationDeps};
+
+/// Satu-satunya jalur tulis status pesanan korporat (CR-047 Paket 2, ADR-008 butir 2-3, KEPUTUSAN-1164): transisi
+/// pesanan `order_id` milik `corporate_client_id` ke `to` lewat `status_flow::transition` dengan tabel transisi UP-80
+/// modul ini, **di dalam transaksi pemanggil** (tipe `Transaction`, sehingga mode autocommit tidak mungkin; di dalam
+/// `audit::in_audited_tx` pemanggil membuka savepoint dengan `sqlx::Connection::begin` pada koneksinya; galat apa pun =
+/// pemanggil membatalkan transaksinya). Versi 1 (`AwaitingPayment`) = pesanan baru, ditulis bersama baris
+/// `corporate_order` oleh alur konfirmasi (Paket 3); `PaidAwaitingSchedule` oleh pelunasan (Paket 6).
+///
+/// Penjaga di sini (review CR-047 Paket 2 C1/CATATAN-1): tabel pelaku per transisi gagal-tertutup
+/// ([`OrderTransitionError::ActorNotAllowed`]: pesanan baru hanya HR, Lunas dan Terjadwal hanya admin Ruang Sehat), HR
+/// wajib anggota aktif perusahaan pemilik, pesanan yang tidak ada atau milik perusahaan lain
+/// ([`OrderTransitionError::OrderNotFound`], nol baris), dan transisi yang menunggu PT-63
+/// ([`OrderTransitionError::NotAllowed`]). Sub-peran admin (Keuangan), aturan orang kedua, dan event audit tetap
+/// tanggung jawab use case pemanggil (TD-352).
+pub async fn record_corporate_order_status(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    order_id: Uuid,
+    corporate_client_id: Uuid,
+    to: CorporateOrderStatus,
+    actor: OrderActor,
+    correlation_id: foundation::CorrelationId,
+) -> Result<status_flow::Step<CorporateOrderStatus>, OrderTransitionError> {
+    super::order::service::transition(tx, order_id, corporate_client_id, to, actor, correlation_id)
+        .await
+}
 
 /// Pembaca keanggotaan aktif HR di atas pool role `rs_app`.
 #[derive(Clone)]

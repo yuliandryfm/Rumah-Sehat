@@ -491,6 +491,36 @@ pub(super) async fn catalog_rows(pool: &PgPool) -> Result<Vec<CatalogRow>, sqlx:
     .await
 }
 
+/// Nama paket dan rekanan satu pilihan layanan untuk tampilan pesanan korporat (CR-047 Paket 2).
+pub(super) struct OfferLabelRow {
+    pub(super) offer_id: Uuid,
+    pub(super) service_name: String,
+    pub(super) package_kind: Option<String>,
+    pub(super) partner_name: String,
+}
+
+/// Nama pilihan layanan yang dirujuk pesanan, **termasuk yang sudah dihapus lunak**: pesanan adalah catatan
+/// transaksi yang tetap menunjuk pilihan layanan yang dipesan (ADR-004), jadi rujukan historis lewat ID tidak memakai
+/// filter `deleted_at` bawaan (ADR-003 berlaku untuk daftar data aktif, bukan untuk membaca kembali baris yang dirujuk
+/// transaksi). Nama yang dikembalikan adalah nama saat ini, bukan salinan saat konfirmasi (TD-353). Tanpa harga dan
+/// margin.
+pub(super) async fn offer_labels(
+    pool: &PgPool,
+    offer_ids: &[Uuid],
+) -> Result<Vec<OfferLabelRow>, sqlx::Error> {
+    sqlx::query_as!(
+        OfferLabelRow,
+        r#"SELECT o.id AS offer_id, st.name AS service_name, st.package_kind, p.display_name AS partner_name
+           FROM app.partner_service_offer o
+           JOIN app.service_type st ON st.id = o.service_type_id
+           JOIN app.partner p ON p.id = o.partner_id
+           WHERE o.id = ANY($1::uuid[])"#,
+        offer_ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 // ---------------------------------------------------------------- tarif pajak (EN-24, DD A6.8)
 
 /// Baris `tax_rate` (M berlaku-mulai, KEPUTUSAN-680, KEPUTUSAN-738).

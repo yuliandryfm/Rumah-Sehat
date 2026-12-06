@@ -43,15 +43,15 @@ describe("KerangkaKorporat", () => {
     // Urutan DOM = urutan menu: Beranda, Pesanan, Peserta, Tagihan, Tim HR.
     expect([...nav.children].map((e) => e.textContent)).toEqual([
       "Beranda",
-      "Pesanan (segera hadir)",
+      "Pesanan",
       "Peserta (segera hadir)",
       "Tagihan (segera hadir)",
       "Tim HR",
     ]);
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Beranda", "Tim HR"]);
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Beranda", "Pesanan", "Tim HR"]);
     expect(within(nav).getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBeNull();
-    for (const nama of ["Pesanan", "Peserta", "Tagihan"]) {
+    for (const nama of ["Peserta", "Tagihan"]) {
       const el = within(nav).getByText(new RegExp(`^${nama}`)).closest(".kp-nonaktif");
       expect(el).not.toBeNull();
       expect(el?.hasAttribute("aria-disabled")).toBe(false);
@@ -81,6 +81,18 @@ describe("KerangkaKorporat", () => {
       </KerangkaKorporat>,
     );
     expect(screen.getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  test("Pesanan aktif di daftar dan detail pesanan (/pesanan/{id}), Beranda tidak", () => {
+    jalur.nilai = "/pesanan/0193a5e6-7f00-7abc-8def-0123456789ab";
+    render(
+      <KerangkaKorporat csrfToken="t">
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    expect(screen.getByRole("link", { name: "Pesanan" }).getAttribute("href")).toBe("/pesanan");
+    expect(screen.getByRole("link", { name: "Pesanan" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBeNull();
   });
 });

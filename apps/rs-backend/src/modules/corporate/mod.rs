@@ -16,6 +16,8 @@
 //! dengan autentikasi ulang, pembatalan lewat sesi. Bagian 3: backoffice (`recovery_staff*`,
 //! `/backoffice/v1/corporate-access-recovery-requests`): antrean, detail, catat, ambil, verifikasi J1/J3, bukti
 //! kewenangan, setujui, tolak, tutup penyalahgunaan, batal.
+//! CR-047 Paket 2 (D4, KEPUTUSAN-1161): submodul `order/` pesanan korporat (`/v1/corporate/orders*`, status UP-80 lewat
+//! `status_flow`); submodul `billing/` (invoice B2B) dibuat Paket 5.
 
 mod admin_create;
 mod admin_create_http;
@@ -27,6 +29,7 @@ mod domain;
 mod dto;
 mod error;
 mod http;
+mod order;
 mod policy;
 mod recovery_corporate;
 mod recovery_corporate_http;
@@ -57,7 +60,9 @@ pub(crate) fn public_router() -> PolicyRouter<AppState> {
 /// Rute API korporat dokumen perusahaan oleh HR (`/v1/corporate/documents`, `openapi/korporat.json`, F1-T102):
 /// realm `korporat`, perusahaan dari keanggotaan sesi.
 pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
-    documents_http::router().merge(recovery_corporate_http::router())
+    documents_http::router()
+        .merge(recovery_corporate_http::router())
+        .merge(order::router())
 }
 
 /// Rute backoffice verifikasi perusahaan (`/backoffice/v1`, realm `admin`, sub-peran Verifikator).
