@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.service_type (id, code, name, description, package_kind, tax_treatment) VALUES ($1, $2, $3, 'Isi paket sintetis', $4, CASE WHEN $4::text IS NULL THEN NULL ELSE 'taxable' END)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7e374ed2baf5f99cebf7ede2a24f80a6c7559066e135284bbeb957178e144d8e"
+}

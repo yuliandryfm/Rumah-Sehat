@@ -16,6 +16,12 @@ pub(super) fn service_master_write() -> Policy {
     Policy::rs_admin(&[AdminSubRole::SuperAdmin])
 }
 
+/// Menandai jenis layanan kena atau bebas PPN: hanya sub-peran Keuangan (`[KEPUTUSAN-674]` "diatur Keuangan",
+/// `[KEPUTUSAN-1141]`). Super Admin tanpa Keuangan dan sub-peran lain ditolak `403` dan tercatat di security log.
+pub(super) fn service_tax_treatment_write() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance])
+}
+
 /// Membaca master jenis layanan (data acuan tanpa data pribadi atau harga): admin Ruang Sehat bersub-peran apa
 /// pun, supaya setiap admin dapat melihat daftarnya.
 pub(super) fn service_master_read() -> Policy {

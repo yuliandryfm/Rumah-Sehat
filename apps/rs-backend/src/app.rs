@@ -436,7 +436,8 @@ mod tests {
         // + 3 Audit Log (US-1502) + 8 katalog layanan dan harga rekanan (CR-047 C8) + 2 kelola admin (US-208)
         // + 1 profil sesi admin (TD-89(a): GET /backoffice/v1/me)
         // + 10 pemulihan akses HR (A32-T13b: antrean, catat, detail, ambil, verifikasi, bukti, setujui, tolak, tutup, batal)
-        assert_eq!(entries.len(), 55);
+        // + 1 tanda PPN jenis layanan khusus Keuangan (CR-047 Paket 1, KEPUTUSAN-1141)
+        assert_eq!(entries.len(), 56);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -468,6 +469,17 @@ mod tests {
                         authz::AdminSubRole::Auditor,
                         authz::AdminSubRole::SuperAdmin
                     ]),
+                    "{path}"
+                );
+                continue;
+            }
+            // CR-047 Paket 1: tanda kena/bebas PPN hanya Keuangan (KEPUTUSAN-674, KEPUTUSAN-1141); Super Admin ditolak.
+            if path.ends_with("/tax-treatment") {
+                assert!(path.starts_with("/backoffice/v1/service-types/"), "{path}");
+                assert_eq!(method, "PUT", "{path}");
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::Finance]),
                     "{path}"
                 );
                 continue;

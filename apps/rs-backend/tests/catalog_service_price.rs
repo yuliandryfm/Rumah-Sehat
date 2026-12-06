@@ -5,9 +5,9 @@
 //!
 //! Negatif yang dicakup: master hanya dapat ditulis Super Admin (KEPUTUSAN-577), sub-peran tak berhak tidak dapat
 //! mengubah harga, perusahaan tidak Aktif ditolak (AC4),
-//! rekanan nonaktif dan paket terhapus tersembunyi (AC3, KU-04), margin yang belum diputuskan menyembunyikan
-//! rekanan (US-809 AC3), harga dan margin tidak bocor ke HR (AB-13), riwayat harga tidak dapat diubah di
-//! database, dan katalog tidak memuat data perusahaan lain (ADR-028).
+//! rekanan nonaktif, paket terhapus, dan paket tanpa tanda PPN tersembunyi (AC3, KU-04, KEPUTUSAN-1149),
+//! margin yang belum diputuskan menyembunyikan rekanan (US-809 AC3), harga dan margin tidak bocor ke HR (AB-13),
+//! riwayat harga tidak dapat diubah di database, dan katalog tidak memuat data perusahaan lain (ADR-028).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -177,11 +177,13 @@ async fn insert_margin(
     id
 }
 
+/// Jenis berpaket ditandai kena PPN supaya dapat tampil di katalog HR (KEPUTUSAN-1149); test yang menguji paket
+/// tanpa tanda mengosongkannya sendiri.
 async fn insert_service_type(pool: &PgPool, code: &str, name: &str, kind: Option<&str>) -> Uuid {
     let id = new_id();
     sqlx::query!(
-        "INSERT INTO app.service_type (id, code, name, description, package_kind) \
-         VALUES ($1, $2, $3, 'Isi paket sintetis', $4)",
+        "INSERT INTO app.service_type (id, code, name, description, package_kind, tax_treatment) \
+         VALUES ($1, $2, $3, 'Isi paket sintetis', $4, CASE WHEN $4::text IS NULL THEN NULL ELSE 'taxable' END)",
         id,
         code,
         name,
@@ -1633,6 +1635,47 @@ async fn active_company_sees_server_priced_catalogue_without_margin_or_partner_p
     sorted.sort_unstable();
     assert_eq!(kinds, sorted);
     common::assert_sukses("GET", "/v1/corporate/catalog");
+}
+
+// trace: KEPUTUSAN-1149 (Q3 = A: paket tanpa tanda PPN tersembunyi dari katalog HR; master backoffice tetap), TD-340
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn package_without_tax_mark_is_hidden_from_hr_but_listed_in_backoffice() {
+    let w = world().await;
+    let manager = admin(&w.app, "active", &["super_admin"]).await;
+    let (hr, _, st, offer) = w.priced_package(1000, 100_000).await;
+    assert!(find_item(&items(&w.catalog(&hr).await), offer).is_some());
+
+    sqlx::query!(
+        "UPDATE app.service_type SET tax_treatment = NULL WHERE id = $1",
+        st
+    )
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let r = w.catalog(&hr).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(find_item(&items(&r), offer).is_none(), "{}", r.body);
+    assert!(!r.body.contains(&offer.hyphenated().to_string()));
+    // Lewat ID pun tidak dapat dipesan: ringkasan harga menolak sebelum melihat tarif (KEPUTUSAN-1142).
+    let mut conn = w.app.acquire().await.unwrap();
+    assert!(matches!(
+        rs_backend::modules::catalog::api::corporate_quote(&mut conn, offer, 12).await,
+        Err(
+            rs_backend::modules::catalog::api::CorporateQuoteError::Rejected(
+                rs_backend::modules::catalog::api::QuoteRejection::TaxTreatmentNotSet
+            )
+        )
+    ));
+    drop(conn);
+
+    // Master backoffice tetap menampilkan semua jenis layanan, dengan tanda kosong.
+    let list = w.admin_call(&manager, "GET", SERVICE_TYPES, None).await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    let row = items(&list)
+        .into_iter()
+        .find(|i| i["service_type_id"] == st.hyphenated().to_string())
+        .unwrap();
+    assert!(row["tax_treatment"].is_null(), "{row}");
 }
 
 // trace: US-1905 AC4 (negatif), ADR-028 butir 1, KU-10

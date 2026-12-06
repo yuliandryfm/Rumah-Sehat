@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT tax_treatment FROM app.service_type WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tax_treatment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "tax_treatment"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8c7c9188ae62b31cdf7c900aa4b502712e6ece235deef5bc85deb685749653e3"
+}

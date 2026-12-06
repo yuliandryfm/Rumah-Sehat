@@ -5259,7 +5259,7 @@
         "tags": [
           "service-catalog"
         ],
-        "summary": "Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per satuan saat onboarding (KEPUTUSAN-547).\nHarga berbeda dari yang berlaku menambah riwayat harga baru yang berlaku segera; permintaan identik tidak\nmengubah apa pun. Hanya Super Admin (KEPUTUSAN-578). Dicatat E-14.",
+        "summary": "Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per peserta (KEPUTUSAN-736) saat onboarding (KEPUTUSAN-547).\nHarga berbeda dari yang berlaku menambah riwayat harga baru yang berlaku segera; permintaan identik tidak\nmengubah apa pun. Hanya Super Admin (KEPUTUSAN-578). Dicatat E-14.",
         "operationId": "partner_service_set",
         "parameters": [
           {
@@ -5944,6 +5944,133 @@
           },
           "422": {
             "description": "Alasan tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/service-types/{service_type_id}/tax-treatment": {
+      "put": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Menandai jenis layanan kena atau bebas PPN (KEPUTUSAN-674, KEPUTUSAN-1140). Hanya sub-peran Keuangan\n(KEPUTUSAN-1141). Nilai sama dengan yang tersimpan tidak mengubah apa pun; perubahan dicatat E-14.",
+        "operationId": "service_type_tax_treatment_set",
+        "parameters": [
+          {
+            "name": "service_type_id",
+            "in": "path",
+            "description": "ID jenis layanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaxTreatmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Tanda PPN tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTypeEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan (tanda PPN hanya diatur Keuangan, KEPUTUSAN-674).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Jenis layanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nilai bukan `taxable` atau `exempt`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7817,7 +7944,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Harga rekanan per satuan yang berlaku; kosong bila belum ada harga berlaku."
+            "description": "Harga rekanan per peserta yang berlaku; kosong bila belum ada harga berlaku."
           },
           "service_type_id": {
             "type": "string"
@@ -7873,7 +8000,7 @@
       },
       "PartnerServiceRequest": {
         "type": "object",
-        "description": "Pilih jenis layanan untuk rekanan dan isi harga rekanan per satuan.",
+        "description": "Pilih jenis layanan untuk rekanan dan isi harga rekanan per peserta (KEPUTUSAN-736).",
         "required": [
           "price_idr",
           "min_participants",
@@ -7904,7 +8031,7 @@
           "price_idr": {
             "type": "integer",
             "format": "int64",
-            "description": "Harga rekanan per satuan, bilangan bulat Rupiah 0 sampai 999.999.999.999. Satuan harga belum ditetapkan\n(PT-62). Harga ke HR dihitung server dari harga ini ditambah margin.",
+            "description": "Harga rekanan per peserta (KEPUTUSAN-736, mengganti KEPUTUSAN-575), bilangan bulat Rupiah 0 sampai\n999.999.999.999. Harga ke HR dihitung server dari harga ini ditambah margin.",
             "example": 250000,
             "maximum": 999999999999,
             "minimum": 0
@@ -8609,6 +8736,17 @@
             "type": "string",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
           },
+          "tax_treatment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaxTreatment",
+                "description": "Tanda PPN yang diatur Keuangan; kosong = belum ditandai, layanan tidak dapat dipesan (KEPUTUSAN-674)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -8968,6 +9106,28 @@
             "pattern": "^[0-9]{4}$"
           }
         }
+      },
+      "TaxTreatment": {
+        "type": "string",
+        "description": "Perlakuan PPN satu jenis layanan (`service_type.tax_treatment`, CHECK `ck_service_type_tax_treatment`), diatur\nKeuangan (`[KEPUTUSAN-674]`). Kolom kosong (belum ditandai) tidak punya varian di sini: layanan itu tidak dapat\ndipesan (`[KEPUTUSAN-1140]`, keputusan D2). \"Bebas PPN\" berbeda dari tarif 0% (TD-120).",
+        "enum": [
+          "taxable",
+          "exempt"
+        ]
+      },
+      "TaxTreatmentRequest": {
+        "type": "object",
+        "description": "Tanda kena atau bebas PPN satu jenis layanan (hanya Keuangan, KEPUTUSAN-674). Kembali ke \"belum ditandai\" tidak\ndisediakan.",
+        "required": [
+          "tax_treatment"
+        ],
+        "properties": {
+          "tax_treatment": {
+            "$ref": "#/components/schemas/TaxTreatment",
+            "description": "`taxable` = kena PPN; `exempt` = bebas PPN (berbeda dari tarif 0%)."
+          }
+        },
+        "additionalProperties": false
       },
       "TextSlot": {
         "type": "string",

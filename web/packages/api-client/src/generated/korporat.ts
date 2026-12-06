@@ -70,7 +70,7 @@ export interface paths {
         };
         /**
          * Katalog paket korporat untuk HR perusahaan Aktif (US-1905). Paket per jenis dan rekanan pelaksana dengan isi
-         *     paket, lokasi, dan harga satu angka per satuan yang dihitung server (AB-80); margin dan harga rekanan tidak
+         *     paket, lokasi, dan harga satu angka per peserta (KEPUTUSAN-736) yang dihitung server (AB-80); margin dan harga rekanan tidak
          *     ada di respons (AB-13). Paket yang dihapus dan rekanan yang tidak aktif atau belum bermargin tidak tampil
          *     (AC3, KU-04).
          */
@@ -263,7 +263,7 @@ export interface components {
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
-         * @description Satu paket di katalog korporat. Harga satu angka per satuan, dihitung server (AB-80); margin dan harga
+         * @description Satu paket di katalog korporat. Harga satu angka per peserta (KEPUTUSAN-736), dihitung server (AB-80); margin dan harga
          *     rekanan tidak pernah ada di respons (AB-13). Pajak tampil terpisah di ringkasan pesanan.
          */
         CatalogItemDto: {
@@ -290,7 +290,8 @@ export interface components {
             service_name: string;
             /**
              * Format: int64
-             * @description Harga per paket dalam Rupiah (satu angka; satu harga untuk satu kegiatan, KEPUTUSAN-575).
+             * @description Harga per peserta dalam Rupiah (satu angka, KEPUTUSAN-736). Pesanan ditagih maks(jumlah peserta, peserta minimum)
+             *     × harga ini (KEPUTUSAN-737); PPN tampil terpisah di ringkasan pesanan.
              * @example 275000
              */
             unit_price_idr: number;

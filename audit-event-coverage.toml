@@ -140,6 +140,8 @@ tests = [
   "apps/rs-backend/tests/catalog_service_price.rs::super_admin_manages_master_with_audit_and_soft_delete",
   "apps/rs-backend/tests/catalog_service_price.rs::super_admin_selects_service_and_prices_with_history_and_audit",
   "apps/rs-backend/tests/catalog_service_price.rs::removing_a_partner_service_hides_it_from_the_catalogue_and_is_audited",
+  # CR-047 Paket 1: E-14 tanda kena/bebas PPN oleh Keuangan (KEPUTUSAN-1141)
+  "apps/rs-backend/tests/catalog_corporate_quote.rs::finance_marks_a_service_taxable_or_exempt_with_audit_and_idempotence",
 ]
 
 # E-10 pengajuan dan pembatalan dokumen identitas (F1-T60, US-106), termasuk pembatalan yang kalah.

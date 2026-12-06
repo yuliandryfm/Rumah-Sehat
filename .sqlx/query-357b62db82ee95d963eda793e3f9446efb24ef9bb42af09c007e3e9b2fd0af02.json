@@ -1,0 +1,215 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH clock AS MATERIALIZED (SELECT statement_timestamp() AS at)\n           SELECT c.at AS \"at!\",\n                  o.id AS offer_id,\n                  p.id AS partner_id,\n                  st.id AS service_type_id,\n                  st.tax_treatment,\n                  pr.id AS \"price_id!\",\n                  pr.price_idr AS \"partner_price_idr!\",\n                  pr.min_participants AS \"min_participants!\",\n                  pr.max_participants AS \"max_participants!\",\n                  mr.id AS \"margin_rule_id!\",\n                  mr.margin_type AS \"margin_type!\",\n                  mr.percent_bp AS margin_percent_bp,\n                  mr.fixed_idr AS margin_fixed_idr,\n                  tr.id AS \"tax_rate_id?\",\n                  tr.tax_code AS \"tax_code?\",\n                  tr.rate_bp AS \"rate_bp?\",\n                  tr.effective_from AS \"tax_effective_from?\"\n           FROM clock c\n           JOIN app.partner_service_offer o ON o.id = $1 AND o.deleted_at IS NULL\n           JOIN app.partner p ON p.id = o.partner_id AND p.deleted_at IS NULL AND p.lifecycle_status = 'active'\n           JOIN app.service_type st\n                ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NOT NULL\n           JOIN LATERAL (\n                SELECT x.id, x.price_idr, x.min_participants, x.max_participants FROM app.partner_service_price x\n                 WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= c.at\n                 ORDER BY x.effective_from DESC LIMIT 1) pr ON true\n           JOIN LATERAL (\n                SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m\n                 WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= c.at\n                 ORDER BY m.effective_from DESC LIMIT 1) mr ON true\n           LEFT JOIN LATERAL (\n                SELECT t.id, t.tax_code, t.rate_bp, t.effective_from FROM app.tax_rate t\n                 WHERE t.deleted_at IS NULL AND t.effective_from <= c.at\n                 ORDER BY t.effective_from DESC LIMIT 1) tr ON true",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "offer_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_service_offer",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "service_type_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "tax_treatment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "tax_treatment"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "price_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "partner_price_idr!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "price_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "min_participants!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "min_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "max_participants!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "max_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "margin_rule_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "margin_type!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "margin_type"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "margin_percent_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "percent_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "margin_fixed_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "fixed_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "tax_rate_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "tax_code?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "tax_code"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "rate_bp?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "rate_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "tax_effective_from?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "357b62db82ee95d963eda793e3f9446efb24ef9bb42af09c007e3e9b2fd0af02"
+}

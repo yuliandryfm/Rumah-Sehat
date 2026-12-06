@@ -1,5 +1,5 @@
 //! Aturan murni modul `catalog` tanpa I/O (CR-047 C8, US-1905): validasi master jenis layanan dan harga
-//! rekanan, penghitungan harga ke HR (AB-10, AB-11a, AB-80), dan kapasitas paket (KEPUTUSAN-575, KEPUTUSAN-576).
+//! rekanan, penghitungan harga ke HR (AB-10, AB-11a, AB-80), harga per peserta (KEPUTUSAN-736, mengganti KEPUTUSAN-575), dan kapasitas paket (KEPUTUSAN-576).
 
 use envelope::FieldError;
 use serde::{Deserialize, Serialize};
@@ -47,12 +47,43 @@ impl PackageKind {
     }
 }
 
+/// Perlakuan PPN satu jenis layanan (`service_type.tax_treatment`, CHECK `ck_service_type_tax_treatment`), diatur
+/// Keuangan (`[KEPUTUSAN-674]`). Kolom kosong (belum ditandai) tidak punya varian di sini: layanan itu tidak dapat
+/// dipesan (`[KEPUTUSAN-1140]`, keputusan D2). "Bebas PPN" berbeda dari tarif 0% (TD-120).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TaxTreatment {
+    /// Kena PPN: masuk dasar PPN pesanan.
+    Taxable,
+    /// Bebas PPN: tidak masuk dasar PPN.
+    Exempt,
+}
+
+impl TaxTreatment {
+    /// Kode di database.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Taxable => "taxable",
+            Self::Exempt => "exempt",
+        }
+    }
+
+    /// Mengurai kode database; kode tidak dikenal = `None`.
+    pub fn parse(code: &str) -> Option<Self> {
+        match code {
+            "taxable" => Some(Self::Taxable),
+            "exempt" => Some(Self::Exempt),
+            _ => None,
+        }
+    }
+}
+
 /// Margin berlaku satu rekanan (`margin_rule`, DD A6.1). Margin = persentase dari harga rekanan (CR-024).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Margin {
     /// Persen dalam basis poin (0..=10000).
     PercentBp(i32),
-    /// Nominal Rupiah per satuan.
+    /// Nominal Rupiah per peserta (KEPUTUSAN-736).
     FixedIdr(i64),
 }
 
@@ -72,7 +103,7 @@ impl Margin {
 }
 
 /// Harga satu satuan untuk HR = harga rekanan + margin (AB-10, AB-80). Margin persen dibulatkan ke Rupiah penuh
-/// terdekat, setengah ke atas (AB-11a); margin nominal berlaku per satuan. Aritmetika bilangan bulat; `None`
+/// terdekat, setengah ke atas (AB-11a); margin nominal berlaku per peserta (KEPUTUSAN-736). Aritmetika bilangan bulat; `None`
 /// bila harga di luar batas atau hasil melewati batas Rupiah (baris itu tidak ditampilkan, gagal-tertutup).
 pub(super) fn retail_unit_price_idr(partner_price_idr: i64, margin: Margin) -> Option<i64> {
     if !(0..=PRICE_MAX_IDR).contains(&partner_price_idr) {
@@ -152,7 +183,7 @@ pub(super) fn service_description(raw: Option<&str>) -> Result<Option<String>, F
     }
 }
 
-/// Harga rekanan per satuan: bilangan bulat 0..=999.999.999.999 (Rupiah).
+/// Harga rekanan per peserta (KEPUTUSAN-736): bilangan bulat 0..=999.999.999.999 (Rupiah).
 pub(super) fn price_idr(raw: i64) -> Result<i64, FieldError> {
     if (0..=PRICE_MAX_IDR).contains(&raw) {
         Ok(raw)
@@ -359,6 +390,16 @@ mod tests {
         assert_eq!(price_idr(PRICE_MAX_IDR), Ok(PRICE_MAX_IDR));
         assert!(price_idr(-1).is_err());
         assert!(price_idr(PRICE_MAX_IDR + 1).is_err());
+    }
+
+    #[test]
+    fn tax_treatment_codes_match_database_check() {
+        for t in [TaxTreatment::Taxable, TaxTreatment::Exempt] {
+            assert_eq!(TaxTreatment::parse(t.as_str()), Some(t));
+        }
+        for bad in ["", "Taxable", "zero", "none", "null"] {
+            assert_eq!(TaxTreatment::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

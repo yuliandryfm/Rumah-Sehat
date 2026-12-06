@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.service_type SET tax_treatment = $3, updated_at = now(), updated_by = $2 WHERE id = $1 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e0a8f5168a69abbecb421de91ebf9ebd2a009df1add6a0b0b2d0835575f7f9e2"
+}

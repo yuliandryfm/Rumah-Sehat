@@ -25,9 +25,9 @@ export interface PanelLayananRekananProps {
 
 /**
  * Layanan dan harga rekanan saat onboarding (KEPUTUSAN-547): Super Admin memilih jenis layanan dari master
- * untuk satu rekanan dan mengisi harga rekanan per paket serta peserta minimum dan maksimum. Harga berlaku segera; perubahan harga menambah riwayat.
+ * untuk satu rekanan dan mengisi harga rekanan per peserta serta peserta minimum dan maksimum. Harga berlaku segera; perubahan harga menambah riwayat.
  * Harga ke HR dihitung server (harga rekanan + margin); margin bukan urusan layar ini dan tidak ditampilkan.
- * Harga per paket (KEPUTUSAN-575); peserta minimum dan maksimum per paket (KEPUTUSAN-576). Otorisasi tetap di API.
+ * Harga per peserta (KEPUTUSAN-736, mengganti KEPUTUSAN-575); peserta minimum dan maksimum per paket (KEPUTUSAN-576). Otorisasi tetap di API.
  */
 export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananProps) {
   const api = useMemo(() => klien ?? buatKlienKatalog(csrfToken), [klien, csrfToken]);
@@ -238,7 +238,7 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
               {galatJenis === null ? null : <p className="rs-field__error">{galatJenis}</p>}
             </div>
             <TextField
-              label="Harga rekanan per paket (Rupiah)"
+              label="Harga rekanan per peserta (Rupiah)"
               name="harga"
               inputMode="numeric"
               autoComplete="off"
@@ -309,7 +309,7 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
                     <th scope="col">Layanan</th>
                     <th scope="col">Jenis paket korporat</th>
                     <th scope="col">On-site</th>
-                    <th scope="col">Harga rekanan per paket</th>
+                    <th scope="col">Harga rekanan per peserta</th>
                     <th scope="col">Peserta</th>
                     <th scope="col">Aksi</th>
                   </tr>

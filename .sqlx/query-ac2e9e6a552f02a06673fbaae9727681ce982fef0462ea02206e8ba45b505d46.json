@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.service_type (id, code, name, description, package_kind, tax_treatment) VALUES ($1, $2, $3, 'Isi paket sintetis', $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ac2e9e6a552f02a06673fbaae9727681ce982fef0462ea02206e8ba45b505d46"
+}

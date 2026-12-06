@@ -15,7 +15,7 @@ interface Respons {
 }
 
 export interface KlienKatalog {
-  /** Katalog paket untuk perusahaan sesi (harga satu angka per paket (KEPUTUSAN-575), dihitung server; tanpa margin). */
+  /** Katalog paket untuk perusahaan sesi (harga satu angka per peserta (KEPUTUSAN-736), dihitung server; tanpa margin). */
   daftar(): Promise<Hasil<readonly ButirKatalog[]>>;
 }
 

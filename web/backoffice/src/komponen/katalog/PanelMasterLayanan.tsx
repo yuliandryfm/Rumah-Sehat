@@ -12,6 +12,7 @@ import {
   URUTAN_JENIS_PAKET,
   kodeTampakValid,
   labelJenisPaket,
+  labelPerlakuanPpn,
   type JenisLayanan,
   type JenisPaket,
 } from "../../lib/katalog/model.ts";
@@ -128,7 +129,8 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
       </div>
       <p className="bo-bantu">
         Daftar jenis layanan milik Ruang Sehat. Rekanan memilih dari daftar ini; jenis yang ditandai paket korporat
-        tampil di katalog HR perusahaan.
+        tampil di katalog HR perusahaan. Tanda PPN (kena atau bebas) diatur Keuangan; jenis layanan yang belum ditandai
+        belum dapat dipesan.
       </p>
 
       {info === null ? null : <Alert variant="success" title="Berhasil">{info}</Alert>}
@@ -223,6 +225,7 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
                 <th scope="col">Kode</th>
                 <th scope="col">Nama</th>
                 <th scope="col">Jenis paket korporat</th>
+                <th scope="col">PPN</th>
                 <th scope="col">Aksi</th>
               </tr>
             </thead>
@@ -234,6 +237,11 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
                   <td>
                     <Badge tone={j.package_kind === null || j.package_kind === undefined ? "neutral" : "info"}>
                       {labelJenisPaket(j.package_kind)}
+                    </Badge>
+                  </td>
+                  <td>
+                    <Badge tone={j.tax_treatment === null || j.tax_treatment === undefined ? "warning" : "neutral"}>
+                      {labelPerlakuanPpn(j.tax_treatment)}
                     </Badge>
                   </td>
                   <td>
