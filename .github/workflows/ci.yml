@@ -1,6 +1,10 @@
 # CI Ruang Sehat (F1-T06; docs/05-stack.md §3.1–§3.2, §6; ADR-021 butir 4; KEPUTUSAN-81, KEPUTUSAN-82).
 # Memverifikasi ulang di runner GitHub-hosted yang bersih: scripts/verify.sh lengkap (Rust, cargo-deny,
 # cargo-audit, gitleaks, osv-scanner, dan langkah lain begitu diterapkan) lalu test skrip verifikasi itu sendiri.
+# Test skrip verifikasi (matrix test-verify) jalan selektif sejak KEPUTUSAN-1180 [USER]: bila berkas di luar allowlist
+# hanya-aplikasi berubah, serta pada schedule, pull_request ke main, dan workflow_dispatch (job deteksi-penjaga).
+# Catatan KEPUTUSAN-1183: schedule dan workflow_dispatch hanya berjalan dari branch default (SRC-1882); selama berkas
+# ini belum ada di main, cadangan itu tidak aktif (risiko diterima user sampai gate Fase 1; TD-360, TD-361).
 #
 # Aturan workflow ini:
 # - Setiap action dipin ke SHA commit penuh dari repo resmi action, dengan tag sebagai komentar (SRC-354, SRC-355).
@@ -18,6 +22,9 @@ on:
   # (review F1-T06, non-blokir 4).
   schedule:
     - cron: "0 23 * * *"
+  # KEPUTUSAN-1181: menjalankan seluruh job (termasuk matrix test-verify) secara manual. Tidak menambah hak:
+  # `permissions` di bawah berlaku sama untuk semua event, tanpa secret dan tanpa input.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -114,6 +121,10 @@ jobs:
       - name: Test kelengkapan kelompok fixture test-verify.sh (KEPUTUSAN-340)
         run: bash scripts/test/test-verify-kelompok.sh
 
+      # KEPUTUSAN-1181: keputusan job deteksi-penjaga dan penilaian test-verify-hasil diuji di setiap push.
+      - name: Test unit keputusan deteksi-penjaga dan test-verify-hasil (KEPUTUSAN-1181)
+        run: bash scripts/test/test-perlu-test-verify.sh
+
       - name: Periksa tidak ada konfigurasi cargo di luar repo
         run: bash scripts/ci/periksa-lingkungan-bersih.sh
 
@@ -124,6 +135,56 @@ jobs:
           RS_VERIFY_TANPA_CACHE: "1"
         run: bash scripts/verify.sh
 
+  # KEPUTUSAN-1180 [USER] (Telegram 2026-12-06, jawaban "A") dan KEPUTUSAN-1181: putuskan apakah matrix test-verify
+  # (sekitar 30 kelompok, hingga sekitar 70 menit) perlu jalan. Keputusan di scripts/ci/perlu-test-verify.sh (diuji di
+  # job verify): gagal-aman, `false` hanya untuk push biasa yang SEMUA berkas berubahnya di allowlist hanya-aplikasi
+  # (docs, src/tests aplikasi dan crate, src web, openapi, .sqlx; pengecualian KEPUTUSAN-1182). Tanpa action pihak ketiga,
+  # tanpa secret; hanya git. Nilai event masuk lewat env, tidak disisipkan ke teks skrip. Data push before, forced,
+  # created, deleted: SRC-1880. Celah pembatalan run di cabang selain main: TD-360.
+  deteksi-penjaga:
+    name: deteksi perubahan penjaga (test-verify perlu jalan?)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      jalan: ${{ steps.putuskan.outputs.jalan }}
+    steps:
+      # Riwayat penuh supaya github.event.before dapat dibaca untuk diff before..sha. Commit before yang tidak ada
+      # (push paksa, riwayat ditulis ulang) membuat diff dianggap gagal, dan matrix jalan.
+      - name: Checkout (riwayat penuh untuk diff before..sha)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Putuskan jalan=true|false
+        id: putuskan
+        env:
+          PERISTIWA: ${{ github.event_name }}
+          SEBELUM: ${{ github.event.before }}
+          SESUDAH: ${{ github.sha }}
+          DIPAKSA: ${{ github.event.forced }}
+          DIBUAT: ${{ github.event.created }}
+          DIHAPUS: ${{ github.event.deleted }}
+        run: |
+          daftar="$RUNNER_TEMP/berkas-berubah.z"
+          : >"$daftar"
+          opsi=()
+          if [ "$PERISTIWA" = push ]; then
+            if [ -n "$SEBELUM" ] && git cat-file -e "${SEBELUM}^{commit}" 2>/dev/null && git cat-file -e "${SESUDAH}^{commit}" 2>/dev/null; then
+              git diff --no-renames --name-only -z "$SEBELUM" "$SESUDAH" -- >"$daftar" || opsi+=(--diff-gagal)
+            else
+              opsi+=(--diff-gagal)
+            fi
+          fi
+          jalan="$(bash scripts/ci/perlu-test-verify.sh --event "$PERISTIWA" --before "$SEBELUM" --forced "$DIPAKSA" \
+            --created "$DIBUAT" --deleted "$DIHAPUS" ${opsi[@]+"${opsi[@]}"} <"$daftar")"
+          case "$jalan" in
+            true | false) ;;
+            *) echo "keluaran perlu-test-verify.sh tidak dikenal: '$jalan'" >&2; exit 1 ;;
+          esac
+          echo "jalan=$jalan" >>"$GITHUB_OUTPUT"
+          echo "test-verify perlu jalan: $jalan" >>"$GITHUB_STEP_SUMMARY"
+
   # KEPUTUSAN-340 (CR-029): test-verify.sh menjalankan verify.sh lengkap untuk hampir setiap fixture (puluhan pemanggilan;
   # satu fixture pertama di runner bersih sekitar 23 menit, fixture berikutnya belasan menit), jadi satu job
   # tidak muat dalam batas waktu. Fixture dibagi ke kelompok (kelompok_blok di scripts/test/test-verify.sh,
@@ -132,9 +193,16 @@ jobs:
   # pertama merah. Batas waktu job tetap 60 menit (KEPUTUSAN-395); ukuran kelompok yang diperkecil, bukan batasnya
   # dinaikkan. Job terpanjang terukur 48,5 menit (run 46013122998); mendekati 54 menit (TD-54 b) minta keputusan user.
   # Daftar kelompok di bawah dijaga sama dengan skrip oleh scripts/test/test-verify-kelompok.sh (job verify).
+  # KEPUTUSAN-1180 [USER] dan KEPUTUSAN-1181: matrix ini hanya jalan bila job deteksi-penjaga memutuskan
+  # jalan=true (push yang mengubah berkas di luar allowlist hanya-aplikasi, push paksa atau ref baru, schedule,
+  # pull_request ke main, workflow_dispatch). Job verify tetap jalan di setiap push; tidak ada pemeriksaan yang dihapus.
   test-verify:
     name: test-verify.sh (${{ matrix.kelompok }})
     runs-on: ubuntu-24.04
+    needs: [deteksi-penjaga]
+    # Tanpa fungsi status, GitHub menambahkan success() secara implisit: deteksi gagal = matrix dilewati, dan
+    # test-verify-hasil menjadi MERAH karena hasil deteksi bukan success (penilaian di job test-verify-hasil, SRC-1881).
+    if: needs.deteksi-penjaga.outputs.jalan == 'true'
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -244,17 +312,37 @@ jobs:
   # KEPUTUSAN-391 (N-1): satu pemeriksaan agregat untuk matrix. Required check cukup `verify` dan `test-verify-hasil`;
   # daftar kelompok matrix tidak perlu disalin ke setelan branch protection. `if: always()` supaya job ini tetap
   # jalan dan MERAH (bukan "skipped", yang dapat dianggap lolos) bila ada kelompok gagal, dibatalkan, atau dilewati.
+  # KEPUTUSAN-1181: matrix boleh "skipped" HANYA bila deteksi-penjaga success dan eksplisit memutuskan jalan=false.
+  # Deteksi gagal, dibatalkan, dilewati, atau keluaran jalan kosong/aneh = MERAH; jalan=true menuntut matrix success.
+  # Job ini sengaja tanpa checkout (pedoman GitHub: hindari always() untuk langkah yang dapat macet seperti mengambil
+  # sumber, SRC-1881); logika penilaian ditulis di sini dan diuji apa adanya oleh scripts/test/test-perlu-test-verify.sh,
+  # yang mengambil baris di antara penanda >>> dan <<< dari berkas ini.
   test-verify-hasil:
     name: test-verify-hasil
     runs-on: ubuntu-24.04
-    needs: [test-verify]
+    needs: [deteksi-penjaga, test-verify]
     if: always()
     timeout-minutes: 5
     steps:
-      - name: Semua kelompok matrix test-verify harus success
+      - name: Deteksi success, dan matrix success (jalan=true) atau dilewati karena jalan=false
         env:
+          HASIL_DETEKSI: ${{ needs.deteksi-penjaga.result }}
+          JALAN: ${{ needs.deteksi-penjaga.outputs.jalan }}
           HASIL_MATRIX: ${{ needs.test-verify.result }}
-        run: test "$HASIL_MATRIX" = success
+        run: |
+          # >>> penilaian test-verify-hasil
+          merah() {
+            echo "test-verify-hasil: MERAH ($1; deteksi='$HASIL_DETEKSI' jalan='$JALAN' matrix='$HASIL_MATRIX')" >&2
+            exit 1
+          }
+          [ "$HASIL_DETEKSI" = success ] || merah "job deteksi-penjaga tidak success"
+          case "$JALAN" in
+            true) [ "$HASIL_MATRIX" = success ] || merah "matrix test-verify wajib jalan dan tidak success" ;;
+            false) [ "$HASIL_MATRIX" = skipped ] || merah "deteksi memutuskan lewati, tetapi hasil matrix bukan skipped" ;;
+            *) merah "keluaran jalan dari deteksi-penjaga bukan true/false" ;;
+          esac
+          echo "test-verify-hasil: LULUS (deteksi success, jalan=$JALAN, matrix $HASIL_MATRIX)"
+          # <<< penilaian test-verify-hasil
 
   # KEPUTUSAN-450 (user Q11 = B, TD-48 a) dan KEPUTUSAN-451: test penetralan PDF dengan qpdf asli
   # (apps/rs-backend/tests/corporate_documents_pdf_qpdf.rs, bertanda #[ignore] di lokal) dijalankan di CI dengan
