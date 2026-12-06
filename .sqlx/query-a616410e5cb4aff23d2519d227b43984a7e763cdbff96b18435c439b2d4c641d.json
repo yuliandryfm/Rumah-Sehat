@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from) VALUES ($1, 'ppn', $2, now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a616410e5cb4aff23d2519d227b43984a7e763cdbff96b18435c439b2d4c641d"
+}

@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id, o.created_at, o.partner_service_offer_id, o.location_kind, o.onsite_address,\n                  o.participant_count, s.status\n           FROM app.corporate_order o\n           JOIN app.corporate_order_state s\n             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id\n           WHERE o.corporate_client_id = $1\n             AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (o.created_at, o.id) < ($2, $3))\n           ORDER BY o.created_at DESC, o.id DESC\n           LIMIT $4",
+  "query": "SELECT o.id AS corporate_order_id, o.corporate_client_id, o.partner_service_offer_id, o.location_kind,\n                  o.onsite_address, o.participant_count\n           FROM app.corporate_order_price_lock l\n           JOIN app.corporate_order o ON o.id = l.corporate_order_id\n           WHERE l.quote_id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "corporate_order_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,12 +16,12 @@
       },
       {
         "ordinal": 1,
-        "name": "created_at",
-        "type_info": "Timestamptz",
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "corporate_order",
-            "name": "created_at"
+            "name": "corporate_client_id"
           }
         }
       },
@@ -68,25 +68,11 @@
             "name": "participant_count"
           }
         }
-      },
-      {
-        "ordinal": 6,
-        "name": "status",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "corporate_order_state",
-            "name": "status"
-          }
-        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Timestamptz",
-        "Uuid",
-        "Int8"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -95,9 +81,8 @@
       false,
       false,
       true,
-      false,
       false
     ]
   },
-  "hash": "099920b4946d296019db515dd0bd94ffa1996dbefdf557a0216b974bbb382a45"
+  "hash": "3d8f863d7a8d451731738565b0e10524d7747424cbd247f2d067575e511afe15"
 }

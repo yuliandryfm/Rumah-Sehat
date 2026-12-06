@@ -14,7 +14,7 @@
 //! Fungsi ini hanya menghitung, tidak menyimpan. Kolom pajak di harga terkunci pesanan korporat disetujui user
 //! (KEPUTUSAN-1145) dan dibuat di CR-047 Paket 3; harga terkunci pasien (A8) tetap tertahan (KEPUTUSAN-669, TD-123).
 
-use super::domain::{self, Margin, PARTICIPANTS_MAX, TaxTreatment};
+use super::domain::{self, Margin, PARTICIPANTS_MAX, PackageKind, TaxTreatment};
 use super::error::CatalogError;
 use foundation::Uuid;
 use std::fmt;
@@ -263,10 +263,20 @@ pub struct CorporateQuote {
     pub offer_id: Uuid,
     pub partner_id: Uuid,
     pub service_type_id: Uuid,
+    /// Nama jenis layanan di master saat ringkasan (disalin ke harga terkunci, TD-353).
+    pub service_name: String,
+    /// Jenis paket korporat.
+    pub package_kind: PackageKind,
+    /// Nama tampilan rekanan saat ringkasan (disalin ke harga terkunci, TD-353).
+    pub partner_name: String,
+    /// Rekanan dapat melaksanakan di kantor perusahaan (on-site).
+    pub onsite_available: bool,
     /// Baris `partner_service_price` yang berlaku pada `at`.
     pub partner_service_price_id: Uuid,
     /// Baris `margin_rule` yang berlaku pada `at`.
     pub margin_rule_id: Uuid,
+    /// Nilai margin baris itu (internal, AB-13; disalin ke harga terkunci, AB-81).
+    pub margin: MarginTerms,
     /// Baris `tax_rate` yang berlaku pada `at` (selalu ada: tanpa tarif ringkasan ditolak).
     pub tax_rate_id: Uuid,
     pub tax_treatment: TaxTreatment,
@@ -289,6 +299,25 @@ pub struct CorporateQuote {
     pub ppn: PpnSplit,
     /// Subtotal + PPN.
     pub total_idr: i64,
+}
+
+/// Nilai satu aturan margin (salinan untuk harga terkunci pesanan korporat, AB-81). Internal: tidak pernah ke respons
+/// HR (AB-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarginTerms {
+    /// Persen dalam basis poin (0..=10000).
+    PercentBp(i32),
+    /// Nominal Rupiah per peserta (KEPUTUSAN-736).
+    FixedIdr(i64),
+}
+
+impl From<Margin> for MarginTerms {
+    fn from(m: Margin) -> Self {
+        match m {
+            Margin::PercentBp(bp) => Self::PercentBp(bp),
+            Margin::FixedIdr(v) => Self::FixedIdr(v),
+        }
+    }
 }
 
 impl CorporateQuote {

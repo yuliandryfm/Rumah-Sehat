@@ -206,7 +206,46 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/orders/{corporate_order_id}",
         probe: Probe::Hr { body: None },
     },
+    // CR-047 Paket 3: ringkasan dan konfirmasi pesanan. Tanpa parameter path; perusahaan selalu dari keanggotaan
+    // pemanggil dan ID yang diselipkan harness ditolak (`deny_unknown_fields`, 422). Isi harness sengaja bernilai
+    // tidak sah (jumlah peserta 0, `422`) sehingga pembanding positif membuktikan sesi HR lolos middleware tanpa
+    // bergantung pada deret tarif PPN bersama; skenario lintas perusahaan (`quote_id` perusahaan lain `3006`,
+    // pesanan perusahaan lain `404`) ada di `corporate_order_confirm.rs`.
+    Case {
+        method: "POST",
+        path: "/v1/corporate/order-quotes",
+        probe: Probe::Hr {
+            body: Some(order_quote_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/orders",
+        probe: Probe::Hr {
+            body: Some(order_confirm_body),
+        },
+    },
 ];
+
+/// Isi ringkasan pesanan dengan jumlah peserta tidak sah (422 sebelum harga dihitung).
+fn order_quote_body(_t: &Tenant) -> Value {
+    json!({
+        "catalog_item_id": new_id().to_string(),
+        "location_kind": "partner_site",
+        "participant_count": 0,
+    })
+}
+
+/// Isi konfirmasi pesanan dengan jumlah peserta tidak sah (422 sebelum harga dihitung, tanpa pesanan).
+fn order_confirm_body(_t: &Tenant) -> Value {
+    json!({
+        "quote_id": new_id().to_string(),
+        "quote_version": "0".repeat(64),
+        "catalog_item_id": new_id().to_string(),
+        "location_kind": "partner_site",
+        "participant_count": 0,
+    })
+}
 
 /// Isi jawaban rekan yang sah (konfirmasi: tidak mengubah status permintaan).
 fn peer_response_body(_t: &Tenant) -> Value {

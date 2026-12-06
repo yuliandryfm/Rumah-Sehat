@@ -9,7 +9,9 @@
 
 use super::domain::{CorporateOrderStatus, LocationKind, OrderRules, actor_may};
 use super::repo::{self, OrderActor, OrderRepoError, OrderRow, OrderStatusStore};
-use crate::modules::catalog::api::{self as catalog, CatalogError, OfferLabel, PackageKind};
+use crate::modules::catalog::api::{
+    self as catalog, CatalogError, OfferLabel, PackageKind, TaxTreatment,
+};
 use crate::modules::corporate::domain::QueueCursor;
 use crate::modules::corporate::error::CorporateError;
 use authz::{CorporateClientStatus, CorporateScope, corporate_object};
@@ -45,13 +47,28 @@ pub(super) struct HistoryView {
     pub(super) changed_at: OffsetDateTime,
 }
 
-/// Detail pesanan: ringkasan dan linimasa status.
+/// Harga terkunci untuk HR (AB-81): tanpa harga rekanan, margin, dan pembagian PPN (AB-13).
+pub(super) struct LockedPriceView {
+    pub(super) priced_at: OffsetDateTime,
+    pub(super) unit_price_idr: i64,
+    pub(super) min_participants: i32,
+    pub(super) billed_participants: i32,
+    pub(super) subtotal_idr: i64,
+    pub(super) tax_treatment: TaxTreatment,
+    pub(super) tax_rate_bp: i32,
+    pub(super) tax_base_idr: i64,
+    pub(super) tax_idr: i64,
+    pub(super) total_idr: i64,
+}
+
+/// Detail pesanan: ringkasan, harga terkunci, dan linimasa status.
 pub(super) struct OrderDetailView {
     pub(super) order: OrderView,
+    pub(super) price: Option<LockedPriceView>,
     pub(super) history: Vec<HistoryView>,
 }
 
-fn db_error(_: sqlx::Error) -> CorporateError {
+pub(super) fn db_error(_: sqlx::Error) -> CorporateError {
     // Pesan sqlx dapat memuat isi baris (DETAIL); tidak diteruskan (TD-03).
     CorporateError::Database
 }
@@ -63,13 +80,13 @@ fn catalog_error(e: CatalogError) -> CorporateError {
     }
 }
 
-fn corrupt(what: &'static str) -> CorporateError {
+pub(super) fn corrupt(what: &'static str) -> CorporateError {
     tracing::error!(error = what, "corporate_order_row_invalid");
     CorporateError::Internal("corporate_order_row_invalid")
 }
 
 /// Pertahanan berlapis: middleware kebijakan `corporate_hr` sudah hanya meloloskan perusahaan Aktif.
-fn require_active(scope: &CorporateScope) -> Result<(), CorporateError> {
+pub(super) fn require_active(scope: &CorporateScope) -> Result<(), CorporateError> {
     if scope.client_status() == CorporateClientStatus::Active {
         Ok(())
     } else {
@@ -115,9 +132,14 @@ fn to_view(r: OrderRow, labels: &HashMap<Uuid, OfferLabel>) -> Result<OrderView,
         id: r.id,
         created_at: r.created_at,
         status: CorporateOrderStatus::parse(&r.status).ok_or_else(|| corrupt("status"))?,
-        service_name: label.service_name.clone(),
+        // Salinan saat konfirmasi lebih dulu (TD-353); nama master hanya untuk pesanan tanpa harga terkunci.
+        service_name: r
+            .locked_service_name
+            .unwrap_or_else(|| label.service_name.clone()),
         package_kind: label.package_kind,
-        partner_name: label.partner_name.clone(),
+        partner_name: r
+            .locked_partner_name
+            .unwrap_or_else(|| label.partner_name.clone()),
         location_kind: LocationKind::parse(&r.location_kind)
             .ok_or_else(|| corrupt("location_kind"))?,
         onsite_address: r.onsite_address,
@@ -191,6 +213,25 @@ pub(super) async fn detail(
             })
         })
         .collect::<Result<Vec<_>, CorporateError>>()?;
+    let price = repo::locked_price(pool, client_id, order_id)
+        .await
+        .map_err(db_error)?
+        .map(|p| {
+            Ok::<_, CorporateError>(LockedPriceView {
+                priced_at: p.priced_at,
+                unit_price_idr: p.unit_price_idr,
+                min_participants: p.min_participants,
+                billed_participants: p.billed_participants,
+                subtotal_idr: p.subtotal_idr,
+                tax_treatment: TaxTreatment::parse(&p.tax_treatment)
+                    .ok_or_else(|| corrupt("price_tax_treatment"))?,
+                tax_rate_bp: p.tax_rate_bp,
+                tax_base_idr: p.tax_base_idr,
+                tax_idr: p.tax_idr,
+                total_idr: p.total_idr,
+            })
+        })
+        .transpose()?;
     let labels = labels(pool, std::slice::from_ref(&row)).await?;
     let mut order = to_view(row, &labels)?;
     // Status dari riwayat yang sama dengan linimasa (review DBA C9): kepala detail dan langkah terakhir linimasa tidak
@@ -199,7 +240,11 @@ pub(super) async fn detail(
         .last()
         .map(|h| h.status)
         .ok_or_else(|| corrupt("history_empty"))?;
-    Ok(OrderDetailView { order, history })
+    Ok(OrderDetailView {
+        order,
+        price,
+        history,
+    })
 }
 
 /// Galat jalur tulis status pesanan.

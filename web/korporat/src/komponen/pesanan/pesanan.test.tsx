@@ -62,7 +62,13 @@ const halaman = (items: readonly RingkasanPesanan[], nextCursor: string | null =
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
-const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({ daftar: tidakDipakai, detail: tidakDipakai, ...o });
+const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({
+  daftar: tidakDipakai,
+  detail: tidakDipakai,
+  ringkas: tidakDipakai,
+  konfirmasi: tidakDipakai,
+  ...o,
+});
 
 const json = (status: number, badan: unknown) =>
   Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));

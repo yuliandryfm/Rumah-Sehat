@@ -44,6 +44,16 @@ pub enum CorporateError {
     ResubmissionIncomplete,
     /// Persetujuan atas pengajuan yang NIB-nya sudah dipakai perusahaan Aktif lain (409 `3116`, CR-035).
     NibInUseByActive,
+    /// Pesanan korporat: jumlah peserta melebihi maksimal paket (409 `3121`, KEPUTUSAN-1143, TD-342).
+    OrderAboveMaximum,
+    /// Pesanan korporat: tarif PPN belum diatur Keuangan (409 `3122`, KEPUTUSAN-1142, TD-342).
+    OrderTaxRateNotSet,
+    /// Pesanan korporat: harga, tarif, atau ketersediaan berubah sejak ringkasan (409 `3123`, US-1906 AC4).
+    OrderQuoteChanged,
+    /// `quote_id` sudah dipakai untuk pesanan dengan isian berbeda atau perusahaan lain (409 `3006`, KU-05).
+    IdempotencyConflict,
+    /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
+    StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
     RateLimited,
     /// Galat berkas dari modul `platform`.
@@ -75,6 +85,11 @@ impl fmt::Display for CorporateError {
                 f.write_str("dokumen belum lengkap untuk pengajuan ulang")
             }
             Self::NibInUseByActive => f.write_str("NIB dipakai perusahaan Aktif lain"),
+            Self::OrderAboveMaximum => f.write_str("jumlah peserta melebihi maksimal paket"),
+            Self::OrderTaxRateNotSet => f.write_str("tarif pajak belum diatur"),
+            Self::OrderQuoteChanged => f.write_str("ringkasan pesanan berubah"),
+            Self::IdempotencyConflict => f.write_str("quote_id dipakai dengan isi berbeda"),
+            Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
             Self::Database => f.write_str("database tidak tersedia"),
@@ -104,6 +119,11 @@ impl ApiError for CorporateError {
             Self::NotResubmittable => codes::STATUS_CONFLICT,
             Self::ResubmissionIncomplete => codes::RESUBMISSION_DOCUMENTS_INCOMPLETE,
             Self::NibInUseByActive => codes::NIB_IN_USE_BY_ACTIVE,
+            Self::OrderAboveMaximum => codes::CORPORATE_ORDER_ABOVE_MAXIMUM,
+            Self::OrderTaxRateNotSet => codes::CORPORATE_ORDER_TAX_RATE_NOT_SET,
+            Self::OrderQuoteChanged => codes::CORPORATE_ORDER_QUOTE_CHANGED,
+            Self::IdempotencyConflict => codes::IDEMPOTENCY_KEY_REUSED,
+            Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
             Self::Database => codes::UNAVAILABLE,
@@ -143,6 +163,11 @@ mod tests {
             (CorporateError::NotResubmittable, "3005"),
             (CorporateError::ResubmissionIncomplete, "3115"),
             (CorporateError::NibInUseByActive, "3116"),
+            (CorporateError::OrderAboveMaximum, "3121"),
+            (CorporateError::OrderTaxRateNotSet, "3122"),
+            (CorporateError::OrderQuoteChanged, "3123"),
+            (CorporateError::IdempotencyConflict, "3006"),
+            (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),
             (CorporateError::Database, "9003"),

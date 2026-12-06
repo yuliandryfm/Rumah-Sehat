@@ -1,0 +1,827 @@
+//! CR-047 Paket 3 "Ringkasan + konfirmasi + harga terkunci" (T1: harga ADR-015, isolasi tenant ADR-027/ADR-028,
+//! audit ADR-009, migrasi ADR-008): `POST /v1/corporate/order-quotes` dan `POST /v1/corporate/orders` lewat proses
+//! `api` lengkap (router produksi, resolver akun dan pembaca keanggotaan sungguhan) terhadap PostgreSQL 18 sekali pakai
+//! (`scripts/db-ephemeral.sh`, role runtime `rs_api`). Tanpa variabel `RS_TEST_DB_*` test GAGAL. Data dan tarif
+//! sintetis (bukan tarif PPN sungguhan; tarif diisi Keuangan, KEPUTUSAN-673).
+//!
+//! Tarif PPN satu deret untuk seluruh platform (KEPUTUSAN-683) dan proses `api` membaca deret yang sudah di-commit,
+//! sehingga test di berkas ini meng-commit tarif yang berlaku sekarang. Aturan urutan (TD-380): (1) setiap test di
+//! berkas ini memegang [`RATES`] selama bekerja, sehingga tarif yang dibaca konfirmasi adalah tarif yang dipasang test
+//! itu sendiri; (2) pemegang pertama menjalankan skenario "tarif belum diatur" (`3122`) sebelum tarif apa pun di-commit;
+//! (3) berkas test lain tidak meng-commit tarif yang berlaku sekarang (`catalog_tax_rate.rs` memakai waktu jauh di masa
+//! depan, `catalog_corporate_quote.rs` selalu ROLLBACK), dan biner test dijalankan berurutan oleh cargo menurut nama.
+//! Akibat FK harga terkunci ke `tax_rate`, `catalog_corporate_quote.rs` (mengosongkan deret di transaksinya) harus
+//! berjalan sebelum berkas ini di database yang sama; urutan nama cargo menjamin itu (`catalog_*` < `corporate_*`).
+//!
+//! Negatif yang dicakup: tarif belum diatur `3122`, peserta melebihi maksimal `3121`, layanan belum ditandai PPN
+//! tersembunyi `404` `3001`, on-site tidak tersedia `422`, harga berubah atau tarif berubah antara ringkasan dan
+//! konfirmasi `3123` tanpa pesanan, versi ringkasan rekaan `3123`, konfirmasi ganda berurutan dan bersamaan hanya satu
+//! pesanan (KU-05), `quote_id` dipakai ulang dengan isian berbeda atau oleh perusahaan lain `3006`, pesanan perusahaan
+//! lain `404` `3001`, field tidak dikenal `422`, tanpa token/realm lain `401`, perusahaan belum Aktif `403`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)] // berkas test
+
+mod audit_support;
+mod common;
+
+use common::{KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
+use foundation::{SystemClock, Uuid, new_id};
+use observability::EnvSource;
+use rs_backend::app::{AppServices, AppState};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::sync::{Mutex, MutexGuard};
+
+const QUOTES: &str = "/v1/corporate/order-quotes";
+const ORDERS: &str = "/v1/corporate/orders";
+
+/// Penjaga deret tarif bersama (lihat dokumentasi berkas). `true` = skenario tanpa tarif sudah dijalankan.
+static RATES: Mutex<bool> = Mutex::const_new(false);
+
+async fn pool(var: &str) -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret(var)
+        .unwrap_or_else(|_| {
+            panic!(
+                "{var} tidak diset: jalankan lewat `bash scripts/db-ephemeral.sh cargo test ...`"
+            )
+        });
+    PgPoolOptions::new()
+        .max_connections(12)
+        .connect(url.expose())
+        .await
+        .unwrap()
+}
+
+fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+struct World {
+    addr: SocketAddr,
+    keys: TestKeys,
+    app: PgPool,
+    relay: PgPool,
+}
+
+/// Satu perusahaan dengan HR aktif.
+struct Company {
+    client: Uuid,
+    hr: String,
+}
+
+/// Paket siap dipesan: pilihan layanan, rekanan, jenis layanan, dan nama yang terlihat HR.
+struct Package {
+    offer: Uuid,
+    service_type: Uuid,
+    service_name: String,
+    partner_name: String,
+}
+
+async fn world() -> World {
+    let app = pool("RS_TEST_DB_APP_URL").await;
+    let relay = pool("RS_TEST_DB_RELAY_URL").await;
+    let keys = TestKeys::generate();
+    let files = Arc::new(common::unused_file_storage());
+    let state = AppState::new(
+        common::TYPE_BASE,
+        Vec::new(),
+        AppServices {
+            pool: app.clone(),
+            clock: Arc::new(SystemClock),
+            identity: common::unused_identity_services(app.clone(), Arc::clone(&files)),
+            files,
+            public_content_limit: common::roomy_limiter(),
+            public_image_limit: common::roomy_limiter(),
+            consent_text_limit: common::roomy_limiter(),
+            corporate_hr: common::corporate_hr(app.clone()),
+        },
+    );
+    let auth = common::auth_state(&keys, Arc::new(SystemClock));
+    let directory = common::account_directory(app.clone());
+    let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
+    World {
+        addr,
+        keys,
+        app,
+        relay,
+    }
+}
+
+impl World {
+    fn bearer(&self, sub: &str) -> String {
+        format!(
+            "Authorization: Bearer {}",
+            token(&self.keys.korporat, KORPORAT_ISS, KORPORAT_AUD, sub)
+        )
+    }
+
+    async fn post(&self, hr: &str, path: &str, body: &Value) -> Resp {
+        common::request_json(self.addr, "POST", path, &[&self.bearer(hr)], body).await
+    }
+
+    async fn get(&self, hr: &str, path: &str) -> Resp {
+        common::request(self.addr, "GET", path, &[&self.bearer(hr)]).await
+    }
+
+    async fn company(&self, status: &str) -> Company {
+        let client = new_id();
+        sqlx::query!(
+            "INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) \
+             VALUES ($1, $2, $3, $4, 'Jl. Uji No. 1', '0210000000', $5, 'self_registered')",
+            client,
+            format!("PT Konfirmasi {}", random_hex(4)),
+            format!("NIB{}", random_hex(8)),
+            format!("NPWP{}", random_hex(8)),
+            status,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let account = new_id();
+        let hr = format!("hr-{}", random_hex(8));
+        sqlx::query!(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
+             VALUES ($1, 'corporate_admin', 'korporat', $2, $3, 'active', now())",
+            account,
+            hr,
+            format!("{hr}@example.com"),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_member (id, account_id, corporate_client_id) VALUES ($1, $2, $3)",
+            new_id(),
+            account,
+            client,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        Company { client, hr }
+    }
+
+    /// Paket rekanan Aktif bermargin persen, harga rekanan dan kapasitas berlaku sekarang.
+    async fn package(
+        &self,
+        partner_price: i64,
+        margin_bp: i32,
+        (min, max): (i32, i32),
+        treatment: Option<&str>,
+        onsite: bool,
+    ) -> Package {
+        let partner = new_id();
+        let partner_name = format!("Klinik Konfirmasi {}", random_hex(4));
+        sqlx::query!(
+            "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, \
+                                      city_name, time_zone, system_source, lifecycle_status, integration_status, \
+                                      integration_status_changed_at) \
+             VALUES ($1, $2, $2, 'clinic', 'Jl. Uji No. 2', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', \
+                     'own_system', 'active', 'active', now())",
+            partner,
+            partner_name,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from) \
+             VALUES ($1, $2, 'percent', $3, now())",
+            new_id(),
+            partner,
+            margin_bp,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let service_type = new_id();
+        let service_name = format!("Paket MCU Konfirmasi {}", random_hex(4));
+        sqlx::query!(
+            "INSERT INTO app.service_type (id, code, name, description, package_kind, tax_treatment) \
+             VALUES ($1, $2, $3, 'Isi paket sintetis', 'mass_mcu', $4)",
+            service_type,
+            format!("mcu_{}", random_hex(4)),
+            service_name,
+            treatment,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let offer = new_id();
+        sqlx::query!(
+            "INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available) \
+             VALUES ($1, $2, $3, $4)",
+            offer,
+            partner,
+            service_type,
+            onsite,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        self.price(offer, partner_price, min, max).await;
+        Package {
+            offer,
+            service_type,
+            service_name,
+            partner_name,
+        }
+    }
+
+    /// Harga rekanan baru yang berlaku sekarang (menggantikan harga sebelumnya).
+    async fn price(&self, offer: Uuid, partner_price: i64, min: i32, max: i32) {
+        sqlx::query!(
+            "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, \
+                                                    max_participants, effective_from) \
+             VALUES ($1, $2, $3, $4, $5, now())",
+            new_id(),
+            offer,
+            partner_price,
+            min,
+            max,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    /// Tarif PPN baru yang berlaku sekarang (hanya dipanggil sambil memegang [`RATES`]).
+    async fn rate(&self, rate_bp: i32) {
+        sqlx::query!(
+            "INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from) VALUES ($1, 'ppn', $2, now())",
+            new_id(),
+            rate_bp,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    /// Memegang deret tarif; pemegang pertama membuktikan `3122` sebelum tarif apa pun di-commit, lalu setiap
+    /// pemegang memasang tarif `rate_bp` miliknya.
+    async fn rates(&self, rate_bp: i32) -> MutexGuard<'static, bool> {
+        let mut g = RATES.lock().await;
+        if !*g {
+            self.no_rate_is_refused().await;
+            *g = true;
+        }
+        self.rate(rate_bp).await;
+        g
+    }
+
+    // trace: KEPUTUSAN-673 butir 5, KEPUTUSAN-682, KEPUTUSAN-1142, TD-342 (TaxRateNotSet -> 3122)
+    async fn no_rate_is_refused(&self) {
+        let effective: i64 = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.tax_rate WHERE deleted_at IS NULL AND effective_from <= now()"#
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        assert_eq!(
+            effective, 0,
+            "prasyarat TD-380: belum ada tarif berlaku sebelum skenario tanpa tarif"
+        );
+        let a = self.company("active").await;
+        for treatment in ["taxable", "exempt"] {
+            let p = self
+                .package(100_000, 1_000, (1, 50), Some(treatment), true)
+                .await;
+            let r = self.post(&a.hr, QUOTES, &quote_body(&p, 5)).await;
+            assert_eq!(
+                (r.status, rc(&r)),
+                (409, "3122".into()),
+                "{treatment}: {}",
+                r.body
+            );
+            let r = self
+                .post(
+                    &a.hr,
+                    ORDERS,
+                    &confirm_body(&p, 5, &new_id().to_string(), &"a".repeat(64)),
+                )
+                .await;
+            assert_eq!(
+                (r.status, rc(&r)),
+                (409, "3122".into()),
+                "{treatment}: {}",
+                r.body
+            );
+        }
+        assert_eq!(self.orders_of(a.client).await, 0);
+    }
+
+    async fn orders_of(&self, client: Uuid) -> i64 {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.corporate_order WHERE corporate_client_id = $1"#,
+            client
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Pesanan tanpa proyeksi status atau tanpa harga terkunci (harus selalu 0: satu transaksi).
+    async fn incomplete_orders_of(&self, client: Uuid) -> i64 {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.corporate_order o
+                LEFT JOIN app.corporate_order_state s ON s.corporate_order_id = o.id
+                LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+               WHERE o.corporate_client_id = $1 AND (s.corporate_order_id IS NULL OR l.id IS NULL)"#,
+            client
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn events(&self, client: Uuid) -> Vec<Value> {
+        sqlx::query_scalar!(
+            r#"SELECT payload AS "payload!" FROM app.audit_outbox
+               WHERE payload ->> 'tenant_id' = $1 ORDER BY occurred_at, id"#,
+            client.hyphenated().to_string(),
+        )
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+
+    /// Kutip lalu kembalikan `data` ringkasan.
+    async fn quote(&self, hr: &str, body: &Value) -> Value {
+        let r = self.post(hr, QUOTES, body).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.json()["data"].clone()
+    }
+}
+
+fn rc(r: &Resp) -> String {
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn quote_body(p: &Package, participants: i32) -> Value {
+    json!({
+        "catalog_item_id": p.offer.to_string(),
+        "location_kind": "partner_site",
+        "participant_count": participants,
+    })
+}
+
+fn confirm_body(p: &Package, participants: i32, quote_id: &str, version: &str) -> Value {
+    let mut b = quote_body(p, participants);
+    b["quote_id"] = json!(quote_id);
+    b["quote_version"] = json!(version);
+    b
+}
+
+/// Badan konfirmasi dari ringkasan `q` dan isian `body` yang sama.
+fn confirm_from(body: &Value, q: &Value) -> Value {
+    let mut b = body.clone();
+    b["quote_id"] = q["quote_id"].clone();
+    b["quote_version"] = q["quote_version"].clone();
+    b
+}
+
+// trace: US-1906 AC1-AC2, KEPUTUSAN-736, KEPUTUSAN-737, KEPUTUSAN-675/676, AB-81, AB-13, TD-352, TD-353, TD-354,
+// KEPUTUSAN-1220, KEPUTUSAN-1221
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hr_quotes_then_confirms_one_order_with_locked_price_and_audit() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let p = w
+        .package(100_000, 1_000, (10, 50), Some("taxable"), true)
+        .await;
+    let address = "Jl. Kantor Konfirmasi No. 7, Jakarta";
+    let body = json!({
+        "catalog_item_id": p.offer.to_string(),
+        "location_kind": "onsite",
+        "onsite_address": format!("  {address}  "),
+        "participant_count": 8,
+    });
+
+    // Ringkasan: jumlah ditagih = minimal paket, PPN baris terpisah, tanpa margin/harga rekanan/pembagian PPN.
+    let r = w.post(&a.hr, QUOTES, &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("cache-control") && v == "no-store")
+    );
+    let q = r.json()["data"].clone();
+    assert_eq!(q["service_name"], json!(p.service_name));
+    assert_eq!(q["partner_name"], json!(p.partner_name));
+    assert_eq!(q["package_kind"], json!("mass_mcu"));
+    assert_eq!(q["onsite_address"], json!(address));
+    assert_eq!(
+        (
+            &q["participant_count"],
+            &q["billed_participants"],
+            &q["billed_at_minimum"],
+            &q["min_participants"],
+            &q["max_participants"]
+        ),
+        (&json!(8), &json!(10), &json!(true), &json!(10), &json!(50))
+    );
+    assert_eq!(
+        (
+            &q["unit_price_idr"],
+            &q["subtotal_idr"],
+            &q["tax_treatment"],
+            &q["tax_rate_bp"],
+            &q["tax_base_idr"],
+            &q["tax_idr"],
+            &q["total_idr"]
+        ),
+        (
+            &json!(110_000),
+            &json!(1_100_000),
+            &json!("taxable"),
+            &json!(1_100),
+            &json!(1_100_000),
+            &json!(121_000),
+            &json!(1_221_000)
+        )
+    );
+    let lower = r.body.to_lowercase();
+    for leak in [
+        "margin",
+        "partner_unit",
+        "partner_tax",
+        "platform_tax",
+        "partner_service_price",
+    ] {
+        assert!(
+            !lower.contains(leak),
+            "ringkasan membocorkan {leak}: {}",
+            r.body
+        );
+    }
+    assert!(
+        q.as_object()
+            .unwrap()
+            .values()
+            .all(|v| *v != json!(100_000)),
+        "harga rekanan per peserta tidak boleh keluar: {q}"
+    );
+    // Ringkasan tidak menulis apa pun; setiap ringkasan memakai quote_id baru dan versi yang sama.
+    assert_eq!(w.orders_of(a.client).await, 0);
+    let q2 = w.quote(&a.hr, &body).await;
+    assert_ne!(q2["quote_id"], q["quote_id"]);
+    assert_eq!(q2["quote_version"], q["quote_version"]);
+
+    // Konfirmasi: 201, pesanan Menunggu pembayaran v1 dengan harga terkunci.
+    let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
+    assert_eq!((r.status, rc(&r)), (201, "0000".into()), "{}", r.body);
+    let d = r.json()["data"].clone();
+    let order: Uuid = d["corporate_order_id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(d["status"], json!("awaiting_payment"));
+    assert_eq!(d["service_name"], json!(p.service_name));
+    assert_eq!(d["onsite_address"], json!(address));
+    assert_eq!(d["participant_count"], json!(8));
+    assert_eq!(d["status_history"].as_array().unwrap().len(), 1);
+    let price = &d["price"];
+    assert_eq!(
+        (
+            &price["unit_price_idr"],
+            &price["billed_participants"],
+            &price["subtotal_idr"],
+            &price["tax_idr"],
+            &price["total_idr"]
+        ),
+        (
+            &json!(110_000),
+            &json!(10),
+            &json!(1_100_000),
+            &json!(121_000),
+            &json!(1_221_000)
+        )
+    );
+    assert!(!r.body.to_lowercase().contains("margin"), "{}", r.body);
+
+    // Baris tersimpan: status v1 + proyeksi + harga terkunci beserta salinan internal (AB-81).
+    let quote_id: Uuid = q["quote_id"].as_str().unwrap().parse().unwrap();
+    let lock = sqlx::query!(
+        r#"SELECT l.quote_id, l.partner_unit_price_idr, l.margin_type, l.margin_percent_bp, l.unit_margin_idr,
+                  l.billed_participants, l.tax_rate_bp, l.tax_idr, l.partner_tax_idr, l.platform_tax_idr,
+                  l.total_idr, l.service_name, l.partner_name,
+                  s.status AS "state_status", s.version AS "state_version",
+                  (SELECT count(*) FROM app.corporate_order_status_event e
+                    WHERE e.corporate_order_id = l.corporate_order_id) AS "events!"
+             FROM app.corporate_order_price_lock l
+             JOIN app.corporate_order_state s ON s.corporate_order_id = l.corporate_order_id
+            WHERE l.corporate_order_id = $1"#,
+        order
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(lock.quote_id, quote_id);
+    assert_eq!(
+        (
+            lock.partner_unit_price_idr,
+            lock.margin_type.as_str(),
+            lock.margin_percent_bp,
+            lock.unit_margin_idr
+        ),
+        (100_000, "percent", Some(1_000), 10_000)
+    );
+    assert_eq!(
+        (
+            lock.billed_participants,
+            lock.tax_rate_bp,
+            lock.tax_idr,
+            lock.partner_tax_idr,
+            lock.platform_tax_idr,
+            lock.total_idr
+        ),
+        (10, 1_100, 121_000, 110_000, 11_000, 1_221_000)
+    );
+    assert_eq!(
+        (lock.state_status.as_str(), lock.state_version, lock.events),
+        ("awaiting_payment", 1, 1)
+    );
+
+    // Nama master berubah sesudah konfirmasi: daftar dan detail tetap menampilkan salinan saat konfirmasi (TD-353).
+    sqlx::query!(
+        "UPDATE app.service_type SET name = $2 WHERE id = $1",
+        p.service_type,
+        format!("Nama Baru {}", random_hex(4))
+    )
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let r = w.get(&a.hr, &format!("{ORDERS}/{order}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["service_name"], json!(p.service_name));
+    assert_eq!(r.json()["data"]["price"]["total_idr"], json!(1_221_000));
+    let r = w.get(&a.hr, ORDERS).await;
+    assert_eq!(
+        r.json()["data"]["items"][0]["service_name"],
+        json!(p.service_name)
+    );
+    assert!(!r.body.contains("price"), "daftar tanpa harga: {}", r.body);
+
+    // E-09 satu event, bertenant, tanpa alamat atau nama.
+    let events = w.events(a.client).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    audit_support::assert_corporate_events_clean(
+        &events,
+        &["e_09"],
+        Some(&a.client.to_string()),
+        &[address, &p.service_name, &p.partner_name],
+    );
+    assert_eq!(events[0]["action_name"], json!("corporate_order_confirmed"));
+    assert_eq!(events[0]["object_id"], json!(order.to_string()));
+    common::assert_sukses("POST", "/v1/corporate/order-quotes");
+    common::assert_sukses("POST", "/v1/corporate/orders");
+}
+
+// trace: KU-05, KEPUTUSAN-1220 (konfirmasi ganda berurutan = pesanan yang sama; isian berbeda = 3006)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repeated_confirmation_returns_the_same_order_and_other_input_is_refused() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let b = w.company("active").await;
+    let p = w
+        .package(50_000, 500, (1, 100), Some("taxable"), false)
+        .await;
+    let body = quote_body(&p, 20);
+    let q = w.quote(&a.hr, &body).await;
+    let confirm = confirm_from(&body, &q);
+
+    let first = w.post(&a.hr, ORDERS, &confirm).await;
+    assert_eq!(first.status, 201, "{}", first.body);
+    let again = w.post(&a.hr, ORDERS, &confirm).await;
+    assert_eq!(
+        (again.status, rc(&again)),
+        (200, "0000".into()),
+        "{}",
+        again.body
+    );
+    assert_eq!(
+        again.json()["data"]["corporate_order_id"],
+        first.json()["data"]["corporate_order_id"]
+    );
+
+    // Isian berbeda dengan quote_id yang sama, dan quote_id milik perusahaan lain: 3006 tanpa pesanan baru.
+    let mut other = confirm.clone();
+    other["participant_count"] = json!(21);
+    let r = w.post(&a.hr, ORDERS, &other).await;
+    assert_eq!((r.status, rc(&r)), (409, "3006".into()), "{}", r.body);
+    let r = w.post(&b.hr, ORDERS, &confirm).await;
+    assert_eq!((r.status, rc(&r)), (409, "3006".into()), "{}", r.body);
+    assert!(
+        !r.body
+            .contains(first.json()["data"]["corporate_order_id"].as_str().unwrap())
+    );
+    assert_eq!(w.orders_of(a.client).await, 1);
+    assert_eq!(w.orders_of(b.client).await, 0);
+    assert_eq!(w.events(a.client).await.len(), 1);
+    assert!(w.events(b.client).await.is_empty());
+}
+
+// trace: KU-05, TD-352 (titik simpan + E-09 dalam transaksi yang sama), TD-354 (tanpa pesanan tanpa proyeksi)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_confirmations_of_one_quote_create_exactly_one_order() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let p = w
+        .package(75_000, 1_000, (1, 100), Some("exempt"), false)
+        .await;
+    let body = quote_body(&p, 30);
+    let q = w.quote(&a.hr, &body).await;
+    let confirm = confirm_from(&body, &q);
+    let mut tasks = Vec::new();
+    for _ in 0..6 {
+        let (addr, bearer, c) = (w.addr, w.bearer(&a.hr), confirm.clone());
+        tasks.push(tokio::spawn(async move {
+            common::request_json(addr, "POST", ORDERS, &[&bearer], &c).await
+        }));
+    }
+    let mut ids = Vec::new();
+    let mut created = 0;
+    for t in tasks {
+        let r = t.await.unwrap();
+        assert!(matches!(r.status, 200 | 201), "{} {}", r.status, r.body);
+        created += usize::from(r.status == 201);
+        ids.push(r.json()["data"]["corporate_order_id"].clone());
+    }
+    assert_eq!(created, 1);
+    assert!(ids.iter().all(|i| *i == ids[0]), "{ids:?}");
+    assert_eq!(w.orders_of(a.client).await, 1);
+    assert_eq!(w.incomplete_orders_of(a.client).await, 0);
+    assert_eq!(w.events(a.client).await.len(), 1);
+    // Bebas PPN: dasar dan PPN nol, tarif tetap dicatat.
+    let r = w
+        .get(&a.hr, &format!("{ORDERS}/{}", ids[0].as_str().unwrap()))
+        .await;
+    let price = &r.json()["data"]["price"];
+    assert_eq!(
+        (
+            &price["tax_treatment"],
+            &price["tax_base_idr"],
+            &price["tax_idr"],
+            &price["tax_rate_bp"]
+        ),
+        (&json!("exempt"), &json!(0), &json!(0), &json!(1_100))
+    );
+}
+
+// trace: US-1906 AC1 (harga terkini), KEPUTUSAN-1221 (harga/tarif berubah = 3123), AB-81
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn price_or_rate_change_between_quote_and_confirm_is_refused_without_an_order() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let p = w
+        .package(100_000, 1_000, (1, 100), Some("taxable"), false)
+        .await;
+    let body = quote_body(&p, 25);
+
+    // Harga rekanan berubah.
+    let q = w.quote(&a.hr, &body).await;
+    w.price(p.offer, 120_000, 1, 100).await;
+    let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
+    assert_eq!((r.status, rc(&r)), (409, "3123".into()), "{}", r.body);
+
+    // Tarif PPN berubah.
+    let q = w.quote(&a.hr, &body).await;
+    w.rate(1_200).await;
+    let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
+    assert_eq!((r.status, rc(&r)), (409, "3123".into()), "{}", r.body);
+
+    // Versi rekaan (format sah, nilai lain) dan versi bukan sidik: 3123 dan 422.
+    let q = w.quote(&a.hr, &body).await;
+    let mut forged = confirm_from(&body, &q);
+    forged["quote_version"] = json!("0".repeat(64));
+    let r = w.post(&a.hr, ORDERS, &forged).await;
+    assert_eq!((r.status, rc(&r)), (409, "3123".into()), "{}", r.body);
+    forged["quote_version"] = json!("bukan-sidik");
+    let r = w.post(&a.hr, ORDERS, &forged).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(w.orders_of(a.client).await, 0);
+    assert!(w.events(a.client).await.is_empty());
+
+    // Ringkasan terbaru lalu konfirmasi ulang: berhasil dengan harga baru (quote_id yang ditolak tidak terpakai).
+    let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(r.json()["data"]["price"]["unit_price_idr"], json!(132_000));
+    assert_eq!(r.json()["data"]["price"]["tax_rate_bp"], json!(1_200));
+}
+
+// trace: KEPUTUSAN-1143 (3121), KEPUTUSAN-1149 (belum ditandai = tersembunyi), KEPUTUSAN-737, US-1906 AC1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn invalid_or_unavailable_orders_are_refused_per_field_or_code() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let p = w
+        .package(100_000, 1_000, (5, 40), Some("taxable"), false)
+        .await;
+
+    let r = w.post(&a.hr, QUOTES, &quote_body(&p, 41)).await;
+    assert_eq!((r.status, rc(&r)), (409, "3121".into()), "{}", r.body);
+    let q40 = w.quote(&a.hr, &quote_body(&p, 40)).await;
+    assert_eq!(q40["billed_at_minimum"], json!(false));
+    let r = w
+        .post(&a.hr, ORDERS, &confirm_from(&quote_body(&p, 41), &q40))
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3121".into()), "{}", r.body);
+
+    // Layanan belum ditandai PPN: tersembunyi seperti paket yang tidak ada.
+    let untagged = w.package(100_000, 1_000, (1, 40), None, true).await;
+    let missing = Package {
+        offer: new_id(),
+        service_type: new_id(),
+        service_name: String::new(),
+        partner_name: String::new(),
+    };
+    for pkg in [&untagged, &missing] {
+        let r = w.post(&a.hr, QUOTES, &quote_body(pkg, 5)).await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+    }
+
+    // On-site tidak tersedia, alamat wajib/terlarang, jumlah dan ID tidak sah, field tidak dikenal: 422.
+    let cases = [
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "onsite", "onsite_address": "Jl. A", "participant_count": 5}),
+        json!({"catalog_item_id": untagged.offer.to_string(), "location_kind": "onsite", "participant_count": 5}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "onsite_address": "Jl. A", "participant_count": 5}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_count": 0}),
+        json!({"catalog_item_id": "bukan-uuid", "location_kind": "partner_site", "participant_count": 5}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_count": 5, "corporate_client_id": a.client.to_string()}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "rumah", "participant_count": 5}),
+    ];
+    for c in &cases {
+        let r = w.post(&a.hr, QUOTES, c).await;
+        assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{c}: {}", r.body);
+    }
+    let r = w.post(&a.hr, QUOTES, &cases[0]).await;
+    assert_eq!(
+        r.json()["metadata"]["errors"][0]["field"],
+        json!("location_kind"),
+        "{}",
+        r.body
+    );
+    let r = w
+        .post(&a.hr, ORDERS, &json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_count": 5}))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(w.orders_of(a.client).await, 0);
+}
+
+// trace: US-1904 AC3, KU-03 (isolasi tenant), ADR-027, policy hr_orders
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn other_companies_and_unauthorised_callers_get_nothing() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let b = w.company("active").await;
+    let p = w
+        .package(100_000, 1_000, (1, 100), Some("taxable"), false)
+        .await;
+    let body = quote_body(&p, 10);
+    let q = w.quote(&a.hr, &body).await;
+    let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let order = r.json()["data"]["corporate_order_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Perusahaan lain: pesanan A tidak ada baginya, daftar kosong.
+    let r = w.get(&b.hr, &format!("{ORDERS}/{order}")).await;
+    assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+    let r = w.get(&b.hr, ORDERS).await;
+    assert!(!r.body.contains(&order));
+
+    // Perusahaan belum Aktif 403; tanpa token dan token realm lain 401; tanpa efek.
+    let pending = w.company("pending_verification").await;
+    for path in [QUOTES, ORDERS] {
+        let r = w.post(&pending.hr, path, &confirm_from(&body, &q)).await;
+        assert_eq!(r.status, 403, "{path}: {}", r.body);
+        let r = common::request_json(w.addr, "POST", path, &[], &body).await;
+        assert_eq!(r.status, 401, "{path}: {}", r.body);
+        let pasien = format!(
+            "Authorization: Bearer {}",
+            token(&w.keys.pasien, PASIEN_ISS, PASIEN_AUD, &a.hr)
+        );
+        let r = common::request_json(w.addr, "POST", path, &[&pasien], &body).await;
+        assert_eq!(r.status, 401, "{path}: {}", r.body);
+    }
+    assert_eq!(w.orders_of(pending.client).await, 0);
+    assert_eq!(w.orders_of(a.client).await, 1);
+}

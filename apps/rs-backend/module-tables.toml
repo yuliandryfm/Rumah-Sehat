@@ -69,6 +69,8 @@ tables = [
   "corporate_order",
   "corporate_order_status_event",
   "corporate_order_state",
+  # Harga terkunci pesanan korporat (CR-047 Paket 3, KEPUTUSAN-1145, -1220).
+  "corporate_order_price_lock",
 ]
 
 # A5.1 partner, A6.1 margin_rule, A7.8-A7.10 service_type, partner_service_offer, partner_service_price (CR-047 C8,

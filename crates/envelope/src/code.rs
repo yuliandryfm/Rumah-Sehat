@@ -278,6 +278,27 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Konfirmasi rekan HR masih ditunggu",
     );
+    /// Pesanan korporat: jumlah peserta melebihi maksimal paket (user Q2 = A, KEPUTUSAN-1143; TD-342). Aturan dapat
+    /// dilonggarkan kelak atas keputusan user.
+    pub const CORPORATE_ORDER_ABOVE_MAXIMUM: ResponseCode = ResponseCode::new(
+        "3121",
+        StatusCode::CONFLICT,
+        "Jumlah peserta melebihi maksimal paket. Hubungi kami untuk pesanan dengan peserta lebih banyak",
+    );
+    /// Pesanan korporat: tarif PPN belum diatur Keuangan, pesanan ditolak, juga untuk layanan bebas PPN
+    /// (KEPUTUSAN-673 butir 5, KEPUTUSAN-1142; TD-342).
+    pub const CORPORATE_ORDER_TAX_RATE_NOT_SET: ResponseCode = ResponseCode::new(
+        "3122",
+        StatusCode::CONFLICT,
+        "Pesanan belum dapat dibuat karena tarif pajak belum diatur. Hubungi kami",
+    );
+    /// Pesanan korporat: harga, tarif pajak, atau ketersediaan berubah antara ringkasan dan konfirmasi; HR meninjau
+    /// ringkasan terbaru lalu menyetujui ulang (US-1906 AC4, pola AB-15; KEPUTUSAN-1221).
+    pub const CORPORATE_ORDER_QUOTE_CHANGED: ResponseCode = ResponseCode::new(
+        "3123",
+        StatusCode::CONFLICT,
+        "Harga atau ketersediaan paket berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang",
+    );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
         StatusCode::CONFLICT,
@@ -357,7 +378,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 31] = [
+    pub const MODULE: [ResponseCode; 34] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -378,6 +399,9 @@ pub mod codes {
         RECOVERY_OFFICE_PHONE_CHANGED,
         RECOVERY_NOT_REGISTRANT,
         RECOVERY_PEER_CONFIRMATION_PENDING,
+        CORPORATE_ORDER_ABOVE_MAXIMUM,
+        CORPORATE_ORDER_TAX_RATE_NOT_SET,
+        CORPORATE_ORDER_QUOTE_CHANGED,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,
