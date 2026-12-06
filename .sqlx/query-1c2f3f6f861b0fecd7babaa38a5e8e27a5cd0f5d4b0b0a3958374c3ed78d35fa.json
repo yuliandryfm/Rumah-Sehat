@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id) VALUES ($1, $2, 1, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1c2f3f6f861b0fecd7babaa38a5e8e27a5cd0f5d4b0b0a3958374c3ed78d35fa"
+}

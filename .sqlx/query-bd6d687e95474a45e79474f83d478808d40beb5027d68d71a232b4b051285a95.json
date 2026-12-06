@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, to_status, actor_type, actor_account_id, correlation_id) VALUES ($1, $2, 1, 'awaiting_payment', 'corporate_admin', $3, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bd6d687e95474a45e79474f83d478808d40beb5027d68d71a232b4b051285a95"
+}

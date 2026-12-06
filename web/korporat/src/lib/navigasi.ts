@@ -16,7 +16,8 @@ export interface ItemMenu {
 export const MENU: readonly ItemMenu[] = [
   // Status verifikasi (/verifikasi) dicapai dari Beranda, jadi Beranda tetap menu aktif di sana.
   { label: "Beranda", href: "/", cakup: ["/verifikasi"] },
-  { label: "Pesanan" },
+  // Daftar dan detail pesanan (KR-25/KR-26, CR-047 Paket 2); /pesanan/{id} ikut aktif lewat awalan rute.
+  { label: "Pesanan", href: "/pesanan" },
   { label: "Peserta" },
   { label: "Tagihan" },
   // Rute tetap /kelola-hr; hanya label dan judul yang berganti dari "Kelola HR".

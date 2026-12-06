@@ -59,7 +59,7 @@ describe("Beranda dalam kerangka member area: aksesibilitas", () => {
     else await screen.findByRole("alert");
     expect(await pelanggaranA11y(container)).toEqual([]);
     const nonaktif = container.querySelectorAll("nav .kp-nonaktif");
-    expect(nonaktif).toHaveLength(3);
+    expect(nonaktif).toHaveLength(2);
     for (const el of nonaktif) {
       expect(el.querySelector("a")).toBeNull();
       expect(el.hasAttribute("tabindex")).toBe(false);

@@ -1,0 +1,244 @@
+//! Use case pesanan korporat (CR-047 Paket 2): daftar dan detail untuk HR perusahaan Aktif, serta jalur tulis status
+//! lewat `status_flow` yang dipakai pembuatan pesanan (Paket 3) dan pelunasan (Paket 6).
+//!
+//! Isolasi tenant (ADR-028 butir 1, US-1904 AC3): perusahaan selalu dari `CorporateScope` (keanggotaan sesi), tidak
+//! pernah dari permintaan. Daftar memfilter perusahaan di query; detail membaca pemilik lalu
+//! `authz::corporate_object` (pesanan perusahaan lain = `404` yang sama dengan tidak ada, percobaannya dicatat di
+//! security log), kemudian membaca isi dengan filter perusahaan lagi (pertahanan berlapis). Tidak ada aksi sensitif
+//! pada baca pesanan (tanpa data pribadi), jadi tanpa event audit.
+
+use super::domain::{CorporateOrderStatus, LocationKind, OrderRules};
+use super::repo::{self, OrderActor, OrderRepoError, OrderRow, OrderStatusStore};
+use crate::modules::catalog::api::{self as catalog, CatalogError, OfferLabel, PackageKind};
+use crate::modules::corporate::domain::QueueCursor;
+use crate::modules::corporate::error::CorporateError;
+use authz::{CorporateClientStatus, CorporateScope, corporate_object};
+use envelope::{FieldError, Meta};
+use foundation::{CorrelationId, Uuid, new_id};
+use sqlx::{PgConnection, PgPool};
+use status_flow::{Step, TransitionError};
+use std::collections::HashMap;
+use time::OffsetDateTime;
+
+/// Pola rute detail (untuk pencatatan percobaan lintas perusahaan; bukan URL berisi ID).
+pub(super) const DETAIL_ROUTE: &str = "/v1/corporate/orders/{corporate_order_id}";
+
+const DEFAULT_PAGE_SIZE: i64 = 20;
+const MAX_PAGE_SIZE: i64 = 100;
+
+/// Satu pesanan untuk HR.
+pub(super) struct OrderView {
+    pub(super) id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) status: CorporateOrderStatus,
+    pub(super) service_name: String,
+    pub(super) package_kind: Option<PackageKind>,
+    pub(super) partner_name: String,
+    pub(super) location_kind: LocationKind,
+    pub(super) onsite_address: Option<String>,
+    pub(super) participant_count: i32,
+}
+
+/// Satu langkah linimasa status.
+pub(super) struct HistoryView {
+    pub(super) status: CorporateOrderStatus,
+    pub(super) changed_at: OffsetDateTime,
+}
+
+/// Detail pesanan: ringkasan dan linimasa status.
+pub(super) struct OrderDetailView {
+    pub(super) order: OrderView,
+    pub(super) history: Vec<HistoryView>,
+}
+
+fn db_error(_: sqlx::Error) -> CorporateError {
+    // Pesan sqlx dapat memuat isi baris (DETAIL); tidak diteruskan (TD-03).
+    CorporateError::Database
+}
+
+fn catalog_error(e: CatalogError) -> CorporateError {
+    match e {
+        CatalogError::Database => CorporateError::Database,
+        _ => CorporateError::Internal("offer_labels"),
+    }
+}
+
+fn corrupt(what: &'static str) -> CorporateError {
+    tracing::error!(error = what, "corporate_order_row_invalid");
+    CorporateError::Internal("corporate_order_row_invalid")
+}
+
+/// Pertahanan berlapis: middleware kebijakan `corporate_hr` sudah hanya meloloskan perusahaan Aktif.
+fn require_active(scope: &CorporateScope) -> Result<(), CorporateError> {
+    if scope.client_status() == CorporateClientStatus::Active {
+        Ok(())
+    } else {
+        Err(CorporateError::Forbidden)
+    }
+}
+
+fn page_size(limit: Option<i64>) -> Result<i64, CorporateError> {
+    match limit {
+        None => Ok(DEFAULT_PAGE_SIZE),
+        Some(n) if (1..=MAX_PAGE_SIZE).contains(&n) => Ok(n),
+        Some(_) => Err(CorporateError::Validation(vec![FieldError::new(
+            "limit",
+            "out_of_range",
+            "Jumlah item harus 1 sampai 100",
+        )])),
+    }
+}
+
+async fn labels(
+    pool: &PgPool,
+    rows: &[OrderRow],
+) -> Result<HashMap<Uuid, OfferLabel>, CorporateError> {
+    let mut ids: Vec<Uuid> = rows.iter().map(|r| r.partner_service_offer_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(catalog::offer_labels(pool, &ids)
+        .await
+        .map_err(catalog_error)?
+        .into_iter()
+        .map(|l| (l.offer_id, l))
+        .collect())
+}
+
+fn to_view(r: OrderRow, labels: &HashMap<Uuid, OfferLabel>) -> Result<OrderView, CorporateError> {
+    let label = labels
+        .get(&r.partner_service_offer_id)
+        .ok_or_else(|| corrupt("offer_missing"))?;
+    Ok(OrderView {
+        id: r.id,
+        created_at: r.created_at,
+        status: CorporateOrderStatus::parse(&r.status).ok_or_else(|| corrupt("status"))?,
+        service_name: label.service_name.clone(),
+        package_kind: label.package_kind,
+        partner_name: label.partner_name.clone(),
+        location_kind: LocationKind::parse(&r.location_kind)
+            .ok_or_else(|| corrupt("location_kind"))?,
+        onsite_address: r.onsite_address,
+        participant_count: r.participant_count,
+    })
+}
+
+/// Daftar pesanan perusahaan pemanggil, terbaru dulu, berhalaman kursor.
+pub(super) async fn list(
+    pool: &PgPool,
+    scope: &CorporateScope,
+    cursor: Option<QueueCursor>,
+    limit: Option<i64>,
+) -> Result<(Vec<OrderView>, Meta), CorporateError> {
+    require_active(scope)?;
+    let limit = page_size(limit)?;
+    let mut rows = repo::list_orders(
+        pool,
+        scope.corporate_client_id(),
+        cursor.map(|c| c.submitted_at),
+        cursor.map(|c| c.id),
+        limit.saturating_add(1),
+    )
+    .await
+    .map_err(db_error)?;
+    let has_more = i64::try_from(rows.len()).map_or(true, |n| n > limit);
+    rows.truncate(usize::try_from(limit).map_err(|_| CorporateError::Internal("limit"))?);
+    let next_cursor = if has_more {
+        rows.last()
+            .map(|r| QueueCursor::after(r.created_at, r.id).encode())
+    } else {
+        None
+    };
+    let labels = labels(pool, &rows).await?;
+    let items = rows
+        .into_iter()
+        .map(|r| to_view(r, &labels))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((
+        items,
+        Meta {
+            next_cursor,
+            has_more,
+        },
+    ))
+}
+
+/// Detail pesanan `order_id` milik perusahaan pemanggil. Tidak ada atau milik perusahaan lain = `NotFound` yang sama.
+pub(super) async fn detail(
+    pool: &PgPool,
+    scope: &CorporateScope,
+    order_id: Uuid,
+) -> Result<OrderDetailView, CorporateError> {
+    require_active(scope)?;
+    let owner = repo::order_owner(pool, order_id).await.map_err(db_error)?;
+    let client_id = corporate_object(scope, DETAIL_ROUTE, owner, |c| *c)
+        .map_err(|_| CorporateError::NotFound)?;
+    let row = repo::find_order(pool, client_id, order_id)
+        .await
+        .map_err(db_error)?
+        .ok_or(CorporateError::NotFound)?;
+    let history = repo::status_history(pool, client_id, order_id)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|h| {
+            Ok(HistoryView {
+                status: CorporateOrderStatus::parse(&h.to_status)
+                    .ok_or_else(|| corrupt("history_status"))?,
+                changed_at: h.created_at,
+            })
+        })
+        .collect::<Result<Vec<_>, CorporateError>>()?;
+    let labels = labels(pool, std::slice::from_ref(&row)).await?;
+    Ok(OrderDetailView {
+        order: to_view(row, &labels)?,
+        history,
+    })
+}
+
+/// Galat jalur tulis status pesanan.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OrderTransitionError {
+    /// Transisi tidak sah dari status terkini (termasuk transisi yang menunggu PT-63).
+    NotAllowed,
+    /// Kalah bersaing berulang kali.
+    Contended,
+    /// Proyeksi menyimpang dari riwayat: pemanggil membatalkan transaksi lalu mencatat kejadian keamanan
+    /// (`observability::security::status_projection_mismatch("corporate_order", id)`, ADR-008 butir 4).
+    ProjectionMismatch,
+    /// Galat database atau baris rusak.
+    Storage,
+}
+
+/// Satu transisi status pesanan `order_id` milik `corporate_client_id` ke `to` di dalam transaksi pemanggil
+/// (`audit::in_audited_tx`), lewat `status_flow::transition` dengan [`OrderRules`]. Versi 1 = pesanan baru.
+pub(in crate::modules::corporate) async fn transition(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    corporate_client_id: Uuid,
+    to: CorporateOrderStatus,
+    actor: OrderActor,
+    correlation_id: CorrelationId,
+) -> Result<Step<CorporateOrderStatus>, OrderTransitionError> {
+    let mut store = OrderStatusStore {
+        conn,
+        order_id,
+        corporate_client_id,
+        event_id: new_id(),
+        actor,
+        correlation_id,
+    };
+    status_flow::transition(&mut store, &OrderRules, to)
+        .await
+        .map_err(|e| match e {
+            TransitionError::NotAllowed { .. } => OrderTransitionError::NotAllowed,
+            TransitionError::Contended => OrderTransitionError::Contended,
+            TransitionError::ProjectionMismatch => OrderTransitionError::ProjectionMismatch,
+            TransitionError::VersionOverflow
+            | TransitionError::Store(OrderRepoError::Corrupt | OrderRepoError::Database) => {
+                OrderTransitionError::Storage
+            }
+        })
+}

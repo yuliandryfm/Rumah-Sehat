@@ -1,6 +1,7 @@
 -- db/test/tabel-app-a20.sql: test tabel A20 layanan korporat K1 (F1-T98, F1-T99) di database ruang_sehat:
 -- corporate_client (M), corporate_client_document (M), corporate_verification_decision (T), corporate_member (M),
--- dan perluasan A1.1 account (corporate_admin, realm korporat).
+-- dan perluasan A1.1 account (corporate_admin, realm korporat). Bagian 4 (CR-047 Paket 2): corporate_order (T),
+-- corporate_order_status_event (R), corporate_order_state (P).
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik (T-06/T-07/T-08) di
 -- db/test/kelas-app.sql bagian A, T-01/T-20 generik di db/test/katalog.sql. Berkas ini memeriksa struktur khusus
 -- (komentar kelas, kolom, hak tabel persis, index, FK, CHECK, trigger) dan perilaku dengan role sungguhan
@@ -575,4 +576,263 @@ BEGIN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-040: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-040: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
+
+-- 4. CR-047 Paket 2 (migrasi 20261206200000, KEPUTUSAN-1160–1163): corporate_order (T), corporate_order_status_event (R),
+-- corporate_order_state (P). D3: pesanan merujuk partner_service_offer + partner_id (FK komposit), bukan corporate_package.
+-- Tanpa RLS (ADR-012 butir 5, ADR-028 butir 1): isolasi tenant di aplikasi; di sini FK komposit tenant proyeksi.
+SELECT pg_temp.uji_nol('A20 pesanan: komentar kelas T/R/P modul korporat dengan alias riwayat dan proyeksi',
+  ARRAY(SELECT format('%s: %s', t, coalesce(obj_description(to_regclass('app.' || t), 'pg_class'), '<tidak ada>'))
+          FROM (VALUES ('corporate_order', 'class:T module:korporat'),
+                       ('corporate_order_status_event', 'class:R module:korporat alias:co_status_event'),
+                       ('corporate_order_state', 'class:P module:korporat alias:co_state')) v(t, k)
+         WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k));
+SELECT pg_temp.uji_nol('A20 pesanan: kolom persis (STD-T/STD-R/STD-P + kolom A20 revisi D3)',
+  ARRAY(SELECT format('%s: %s', v.t, coalesce(s.x, '<kosong>'))
+          FROM (VALUES
+            ('corporate_order',
+             'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,corporate_client_id:uuid:nn,'
+             || 'partner_service_offer_id:uuid:nn,partner_id:uuid:nn,location_kind:text:nn,onsite_address:text:n,'
+             || 'participant_count:integer:nn'),
+            ('corporate_order_status_event',
+             'id:uuid:nn,corporate_order_id:uuid:nn,version:integer:nn,from_status:text:n,to_status:text:nn,'
+             || 'reason_code:text:n,note_enc:bytea:n,note_data_key_id:uuid:n,actor_type:text:nn,actor_account_id:uuid:n,'
+             || 'actor_partner_id:uuid:n,correlation_id:uuid:nn,created_at:timestamp with time zone:nn'),
+            ('corporate_order_state',
+             'corporate_order_id:uuid:nn,status:text:nn,version:integer:nn,corporate_client_id:uuid:nn,'
+             || 'updated_at:timestamp with time zone:nn')) v(t, harap)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                              ',' ORDER BY attnum) AS x
+              FROM pg_attribute WHERE attrelid = to_regclass('app.' || v.t) AND attnum > 0 AND NOT attisdropped) s ON true
+         WHERE s.x IS DISTINCT FROM v.harap));
+SELECT pg_temp.uji_nol('A20 pesanan: hak persis (T, R: rs_app S,I; P: rs_app S,I,U; riwayat: pekerja privasi SELECT (id, note_data_key_id)); tanpa DELETE, relay, PUBLIC',
+  ARRAY(SELECT format('%s: %s', v.t, coalesce(a.k, '<kosong>'))
+          FROM (VALUES
+            ('corporate_order', 'rs_app:INSERT,rs_app:SELECT'),
+            ('corporate_order_status_event', 'rs_app:INSERT,rs_app:SELECT'),
+            ('corporate_order_state', 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE')) v(t, harap)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                              ',' ORDER BY 1) AS k
+              FROM pg_class c, aclexplode(c.relacl) x
+             WHERE c.oid = to_regclass('app.' || v.t) AND x.grantee <> c.relowner) a ON true
+         WHERE a.k IS DISTINCT FROM v.harap
+        UNION ALL
+        SELECT format('hak per kolom %s', k) FROM (
+          SELECT string_agg(att.attrelid::regclass || '.' || att.attname || ':' || pg_get_userbyid(x.grantee) || ':' || x.privilege_type,
+                            ',' ORDER BY att.attrelid::regclass::text, att.attname) AS k
+            FROM pg_attribute att, aclexplode(att.attacl) x
+           WHERE att.attrelid IN ('app.corporate_order'::regclass, 'app.corporate_order_status_event'::regclass,
+                                  'app.corporate_order_state'::regclass)
+             AND att.attnum > 0 AND att.attacl IS NOT NULL) s
+         WHERE k IS DISTINCT FROM
+           'app.corporate_order_status_event.id:rs_privacy_worker:SELECT,app.corporate_order_status_event.note_data_key_id:rs_privacy_worker:SELECT'));
+SELECT pg_temp.uji_nol('A20 pesanan: index persis (pk, daftar per perusahaan terbaru dulu, UQ sasaran FK)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_order', ARRAY[
+    'CREATE UNIQUE INDEX pk_corporate_order ON app.corporate_order USING btree (id)',
+    'CREATE INDEX ix_corporate_order_corporate_client_id_created_at_id ON app.corporate_order USING btree (corporate_client_id, created_at DESC, id DESC)',
+    'CREATE UNIQUE INDEX uq_corporate_order_id_corporate_client_id ON app.corporate_order USING btree (id, corporate_client_id)'])
+        UNION ALL
+        SELECT pg_temp.uji_indeks('app.corporate_order_status_event', ARRAY[
+    'CREATE UNIQUE INDEX pk_corporate_order_status_event ON app.corporate_order_status_event USING btree (id)',
+    'CREATE UNIQUE INDEX uq_co_status_event_corporate_order_id_version ON app.corporate_order_status_event USING btree (corporate_order_id, version)',
+    'CREATE UNIQUE INDEX uq_co_status_event_corporate_order_id_version_to_status ON app.corporate_order_status_event USING btree (corporate_order_id, version, to_status)'])
+        UNION ALL
+        SELECT pg_temp.uji_indeks('app.corporate_order_state', ARRAY[
+    'CREATE UNIQUE INDEX pk_corporate_order_state ON app.corporate_order_state USING btree (corporate_order_id)'])
+        UNION ALL
+        SELECT format('partner_service_offer tanpa UQ (id, partner_id): %s', coalesce(pg_get_constraintdef(k.oid), '<tidak ada>'))
+          FROM (SELECT 1) d LEFT JOIN pg_constraint k
+            ON k.conname = 'uq_partner_service_offer_id_partner_id' AND k.conrelid = 'app.partner_service_offer'::regclass
+         WHERE pg_get_constraintdef(k.oid) IS DISTINCT FROM 'UNIQUE (id, partner_id)'));
+SELECT pg_temp.uji_nol('A20 pesanan: FK persis tanpa CASCADE (D3: offer + rekanan komposit; proyeksi terikat pesanan dan tenant)',
+  ARRAY(SELECT x FROM (VALUES
+      ('corporate_order', 'fk_corporate_order_created_by', 'FOREIGN KEY (created_by) REFERENCES app.account(id)'),
+      ('corporate_order', 'fk_corporate_order_corporate_client_id', 'FOREIGN KEY (corporate_client_id) REFERENCES app.corporate_client(id)'),
+      ('corporate_order', 'fk_corporate_order_partner_service_offer_id_partner_id',
+       'FOREIGN KEY (partner_service_offer_id, partner_id) REFERENCES app.partner_service_offer(id, partner_id)'),
+      ('corporate_order_status_event', 'fk_co_status_event_corporate_order_id', 'FOREIGN KEY (corporate_order_id) REFERENCES app.corporate_order(id)'),
+      ('corporate_order_status_event', 'fk_co_status_event_note_data_key_id', 'FOREIGN KEY (note_data_key_id) REFERENCES app.data_key(id)'),
+      ('corporate_order_status_event', 'fk_co_status_event_actor_account_id', 'FOREIGN KEY (actor_account_id) REFERENCES app.account(id)'),
+      ('corporate_order_status_event', 'fk_co_status_event_actor_partner_id', 'FOREIGN KEY (actor_partner_id) REFERENCES app.partner(id)'),
+      ('corporate_order_state', 'fk_co_state_corporate_order_id_corporate_client_id',
+       'FOREIGN KEY (corporate_order_id, corporate_client_id) REFERENCES app.corporate_order(id, corporate_client_id)'),
+      ('corporate_order_state', 'fk_co_state_corporate_order_id_version_status',
+       'FOREIGN KEY (corporate_order_id, version, status) REFERENCES app.corporate_order_status_event(corporate_order_id, version, to_status)')
+      ) v(t, n, def),
+        LATERAL (SELECT format('%s.%s: %s', v.t, v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
+                   FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = to_regclass('app.' || v.t)) z
+         WHERE x IS DISTINCT FROM format('%s.%s: %s', v.t, v.n, v.def)
+        UNION ALL
+        SELECT format('jumlah FK %s: %s', conrelid::regclass, count(*)) FROM pg_constraint
+         WHERE conrelid IN ('app.corporate_order'::regclass, 'app.corporate_order_status_event'::regclass,
+                            'app.corporate_order_state'::regclass) AND contype = 'f'
+         GROUP BY conrelid
+        HAVING count(*) <> CASE conrelid WHEN 'app.corporate_order'::regclass THEN 3
+                                         WHEN 'app.corporate_order_status_event'::regclass THEN 4 ELSE 2 END));
+SELECT pg_temp.uji_nol('A20 pesanan: trigger persis (penolak T/R, rantai versi riwayat, proyeksi maju saja)',
+  ARRAY(SELECT format('%s: %s', v.t, coalesce(s.x, '<kosong>'))
+          FROM (VALUES
+            ('corporate_order', 'tg_corporate_order_reject_truncate,tg_corporate_order_reject_ud'),
+            ('corporate_order_status_event', 'tg_co_status_event_reject_truncate,tg_co_status_event_reject_ud,tg_co_status_event_version_chain'),
+            ('corporate_order_state', 'tg_co_state_forward_only')) v(t, harap)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+             WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) s ON true
+         WHERE s.x IS DISTINCT FROM v.harap));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) VALUES
+  ('00000000-0000-7000-8000-0000000a2201', 'corporate_admin', 'korporat', 'sub-a20-order', 'a20-order@contoh.invalid', 'active', now(), NULL),
+  ('00000000-0000-7000-8000-0000000a2202', 'rs_admin', 'admin', 'sub-a20-order-fin', 'a20-order-fin@contoh.invalid', 'active', now(), 'Keuangan Sintetis');
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES
+  ('00000000-0000-7000-8000-0000000a2211', 'PT Pesanan Sintetis A', '9900000000201', '9900000000000201', 'Jl. Uji Pesanan 1', '0210000201', 'active', 'self_registered'),
+  ('00000000-0000-7000-8000-0000000a2212', 'PT Pesanan Sintetis B', '9900000000202', '9900000000000202', 'Jl. Uji Pesanan 2', '0210000202', 'active', 'self_registered');
+INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at) VALUES
+  ('00000000-0000-7000-8000-0000000a2221', 'PT Klinik Pesanan Sintetis', 'Klinik Pesanan', 'clinic', 'Jl. Uji 2', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', 'own_system', 'active', 'active', now()),
+  ('00000000-0000-7000-8000-0000000a2222', 'PT Lab Pesanan Sintetis', 'Lab Pesanan', 'lab', 'Jl. Uji 3', 'DKI Jakarta', 'Jakarta Pusat', 'Asia/Jakarta', 'own_system', 'active', 'active', now());
+INSERT INTO app.service_type (id, code, name, package_kind) VALUES
+  ('00000000-0000-7000-8000-0000000a2231', 'mcu_pesanan_uji', 'MCU pesanan uji', 'mass_mcu');
+INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available) VALUES
+  ('00000000-0000-7000-8000-0000000a2241', '00000000-0000-7000-8000-0000000a2221', '00000000-0000-7000-8000-0000000a2231', true);
+INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) VALUES
+  ('00000000-0000-7000-8000-0000000a2251', 'status_note', '00000000-0000-7000-8000-0000000a2252', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1');
+RESET ROLE;
+
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat pesanan on-site, riwayat versi 1 Menunggu pembayaran, dan proyeksinya', 'rs_api',
+  $q$WITH o AS (INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, onsite_address, participant_count)
+                VALUES ('00000000-0000-7000-8000-0000000a2261', '00000000-0000-7000-8000-0000000a2201', '00000000-0000-7000-8000-0000000a2211',
+                        '00000000-0000-7000-8000-0000000a2241', '00000000-0000-7000-8000-0000000a2221', 'onsite', 'Jl. Uji Pesanan 1', 25) RETURNING id),
+          e AS (INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, to_status, actor_type, actor_account_id, correlation_id)
+                SELECT '00000000-0000-7000-8000-0000000a2271', id, 1, 'awaiting_payment', 'corporate_admin', '00000000-0000-7000-8000-0000000a2201',
+                       '00000000-0000-7000-8000-0000000a22c1' FROM o RETURNING corporate_order_id)
+     INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id)
+     SELECT corporate_order_id, 'awaiting_payment', 1, '00000000-0000-7000-8000-0000000a2211' FROM e$q$, 1);
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat pesanan di rekanan tanpa alamat', 'rs_api',
+  $q$INSERT INTO app.corporate_order (id, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count)
+     VALUES ('00000000-0000-7000-8000-0000000a2262', '00000000-0000-7000-8000-0000000a2212', '00000000-0000-7000-8000-0000000a2241',
+             '00000000-0000-7000-8000-0000000a2221', 'partner_site', 1)$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG pesanan dengan rekanan yang bukan pemilik pilihan layanan (D3, FK komposit)', 'rs_api',
+  $q$INSERT INTO app.corporate_order (id, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count)
+     VALUES ('00000000-0000-7000-8000-0000000a22ff', '00000000-0000-7000-8000-0000000a2211', '00000000-0000-7000-8000-0000000a2241',
+             '00000000-0000-7000-8000-0000000a2222', 'partner_site', 10)$q$,
+  '23503', 'fk_corporate_order_partner_service_offer_id_partner_id');
+SELECT pg_temp.uji_tolak('A20 NEG pesanan on-site tanpa alamat', 'rs_api',
+  $q$INSERT INTO app.corporate_order (id, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count)
+     VALUES ('00000000-0000-7000-8000-0000000a22ff', '00000000-0000-7000-8000-0000000a2211', '00000000-0000-7000-8000-0000000a2241',
+             '00000000-0000-7000-8000-0000000a2221', 'onsite', 10)$q$,
+  '23514', 'ck_corporate_order_onsite_address');
+SELECT pg_temp.uji_tolak('A20 NEG pesanan di rekanan dengan alamat on-site', 'rs_api',
+  $q$INSERT INTO app.corporate_order (id, corporate_client_id, partner_service_offer_id, partner_id, location_kind, onsite_address, participant_count)
+     VALUES ('00000000-0000-7000-8000-0000000a22ff', '00000000-0000-7000-8000-0000000a2211', '00000000-0000-7000-8000-0000000a2241',
+             '00000000-0000-7000-8000-0000000a2221', 'partner_site', 'Jl. X', 10)$q$,
+  '23514', 'ck_corporate_order_onsite_address');
+SELECT pg_temp.uji_tolak('A20 NEG alamat on-site hanya spasi', 'rs_api',
+  $q$INSERT INTO app.corporate_order (id, corporate_client_id, partner_service_offer_id, partner_id, location_kind, onsite_address, participant_count)
+     VALUES ('00000000-0000-7000-8000-0000000a22ff', '00000000-0000-7000-8000-0000000a2211', '00000000-0000-7000-8000-0000000a2241',
+             '00000000-0000-7000-8000-0000000a2221', 'onsite', '   ', 10)$q$,
+  '23514', 'ck_corporate_order_onsite_address_length');
+SELECT pg_temp.uji_tolak('A20 NEG jenis lokasi di luar daftar', 'rs_api',
+  $q$INSERT INTO app.corporate_order (id, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count)
+     VALUES ('00000000-0000-7000-8000-0000000a22ff', '00000000-0000-7000-8000-0000000a2211', '00000000-0000-7000-8000-0000000a2241',
+             '00000000-0000-7000-8000-0000000a2221', 'online', 10)$q$,
+  '23514', 'ck_corporate_order_location_kind');
+SELECT pg_temp.uji_tolak('A20 NEG jumlah peserta 0', 'rs_api',
+  $q$INSERT INTO app.corporate_order (id, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count)
+     VALUES ('00000000-0000-7000-8000-0000000a22ff', '00000000-0000-7000-8000-0000000a2211', '00000000-0000-7000-8000-0000000a2241',
+             '00000000-0000-7000-8000-0000000a2221', 'partner_site', 0)$q$,
+  '23514', 'ck_corporate_order_participant_count');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE pesanan (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_order SET participant_count = 30', '42501', 'permission denied for table corporate_order');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE pesanan (Transaksi, ADR-004)', 'rs_api',
+  'DELETE FROM app.corporate_order', '42501', 'permission denied for table corporate_order');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik UPDATE pesanan ditolak trigger', 'rs_migration',
+  'UPDATE app.corporate_order SET participant_count = 30', '42501', '^immutable_violation: UPDATE on app\.corporate_order rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik TRUNCATE pesanan ditolak trigger', 'rs_migration',
+  'TRUNCATE app.corporate_order CASCADE', '42501', 'immutable_violation: TRUNCATE on app\.corporate_order');
+SELECT pg_temp.uji_tolak('A20 NEG riwayat versi 1 bukan Menunggu pembayaran (US-1906 AC2)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, to_status, actor_type, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22fe', '00000000-0000-7000-8000-0000000a2262', 1, 'paid_awaiting_schedule', 'system', '00000000-0000-7000-8000-0000000a22c2')$q$,
+  '23514', 'ck_co_status_event_version_initial');
+SELECT pg_temp.uji_tolak('A20 NEG riwayat melompati versi (rantai versi)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, from_status, to_status, actor_type, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22fe', '00000000-0000-7000-8000-0000000a2261', 3, 'awaiting_payment', 'paid_awaiting_schedule', 'system', '00000000-0000-7000-8000-0000000a22c2')$q$,
+  '23514', 'ck_co_status_event_version_chain');
+SELECT pg_temp.uji_tolak('A20 NEG riwayat dengan from_status yang bukan status terakhir (rantai versi)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, from_status, to_status, actor_type, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22fe', '00000000-0000-7000-8000-0000000a2261', 2, 'scheduled', 'completed', 'system', '00000000-0000-7000-8000-0000000a22c2')$q$,
+  '23514', 'ck_co_status_event_version_chain');
+SELECT pg_temp.uji_tolak('A20 NEG riwayat versi ganda (keputusan pertama menang, AB-36)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, to_status, actor_type, actor_account_id, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22fe', '00000000-0000-7000-8000-0000000a2261', 1, 'awaiting_payment', 'corporate_admin', '00000000-0000-7000-8000-0000000a2201', '00000000-0000-7000-8000-0000000a22c2')$q$,
+  '23505', 'uq_co_status_event_corporate_order_id_version');
+SELECT pg_temp.uji_tolak('A20 NEG riwayat oleh HR tanpa akun pelaku', 'rs_api',
+  $q$INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, to_status, actor_type, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22fe', '00000000-0000-7000-8000-0000000a2262', 1, 'awaiting_payment', 'corporate_admin', '00000000-0000-7000-8000-0000000a22c2')$q$,
+  '23514', 'ck_co_status_event_actor_account');
+SELECT pg_temp.uji_tolak('A20 NEG riwayat oleh sistem rekanan tanpa rekanan pelaku', 'rs_api',
+  $q$INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, from_status, to_status, actor_type, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22fe', '00000000-0000-7000-8000-0000000a2261', 2, 'awaiting_payment', 'paid_awaiting_schedule', 'partner_system', '00000000-0000-7000-8000-0000000a22c2')$q$,
+  '23514', 'ck_co_status_event_actor_partner');
+SELECT pg_temp.uji_tolak('A20 NEG status di luar UP-80', 'rs_api',
+  $q$INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, from_status, to_status, actor_type, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22fe', '00000000-0000-7000-8000-0000000a2261', 2, 'awaiting_payment', 'overdue', 'system', '00000000-0000-7000-8000-0000000a22c2')$q$,
+  '23514', 'ck_co_status_event_to_status');
+SELECT pg_temp.uji_tolak('A20 NEG catatan teks terbuka (bukan amplop v1)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, from_status, to_status, note_enc, note_data_key_id, actor_type, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22fe', '00000000-0000-7000-8000-0000000a2261', 2, 'awaiting_payment', 'cancelled', convert_to('teks terbuka yang cukup panjang sekali', 'UTF8'),
+             '00000000-0000-7000-8000-0000000a2251', 'system', '00000000-0000-7000-8000-0000000a22c2')$q$,
+  '23514', 'ck_co_status_event_note_enc_format');
+SELECT pg_temp.uji_tolak('A20 NEG proyeksi menunjuk perusahaan lain (FK komposit tenant)', 'rs_api',
+  $q$WITH e AS (INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, to_status, actor_type, actor_account_id, correlation_id)
+                VALUES ('00000000-0000-7000-8000-0000000a22fd', '00000000-0000-7000-8000-0000000a2262', 1, 'awaiting_payment', 'corporate_admin', '00000000-0000-7000-8000-0000000a2201', '00000000-0000-7000-8000-0000000a22c3') RETURNING corporate_order_id)
+     INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id)
+     SELECT corporate_order_id, 'awaiting_payment', 1, '00000000-0000-7000-8000-0000000a2211' FROM e$q$,
+  '23503', 'fk_co_state_corporate_order_id_corporate_client_id');
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat transisi versi 2 Lunas, menunggu jadwal oleh admin Ruang Sehat', 'rs_api',
+  $q$INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a2272', '00000000-0000-7000-8000-0000000a2261', 2, 'awaiting_payment', 'paid_awaiting_schedule', 'rs_admin', '00000000-0000-7000-8000-0000000a2202', '00000000-0000-7000-8000-0000000a22c4')$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG proyeksi melompat versi (maju saja)', 'rs_api',
+  $q$UPDATE app.corporate_order_state SET status = 'paid_awaiting_schedule', version = 3, updated_at = now()
+      WHERE corporate_order_id = '00000000-0000-7000-8000-0000000a2261'$q$,
+  '23514', 'ck_co_state_forward_only');
+SELECT pg_temp.uji_tolak('A20 NEG proyeksi dipindah ke perusahaan lain (maju saja)', 'rs_api',
+  $q$UPDATE app.corporate_order_state SET status = 'paid_awaiting_schedule', version = 2, corporate_client_id = '00000000-0000-7000-8000-0000000a2212'
+      WHERE corporate_order_id = '00000000-0000-7000-8000-0000000a2261'$q$,
+  '23514', 'ck_co_state_forward_only');
+SELECT pg_temp.uji_tolak('A20 NEG proyeksi ke status yang tidak sesuai riwayat versi itu', 'rs_api',
+  $q$UPDATE app.corporate_order_state SET status = 'scheduled', version = 2 WHERE corporate_order_id = '00000000-0000-7000-8000-0000000a2261'$q$,
+  '23503', 'fk_co_state_corporate_order_id_version_status');
+SELECT pg_temp.uji_boleh('A20 rs_api memajukan proyeksi satu versi sesuai riwayat', 'rs_api',
+  $q$UPDATE app.corporate_order_state SET status = 'paid_awaiting_schedule', version = 2, updated_at = now()
+      WHERE corporate_order_id = '00000000-0000-7000-8000-0000000a2261' AND version = 1$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG pemilik memundurkan proyeksi ke versi lama yang ada (maju saja)', 'rs_migration',
+  $q$UPDATE app.corporate_order_state SET status = 'awaiting_payment', version = 1 WHERE corporate_order_id = '00000000-0000-7000-8000-0000000a2261'$q$,
+  '23514', 'ck_co_state_forward_only');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE proyeksi (tanpa DELETE, ADR-008)', 'rs_api',
+  'DELETE FROM app.corporate_order_state', '42501', 'permission denied for table corporate_order_state');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE riwayat (Riwayat, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_order_status_event SET reason_code = ''x''', '42501', 'permission denied for table corporate_order_status_event');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik DELETE riwayat ditolak trigger', 'rs_migration',
+  'DELETE FROM app.corporate_order_status_event', '42501', '^immutable_violation: DELETE on app\.corporate_order_status_event rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca pesanan (tanpa data pribadi)', 'rs_privacy_worker_login',
+  'SELECT id FROM app.corporate_order', '42501', 'permission denied for table corporate_order');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca kolom riwayat selain id dan note_data_key_id', 'rs_privacy_worker_login',
+  'SELECT to_status FROM app.corporate_order_status_event', '42501', 'permission denied for table corporate_order_status_event');
+SELECT pg_temp.uji_boleh('A20 pekerja privasi membaca id dan note_data_key_id riwayat (crypto-shredding status_note)', 'rs_privacy_worker_login',
+  'SELECT id, note_data_key_id FROM app.corporate_order_status_event');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca proyeksi pesanan', 'rs_audit_relay_login',
+  'SELECT corporate_order_id FROM app.corporate_order_state', '42501', 'permission denied for table corporate_order_state');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_order) OR EXISTS (SELECT 1 FROM app.corporate_order_status_event)
+     OR EXISTS (SELECT 1 FROM app.corporate_order_state) OR EXISTS (SELECT 1 FROM app.corporate_client)
+     OR EXISTS (SELECT 1 FROM app.partner) OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-047 Paket 2: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-047 Paket 2: tidak ada data uji tersisa (ROLLBACK)';
 END $$;

@@ -193,6 +193,19 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/access-recovery-requests/{request_id}/cancel",
         probe: Probe::Hr { body: None },
     },
+    // CR-047 Paket 2: pesanan korporat. Daftar tanpa ID (filter perusahaan di query; `corporate_client_id` yang
+    // diselipkan harness di query ditolak `deny_unknown_fields`, 422) dan detail dengan `{corporate_order_id}` milik
+    // kedua perusahaan fixture (pesanan perusahaan lain `404` `3001`). Skenario tambahan di `corporate_orders.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/orders",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/orders/{corporate_order_id}",
+        probe: Probe::Hr { body: None },
+    },
 ];
 
 /// Isi jawaban rekan yang sah (konfirmasi: tidak mengubah status permintaan).
@@ -381,6 +394,10 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
     let mut ids = HashMap::from([("corporate_member_id", member_id)]);
     if status == "active" {
         ids.insert("request_id", seed_recovery_request(pool, client_id).await);
+        ids.insert(
+            "corporate_order_id",
+            seed_order(pool, client_id, account_id).await,
+        );
     }
     if status == "pending_verification" {
         let file = new_id();
@@ -462,6 +479,78 @@ async fn seed_recovery_request(pool: &PgPool, client_id: Uuid) -> Uuid {
          VALUES ($1, 'new', 1, $2, $3)",
         id,
         owner,
+        client_id,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// Pesanan korporat sintetis (CR-047 Paket 2) dengan rekanan dan pilihan layanan sendiri, berstatus Menunggu
+/// pembayaran (riwayat versi 1 + proyeksi).
+async fn seed_order(pool: &PgPool, client_id: Uuid, hr_account: Uuid) -> Uuid {
+    let (partner, st, offer, id) = (new_id(), new_id(), new_id(), new_id());
+    sqlx::query!(
+        "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, \
+                                  city_name, time_zone, system_source, lifecycle_status, integration_status, \
+                                  integration_status_changed_at) \
+         VALUES ($1, $2, $2, 'clinic', 'Jl. Uji No. 3', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', \
+                 'own_system', 'active', 'active', now())",
+        partner,
+        format!("Klinik Isolasi {}", random_hex(4)),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.service_type (id, code, name, package_kind) VALUES ($1, $2, $3, 'mass_lab')",
+        st,
+        format!("lab_{}", random_hex(4)),
+        format!("Paket Lab Isolasi {}", random_hex(4)),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES ($1, $2, $3)",
+        offer,
+        partner,
+        st,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, \
+                                          location_kind, onsite_address, participant_count) \
+         VALUES ($1, $2, $3, $4, $5, 'onsite', $6, 10)",
+        id,
+        hr_account,
+        client_id,
+        offer,
+        partner,
+        format!("Jl. Kantor Isolasi {}", random_hex(4)),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_order_status_event \
+             (id, corporate_order_id, version, to_status, actor_type, actor_account_id, correlation_id) \
+         VALUES ($1, $2, 1, 'awaiting_payment', 'corporate_admin', $3, $4)",
+        new_id(),
+        id,
+        hr_account,
+        new_id(),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id) \
+         VALUES ($1, 'awaiting_payment', 1, $2)",
+        id,
         client_id,
     )
     .execute(pool)

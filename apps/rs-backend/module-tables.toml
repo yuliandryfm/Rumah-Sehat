@@ -62,6 +62,10 @@ tables = [
   "corporate_access_recovery_cancel_token",
   "corporate_access_recovery_flag_state",
   "corporate_access_recovery_execution",
+  # Pesanan korporat (CR-047 Paket 2, submodul corporate/order, KEPUTUSAN-1161).
+  "corporate_order",
+  "corporate_order_status_event",
+  "corporate_order_state",
 ]
 
 # A5.1 partner, A6.1 margin_rule, A7.8-A7.10 service_type, partner_service_offer, partner_service_price (CR-047 C8,

@@ -651,6 +651,32 @@ pub(super) async fn corporate_catalog(
     Ok(rows.into_iter().filter_map(to_item).collect())
 }
 
+/// Nama paket dan rekanan pilihan layanan yang dirujuk pesanan korporat (CR-047 Paket 2), termasuk pilihan yang sudah
+/// dihapus lunak (rujukan historis). Jenis paket di luar CHECK (tidak seharusnya terjadi) = galat internal.
+pub(super) async fn offer_labels(
+    pool: &PgPool,
+    offer_ids: &[Uuid],
+) -> Result<Vec<crate::modules::catalog::api::OfferLabel>, CatalogError> {
+    repo::offer_labels(pool, offer_ids)
+        .await?
+        .into_iter()
+        .map(|r| {
+            let package_kind = match r.package_kind.as_deref() {
+                None => None,
+                Some(k) => Some(
+                    PackageKind::parse(k).ok_or(CatalogError::Internal("package_kind_invalid"))?,
+                ),
+            };
+            Ok(crate::modules::catalog::api::OfferLabel {
+                offer_id: r.offer_id,
+                service_name: r.service_name,
+                package_kind,
+                partner_name: r.partner_name,
+            })
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------- tarif pajak (EN-24)
 
 /// Baris `tax_rate` menjadi tarif berlaku. Kolom di luar CHECK database (tidak seharusnya terjadi) = galat internal,
