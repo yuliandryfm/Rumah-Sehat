@@ -462,7 +462,8 @@ async fn peer_rejection_stops_the_request_immediately() {
     .fetch_all(&w.app)
     .await
     .unwrap();
-    assert_eq!(notices, vec!["peer_rejected".to_owned()]);
+    // A32-T14 B8a: `kind` daftar tertutup; penolakan rekan = `request_rejected`
+    assert_eq!(notices, vec!["request_rejected".to_owned()]);
 }
 
 // trace: KEPUTUSAN-910/945, ADR-011 butir 9 (NEGATIF): auth_time tidak ada, lebih tua dari 5 menit, atau jauh di
@@ -941,6 +942,17 @@ async fn peer_rejection_of_an_approved_request_cancels_it_and_its_execute_job() 
         ("cancelled".to_owned(), Some("peer_rejected".to_owned()))
     );
     assert_eq!(w.execute_job_status(request).await, "cancelled");
+    // A32-T14 B8a: pemberitahuan pembatalan memakai `kind` daftar tertutup `request_cancelled`
+    let kinds: Vec<String> = sqlx::query_scalar!(
+        r#"SELECT payload ->> 'kind' AS "kind!" FROM app.job
+            WHERE job_type = 'corporate_recovery_notice' AND payload ->> 'request_id' = $1"#,
+        request.to_string(),
+    )
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert!(kinds.iter().any(|k| k == "request_cancelled"), "{kinds:?}");
+    assert!(!kinds.iter().any(|k| k == "peer_rejected"), "{kinds:?}");
 }
 
 // trace: rancangan R2.0, KEPUTUSAN-949/952, review kode 16e605c F5 dan keamanan L-2: tiga permintaan yang dihentikan

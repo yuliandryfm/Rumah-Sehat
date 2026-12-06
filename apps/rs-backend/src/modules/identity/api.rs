@@ -338,6 +338,9 @@ pub enum BoundEmailError {
     Missing,
     /// Database atau Keycloak tidak tersedia/menjawab tidak sah (dicoba ulang pemanggil).
     Unavailable,
+    /// Anggaran panggilan Admin REST atau sisa sewa job habis (`KeycloakError::CallBudget`, review keamanan B3-B4
+    /// L-3): tanpa panggilan; pemanggil menunda job dan melanjutkan dengan anggaran baru (A32-T14 B8a).
+    CallBudget,
 }
 
 /// Alamat email akun `account_id` dibaca dari Keycloak lewat pengikatan KEPUTUSAN-986 (rancangan A32-T14 §4.1,
@@ -367,6 +370,7 @@ pub async fn bound_email(
         Ok(None) | Err(KeycloakError::NotFound) => return Err(BoundEmailError::Missing),
         // `idp_subject` yang tidak aman untuk path (review keamanan B3-B4 L-2) bukan pengikatan yang sah.
         Err(KeycloakError::UnsafeRequest) => return Err(BoundEmailError::NotBound),
+        Err(KeycloakError::CallBudget) => return Err(BoundEmailError::CallBudget),
         Err(_) => return Err(BoundEmailError::Unavailable),
     };
     // Fakta pengikatan dari representasi yang sama dengan sumber alamat (tanpa kredensial: tidak relevan di sini).
@@ -374,6 +378,72 @@ pub async fn bound_email(
         return Err(BoundEmailError::NotBound);
     }
     user.email().ok_or(BoundEmailError::Missing)
+}
+
+/// Future satu pembacaan alamat terikat.
+pub type BoundEmailFuture<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Sensitive<String>, BoundEmailError>> + Send + 'a>,
+>;
+
+/// Pembaca alamat email terikat untuk pemberitahuan pemulihan akses HR (rancangan A32-T14 §4.1, B8a; review keamanan
+/// S-6; KEPUTUSAN-1025). Modul `corporate` memakai trait ini tanpa memegang klien Admin REST worker IdP (ADR-030
+/// langkah 3, arch-check `idp-admin-client`); implementasi produksi [`KeycloakBoundEmails`] dirakit di subcommand
+/// `worker`. Satu [`BoundEmailScope`] per job: semua pembacaan satu job memakai satu anggaran panggilan dan sisa sewa
+/// job itu (`IdpUserAdmin::job`).
+pub trait BoundEmailReader: Send + Sync {
+    /// Lingkup pembacaan satu job; `lease_until` = akhir sewa job (`Lease::locked_until`).
+    fn for_job(&self, lease_until: Option<time::OffsetDateTime>) -> Box<dyn BoundEmailScope + '_>;
+}
+
+/// Pembacaan alamat dalam satu job (lihat [`BoundEmailReader`]).
+pub trait BoundEmailScope: Send + Sync {
+    /// Alamat email akun `account_id` dari Keycloak lewat pengikatan KEPUTUSAN-986 ([`bound_email`]).
+    fn email(&self, account_id: Uuid) -> BoundEmailFuture<'_>;
+}
+
+/// [`BoundEmailReader`] produksi: [`bound_email`] dengan klien worker IdP dan pool database `worker`.
+pub struct KeycloakBoundEmails {
+    pool: sqlx::PgPool,
+    admin: std::sync::Arc<IdpUserAdmin>,
+    clock: std::sync::Arc<dyn foundation::Clock>,
+}
+
+impl KeycloakBoundEmails {
+    /// Pembaca dengan klien Admin REST worker IdP yang sama dengan [`IdpWorker`].
+    pub fn new(
+        pool: sqlx::PgPool,
+        admin: std::sync::Arc<IdpUserAdmin>,
+        clock: std::sync::Arc<dyn foundation::Clock>,
+    ) -> Self {
+        Self { pool, admin, clock }
+    }
+}
+
+impl std::fmt::Debug for KeycloakBoundEmails {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeycloakBoundEmails")
+            .finish_non_exhaustive()
+    }
+}
+
+struct KeycloakBoundEmailScope<'a> {
+    pool: &'a sqlx::PgPool,
+    kc: IdpAdminCalls<'a>,
+}
+
+impl BoundEmailReader for KeycloakBoundEmails {
+    fn for_job(&self, lease_until: Option<time::OffsetDateTime>) -> Box<dyn BoundEmailScope + '_> {
+        Box::new(KeycloakBoundEmailScope {
+            pool: &self.pool,
+            kc: self.admin.job(self.clock.as_ref(), lease_until),
+        })
+    }
+}
+
+impl BoundEmailScope for KeycloakBoundEmailScope<'_> {
+    fn email(&self, account_id: Uuid) -> BoundEmailFuture<'_> {
+        Box::pin(bound_email(self.pool, &self.kc, account_id))
+    }
 }
 
 #[cfg(test)]

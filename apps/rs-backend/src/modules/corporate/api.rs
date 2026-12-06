@@ -30,6 +30,13 @@ pub use super::order::domain::CorporateOrderStatus;
 pub use super::order::repo::OrderActor;
 pub use super::order::service::OrderTransitionError;
 pub use super::recovery_domain::RecoveryTimings;
+pub use super::recovery_notice::{
+    APPROVED_TOKEN_GRACE, CancelUrl, InvalidCancelUrl, InvalidNoticePayload,
+    LOG_FAILED as NOTICE_LOG_FAILED, LOG_SENT as NOTICE_LOG_SENT, NOTICE_SUBJECT, NoticeKind,
+    NoticeMailError, NoticeMailFuture, RecoveryNoticeJobs, RecoveryNoticeMailer,
+    RecoveryNoticeMessage, RecoveryNoticeSettings, SesRecoveryNoticeMailer, notice_mime,
+    parse_notice_payload, run_recovery_notice_jobs,
+};
 pub use super::recovery_service::{
     CancelToken, CancelTokenError, CorporateRecoveryServices, NOTICE_JOB_TYPE, NOTICE_KIND_KEY,
     NOTICE_REQUEST_KEY, issue_cancel_token,

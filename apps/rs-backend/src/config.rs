@@ -2,7 +2,7 @@
 
 use crate::http_support::TrustedProxies;
 use crate::modules::content_support::api::ComplaintLimits;
-use crate::modules::corporate::api::RecoveryTimings;
+use crate::modules::corporate::api::{CancelUrl, RecoveryTimings};
 use crate::modules::identity::api::{
     ExpirySettings, IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings,
 };
@@ -944,6 +944,10 @@ pub struct WorkerConfig {
     pub corporate_recovery_enabled: bool,
     /// Masa tunggu dan kedaluwarsa pemulihan (`CORPORATE_RECOVERY_*`), sama dengan `ApiConfig` (A32-T13b bagian 3e).
     pub corporate_recovery_timings: RecoveryTimings,
+    /// `CORPORATE_RECOVERY_CANCEL_URL` (A32-T14 B8b, rancangan §4.3 butir 6, KEPUTUSAN-1006): URL dasar halaman batal
+    /// untuk tautan email pemilik (`<url>#t=<token>`). `None` bila tidak diisi: pekerja pemberitahuan pemulihan mati
+    /// (gagal-tertutup, job tetap antre dan eksekusi menunggu email pemilik). `https://` wajib di luar `local`.
+    pub corporate_recovery_cancel_url: Option<CancelUrl>,
 }
 
 impl WorkerConfig {
@@ -961,8 +965,23 @@ impl WorkerConfig {
             registration_expiry: ExpirySettings::load(env)?,
             corporate_recovery_enabled: worker_recovery_flag(env)?,
             corporate_recovery_timings: load_recovery_timings(env)?,
+            corporate_recovery_cancel_url: recovery_cancel_url(env)?,
         })
     }
+}
+
+/// `CORPORATE_RECOVERY_CANCEL_URL` (A32-T14 B8b): kosong = `None`; diisi = `DEPLOY_ENV` wajib dan `https://` wajib
+/// kecuali `local` (rancangan §4.3 butir 6). Nilai tidak sah menggagalkan start tanpa mencetak nilai.
+fn recovery_cancel_url(env: &EnvSource) -> Result<Option<CancelUrl>, ConfigError> {
+    const NAME: &str = "CORPORATE_RECOVERY_CANCEL_URL";
+    let value: String = env.optional_or(NAME, String::new())?;
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+    CancelUrl::parse(&value, deploy_env == DeployEnv::Local)
+        .map(Some)
+        .map_err(|_| ConfigError::invalid(NAME))
 }
 
 /// Penjaga start worker (review keamanan L-3, KEPUTUSAN-946, -960): flag pemulihan hidup tanpa pelaksana job
@@ -1820,6 +1839,70 @@ mod tests {
             WorkerConfig::load(&no_secret).unwrap_err().name(),
             "KEYCLOAK_EVENT_SECRET_ADMIN"
         );
+    }
+
+    // trace: rancangan A32-T14 §4.3 butir 6, §9 B8b (NEGATIF): URL halaman batal opsional; `http://` di staging atau
+    // production menggagalkan start; tanpa DEPLOY_ENV ditolak; query/fragmen ditolak; `http://` hanya di local
+    #[test]
+    fn worker_cancel_url_requires_https_outside_local() {
+        let base = [
+            (
+                "WORKER_DATABASE_URL",
+                "postgres://rs_worker@localhost/ruang_sehat",
+            ),
+            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
+            ("KEYCLOAK_EVENT_SECRET_PASIEN", "x"),
+            ("KEYCLOAK_EVENT_SECRET_ADMIN", "x"),
+            ("KEYCLOAK_EVENT_SECRET_KORPORAT", "x"),
+            ("WORKER_VALKEY_URL", "redis://:x@127.0.0.1:16379"),
+        ];
+        let load = |extra: &[(&'static str, &'static str)]| {
+            let mut v = base.to_vec();
+            v.extend_from_slice(extra);
+            WorkerConfig::load(&EnvSource::from_pairs(v))
+        };
+        assert!(load(&[]).unwrap().corporate_recovery_cancel_url.is_none());
+        const NAME: &str = "CORPORATE_RECOVERY_CANCEL_URL";
+        let https = "https://korporat.ruang-sehat.invalid/bantuan-akses/batal";
+        let http = "http://localhost:3002/bantuan-akses/batal";
+        for env in ["staging", "production"] {
+            assert!(
+                load(&[("DEPLOY_ENV", env), (NAME, https)])
+                    .unwrap()
+                    .corporate_recovery_cancel_url
+                    .is_some()
+            );
+            let e = load(&[("DEPLOY_ENV", env), (NAME, http)]).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, NAME),
+                "{env}"
+            );
+            assert!(!e.to_string().contains("localhost"), "{e}");
+        }
+        assert!(
+            load(&[("DEPLOY_ENV", "local"), (NAME, http)])
+                .unwrap()
+                .corporate_recovery_cancel_url
+                .is_some()
+        );
+        let e = load(&[(NAME, https)]).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Missing, "DEPLOY_ENV")
+        );
+        for bad in [
+            "https://korporat.ruang-sehat.invalid/batal?t=1",
+            "https://korporat.ruang-sehat.invalid/batal#t=1",
+            "ftp://korporat.ruang-sehat.invalid/batal",
+        ] {
+            let e = load(&[("DEPLOY_ENV", "local"), (NAME, bad)]).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, NAME),
+                "{bad}"
+            );
+        }
     }
 
     // trace: review keamanan 16e605c L-3, review kode F6, KEPUTUSAN-946, -960, TD-242: worker menolak start bila flag

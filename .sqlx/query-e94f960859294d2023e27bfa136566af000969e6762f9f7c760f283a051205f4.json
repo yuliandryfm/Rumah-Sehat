@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_access_recovery_notice_delivery SET sent_at = now() WHERE id = $1 AND sent_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e94f960859294d2023e27bfa136566af000969e6762f9f7c760f283a051205f4"
+}
