@@ -176,6 +176,44 @@ describe("BFF korporat (ADR-027, ADR-011 butir 7)", () => {
     expect(browser.cookies.get(SID)).not.toBe(sid);
   });
 
+  // trace: TD-274 butir 1 (gerbang P7b A32-T15, KEPUTUSAN-1085), NEGATIF: login ulang yang ditinggal di halaman kode
+  // WhatsApp (callback tidak pernah terjadi) lalu HR kembali ke halaman rekan: sesi lama tetap sama dan tetap satu,
+  // tidak ada sesi baru, token upstream tidak berganti, dan jawaban berikutnya tetap 401 2008
+  test("negatif: login ulang ditinggal di halaman kode lalu kembali → tetap 2008, tanpa sesi baru, token tidak berganti (TD-274)", async () => {
+    const csrf = await login();
+    const sid = browser.cookies.get(SID) ?? "";
+    const sesiServer = () => backend.keys().filter((k) => k.startsWith(`rs:bff:${BFF_APP}:s:`));
+    expect(sesiServer()).toHaveLength(1);
+    api.next = {
+      status: 401,
+      headers: { "content-type": "application/json" },
+      body: '{"metadata":{"rc":"2008","message":"Autentikasi ulang diperlukan"},"data":{}}',
+    };
+    const jawab = () =>
+      browser.send(routes.proxy.POST, "/bff/v1/corporate/access-recovery-requests/0193a1b2-0000-7000-8000-000000000001/peer-responses", {
+        method: "POST",
+        headers: { "x-csrf-token": csrf, "content-type": "application/json", origin: ORIGIN },
+        body: '{"response":"confirm"}',
+      });
+    const r1 = await jawab();
+    expect(r1.res.status).toBe(401);
+    const tokenAwal = api.requests.at(-1)?.headers.authorization;
+    // Login ulang dimulai (transaksi max_age=0 tersimpan), lalu ditinggal di Keycloak: callback tidak dipanggil.
+    const mulai = await browser.send(routes.login.GET, "/auth/login?reauth=1&return_to=%2Fkelola-hr%2Fpemulihan-akses");
+    expect(new URL(mulai.res.headers.get("location") ?? "").searchParams.get("max_age")).toBe("0");
+    // Kembali ke halaman: sesi lama masih dipakai, jawaban berikutnya tetap 2008 dan tidak menghapus sesi.
+    const st = await browser.send(routes.session.GET, "/auth/session");
+    expect(st.res.status).toBe(200);
+    const r2 = await jawab();
+    expect(r2.res.status).toBe(401);
+    expect(json(r2.body)["metadata"]).toMatchObject({ rc: "2008" });
+    expect(browser.cookies.get(SID)).toBe(sid);
+    expect(sesiServer()).toHaveLength(1);
+    expect(sesiServer()[0]).toBe(core.sessions.key("s", sid));
+    expect(api.requests.at(-1)?.headers.authorization).toBe(tokenAwal);
+    expectNoSecrets(browser.responses, op.issuedSecrets);
+  });
+
   test("galat login mendarat di /masuk-gagal, bukan halaman terautentikasi (pelajaran review F1-T43)", async () => {
     expect(OPSI_ROUTES.loginErrorPath).toBe("/masuk-gagal");
     const r = await browser.send(routes.callback.GET, "/auth/callback?code=x&state=salah");

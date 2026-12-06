@@ -432,6 +432,10 @@ pub(super) struct OpenRequestRow {
 
 /// Permintaan terbuka perusahaan `client_id` (filter tenant di query), urut waktu dibuat; `my_response` = jawaban HR
 /// `viewer` sebagai rekan (paling banyak satu, UQ `(request_id, hr_account_id)` yang juga melayani subquery ini).
+/// Tanpa `LIMIT` (KEPUTUSAN-1080, review keamanan A32-T15 R-1): batas baris sebelum penempatan dapat memotong
+/// permintaan terbaru, termasuk yang `approved`, dari semua daftar. Jumlah baris sudah dibatasi skema: paling banyak
+/// satu permintaan terbuka per akun HR (`uqp_car_state_open_hr_account_id`), dan pengajuan baru menegakkan kuota
+/// terbuka per perusahaan (`OPEN_PER_COMPANY`); indeks parsial `ix_car_state_open_corporate_client_id` melayani filter.
 pub(super) async fn open_requests_for_client(
     conn: &mut PgConnection,
     client_id: Uuid,
@@ -446,8 +450,7 @@ pub(super) async fn open_requests_for_client(
            JOIN app.corporate_access_recovery_request r ON r.id = s.request_id \
           WHERE s.corporate_client_id = $1 \
             AND s.status IN ('new','awaiting_verification','verified','approved') \
-          ORDER BY r.created_at, s.request_id \
-          LIMIT 50",
+          ORDER BY r.created_at, s.request_id",
         client_id,
         viewer,
     )

@@ -4,6 +4,7 @@ import { Alert, Button } from "@rs/ui";
 import Link from "next/link";
 import { useEffect } from "react";
 import { KODE_AKTIVASI_DIPROSES, KODE_AKUN_NONAKTIF, KODE_CSRF_DITOLAK, type Gagal } from "../../lib/hr/klien.ts";
+import { hapusNiat, penyimpananSesi } from "../../lib/pemulihan/niat.ts";
 
 /** Kontak Layanan Pelanggan belum ditetapkan `[TIDAK DIKETAHUI]` (brief web korporat §3); tidak dikarang. */
 const KONTAK_BELUM_ADA = "Hubungi Layanan Pelanggan Ruang Sehat.";
@@ -85,6 +86,17 @@ function Sesi401({ arahkan }: { arahkan: (url: string) => void }) {
   );
 }
 
+/**
+ * Setiap 401 yang sampai ke layar ini (bukan `2008`, yang tidak pernah dipetakan ke sini) menghapus niat jawaban rekan
+ * pemulihan yang tertunda (review keamanan P7 N-1, KEPUTUSAN-1083).
+ */
+function HapusNiat() {
+  useEffect(() => {
+    hapusNiat(penyimpananSesi());
+  }, []);
+  return null;
+}
+
 const arahkanBawaan = (url: string): void => {
   window.location.assign(url);
 };
@@ -105,9 +117,18 @@ export function GalatAkses({
 }) {
   if (galat === null) return null;
   if (galat.status === 401) {
-    if (galat.kode === KODE_AKUN_NONAKTIF) return <LayarAkunNonaktif />;
-    if (galat.kode === KODE_AKTIVASI_DIPROSES) return <LayarAktivasiDiproses {...(muatUlang === undefined ? {} : { muatUlang })} />;
-    return <Sesi401 arahkan={arahkan} />;
+    return (
+      <>
+        <HapusNiat />
+        {galat.kode === KODE_AKUN_NONAKTIF ? (
+          <LayarAkunNonaktif />
+        ) : galat.kode === KODE_AKTIVASI_DIPROSES ? (
+          <LayarAktivasiDiproses {...(muatUlang === undefined ? {} : { muatUlang })} />
+        ) : (
+          <Sesi401 arahkan={arahkan} />
+        )}
+      </>
+    );
   }
   if (galat.status === 403 && galat.kode !== KODE_CSRF_DITOLAK) return <LayarPerusahaanBelumAktif />;
   return null;

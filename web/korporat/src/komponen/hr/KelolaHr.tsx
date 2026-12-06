@@ -17,12 +17,15 @@ import {
   emailTampakValid,
   namaTampil,
 } from "../../lib/hr/model.ts";
+import type { KlienPemulihan } from "../../lib/pemulihan/klien.ts";
+import { TautanPemulihan } from "../pemulihan/TautanPemulihan.tsx";
 import { GalatAkses, adalahGalatAkses } from "./GalatAkses.tsx";
 
 export interface KelolaHrProps {
   readonly csrfToken: string;
   /** Hanya untuk test. */
   readonly klien?: KlienHr;
+  readonly klienPemulihan?: KlienPemulihan;
   readonly arahkan?: (url: string) => void;
 }
 
@@ -34,7 +37,7 @@ export interface KelolaHrProps {
  * saat dibatalkan. "Undang HR" (AC2) membuka formulir email sebaris; jawaban 202 server seragam untuk email baru
  * dan email terpakai, dan UI menampilkan satu pesan tetap tanpa menyebut email (anti-enumerasi, KEPUTUSAN-306).
  */
-export function KelolaHr({ csrfToken, klien, arahkan }: KelolaHrProps) {
+export function KelolaHr({ csrfToken, klien, klienPemulihan, arahkan }: KelolaHrProps) {
   const api = useMemo(() => klien ?? buatKlienHr(csrfToken), [klien, csrfToken]);
   const [anggota, setAnggota] = useState<readonly AnggotaHr[] | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
@@ -151,6 +154,7 @@ export function KelolaHr({ csrfToken, klien, arahkan }: KelolaHrProps) {
           Undang HR
         </Button>
       </div>
+      <TautanPemulihan csrfToken={csrfToken} {...(klienPemulihan === undefined ? {} : { klien: klienPemulihan })} />
 
       {formUndang ? (
         <form className="kp-konfirmasi" aria-labelledby="judul-undang" noValidate onSubmit={(e) => void kirimUndang(e)}>

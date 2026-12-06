@@ -108,3 +108,13 @@ main:focus { outline: none; }
 .kp-pilihan__baris input { width: 20px; height: 20px; margin: 0; accent-color: var(--c-primary-strong); }
 .kp-pilihan__baris input:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .kp-textarea { min-height: 96px; resize: vertical; font: inherit; }
+/* Pemulihan akses HR di member area (A32-T15 P7a/P7b, wireframe K02-3/K02-4); hanya token yang ada. */
+.kp-pemberitahuan { max-width: 760px; display: flex; flex-direction: column; gap: var(--s3); margin-bottom: var(--s4); }
+.kp-pemberitahuan p, .kp-pemulihan-milik p { margin: 0; }
+.kp-pemulihan-milik { display: flex; flex-direction: column; gap: var(--s2); }
+.kp-daftar-pemulihan { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s3); }
+.kp-kartu-pemulihan { padding: var(--s4); background: var(--c-bg-surface); border: 1px solid var(--c-border-divider); border-radius: var(--r-md); display: flex; flex-direction: column; gap: var(--s2); }
+.kp-kartu-pemulihan h3 { font-size: var(--t-subtitle-size); line-height: var(--t-subtitle-line); margin: 0; overflow-wrap: anywhere; }
+.kp-kartu-pemulihan p { margin: 0; overflow-wrap: anywhere; }
+.kp-kartu-pemulihan .kp-konfirmasi h4 { margin: 0; font-size: var(--t-body-size); }
+.kp-kosong { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); }

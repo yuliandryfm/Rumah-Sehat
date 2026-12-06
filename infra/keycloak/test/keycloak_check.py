@@ -3561,6 +3561,7 @@ def cek_amr_dan_autentikasi_ulang(realm):
     t2 = tukar_kode(realm, c2, v2) if c2 else None
     periksa(t2 is not None and t2.status == 200 and klaim(t2.json()["access_token"]).get("amr") == ["pwd", "wa_otp"],
             f"[{realm}] amr tetap [pwd, wa_otp] pada login SSO (cookie)")
+    terakhir = {}  # klaim token login lengkap terakhir (iterasi max_age=0), acuan auth_time pemeriksaan TD-274
     for nama, ekstra in (("prompt=login", {"prompt": "login"}), ("max_age=0", {"max_age": "0"})):
         time.sleep(1.1)
         b, v3, r = mulai(realm, browser=b, ekstra=ekstra)
@@ -3577,6 +3578,58 @@ def cek_amr_dan_autentikasi_ulang(realm):
         a3 = klaim(t3.json()["access_token"]) if t3 is not None and t3.status == 200 else {}
         periksa(a3.get("amr") == ["pwd", "wa_otp"] and a3.get("auth_time", 0) > a1.get("auth_time", 0),
                 f"[{realm}] {nama}: sesudah kode benar amr [pwd, wa_otp] dengan auth_time baru", f"{a3.get('amr')} {a3.get('auth_time')}")
+        if nama == "max_age=0":
+            terakhir = a3
+    acuan = terakhir.get("auth_time", 0)
+    if not periksa(acuan > 0, f"[{realm}] acuan auth_time login ulang max_age=0 lengkap tersedia (TD-274)"):
+        return
+
+    def sso_tetap(keadaan):
+        # Review keamanan P7 B-1: J1 hanya bergantung pada auth_time. Sesudah login ulang ditinggal atau gagal, otorisasi
+        # BARU di peramban yang sama TANPA max_age (cookie SSO) harus membawa auth_time login lengkap terakhir, tidak lebih
+        # baru, dan amr tetap [pwd, wa_otp]; bila lebih baru, langkah yang tidak selesai terhitung sebagai autentikasi.
+        _, v, rs = mulai(realm, browser=b)
+        rs = ikuti(b, rs)
+        cs = kode_dari(rs, realm)
+        ts = tukar_kode(realm, cs, v) if cs else None
+        a = klaim(ts.json()["access_token"]) if ts is not None and ts.status == 200 else {}
+        at = a.get("auth_time", 0)
+        periksa(a.get("amr") == ["pwd", "wa_otp"] and at == acuan,
+                f"[{realm}] {keadaan}, lalu otorisasi baru tanpa max_age (SSO): auth_time = login lengkap terakhir, amr [pwd, wa_otp] (TD-274, B-1)",
+                f"amr={a.get('amr')} auth_time={'sama' if at == acuan else ('lebih baru' if at > acuan else ('tidak ada token' if not a else 'lebih lama'))}")
+
+    # Ditinggal di formulir password (tanpa kiriman relay).
+    time.sleep(1.1)
+    b, _, r = mulai(realm, browser=b, ekstra={"max_age": "0"})
+    r = ikuti(b, r)
+    periksa(k.Page(r.body).form("kc-form-login") is not None and kode_dari(r, realm) is None,
+            f"[{realm}] max_age=0 ditinggal di formulir password: tanpa code= (TD-274, B-1)")
+    sso_tetap("login ulang max_age=0 ditinggal di formulir password")
+    # Ditinggal di halaman kode WhatsApp sesudah password benar (kiriman relay ke-4 untuk user ini, batas 5).
+    time.sleep(1.1)
+    b, _, r = mulai(realm, browser=b, ekstra={"max_age": "0"})
+    r = ikuti(b, r)
+    r = kirim_password_ulang(b, r, u.password)
+    periksa(kode_dari(r, realm) is None and k.Page(r.body).form("kc-rs-wa-otp-form") is not None,
+            f"[{realm}] max_age=0 ditinggal di halaman kode WhatsApp sesudah password benar: tanpa code= (TD-274, B-1)")
+    sso_tetap("login ulang max_age=0 ditinggal di halaman kode WhatsApp")
+    # TD-274 butir 1 (gerbang P7b A32-T15, KEPUTUSAN-1043/1085), negatif: login ulang max_age=0 dengan sesi SSO aktif
+    # (cookie `b` dari login di atas), password benar lalu kode WhatsApp SALAH: tidak ada code= sehingga tidak ada token,
+    # dan halaman kode WhatsApp tetap ditampilkan. Kiriman relay ke-5 untuk user ini (batas 5).
+    time.sleep(1.1)
+    b, v4, r = mulai(realm, browser=b, ekstra={"max_age": "0"})
+    r = ikuti(b, r)
+    if not periksa(k.Page(r.body).form("kc-form-login") is not None and kode_dari(r, realm) is None,
+                   f"[{realm}] max_age=0 dengan sesi SSO aktif: cookie tidak cukup, formulir password diminta (TD-274)"):
+        return
+    r = kirim_password_ulang(b, r, u.password)
+    r = kirim_f2(realm, b, r, kode_f2_salah(realm, u))
+    c4 = kode_dari(r, realm)
+    t4 = tukar_kode(realm, c4, v4) if c4 else None
+    periksa(c4 is None and t4 is None and k.Page(r.body).form("kc-rs-wa-otp-form") is not None,
+            f"[{realm}] max_age=0: kode WhatsApp salah tidak menerbitkan code= maupun token, halaman kode tetap (TD-274)",
+            f"code={'ada' if c4 else 'tidak ada'} token={'HTTP ' + str(t4.status) if t4 is not None else 'tidak ada'}")
+    sso_tetap("login ulang max_age=0 dengan kode WhatsApp salah")
 
 
 def cek_verifikasi_email_dulu_wa(realm):
