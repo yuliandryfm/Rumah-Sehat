@@ -6,7 +6,9 @@
 //! `tax_rate` satu deret untuk seluruh platform (KEPUTUSAN-683), dan database dipakai bersama test lain. Supaya hasil
 //! deterministik dan tidak meninggalkan tarif berlaku bagi test lain, skenario harga berjalan di transaksi pada
 //! koneksi pemilik skema (`RS_TEST_DB_OWNER_URL`, hanya untuk menyiapkan keadaan: menghapus deret tarif di dalam
-//! transaksi lalu menyisipkan tarif sintetis) yang selalu di-ROLLBACK, diserialkan dengan advisory lock khusus test.
+//! transaksi lalu menyisipkan tarif sintetis) yang selalu di-ROLLBACK, diserialkan dengan advisory lock khusus test
+//! lalu `LOCK TABLE app.tax_rate IN SHARE ROW EXCLUSIVE MODE` (aturan: setiap test yang mengosongkan atau mengisi
+//! deret tarif bersama wajib memegang kunci tabel ini sampai ROLLBACK, supaya penulis lain tidak menyisip di tengah).
 //! Hak role runtime atas query ringkasan dibuktikan terpisah lewat `rs_api` (`RS_TEST_DB_APP_URL`).
 //!
 //! Negatif yang dicakup: tanda PPN hanya Keuangan (Super Admin dan sub-peran lain 403 tanpa efek, tanpa token/realm
@@ -230,6 +232,12 @@ async fn isolated_tx(owner: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgre
     .fetch_one(&mut *tx)
     .await
     .unwrap();
+    // Advisory lock hanya menyerialkan test berkas ini; test lain yang menulis `tax_rate` tidak memegangnya. Kunci
+    // tabel memblokir penulis lain sampai ROLLBACK (review DBA C-3, KEPUTUSAN-1148).
+    sqlx::query!("LOCK TABLE app.tax_rate IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     // Hanya di transaksi ini (selalu ROLLBACK): deret tarif bersama kosong supaya skenario tidak bergantung test lain.
     sqlx::query!("DELETE FROM app.tax_rate")
         .execute(&mut *tx)
@@ -633,6 +641,18 @@ fn tax_path(id: Uuid) -> String {
     format!("{SERVICE_TYPES}/{id}/tax-treatment")
 }
 
+/// Nama kolom di `changed_fields` event audit.
+fn changed(ev: &Value) -> Vec<String> {
+    ev["changed_fields"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 // trace: KEPUTUSAN-674, KEPUTUSAN-1140, KEPUTUSAN-1141, E-14 (ADR-009 butir 2), KU-05 (permintaan identik tanpa efek)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn finance_marks_a_service_taxable_or_exempt_with_audit_and_idempotence() {
@@ -700,22 +720,76 @@ async fn finance_marks_a_service_taxable_or_exempt_with_audit_and_idempotence() 
     assert_eq!(events[1]["before_values"]["tax_treatment"], "taxable");
     assert_eq!(events[1]["after_values"]["tax_treatment"], "exempt");
 
-    // Super Admin mengubah nama: tanda PPN tidak tersentuh.
+    common::assert_sukses(
+        "PUT",
+        "/backoffice/v1/service-types/{service_type_id}/tax-treatment",
+    );
+}
+
+// trace: KEPUTUSAN-1150 (Q4 = A: ubah jenis paket atau deskripsi mengosongkan tanda PPN; nama saja tidak), E-14
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn super_admin_edit_of_kind_or_description_resets_the_tax_mark_with_audit() {
+    let w = world().await;
+    let finance = admin(&w.app, "active", &["finance"]).await;
+    let manager = admin(&w.app, "active", &["super_admin"]).await;
+    let st = w.service_type().await;
+    let mark = |v: &'static str| json!({ "tax_treatment": v });
+    let st_path = format!("{SERVICE_TYPES}/{st}");
+    let r = w
+        .admin_call(&finance, "PUT", &tax_path(st), Some(&mark("exempt")))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Nama saja: tanda tetap (nama tidak mengubah isi layanan yang dinilai Keuangan).
     let r = w
         .admin_call(
             &manager,
             "PUT",
-            &format!("{SERVICE_TYPES}/{st}"),
-            Some(&json!({"name": "Nama baru", "package_kind": "mass_mcu"})),
+            &st_path,
+            Some(&json!({"name": "Nama baru", "description": "Isi paket sintetis", "package_kind": "mass_mcu"})),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["data"]["tax_treatment"], "exempt");
     assert_eq!(w.stored(st).await.as_deref(), Some("exempt"));
-    common::assert_sukses(
-        "PUT",
-        "/backoffice/v1/service-types/{service_type_id}/tax-treatment",
-    );
+    let ev = w.events(st).await.pop().unwrap();
+    assert_eq!(ev["action_name"], "service_type_updated");
+    assert!(ev["after_values"].get("tax_treatment").is_none(), "{ev}");
+    assert!(!changed(&ev).contains(&"tax_treatment".to_string()), "{ev}");
+
+    // Deskripsi berubah: tanda kosong di transaksi yang sama, tercatat di perubahan E-14.
+    let r = w.admin_call(&manager, "PUT", &st_path, Some(&json!({"name": "Nama baru", "description": "Isi paket baru", "package_kind": "mass_mcu"}))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.json()["data"]["tax_treatment"].is_null(), "{}", r.body);
+    assert_eq!(w.stored(st).await, None);
+    let ev = w.events(st).await.pop().unwrap();
+    audit_support::assert_event_complete(&ev, "e_14");
+    assert_eq!(ev["action_name"], "service_type_updated");
+    assert_eq!(ev["before_values"]["tax_treatment"], "exempt");
+    assert!(ev["after_values"]["tax_treatment"].is_null(), "{ev}");
+    assert!(changed(&ev).contains(&"tax_treatment".to_string()), "{ev}");
+
+    // Jenis paket berubah: tanda kosong lagi.
+    let r = w
+        .admin_call(&finance, "PUT", &tax_path(st), Some(&mark("taxable")))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w.admin_call(&manager, "PUT", &st_path, Some(&json!({"name": "Nama baru", "description": "Isi paket baru", "package_kind": "mass_lab"}))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.json()["data"]["tax_treatment"].is_null(), "{}", r.body);
+    assert_eq!(w.stored(st).await, None);
+    let ev = w.events(st).await.pop().unwrap();
+    assert_eq!(ev["action_name"], "service_type_updated");
+    assert_eq!(ev["before_values"]["tax_treatment"], "taxable");
+    assert!(ev["after_values"]["tax_treatment"].is_null(), "{ev}");
+    assert_eq!(ev["after_values"]["package_kind"], "mass_lab");
+
+    // Tanpa tanda: ubah deskripsi tidak mencatat perubahan tanda yang tidak terjadi.
+    let r = w.admin_call(&manager, "PUT", &st_path, Some(&json!({"name": "Nama baru", "description": "Isi lain", "package_kind": "mass_lab"}))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let ev = w.events(st).await.pop().unwrap();
+    assert!(ev["after_values"].get("tax_treatment").is_none(), "{ev}");
+    assert!(!changed(&ev).contains(&"tax_treatment".to_string()), "{ev}");
 }
 
 // trace: KEPUTUSAN-1141 (hanya Keuangan; Super Admin tanpa Keuangan ditolak), ADR-012 butir 1, KU-03

@@ -317,6 +317,18 @@ pub(super) async fn update_service_type(
                 if changes.is_empty() {
                     return Err(CatalogError::Unchanged);
                 }
+                // Isi layanan yang dinilai Keuangan berubah (jenis paket atau deskripsi): tanda PPN dikosongkan di
+                // transaksi yang sama sampai Keuangan menilai ulang. Nama saja tidak (KEPUTUSAN-1150).
+                let content_changed = before.package_kind.as_deref() != kind
+                    || before.description != input.description;
+                let reset_tax = content_changed && before.tax_treatment.is_some();
+                if reset_tax {
+                    changes.push(FieldChange::new(
+                        "tax_treatment",
+                        kind_value(before.tax_treatment.as_deref())?,
+                        None,
+                    ));
+                }
                 repo::update_service_type(
                     conn,
                     id,
@@ -324,6 +336,7 @@ pub(super) async fn update_service_type(
                     &input.name,
                     input.description.as_deref(),
                     kind,
+                    reset_tax,
                 )
                 .await?;
                 let ev = event(
@@ -718,7 +731,7 @@ pub(super) async fn set_tax_treatment(
     let actor_id = principal.account_id();
     let principal_for_event = principal.clone();
     let after = treatment.as_str();
-    unchanged_is_ok(audited(
+    let outcome = audited(
         audit::in_audited_tx(deps.pool, deps.clock, move |conn| {
             Box::pin(async move {
                 let before = repo::lock_service_type(conn, id)
@@ -747,8 +760,15 @@ pub(super) async fn set_tax_treatment(
             })
         })
         .await,
-    ))?;
-    tracing::info!(service_type_id = %id, tax_treatment = after, "service_type_tax_treatment_set");
+    );
+    // Permintaan tanpa perubahan = sukses tanpa event dan tanpa log perubahan (review kode C-4).
+    match outcome {
+        Ok(()) => {
+            tracing::info!(service_type_id = %id, tax_treatment = after, "service_type_tax_treatment_set");
+        }
+        Err(CatalogError::Unchanged) => {}
+        Err(e) => return Err(e),
+    }
     repo::find_service_type(deps.pool, id)
         .await?
         .ok_or(CatalogError::NotFound)
@@ -783,12 +803,17 @@ pub(super) async fn corporate_quote(
             Some(TaxTreatment::parse(code).ok_or_else(|| internal("tax_treatment_invalid"))?)
         }
     };
-    let rate = match (row.tax_rate_id, row.tax_code, row.rate_bp) {
-        (Some(rid), Some(code), Some(bp)) => Some(
-            EffectiveTaxRate::from_columns(rid, code, bp, row.at)
+    let rate = match (
+        row.tax_rate_id,
+        row.tax_code,
+        row.rate_bp,
+        row.tax_effective_from,
+    ) {
+        (Some(rid), Some(code), Some(bp), Some(from)) => Some(
+            EffectiveTaxRate::from_columns(rid, code, bp, from)
                 .ok_or_else(|| internal("tax_rate_row_invalid"))?,
         ),
-        (None, None, None) => None,
+        (None, None, None, None) => None,
         _ => return Err(internal("tax_rate_row_invalid")),
     };
     let terms = CorporateTerms {

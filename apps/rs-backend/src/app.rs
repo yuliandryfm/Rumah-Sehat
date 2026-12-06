@@ -473,8 +473,6 @@ mod tests {
                 );
                 continue;
             }
-            // CR-047 C8: master jenis layanan. Baca: admin dengan sub-peran apa pun; tulis (POST, PUT): hanya Super Admin
-            // (KEPUTUSAN-577, menutup TD-91).
             // CR-047 Paket 1: tanda kena/bebas PPN hanya Keuangan (KEPUTUSAN-674, KEPUTUSAN-1141); Super Admin ditolak.
             if path.ends_with("/tax-treatment") {
                 assert!(path.starts_with("/backoffice/v1/service-types/"), "{path}");
@@ -486,6 +484,8 @@ mod tests {
                 );
                 continue;
             }
+            // CR-047 C8: master jenis layanan. Baca: admin dengan sub-peran apa pun; tulis (POST, PUT): hanya Super Admin
+            // (KEPUTUSAN-577, menutup TD-91).
             if path.starts_with("/backoffice/v1/service-types") {
                 let expected = if method == "GET" {
                     Policy::rs_admin(&authz::AdminSubRole::ALL)

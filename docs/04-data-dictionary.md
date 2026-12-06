@@ -1047,7 +1047,7 @@ Master jenis layanan Ruang Sehat (CR-023): rekanan memilih dari daftar ini, buka
 | name | text | tidak | | — | 1–200 karakter |
 | description | text | ya | | — | Isi paket; 1–2000 karakter |
 | package_kind | text | ya | | — | CHECK (`mass_vaccination`, `mass_mcu`, `mass_lab`), nilai dari A20. NULL = bukan paket korporat (tidak tampil di katalog korporat) |
-| tax_treatment | text | ya | | — | CHECK (`taxable`, `exempt`); tanpa nilai bawaan. Tanda kena/bebas PPN diatur Keuangan (`[KEPUTUSAN-674]`, endpoint khusus Keuangan `[KEPUTUSAN-1141]`). NULL = belum ditandai, layanan tidak dapat dipesan `[KEPUTUSAN-1140]`. "Bebas" berbeda dari tarif 0% (TD-120). Migrasi `20261206100000_catalog_service_type_tax_treatment.sql` (v1.7) |
+| tax_treatment | text | ya | | — | CHECK (`taxable`, `exempt`); tanpa nilai bawaan. Tanda kena/bebas PPN diatur Keuangan (`[KEPUTUSAN-674]`, endpoint khusus Keuangan `[KEPUTUSAN-1141]`). NULL = belum ditandai, layanan tidak dapat dipesan `[KEPUTUSAN-1140]` dan tidak tampil di katalog HR `[KEPUTUSAN-1149]`. Diubah Super Admin pada `package_kind` atau `description` = dikosongkan di transaksi yang sama `[KEPUTUSAN-1150]`. "Bebas" berbeda dari tarif 0% (TD-120). Migrasi `20261206100000_catalog_service_type_tax_treatment.sql` (v1.7) |
 
 Index: `UQp (code) WHERE deleted_at IS NULL`. Trigger `tg_service_type_immutable_code` menolak UPDATE kode (`42501`, `immutable_column`, `[KEPUTUSAN-571]`). Jenis layanan yang masih dipilih rekanan tidak dapat dihapus lunak (`409` `4090503`, `[KEPUTUSAN-572]`).
 

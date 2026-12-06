@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.service_type SET name = $3, description = $4, package_kind = $5, tax_treatment = CASE WHEN $6 THEN NULL ELSE tax_treatment END, updated_at = now(), updated_by = $2 WHERE id = $1 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b0df1c88fe9504e8d9d0217e8f1f7e1e0b3debaa909eaaf38f34b1ddcb3217c9"
+}

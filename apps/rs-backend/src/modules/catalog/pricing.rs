@@ -11,7 +11,8 @@
 //! - layanan bebas PPN tidak masuk dasar; layanan yang belum ditandai tidak dapat dipesan (KEPUTUSAN-674,
 //!   KEPUTUSAN-1140).
 //!
-//! Kolom pajak di harga terkunci tertahan (KEPUTUSAN-669, TD-123): fungsi ini hanya menghitung, tidak menyimpan.
+//! Fungsi ini hanya menghitung, tidak menyimpan. Kolom pajak di harga terkunci pesanan korporat disetujui user
+//! (KEPUTUSAN-1145) dan dibuat di CR-047 Paket 3; harga terkunci pasien (A8) tetap tertahan (KEPUTUSAN-669, TD-123).
 
 use super::domain::{self, Margin, PARTICIPANTS_MAX, TaxTreatment};
 use super::error::CatalogError;
@@ -28,7 +29,8 @@ const RATE_BP_MAX: i32 = 10_000;
 /// Satu-satunya kode pajak (CHECK `ck_tax_rate_tax_code`, KEPUTUSAN-738).
 const TAX_CODE_PPN: &str = "ppn";
 
-/// Tarif PPN PB-21 yang berlaku pada suatu instan (satu baris `tax_rate`, DD A6.8). Penyalinan ke harga terkunci tertahan
+/// Tarif PPN PB-21 yang berlaku pada suatu instan (satu baris `tax_rate`, DD A6.8). Penyalinan ke harga terkunci pesanan
+/// korporat disetujui user (KEPUTUSAN-1145, dibuat di CR-047 Paket 3); harga terkunci pasien (A8) tetap tertahan
 /// (KEPUTUSAN-669, TD-123).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveTaxRate {
@@ -182,8 +184,8 @@ pub(super) struct CorporateAmounts {
 pub enum QuoteRejection {
     /// Jumlah peserta bukan bilangan 1..=100000.
     InvalidQuantity,
-    /// Jumlah peserta melebihi maksimal paket: perilakunya `[TIDAK DIKETAHUI]` (KEPUTUSAN-737), ditolak gagal-tertutup
-    /// (KEPUTUSAN-1143).
+    /// Jumlah peserta melebihi maksimal paket: ditolak (user Q2 2026-12-06 = A, KEPUTUSAN-1143; dapat dilonggarkan
+    /// kelak). Pesan untuk HR ("melebihi maksimal, hubungi kami") dipetakan di Paket 3 (TD-342).
     AboveMaximum,
     /// Jenis layanan belum ditandai kena/bebas PPN oleh Keuangan: tidak dapat dipesan (KEPUTUSAN-674, KEPUTUSAN-1140).
     TaxTreatmentNotSet,
