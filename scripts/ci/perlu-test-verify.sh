@@ -16,8 +16,9 @@
 #   3. `--before` SHA heksadesimal 40 atau 64 karakter dan bukan nol semua;
 #   4. diff berhasil (`--diff-gagal` tidak diberikan) dan daftar berkas tidak kosong;
 #   5. SETIAP berkas cocok allowlist "hanya aplikasi" di bawah dan tidak kena pengecualian.
-# Allowlist berisi path yang bukan penjaga; daftar penjaga sengaja tidak dipakai, supaya path baru yang belum
-# dikenal otomatis menjalankan matrix. Portabel bash 3.2.
+# Allowlist berisi path aplikasi dan penjaga yang tidak diuji fixture test-verify.sh (mis. crates/arch-check adalah
+# penjaga, tetapi test-verify.sh tidak punya fixture untuknya; penjaga itu tetap dijalankan job verify di setiap push).
+# Daftar penjaga sengaja tidak dipakai, supaya path baru yang belum dikenal otomatis menjalankan matrix. Portabel bash 3.2.
 
 set -euo pipefail
 

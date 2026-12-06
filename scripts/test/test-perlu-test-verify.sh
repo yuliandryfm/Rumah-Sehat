@@ -189,6 +189,27 @@ catat "ci-hasil-if-always" "$(ada "    if: always()" "$KERJA/job-tvh.txt")" 0
 catat "ci-deteksi-keluaran-jalan" "$(ada "      jalan: \${{ steps.putuskan.outputs.jalan }}" "$KERJA/job-dp.txt")" 0
 catat "ci-deteksi-memanggil-skrip" "$(grep -q 'bash scripts/ci/perlu-test-verify.sh' "$KERJA/job-dp.txt" && echo 0 || echo 1)" 0
 catat "ci-deteksi-tanpa-secret" "$(grep -q 'secrets\.' "$KERJA/job-dp.txt" && echo 1 || echo 0)" 0
+# Tripwire review keamanan C-1: baris persis yang menentukan masukan keputusan dan penilaian. Mengubahnya (mis. env
+# yang diambil dari konteks lain, diff tanpa -z atau dengan deteksi rename, blok penilaian yang tidak diawali penanda)
+# membuat test ini MERAH sehingga perubahan itu terlihat dan harus disengaja.
+for baris in \
+  '          PERISTIWA: ${{ github.event_name }}' \
+  '          SEBELUM: ${{ github.event.before }}' \
+  '          SESUDAH: ${{ github.sha }}' \
+  '          DIPAKSA: ${{ github.event.forced }}' \
+  '          DIBUAT: ${{ github.event.created }}' \
+  '          DIHAPUS: ${{ github.event.deleted }}' \
+  '              git diff --no-renames --name-only -z "$SEBELUM" "$SESUDAH" -- >"$daftar" || opsi+=(--diff-gagal)'; do
+  catat "ci-deteksi-baris-persis: ${baris#"${baris%%[! ]*}"}" "$(ada "$baris" "$KERJA/job-dp.txt")" 0
+done
+for baris in \
+  '          HASIL_DETEKSI: ${{ needs.deteksi-penjaga.result }}' \
+  '          JALAN: ${{ needs.deteksi-penjaga.outputs.jalan }}' \
+  '          HASIL_MATRIX: ${{ needs.test-verify.result }}'; do
+  catat "ci-hasil-baris-persis: ${baris#"${baris%%[! ]*}"}" "$(ada "$baris" "$KERJA/job-tvh.txt")" 0
+done
+catat "ci-hasil-run-diawali-penanda" "$(awk '/^        run: \|$/ { getline; print; exit }' "$KERJA/job-tvh.txt" | grep -Fxq '          # >>> penilaian test-verify-hasil' && echo 0 || echo 1)" 0
+catat "ci-hasil-satu-langkah-run" "$(grep -c '^        run:' "$KERJA/job-tvh.txt" | tr -d ' ')" 1
 catat "ci-tanpa-pull-request-target" "$(grep -q 'pull_request_target:' "$CI" && echo 1 || echo 0)" 0
 catat "ci-permissions-contents-read" "$(ada "  contents: read" "$CI")" 0
 

@@ -3,6 +3,8 @@
 # cargo-audit, gitleaks, osv-scanner, dan langkah lain begitu diterapkan) lalu test skrip verifikasi itu sendiri.
 # Test skrip verifikasi (matrix test-verify) jalan selektif sejak KEPUTUSAN-1180 [USER]: bila berkas di luar allowlist
 # hanya-aplikasi berubah, serta pada schedule, pull_request ke main, dan workflow_dispatch (job deteksi-penjaga).
+# Catatan KEPUTUSAN-1183: schedule dan workflow_dispatch hanya berjalan dari branch default (SRC-1882); selama berkas
+# ini belum ada di main, cadangan itu tidak aktif (risiko diterima user sampai gate Fase 1; TD-360, TD-361).
 #
 # Aturan workflow ini:
 # - Setiap action dipin ke SHA commit penuh dari repo resmi action, dengan tag sebagai komentar (SRC-354, SRC-355).
