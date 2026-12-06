@@ -83,6 +83,15 @@
                 </div>
             </form>
         </#if>
+        <#-- A32-T15 P11 (ADR-032 butir 7.3 Pengajuan, rancangan K-07/K-20): tautan ke halaman publik /bantuan-akses web
+             korporat = nilai theme.properties `rsBantuanAksesUrl` (dari env, bukan kode). Penjaga skema sama dengan
+             `rsDaftarUrl` (https://, atau loopback lokal dengan host persis, TD-81). Kosong atau tidak diset = tanpa
+             tautan: URL hanya diisi saat flag CORPORATE_RECOVERY_ENABLED hidup, jadi HR tidak diarahkan ke halaman yang
+             belum melayani. Tab yang sama; `noreferrer` supaya URL alur login tidak terkirim sebagai Referer. -->
+        <#assign rsBantuanAksesUrl = (properties.rsBantuanAksesUrl!'')?trim>
+        <#if rsBantuanAksesUrl?starts_with("https://") || rsBantuanAksesUrl?matches("^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?([/?#].*)?$")>
+            <p id="kc-bantuan-akses-baris" class="rs-panel-form__bantuan">${msg("rsTidakDapatMasuk")} <a id="kc-bantuan-akses" href="${rsBantuanAksesUrl}" rel="noopener noreferrer" class="rs-tautan-kecil">${msg("rsAjukanPemulihan")}</a></p>
+        </#if>
         <@passkeys.conditionalUIData />
     <#elseif section = "rsFooter">
         <#-- URL halaman daftar perusahaan web korporat = nilai theme.properties `rsDaftarUrl` (asal host dari konfigurasi, bukan kode). -->

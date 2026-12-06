@@ -3,7 +3,8 @@
 #
 # Modul kritis T1 (autentikasi realm korporat, isolasi tenant, audit). Dasar: docs/07-phase-plan.md F1-T110,
 # docs/fase-1-qa-cr021.md §5 (E2E-1 s.d. E2E-8), KEPUTUSAN-816 s.d. KEPUTUSAN-821; bagian 2 (kode WhatsApp, penjaga
-# penerapan realm, email aktivasi): KEPUTUSAN-970 s.d. KEPUTUSAN-973.
+# penerapan realm, email aktivasi): KEPUTUSAN-970 s.d. KEPUTUSAN-973; pemulihan akses HR web (A32-T15 P10/P11,
+# web/e2e/korporat-pemulihan.spec.ts): KEPUTUSAN-1260 s.d. KEPUTUSAN-1263.
 #
 # Pakai (dari akar repo; butuh docker, cargo, pnpm, python3, psql, openssl, curl, node, flock):
 #   bash scripts/e2e-korporat.sh [argumen playwright...]
@@ -25,7 +26,10 @@
 #     realm korporat, TD-200/TD-189; kode tetap acak per run, tidak dicetak; pola keycloak-check.sh ephemeral);
 #   - proses rs-backend `api`, `worker` (worker IdP + pengambil event Keycloak), `audit-relay` di host;
 #   - server standalone Next.js `web/korporat`, `web/backoffice`, `web/situs` di host (build produksi); host korporat
-#     di belakang Caddy dengan snippet rute pendaftaran publik production;
+#     di belakang Caddy dengan snippet rute pendaftaran publik dan rute pemulihan akses publik production;
+#   - flag CORPORATE_RECOVERY_ENABLED=true HANYA untuk proses `api` (pengajuan dan alur petugas pemulihan akses HR);
+#     `worker` tetap bawaan mati, jadi tidak ada eksekusi, email pemulihan, atau job IdP pemulihan (milik A32-T14/T16);
+#     tautan "Tidak dapat masuk?" tema Keycloak korporat diisi lewat RS_KC_KORPORAT_BANTUAN_AKSES_URL (P11);
 #   - peramban Chromium dari image resmi Playwright yang sama versinya dengan @playwright/test (KEPUTUSAN-819);
 #     test berjalan di host dan tersambung lewat `connectOptions`.
 # Sesudah Playwright: rantai audit diverifikasi `rs-backend audit-verify` sekali jalan (E2E-8).
@@ -372,6 +376,7 @@ KC_BOOTSTRAP_ADMIN_USERNAME="$KC_ADMIN_USER" KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_AD
   -e KC_DB_URL=jdbc:postgresql://127.0.0.1:5432/keycloak -e KC_DB_USERNAME=keycloak -e KC_DB_PASSWORD \
   -e KC_TRUSTSTORE_PATHS=/opt/keycloak/conf/truststores \
   -e RS_KC_KORPORAT_DAFTAR_URL="$KORPORAT_ORIGIN/daftar" \
+  -e RS_KC_KORPORAT_BANTUAN_AKSES_URL="$KORPORAT_ORIGIN/bantuan-akses" \
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__DEPLOY_ENV=local \
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_URL="https://otp-relay:$OTP_RELAY_PORT/otp/v1/challenges" \
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_CA_FILE=/opt/keycloak/conf/truststores/rs-e2e-ca.pem \
@@ -480,6 +485,9 @@ proses_api() {
     OBJECT_STORAGE_ENDPOINT="$S3_URL" OBJECT_STORAGE_REGION=us-east-1 OBJECT_STORAGE_ADDRESSING=path \
     OBJECT_STORAGE_ACCESS_KEY_ID="$S3_ACCESS_KEY" OBJECT_STORAGE_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
     OBJECT_STORAGE_BUCKET_PREFIX="$BUCKET_PREFIX"
+  # Pemulihan akses HR (A32-T15 P10, KEPUTUSAN-1260): pengajuan publik dan alur petugas hidup hanya di proses ini.
+  # Bukan production (DEPLOY_ENV=local; config menolak flag ini di production, TD-242). Worker tidak diberi flag.
+  export CORPORATE_RECOVERY_ENABLED=true
   exec "$BIN" api
 }
 proses_worker() {
@@ -533,7 +541,8 @@ mulai_next backoffice "$BACKOFFICE_PORT" $(bff_env backoffice "$BACKOFFICE_ORIGI
 # Situs produksi hanya merender tautan member area berskema https (tautan-korporat.ts, fail-closed); alamat https
 # sintetis ini hanya diperiksa bentuk tautannya, formulir korporat dibuka langsung di origin uji.
 mulai_next situs "$SITUS_PORT" SITUS_API_BASE_URL="$API_ORIGIN" SITUS_KORPORAT_URL="https://korporat.uji.invalid"
-# Host korporat lewat Caddy: rute pendaftaran publik ke API, selebihnya ke Next.js (sama dengan production).
+# Host korporat lewat Caddy: rute pendaftaran publik dan dua rute POST pemulihan akses publik ke API, selebihnya ke
+# Next.js (sama dengan production; pola impor di komentar infra/caddy/snippets/korporat-pemulihan-publik.caddy).
 cat >"$KERJA/Caddyfile" <<CADDY
 {
 	admin off
@@ -541,9 +550,11 @@ cat >"$KERJA/Caddyfile" <<CADDY
 	persist_config off
 }
 import /etc/caddy/snippets/korporat-pendaftaran-publik.caddy
+import /etc/caddy/snippets/korporat-pemulihan-publik.caddy
 http://127.0.0.1:$KORPORAT_PORT {
 	bind 127.0.0.1
 	import korporat_pendaftaran_publik 127.0.0.1:$API_PORT
+	import korporat_pemulihan_publik 127.0.0.1:$API_PORT
 	handle {
 		reverse_proxy 127.0.0.1:$KORPORAT_NEXT_PORT
 	}

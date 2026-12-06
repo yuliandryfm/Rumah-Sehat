@@ -185,3 +185,20 @@ export async function masukDenganKodePemulihan(page: Page, akun: Akun, kode: str
   await kirimFormulir(page, "kc-recovery-code-login-form");
   akun.kodePemulihan = akun.kodePemulihan.filter((k) => k !== kode);
 }
+
+/**
+ * Login ulang paksa `max_age=0` dengan sesi SSO Keycloak yang masih aktif (A32-T15 P10; KEPUTUSAN-910, KEPUTUSAN-1040;
+ * pola `kirim_password_ulang` keycloak_check.py): cookie SSO tidak cukup, halaman password realm `korporat` tampil
+ * (nama pengguna sudah ditetapkan Keycloak; isian email hanya diisi bila tetap dirender), lalu halaman kode WhatsApp.
+ * Gagal bila salah satu halaman tidak tampil.
+ */
+export async function masukUlang(page: Page, akun: Akun): Promise<void> {
+  await expect(page.locator("#kc-form-login #password")).toBeVisible();
+  const nama = page.locator("#kc-form-login #username");
+  if (await nama.isVisible()) await nama.fill(akun.email);
+  await page.locator("#kc-form-login #password").fill(akun.password);
+  await jedaKirim();
+  await page.locator("#kc-login").click();
+  await isiKodeWa(page);
+  await expect(page.locator("#kc-rs-wa-otp-form")).toBeHidden();
+}

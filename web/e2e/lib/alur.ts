@@ -5,6 +5,7 @@ import { deflateSync } from "node:zlib";
 import { expect, type Page } from "@playwright/test";
 import { E2E } from "./lingkungan.ts";
 import { tautanAksi, tungguEmail } from "./email.ts";
+import { emailAcak } from "./fixture.ts";
 import { langkahDaftarWa, selesaikanMfa, simpanKodePemulihan, type Akun } from "./mfa.ts";
 
 /** Keycloak membatasi laju kiriman formulir yang terlalu rapat (pola JEDA di keycloak_check.py). */
@@ -79,6 +80,20 @@ export function angka(n: number): string {
   let s = String(1 + Math.floor(Math.random() * 9));
   while (s.length < n) s += String(Math.floor(Math.random() * 10));
   return s;
+}
+
+/** Data perusahaan sintetis acak (domain `uji.invalid`, NIB/NPWP acak); `huruf` membedakan perusahaan di satu run. */
+export function dataPerusahaan(huruf: string): DataPerusahaan {
+  return {
+    namaBadan: `PT Uji Sintetis ${huruf} ${angka(4)}`,
+    nib: angka(13),
+    npwp: angka(16),
+    alamat: `Jl. Contoh Sintetis No. ${angka(2)}, Jakarta`,
+    telepon: `021${angka(8)}`,
+    namaHr: `HR Sintetis ${huruf}`,
+    jabatan: "Manajer HR",
+    emailHr: emailAcak(`hr-${huruf.toLowerCase()}`),
+  };
 }
 
 /** Formulir `/daftar` tiga langkah (US-1901 AC1): data perusahaan, data HR, persetujuan dan kirim. */
