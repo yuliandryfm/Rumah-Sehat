@@ -56,6 +56,8 @@ struct KcUser {
     attrs: Vec<String>,
     enabled: bool,
     creds: Vec<String>,
+    /// Atribut `rs_wa_phone` terisi (nomor WhatsApp terverifikasi lewat rs-wa-enroll, CR-048 B48-T3).
+    wa_phone: bool,
 }
 
 #[derive(Default)]
@@ -99,14 +101,20 @@ impl Kc {
             attrs,
             enabled: true,
             creds: Vec::new(),
+            wa_phone: false,
         });
         id
     }
 }
 
 fn rep(u: &KcUser) -> Value {
+    let mut attributes = json!({"rs_intent_id": u.attrs});
+    if u.wa_phone {
+        // Nilai tiruan (bukan nomor sungguhan); worker hanya membaca keberadaannya.
+        attributes["rs_wa_phone"] = json!(["+620000000000"]);
+    }
     json!({"id": u.id, "username": u.email, "email": u.email, "enabled": u.enabled,
-           "attributes": {"rs_intent_id": u.attrs}})
+           "attributes": attributes})
 }
 
 async fn any(
@@ -599,10 +607,10 @@ impl Env {
     }
 }
 
-// trace: US-101 AC1, AC1c, AC2; ADR-030 butir 3, 4 R1 (VERIFY_EMAIL + UPDATE_PASSWORD, tanpa TOTP, 24 jam),
-// KEPUTUSAN-303, KEPUTUSAN-495
+// trace: US-101 AC1, AC1c, AC2; ADR-030 butir 3, 4 R1 (VERIFY_EMAIL + UPDATE_PASSWORD + rs-wa-enroll, tanpa
+// TOTP, 24 jam), KEPUTUSAN-303, KEPUTUSAN-1342 (CR-048 B48-T3)
 #[tokio::test]
-async fn patient_user_is_created_without_credentials_and_activation_mail_has_only_verify_and_password_actions()
+async fn patient_user_is_created_without_credentials_and_activation_mail_has_verify_password_and_whatsapp_actions()
  {
     let _g = SERIAL.lock().await;
     let env = start().await;
@@ -657,7 +665,10 @@ async fn patient_user_is_created_without_credentials_and_activation_mail_has_onl
         mail_call.1
     );
     assert!(!mail_call.1.contains("redirect_uri") && !mail_call.1.contains("client_id"));
-    assert_eq!(mail_call.2, json!(["VERIFY_EMAIL", "UPDATE_PASSWORD"]));
+    assert_eq!(
+        mail_call.2,
+        json!(["VERIFY_EMAIL", "UPDATE_PASSWORD", "rs-wa-enroll"])
+    );
     assert_eq!(env.intent_status(activation).await, "succeeded");
 
     // Tidak ada reset password, kredensial, atau peran yang disentuh worker.
@@ -1040,6 +1051,49 @@ async fn expiry_never_deletes_a_user_who_already_completed_first_login_and_activ
         .await
         .unwrap();
     assert_eq!(env.account(p.account_id).await.0, "active");
+}
+
+// trace: CR-048 B48-T3, KEPUTUSAN-1345: pasien yang sudah mendaftarkan nomor WhatsApp lewat tautan aktivasi (email,
+// password, dan kode WhatsApp terbukti; tanpa kredensial OTP) tetapi login pertamanya belum terbaca TIDAK dihapus:
+// niat ditolak `idp_user_logged_in`, akun diaktivasi. NEGATIF pasangannya: hanya password (tanpa nomor) tetap dihapus.
+#[tokio::test]
+async fn expiry_never_deletes_a_user_with_a_verified_whatsapp_number_but_still_deletes_password_only()
+ {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let (p, kc) = env.provisioned_and_mailed(&email("wa-terdaftar")).await;
+    env.kc.edit(&kc, |u| {
+        u.creds = vec!["password".into()];
+        u.wa_phone = true;
+    });
+    let (q, kq) = env.provisioned_and_mailed(&email("hanya-password")).await;
+    env.kc.edit(&kq, |u| u.creds = vec!["password".into()]);
+    env.backdate(p.account_id).await;
+    env.backdate(q.account_id).await;
+    sweep_once(&env.pool, &SystemClock, TTL, 1000)
+        .await
+        .unwrap();
+    let intent_p = env.follow_up(p.intent_id, "delete_orphan").await.unwrap();
+    let intent_q = env.follow_up(q.intent_id, "delete_orphan").await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            env.run_next().await,
+            JobOutcome::Completed(LeaseOutcome::Applied)
+        );
+    }
+    assert!(
+        env.kc.user(&kc).is_some(),
+        "pengguna bernomor WhatsApp utuh"
+    );
+    assert_eq!(env.intent_status(intent_p).await, "rejected");
+    assert_eq!(env.account(p.account_id).await.0, "active");
+    assert_eq!(env.patient_rows_deleted(p.account_id).await, (0, 0));
+    assert!(
+        env.kc.user(&kq).is_none(),
+        "pengguna hanya-password dihapus"
+    );
+    assert_eq!(env.intent_status(intent_q).await, "succeeded");
+    assert_eq!(env.patient_rows_deleted(q.account_id).await, (1, 1));
 }
 
 // trace: US-101 AC1, AC1d (review F1-T50 putaran 2 butir 4b): selama penghapusan kedaluwarsa masih diulang, akun

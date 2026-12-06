@@ -167,7 +167,7 @@ class HttpRelayClientTest {
     }
 
     private RelayClient.Response call(HttpRelayClient c) {
-        return c.create("a".repeat(64), new RelayClient.Request(Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN));
+        return c.create("a".repeat(64), new RelayClient.Request("korporat", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN));
     }
 
     @Test
@@ -191,6 +191,18 @@ class HttpRelayClientTest {
         assertEquals(Fixtures.PHONE, body.get("recipient").asText());
         assertEquals("login", body.get("purpose").asText());
         assertEquals("id", body.get("locale").asText());
+    }
+
+    // trace: CR-048 B48-T2 (KEPUTUSAN-1340): realm subjek diteruskan apa adanya ke badan relay, bukan konstanta korporat
+    @Test
+    void requestCarriesSubjectRealm() throws Exception {
+        int port = start(reply(201, "application/json", ISSUED));
+        HttpRelayClient c = client("127.0.0.1", port, "ca.pem", Duration.ofSeconds(5));
+        assertInstanceOf(RelayClient.Issued.class,
+                c.create("b".repeat(64), new RelayClient.Request("pasien", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.ENROLL)));
+        JsonNode body = JsonSerialization.mapper.readTree((String) seen.get(0).get("body"));
+        assertEquals("pasien", body.get("realm").asText());
+        assertEquals("enroll", body.get("purpose").asText());
     }
 
     @Test

@@ -4,9 +4,9 @@
 //!
 //! Proses `api` TIDAK memanggil Keycloak dan tidak memegang `manage-users` (TD-30, ADR-030 butir 1): semua efek
 //! Keycloak dijalankan worker IdP dari niat dan job. Formulir tidak memuat password (KEPUTUSAN-303 R1): password
-//! dibuat pasien lewat tautan aktivasi (`VERIFY_EMAIL` + `UPDATE_PASSWORD`, 24 jam), TOTP saat login pertama
-//! (US-101 AC5). Formulir memuat email, nama, tanggal lahir, dan jenis kelamin (KEPUTUSAN-496): penerima layanan
-//! pemilik akun dibuat saat pendaftaran sehingga bukti persetujuan dan E-13 punya subjek data, dan usia minimum
+//! dibuat pasien lewat tautan aktivasi (`VERIFY_EMAIL` + `UPDATE_PASSWORD` + `rs-wa-enroll`, 24 jam; nomor
+//! WhatsApp dibuktikan dengan kode di tautan yang sama, CR-048 B48-T3). Formulir memuat email, nama, tanggal
+//! lahir, dan jenis kelamin (KEPUTUSAN-496): penerima layanan pemilik akun dibuat saat pendaftaran sehingga bukti persetujuan dan E-13 punya subjek data, dan usia minimum
 //! (US-105 AC1b) diperiksa sejak awal.
 //!
 //! Urutan [`register_patient`], semuanya sebelum transaksi dibuka tanpa efek: (1) validasi isian per field (422,
@@ -514,7 +514,7 @@ static PATIENT_ACTIVATION_POLICY: ObjectPolicy =
     ObjectPolicy::non_clinical("account", &[audit::FieldRule::value("status")]);
 
 /// Aktivasi pertama pasien saat login berhasil pertama di realm `pasien` (US-101 AC2, AC5: email sudah
-/// diverifikasi lewat tautan aktivasi, password dan TOTP sudah ada): `pending_activation` → `active`, dengan E-10
+/// diverifikasi lewat tautan aktivasi, password dan nomor WhatsApp sudah terdaftar): `pending_activation` → `active`, dengan E-10
 /// di transaksi teraudit event login itu (dipanggil pengambil event Keycloak, pola aktivasi admin F1-T65).
 /// `Ok(None)` bila akun bukan pasien yang menunggu aktivasi. `actor`: pasien itu sendiri bila dipicu event login
 /// (pengambil event, ada alamat IP), atau `system` bila dipicu worker IdP yang menemukan login pertama sudah selesai

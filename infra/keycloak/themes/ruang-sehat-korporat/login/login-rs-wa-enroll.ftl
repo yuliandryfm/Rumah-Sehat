@@ -72,7 +72,10 @@
                     <button id="kc-rs-wa-edit" name="edit" value="1" type="submit" formnovalidate class="rs-tombol rs-tombol--sekunder"><span>${msg("rsWaEnrollTombolUbah")}</span></button>
                 <#elseif rsLangkah == "offer">
                     <button id="kc-rs-wa-codes" name="recovery-codes" value="create" type="submit" class="rs-tombol rs-tombol--utama"><span>${msg("rsWaEnrollTombolBuatKode")}</span></button>
-                    <button id="kc-rs-wa-skip" name="recovery-codes" value="skip" type="submit" class="rs-tombol rs-tombol--sekunder"><span>${msg("rsWaEnrollTombolLewati")}</span></button>
+                    <#-- rsWaKodeWajib: mode kode pemulihan realm "required" (KEPUTUSAN-1341); server juga menolak "skip". -->
+                    <#if !(rsWaKodeWajib!false)>
+                        <button id="kc-rs-wa-skip" name="recovery-codes" value="skip" type="submit" class="rs-tombol rs-tombol--sekunder"><span>${msg("rsWaEnrollTombolLewati")}</span></button>
+                    </#if>
                 </#if>
             </div>
         </form>

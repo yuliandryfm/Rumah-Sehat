@@ -19,7 +19,8 @@ mod server;
 mod tls;
 
 pub use challenge::{
-    Challenge, ChallengeRequest, MAX_IDEMPOTENCY_ENTRIES, Outcome, Purpose, Relay, RelayLimits,
+    Challenge, ChallengeRequest, MAX_IDEMPOTENCY_ENTRIES, Outcome, Purpose, REALMS, Relay,
+    RelayLimits,
 };
 pub use mac::{MacFields, MacKey, MacKeyError};
 pub use sender::{

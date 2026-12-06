@@ -1,4 +1,5 @@
-// A32-T6 (ADR-032 butir 2, KEPUTUSAN-836–850): realm `korporat` sebagai kode wajib memuat faktor kedua kode WhatsApp
+// A32-T6 (ADR-032 butir 2, KEPUTUSAN-836–850), diperluas CR-048 B48-T2/B48-T3 ke realm `pasien` (KEPUTUSAN-1340..1344;
+// nama berkas dipertahankan karena dirujuk register): realm `korporat` sebagai kode wajib memuat faktor kedua kode WhatsApp
 // persis seperti rancangan. Penjaga statis ini berjalan di verify tanpa Docker; pemeriksaan hidup (drift isi eksekusi,
 // perilaku) ada di infra/keycloak/test/keycloak_check.py. Dasar:
 // - syarat masuk A32-T6 (1)-(2): setiap rs-wa-otp-form didahului rs-wa-gate di subalur yang sama;
@@ -65,8 +66,10 @@ interface Realm {
   resetCredentialsFlow: string;
   directGrantFlow: string;
   passwordPolicy: string;
+  ssoSessionIdleTimeout: number;
   ssoSessionMaxLifespan: number;
-  ssoSessionMaxLifespanRememberMe: number;
+  ssoSessionMaxLifespanRememberMe?: number;
+  attributes?: Record<string, string>;
   adminEventsDetailsEnabled: boolean;
   maxTemporaryLockouts: number;
   webAuthnPolicyPasswordlessPasskeysEnabled?: boolean;
@@ -85,11 +88,19 @@ interface Realm {
 }
 
 const baca = (nama: string): Realm => JSON.parse(readFileSync(join(realms, `${nama}.json`), "utf8")) as Realm;
-const korporat = baca("korporat");
+// CR-048 B48-T2/B48-T3 (KEPUTUSAN-1340, KEPUTUSAN-1344): realm aplikasi yang memakai kode WhatsApp. Struktur yang sama
+// diuji per realm; yang berbeda hanya klien login pemuat mapper amr. `admin` belum beralih (TD-450) dan diuji tetap TOTP
+// di akhir berkas. Daftar ini sama dengan keycloak_deploy_guard.REALM_WA, keycloak_check.REALM_WA, dan provider
+// WaRealm.SERVED.
+const REALM_WA = [
+  { nama: "korporat", klienAmr: "rs-korporat-bff" },
+  { nama: "pasien", klienAmr: "rs-pasien-mobile" },
+] as const;
+const REALM_TOTP = ["admin"] as const;
 
-const alur = (alias: string): Alur | undefined => korporat.authenticationFlows.find((f) => f.alias === alias);
-const konfig = (alias: string | undefined): Record<string, string> | undefined =>
-  alias === undefined ? undefined : korporat.authenticatorConfig.find((c) => c.alias === alias)?.config;
+const alur = (rj: Realm, alias: string): Alur | undefined => rj.authenticationFlows.find((f) => f.alias === alias);
+const konfig = (rj: Realm, alias: string | undefined): Record<string, string> | undefined =>
+  alias === undefined ? undefined : rj.authenticatorConfig.find((c) => c.alias === alias)?.config;
 
 /** Pohon alur (rekursif) dalam bentuk ringkas yang dibandingkan persis: nama[REQUIREMENT]{konfig} dan anak. */
 interface Simpul {
@@ -99,8 +110,8 @@ interface Simpul {
   konfig?: Record<string, string>;
   anak?: Simpul[];
 }
-function pohon(alias: string): Simpul[] {
-  const f = alur(alias);
+function pohon(rj: Realm, alias: string): Simpul[] {
+  const f = alur(rj, alias);
   if (f === undefined) return [];
   return [...f.authenticationExecutions]
     .sort((a, b) => a.priority - b.priority)
@@ -110,23 +121,25 @@ function pohon(alias: string): Simpul[] {
         requirement: e.requirement,
         priority: e.priority,
       };
-      const k = konfig(e.authenticatorConfig);
+      const k = konfig(rj, e.authenticatorConfig);
       if (k !== undefined) s.konfig = k;
-      if (e.authenticatorFlow) s.anak = pohon(e.flowAlias ?? "");
+      if (e.authenticatorFlow) s.anak = pohon(rj, e.flowAlias ?? "");
       return s;
     });
 }
 
 // Masa berlaku nilai amr (AmrUtils 26.8.2: authTime + maxAge >= sekarang; bawaan 0) harus mencakup sesi SSO terpanjang,
-// termasuk "ingat perangkat", agar token hasil refresh dan SSO tetap memuat amr.
-const MAX_AGE = String(Math.max(korporat.ssoSessionMaxLifespan, korporat.ssoSessionMaxLifespanRememberMe));
-const ref = (nilai: string, tambahan: Record<string, string> = {}): Record<string, string> => ({
+// termasuk "ingat perangkat", agar token hasil refresh dan SSO tetap memuat amr. Pasien: sesi panjang (KEPUTUSAN-895);
+// lama sesi ditegaskan KEPUTUSAN-1348 (30/90 hari), satu tempat ubah = ssoSession* di pasien.json, dan test ini merah bila nilai
+// referensi amr tidak lagi mencakupnya.
+const maxAge = (rj: Realm): string => String(Math.max(rj.ssoSessionMaxLifespan, rj.ssoSessionMaxLifespanRememberMe ?? 0));
+const ref = (rj: Realm, nilai: string, tambahan: Record<string, string> = {}): Record<string, string> => ({
   ...tambahan,
   "default.reference.value": nilai,
-  "default.reference.maxAge": MAX_AGE,
+  "default.reference.maxAge": maxAge(rj),
 });
 
-const BROWSER: Simpul[] = [
+const browser = (rj: Realm): Simpul[] => [
   {
     nama: "alur:rs-wa-identify",
     requirement: "REQUIRED",
@@ -138,7 +151,7 @@ const BROWSER: Simpul[] = [
         requirement: "ALTERNATIVE",
         priority: 20,
         anak: [
-          { nama: "rs-wa-gate", requirement: "REQUIRED", priority: 10, konfig: ref("pwd") },
+          { nama: "rs-wa-gate", requirement: "REQUIRED", priority: 10, konfig: ref(rj, "pwd") },
           {
             // TD-204 (KEPUTUSAN-872, KEPUTUSAN-876): pembungkus faktor kedua. rs-wa-default-2fa (tanpa konfigurasi, tanpa
             // nilai amr) anak pertama; bila factory-nya hilang saat impor, pembungkus REQUIRED kosong dan alur gagal.
@@ -152,8 +165,8 @@ const BROWSER: Simpul[] = [
                 requirement: "REQUIRED",
                 priority: 20,
                 anak: [
-                  { nama: "rs-wa-otp-form", requirement: "ALTERNATIVE", priority: 10, konfig: ref("wa_otp", { "rs-wa-purpose": "login" }) },
-                  { nama: "auth-recovery-authn-code-form", requirement: "ALTERNATIVE", priority: 20, konfig: ref("rcode") },
+                  { nama: "rs-wa-otp-form", requirement: "ALTERNATIVE", priority: 10, konfig: ref(rj, "wa_otp", { "rs-wa-purpose": "login" }) },
+                  { nama: "auth-recovery-authn-code-form", requirement: "ALTERNATIVE", priority: 20, konfig: ref(rj, "rcode") },
                 ],
               },
             ],
@@ -193,9 +206,10 @@ const RESET: Simpul[] = [
 // B4 ([USER] Telegram 2026-12-03 15:06 "A"): direct grant HR selalu ditolak, tanpa validasi pengguna.
 const DIRECT_GRANT: Simpul[] = [{ nama: "deny-access-authenticator", requirement: "REQUIRED", priority: 10 }];
 
-describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)", () => {
+describe.each(REALM_WA)("realm $nama: faktor kedua kode WhatsApp (A32-T6, B48-T3, ADR-032 butir 2)", ({ nama, klienAmr }) => {
+  const rj = baca(nama);
   it("alur terikat memakai alias tetap", () => {
-    expect([korporat.browserFlow, korporat.resetCredentialsFlow, korporat.directGrantFlow]).toEqual([
+    expect([rj.browserFlow, rj.resetCredentialsFlow, rj.directGrantFlow]).toEqual([
       "rs-browser-mfa",
       "rs-reset-credentials-mfa",
       "rs-direct-grant-mfa",
@@ -203,34 +217,34 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
   });
 
   it("alur browser persis: identifikasi (cookie | gerbang + kode WhatsApp/kode pemulihan) lalu penjaga sesi", () => {
-    expect(pohon("rs-browser-mfa")).toEqual(BROWSER);
+    expect(pohon(rj, "rs-browser-mfa")).toEqual(browser(rj));
   });
 
   it("alur atur ulang persis: email, penjaga mode reset, kode WhatsApp/kode pemulihan, password baru", () => {
-    expect(pohon("rs-reset-credentials-mfa")).toEqual(RESET);
+    expect(pohon(rj, "rs-reset-credentials-mfa")).toEqual(RESET);
   });
 
   it("alur direct grant hanya deny-access-authenticator (B4)", () => {
-    expect(pohon("rs-direct-grant-mfa")).toEqual(DIRECT_GRANT);
+    expect(pohon(rj, "rs-direct-grant-mfa")).toEqual(DIRECT_GRANT);
   });
 
   it("hanya alur yang dirujuk yang ada (tanpa sisa alur TOTP)", () => {
     const dirujuk = new Set<string>();
     const kunjungi = (alias: string): void => {
       dirujuk.add(alias);
-      for (const e of alur(alias)?.authenticationExecutions ?? []) if (e.authenticatorFlow) kunjungi(e.flowAlias ?? "");
+      for (const e of alur(rj, alias)?.authenticationExecutions ?? []) if (e.authenticatorFlow) kunjungi(e.flowAlias ?? "");
     };
-    for (const a of [korporat.browserFlow, korporat.resetCredentialsFlow, korporat.directGrantFlow]) kunjungi(a);
-    expect(korporat.authenticationFlows.map((f) => f.alias).sort()).toEqual([...dirujuk].sort());
+    for (const a of [rj.browserFlow, rj.resetCredentialsFlow, rj.directGrantFlow]) kunjungi(a);
+    expect(rj.authenticationFlows.map((f) => f.alias).sort()).toEqual([...dirujuk].sort());
     const konfigDipakai = new Set(
-      korporat.authenticationFlows.flatMap((f) => f.authenticationExecutions.map((e) => e.authenticatorConfig)),
+      rj.authenticationFlows.flatMap((f) => f.authenticationExecutions.map((e) => e.authenticatorConfig)),
     );
-    expect(korporat.authenticatorConfig.map((c) => c.alias).filter((a) => !konfigDipakai.has(a))).toEqual([]);
+    expect(rj.authenticatorConfig.map((c) => c.alias).filter((a) => !konfigDipakai.has(a))).toEqual([]);
   });
 
   it("syarat (1)-(2): setiap subalur berisi rs-wa-otp-form didahului rs-wa-gate (reset: penjaga) di alur leluhurnya", () => {
     const berisiOtp = new Set(
-      korporat.authenticationFlows
+      rj.authenticationFlows
         .filter((f) => f.authenticationExecutions.some((e) => e.authenticator === "rs-wa-otp-form"))
         .map((f) => f.alias),
     );
@@ -239,7 +253,7 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
     // (sejak TD-204 subalur itu berada di dalam pembungkus faktor kedua, KEPUTUSAN-876).
     const sebelumnya = new Map<string, string[]>();
     const telusuri = (alias: string, warisan: string[]): void => {
-      const isi = [...(alur(alias)?.authenticationExecutions ?? [])].sort((a, b) => a.priority - b.priority);
+      const isi = [...(alur(rj, alias)?.authenticationExecutions ?? [])].sort((a, b) => a.priority - b.priority);
       isi.forEach((e, i) => {
         const dulu = [...warisan, ...isi.slice(0, i).filter((x) => x.requirement === "REQUIRED").map((x) => x.authenticator ?? `alur:${x.flowAlias ?? ""}`)];
         if (e.authenticatorFlow) {
@@ -248,9 +262,9 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
         }
       });
     };
-    telusuri(korporat.browserFlow, []);
-    telusuri(korporat.resetCredentialsFlow, []);
-    for (const f of korporat.authenticationFlows) {
+    telusuri(rj.browserFlow, []);
+    telusuri(rj.resetCredentialsFlow, []);
+    for (const f of rj.authenticationFlows) {
       expect(f.topLevel && berisiOtp.has(f.alias), `${f.alias}: rs-wa-otp-form tidak langsung di alur puncak`).toBe(false);
     }
     // Di alur reset tidak ada formulir password: penjaga mode reset sesudah langkah email menggantikan gerbang.
@@ -263,7 +277,7 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
   // dengan tepat satu anak langsung rs-wa-otp-form ALTERNATIVE; tanpa konfigurasi; tidak di alur direct grant.
   it("TD-204: rs-wa-default-2fa langsung sebelum subalur faktor kedua, tanpa konfigurasi", () => {
     const letak: string[] = [];
-    for (const f of korporat.authenticationFlows) {
+    for (const f of rj.authenticationFlows) {
       const isi = [...f.authenticationExecutions].sort((a, b) => a.priority - b.priority);
       isi.forEach((e, i) => {
         if (e.authenticator !== "rs-wa-default-2fa") return;
@@ -272,7 +286,7 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
         expect(e.requirement).toBe("REQUIRED");
         const lanjut = isi[i + 1];
         expect(lanjut?.authenticatorFlow && lanjut.requirement === "REQUIRED", `${f.alias}: berikutnya subalur REQUIRED`).toBe(true);
-        const anak = alur(lanjut?.flowAlias ?? "")?.authenticationExecutions ?? [];
+        const anak = alur(rj, lanjut?.flowAlias ?? "")?.authenticationExecutions ?? [];
         const wa = anak.filter((x) => x.authenticator === "rs-wa-otp-form");
         expect(wa.length, `${f.alias}: tepat satu rs-wa-otp-form anak langsung`).toBe(1);
         expect(wa[0]?.requirement).toBe("ALTERNATIVE");
@@ -304,8 +318,8 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
   // kode pemulihan selalu gagal, cookie SSO tidak ada, eksekusi lain berhasil). Pengecualian yang diterima dicatat
   // eksplisit (TD-225); sisanya ditutup pra-impor (F1 a) dan pasca-impor (F1 b).
   it("F1 (c): impor terpotong di factory rs-wa-* mana pun tidak menghasilkan alur yang selesai tanpa faktor kedua", () => {
-    const larikUrut = (alias: string): Eksekusi[] => alur(alias)?.authenticationExecutions ?? [];
-    for (const f of korporat.authenticationFlows) {
+    const larikUrut = (alias: string): Eksekusi[] => alur(rj, alias)?.authenticationExecutions ?? [];
+    for (const f of rj.authenticationFlows) {
       const p = larikUrut(f.alias).map((e) => e.priority);
       expect([f.alias, p], `${f.alias}: larik = urutan prioritas, tanpa seri`).toEqual([f.alias, [...new Set(p)].sort((x, y) => x - y)]);
     }
@@ -324,7 +338,7 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
       return alt.some(satu);
     };
     const tidakAman: string[] = [];
-    for (const puncak of [korporat.browserFlow, korporat.resetCredentialsFlow]) {
+    for (const puncak of [rj.browserFlow, rj.resetCredentialsFlow]) {
       const urut = urutanBuat(puncak);
       expect(lolos(puncak, new Set(urut)), `${puncak}: alur lengkap tidak selesai tanpa faktor kedua`).toBe(false);
       urut.forEach((e, i) => {
@@ -353,7 +367,7 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
       e: Eksekusi;
       req: string;
     }
-    const isiUrut = (alias: string): Eksekusi[] => [...(alur(alias)?.authenticationExecutions ?? [])].sort((a, b) => a.priority - b.priority);
+    const isiUrut = (alias: string): Eksekusi[] => [...(alur(rj, alias)?.authenticationExecutions ?? [])].sort((a, b) => a.priority - b.priority);
     const langkah = (alias: string, puncak: boolean): Langkah[] =>
       isiUrut(alias).flatMap((e): Langkah[] => {
         if (e.authenticatorFlow) return [{ e, req: "DISABLED" }, { e, req: e.requirement }, ...langkah(e.flowAlias ?? "", false)];
@@ -376,7 +390,7 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
         .map((e) => `${e.authenticator ?? `alur:${e.flowAlias ?? ""}`}[${req.get(e) ?? ""}]${e.authenticatorFlow ? `(${susunan(e.flowAlias ?? "", req)})` : ""}`)
         .join(",");
     const tidakAman: string[] = [];
-    for (const puncak of [korporat.browserFlow, korporat.resetCredentialsFlow]) {
+    for (const puncak of [rj.browserFlow, rj.resetCredentialsFlow]) {
       const urut = langkah(puncak, true);
       const keadaan = (n: number): Map<Eksekusi, string> => new Map(urut.slice(0, n).map((l) => [l.e, l.req] as const));
       const penuh = keadaan(urut.length);
@@ -398,9 +412,9 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
         "rs-reset-credentials-mfa/alur:rs-wa-reset-second-factor[DISABLED]",
       ]),
     );
-    // (3) Karena itu realm korporat tertutup selama impor dan hanya dibuka pasca-impor yang lulus
+    // (3) Karena itu realm kode WhatsApp tertutup selama impor dan hanya dibuka pasca-impor yang lulus
     // (infra/keycloak/test/keycloak_deploy_guard.py; test unit test_keycloak_deploy_guard.py).
-    expect(korporat.enabled, "korporat.json: realm tertutup selama impor (dibuka hanya oleh pasca-impor)").toBe(false);
+    expect(rj.enabled, "rj.json: realm tertutup selama impor (dibuka hanya oleh pasca-impor)").toBe(false);
   });
 
   it("tanpa autentikator TOTP, formulir password bawaan, IdP, atau kondisi yang dapat melewati faktor kedua", () => {
@@ -415,7 +429,7 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
       "auth-spnego",
       "webauthn-authenticator-passwordless",
     ]);
-    for (const f of korporat.authenticationFlows)
+    for (const f of rj.authenticationFlows)
       for (const e of f.authenticationExecutions) {
         expect(terlarang.has(e.authenticator ?? ""), `${f.alias}: ${e.authenticator ?? ""}`).toBe(false);
         expect(e.requirement, `${f.alias}: tanpa CONDITIONAL/OPTIONAL/DISABLED`).toMatch(/^(REQUIRED|ALTERNATIVE)$/);
@@ -424,7 +438,7 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
   });
 
   it("TD-192 K2: tanpa direct grant, implicit, device, CIBA, token exchange, atau override alur di klien mana pun", () => {
-    for (const c of korporat.clients) {
+    for (const c of rj.clients) {
       const at = c.attributes ?? {};
       // Tidak ditulis = false (ClientRepresentation tanpa nilai; klien bawaan account-console).
       expect(c.directAccessGrantsEnabled ?? false, `${c.clientId}: directAccessGrantsEnabled`).toBe(false);
@@ -437,15 +451,15 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
   });
 
   it("TD-192 K2: tanpa identity provider dan tanpa pemberian peran impersonation", () => {
-    expect(korporat.identityProviders ?? []).toEqual([]);
-    expect(korporat.identityProviderMappers ?? []).toEqual([]);
+    expect(rj.identityProviders ?? []).toEqual([]);
+    expect(rj.identityProviderMappers ?? []).toEqual([]);
     const teks = JSON.stringify({
-      users: korporat.users ?? [],
-      roles: korporat.roles ?? {},
-      clientScopeMappings: korporat.clientScopeMappings ?? {},
+      users: rj.users ?? [],
+      roles: rj.roles ?? {},
+      clientScopeMappings: rj.clientScopeMappings ?? {},
     });
     expect(teks).not.toContain("impersonation");
-    expect(korporat.clientScopeMappings).toEqual({
+    expect(rj.clientScopeMappings).toEqual({
       "realm-management": [
         { client: "rs-backend-event-reader", roles: ["view-events"] },
         { client: "rs-backend-idp-worker", roles: ["manage-users"] },
@@ -454,7 +468,7 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
   });
 
   it("aksi wajib: CONFIGURE_TOTP mati, rs-wa-enroll sesudah UPDATE_PASSWORD, kode pemulihan sesudah rs-wa-enroll", () => {
-    const ra = new Map(korporat.requiredActions.map((a) => [a.alias, a]));
+    const ra = new Map(rj.requiredActions.map((a) => [a.alias, a]));
     expect(ra.get("CONFIGURE_TOTP")?.enabled).toBe(false);
     const enroll = ra.get("rs-wa-enroll");
     expect(enroll?.providerId).toBe("rs-wa-enroll");
@@ -465,25 +479,25 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
     expect(p("VERIFY_EMAIL")).toBeLessThan(p("UPDATE_PASSWORD"));
     expect(p("UPDATE_PASSWORD")).toBeLessThan(p("rs-wa-enroll"));
     expect(p("rs-wa-enroll")).toBeLessThan(p("CONFIGURE_RECOVERY_AUTHN_CODES"));
-    const prio = korporat.requiredActions.map((a) => a.priority);
+    const prio = rj.requiredActions.map((a) => a.priority);
     expect(new Set(prio).size, "prioritas unik").toBe(prio.length);
   });
 
   it("R6: kc_action UPDATE_PASSWORD dan CONFIGURE_RECOVERY_AUTHN_CODES selalu memaksa autentikasi ulang", () => {
-    expect(korporat.passwordPolicy).toContain("maxAuthAge(0)");
-    expect(korporat.passwordPolicy).not.toContain("forceExpiredPasswordChange");
-    const rc = korporat.requiredActions.find((a) => a.alias === "CONFIGURE_RECOVERY_AUTHN_CODES");
+    expect(rj.passwordPolicy).toContain("maxAuthAge(0)");
+    expect(rj.passwordPolicy).not.toContain("forceExpiredPasswordChange");
+    const rc = rj.requiredActions.find((a) => a.alias === "CONFIGURE_RECOVERY_AUTHN_CODES");
     expect(rc?.config).toEqual({ max_auth_age: "0", warning_threshold: "4" });
   });
 
   it("realm: passkeys mati, detail representasi admin event mati, maxTemporaryLockouts 0 (TD-157)", () => {
-    expect(korporat.webAuthnPolicyPasswordlessPasskeysEnabled ?? false).toBe(false);
-    expect(korporat.adminEventsDetailsEnabled).toBe(false);
-    expect(korporat.maxTemporaryLockouts).toBe(0);
+    expect(rj.webAuthnPolicyPasswordlessPasskeysEnabled ?? false).toBe(false);
+    expect(rj.adminEventsDetailsEnabled).toBe(false);
+    expect(rj.maxTemporaryLockouts).toBe(0);
   });
 
   it("profil pengguna: atribut rs_wa_* hanya admin, tervalidasi, tanpa wajib isi; atribut tak terkelola tidak diizinkan", () => {
-    const at = new Map(korporat.userProfile.attributes.map((a) => [a.name, a]));
+    const at = new Map(rj.userProfile.attributes.map((a) => [a.name, a]));
     const telp = "^\\+62[1-9][0-9]{7,12}$";
     const harap: Record<string, { pola: string; edit: string[] }> = {
       rs_wa_phone: { pola: telp, edit: ["admin"] },
@@ -501,11 +515,11 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
       expect(a?.validations?.["pattern"]?.["pattern"], nama).toBe(h.pola);
       expect(a?.required, nama).toBeUndefined();
     }
-    expect(korporat.userProfile.unmanagedAttributePolicy).toBeUndefined();
+    expect(rj.userProfile.unmanagedAttributePolicy).toBeUndefined();
   });
 
-  it("klien BFF: mapper amr hanya di access token; nilai referensi eksekusi mencakup sesi SSO terpanjang", () => {
-    const bff = korporat.clients.find((c) => c.clientId === "rs-korporat-bff");
+  it("klien login: mapper amr hanya di access token; nilai referensi eksekusi mencakup sesi SSO terpanjang", () => {
+    const bff = rj.clients.find((c) => c.clientId === klienAmr);
     const amr = (bff?.protocolMappers ?? []).filter((m) => m.protocolMapper === "oidc-amr-mapper");
     expect(amr).toHaveLength(1);
     expect(amr[0]?.config).toEqual({
@@ -514,9 +528,9 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
       "introspection.token.claim": "false",
       "lightweight.claim": "false",
     });
-    const refs = korporat.authenticatorConfig.filter((c) => "default.reference.value" in c.config);
+    const refs = rj.authenticatorConfig.filter((c) => "default.reference.value" in c.config);
     expect(refs.map((c) => c.config["default.reference.value"]).sort()).toEqual(["pwd", "rcode", "wa_otp"]);
-    for (const c of refs) expect(Number(c.config["default.reference.maxAge"])).toBeGreaterThanOrEqual(Number(MAX_AGE));
+    for (const c of refs) expect(Number(c.config["default.reference.maxAge"])).toBeGreaterThanOrEqual(Number(maxAge(rj)));
   });
 
   // A32-T14 B7a (rancangan §2.6 butir 2, KEPUTUSAN-1197, review keamanan S-5): token offline tidak terpengaruh logout
@@ -524,24 +538,61 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
   // UserSessionManager.isOfflineTokenAllowed, SRC-1890). Bukti hidup (impor realm benar-benar tanpa offline_access di
   // peran bawaan, permintaan scope offline_access tidak menerbitkan token offline): keycloak_check.py cek_reset_wa_pekerja.
   it("peran bawaan realm tanpa offline_access; tidak ada pemetaan peran yang memberikannya", () => {
-    const bawaan = korporat.roles?.realm?.find((r) => r.name === "default-roles-korporat");
+    const bawaan = rj.roles?.realm?.find((x) => x.name === `default-roles-${nama}`);
     expect(bawaan?.composite).toBe(true);
     expect(bawaan?.composites?.realm ?? []).not.toContain("offline_access");
-    const teks = JSON.stringify({ users: korporat.users ?? [], scope: korporat.clientScopeMappings ?? {} });
+    const teks = JSON.stringify({ users: rj.users ?? [], scope: rj.clientScopeMappings ?? {} });
     expect(teks).not.toContain("offline_access");
   });
+});
 
-  it("realm lain tidak merujuk provider rs-wa-* dan tetap memakai TOTP (ADR-032 butir 9)", () => {
-    const lain = readdirSync(realms)
-      .filter((f) => f.endsWith(".json") && f !== "korporat.json")
-      .map((f) => f.slice(0, -".json".length));
-    expect(lain.length).toBeGreaterThan(0);
-    for (const nama of lain) {
-      const teks = readFileSync(join(realms, `${nama}.json`), "utf8");
-      expect(teks, nama).not.toMatch(/rs-wa-/);
-      const r = baca(nama);
-      expect(r.requiredActions.find((a) => a.alias === "CONFIGURE_TOTP")?.enabled, nama).toBe(true);
-      expect(r.authenticationFlows.some((f) => f.authenticationExecutions.some((e) => e.authenticator === "auth-otp-form")), nama).toBe(true);
+// CR-048 B48-T2 (KEPUTUSAN-1340, dibalik dari ADR-032 butir 9 lama "realm lain tidak merujuk provider"): setiap realm
+// aplikasi merujuk rs-wa-otp-form dan tanpa TOTP, kecuali realm yang secara eksplisit belum beralih (admin, TD-450).
+// Realm baru wajib masuk salah satu daftar, sehingga realm yang lupa dikonversi merah di sini.
+describe("semua realm aplikasi: kode WhatsApp, tanpa TOTP (B48-T2)", () => {
+  const berkas = readdirSync(realms)
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => f.slice(0, -".json".length))
+    .sort();
+
+  it("setiap berkas realm terdaftar sebagai realm kode WhatsApp atau realm TOTP yang belum beralih", () => {
+    expect(berkas).toEqual([...REALM_WA.map((x) => x.nama), ...REALM_TOTP].sort());
+  });
+
+  it.each(REALM_WA)("$nama merujuk rs-wa-otp-form dan rs-wa-enroll, tanpa autentikator atau aksi TOTP", ({ nama }) => {
+    const rj = baca(nama);
+    const auth = rj.authenticationFlows.flatMap((f) => f.authenticationExecutions.map((e) => e.authenticator ?? ""));
+    expect(auth).toContain("rs-wa-otp-form");
+    expect(auth.filter((a) => a.includes("otp") && a !== "rs-wa-otp-form")).toEqual([]);
+    const ra = new Map(rj.requiredActions.map((a) => [a.alias, a]));
+    expect(ra.get("rs-wa-enroll")?.enabled).toBe(true);
+    expect(ra.get("CONFIGURE_TOTP")?.enabled ?? false).toBe(false);
+  });
+
+  it.each(REALM_TOTP)("%s belum beralih (TD-450): tidak merujuk provider rs-wa-* dan tetap TOTP", (nama) => {
+    expect(readFileSync(join(realms, `${nama}.json`), "utf8")).not.toMatch(/rs-wa-/);
+    const rj = baca(nama);
+    expect(rj.requiredActions.find((a) => a.alias === "CONFIGURE_TOTP")?.enabled).toBe(true);
+    expect(rj.authenticationFlows.some((f) => f.authenticationExecutions.some((e) => e.authenticator === "auth-otp-form"))).toBe(true);
+  });
+});
+
+// CR-048 B48-T2/B48-T3: konfigurasi per realm dan keputusan khusus pasien.
+describe("konfigurasi per realm kode WhatsApp (B48-T2, B48-T3)", () => {
+  it("mode kode pemulihan eksplisit per realm: opsional untuk HR dan pasien (Q48-2 B, KEPUTUSAN-664)", () => {
+    for (const { nama } of REALM_WA) {
+      expect(baca(nama).attributes?.["rs-wa-recovery-codes"], nama).toBe("optional");
     }
+  });
+
+  it("pasien: delete_credential mati (TD-113, KEPUTUSAN-656), maxAuthAge(0) tetap (F1-T76, KEPUTUSAN-655)", () => {
+    const pasien = baca("pasien");
+    expect(pasien.requiredActions.find((a) => a.alias === "delete_credential")?.enabled).toBe(false);
+    expect(pasien.passwordPolicy).toContain("maxAuthAge(0)");
+  });
+
+  it("pasien: sesi 30 hari idle / 90 hari mutlak, tanpa kunci aplikasi (ADR-011 butir 7, KEPUTUSAN-1348)", () => {
+    const pasien = baca("pasien");
+    expect([pasien.ssoSessionIdleTimeout, pasien.ssoSessionMaxLifespan]).toEqual([2592000, 7776000]);
   });
 });

@@ -13,8 +13,6 @@ import java.util.HexFormat;
  * dapat diuji unit.
  */
 final class OtpEngine {
-    /** Realm pada kontrak relay; relay menolak nilai lain (crates/otp-relay {@code REALM}). */
-    static final String RELAY_REALM = "korporat";
     static final String NOTE_CHALLENGE = "rs-wa-otp.challenge";
     static final String NOTE_LAST_SENT = "rs-wa-otp.last-sent";
     private static final int NONCE_LEN = 16;
@@ -28,10 +26,14 @@ final class OtpEngine {
         void remove(String key);
     }
 
-    /** Pengguna yang sedang login: realm Keycloak, ID pengguna, nomor terverifikasi (null bila tidak ada). */
+    /**
+     * Pengguna yang sedang login: realm Keycloak, ID pengguna, nomor terverifikasi (null bila tidak ada). Realm wajib
+     * salah satu {@link WaRealm#SERVED} (relay menolak nilai lain, crates/otp-relay {@code REALMS}); realm ikut MAC,
+     * sehingga tantangan satu realm tidak pernah lolos di realm lain.
+     */
     record Subject(String realm, String accountRef, String recipient, Purpose purpose) {
         boolean valid() {
-            return RELAY_REALM.equals(realm) && accountRef != null && ChallengeRecord.UUID.matcher(accountRef).matches()
+            return WaRealm.served(realm) && accountRef != null && ChallengeRecord.UUID.matcher(accountRef).matches()
                     && PhoneId.isStoredForm(recipient) && purpose != null;
         }
 
@@ -103,7 +105,7 @@ final class OtpEngine {
         }
         notes.set(NOTE_LAST_SENT, Long.toString(nowMillis));
         RelayClient.Response r = relay.create(idempotencyKey(authSessionId, tabId),
-                new RelayClient.Request(s.accountRef(), s.recipient(), s.purpose()));
+                new RelayClient.Request(s.realm(), s.accountRef(), s.recipient(), s.purpose()));
         return switch (r) {
             case RelayClient.Failed f -> {
                 // Gagal sementara (jaringan, TLS, waktu habis, 5xx): kode tidak terkirim, jadi jeda dipendekkan agar
@@ -157,7 +159,7 @@ final class OtpEngine {
             return Verify.NO_CHALLENGE;
         }
         String code = ChallengeMac.normalizeCode(input);
-        ChallengeMac.Fields f = new ChallengeMac.Fields(rec.salt(), rec.challengeId(), RELAY_REALM, s.accountRef(),
+        ChallengeMac.Fields f = new ChallengeMac.Fields(rec.salt(), rec.challengeId(), s.realm(), s.accountRef(),
                 s.purpose().wire(), s.recipient());
         if (code != null && ChallengeMac.matches(key, f, code, rec.mac())) {
             notes.remove(NOTE_CHALLENGE);

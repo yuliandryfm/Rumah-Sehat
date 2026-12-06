@@ -222,9 +222,14 @@ pub const HR_ACTIVATION_ACTIONS: &[&str] = &["VERIFY_EMAIL", "UPDATE_PASSWORD", 
 /// user 2026-11-25 (KEPUTUSAN-306).
 pub const HR_ACTIVATION_LIFESPAN_SECONDS: u32 = 86_400;
 
-/// Required action tautan aktivasi pasien: verifikasi email dan atur password (KEPUTUSAN-303 R1). TOTP tidak
-/// ikut: didaftarkan saat login pertama (US-101 AC5, KEPUTUSAN-495), berbeda dari HR.
-pub const PATIENT_ACTIVATION_ACTIONS: &[&str] = &["VERIFY_EMAIL", "UPDATE_PASSWORD"];
+/// Required action tautan aktivasi pasien: verifikasi email, atur password (KEPUTUSAN-303 R1), dan daftarkan nomor
+/// WhatsApp. Sejak CR-048 B48-T3 faktor kedua pasien adalah kode WhatsApp (ADR-032, KEPUTUSAN-662, KEPUTUSAN-1342),
+/// sama dengan HR: `rs-wa-enroll` menggantikan TOTP saat login pertama (US-101 AC5 lama, KEPUTUSAN-495), dan
+/// `CONFIGURE_TOTP` dimatikan di realm `pasien`. Selama isian nomor WhatsApp belum ada di formulir daftar (B48-T5),
+/// pasien mengetik nomornya di langkah `input` rs-wa-enroll. Urutan deploy sama dengan HR: realm dulu, lalu backend
+/// (`infra/keycloak/README.md`); ke realm lama ditolak 400 (gagal-tertutup).
+pub const PATIENT_ACTIVATION_ACTIONS: &[&str] =
+    &["VERIFY_EMAIL", "UPDATE_PASSWORD", "rs-wa-enroll"];
 
 /// Masa berlaku tautan verifikasi pasien: 24 jam (US-101 AC2, KEPUTUSAN-187).
 pub const PATIENT_ACTIVATION_LIFESPAN_SECONDS: u32 = 86_400;
@@ -615,14 +620,15 @@ pub const RECOVERY_CODES_CREDENTIAL: &str = "recovery-authn-codes";
 /// pengguna dibuat oleh niat asal (atribut `rs_intent_id` sama persis). Berbeda dari [`may_delete_orphan`], pengguna
 /// BERKREDENSIAL boleh dihapus: pendaftar yang sudah memakai tautan aktivasi (password dibuat) tetapi tidak pernah
 /// masuk dalam 7 hari tetap dibersihkan, supaya emailnya dapat mendaftar lagi. Pengaman: pengguna yang sudah punya
-/// kredensial OTP sudah menyelesaikan login pertama (TOTP dibuat pada login pertama, US-101 AC5), sehingga TIDAK
+/// kredensial OTP (akun lama, TOTP dibuat pada login pertama) atau nomor WhatsApp terverifikasi (CR-048 B48-T3,
+/// KEPUTUSAN-1345: nomor terikat di tautan aktivasi sesudah email, password, dan kode WhatsApp terbukti) TIDAK
 /// dihapus ([`Refusal::AlreadyLoggedIn`]; pemanggil mengaktivasi akunnya). Pengguna tanpa atribut atau beratribut
 /// niat lain tidak pernah dihapus.
 pub fn may_delete_expired(user: &KcUserFacts, origin: Uuid) -> Result<(), Refusal> {
     if !user.created_by(origin) {
         return Err(Refusal::IntentAttributeMismatch);
     }
-    if user.credential_types.iter().any(|c| c == OTP_CREDENTIAL) {
+    if user.wa_verified || user.credential_types.iter().any(|c| c == OTP_CREDENTIAL) {
         return Err(Refusal::AlreadyLoggedIn);
     }
     Ok(())
@@ -809,7 +815,12 @@ mod tests {
         assert!(activation_plan(IdpRealm::Pasien, IntentPurpose::HrInvitation).is_none());
         let patient =
             activation_plan(IdpRealm::Pasien, IntentPurpose::PatientSelfRegistration).unwrap();
-        assert_eq!(patient.actions, &["VERIFY_EMAIL", "UPDATE_PASSWORD"]);
+        // CR-048 B48-T3 (KEPUTUSAN-1342): pasien juga mendaftarkan nomor WhatsApp lewat tautan aktivasi.
+        assert_eq!(
+            patient.actions,
+            &["VERIFY_EMAIL", "UPDATE_PASSWORD", "rs-wa-enroll"]
+        );
+        assert!(!patient.actions.contains(&"CONFIGURE_TOTP"));
         assert_eq!(patient.lifespan_seconds, 86_400);
         assert!(
             activation_plan(IdpRealm::Korporat, IntentPurpose::PatientSelfRegistration).is_none()
@@ -917,6 +928,21 @@ mod tests {
         assert_eq!(
             may_delete_expired(&facts(&[&id], &["password", "otp"], true), origin),
             Err(Refusal::AlreadyLoggedIn)
+        );
+        // CR-048 B48-T3 (KEPUTUSAN-1345): nomor WhatsApp terverifikasi (aktivasi selesai: email, password, dan kode
+        // WhatsApp terbukti) juga tidak pernah dihapus, walau login pertama belum terbaca; akunnya diaktivasi.
+        let mut wa = facts(&[&id], &["password"], true);
+        wa.wa_verified = true;
+        assert_eq!(
+            may_delete_expired(&wa, origin),
+            Err(Refusal::AlreadyLoggedIn)
+        );
+        // NEGATIF: nomor terverifikasi tidak melonggarkan pengikatan niat.
+        let mut lain = facts(&[&new_id().hyphenated().to_string()], &["password"], true);
+        lain.wa_verified = true;
+        assert_eq!(
+            may_delete_expired(&lain, origin),
+            Err(Refusal::IntentAttributeMismatch)
         );
         assert_eq!(
             may_delete_expired(&facts(&[], &[], true), origin),
