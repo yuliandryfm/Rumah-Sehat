@@ -559,23 +559,32 @@ async fn status_write_path_allows_only_documented_up80_transitions() {
         .unwrap()
     };
 
-    // Pesanan tidak lahir dua kali, dan Selesai/Dibatalkan menunggu PT-63 (gagal-tertutup).
-    for to in [
-        s,
-        CorporateOrderStatus::Completed,
-        CorporateOrderStatus::Cancelled,
-        CorporateOrderStatus::Scheduled,
-    ] {
+    let hr = OrderActor::CorporateAdmin(a.hr_account);
+    let fin = OrderActor::RsAdmin(admin);
+
+    // Pesanan tidak lahir dua kali; Terjadwal sebelum Lunas tidak sah (AB-83); Selesai/Dibatalkan belum punya
+    // transisi maupun pelaku (PT-63), jadi ditolak tabel pelaku lebih dulu (gagal-tertutup).
+    for (to, actor) in [(s, hr), (CorporateOrderStatus::Scheduled, fin)] {
         assert_eq!(
-            transition(&w.app, order, a.client, to, OrderActor::System).await,
+            transition(&w.app, order, a.client, to, actor).await,
             Err(OrderTransitionError::NotAllowed),
             "{to:?}"
         );
     }
+    for to in [
+        CorporateOrderStatus::Completed,
+        CorporateOrderStatus::Cancelled,
+    ] {
+        for actor in [hr, fin, OrderActor::System] {
+            assert_eq!(
+                transition(&w.app, order, a.client, to, actor).await,
+                Err(OrderTransitionError::ActorNotAllowed),
+                "{to:?} {actor:?}"
+            );
+        }
+    }
     assert_eq!(history(w.app.clone()).await, ["awaiting_payment"]);
-    // Status tidak dapat ditulis atas nama perusahaan lain: proyeksi dibaca dengan filter perusahaan, jadi dari sudut B
-    // pesanan belum berstatus; versi 1 sudah dipakai (kalah bersaing berulang, tanpa efek) dan transisi lanjutan tidak
-    // sah dari "belum berstatus".
+    // Status tidak dapat ditulis atas nama perusahaan lain: pesanan tidak ditemukan dari sudut B, tanpa efek.
     assert_eq!(
         transition(
             &w.app,
@@ -585,7 +594,7 @@ async fn status_write_path_allows_only_documented_up80_transitions() {
             OrderActor::CorporateAdmin(b.hr_account)
         )
         .await,
-        Err(OrderTransitionError::Contended)
+        Err(OrderTransitionError::OrderNotFound)
     );
     assert_eq!(
         transition(
@@ -593,10 +602,10 @@ async fn status_write_path_allows_only_documented_up80_transitions() {
             order,
             b.client,
             CorporateOrderStatus::PaidAwaitingSchedule,
-            OrderActor::RsAdmin(admin)
+            fin
         )
         .await,
-        Err(OrderTransitionError::NotAllowed)
+        Err(OrderTransitionError::OrderNotFound)
     );
     assert_eq!(history(w.app.clone()).await, ["awaiting_payment"]);
 
@@ -606,7 +615,7 @@ async fn status_write_path_allows_only_documented_up80_transitions() {
             order,
             a.client,
             CorporateOrderStatus::PaidAwaitingSchedule,
-            OrderActor::RsAdmin(admin)
+            fin
         )
         .await,
         Ok(2)
@@ -617,22 +626,15 @@ async fn status_write_path_allows_only_documented_up80_transitions() {
             order,
             a.client,
             CorporateOrderStatus::Scheduled,
-            OrderActor::System
+            fin
         )
         .await,
         Ok(3)
     );
-    for to in [
-        CorporateOrderStatus::Completed,
-        CorporateOrderStatus::Cancelled,
-        s,
-    ] {
-        assert_eq!(
-            transition(&w.app, order, a.client, to, OrderActor::System).await,
-            Err(OrderTransitionError::NotAllowed),
-            "{to:?}"
-        );
-    }
+    assert_eq!(
+        transition(&w.app, order, a.client, s, hr).await,
+        Err(OrderTransitionError::NotAllowed)
+    );
     assert_eq!(
         history(w.app.clone()).await,
         ["awaiting_payment", "paid_awaiting_schedule", "scheduled"]
@@ -652,4 +654,195 @@ async fn status_write_path_allows_only_documented_up80_transitions() {
         ),
         ("scheduled", 3, a.client)
     );
+}
+
+/// Baris `corporate_order` saja (tanpa status), untuk menguji versi 1 jalur tulis status.
+async fn insert_order_row(
+    pool: &PgPool,
+    client: Uuid,
+    hr_account: Uuid,
+    offer: (Uuid, Uuid),
+) -> Uuid {
+    let id = new_id();
+    sqlx::query!(
+        "INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, \
+                                          location_kind, participant_count) \
+         VALUES ($1, $2, $3, $4, $5, 'partner_site', 5)",
+        id,
+        hr_account,
+        client,
+        offer.0,
+        offer.1,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+async fn event_count(pool: &PgPool, order: Uuid) -> i64 {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.corporate_order_status_event WHERE corporate_order_id = $1"#,
+        order,
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+// trace: review CR-047 Paket 2 (code C1, keamanan CATATAN-1); ADR-028 butir 1; KEPUTUSAN-1164
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_write_path_rejects_wrong_client_on_new_order() {
+    let w = world().await;
+    let a = w.company("Pemilik").await;
+    let b = w.company("Lain").await;
+    let (offer, partner, _, _) = insert_offer(&w.app).await;
+    let ap = CorporateOrderStatus::AwaitingPayment;
+    // Baris milik A, status versi 1 diminta atas nama B: tidak ditemukan (bukan kalah bersaing), nol baris riwayat.
+    let fresh = insert_order_row(&w.app, a.client, a.hr_account, (offer, partner)).await;
+    assert_eq!(
+        transition(
+            &w.app,
+            fresh,
+            b.client,
+            ap,
+            OrderActor::CorporateAdmin(b.hr_account)
+        )
+        .await,
+        Err(OrderTransitionError::OrderNotFound)
+    );
+    assert_eq!(
+        transition(
+            &w.app,
+            new_id(),
+            a.client,
+            ap,
+            OrderActor::CorporateAdmin(a.hr_account)
+        )
+        .await,
+        Err(OrderTransitionError::OrderNotFound)
+    );
+    assert_eq!(event_count(&w.app, fresh).await, 0);
+    // Pesanan yang sudah berstatus pun tidak dapat dilanjutkan atas nama perusahaan lain.
+    let (admin, _) = insert_admin(&w.app).await;
+    assert_eq!(
+        transition(
+            &w.app,
+            fresh,
+            a.client,
+            ap,
+            OrderActor::CorporateAdmin(a.hr_account)
+        )
+        .await,
+        Ok(1)
+    );
+    assert_eq!(
+        transition(
+            &w.app,
+            fresh,
+            b.client,
+            CorporateOrderStatus::PaidAwaitingSchedule,
+            OrderActor::RsAdmin(admin)
+        )
+        .await,
+        Err(OrderTransitionError::OrderNotFound)
+    );
+    assert_eq!(event_count(&w.app, fresh).await, 1);
+}
+
+// trace: review CR-047 Paket 2 (code C1, keamanan CATATAN-1); US-1906 AC2 (HR perusahaan mengonfirmasi); ADR-028
+// butir 1; KEPUTUSAN-1164
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_write_path_rejects_cross_tenant_or_non_hr_creator() {
+    let w = world().await;
+    let a = w.company("Pelaku").await;
+    let b = w.company("Penyusup").await;
+    let (offer, partner, _, _) = insert_offer(&w.app).await;
+    let (admin, _) = insert_admin(&w.app).await;
+    let ap = CorporateOrderStatus::AwaitingPayment;
+    let fresh = insert_order_row(&w.app, a.client, a.hr_account, (offer, partner)).await;
+    // HR B tidak boleh menulis status pesanan A walau perusahaan yang dikirim benar (bukan anggota aktif A).
+    assert_eq!(
+        transition(
+            &w.app,
+            fresh,
+            a.client,
+            ap,
+            OrderActor::CorporateAdmin(b.hr_account)
+        )
+        .await,
+        Err(OrderTransitionError::ActorNotAllowed)
+    );
+    // Pesanan baru hanya oleh HR perusahaan itu, bukan admin atau sistem.
+    for actor in [OrderActor::RsAdmin(admin), OrderActor::System] {
+        assert_eq!(
+            transition(&w.app, fresh, a.client, ap, actor).await,
+            Err(OrderTransitionError::ActorNotAllowed),
+            "{actor:?}"
+        );
+    }
+    assert_eq!(event_count(&w.app, fresh).await, 0);
+    assert_eq!(
+        transition(
+            &w.app,
+            fresh,
+            a.client,
+            ap,
+            OrderActor::CorporateAdmin(a.hr_account)
+        )
+        .await,
+        Ok(1)
+    );
+}
+
+// trace: review CR-047 Paket 2 (keamanan CATATAN-1); US-1910 AC2/AC6 (Keuangan, disetujui orang kedua), US-1911 AC1
+// (pihak penjadwal PT-63 [TIDAK DIKETAHUI], gagal-tertutup ke admin Ruang Sehat); KEPUTUSAN-1164
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_write_path_rejects_hr_or_system_marking_paid_or_scheduled() {
+    let w = world().await;
+    let a = w.company("Bayar").await;
+    let (offer, partner, _, _) = insert_offer(&w.app).await;
+    let (admin, _) = insert_admin(&w.app).await;
+    let order = insert_order(&w.app, a.client, a.hr_account, (offer, partner), None, 5).await;
+    for actor in [OrderActor::CorporateAdmin(a.hr_account), OrderActor::System] {
+        assert_eq!(
+            transition(
+                &w.app,
+                order,
+                a.client,
+                CorporateOrderStatus::PaidAwaitingSchedule,
+                actor
+            )
+            .await,
+            Err(OrderTransitionError::ActorNotAllowed),
+            "{actor:?}"
+        );
+    }
+    assert_eq!(event_count(&w.app, order).await, 1);
+    assert_eq!(
+        transition(
+            &w.app,
+            order,
+            a.client,
+            CorporateOrderStatus::PaidAwaitingSchedule,
+            OrderActor::RsAdmin(admin)
+        )
+        .await,
+        Ok(2)
+    );
+    for actor in [OrderActor::CorporateAdmin(a.hr_account), OrderActor::System] {
+        assert_eq!(
+            transition(
+                &w.app,
+                order,
+                a.client,
+                CorporateOrderStatus::Scheduled,
+                actor
+            )
+            .await,
+            Err(OrderTransitionError::ActorNotAllowed),
+            "{actor:?}"
+        );
+    }
+    assert_eq!(event_count(&w.app, order).await, 2);
 }

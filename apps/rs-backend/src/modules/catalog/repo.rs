@@ -471,9 +471,10 @@ pub(super) struct OfferLabelRow {
 }
 
 /// Nama pilihan layanan yang dirujuk pesanan, **termasuk yang sudah dihapus lunak**: pesanan adalah catatan
-/// transaksi yang tetap menunjuk paket saat dipesan (ADR-004), jadi rujukan historis lewat ID tidak memakai filter
-/// `deleted_at` bawaan (ADR-003 berlaku untuk daftar data aktif, bukan untuk membaca kembali baris yang dirujuk
-/// transaksi). Tanpa harga dan margin.
+/// transaksi yang tetap menunjuk pilihan layanan yang dipesan (ADR-004), jadi rujukan historis lewat ID tidak memakai
+/// filter `deleted_at` bawaan (ADR-003 berlaku untuk daftar data aktif, bukan untuk membaca kembali baris yang dirujuk
+/// transaksi). Nama yang dikembalikan adalah nama saat ini, bukan salinan saat konfirmasi (TD-353). Tanpa harga dan
+/// margin.
 pub(super) async fn offer_labels(
     pool: &PgPool,
     offer_ids: &[Uuid],

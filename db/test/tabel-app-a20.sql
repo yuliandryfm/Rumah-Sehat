@@ -628,11 +628,12 @@ SELECT pg_temp.uji_nol('A20 pesanan: hak persis (T, R: rs_app S,I; P: rs_app S,I
              AND att.attnum > 0 AND att.attacl IS NOT NULL) s
          WHERE k IS DISTINCT FROM
            'app.corporate_order_status_event.id:rs_privacy_worker:SELECT,app.corporate_order_status_event.note_data_key_id:rs_privacy_worker:SELECT'));
-SELECT pg_temp.uji_nol('A20 pesanan: index persis (pk, daftar per perusahaan terbaru dulu, UQ sasaran FK)',
+SELECT pg_temp.uji_nol('A20 pesanan: index persis (pk, daftar per perusahaan terbaru dulu, UQ sasaran FK proyeksi dan harga terkunci Paket 3)',
   ARRAY(SELECT pg_temp.uji_indeks('app.corporate_order', ARRAY[
     'CREATE UNIQUE INDEX pk_corporate_order ON app.corporate_order USING btree (id)',
     'CREATE INDEX ix_corporate_order_corporate_client_id_created_at_id ON app.corporate_order USING btree (corporate_client_id, created_at DESC, id DESC)',
-    'CREATE UNIQUE INDEX uq_corporate_order_id_corporate_client_id ON app.corporate_order USING btree (id, corporate_client_id)'])
+    'CREATE UNIQUE INDEX uq_corporate_order_id_corporate_client_id ON app.corporate_order USING btree (id, corporate_client_id)',
+    'CREATE UNIQUE INDEX uq_corporate_order_id_partner_service_offer_id ON app.corporate_order USING btree (id, partner_service_offer_id)'])
         UNION ALL
         SELECT pg_temp.uji_indeks('app.corporate_order_status_event', ARRAY[
     'CREATE UNIQUE INDEX pk_corporate_order_status_event ON app.corporate_order_status_event USING btree (id)',
@@ -681,6 +682,12 @@ SELECT pg_temp.uji_nol('A20 pesanan: trigger persis (penolak T/R, rantai versi r
             SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
              WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) s ON true
          WHERE s.x IS DISTINCT FROM v.harap));
+SELECT pg_temp.uji_nol('A20 pesanan: trigger proyeksi maju saja menjaga INSERT dan UPDATE (review DBA C2)',
+  ARRAY(SELECT format('tg_co_state_forward_only: %s', coalesce(pg_get_triggerdef(t.oid), '<tidak ada>'))
+          FROM (SELECT 1) d LEFT JOIN pg_trigger t
+            ON t.tgname = 'tg_co_state_forward_only' AND t.tgrelid = 'app.corporate_order_state'::regclass
+         WHERE pg_get_triggerdef(t.oid) IS DISTINCT FROM
+           'CREATE TRIGGER tg_co_state_forward_only BEFORE INSERT OR UPDATE ON app.corporate_order_state FOR EACH ROW EXECUTE FUNCTION app.fn_co_state_forward_only()'));
 
 BEGIN;
 SET LOCAL ROLE rs_migration;
@@ -794,6 +801,10 @@ SELECT pg_temp.uji_tolak('A20 NEG proyeksi menunjuk perusahaan lain (FK komposit
 SELECT pg_temp.uji_boleh('A20 rs_api mencatat transisi versi 2 Lunas, menunggu jadwal oleh admin Ruang Sehat', 'rs_api',
   $q$INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
      VALUES ('00000000-0000-7000-8000-0000000a2272', '00000000-0000-7000-8000-0000000a2261', 2, 'awaiting_payment', 'paid_awaiting_schedule', 'rs_admin', '00000000-0000-7000-8000-0000000a2202', '00000000-0000-7000-8000-0000000a22c4')$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG proyeksi lahir di versi selain 1 (maju saja, review DBA C2)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id)
+     VALUES ('00000000-0000-7000-8000-0000000a2262', 'paid_awaiting_schedule', 2, '00000000-0000-7000-8000-0000000a2212')$q$,
+  '23514', 'ck_co_state_forward_only');
 SELECT pg_temp.uji_tolak('A20 NEG proyeksi melompat versi (maju saja)', 'rs_api',
   $q$UPDATE app.corporate_order_state SET status = 'paid_awaiting_schedule', version = 3, updated_at = now()
       WHERE corporate_order_id = '00000000-0000-7000-8000-0000000a2261'$q$,

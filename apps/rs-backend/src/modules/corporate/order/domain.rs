@@ -87,6 +87,36 @@ impl TransitionRules<CorporateOrderStatus> for OrderRules {
     }
 }
 
+/// Jenis pelaku transisi (tanpa identitas; identitas dan keanggotaan diperiksa use case).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::modules::corporate) enum ActorKind {
+    /// HR perusahaan pemilik pesanan.
+    CorporateAdmin,
+    /// Admin Ruang Sehat (sub-peran diperiksa kebijakan rute pemanggil).
+    RsAdmin,
+    /// Proses sistem.
+    System,
+}
+
+/// Tabel pelaku per transisi (KEPUTUSAN-1164), gagal-tertutup:
+/// - → Menunggu pembayaran (pesanan baru, versi 1; `OrderRules` hanya mengizinkannya dari "belum berstatus"): hanya HR
+///   perusahaan, karena HR yang mengonfirmasi pesanan (US-1906 AC2 "Given HR mengonfirmasi").
+/// - → Lunas, menunggu jadwal: hanya admin Ruang Sehat (Keuangan), karena Lunas lahir dari alokasi mutasi yang dicatat
+///   Keuangan dan disetujui orang kedua (US-1910 AC2, AC6, AC7); bukan sistem dan bukan HR. Aturan orang kedua
+///   ditegakkan use case pelunasan (Paket 6).
+/// - → Terjadwal: pihak yang menetapkan jadwal `[TIDAK DIKETAHUI]` (US-1911 AC1 "pihak dan cara konfirmasi rekanan:
+///   PT-63"); tidak ada dokumen yang mengizinkan sistem atau rekanan, jadi hanya admin Ruang Sehat.
+/// - → Selesai, Dibatalkan: belum ada transisinya (PT-63, TD-350), jadi tidak ada pelaku yang boleh.
+pub(in crate::modules::corporate) fn actor_may(to: CorporateOrderStatus, actor: ActorKind) -> bool {
+    use CorporateOrderStatus as S;
+    matches!(
+        (to, actor),
+        (S::AwaitingPayment, ActorKind::CorporateAdmin)
+            | (S::PaidAwaitingSchedule, ActorKind::RsAdmin)
+            | (S::Scheduled, ActorKind::RsAdmin)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +150,27 @@ mod tests {
             Some(LocationKind::PartnerSite)
         );
         assert_eq!(LocationKind::parse("online"), None);
+    }
+
+    // trace: US-1906 AC2, US-1910 AC2/AC6/AC7, US-1911 AC1 (PT-63 [TIDAK DIKETAHUI]); KEPUTUSAN-1164
+    #[test]
+    fn only_documented_actors_may_move_an_order() {
+        use ActorKind as A;
+        use CorporateOrderStatus as S;
+        let allowed = [
+            (S::AwaitingPayment, A::CorporateAdmin),
+            (S::PaidAwaitingSchedule, A::RsAdmin),
+            (S::Scheduled, A::RsAdmin),
+        ];
+        for to in S::ALL {
+            for actor in [A::CorporateAdmin, A::RsAdmin, A::System] {
+                assert_eq!(
+                    actor_may(to, actor),
+                    allowed.contains(&(to, actor)),
+                    "{to:?} oleh {actor:?}"
+                );
+            }
+        }
     }
 
     // trace: UP-80 (transisi lengkap setelah PT-63), US-1906 AC2, US-1910 AC2, US-1911 AC1; KEPUTUSAN-1162, TD-350

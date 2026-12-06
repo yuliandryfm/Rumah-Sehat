@@ -430,7 +430,8 @@ export interface components {
              */
             partner_name: string;
             /**
-             * @description Nama paket (jenis layanan di master Ruang Sehat) saat dipesan.
+             * @description Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat
+             *     konfirmasi menyusul bersama harga terkunci, TD-353).
              * @example Paket MCU dasar
              */
             service_name: string;
@@ -492,7 +493,8 @@ export interface components {
              */
             partner_name: string;
             /**
-             * @description Nama paket (jenis layanan di master Ruang Sehat) saat dipesan.
+             * @description Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat
+             *     konfirmasi menyusul bersama harga terkunci, TD-353).
              * @example Paket MCU dasar
              */
             service_name: string;

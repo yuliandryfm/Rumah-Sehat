@@ -43,27 +43,27 @@ pub use super::registration::{NewCorporateRegistration, RegistrationDeps};
 
 /// Satu-satunya jalur tulis status pesanan korporat (CR-047 Paket 2, ADR-008 butir 2-3, KEPUTUSAN-1164): transisi
 /// pesanan `order_id` milik `corporate_client_id` ke `to` lewat `status_flow::transition` dengan tabel transisi UP-80
-/// modul ini, **di dalam transaksi pemanggil** (`audit::in_audited_tx`; galat apa pun = pemanggil membatalkan
-/// transaksinya). Versi 1 (`AwaitingPayment`) = pesanan baru, ditulis bersama baris `corporate_order` oleh alur
-/// konfirmasi (Paket 3); `PaidAwaitingSchedule` oleh pelunasan (Paket 6). Transisi yang menunggu PT-63 ditolak
-/// [`OrderTransitionError::NotAllowed`]. Pelaku per transisi diperiksa pemanggil.
+/// modul ini, **di dalam transaksi pemanggil** (tipe `Transaction`, sehingga mode autocommit tidak mungkin; di dalam
+/// `audit::in_audited_tx` pemanggil membuka savepoint dengan `sqlx::Connection::begin` pada koneksinya; galat apa pun =
+/// pemanggil membatalkan transaksinya). Versi 1 (`AwaitingPayment`) = pesanan baru, ditulis bersama baris
+/// `corporate_order` oleh alur konfirmasi (Paket 3); `PaidAwaitingSchedule` oleh pelunasan (Paket 6).
+///
+/// Penjaga di sini (review CR-047 Paket 2 C1/CATATAN-1): tabel pelaku per transisi gagal-tertutup
+/// ([`OrderTransitionError::ActorNotAllowed`]: pesanan baru hanya HR, Lunas dan Terjadwal hanya admin Ruang Sehat), HR
+/// wajib anggota aktif perusahaan pemilik, pesanan yang tidak ada atau milik perusahaan lain
+/// ([`OrderTransitionError::OrderNotFound`], nol baris), dan transisi yang menunggu PT-63
+/// ([`OrderTransitionError::NotAllowed`]). Sub-peran admin (Keuangan), aturan orang kedua, dan event audit tetap
+/// tanggung jawab use case pemanggil (TD-352).
 pub async fn record_corporate_order_status(
-    conn: &mut PgConnection,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     order_id: Uuid,
     corporate_client_id: Uuid,
     to: CorporateOrderStatus,
     actor: OrderActor,
     correlation_id: foundation::CorrelationId,
 ) -> Result<status_flow::Step<CorporateOrderStatus>, OrderTransitionError> {
-    super::order::service::transition(
-        conn,
-        order_id,
-        corporate_client_id,
-        to,
-        actor,
-        correlation_id,
-    )
-    .await
+    super::order::service::transition(tx, order_id, corporate_client_id, to, actor, correlation_id)
+        .await
 }
 
 /// Pembaca keanggotaan aktif HR di atas pool role `rs_app`.

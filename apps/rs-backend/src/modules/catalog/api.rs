@@ -26,7 +26,8 @@ pub struct OfferLabel {
     pub partner_name: String,
 }
 
-/// Nama pilihan layanan `offer_ids`, termasuk yang sudah dihapus lunak (pesanan tetap menunjuk paket saat dipesan).
+/// Nama pilihan layanan `offer_ids`, termasuk yang sudah dihapus lunak (pesanan tetap menunjuk pilihan layanan yang
+/// dipesan); nama yang dikembalikan adalah nama saat ini.
 /// ID yang tidak ada tidak muncul di hasil.
 pub async fn offer_labels(
     pool: &PgPool,

@@ -17,8 +17,9 @@
 -- - Isolasi tenant di lapisan aplikasi (CorporateScope), TANPA RLS: ADR-012 butir 5 dan ADR-028 butir 1 menolak RLS di
 --   database aplikasi (alternatif ditolak "RLS untuk tabel korporat"). corporate_client_id disalin ke proyeksi dan
 --   diikat FK komposit ke pesanan, sehingga daftar per perusahaan tidak dapat menunjuk pesanan perusahaan lain.
--- - id tanpa nilai bawaan (ADR-002, UUIDv7 dari aplikasi); created_at DEFAULT now() hanya jaring pengaman (kode mengisi
---   dari Clock, KEPUTUSAN-131). FK tanpa CASCADE; FK aktor tidak diindeks (§4.1 butir 3-4).
+-- - id tanpa nilai bawaan (ADR-002, UUIDv7 dari aplikasi); created_at DEFAULT now() adalah jam database dan aplikasi
+--   tidak mengirim nilainya (§4.1: now() = waktu awal transaksi, memenuhi "jam server" STD-R). FK tanpa CASCADE; FK aktor
+--   tidak diindeks (§4.1 butir 3-4).
 -- - Hak: T dan R rs_app S, I + trigger penolak UPDATE/DELETE/TRUNCATE (ADR-004); P rs_app S, I, U tanpa DELETE
 --   (ADR-008), dengan trigger maju saja yang menolak penggantian pesanan/perusahaan dan versi yang tidak naik tepat satu.
 --   rs_privacy_worker hanya SELECT (id, note_data_key_id) riwayat (catatan terenkripsi wadah status_note, DD §0.7);
@@ -67,6 +68,8 @@ CREATE TABLE app.corporate_order (
     FOREIGN KEY (partner_service_offer_id, partner_id) REFERENCES app.partner_service_offer (id, partner_id),
   -- Sasaran FK komposit proyeksi (tenant tetap sama dengan pesanan).
   CONSTRAINT uq_corporate_order_id_corporate_client_id UNIQUE (id, corporate_client_id),
+  -- Sasaran FK komposit harga terkunci Paket 3 (pesanan + pilihan layanan yang sama; review DBA C3).
+  CONSTRAINT uq_corporate_order_id_partner_service_offer_id UNIQUE (id, partner_service_offer_id),
   CONSTRAINT ck_corporate_order_location_kind CHECK (location_kind IN ('onsite','partner_site')),
   -- Alamat hanya untuk on-site dan wajib di sana (US-1906 AC1); batas panjang sama dengan office_address (DD A20 K1).
   CONSTRAINT ck_corporate_order_onsite_address CHECK ((location_kind = 'onsite') = (onsite_address IS NOT NULL)),
@@ -219,6 +222,16 @@ LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
+  -- INSERT: proyeksi lahir hanya di versi 1 (review DBA C2); UPDATE: maju tepat satu versi pada pesanan/perusahaan sama.
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.version IS DISTINCT FROM 1 THEN
+      RAISE EXCEPTION USING
+        ERRCODE = 'check_violation',
+        CONSTRAINT = 'ck_co_state_forward_only',
+        MESSAGE = 'ck_co_state_forward_only: corporate order projection must start at version 1';
+    END IF;
+    RETURN NEW;
+  END IF;
   IF NEW.corporate_order_id IS DISTINCT FROM OLD.corporate_order_id
      OR NEW.corporate_client_id IS DISTINCT FROM OLD.corporate_client_id
      OR NEW.version IS DISTINCT FROM OLD.version + 1 THEN
@@ -232,7 +245,7 @@ END;
 $$;
 REVOKE ALL ON FUNCTION app.fn_co_state_forward_only() FROM PUBLIC;
 COMMENT ON FUNCTION app.fn_co_state_forward_only() IS
-  'Proyeksi status pesanan korporat hanya maju satu versi, tanpa berpindah pesanan atau perusahaan (KEPUTUSAN-1163, pola KEPUTUSAN-1032)';
+  'Proyeksi status pesanan korporat lahir di versi 1 lalu hanya maju satu versi, tanpa berpindah pesanan atau perusahaan (KEPUTUSAN-1163, pola KEPUTUSAN-1032)';
 CREATE TRIGGER tg_co_state_forward_only
-  BEFORE UPDATE ON app.corporate_order_state
+  BEFORE INSERT OR UPDATE ON app.corporate_order_state
   FOR EACH ROW EXECUTE FUNCTION app.fn_co_state_forward_only();

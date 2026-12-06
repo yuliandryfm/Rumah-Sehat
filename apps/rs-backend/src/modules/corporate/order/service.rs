@@ -7,7 +7,7 @@
 //! security log), kemudian membaca isi dengan filter perusahaan lagi (pertahanan berlapis). Tidak ada aksi sensitif
 //! pada baca pesanan (tanpa data pribadi), jadi tanpa event audit.
 
-use super::domain::{CorporateOrderStatus, LocationKind, OrderRules};
+use super::domain::{CorporateOrderStatus, LocationKind, OrderRules, actor_may};
 use super::repo::{self, OrderActor, OrderRepoError, OrderRow, OrderStatusStore};
 use crate::modules::catalog::api::{self as catalog, CatalogError, OfferLabel, PackageKind};
 use crate::modules::corporate::domain::QueueCursor;
@@ -15,7 +15,7 @@ use crate::modules::corporate::error::CorporateError;
 use authz::{CorporateClientStatus, CorporateScope, corporate_object};
 use envelope::{FieldError, Meta};
 use foundation::{CorrelationId, Uuid, new_id};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgPool, Postgres, Transaction};
 use status_flow::{Step, TransitionError};
 use std::collections::HashMap;
 use time::OffsetDateTime;
@@ -192,10 +192,14 @@ pub(super) async fn detail(
         })
         .collect::<Result<Vec<_>, CorporateError>>()?;
     let labels = labels(pool, std::slice::from_ref(&row)).await?;
-    Ok(OrderDetailView {
-        order: to_view(row, &labels)?,
-        history,
-    })
+    let mut order = to_view(row, &labels)?;
+    // Status dari riwayat yang sama dengan linimasa (review DBA C9): kepala detail dan langkah terakhir linimasa tidak
+    // dapat berbeda walau transisi terjadi di antara dua query. Riwayat kosong = baris rusak (versi 1 wajib ada).
+    order.status = history
+        .last()
+        .map(|h| h.status)
+        .ok_or_else(|| corrupt("history_empty"))?;
+    Ok(OrderDetailView { order, history })
 }
 
 /// Galat jalur tulis status pesanan.
@@ -205,6 +209,11 @@ pub enum OrderTransitionError {
     NotAllowed,
     /// Kalah bersaing berulang kali.
     Contended,
+    /// Pesanan tidak ada atau milik perusahaan lain (tanpa membedakan keduanya; tidak ada baris yang ditulis).
+    OrderNotFound,
+    /// Pelaku tidak boleh melakukan transisi ini (tabel pelaku per transisi, KEPUTUSAN-1164), atau HR bukan anggota
+    /// aktif perusahaan pemilik pesanan.
+    ActorNotAllowed,
     /// Proyeksi menyimpang dari riwayat: pemanggil membatalkan transaksi lalu mencatat kejadian keamanan
     /// (`observability::security::status_projection_mismatch("corporate_order", id)`, ADR-008 butir 4).
     ProjectionMismatch,
@@ -212,18 +221,32 @@ pub enum OrderTransitionError {
     Storage,
 }
 
-/// Satu transisi status pesanan `order_id` milik `corporate_client_id` ke `to` di dalam transaksi pemanggil
-/// (`audit::in_audited_tx`), lewat `status_flow::transition` dengan [`OrderRules`]. Versi 1 = pesanan baru.
+/// Satu transisi status pesanan `order_id` milik `corporate_client_id` ke `to` di dalam transaksi pemanggil, lewat
+/// `status_flow::transition` dengan [`OrderRules`]. Versi 1 = pesanan baru. Urutan pemeriksaan (KEPUTUSAN-1164):
+/// tabel pelaku per transisi ([`actor_may`]), keanggotaan aktif HR di perusahaan pemilik, lalu kepemilikan pesanan
+/// (di `current()` dan `append`), aturan transisi, riwayat, dan proyeksi. Tipe `Transaction` mencegah pemanggilan dalam
+/// mode autocommit (riwayat tanpa proyeksi).
 pub(in crate::modules::corporate) async fn transition(
-    conn: &mut PgConnection,
+    tx: &mut Transaction<'_, Postgres>,
     order_id: Uuid,
     corporate_client_id: Uuid,
     to: CorporateOrderStatus,
     actor: OrderActor,
     correlation_id: CorrelationId,
 ) -> Result<Step<CorporateOrderStatus>, OrderTransitionError> {
+    if !actor_may(to, actor.kind()) {
+        return Err(OrderTransitionError::ActorNotAllowed);
+    }
+    if let OrderActor::CorporateAdmin(account_id) = actor {
+        let member = repo::is_active_member(&mut *tx, account_id, corporate_client_id)
+            .await
+            .map_err(|_| OrderTransitionError::Storage)?;
+        if !member {
+            return Err(OrderTransitionError::ActorNotAllowed);
+        }
+    }
     let mut store = OrderStatusStore {
-        conn,
+        conn: &mut *tx,
         order_id,
         corporate_client_id,
         event_id: new_id(),
@@ -236,6 +259,7 @@ pub(in crate::modules::corporate) async fn transition(
             TransitionError::NotAllowed { .. } => OrderTransitionError::NotAllowed,
             TransitionError::Contended => OrderTransitionError::Contended,
             TransitionError::ProjectionMismatch => OrderTransitionError::ProjectionMismatch,
+            TransitionError::Store(OrderRepoError::NotFound) => OrderTransitionError::OrderNotFound,
             TransitionError::VersionOverflow
             | TransitionError::Store(OrderRepoError::Corrupt | OrderRepoError::Database) => {
                 OrderTransitionError::Storage

@@ -1667,7 +1667,7 @@
           },
           "service_name": {
             "type": "string",
-            "description": "Nama paket (jenis layanan di master Ruang Sehat) saat dipesan.",
+            "description": "Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat\nkonfirmasi menyusul bersama harga terkunci, TD-353).",
             "example": "Paket MCU dasar"
           },
           "status": {
@@ -1827,7 +1827,7 @@
           },
           "service_name": {
             "type": "string",
-            "description": "Nama paket (jenis layanan di master Ruang Sehat) saat dipesan.",
+            "description": "Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat\nkonfirmasi menyusul bersama harga terkunci, TD-353).",
             "example": "Paket MCU dasar"
           },
           "status": {

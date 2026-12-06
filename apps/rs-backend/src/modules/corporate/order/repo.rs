@@ -4,7 +4,7 @@
 //! `corporate_client_id` perusahaan sesi (ADR-028 butir 1); [`order_owner`] hanya untuk pemeriksaan kepemilikan kedua
 //! (`authz::corporate_object`) yang mencatat percobaan lintas perusahaan.
 
-use super::domain::CorporateOrderStatus;
+use super::domain::{ActorKind, CorporateOrderStatus};
 use foundation::{CorrelationId, Uuid};
 use sqlx::{PgConnection, PgPool};
 use status_flow::{Appended, Current, StatusStore, Step};
@@ -17,6 +17,8 @@ pub(in crate::modules::corporate) enum OrderRepoError {
     Database,
     /// Nilai di luar CHECK database (tidak seharusnya terjadi).
     Corrupt,
+    /// Pesanan tidak ada atau milik perusahaan lain.
+    NotFound,
 }
 
 impl std::fmt::Display for OrderRepoError {
@@ -24,6 +26,7 @@ impl std::fmt::Display for OrderRepoError {
         match self {
             Self::Database => f.write_str("database"),
             Self::Corrupt => f.write_str("baris rusak"),
+            Self::NotFound => f.write_str("pesanan tidak ditemukan"),
         }
     }
 }
@@ -144,6 +147,15 @@ pub enum OrderActor {
 }
 
 impl OrderActor {
+    /// Jenis pelaku untuk tabel pelaku per transisi.
+    pub(in crate::modules::corporate) fn kind(self) -> ActorKind {
+        match self {
+            Self::CorporateAdmin(_) => ActorKind::CorporateAdmin,
+            Self::RsAdmin(_) => ActorKind::RsAdmin,
+            Self::System => ActorKind::System,
+        }
+    }
+
     fn columns(self) -> (&'static str, Option<Uuid>) {
         match self {
             Self::CorporateAdmin(a) => ("corporate_admin", Some(a)),
@@ -151,6 +163,24 @@ impl OrderActor {
             Self::System => ("system", None),
         }
     }
+}
+
+/// Apakah `account_id` anggota aktif (tidak dicabut) perusahaan `client_id`, di dalam transaksi pemanggil.
+pub(super) async fn is_active_member(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    client_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM app.corporate_member
+               WHERE account_id = $1 AND corporate_client_id = $2 AND deleted_at IS NULL
+           ) AS "member!""#,
+        account_id,
+        client_id,
+    )
+    .fetch_one(conn)
+    .await
 }
 
 /// Penyimpanan riwayat dan proyeksi status satu pesanan di dalam transaksi pemanggil (ADR-008 butir 2-3).
@@ -167,22 +197,29 @@ impl StatusStore<CorporateOrderStatus> for OrderStatusStore<'_> {
     type Error = OrderRepoError;
 
     async fn current(&mut self) -> Result<Option<Current<CorporateOrderStatus>>, OrderRepoError> {
+        // Pesanan wajib ada dan milik perusahaan yang diminta (review C1): selain itu NotFound, bukan "belum
+        // berstatus", supaya versi 1 tidak pernah dicoba untuk pesanan perusahaan lain.
         let row = sqlx::query!(
-            "SELECT status, version FROM app.corporate_order_state \
-             WHERE corporate_order_id = $1 AND corporate_client_id = $2",
+            r#"SELECT s.status AS "status?", s.version AS "version?"
+               FROM app.corporate_order o
+               LEFT JOIN app.corporate_order_state s
+                 ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
+               WHERE o.id = $1 AND o.corporate_client_id = $2"#,
             self.order_id,
             self.corporate_client_id,
         )
         .fetch_optional(&mut *self.conn)
         .await
-        .map_err(map_db)?;
-        row.map(|r| {
-            Ok(Current {
-                status: CorporateOrderStatus::parse(&r.status).ok_or(OrderRepoError::Corrupt)?,
-                version: r.version,
-            })
-        })
-        .transpose()
+        .map_err(map_db)?
+        .ok_or(OrderRepoError::NotFound)?;
+        match (row.status, row.version) {
+            (None, None) => Ok(None),
+            (Some(status), Some(version)) => Ok(Some(Current {
+                status: CorporateOrderStatus::parse(&status).ok_or(OrderRepoError::Corrupt)?,
+                version,
+            })),
+            _ => Err(OrderRepoError::Corrupt),
+        }
     }
 
     async fn append(
@@ -191,10 +228,12 @@ impl StatusStore<CorporateOrderStatus> for OrderStatusStore<'_> {
     ) -> Result<Appended, OrderRepoError> {
         // AB-36: versi yang sudah dipakai transaksi lain tidak disisipkan; status-flow mengevaluasi ulang.
         let (actor_type, actor_account_id) = self.actor.columns();
+        // Hanya untuk pesanan milik perusahaan yang diminta (pertahanan berlapis atas current()).
         let n = sqlx::query!(
             "INSERT INTO app.corporate_order_status_event \
                  (id, corporate_order_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+             SELECT $1, o.id, $3, $4, $5, $6, $7, $8 FROM app.corporate_order o \
+             WHERE o.id = $2 AND o.corporate_client_id = $9 \
              ON CONFLICT ON CONSTRAINT uq_co_status_event_corporate_order_id_version DO NOTHING",
             self.event_id,
             self.order_id,
@@ -204,6 +243,7 @@ impl StatusStore<CorporateOrderStatus> for OrderStatusStore<'_> {
             actor_type,
             actor_account_id,
             self.correlation_id.as_uuid(),
+            self.corporate_client_id,
         )
         .execute(&mut *self.conn)
         .await

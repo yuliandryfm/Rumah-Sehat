@@ -78,7 +78,8 @@ pub(super) struct CorporateOrderSummaryDto {
     #[schema(format = DateTime)]
     created_at: String,
     status: CorporateOrderStatusDto,
-    /// Nama paket (jenis layanan di master Ruang Sehat) saat dipesan.
+    /// Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat
+    /// konfirmasi menyusul bersama harga terkunci, TD-353).
     #[schema(example = "Paket MCU dasar")]
     service_name: String,
     /// Jenis paket korporat; kosong bila jenis layanan itu kemudian dikeluarkan dari katalog korporat.
@@ -108,7 +109,8 @@ pub(super) struct CorporateOrderDetailDto {
     #[schema(format = DateTime)]
     created_at: String,
     status: CorporateOrderStatusDto,
-    /// Nama paket (jenis layanan di master Ruang Sehat) saat dipesan.
+    /// Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat
+    /// konfirmasi menyusul bersama harga terkunci, TD-353).
     #[schema(example = "Paket MCU dasar")]
     service_name: String,
     /// Jenis paket korporat; kosong bila jenis layanan itu kemudian dikeluarkan dari katalog korporat.

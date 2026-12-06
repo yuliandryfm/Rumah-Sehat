@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status, version FROM app.corporate_order_state WHERE corporate_order_id = $1 AND corporate_client_id = $2",
+  "query": "SELECT s.status AS \"status?\", s.version AS \"version?\"\n               FROM app.corporate_order o\n               LEFT JOIN app.corporate_order_state s\n                 ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id\n               WHERE o.id = $1 AND o.corporate_client_id = $2",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "status",
+        "name": "status?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "version",
+        "name": "version?",
         "type_info": "Int4",
         "origin": {
           "Table": {
@@ -33,9 +33,9 @@
       ]
     },
     "nullable": [
-      false,
-      false
+      true,
+      true
     ]
   },
-  "hash": "bb266fc5a6589be54542dae104cdef120b76f7848ba5b13ec5a11962e064ecf7"
+  "hash": "b34ace963b0f8b17cc31bd0f65e224d11d6f5c28957c1a5bfdbeb91d1a7696c8"
 }
