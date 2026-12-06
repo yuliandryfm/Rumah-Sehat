@@ -17,6 +17,8 @@ export const E2E = {
   situsKorporatUrl: (): string => wajib("E2E_SITUS_KORPORAT_URL"),
   api: (): string => wajib("E2E_API"),
   keycloak: (): string => wajib("E2E_KEYCLOAK"),
+  /** Redirect URI klien publik `rs-pasien-mobile` (skema aplikasi sintetis; realm `pasien`, PKCE S256). */
+  pasienRedirect: (): string => wajib("E2E_PASIEN_REDIRECT"),
   direktoriEmail: (): string => wajib("E2E_MAIL_DIR"),
   /**
    * Kode tetap otp-relay pengirim `static` (realm `korporat`, TD-200/TD-189): acak per run, 6 karakter A-Z0-9 dengan

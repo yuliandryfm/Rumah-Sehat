@@ -88,6 +88,19 @@ async function tokenAdminMaster(): Promise<string> {
   return j.access_token;
 }
 
+/** Atribut pengguna Keycloak `email` di realm `realm` (Admin REST, hanya baca); `null` bila tidak ada. */
+export async function atributPengguna(realm: string, email: string): Promise<Record<string, string[]> | null> {
+  const token = await tokenAdminMaster();
+  const q = new URLSearchParams({ email, exact: "true", briefRepresentation: "false" });
+  const r = await fetch(`${E2E.keycloak()}/admin/realms/${realm}/users?${q.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!r.ok) throw new Error(`pengguna realm ${realm} tidak terbaca (HTTP ${String(r.status)})`);
+  const daftar = (await r.json()) as { attributes?: Record<string, string[]> }[];
+  const u = daftar[0];
+  return u === undefined ? null : (u.attributes ?? {});
+}
+
 /** ID eksekusi autentikator `providerId` di flow `alur` realm `realm` (pola `buka_kode_pemulihan` keycloak_check.py). */
 export async function idEksekusi(realm: string, alur: string, providerId: string): Promise<string> {
   const token = await tokenAdminMaster();

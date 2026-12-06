@@ -4,7 +4,9 @@
 # Modul kritis T1 (autentikasi realm korporat, isolasi tenant, audit). Dasar: docs/07-phase-plan.md F1-T110,
 # docs/fase-1-qa-cr021.md §5 (E2E-1 s.d. E2E-8), KEPUTUSAN-816 s.d. KEPUTUSAN-821; bagian 2 (kode WhatsApp, penjaga
 # penerapan realm, email aktivasi): KEPUTUSAN-970 s.d. KEPUTUSAN-973; pemulihan akses HR web (A32-T15 P10/P11,
-# web/e2e/korporat-pemulihan.spec.ts): KEPUTUSAN-1260 s.d. KEPUTUSAN-1263.
+# web/e2e/korporat-pemulihan.spec.ts): KEPUTUSAN-1260 s.d. KEPUTUSAN-1263. Pasien dengan kode WhatsApp (CR-048 P2,
+# web/e2e/pasien-wa.spec.ts): daftar lewat API dengan nomor, aktivasi, login PKCE klien `rs-pasien-mobile`, profil,
+# logout, token ditolak, audit; worker IdP juga melayani realm `pasien` dan membuka penyangga nomor (KEPUTUSAN-1353).
 #
 # Pakai (dari akar repo; butuh docker, cargo, pnpm, python3, psql, openssl, curl, node, flock):
 #   bash scripts/e2e-korporat.sh [argumen playwright...]
@@ -289,14 +291,14 @@ export SES_TIRUAN_KEY_ID="AKIAIOSFODNN7EXAMPLE" SES_TIRUAN_SECRET="wJalrXUtnFEMI
 BIDX="$(head -c 32 /dev/urandom | base64 | tr -d '\n')" SK_KORPORAT="$(acak_b64url32)" SK_BACKOFFICE="$(acak_b64url32)" \
   docker exec -i -e BAO_ADDR=http://127.0.0.1:8200 -e BAO_TOKEN -e BIDX -e SK_KORPORAT -e SK_BACKOFFICE \
   -e RS_KC_KORPORAT_BFF_SECRET -e RS_KC_BACKOFFICE_BFF_SECRET -e RS_KC_IDP_WORKER_KORPORAT_SECRET -e VALKEY_PASSWORD \
-  -e SES_TIRUAN_KEY_ID -e SES_TIRUAN_SECRET \
+  -e RS_KC_IDP_WORKER_PASIEN_SECRET -e SES_TIRUAN_KEY_ID -e SES_TIRUAN_SECRET \
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY \
   "$BAO" sh -euc '
     # Nilai rahasia hanya lewat variabel lingkungan (-e NAMA) dan berkas sementara di kontainer (`kunci=@berkas`),
     # tidak pernah di argumen proses docker atau bao (review F1-T110 L3/F-1, KEPUTUSAN-976).
     d=$(mktemp -d)
     for v in BIDX SK_KORPORAT SK_BACKOFFICE RS_KC_KORPORAT_BFF_SECRET RS_KC_BACKOFFICE_BFF_SECRET \
-      RS_KC_IDP_WORKER_KORPORAT_SECRET VALKEY_PASSWORD SES_TIRUAN_KEY_ID SES_TIRUAN_SECRET \
+      RS_KC_IDP_WORKER_KORPORAT_SECRET RS_KC_IDP_WORKER_PASIEN_SECRET VALKEY_PASSWORD SES_TIRUAN_KEY_ID SES_TIRUAN_SECRET \
       KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY; do
       eval "printf %s \"\$$v\"" >"$d/$v"
     done
@@ -310,6 +312,7 @@ BIDX="$(head -c 32 /dev/urandom | base64 | tr -d '\n')" SK_KORPORAT="$(acak_b64u
     bao kv put secret/rs/bff/backoffice oidc_client_secret=@"$d/RS_KC_BACKOFFICE_BFF_SECRET" \
       valkey_password=@"$d/VALKEY_PASSWORD" session_key=@"$d/SK_BACKOFFICE" session_key_id=e2e-1 >/dev/null
     bao kv put secret/ruang-sehat/idp-worker/korporat client_secret=@"$d/RS_KC_IDP_WORKER_KORPORAT_SECRET" >/dev/null
+    bao kv put secret/ruang-sehat/idp-worker/pasien client_secret=@"$d/RS_KC_IDP_WORKER_PASIEN_SECRET" >/dev/null
     bao kv put secret/ruang-sehat/ses/email-relay access_key_id=@"$d/SES_TIRUAN_KEY_ID" \
       secret_access_key=@"$d/SES_TIRUAN_SECRET" >/dev/null
     bao kv put secret/ruang-sehat/otp-relay bearer=@"$d/KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN" \
@@ -505,7 +508,8 @@ proses_worker() {
     KEYCLOAK_EVENT_SECRET_PASIEN="$RS_KC_EVENT_READER_PASIEN_SECRET" \
     KEYCLOAK_EVENT_SECRET_ADMIN="$RS_KC_EVENT_READER_ADMIN_SECRET" \
     KEYCLOAK_EVENT_SECRET_KORPORAT="$RS_KC_EVENT_READER_KORPORAT_SECRET" \
-    IDP_WORKER_REALMS=korporat IDP_WORKER_KV_PATH_KORPORAT=ruang-sehat/idp-worker/korporat IDP_WORKER_POLL_MS=500
+    IDP_WORKER_REALMS=korporat,pasien IDP_WORKER_KV_PATH_KORPORAT=ruang-sehat/idp-worker/korporat \
+    IDP_WORKER_KV_PATH_PASIEN=ruang-sehat/idp-worker/pasien IDP_WORKER_POLL_MS=500
   exec "$BIN" worker
 }
 proses_audit_relay() {
@@ -594,7 +598,7 @@ E2E_STATUS=0
 (
   cd web
   export E2E_PW_WS="ws://127.0.0.1:$PW_PORT/" E2E_KORPORAT="$KORPORAT_ORIGIN" E2E_BACKOFFICE="$BACKOFFICE_ORIGIN" \
-    E2E_SITUS="$SITUS_ORIGIN" E2E_API="$API_ORIGIN" E2E_KEYCLOAK="$KC_URL" E2E_MAIL_DIR="$KERJA/mail" E2E_OTP_CODE="$OTP_STATIC_CODE" \
+    E2E_SITUS="$SITUS_ORIGIN" E2E_API="$API_ORIGIN" E2E_KEYCLOAK="$KC_URL" E2E_PASIEN_REDIRECT="$RS_KC_PASIEN_MOBILE_REDIRECT_URI" E2E_MAIL_DIR="$KERJA/mail" E2E_OTP_CODE="$OTP_STATIC_CODE" \
     E2E_KERJA="$KERJA" E2E_SITUS_KORPORAT_URL="https://korporat.uji.invalid" E2E_KC_ADMIN_USER="$KC_ADMIN_USER" E2E_KC_ADMIN_PASSWORD="$KC_ADMIN_PASSWORD" \
     E2E_DB_SU_URL="$SU_APP_URL" E2E_DB_RELAY_URL="$RS_TEST_DB_RELAY_URL" E2E_DB_AUDIT_URL="$RS_TEST_DB_AUDIT_VERIFIER_URL"
   exec node node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts "$@"
