@@ -2,7 +2,10 @@
 
 use crate::http_support::TrustedProxies;
 use crate::modules::content_support::api::ComplaintLimits;
-use crate::modules::corporate::api::{CancelUrl, RecoveryTimings};
+use crate::modules::corporate::api::{
+    BankAccount, BankAccountError, CancelUrl, CorporateBilling, DEFAULT_PAYMENT_TERM_DAYS,
+    MAX_PAYMENT_TERM_DAYS, RecoveryTimings,
+};
 use crate::modules::identity::api::{
     ExpirySettings, IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings,
 };
@@ -91,6 +94,13 @@ pub struct ApiConfig {
     /// rahasia, US-1502, ADR-009 butir 8, skema fisik §3.2 (b)). Tidak diisi = endpoint Audit Log menjawab `503`
     /// (gagal tertutup); di `DEPLOY_ENV=production` wajib diisi. Diisi tetapi kosong = start gagal.
     pub audit_reader_database_url: Option<Sensitive<String>>,
+    /// Penagihan korporat (CR-047 Paket 5a, KEPUTUSAN-1321, -1322, -1324): `CORPORATE_BILLING_BANK_NAME`,
+    /// `CORPORATE_BILLING_ACCOUNT_HOLDER`, `CORPORATE_BILLING_ACCOUNT_NUMBER` (5-34 digit) diisi ketiganya atau tidak
+    /// sama sekali; tidak diisi atau kosong = penagihan tidak aktif (konfirmasi pesanan korporat `409` `3124`).
+    /// Sebagian terisi atau tidak valid = start gagal tanpa mencetak nilainya. Nomor seluruhnya nol (dummy lokal/demo)
+    /// ditolak di `DEPLOY_ENV=production`. `CORPORATE_INVOICE_PAYMENT_TERM_DAYS` (bawaan 14 hari kalender, 1..=365;
+    /// `[USER]` 2026-12-06). Perubahan rekening lewat deploy, belum E-14 + orang kedua (US-1909 AC7, TD-440).
+    pub corporate_billing: CorporateBilling,
 }
 
 /// Konfigurasi validasi token satu realm. Alamat JWKS dikonfigurasi terpisah dari issuer dan tidak
@@ -248,6 +258,7 @@ impl ApiConfig {
                 .optional_or("COMPLAINT_PARTNER_FORWARDING_ENABLED", false)?,
             corporate_recovery_enabled: env.optional_or("CORPORATE_RECOVERY_ENABLED", false)?,
             corporate_recovery_timings: load_recovery_timings(env)?,
+            corporate_billing: load_corporate_billing(env, deploy_env)?,
             audit_reader_database_url: match env.required_secret("API_AUDIT_READER_DATABASE_URL") {
                 Ok(url) => Some(url),
                 Err(e) if e.kind() == ConfigErrorKind::Missing => None,
@@ -275,6 +286,54 @@ impl ApiConfig {
         }
         Ok(config)
     }
+}
+
+/// Nilai opsional: tidak diset atau kosong = `None`.
+fn optional_text(env: &EnvSource, name: &str) -> Result<Option<String>, ConfigError> {
+    match env.required::<String>(name) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if matches!(e.kind(), ConfigErrorKind::Missing | ConfigErrorKind::Empty) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Penagihan korporat (KEPUTUSAN-1321, -1322, -1324). Lihat [`ApiConfig::corporate_billing`].
+fn load_corporate_billing(
+    env: &EnvSource,
+    deploy_env: DeployEnv,
+) -> Result<CorporateBilling, ConfigError> {
+    const BANK: &str = "CORPORATE_BILLING_BANK_NAME";
+    const HOLDER: &str = "CORPORATE_BILLING_ACCOUNT_HOLDER";
+    const NUMBER: &str = "CORPORATE_BILLING_ACCOUNT_NUMBER";
+    const TERM: &str = "CORPORATE_INVOICE_PAYMENT_TERM_DAYS";
+    let term: u16 = env.optional_or(TERM, DEFAULT_PAYMENT_TERM_DAYS)?;
+    // Divalidasi juga saat penagihan tidak aktif, supaya nilai salah tidak tersembunyi sampai rekening diisi.
+    if !(1..=MAX_PAYMENT_TERM_DAYS).contains(&term) {
+        return Err(ConfigError::invalid(TERM));
+    }
+    let parts = (
+        optional_text(env, BANK)?,
+        optional_text(env, HOLDER)?,
+        optional_text(env, NUMBER)?,
+    );
+    let (bank, holder, number) = match parts {
+        (None, None, None) => return Ok(CorporateBilling::inactive()),
+        (Some(b), Some(h), Some(n)) => (b, h, n),
+        (None, _, _) => return Err(ConfigError::invalid(BANK)),
+        (_, None, _) => return Err(ConfigError::invalid(HOLDER)),
+        (_, _, None) => return Err(ConfigError::invalid(NUMBER)),
+    };
+    let account = BankAccount::new(&bank, &holder, &number).map_err(|e| {
+        ConfigError::invalid(match e {
+            BankAccountError::BankName => BANK,
+            BankAccountError::Holder => HOLDER,
+            BankAccountError::Number => NUMBER,
+        })
+    })?;
+    if deploy_env == DeployEnv::Production && account.is_placeholder() {
+        return Err(ConfigError::invalid(NUMBER));
+    }
+    CorporateBilling::active(account, term).ok_or_else(|| ConfigError::invalid(TERM))
 }
 
 /// Batas tiket keluhan (nilai sementara, KEPUTUSAN-568); di luar 1..=10000 = start gagal.
@@ -2235,5 +2294,86 @@ mod tests {
         .unwrap();
         assert_eq!(ok.ses_kv_path, "rs/ses/notice-worker");
         assert_eq!(ok.ses_kv_mount, "secret");
+    }
+
+    // trace: KEPUTUSAN-1321 (rekening kosong = penagihan tidak aktif), KEPUTUSAN-1322 (14 hari kalender, 1..=365),
+    // KEPUTUSAN-1324 (rekening lengkap atau tidak sama sekali; dummy nol ditolak di production; nilai tidak dicetak)
+    #[test]
+    fn corporate_billing_is_off_without_an_account_and_validated_when_set() {
+        let c = ApiConfig::load(&api_env(&[])).unwrap();
+        assert!(c.corporate_billing.account().is_none());
+        assert_eq!(c.corporate_billing.payment_term_days(), 14);
+        let empty = [
+            ("CORPORATE_BILLING_BANK_NAME", ""),
+            ("CORPORATE_BILLING_ACCOUNT_HOLDER", ""),
+            ("CORPORATE_BILLING_ACCOUNT_NUMBER", ""),
+        ];
+        assert!(
+            ApiConfig::load(&api_env(&empty))
+                .unwrap()
+                .corporate_billing
+                .account()
+                .is_none()
+        );
+        let full = [
+            ("CORPORATE_BILLING_BANK_NAME", "Bank Contoh"),
+            ("CORPORATE_BILLING_ACCOUNT_HOLDER", "PT Contoh Dummy"),
+            ("CORPORATE_BILLING_ACCOUNT_NUMBER", "0000000000"),
+            ("CORPORATE_INVOICE_PAYMENT_TERM_DAYS", "30"),
+        ];
+        let c = ApiConfig::load(&api_env(&full)).unwrap();
+        assert_eq!(
+            c.corporate_billing.account().map(|a| a.bank_name()),
+            Some("Bank Contoh")
+        );
+        assert_eq!(c.corporate_billing.payment_term_days(), 30);
+        for (drop, name) in [
+            ("CORPORATE_BILLING_BANK_NAME", "CORPORATE_BILLING_BANK_NAME"),
+            (
+                "CORPORATE_BILLING_ACCOUNT_HOLDER",
+                "CORPORATE_BILLING_ACCOUNT_HOLDER",
+            ),
+            (
+                "CORPORATE_BILLING_ACCOUNT_NUMBER",
+                "CORPORATE_BILLING_ACCOUNT_NUMBER",
+            ),
+        ] {
+            let partial: Vec<_> = full.iter().copied().filter(|(k, _)| *k != drop).collect();
+            let e = ApiConfig::load(&api_env(&partial)).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, name),
+                "{drop}"
+            );
+        }
+        let mut bad_number = full.to_vec();
+        bad_number[2] = ("CORPORATE_BILLING_ACCOUNT_NUMBER", "1234-5678-90");
+        let e = ApiConfig::load(&api_env(&bad_number)).unwrap_err();
+        assert_eq!(e.name(), "CORPORATE_BILLING_ACCOUNT_NUMBER");
+        assert!(!e.to_string().contains("1234"), "{e}");
+        for term in ["0", "366", "x"] {
+            let mut t = full.to_vec();
+            t[3] = ("CORPORATE_INVOICE_PAYMENT_TERM_DAYS", term);
+            let e = ApiConfig::load(&api_env(&t)).unwrap_err();
+            assert_eq!(e.name(), "CORPORATE_INVOICE_PAYMENT_TERM_DAYS", "{term}");
+            // Juga saat penagihan tidak aktif.
+            let e = ApiConfig::load(&api_env(&[("CORPORATE_INVOICE_PAYMENT_TERM_DAYS", term)]))
+                .unwrap_err();
+            assert_eq!(e.name(), "CORPORATE_INVOICE_PAYMENT_TERM_DAYS", "{term}");
+        }
+        let mut prod = full.to_vec();
+        prod.extend([
+            ("DEPLOY_ENV", "production"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+            ("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"),
+        ]);
+        let e = ApiConfig::load(&api_env(&prod)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "CORPORATE_BILLING_ACCOUNT_NUMBER")
+        );
     }
 }

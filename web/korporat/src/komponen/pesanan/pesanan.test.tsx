@@ -12,7 +12,15 @@ import {
   type KlienPesanan,
   type RingkasanPesanan,
 } from "../../lib/pesanan/klien.ts";
-import { LABEL_STATUS_PESANAN, labelLokasi, labelStatusPesanan, rutePesanan } from "../../lib/pesanan/model.ts";
+import { formatRupiah } from "../../lib/katalog/model.ts";
+import {
+  LABEL_STATUS_PESANAN,
+  formatTanggal,
+  labelLokasi,
+  labelStatusInvoice,
+  labelStatusPesanan,
+  rutePesanan,
+} from "../../lib/pesanan/model.ts";
 import { DaftarPesanan } from "./DaftarPesanan.tsx";
 import { DetailPesanan } from "./DetailPesanan.tsx";
 
@@ -238,6 +246,34 @@ describe("DetailPesanan", () => {
     expect(langkah[0]?.getAttribute("aria-current")).toBeNull();
     expect(screen.getByRole("link", { name: "Kembali ke daftar pesanan" }).getAttribute("href")).toBe("/pesanan");
     expect(document.body.textContent).not.toMatch(/Rp|margin|harga/i);
+  });
+  // trace: US-1906 AC2 (setiap pesanan terkonfirmasi punya invoice), US-1909, UP-80 (nama status invoice)
+  test("invoice yang berlaku tampil dengan nomor, status UP-80, tanggal terbit, jatuh tempo, dan total", async () => {
+    const invoice = {
+      b2b_invoice_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
+      invoice_number: "IV-261206-7K3M9Q",
+      status: "overdue" as const,
+      issue_date: "2026-12-06",
+      due_date: "2026-12-20",
+      total_idr: 3_052_500,
+    };
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ invoice })) })} />);
+    expect(await screen.findByRole("heading", { level: 2, name: "Invoice" })).toBeTruthy();
+    expect(screen.getByText("IV-261206-7K3M9Q")).toBeTruthy();
+    expect(screen.getByText("Lewat jatuh tempo", { selector: ".rs-badge span" })).toBeTruthy();
+    expect(screen.getByText("6 Desember 2026")).toBeTruthy();
+    expect(screen.getByText("20 Desember 2026")).toBeTruthy();
+    expect(screen.getByText(formatRupiah(3_052_500))).toBeTruthy();
+  });
+  test("tanpa invoice (null) bagian invoice tidak tampil; status invoice tidak dikenal tampil netral", async () => {
+    const { unmount } = render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ invoice: null })) })} />);
+    await screen.findByRole("heading", { level: 1, name: "Paket MCU dasar" });
+    expect(screen.queryByRole("heading", { level: 2, name: "Invoice" })).toBeNull();
+    unmount();
+    expect(labelStatusInvoice("disputed")).toEqual({ label: "Status belum diketahui", tone: "neutral" });
+    expect(labelStatusInvoice("cancelled").label).toBe("Dibatalkan");
+    expect(formatTanggal("2027-03-01")).toBe("1 Maret 2027");
+    expect(formatTanggal("2027-13-01")).toBe("2027-13-01");
   });
   test("lokasi di rekanan tidak menampilkan alamat on-site", async () => {
     render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ onsite_address: "Alamat lama" })) })} />);

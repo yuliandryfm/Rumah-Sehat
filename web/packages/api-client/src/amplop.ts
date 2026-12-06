@@ -34,6 +34,7 @@ export const RC = {
   pesananMelebihiMaksimal: "3121",
   pesananTarifPajakBelumDiatur: "3122",
   pesananRingkasanBerubah: "3123",
+  penagihanBelumAktif: "3124",
   kunciIdempotensiDipakai: "3006",
   nikTerpakai: "3203",
   sudahDiputuskan: "3204",

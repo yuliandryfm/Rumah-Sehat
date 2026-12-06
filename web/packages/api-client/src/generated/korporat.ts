@@ -424,6 +424,11 @@ export interface components {
             submitted_at: string;
         };
         /**
+         * @description Status invoice B2B (UP-80).
+         * @enum {string}
+         */
+        CorporateInvoiceStatusDto: "issued" | "paid" | "overdue" | "cancelled";
+        /**
          * @description Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah
          *     (rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).
          */
@@ -466,6 +471,7 @@ export interface components {
             corporate_order_id: string;
             /** Format: date-time */
             created_at: string;
+            invoice?: components["schemas"]["CorporateOrderInvoiceDto"] | null;
             location_kind: components["schemas"]["CorporateOrderLocationDto"];
             /**
              * @description Alamat pelaksanaan; hanya untuk lokasi `onsite`.
@@ -499,6 +505,38 @@ export interface components {
         CorporateOrderEnvelope: {
             data: components["schemas"]["CorporateOrderDetailDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Invoice berlaku pesanan (US-1909 AC1 sebagian; rincian, rekening, dan unduhan di halaman Tagihan, Paket 5b). */
+        CorporateOrderInvoiceDto: {
+            /**
+             * @description ID invoice (UUID).
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            b2b_invoice_id: string;
+            /**
+             * Format: date
+             * @description Jatuh tempo (WIB), berlaku sampai akhir hari itu.
+             * @example 2026-12-20
+             */
+            due_date: string;
+            /**
+             * @description Nomor invoice; dipakai sebagai berita transfer.
+             * @example IV-261206-7K3QXP
+             */
+            invoice_number: string;
+            /**
+             * Format: date
+             * @description Tanggal terbit (WIB).
+             * @example 2026-12-06
+             */
+            issue_date: string;
+            status: components["schemas"]["CorporateInvoiceStatusDto"];
+            /**
+             * Format: int64
+             * @description Total tagihan dalam Rupiah (sama dengan total harga terkunci).
+             * @example 3052500
+             */
+            total_idr: number;
         };
         /** @description Bentuk dokumentasi respons daftar pesanan korporat. */
         CorporateOrderListEnvelope: {

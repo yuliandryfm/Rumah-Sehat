@@ -41,7 +41,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3101`–`3106` baru | Akun dan HR, urutan sama | `4090101`–`4090106` |
 | `3110`–`3116` baru | Registrasi dan dokumen korporat, urutan sama | `4090110`–`4090116` |
 | `3117`–`3120` baru | Pemulihan akses HR korporat (A32-T13b), urutan sama | `4090117`–`4090120` |
-| `3121`–`3123` baru | Pesanan korporat (CR-047 Paket 3): peserta melebihi maksimal, tarif pajak belum diatur, ringkasan berubah; urutan sama | `4090121`–`4090123` |
+| `3121`–`3124` baru | Pesanan korporat (CR-047 Paket 3 dan 5a): peserta melebihi maksimal, tarif pajak belum diatur, ringkasan berubah, penagihan korporat belum aktif; urutan sama | `4090121`–`4090124` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |

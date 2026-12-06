@@ -52,6 +52,8 @@ pub enum CorporateError {
     OrderQuoteChanged,
     /// `quote_id` sudah dipakai untuk pesanan dengan isian berbeda atau perusahaan lain (409 `3006`, KU-05).
     IdempotencyConflict,
+    /// Penagihan korporat belum aktif: rekening tujuan invoice belum dikonfigurasi (409 `3124`, KEPUTUSAN-1321).
+    BillingInactive,
     /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
     StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
@@ -89,6 +91,7 @@ impl fmt::Display for CorporateError {
             Self::OrderTaxRateNotSet => f.write_str("tarif pajak belum diatur"),
             Self::OrderQuoteChanged => f.write_str("ringkasan pesanan berubah"),
             Self::IdempotencyConflict => f.write_str("quote_id dipakai dengan isi berbeda"),
+            Self::BillingInactive => f.write_str("penagihan korporat belum aktif"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
@@ -123,6 +126,7 @@ impl ApiError for CorporateError {
             Self::OrderTaxRateNotSet => codes::CORPORATE_ORDER_TAX_RATE_NOT_SET,
             Self::OrderQuoteChanged => codes::CORPORATE_ORDER_QUOTE_CHANGED,
             Self::IdempotencyConflict => codes::IDEMPOTENCY_KEY_REUSED,
+            Self::BillingInactive => codes::CORPORATE_BILLING_INACTIVE,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
@@ -167,6 +171,7 @@ mod tests {
             (CorporateError::OrderTaxRateNotSet, "3122"),
             (CorporateError::OrderQuoteChanged, "3123"),
             (CorporateError::IdempotencyConflict, "3006"),
+            (CorporateError::BillingInactive, "3124"),
             (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),

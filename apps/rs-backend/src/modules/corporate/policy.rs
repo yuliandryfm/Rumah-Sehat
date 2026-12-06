@@ -53,3 +53,9 @@ pub(super) fn recovery_customer_service() -> Policy {
 pub(super) fn hr_orders() -> Policy {
     Policy::corporate_hr()
 }
+
+/// Pembatalan invoice B2B dan invoice pengganti (`/backoffice/v1/corporate-invoices/*`, CR-047 Paket 5a): hanya
+/// Keuangan (`[USER]` 2026-12-06, KEPUTUSAN-1327). Sub-peran lain termasuk Super Admin `403`.
+pub(super) fn finance_invoices() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance])
+}

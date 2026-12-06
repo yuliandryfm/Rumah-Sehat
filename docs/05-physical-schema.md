@@ -1240,6 +1240,7 @@ Dasar: `text` unik, format ditetapkan Tahap 5 `[KEPUTUSAN-57]` `[DOK: DD §0.2]`
 | `prescription.prescription_number` | `RX-YYMMDD-XXXXXX` | `RX-270301-M4D9TZ` | sama |
 | `complaint_ticket.ticket_number` | `TK-YYMMDD-XXXXXX` | `TK-270301-2HQ8WN` | sama |
 | `data_subject_request.request_number` | `DS-YYMMDD-XXXXXX` | `DS-270301-B7R1KC` | sama |
+| `b2b_invoice.invoice_number` | `IV-YYMMDD-XXXXXX` | `IV-270301-01Z0ZJ` | sama; tanggal = tanggal terbit WIB (CR-047 Paket 5a, `[KEPUTUSAN-1320]`) |
 | `appointment.check_in_code` | `XXXXXXXX` (8 karakter, tanpa tanggal; ditampilkan `XXXX-XXXX`) | `7K3Q-XP2M` | 32⁸ ≈ 1,1 × 10¹² |
 
 Ketentuan:

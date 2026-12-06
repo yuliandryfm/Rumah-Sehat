@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_invoice_state (b2b_invoice_id, status, version, corporate_client_id) VALUES ($1, $2, 1, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4a6c0f586ae39ccd7bb0f3de6cb6160b355476532107f26c329b1811fc7aa261"
+}

@@ -569,6 +569,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/replacement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membatalkan invoice B2B dan menerbitkan invoice pengganti dalam satu transaksi (US-1909 AC2). Hanya invoice Terbit
+         *     atau Lewat jatuh tempo (tanpa alokasi pembayaran). Nominal pengganti dari harga terkunci yang sama; data perusahaan
+         *     dan rekening tujuan disalin ulang; jatuh tempo dihitung dari tanggal terbit pengganti; HR menerima email
+         *     pemberitahuan. Baris invoice lama tidak diubah.
+         */
+        post: operations["corporate_invoice_replace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-verification-reasons": {
         parameters: {
             query?: never;
@@ -1356,6 +1378,11 @@ export interface components {
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
+         * @description Status invoice B2B (UP-80).
+         * @enum {string}
+         */
+        CorporateInvoiceStatusDto: "issued" | "paid" | "overdue" | "cancelled";
+        /**
          * @description Status perusahaan.
          * @enum {string}
          */
@@ -1619,6 +1646,51 @@ export interface components {
              * @example 204800
              */
             size_bytes: number;
+        };
+        /**
+         * @description Alasan pembatalan invoice (KEPUTUSAN-1326).
+         * @enum {string}
+         */
+        InvoiceCancelReasonDto: "company_data_correction" | "bank_account_change" | "other";
+        /** @description Invoice pengganti yang terbit. */
+        InvoiceReplacementDto: {
+            /**
+             * @description ID invoice pengganti.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8058
+             */
+            b2b_invoice_id: string;
+            /**
+             * @description ID invoice yang dibatalkan.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            cancelled_invoice_id: string;
+            /**
+             * Format: date
+             * @example 2026-12-20
+             */
+            due_date: string;
+            /** @example IV-261206-7K3QXP */
+            invoice_number: string;
+            /**
+             * Format: date
+             * @example 2026-12-06
+             */
+            issue_date: string;
+            status: components["schemas"]["CorporateInvoiceStatusDto"];
+            /**
+             * Format: int64
+             * @example 3052500
+             */
+            total_idr: number;
+        };
+        /** @description Bentuk dokumentasi respons invoice pengganti. */
+        InvoiceReplacementEnvelope: {
+            data: components["schemas"]["InvoiceReplacementDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Permintaan pembatalan invoice dan penerbitan pengganti. */
+        InvoiceReplacementRequest: {
+            reason_code: components["schemas"]["InvoiceCancelReasonDto"];
         };
         /**
          * @description Tujuan tautan banner (`ck_cms_content_link_target_type`).
@@ -5221,6 +5293,114 @@ export interface operations {
             };
             /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invoice_replace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID invoice yang dibatalkan (UUID). */
+                b2b_invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvoiceReplacementRequest"];
+            };
+        };
+        responses: {
+            /** @description Invoice lama dibatalkan dan invoice pengganti terbit. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceReplacementEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invoice tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan pembatalan tidak valid atau field tidak dikenal. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

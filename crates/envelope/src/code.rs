@@ -299,6 +299,14 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Harga atau ketersediaan paket berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang",
     );
+    /// Penagihan korporat belum aktif (rekening tujuan invoice belum dikonfigurasi, PT-59): konfirmasi pesanan dan
+    /// invoice pengganti ditolak tanpa efek, karena setiap pesanan terkonfirmasi wajib punya invoice (US-1906 AC2;
+    /// CR-047 Paket 5a, KEPUTUSAN-1321).
+    pub const CORPORATE_BILLING_INACTIVE: ResponseCode = ResponseCode::new(
+        "3124",
+        StatusCode::CONFLICT,
+        "Penagihan korporat belum aktif sehingga pesanan belum dapat dikonfirmasi. Hubungi kami",
+    );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
         StatusCode::CONFLICT,
@@ -378,7 +386,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 34] = [
+    pub const MODULE: [ResponseCode; 35] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -402,6 +410,7 @@ pub mod codes {
         CORPORATE_ORDER_ABOVE_MAXIMUM,
         CORPORATE_ORDER_TAX_RATE_NOT_SET,
         CORPORATE_ORDER_QUOTE_CHANGED,
+        CORPORATE_BILLING_INACTIVE,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,

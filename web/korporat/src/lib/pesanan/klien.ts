@@ -17,6 +17,8 @@ export type DetailPesanan = S["CorporateOrderDetailDto"];
 export type StatusPesanan = S["CorporateOrderStatusDto"];
 export type LokasiPesanan = S["CorporateOrderLocationDto"];
 export type HargaTerkunci = S["CorporateOrderLockedPriceDto"];
+export type InvoicePesanan = S["CorporateOrderInvoiceDto"];
+export type StatusInvoice = S["CorporateInvoiceStatusDto"];
 export type RingkasanHarga = S["CorporateOrderQuoteDto"];
 export type IsianPesanan = S["CorporateOrderQuoteRequest"];
 

@@ -252,7 +252,14 @@ async fn confirm_order(
         quote_version: &req.quote_version,
     };
     let r = async {
-        let outcome = confirm::confirm(state.pool(), state.clock(), &scope, &input).await?;
+        let outcome = confirm::confirm(
+            state.pool(),
+            state.shared_clock(),
+            state.corporate_billing(),
+            &scope,
+            &input,
+        )
+        .await?;
         let created = matches!(outcome, ConfirmOutcome::Created(_));
         let v = service::detail(state.pool(), &scope, outcome.order_id()).await?;
         Ok::<_, CorporateError>((created, CorporateOrderDetailDto::from_view(v)?))

@@ -15,7 +15,15 @@
 //! 4. harga terkunci `corporate_order_price_lock` (ID baris harga, margin, tarif beserta nilainya, nama paket dan rekanan
 //!    saat itu; AB-81, KEPUTUSAN-1145, TD-353) dengan `quote_id` unik global;
 //! 5. event audit E-09 `corporate_order_confirmed` (status, lokasi, jumlah, jumlah ditagih, tarif, total, `quote_id`;
-//!    tanpa alamat, harga rekanan, dan margin).
+//!    tanpa alamat, harga rekanan, dan margin);
+//! 6. invoice B2B terbit (CR-047 Paket 5a, US-1906 AC2, US-1909 AC1): `billing::service::issue_in_tx` dengan nominal
+//!    dari harga terkunci, event E-08 `b2b_invoice_issued`, dan email `corporate_invoice_issued` ke HR aktif di
+//!    transaksi yang sama (TD-421 butir 1). Email hanya dijadwalkan di jalur `Created`; ulangan KU-05 dan pihak yang
+//!    kalah bersaing tidak menulis apa pun, sehingga satu invoice dan satu jadwal email per pesanan (TD-421 butir 4,
+//!    KEPUTUSAN-1328).
+//!
+//! Penagihan tidak aktif (rekening tujuan belum dikonfigurasi, PT-59) = `409` `3124` tanpa efek, karena pesanan tanpa
+//! invoice melanggar AC2 (KEPUTUSAN-1321). Ulangan pesanan yang sudah dibuat tetap dijawab.
 //!
 //! Galat di langkah mana pun membatalkan seluruhnya, sehingga tidak ada pesanan tanpa status, tanpa harga terkunci, atau
 //! tanpa event (TD-354 butir 1). Peta galat jalur tulis status mengikuti TD-352 butir 4.
@@ -25,8 +33,6 @@
 //! tanpa membuka isi pesanan itu. Dua konfirmasi bersamaan diputuskan UQ `uq_co_price_lock_quote_id`: yang kalah batal
 //! seluruhnya lalu dijawab sebagai ulangan.
 //!
-//! Invoice (US-1909) dan email belum dibuat di sini (CR-047 Paket 5 dan Paket 4); pesanan sudah berstatus "Menunggu
-//! pembayaran" sesuai AC2.
 
 use super::domain::CorporateOrderStatus;
 use super::quote::{self, OrderRequest, RawOrderRequest, StoredRequest};
@@ -36,6 +42,9 @@ use crate::modules::catalog::api::{
     self as catalog, CatalogError, CorporateQuote, CorporateQuoteError, MarginSource, MarginTerms,
     QuoteRejection,
 };
+use crate::modules::corporate::billing::config::CorporateBilling;
+use crate::modules::corporate::billing::repo::InvoiceActor;
+use crate::modules::corporate::billing::service::{IssueRequest, issue_in_tx, issued_event};
 use crate::modules::corporate::error::CorporateError;
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
@@ -47,6 +56,7 @@ use foundation::{Clock, CorrelationId, Idr, Uuid, new_id};
 use observability::security::{self, AccessDenial};
 use sqlx::{Connection, PgConnection, PgPool};
 use std::net::IpAddr;
+use std::sync::Arc;
 
 /// Pola rute konfirmasi (security log; bukan URL berisi ID).
 pub(super) const CONFIRM_ROUTE: &str = "/v1/corporate/orders";
@@ -459,7 +469,8 @@ fn confirmed_event(
 /// Konfirmasi pesanan oleh HR perusahaan Aktif pemanggil (US-1906 AC2-AC4). Lihat dokumentasi modul.
 pub(super) async fn confirm(
     pool: &PgPool,
-    clock: &dyn Clock,
+    clock: Arc<dyn Clock>,
+    billing: &CorporateBilling,
     scope: &CorporateScope,
     input: &ConfirmInput<'_>,
 ) -> Result<ConfirmOutcome, CorporateError> {
@@ -469,6 +480,12 @@ pub(super) async fn confirm(
     if let Some(outcome) = replay(pool, scope, quote_id, &request).await? {
         return Ok(outcome);
     }
+    // KEPUTUSAN-1321: tanpa rekening tujuan tidak ada invoice, jadi tidak ada pesanan (US-1906 AC2).
+    if billing.account().is_none() {
+        return Err(CorporateError::BillingInactive);
+    }
+    let billing = billing.clone();
+    let work_clock = Arc::clone(&clock);
     let client_id = scope.corporate_client_id();
     let account_id = scope.account_id();
     let tx_actor = actor(scope)?;
@@ -479,7 +496,7 @@ pub(super) async fn confirm(
     );
     let quote_version = input.quote_version.to_string();
     let tx_request = request.clone();
-    let result = in_audited_tx(pool, clock, move |conn| {
+    let result = in_audited_tx(pool, clock.as_ref(), move |conn| {
         Box::pin(async move {
             let (order_id, q) = confirm_in_tx(
                 conn,
@@ -491,8 +508,22 @@ pub(super) async fn confirm(
                 correlation_id,
             )
             .await?;
-            let event = confirmed_event(
-                tx_actor,
+            let invoice = issue_in_tx(
+                &mut *conn,
+                &billing,
+                work_clock.as_ref(),
+                &IssueRequest {
+                    corporate_client_id: client_id,
+                    corporate_order_id: order_id,
+                    replaces_invoice_id: None,
+                    actor: InvoiceActor::CorporateAdmin(account_id),
+                    correlation_id,
+                },
+                CONFIRM_ROUTE,
+            )
+            .await?;
+            let order_event = confirmed_event(
+                tx_actor.clone(),
                 &context,
                 client_id,
                 order_id,
@@ -500,7 +531,8 @@ pub(super) async fn confirm(
                 &tx_request,
                 &q,
             )?;
-            Ok((order_id, vec![event]))
+            let invoice_event = issued_event(tx_actor, &context, client_id, &invoice)?;
+            Ok((order_id, vec![order_event, invoice_event]))
         })
     })
     .await;

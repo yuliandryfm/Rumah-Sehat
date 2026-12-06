@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.service_name, l.billed_participants, l.unit_price_idr, l.subtotal_idr, l.tax_treatment, l.tax_rate_bp, l.tax_idr, l.total_idr FROM app.corporate_order_price_lock l JOIN app.corporate_order o ON o.id = l.corporate_order_id WHERE l.corporate_order_id = $1 AND o.corporate_client_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "service_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "service_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "billed_participants",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "billed_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "unit_price_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "unit_price_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "subtotal_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "subtotal_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "tax_treatment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "tax_treatment"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "tax_rate_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "tax_rate_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "tax_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "tax_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "total_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1b2f1a95c4a40b6c95422ee51ea46c38b43c1b009eb5a05c69aeb60a80afad3b"
+}

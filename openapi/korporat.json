@@ -1853,6 +1853,16 @@
           }
         }
       },
+      "CorporateInvoiceStatusDto": {
+        "type": "string",
+        "description": "Status invoice B2B (UP-80).",
+        "enum": [
+          "issued",
+          "paid",
+          "overdue",
+          "cancelled"
+        ]
+      },
       "CorporateNameValueDto": {
         "type": "object",
         "description": "Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah\n(rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).",
@@ -1951,6 +1961,17 @@
             "type": "string",
             "format": "date-time"
           },
+          "invoice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateOrderInvoiceDto",
+                "description": "Invoice berlaku pesanan (terbit saat konfirmasi; setelah koreksi, invoice pengganti). Kosong hanya untuk pesanan\nlama sebelum penagihan aktif (US-1906 AC2, US-1909 AC1)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "location_kind": {
             "$ref": "#/components/schemas/CorporateOrderLocationDto"
           },
@@ -2026,6 +2047,51 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateOrderInvoiceDto": {
+        "type": "object",
+        "description": "Invoice berlaku pesanan (US-1909 AC1 sebagian; rincian, rekening, dan unduhan di halaman Tagihan, Paket 5b).",
+        "required": [
+          "b2b_invoice_id",
+          "invoice_number",
+          "status",
+          "issue_date",
+          "due_date",
+          "total_idr"
+        ],
+        "properties": {
+          "b2b_invoice_id": {
+            "type": "string",
+            "description": "ID invoice (UUID).",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Jatuh tempo (WIB), berlaku sampai akhir hari itu.",
+            "example": "2026-12-20"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Nomor invoice; dipakai sebagai berita transfer.",
+            "example": "IV-261206-7K3QXP"
+          },
+          "issue_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal terbit (WIB).",
+            "example": "2026-12-06"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateInvoiceStatusDto"
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total tagihan dalam Rupiah (sama dengan total harga terkunci).",
+            "example": 3052500
           }
         }
       },

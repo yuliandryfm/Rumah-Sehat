@@ -119,6 +119,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3121": { http: 409, message: "Jumlah peserta melebihi maksimal paket. Hubungi kami untuk pesanan dengan peserta lebih banyak" },
   "3122": { http: 409, message: "Pesanan belum dapat dibuat karena tarif pajak belum diatur. Hubungi kami" },
   "3123": { http: 409, message: "Harga atau ketersediaan paket berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang" },
+  "3124": { http: 409, message: "Penagihan korporat belum aktif sehingga pesanan belum dapat dikonfirmasi. Hubungi kami" },
   "3201": { http: 409, message: "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan" },
   "3202": { http: 409, message: "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda." },
   "3203": { http: 409, message: "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable." },

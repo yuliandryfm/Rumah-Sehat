@@ -6,6 +6,7 @@ use super::confirm::QuoteView;
 use super::domain::{CorporateOrderStatus, LocationKind};
 use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderView};
 use crate::modules::catalog::api::{PackageKind, TaxTreatment};
+use crate::modules::corporate::billing::dto::CorporateOrderInvoiceDto;
 use crate::modules::corporate::error::CorporateError;
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
@@ -138,6 +139,9 @@ pub(super) struct CorporateOrderDetailDto {
     participant_count: i32,
     /// Harga yang dikunci saat HR mengonfirmasi (AB-81). Selalu ada untuk pesanan yang dibuat lewat konfirmasi.
     price: Option<CorporateOrderLockedPriceDto>,
+    /// Invoice berlaku pesanan (terbit saat konfirmasi; setelah koreksi, invoice pengganti). Kosong hanya untuk pesanan
+    /// lama sebelum penagihan aktif (US-1906 AC2, US-1909 AC1).
+    invoice: Option<CorporateOrderInvoiceDto>,
     /// Linimasa status, terlama dulu.
     status_history: Vec<CorporateOrderStatusChangeDto>,
 }
@@ -324,6 +328,10 @@ impl CorporateOrderDetailDto {
             price: v
                 .price
                 .map(CorporateOrderLockedPriceDto::from_view)
+                .transpose()?,
+            invoice: v
+                .invoice
+                .map(CorporateOrderInvoiceDto::from_view)
                 .transpose()?,
             status_history: v
                 .history

@@ -3921,6 +3921,143 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/replacement": {
+      "post": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "Membatalkan invoice B2B dan menerbitkan invoice pengganti dalam satu transaksi (US-1909 AC2). Hanya invoice Terbit\natau Lewat jatuh tempo (tanpa alokasi pembayaran). Nominal pengganti dari harga terkunci yang sama; data perusahaan\ndan rekening tujuan disalin ulang; jatuh tempo dihitung dari tanggal terbit pengganti; HR menerima email\npemberitahuan. Baris invoice lama tidak diubah.",
+        "operationId": "corporate_invoice_replace",
+        "parameters": [
+          {
+            "name": "b2b_invoice_id",
+            "in": "path",
+            "description": "ID invoice yang dibatalkan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceReplacementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Invoice lama dibatalkan dan invoice pengganti terbit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceReplacementEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invoice tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan pembatalan tidak valid atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-verification-reasons": {
       "get": {
         "tags": [
@@ -7192,6 +7329,16 @@
           }
         }
       },
+      "CorporateInvoiceStatusDto": {
+        "type": "string",
+        "description": "Status invoice B2B (UP-80).",
+        "enum": [
+          "issued",
+          "paid",
+          "overdue",
+          "cancelled"
+        ]
+      },
       "CorporateStatusDto": {
         "type": "string",
         "description": "Status perusahaan.",
@@ -7734,6 +7881,91 @@
             "example": 204800,
             "maximum": 5242880,
             "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "InvoiceCancelReasonDto": {
+        "type": "string",
+        "description": "Alasan pembatalan invoice (KEPUTUSAN-1326).",
+        "enum": [
+          "company_data_correction",
+          "bank_account_change",
+          "other"
+        ]
+      },
+      "InvoiceReplacementDto": {
+        "type": "object",
+        "description": "Invoice pengganti yang terbit.",
+        "required": [
+          "cancelled_invoice_id",
+          "b2b_invoice_id",
+          "invoice_number",
+          "status",
+          "issue_date",
+          "due_date",
+          "total_idr"
+        ],
+        "properties": {
+          "b2b_invoice_id": {
+            "type": "string",
+            "description": "ID invoice pengganti.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8058"
+          },
+          "cancelled_invoice_id": {
+            "type": "string",
+            "description": "ID invoice yang dibatalkan.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-20"
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "IV-261206-7K3QXP"
+          },
+          "issue_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateInvoiceStatusDto"
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 3052500
+          }
+        }
+      },
+      "InvoiceReplacementEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons invoice pengganti.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/InvoiceReplacementDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "InvoiceReplacementRequest": {
+        "type": "object",
+        "description": "Permintaan pembatalan invoice dan penerbitan pengganti.",
+        "required": [
+          "reason_code"
+        ],
+        "properties": {
+          "reason_code": {
+            "$ref": "#/components/schemas/InvoiceCancelReasonDto"
           }
         },
         "additionalProperties": false
@@ -9538,6 +9770,10 @@
     {
       "name": "corporate-access-recovery",
       "description": "Pemulihan akses HR oleh Layanan Pelanggan dan Verifikator (ADR-032 butir 7.3)"
+    },
+    {
+      "name": "corporate-invoices",
+      "description": "Invoice B2B korporat: pembatalan dan invoice pengganti oleh Keuangan (US-1909 AC2, CR-047 Paket 5a)"
     },
     {
       "name": "service-catalog",

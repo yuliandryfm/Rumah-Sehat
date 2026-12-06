@@ -1135,6 +1135,14 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         Some(email_quota),
     ));
     let state = state.with_admin_accounts(admin_accounts);
+    // CR-047 Paket 5a (KEPUTUSAN-1321): tanpa rekening tujuan penagihan korporat tidak aktif. Hanya status dan jangka
+    // yang dicatat, tidak pernah nilai rekening.
+    tracing::info!(
+        active = config.corporate_billing.account().is_some(),
+        payment_term_days = config.corporate_billing.payment_term_days(),
+        "corporate_billing_loaded"
+    );
+    let state = state.with_corporate_billing(config.corporate_billing.clone());
     let state = match audit_reader {
         Some(reader) => state.with_audit_log(reader),
         None => state,

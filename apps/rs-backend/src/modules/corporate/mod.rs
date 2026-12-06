@@ -17,11 +17,13 @@
 //! `/backoffice/v1/corporate-access-recovery-requests`): antrean, detail, catat, ambil, verifikasi J1/J3, bukti
 //! kewenangan, setujui, tolak, tutup penyalahgunaan, batal.
 //! CR-047 Paket 2 (D4, KEPUTUSAN-1161): submodul `order/` pesanan korporat (`/v1/corporate/orders*`, status UP-80 lewat
-//! `status_flow`); submodul `billing/` (invoice B2B) dibuat Paket 5.
+//! `status_flow`); submodul `billing/` (invoice B2B) dibuat Paket 5a: terbit di transaksi konfirmasi, pembatalan +
+//! pengganti oleh Keuangan (`/backoffice/v1/corporate-invoices/*`).
 
 mod admin_create;
 mod admin_create_http;
 pub mod api;
+mod billing;
 mod correction;
 mod documents;
 mod documents_http;
@@ -72,4 +74,5 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
     http::router()
         .merge(admin_create_http::router())
         .merge(recovery_staff_http::router())
+        .merge(billing::backoffice_router())
 }

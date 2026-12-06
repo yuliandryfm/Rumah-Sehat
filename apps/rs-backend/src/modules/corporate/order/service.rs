@@ -12,6 +12,7 @@ use super::repo::{self, OrderActor, OrderRepoError, OrderRow, OrderStatusStore};
 use crate::modules::catalog::api::{
     self as catalog, CatalogError, OfferLabel, PackageKind, TaxTreatment,
 };
+use crate::modules::corporate::billing::service::{self as billing, CurrentInvoiceView};
 use crate::modules::corporate::domain::QueueCursor;
 use crate::modules::corporate::error::CorporateError;
 use authz::{CorporateClientStatus, CorporateScope, corporate_object};
@@ -65,6 +66,8 @@ pub(super) struct LockedPriceView {
 pub(super) struct OrderDetailView {
     pub(super) order: OrderView,
     pub(super) price: Option<LockedPriceView>,
+    /// Invoice berlaku (CR-047 Paket 5a).
+    pub(super) invoice: Option<CurrentInvoiceView>,
     pub(super) history: Vec<HistoryView>,
 }
 
@@ -232,6 +235,7 @@ pub(super) async fn detail(
             })
         })
         .transpose()?;
+    let invoice = billing::current_invoice(pool, client_id, order_id).await?;
     let labels = labels(pool, std::slice::from_ref(&row)).await?;
     let mut order = to_view(row, &labels)?;
     // Status dari riwayat yang sama dengan linimasa (review DBA C9): kepala detail dan langkah terakhir linimasa tidak
@@ -243,6 +247,7 @@ pub(super) async fn detail(
     Ok(OrderDetailView {
         order,
         price,
+        invoice,
         history,
     })
 }

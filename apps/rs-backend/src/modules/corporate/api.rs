@@ -23,6 +23,12 @@ use std::fmt;
 use time::OffsetDateTime;
 
 pub use super::admin_create::{CreatedCorporateClientView, NewCorporateClientInput};
+/// Konfigurasi penagihan korporat (CR-047 Paket 5a): rekening tujuan invoice dan jangka jatuh tempo; tanpa rekening =
+/// penagihan tidak aktif (konfirmasi pesanan `409` `3124`, KEPUTUSAN-1321).
+pub use super::billing::config::{
+    BankAccount, BankAccountError, CorporateBilling, DEFAULT_PAYMENT_TERM_DAYS,
+    MAX_PAYMENT_TERM_DAYS,
+};
 pub use super::correction::CompanyCorrectionInput;
 pub use super::domain::QueueCursor;
 pub use super::error::CorporateError;
