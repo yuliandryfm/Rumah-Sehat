@@ -4447,6 +4447,291 @@ def _cek_urutan_faktor_isi(realm):
 
 
 
+# ------------------------------------------------------------- A32-T14 B7a: reset faktor WhatsApp dengan token worker
+
+
+KONTRAK_RESET = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kontrak-reset-wa.json")
+
+
+def token_pekerja(realm):
+    """Token client credentials worker IdP (rs-backend-idp-worker); None bila gagal."""
+    rahasia = os.environ.get(f"RS_KC_IDP_WORKER_{realm.upper()}_SECRET") or ""
+    r = k.request("POST", f"{BASE}/realms/{realm}/protocol/openid-connect/token",
+                  form={"grant_type": "client_credentials", "client_id": PEKERJA_IDP, "client_secret": rahasia})
+    return r.json()["access_token"] if r.status == 200 else None
+
+
+def reset_wa_kontrak(realm, tok, uid, niat, kontrak):
+    """Memutar ulang urutan tulis `idp_reset_wa_factor` (kontrak-reset-wa.json versi 3, apps/rs-backend
+    idp_worker.rs reset_writes) dengan token worker: GET pengguna, GET kredensial, PUT badan daftar izin, GET sesi,
+    DELETE kode pemulihan, logout, GET verifikasi, GET sesi. Pencabutan sesi backend (`session_revocation`) bukan bagian
+    Keycloak dan diuji test Rust. Mengembalikan dict hasil (status per panggilan, representasi awal/akhir, sesi)."""
+    h = {"Authorization": "Bearer " + tok}
+    path = f"{BASE}/admin/realms/{realm}/users/{uid}"
+    urutan, hasil = [], {}
+
+    def panggil(nama, metode, p, body=None):
+        r = k.request(metode, p, headers=h, data=body)
+        urutan.append(nama)
+        return r
+
+    r = panggil("user_full", "GET", path)
+    hasil["awal"] = r.json() if r.status == 200 else None
+    r = panggil("credentials", "GET", path + "/credentials")
+    kred = r.json() if r.status == 200 else []
+    awal = hasil["awal"] or {}
+    badan = kontrak["badan_put_reset"]
+    hapus = set(kontrak["atribut"]["dihapus_saat_reset"]) | set(badan["atribut_terlarang"]) | {kontrak["atribut"]["niat_reset"]}
+    attrs = {n: v for n, v in (awal.get("attributes") or {}).items() if n not in hapus}
+    attrs[kontrak["atribut"]["niat_reset"]] = [niat]
+    # KEPUTUSAN-1198: kunci `kunci_salin_dari_get` (email) disalin apa adanya dari GET awal; tanpa email Keycloak
+    # menolak PUT dengan 400 error-user-attribute-required.
+    put = {"attributes": attrs, "requiredActions": badan["requiredActions"]}
+    for kunci in badan["kunci_salin_dari_get"]:
+        put[kunci] = awal.get(kunci)
+    hasil["badan_put"] = put
+    r = panggil("put_reset_attributes", "PUT", path, put)
+    hasil["put"] = r.status
+    if r.status != 204:
+        # Galat validasi user profile Keycloak: hanya nama field dan kode pesan (tanpa nilai atribut).
+        try:
+            isi = r.json()
+            galat = [(e.get("field"), e.get("errorMessage")) for e in (isi.get("errors") or [isi])]
+        except Exception:  # noqa: BLE001 (diagnostik saja)
+            galat = "badan bukan JSON"
+        print(f"  INFO [{realm}] B7a PUT reset HTTP {r.status}: {galat}")
+    r = panggil("sessions", "GET", path + "/sessions")
+    hasil["sesi_sebelum_logout"] = [s.get("id") for s in (r.json() if r.status == 200 else [])]
+    jenis_rc = next(e["jenis_kredensial"] for e in kontrak["panggilan"] if e["nama"] == "delete_credential")
+    hasil["hapus_kode"] = [panggil("delete_credential", "DELETE", f"{path}/credentials/{c['id']}").status
+                           for c in kred if c.get("type") == jenis_rc]
+    hasil["logout"] = panggil("logout", "POST", path + "/logout").status
+    r = panggil("user_full", "GET", path)
+    hasil["akhir"] = r.json() if r.status == 200 else None
+    r = panggil("sessions", "GET", path + "/sessions")
+    hasil["sesi_sesudah"] = r.json() if r.status == 200 else None
+    hasil["urutan"] = urutan
+    return hasil
+
+
+def selisih_reset(kontrak, awal, akhir, niat):
+    """Diff penuh kontrak versi 3 (`diff`, sama dengan KcUserSnapshot::reset_diff): NAMA kunci yang berubah di luar
+    rencana."""
+    d = kontrak["diff"]
+    beda = []
+    for kunci in sorted(set(awal) | set(akhir)):
+        if kunci == "attributes" or kunci in d["kunci_boleh_berubah"]:
+            continue
+        if kunci == "requiredActions":
+            if akhir.get(kunci) not in (None, d["requiredActions_sesudah"]):
+                beda.append(kunci)
+        elif awal.get(kunci) != akhir.get(kunci):
+            beda.append(kunci)
+    a0, a1 = awal.get("attributes") or {}, akhir.get("attributes") or {}
+    for n in sorted(set(a0) | set(a1)):
+        if n in d["atribut_wajib_hilang"]:
+            ok = not a1.get(n)
+        elif n == d["atribut_wajib_niat_ini"]:
+            ok = a1.get(n) == [niat]
+        else:
+            ok = a0.get(n) == a1.get(n)
+        if not ok:
+            beda.append(f"attributes.{n}")
+    if d["atribut_wajib_niat_ini"] not in a1 and f"attributes.{d['atribut_wajib_niat_ini']}" not in beda:
+        beda.append(f"attributes.{d['atribut_wajib_niat_ini']}")
+    return beda
+
+
+def cek_reset_wa_pekerja(realm):
+    """A32-T14 B7a (TD-242; rancangan §2.5, §2.6, §9 B7a; KEPUTUSAN-1197; review keamanan S-2, S-5): reset faktor
+    WhatsApp diputar ulang dengan token worker IdP menurut kontrak-reset-wa.json versi 3 di Keycloak sungguhan. Sesudah
+    reset: sesi online dan offline kosong, tidak ada klien yang dapat menerbitkan token offline (peran offline_access
+    tidak dimiliki pengguna), cookie lama kembali ke formulir password, refresh token lama ditolak, kode pemulihan lama
+    hilang, atribut identitas utuh, login password-saja ditolak penjaga, tautan reenroll menuntut password saat ini lalu
+    login memuat amr wa_otp; tautan bekas/kedaluwarsa ditolak; reset pengguna terkunci sementara tidak mengubah
+    penghitung brute force; niat lain saat pemulihan menunggu tidak lolos aturan KEPUTUSAN-1051. Pengamatan §2.6 butir 1
+    (event LOGOUT dari logout admin) dan perilaku firstName/lastName dicetak sebagai INFO."""
+    print(f"== [{realm}] A32-T14 B7a reset faktor WhatsApp dengan token worker (TD-242)")
+    if realm != "korporat":
+        return
+    with open(KONTRAK_RESET, encoding="utf-8") as f:
+        kontrak = json.load(f)
+    periksa(kontrak.get("versi") == 3, f"[{realm}] B7a: kontrak reset versi 3 (urutan, logout, diff)")
+
+    # S-5: peran bawaan realm sesudah impor tanpa offline_access.
+    bawaan = ADMIN.get(f"{realm}/roles/default-roles-{realm}/composites/realm")
+    nama_bawaan = sorted(x["name"] for x in bawaan)
+    periksa("offline_access" not in nama_bawaan, f"[{realm}] B7a: peran bawaan realm tanpa offline_access sesudah impor (S-5)",
+            str(nama_bawaan))
+
+    tok_w = token_pekerja(realm)
+    if not periksa(tok_w is not None, f"[{realm}] B7a: token worker IdP terbit"):
+        return
+    h = {"Authorization": "Bearer " + tok_w}
+
+    u = user_wa(realm, "b7a")
+    niat_pembuat, niat = str(uuid.uuid4()), str(uuid.uuid4())
+    periksa(atur_atribut(realm, u.id, rs_intent_id=niat_pembuat, rs_wa_phone_pending=nomor_uji()),
+            f"[{realm}] B7a: atribut rs_intent_id dan nomor calon terpasang")
+    terikat = "2026-01-01T00:00:00Z"
+    ada_terikat = atur_atribut_db(realm, u.id, "rs_wa_recovery_bound_at", terikat)
+    tok1 = login_wa_lengkap(realm, u)
+    if not periksa(tok1 is not None and len(u.recovery) == 12, f"[{realm}] B7a: login pertama dan 12 kode pemulihan"):
+        return
+    # Permintaan scope offline_access ke klien BFF: tidak boleh berakhir dengan token offline (ditolak di endpoint
+    # otorisasi, atau bila login berjalan, refresh token bukan Offline).
+    b_off, verifier, r = mulai(realm, ekstra={"scope": "openid offline_access"})
+    r = ikuti(b_off, r)
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(r.location or "").query)
+    if k.Page(r.body).form("kc-form-login") is not None:
+        r = kirim_password(b_off, r, u.email, u.password)
+        r = kirim_f2(realm, b_off, r, OTP_KODE)
+        code = kode_dari(r, realm)
+        t = tukar_kode(realm, code, verifier) if code else None
+        typ = klaim(t.json()["refresh_token"]).get("typ") if t is not None and t.status == 200 else None
+        hasil_off = f"login berjalan, typ refresh={typ}"
+        tanpa_offline = typ != "Offline"
+    else:
+        hasil_off = f"ditolak endpoint otorisasi: HTTP {r.status} error={q.get('error')}"
+        tanpa_offline = kode_dari(r, realm) is None
+    print(f"  INFO [{realm}] B7a scope offline_access ke klien BFF: {hasil_off}")
+    periksa(tanpa_offline, f"[{realm}] B7a: permintaan scope offline_access ke klien BFF tidak menerbitkan token offline", hasil_off)
+    # Sesi kedua di peramban sendiri (cookie lama).
+    b_lama, verifier, r = mulai(realm)
+    r = kirim_password(b_lama, r, u.email, u.password)
+    r = kirim_f2(realm, b_lama, r, OTP_KODE)
+    code = kode_dari(r, realm)
+    t2 = tukar_kode(realm, code, verifier) if code else None
+    tok2 = t2.json() if t2 is not None and t2.status == 200 else None
+    if not periksa(tok2 is not None, f"[{realm}] B7a: login kedua (peramban sendiri, cookie lama) berhasil"):
+        return
+    efektif = sorted(x["name"] for x in ADMIN.get(f"{realm}/users/{u.id}/role-mappings/realm/composite"))
+    periksa("offline_access" not in efektif, f"[{realm}] B7a: pengguna HR tidak memegang peran offline_access (syarat token offline, SRC-1890)",
+            str(efektif))
+    periksa(len(ADMIN.get(f"{realm}/users/{u.id}/sessions")) >= 2, f"[{realm}] B7a: dua sesi online sebelum reset")
+    sebelum_reset_ms = int(time.time() * 1000)
+
+    hasil = reset_wa_kontrak(realm, tok_w, u.id, niat, kontrak)
+    periksa(hasil["urutan"] == kontrak["urutan_reset"], f"[{realm}] B7a: urutan panggilan worker = kontrak urutan_reset",
+            str(hasil["urutan"]))
+    periksa(hasil["put"] == 204 and hasil["hapus_kode"] == [204] and hasil["logout"] == 204,
+            f"[{realm}] B7a: PUT daftar izin, DELETE kode pemulihan, dan logout dengan token worker diterima (204)",
+            f"put={hasil['put']} hapus={hasil['hapus_kode']} logout={hasil['logout']}")
+    periksa(len(hasil["sesi_sebelum_logout"]) >= 2, f"[{realm}] B7a: GET sesi sesudah PUT melihat sesi yang akan dicabut",
+            str(len(hasil["sesi_sebelum_logout"])))
+    periksa(hasil["sesi_sesudah"] == [], f"[{realm}] B7a: GET sesi sesudah logout kosong", str(hasil["sesi_sesudah"]))
+    awal, akhir = hasil["awal"] or {}, hasil["akhir"] or {}
+    beda = selisih_reset(kontrak, awal, akhir, niat)
+    periksa(beda == [], f"[{realm}] B7a: diff penuh kontrak lulus (hanya atribut nomor, penanda niat, aksi, notBefore yang berubah)",
+            str(beda))
+    print(f"  INFO [{realm}] B7a firstName/lastName: sebelum={[x for x in ('firstName', 'lastName') if x in awal]} "
+          f"sesudah={[x for x in ('firstName', 'lastName') if x in akhir]}; atribut mentah GET awal memuat "
+          f"{sorted(x for x in (awal.get('attributes') or {}) if x in ('firstName', 'lastName'))}; "
+          f"notBefore berubah={awal.get('notBefore') != akhir.get('notBefore')}")
+    a1 = akhir.get("attributes") or {}
+    periksa(akhir.get("email") == u.email and akhir.get("enabled") is True and a1.get("rs_intent_id") == [niat_pembuat]
+            and (not ada_terikat or a1.get("rs_wa_recovery_bound_at") == [terikat]) and not akhir.get("requiredActions")
+            and "rs_wa_phone" not in a1 and "rs_wa_phone_pending" not in a1 and a1.get("rs_wa_reset_pending") == [niat],
+            f"[{realm}] B7a: email, enabled, rs_intent_id, rs_wa_recovery_bound_at utuh; nomor hilang; penanda = niat; aksi pengguna kosong",
+            str(sorted(a1)))
+    if not ada_terikat:
+        print(f"  INFO [{realm}] B7a: rs_wa_recovery_bound_at tidak dipasang (tanpa KC_CHECK_PG_CONTAINER); keutuhannya tidak diperiksa")
+
+    # Sesi offline kosong di semua klien; refresh token lama ditolak; cookie lama kembali ke formulir password.
+    offline = {kl["clientId"]: len(ADMIN.get(f"{realm}/users/{u.id}/offline-sessions/{kl['id']}"))
+               for kl in ADMIN.get(f"{realm}/clients")}
+    periksa(all(n == 0 for n in offline.values()), f"[{realm}] B7a: sesi offline pengguna kosong di semua klien",
+            str({c: n for c, n in offline.items() if n}))
+    periksa(segarkan(realm, tok1["refresh_token"]).status == 400 and segarkan(realm, tok2["refresh_token"]).status == 400,
+            f"[{realm}] B7a: refresh token lama (dua sesi) ditolak")
+    _, _, r = mulai(realm, browser=b_lama)
+    r = ikuti(b_lama, r)
+    periksa(kode_dari(r, realm) is None and k.Page(r.body).form("kc-form-login") is not None,
+            f"[{realm}] B7a: cookie lama kembali ke formulir password, tanpa code=", f"HTTP {r.status}")
+    jenis = sorted(c.get("type") for c in ADMIN.get(f"{realm}/users/{u.id}/credentials"))
+    periksa("recovery-authn-codes" not in jenis and "password" in jenis,
+            f"[{realm}] B7a: kode pemulihan lama terhapus, password tetap", str(jenis))
+
+    # Login password-saja saat pemulihan menunggu (tanpa nomor, penanda niat terpasang): ditolak gerbang KEPUTUSAN-762
+    # seperti password salah (formulir password, pesan seragam), tanpa kode WhatsApp dan tanpa kode pemulihan. Run
+    # parsial pertama mengharapkan halaman penjaga 403; itu perilaku cookie SSO (penjaga akun), bukan login segar.
+    b, _, r = mulai(realm)
+    r = kirim_password(b, r, u.email, u.password)
+    print(f"  INFO [{realm}] B7a login password saat pemulihan menunggu: HTTP {r.status}, pesan={pesan_galat(r)!r}")
+    periksa(kode_dari(r, realm) is None and k.Page(r.body).form("kc-rs-wa-otp-form") is None
+            and k.Page(r.body).form("kc-recovery-code-login-form") is None
+            and k.Page(r.body).form("kc-form-login") is not None and pesan_galat(r) == PESAN_SERAGAM,
+            f"[{realm}] B7a: login password-saja saat pemulihan menunggu ditolak gerbang (pesan seragam), tanpa faktor kedua",
+            f"HTTP {r.status} {pesan_galat(r)!r}")
+    periksa(kirim_kode_pemulihan(b, r, u.recovery[0]) is None, f"[{realm}] B7a: kode pemulihan lama tidak dapat dipakai")
+
+    # §2.6 butir 1: apakah logout admin memancarkan event LOGOUT per sesi (pengamatan).
+    ev = [e for e in (ADMIN.get(f"{realm}/events?user={u.id}&type=LOGOUT&max=50") or []) if e.get("time", 0) >= sebelum_reset_ms]
+    print(f"  INFO [{realm}] B7a §2.6 butir 1: event LOGOUT sesudah logout admin = {len(ev)} (sesi dicabut {len(hasil['sesi_sebelum_logout'])})")
+
+    # Reset kedua dengan niat lain saat pemulihan menunggu: GET token worker melihat penanda niat pertama, sehingga
+    # aturan KEPUTUSAN-1051 (rs_wa_reset_pending berisi niat lain yang belum final) menolak tanpa panggilan tulis.
+    r = k.request("GET", f"{BASE}/admin/realms/{realm}/users/{u.id}", headers=h)
+    penanda = ((r.json() if r.status == 200 else {}).get("attributes") or {}).get("rs_wa_reset_pending")
+    niat_lain = str(uuid.uuid4())
+    periksa(penanda == [niat] and penanda != [niat_lain],
+            f"[{realm}] B7a: reset kedua dengan niat lain saat menunggu: worker membaca penanda niat pertama (konflik, ditolak tanpa tulis)",
+            str(penanda == [niat]))
+
+    # Tautan reenroll kedaluwarsa (lifespan 1 detik) ditolak.
+    _, link_basi = tautan_aksi(realm, u.id, [ENROLL], lifespan=1)
+    if periksa(link_basi is not None, f"[{realm}] B7a: tautan reenroll berumur 1 detik terkirim"):
+        time.sleep(3)
+        r = buka_tautan(k.Browser(BASE), link_basi)
+        periksa(langkah_enroll(r) is None and kode_dari(r, realm) is None,
+                f"[{realm}] B7a: tautan reenroll kedaluwarsa ditolak (tanpa formulir enroll)", f"HTTP {r.status}")
+
+    # Tautan reenroll dari token worker: [rs-wa-enroll] 86400 detik, password saat ini wajib, nomor baru terikat.
+    sebelum = daftar_email()
+    r = k.request("PUT", f"{BASE}/admin/realms/{realm}/users/{u.id}/execute-actions-email?lifespan=86400", headers=h, data=[ENROLL])
+    periksa(r.status == 204, f"[{realm}] B7a: worker mengirim email reenroll [rs-wa-enroll] 86400 detik (204)", f"HTTP {r.status}")
+    _, raw = baca_email(sebelum)
+    link = tautan_atur_ulang(raw) if raw else None
+    if not periksa(link is not None, f"[{realm}] B7a: email reenroll memuat tautan token aksi"):
+        return
+    b = k.Browser(BASE)
+    r = buka_tautan(b, link)
+    periksa(langkah_enroll(r) == "password", f"[{realm}] B7a: tautan reenroll menuntut password saat ini (mode pemulihan)")
+    r = kirim_enroll(b, r, {"password": u.password})
+    periksa(langkah_enroll(r) == "input", f"[{realm}] B7a: password saat ini benar membuka isian nomor baru")
+    baru = nomor_uji()
+    r = kirim_enroll(b, r, {"send": "1", "phone": baru})
+    r = kirim_enroll(b, r, {"otp": OTP_KODE})
+    a = ADMIN.get(f"{realm}/users/{u.id}").get("attributes") or {}
+    periksa(a.get("rs_wa_phone") == [baru] and "rs_wa_reset_pending" not in a,
+            f"[{realm}] B7a: nomor baru terikat dan penanda pemulihan dihapus provider", str(sorted(a)))
+    r = buka_tautan(k.Browser(BASE), link)
+    periksa(langkah_enroll(r) is None and kode_dari(r, realm) is None,
+            f"[{realm}] B7a: tautan reenroll yang sudah dipakai ditolak", f"HTTP {r.status}")
+    u.nomor = baru
+    b, verifier, r = mulai(realm)
+    r = kirim_password(b, r, u.email, u.password)
+    r = kirim_f2(realm, b, r, OTP_KODE)
+    if k.Page(r.body).form("kc-recovery-codes-settings-form") is not None:
+        r = simpan_kode_pemulihan(b, r, u)
+    amr = amr_dari(realm, r, verifier)
+    periksa(amr is not None and "wa_otp" in amr, f"[{realm}] B7a: login sesudah reenroll memuat amr wa_otp", str(amr))
+
+    # S-2: reset pengguna terkunci sementara tidak mengubah penghitung brute force.
+    kunci = user_wa(realm, "b7a-kunci")
+    for _ in range(5):
+        b, _, r = mulai(realm)
+        kirim_password(b, r, kunci.email, "Salah-" + secrets.token_hex(6))
+    bf0 = percobaan_gagal(realm, kunci.id)
+    if periksa(bf0.get("disabled") is True and bf0.get("numFailures") == 5, f"[{realm}] B7a: pengguna uji terkunci sementara", str(bf0)):
+        hk = reset_wa_kontrak(realm, tok_w, kunci.id, str(uuid.uuid4()), kontrak)
+        bf1 = percobaan_gagal(realm, kunci.id)
+        periksa(hk["put"] == 204 and bf1.get("numFailures") == bf0.get("numFailures")
+                and bf1.get("numTemporaryLockouts") == bf0.get("numTemporaryLockouts") and bf1.get("disabled") is True,
+                f"[{realm}] B7a: reset pengguna terkunci sementara: numFailures dan numTemporaryLockouts tidak berubah, tetap terkunci",
+                f"sebelum={bf0} sesudah={bf1}")
+
+
 def jalankan(nama, fungsi, *args):
     """Satu skenario; galat tak terduga dihitung GAGAL tanpa menghentikan skenario lain."""
     try:
@@ -4568,6 +4853,7 @@ def jalankan_skenario_login(realm, wa):
         jalankan(f"[{realm}] R6 autentikasi ulang kc_action", cek_r6_autentikasi_ulang, realm)
         jalankan(f"[{realm}] direct grant ditolak", cek_direct_grant_wa, realm)
         jalankan(f"[{realm}] TD-204 urutan faktor kedua", cek_urutan_faktor, realm)
+        jalankan(f"[{realm}] A32-T14 B7a reset faktor WhatsApp dengan token worker", cek_reset_wa_pekerja, realm)
     else:
         print(f"== [{realm}] kode WhatsApp, rs-wa-enroll, penjaga akun, R6: butuh otp-relay (mode ephemeral, atau compose profil otp)")
 

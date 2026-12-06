@@ -14,6 +14,22 @@ Orkestrator menetapkan tingkat setiap tahap, bagian, atau task di awal, dan menu
 | **T2 Standar** | Fitur bisnis lain, dokumen perencanaan, ADR non-kritis, design guideline, test plan | Satu reviewer yang relevan ditambah fact-check substantif. Catatan non-blokir dicatat dan tidak memicu putaran review baru |
 | **T3 Ringan** | Teks UI, format, merapikan dokumen, catatan perubahan, penomoran register, polesan visual wireframe | Cek mandiri oleh pelaksana ditambah pemeriksaan mesin (lint, `scripts/verify.sh` bila ada). Tanpa putaran review khusus |
 
+## 1a. Pelonggaran review Tahap 8 (KEPUTUSAN-1210)
+
+Berlaku sejak 2026-12-06 untuk paket development Tahap 8 dan menggantikan perlakuan T1 di §1 untuk review per paket. Keamanan mendalam divalidasi di gate fase dan oleh pentester sebelum rilis `[USER]`.
+
+1. Tidak ada review keamanan per paket. Satu review keamanan dijalankan di gate fase, lalu pentester sebelum rilis.
+2. Per paket cukup satu `code-reviewer`, dengan fokus: sesuai AC dan kebutuhan bisnis, logika benar, bebas bug, dan test menguji perilaku (termasuk skenario negatif logika bisnis). Gaya, rumusan dokumen, dan saran tidak dibahas.
+3. Review DBA hanya bila paket membawa file migrasi.
+4. Hanya temuan BLOKIR (bug atau logika salah) yang diperbaiki sebelum merge. Catatan non-blokir dicatat sebagai TD dan tidak memicu putaran baru.
+5. Tanpa re-review setelah perbaikan. Orkestrator memastikan blokir tertutup dan `scripts/verify.sh` hijau, lalu merge.
+6. Dokumen seperlunya: KEPUTUSAN hanya untuk keputusan nyata; tidak ada commit tambahan sekadar mencatat hash.
+7. Gerbang e2e Keycloak manual tidak menahan merge; butirnya dipindah ke checklist pra-rilis untuk pentester.
+
+Cek rujukan register per paket memakai `python3 -I scripts/cek-rujukan.py <basis> [<ujung>]` sebagai pengganti fact-checker per paket; fact-check penuh hanya di gate.
+
+Tetap berlaku tanpa pengecualian: hanya commit hijau (`scripts/verify.sh`), test negatif untuk logika bisnis, tanpa fakta karangan, dan keputusan bisnis dibawa ke user.
+
 ## 2. Kriteria blokir fact-checker
 
 Fact-checker dan reviewer hanya boleh memberi status **blokir** untuk:

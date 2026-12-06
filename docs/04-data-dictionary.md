@@ -394,7 +394,7 @@ Niat penyediaan identitas di Keycloak yang dijalankan worker IdP (ADR-030 butir 
 | origin_intent_id | uuid | ya | FK komposit | — | Niat `create_user` yang ID-nya menjadi atribut Keycloak `rs_intent_id`; wajib tepat untuk `send_activation`, `delete_orphan`, `reconcile`, `send_wa_reenroll` (CHECK; `send_wa_reenroll` sejak `20261205600000`, niat asalnya niat `reset_wa_factor`). FK komposit `(origin_intent_id, account_id)` → `(id, account_id)`: niat asal milik akun yang sama |
 | correlation_id | uuid | tidak | | — | ID korelasi permintaan pemicu; dipakai event audit hasil worker |
 
-Index: `UQ (id, account_id)` (sasaran FK komposit); `ix (account_id, created_at)`; `UQp (origin_intent_id) WHERE operation = 'send_wa_reenroll'` (satu niat daftar ulang per niat asal; migrasi `20261205700000`, KEPUTUSAN-1033, review keamanan K-5); `UQp (account_id) WHERE operation = 'create_user'` (`uqp_idp_intent_account_id_create_user`: satu niat pembuat pengguna per akun, sehingga pengikatan KEPUTUSAN-986 dan alamat pemberitahuan pemulihan tidak dapat dibelokkan lewat niat `create_user` kedua; migrasi `20261205810000`, KEPUTUSAN-1045, review keamanan B3-B4 M-1). Hak: kelas T (rs_app S+I, trigger tolak UPDATE/DELETE/TRUNCATE); pekerja privasi SELECT hanya `id`, `created_at`, `account_id`.
+Index: `UQ (id, account_id)` (sasaran FK komposit); `ix (account_id, created_at)`; `ix (id) WHERE operation = 'reset_wa_factor'` (`ixp_idp_intent_id_reset_wa_factor`, hitungan batas harian A1.8; migrasi `20261206300000`, review DBA D2); `UQp (origin_intent_id) WHERE operation = 'send_wa_reenroll'` (satu niat daftar ulang per niat asal; migrasi `20261205700000`, KEPUTUSAN-1033, review keamanan K-5); `UQp (account_id) WHERE operation = 'create_user'` (`uqp_idp_intent_account_id_create_user`: satu niat pembuat pengguna per akun, sehingga pengikatan KEPUTUSAN-986 dan alamat pemberitahuan pemulihan tidak dapat dibelokkan lewat niat `create_user` kedua; migrasi `20261205810000`, KEPUTUSAN-1045, review keamanan B3-B4 M-1). Hak: kelas T (rs_app S+I, trigger tolak UPDATE/DELETE/TRUNCATE); pekerja privasi SELECT hanya `id`, `created_at`, `account_id`.
 
 #### A1.6 `idp_provisioning_intent_status_event` (R)
 
@@ -403,6 +403,17 @@ Index: `UQ (id, account_id)` (sasaran FK komposit); `ix (account_id, created_at)
 #### A1.7 `idp_provisioning_intent_state` (P)
 
 *STD-P*, FK komposit ke riwayat `(niat, version, status)`. Index `ix (status, updated_at) WHERE status = 'pending'` untuk rekonsiliasi niat yang tertahan (ADR-030 butir 9 (c), langkah 8). Proyeksi maju saja (migrasi `20261205700000`, KEPUTUSAN-1032, review keamanan K-1): trigger `tg_idp_intent_state_forward_only` (BEFORE UPDATE) menolak (23514 `ck_idp_intent_state_forward_only`) penggantian niat, UPDATE dari status terminal, dan `version` yang tidak naik tepat satu, juga bagi pemilik.
+
+#### A1.8 `idp_wa_reset_admission` (T)
+
+Tiket penerimaan batas harian reset faktor WhatsApp lapis IdP (A32-T14 B5b, migrasi `20261206300000`, `[KEPUTUSAN-1191]`, menutup TD-259). Worker IdP menyisipkan satu tiket per niat `reset_wa_factor` di transaksi singkat di bawah `pg_advisory_xact_lock(102, 1)` (physical schema §6.4) bersama hitungan batas, sebelum panggilan Keycloak, hanya bila sakelar tulis worker hidup (`[KEPUTUSAN-1190]`). Hitungan = gabungan niat `succeeded` 24 jam dan tiket 24 jam yang riwayat niatnya belum `rejected`/`failed`; niat yang sudah bertiket adalah lanjutan dan tidak dihitung ulang. Tanpa data pribadi.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-T* (tanpa `created_by`) | | | | | `created_at` selalu jam server (trigger `tg_idp_reset_admission_server_time`, nilai pemanggil diabaikan) supaya tiket tidak dapat dimundurkan keluar jendela 24 jam |
+| intent_id | uuid | tidak | FK→idp_provisioning_intent, UQ | — | Niat reset yang diterima; satu tiket per niat (`uq_idp_reset_admission_intent_id`) |
+
+Hak: kelas T (`rs_app` S, I; trigger tolak UPDATE/DELETE/TRUNCATE). Tiket palsu dari `rs_app` hanya menghabiskan kuota (gagal-tertutup: reset tertunda). Retensi mengikuti TD-241.
 
 ### A2. Pasien, penerima layanan, dan identitas
 

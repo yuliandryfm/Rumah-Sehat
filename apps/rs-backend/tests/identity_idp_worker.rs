@@ -594,7 +594,7 @@ async fn create_user_adopts_after_crash_and_lease_loss_without_duplicates() {
     assert_eq!(events[0]["action_name"], "idp_user_provisioned");
     assert!(!events[0].to_string().contains(&mail));
 
-    // Job diulang setelah hasil tercatat: selesai tanpa panggilan Keycloak.
+    // Job diulang setelah hasil tercatat: ditolak (`intent_replayed`) tanpa panggilan Keycloak.
     let calls_before = env.kc.calls().len();
     enqueue(
         &env.pool,
@@ -618,7 +618,12 @@ async fn create_user_adopts_after_crash_and_lease_loss_without_duplicates() {
             saw_activation = true;
             assert_eq!(out, JobOutcome::Completed(LeaseOutcome::Applied));
         } else {
-            assert_eq!(out, JobOutcome::Succeeded);
+            // Review keamanan B5a L-A (KEPUTUSAN-1193): job untuk niat yang riwayatnya sudah terminal = pemutaran
+            // ulang untuk SEMUA jenis job: gagal `intent_replayed`, niat tidak disentuh, tanpa panggilan Keycloak.
+            assert_eq!(
+                out,
+                JobOutcome::Fail(platform_jobs::ErrorCode::new("intent_replayed").unwrap())
+            );
         }
     }
     assert!(saw_activation);
@@ -1037,7 +1042,7 @@ async fn bound_email_requires_the_creating_intent_binding() {
     let p = env.register(&mail, IntentPurpose::HrInvitation).await;
     let kc = env.provision(&p).await;
     env.cancel_queued_idp_jobs().await;
-    let got = bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+    let got = bound_email(&env.pool, &env.admin.job(&SystemClock, None), p.account_id)
         .await
         .unwrap();
     assert_eq!(got.expose(), &mail);
@@ -1050,7 +1055,7 @@ async fn bound_email_requires_the_creating_intent_binding() {
         .execute(&env.pool)
         .await
         .unwrap();
-    let got = bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+    let got = bound_email(&env.pool, &env.admin.job(&SystemClock, None), p.account_id)
         .await
         .unwrap();
     assert_eq!(got.expose(), &mail);
@@ -1081,7 +1086,7 @@ async fn bound_email_requires_the_creating_intent_binding() {
         .unwrap();
     set_subject(kc_other.clone()).await;
     assert_eq!(
-        bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+        bound_email(&env.pool, &env.admin.job(&SystemClock, None), p.account_id)
             .await
             .err(),
         Some(BoundEmailError::NotBound)
@@ -1100,7 +1105,7 @@ async fn bound_email_requires_the_creating_intent_binding() {
     ] {
         env.kc.edit(&kc, |u| u.attrs = attrs.clone());
         assert_eq!(
-            bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+            bound_email(&env.pool, &env.admin.job(&SystemClock, None), p.account_id)
                 .await
                 .err(),
             Some(BoundEmailError::NotBound),
@@ -1111,7 +1116,7 @@ async fn bound_email_requires_the_creating_intent_binding() {
         u.attrs = vec![p.intent_id.hyphenated().to_string()]
     });
     assert!(
-        bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+        bound_email(&env.pool, &env.admin.job(&SystemClock, None), p.account_id)
             .await
             .is_ok()
     );
@@ -1119,7 +1124,7 @@ async fn bound_email_requires_the_creating_intent_binding() {
     // Keycloak tidak tersedia: Unavailable (dicoba ulang pemanggil), tanpa alamat.
     env.kc.down.store(true, Ordering::SeqCst);
     assert_eq!(
-        bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+        bound_email(&env.pool, &env.admin.job(&SystemClock, None), p.account_id)
             .await
             .err(),
         Some(BoundEmailError::Unavailable)
@@ -1129,7 +1134,7 @@ async fn bound_email_requires_the_creating_intent_binding() {
     // Pengguna Keycloak hilang: Missing. Akun belum disediakan (tanpa idp_subject) dan akun tak dikenal: NotBound.
     env.kc.users.lock().unwrap().retain(|u| u.id != kc);
     assert_eq!(
-        bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+        bound_email(&env.pool, &env.admin.job(&SystemClock, None), p.account_id)
             .await
             .err(),
         Some(BoundEmailError::Missing)
@@ -1139,13 +1144,17 @@ async fn bound_email_requires_the_creating_intent_binding() {
         .await;
     env.cancel_queued_idp_jobs().await;
     assert_eq!(
-        bound_email(&env.pool, &env.admin, pending.account_id, &SystemClock)
-            .await
-            .err(),
+        bound_email(
+            &env.pool,
+            &env.admin.job(&SystemClock, None),
+            pending.account_id
+        )
+        .await
+        .err(),
         Some(BoundEmailError::NotBound)
     );
     assert_eq!(
-        bound_email(&env.pool, &env.admin, new_id(), &SystemClock)
+        bound_email(&env.pool, &env.admin.job(&SystemClock, None), new_id())
             .await
             .err(),
         Some(BoundEmailError::NotBound)
@@ -1203,7 +1212,7 @@ async fn a_second_create_user_intent_cannot_redirect_the_bound_email() {
     .execute(&env.pool)
     .await
     .unwrap();
-    let got = bound_email(&env.pool, &env.admin, p.account_id, &SystemClock)
+    let got = bound_email(&env.pool, &env.admin.job(&SystemClock, None), p.account_id)
         .await
         .unwrap();
     assert_eq!(got.expose(), &mail);

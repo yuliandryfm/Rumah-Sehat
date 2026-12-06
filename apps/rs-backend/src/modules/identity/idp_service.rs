@@ -138,6 +138,60 @@ pub async fn record_intent(
     Ok(id)
 }
 
+/// Niat `send_wa_reenroll` beserta status `pending` dan jobnya, di transaksi hasil reset faktor (rancangan A32-T14
+/// §3.2 "Hasil", KEPUTUSAN-990). Berbeda dari [`record_intent`]: niat reenroll yang sudah ada untuk niat asal yang sama
+/// tidak membatalkan transaksi (`ON CONFLICT ... DO NOTHING`, review keamanan ulang e348cf8 C-1, TD-264); `false` = sudah
+/// ada, tanpa status dan job baru (KEPUTUSAN-1192).
+pub(super) async fn record_reenroll_intent(
+    conn: &mut PgConnection,
+    req: &IntentRequest,
+    clock: &dyn Clock,
+) -> Result<bool, IntentError> {
+    if req.kind != IdpJobKind::SendWaReenroll
+        || !valid_combination(req.kind, req.purpose, req.realm)
+        || req.origin_intent_id.is_none()
+    {
+        return Err(IntentError::InvalidIntent);
+    }
+    let id = new_id();
+    let inserted = idp_repo::insert_reenroll_intent(
+        conn,
+        &NewIntent {
+            id,
+            created_by: req.actor.account_id,
+            account_id: req.account_id,
+            realm: req.realm,
+            kind: req.kind,
+            purpose: req.purpose,
+            origin_intent_id: req.origin_intent_id,
+            correlation_id: req.correlation_id,
+        },
+    )
+    .await?;
+    if !inserted {
+        return Ok(false);
+    }
+    let mut store = IntentStatusStore {
+        conn: &mut *conn,
+        intent_id: id,
+        details: IntentEventDetails {
+            event_id: new_id(),
+            reason_code: None,
+            actor_type: req.actor.actor_type,
+            actor_account_id: req.actor.account_id,
+            correlation_id: req.correlation_id.as_uuid(),
+        },
+    };
+    status_flow::transition(&mut store, &IntentRules, IntentStatus::Pending)
+        .await
+        .map_err(|e| match e {
+            status_flow::TransitionError::Store(r) => IntentError::Repo(r),
+            _ => IntentError::Repo(RepoError::Corrupt),
+        })?;
+    enqueue_intent_job(conn, req.kind, id, clock).await?;
+    Ok(true)
+}
+
 async fn enqueue_intent_job(
     conn: &mut PgConnection,
     kind: IdpJobKind,

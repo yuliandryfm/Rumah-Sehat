@@ -26,16 +26,23 @@
 
 use super::domain::IdpRealm;
 use super::idp_domain::{
-    IdpJobKind, IntentPurpose, IntentRules, IntentStatus, Refusal, ResetGate, WA_RESET_DAILY_LIMIT,
+    IdpJobKind, IntentPurpose, IntentRules, IntentStatus, RECOVERY_CODES_CREDENTIAL,
+    RESET_PENDING_AUDIT_FIELD, Refusal, ResetGate, WA_PHONE_AUDIT_FIELD, WA_RESET_DAILY_LIMIT,
     activation_plan, execution_stale, history_has_terminal, intent_id_from_payload,
-    may_delete_expired, may_delete_orphan, may_send_activation, reset_gate, valid_combination,
+    may_delete_expired, may_delete_orphan, may_send_activation, may_send_reenroll,
+    reenroll_origin_settled, reenroll_plan, reset_gate, valid_combination,
 };
-use super::idp_repo::{self, IntentEventDetails, IntentRow, IntentStatusStore, RepoError};
-use super::idp_service::{IntentActor, IntentError, IntentRequest, record_intent};
-use super::idp_worker_client::{CreateOutcome, IdpAdminCalls, IdpUserAdmin};
+use super::idp_repo::{
+    self, Admission, IntentEventDetails, IntentRow, IntentStatusStore, RepoError,
+};
+use super::idp_service::{
+    IntentActor, IntentError, IntentRequest, record_intent, record_reenroll_intent,
+};
+use super::idp_worker_client::{CreateOutcome, IdpAdminCalls, IdpUserAdmin, KcUserSnapshot};
 use super::keycloak::KeycloakError;
 use super::registration;
 use super::registration_expiry::{FinalizeError, finalize_expired};
+use super::service::{AccountDirectory, record_factor_reset_revocations};
 use crate::modules::corporate::api as corporate;
 use crate::modules::profile::api as profile;
 use audit::{
@@ -72,6 +79,13 @@ static IDP_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("expiry_account_unchanged"),
         FieldRule::value("patient_id"),
         FieldRule::value("care_recipient_id"),
+        // E-04 reset faktor WhatsApp dan email daftar ulang (rancangan A32-T14 §3.2, §3.3, KEPUTUSAN-1196): nama saja.
+        // Kode pemulihan dicatat sebagai `backup_codes`: pustaka audit menolak nama field bertoken `recovery`
+        // (`is_forbidden_field_name`), sehingga nama rancangan `recovery_codes` tidak dapat dipakai (KEPUTUSAN-1196).
+        FieldRule::name_only(WA_PHONE_AUDIT_FIELD),
+        FieldRule::name_only("backup_codes"),
+        FieldRule::name_only(RESET_PENDING_AUDIT_FIELD),
+        FieldRule::name_only("reenroll_email"),
     ],
 );
 
@@ -98,6 +112,10 @@ fn idp_account_policy_records_no_identifier_value() {
         "activation_email",
         "idp_user",
         "delete_reason",
+        WA_PHONE_AUDIT_FIELD,
+        "backup_codes",
+        RESET_PENDING_AUDIT_FIELD,
+        "reenroll_email",
     ] {
         assert!(
             IDP_ACCOUNT_POLICY
@@ -128,15 +146,47 @@ enum Finish {
 
 /// Log batas harian reset lapis IdP (rancangan A32-T14 §11.2, KEPUTUSAN-1051).
 pub const LOG_WA_RESET_DAILY_LIMIT: &str = "idp_wa_reset_daily_limit";
-/// Log B5a: semua prasyarat reset lulus tetapi urutan tulis (B5b) belum ada; job ditunda tanpa panggilan tulis dan
-/// niat tetap `pending` (KEPUTUSAN-1049).
+/// Log sakelar tulis reset mati (KEPUTUSAN-1049, KEPUTUSAN-1190): semua prasyarat reset lulus tetapi worker dirakit
+/// tanpa [`IdpWorker::with_reset_writes`]; job ditunda tanpa panggilan tulis dan niat tetap `pending`.
 pub const LOG_WA_RESET_WRITES_UNAVAILABLE: &str = "idp_wa_reset_writes_unavailable";
-/// Penundaan job reset (batas harian, atau urutan tulis belum ada).
+/// Log sakelar tulis mati untuk `idp_send_wa_reenroll` (KEPUTUSAN-1190): job ditunda tanpa `execute-actions-email`.
+pub const LOG_WA_REENROLL_WRITES_UNAVAILABLE: &str = "idp_wa_reenroll_writes_unavailable";
+/// Security log diff penuh sesudah urutan tulis reset menemukan perubahan di luar rencana (rancangan A32-T14 §2.5
+/// langkah 8, §11.2, review keamanan S-2): job gagal permanen, tanpa penulisan ulang.
+pub const LOG_RESET_LOST_UPDATE: &str = "idp_reset_lost_update";
+/// Security log sesi Keycloak masih ada sesudah logout pada percobaan job ke-[`SESSIONS_REMAINING_ALERT_ATTEMPT`] atau
+/// sesudahnya (rancangan A32-T14 §2.5 langkah 8, §11.2).
+pub const LOG_WA_RESET_SESSIONS_REMAINING: &str = "idp_wa_reset_sessions_remaining";
+/// Percobaan job reset mulai menulis [`LOG_WA_RESET_SESSIONS_REMAINING`].
+pub const SESSIONS_REMAINING_ALERT_ATTEMPT: i16 = 3;
+/// Penundaan job reset/reenroll (batas harian, atau sakelar tulis mati).
 const WA_RESET_DEFER: time::Duration = time::Duration::hours(1);
 
-/// Langkah handler reset faktor: hasil akhir niat, atau tunda job tanpa mengubah niat.
+/// Pengaturan urutan tulis reset faktor WhatsApp (B5b, rancangan A32-T14 §2.5) dan email reenroll (B6). Hanya dipasang
+/// lewat [`IdpWorker::with_reset_writes`]; worker production (`cli.rs`) TIDAK memasangnya sampai prasyarat email
+/// pemilik B8a ada (catatan review gate-1, KEPUTUSAN-1190; arch-check `reset-writes-switch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResetWriteSettings {
+    /// Jeda percobaan ulang cepat `POST users/{id}/logout` di dalam job (rancangan A32-T14 §2.5 langkah 7, review keamanan S-13).
+    pub logout_retry_delays: [Duration; 3],
+}
+
+impl Default for ResetWriteSettings {
+    /// 2, 4, dan 8 detik (total 14 detik = `MAX_IN_JOB_WAIT_SECS`).
+    fn default() -> Self {
+        Self {
+            logout_retry_delays: [
+                Duration::from_secs(2),
+                Duration::from_secs(4),
+                Duration::from_secs(8),
+            ],
+        }
+    }
+}
+
+/// Langkah handler: hasil akhir niat, atau tunda job tanpa mengubah niat.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ResetStep {
+enum Step {
     Finish(Finish),
     Defer(&'static str),
 }
@@ -189,12 +239,15 @@ pub struct IdpWorker {
     admin: Arc<IdpUserAdmin>,
     cfg: WorkerConfig,
     known: Vec<JobType>,
+    reset_writes: Option<ResetWriteSettings>,
+    revocations: Option<Arc<AccountDirectory>>,
 }
 
 impl std::fmt::Debug for IdpWorker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("IdpWorker")
             .field("admin", &self.admin)
+            .field("reset_writes", &self.reset_writes)
             .finish_non_exhaustive()
     }
 }
@@ -215,6 +268,9 @@ fn code(s: &str) -> ErrorCode {
 fn transient_code(e: KeycloakError) -> &'static str {
     match e {
         KeycloakError::Token(_) => "keycloak_auth",
+        // Anggaran panggilan atau sisa sewa habis (review keamanan B3-B4 L-3; catatan review kode B4): dicoba ulang
+        // dengan anggaran baru, tidak disamarkan sebagai Keycloak tidak tersedia.
+        KeycloakError::CallBudget => "idp_call_budget",
         KeycloakError::Json | KeycloakError::Body => "keycloak_invalid_response",
         _ => "keycloak_unavailable",
     }
@@ -246,7 +302,26 @@ impl IdpWorker {
             admin,
             cfg,
             known,
+            reset_writes: None,
+            revocations: None,
         })
+    }
+
+    /// Menyalakan urutan tulis reset faktor WhatsApp dan `execute-actions-email` reenroll (B5b, B6). HANYA untuk test,
+    /// dan untuk perakitan production sesudah prasyarat email pemilik B8a ada (catatan review gate-1,
+    /// KEPUTUSAN-1190): arch-check `reset-writes-switch` menolak pemanggilan di berkas non-test selain modul ini.
+    /// Tanpa ini prasyarat tetap diperiksa (hanya GET) lalu job ditunda ([`LOG_WA_RESET_WRITES_UNAVAILABLE`]).
+    pub fn with_reset_writes(mut self, settings: ResetWriteSettings) -> Self {
+        self.reset_writes = Some(settings);
+        self
+    }
+
+    /// Menyalin pencabutan sesi `factor_reset` ke Valkey sesudah commit (rancangan A32-T14 §2.5 langkah 5; pertanyaan
+    /// terbuka 12, KEPUTUSAN-1194: proses `worker` memegang Valkey lewat [`AccountDirectory`] yang sama dengan
+    /// pengambil event). Tanpa ini baris PostgreSQL tetap ditulis dan API membacanya lewat jalur cadangan.
+    pub fn with_revocations(mut self, directory: Arc<AccountDirectory>) -> Self {
+        self.revocations = Some(directory);
+        self
     }
 
     /// Satu putaran: gagalkan job `idp_*` tak dikenal, sapu sewa kedaluwarsa, lalu jalankan satu batch.
@@ -261,7 +336,12 @@ impl IdpWorker {
         )
         .await?;
         for (id, _) in &refused {
-            tracing::warn!(job_id = %id, reason_code = Refusal::UnknownJobType.code(), "idp_job_refused");
+            tracing::warn!(
+                job_id = %id,
+                reason_code = Refusal::UnknownJobType.code(),
+                security_relevant = Refusal::UnknownJobType.is_security_relevant(),
+                "idp_job_refused"
+            );
         }
         sweep_expired(&self.pool, &self.known, clock).await?;
         run_batch(&self.pool, &self.cfg, clock, |job| self.handle(job)).await
@@ -270,16 +350,17 @@ impl IdpWorker {
     /// Menjalankan satu job yang sudah diambil (dipakai [`Self::round`] dan test).
     pub async fn handle(&self, job: ClaimedJob) -> JobOutcome {
         let lease = job.lease().clone();
-        let last_attempt = job.attempt() >= job.max_attempts();
+        let attempt = job.attempt();
+        let last_attempt = attempt >= job.max_attempts();
         let Some(kind) = IdpJobKind::from_job_type(job.job_type().as_str()) else {
-            return refuse_job(Refusal::UnknownJobType);
+            return refuse_job(None, Refusal::UnknownJobType);
         };
         let Ok(payload) = job.payload() else {
-            return refuse_job(Refusal::InvalidPayload);
+            return refuse_job(None, Refusal::InvalidPayload);
         };
         let intent_id = match intent_id_from_payload(&payload) {
             Ok(id) => id,
-            Err(r) => return refuse_job(r),
+            Err(r) => return refuse_job(None, r),
         };
         let row = {
             let mut conn = match self.pool.acquire().await {
@@ -288,44 +369,37 @@ impl IdpWorker {
             };
             let row = match idp_repo::load_intent(&mut conn, intent_id).await {
                 Ok(Some(r)) => r,
-                Ok(None) => return refuse_job(Refusal::IntentNotFound),
+                Ok(None) => return refuse_job(Some(intent_id), Refusal::IntentNotFound),
                 Err(_) => return JobOutcome::Retry(code("database")),
             };
-            // Reset faktor: "sudah terminal" dibaca dari riwayat append-only (versi mana pun), sebelum proyeksi
-            // (KEPUTUSAN-1024, TD-265 butir 1). Niat tidak disentuh (riwayatnya sudah final); job gagal.
-            if kind == IdpJobKind::ResetWaFactor {
-                match idp_repo::intent_history(&mut conn, intent_id).await {
-                    Ok(h) if history_has_terminal(&h) => {
-                        tracing::warn!(
-                            intent_id = %intent_id,
-                            reason_code = Refusal::IntentReplayed.code(),
-                            security_relevant = true,
-                            "idp_job_refused"
-                        );
-                        return JobOutcome::Fail(code(Refusal::IntentReplayed.code()));
-                    }
-                    Ok(_) => {}
-                    Err(_) => return JobOutcome::Retry(code("database")),
+            // Semua jenis job (review keamanan B5a L-A, KEPUTUSAN-1193): "sudah terminal" dibaca dari riwayat
+            // append-only (versi mana pun), sebelum proyeksi (KEPUTUSAN-1024, TD-265 butir 1). Hasil sah selalu
+            // tercatat bersama penandaan job di satu transaksi, sehingga job yang masih berjalan untuk niat terminal
+            // adalah pemutaran ulang: niat tidak disentuh (riwayatnya sudah final), job gagal, nol panggilan Keycloak.
+            match idp_repo::intent_history(&mut conn, intent_id).await {
+                Ok(h) if history_has_terminal(&h) => {
+                    return refuse_job(Some(intent_id), Refusal::IntentReplayed);
                 }
+                Ok(_) => {}
+                Err(_) => return JobOutcome::Retry(code("database")),
             }
             row
         };
         match row.status.as_deref().map(IntentStatus::parse) {
             Some(Some(IntentStatus::Pending)) => {}
-            // Hasil sudah tercatat: selesaikan job tanpa panggilan Keycloak.
-            Some(Some(_)) => return JobOutcome::Succeeded,
-            _ => return refuse_job(Refusal::InvalidIntent),
+            // Proyeksi bukan `pending` tanpa riwayat terminal: tidak konsisten, tidak dijalankan.
+            _ => return refuse_job(Some(intent_id), Refusal::InvalidIntent),
         }
         if IdpJobKind::from_operation(&row.operation) != Some(kind) {
             // Job tidak sesuai niatnya: job ditolak, niat (dan job miliknya yang sah) tidak disentuh.
-            return refuse_job(Refusal::KindMismatch);
+            return refuse_job(Some(intent_id), Refusal::KindMismatch);
         }
         let intent = match validate(row, kind) {
             Ok(i) => i,
             Err((intent, r)) => {
                 return match intent {
                     Some(i) => self.finish(&i, &lease, Finish::Rejected(r)).await,
-                    None => refuse_job(r),
+                    None => refuse_job(Some(intent_id), r),
                 };
             }
         };
@@ -338,21 +412,21 @@ impl IdpWorker {
         let kc = self
             .admin
             .job(self.clock.as_ref(), Some(lease.locked_until()));
-        let decision = match intent.kind {
-            IdpJobKind::CreateUser => self.create_user(&intent, &kc).await,
-            IdpJobKind::SendActivation => self.send_activation(&intent, &kc).await,
-            IdpJobKind::DisableUser => self.disable_user(&intent, &kc).await,
-            IdpJobKind::LogoutUser => self.logout_user(&intent, &kc).await,
-            IdpJobKind::DeleteOrphan => self.delete_orphan(&intent, &kc).await,
-            IdpJobKind::Reconcile => self.reconcile(&intent, &kc).await,
-            IdpJobKind::ResetWaFactor => match self.reset_wa_factor(&intent, &kc).await {
-                Ok(ResetStep::Finish(f)) => Ok(f),
-                Ok(ResetStep::Defer(why)) => return self.defer_reset(&intent, &lease, why).await,
-                Err(c) => Err(c),
-            },
+        let stepped = match intent.kind {
+            IdpJobKind::CreateUser => self.create_user(&intent, &kc).await.map(Step::Finish),
+            IdpJobKind::SendActivation => {
+                self.send_activation(&intent, &kc).await.map(Step::Finish)
+            }
+            IdpJobKind::DisableUser => self.disable_user(&intent, &kc).await.map(Step::Finish),
+            IdpJobKind::LogoutUser => self.logout_user(&intent, &kc).await.map(Step::Finish),
+            IdpJobKind::DeleteOrphan => self.delete_orphan(&intent, &kc).await.map(Step::Finish),
+            IdpJobKind::Reconcile => self.reconcile(&intent, &kc).await.map(Step::Finish),
+            IdpJobKind::ResetWaFactor => self.reset_wa_factor(&intent, &kc, attempt).await,
+            IdpJobKind::SendWaReenroll => self.send_wa_reenroll(&intent, &kc).await,
         };
-        match decision {
-            Ok(finish) => self.finish(&intent, &lease, finish).await,
+        match stepped {
+            Ok(Step::Finish(finish)) => self.finish(&intent, &lease, finish).await,
+            Ok(Step::Defer(why)) => self.defer_job(&intent, &lease, why).await,
             Err(c) => self.transient(&intent, &lease, last_attempt, c).await,
         }
     }
@@ -603,18 +677,23 @@ impl IdpWorker {
         })
     }
 
-    /// Prasyarat `idp_reset_wa_factor` (rancangan A32-T14 §3.2, §9 B5a). Urutan: konteks eksekusi DB (tautan,
-    /// permintaan `executed`, masa tunggu, pemisahan peran, keanggotaan; KEPUTUSAN-985), akun tautan = akun niat, umur
-    /// eksekusi ≤ 48 jam (KEPUTUSAN-1024), keadaan akun, fakta pengikatan, batas harian lapis IdP (KEPUTUSAN-1051),
-    /// lalu GET pengguna dan GET kredensial Keycloak (hanya baca) untuk pengikatan, `enabled`, dan aturan
-    /// `rs_wa_reset_pending` (KEPUTUSAN-986, -988). Setiap penolakan = niat `rejected` tanpa panggilan tulis. Semua
-    /// lulus = ditunda (B5a belum menulis; KEPUTUSAN-1049).
+    /// `idp_reset_wa_factor` (rancangan A32-T14 §2.5, §3.2, §9 B5a dan B5b).
+    ///
+    /// Prasyarat (B5a): konteks eksekusi DB (tautan, permintaan `executed`, masa tunggu, pemisahan peran, keanggotaan;
+    /// KEPUTUSAN-985), akun tautan = akun niat, umur eksekusi ≤ 48 jam (KEPUTUSAN-1024), keadaan akun, fakta pengikatan,
+    /// batas harian lapis IdP dengan reservasi (KEPUTUSAN-1051, KEPUTUSAN-1191), lalu GET pengguna dan GET kredensial
+    /// Keycloak (hanya baca) untuk pengikatan, `enabled`, dan aturan `rs_wa_reset_pending` (KEPUTUSAN-986, -988). Setiap
+    /// penolakan = niat `rejected` tanpa panggilan tulis.
+    ///
+    /// Sakelar tulis mati (production sampai B8a, KEPUTUSAN-1190): semua lulus = ditunda tanpa panggilan tulis.
+    /// Sakelar hidup: urutan tulis [`Self::reset_writes`].
     async fn reset_wa_factor(
         &self,
         i: &Intent,
         kc: &IdpAdminCalls<'_>,
-    ) -> Result<ResetStep, &'static str> {
-        let reject = |r| Ok(ResetStep::Finish(Finish::Rejected(r)));
+        attempt: i16,
+    ) -> Result<Step, &'static str> {
+        let reject = |r| Ok(Step::Finish(Finish::Rejected(r)));
         let ctx = {
             let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
             corporate::recovery_execution_context(&mut conn, i.id)
@@ -645,8 +724,9 @@ impl IdpWorker {
         let Some(subject) = binding.idp_subject else {
             return reject(Refusal::IdpBindingMismatch);
         };
-        if self.wa_resets_last_day().await? >= WA_RESET_DAILY_LIMIT {
-            return Ok(ResetStep::Defer(LOG_WA_RESET_DAILY_LIMIT));
+        let writes = self.reset_writes;
+        if self.admission(i.id, writes.is_some()).await? == Admission::Limited {
+            return Ok(Step::Defer(LOG_WA_RESET_DAILY_LIMIT));
         }
         let user = match kc.user_full(i.realm, &subject).await {
             Ok(Some(u)) => u,
@@ -672,22 +752,227 @@ impl IdpWorker {
                 }
             }
         }
-        Ok(ResetStep::Defer(LOG_WA_RESET_WRITES_UNAVAILABLE))
+        let Some(writes) = writes else {
+            return Ok(Step::Defer(LOG_WA_RESET_WRITES_UNAVAILABLE));
+        };
+        self.reset_writes(i, kc, attempt, writes, &subject, &user, &credentials)
+            .await
+            .map(Step::Finish)
     }
 
-    /// Jumlah reset `succeeded` 24 jam terakhir di bawah kunci advisory batas harian (transaksi singkat, sebelum
-    /// panggilan Keycloak; KEPUTUSAN-125, -1051). Sisa risiko job serentak melewati batas: TD-259.
-    async fn wa_resets_last_day(&self) -> Result<i64, &'static str> {
+    /// Urutan tulis reset (rancangan A32-T14 §2.5 langkah 3-8, KEPUTUSAN-987, -1023, -1029; review keamanan S-2, S-4,
+    /// S-13). Tanpa transaksi DB terbuka selama HTTP (KEPUTUSAN-125). Setiap percobaan ulang job mengulang seluruh
+    /// urutan dari GET awal: PUT kedua dengan `rs_wa_reset_pending` = niat ini idempoten, sesi dibaca dan pencabutan
+    /// dicatat ulang, sehingga TTL 360 detik selalu menutup sampai logout berhasil.
+    #[allow(clippy::too_many_arguments)]
+    async fn reset_writes(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+        attempt: i16,
+        writes: ResetWriteSettings,
+        subject: &str,
+        before: &KcUserSnapshot,
+        credentials: &[super::idp_worker_client::KcCredentialRef],
+    ) -> Result<Finish, &'static str> {
+        // Langkah 3: PUT badan daftar izin. Sesudah ini gerbang `rs-wa-gate` menolak login baru.
+        match kc
+            .put_reset_attributes(i.realm, subject, before, i.id)
+            .await
+        {
+            Ok(()) => {}
+            Err(KeycloakError::NotFound) => return Ok(Finish::Rejected(Refusal::IdpUserMissing)),
+            Err(KeycloakError::UnsafeRequest) => {
+                return Ok(Finish::Rejected(Refusal::IdpBindingMismatch));
+            }
+            Err(e) => return Err(transient_code(e)),
+        }
+        // Langkah 4: sesi online (lengkap karena penjaga sudah aktif).
+        let sessions = match kc.sessions(i.realm, subject).await {
+            Ok(Some(s)) => s,
+            Ok(None) | Err(KeycloakError::NotFound) => {
+                return Ok(Finish::Failed(Refusal::IdpUserMissing));
+            }
+            Err(e) => return Err(transient_code(e)),
+        };
+        // Langkah 5: pencabutan per sesi SEBELUM logout (S-4), transaksi singkat sendiri, lalu salinan Valkey.
+        let recorded = record_factor_reset_revocations(
+            &self.pool,
+            i.account_id,
+            &sessions,
+            self.clock.as_ref(),
+        )
+        .await
+        .map_err(|_| "database")?;
+        for rec in &recorded {
+            match self.revocations.as_deref() {
+                Some(d) => {
+                    if d.publish_revocation(rec).await.is_err() {
+                        tracing::warn!(intent_id = %i.id, "idp_wa_reset_revocation_publish_deferred");
+                    }
+                }
+                None => tracing::warn!(intent_id = %i.id, "idp_wa_reset_revocation_not_published"),
+            }
+        }
+        // Langkah 6: hapus kredensial kode pemulihan (jenis dibaca dari GET kredensial; sudah hilang = beres).
+        for c in credentials
+            .iter()
+            .filter(|c| c.kind() == RECOVERY_CODES_CREDENTIAL)
+        {
+            match kc.delete_credential(i.realm, subject, c).await {
+                Ok(()) | Err(KeycloakError::NotFound) => {}
+                Err(e) => return Err(transient_code(e)),
+            }
+        }
+        // Langkah 7: logout dengan percobaan ulang cepat di dalam job (S-13).
+        let mut last = None;
+        for delay in std::iter::once(None).chain(writes.logout_retry_delays.into_iter().map(Some)) {
+            if let Some(d) = delay {
+                tokio::time::sleep(d).await;
+            }
+            match kc.logout(i.realm, subject).await {
+                Ok(()) | Err(KeycloakError::NotFound) => {
+                    last = None;
+                    break;
+                }
+                Err(KeycloakError::CallBudget) => {
+                    return Err(transient_code(KeycloakError::CallBudget));
+                }
+                Err(e) => last = Some(e),
+            }
+        }
+        if let Some(e) = last {
+            tracing::warn!(intent_id = %i.id, attempt, "idp_wa_reset_logout_failed");
+            return Err(transient_code(e));
+        }
+        // Langkah 8a: diff penuh terhadap GET awal (S-2). Selisih tak terduga = gagal permanen tanpa tulis ulang.
+        let after = match kc.user_full(i.realm, subject).await {
+            Ok(Some(u)) => u,
+            Ok(None) | Err(KeycloakError::NotFound) => {
+                return Ok(Finish::Failed(Refusal::IdpUserMissing));
+            }
+            Err(e) => return Err(transient_code(e)),
+        };
+        if let Err(drift) = before.reset_diff(&after, i.id) {
+            tracing::warn!(
+                intent_id = %i.id,
+                account_id = %i.account_id,
+                drifted = %drift.0.join(","),
+                security_relevant = true,
+                "{}",
+                LOG_RESET_LOST_UPDATE
+            );
+            return Ok(Finish::Failed(Refusal::ResetLostUpdate));
+        }
+        // Langkah 8b: sesi online wajib kosong (sesi offline: KEPUTUSAN-1197, dibuktikan B7a).
+        match kc.sessions(i.realm, subject).await {
+            Ok(Some(s)) if s.is_empty() => {}
+            Ok(Some(s)) => {
+                if attempt >= SESSIONS_REMAINING_ALERT_ATTEMPT {
+                    tracing::warn!(
+                        intent_id = %i.id,
+                        account_id = %i.account_id,
+                        sessions = s.len(),
+                        attempt,
+                        security_relevant = true,
+                        "{}",
+                        LOG_WA_RESET_SESSIONS_REMAINING
+                    );
+                }
+                return Err("idp_sessions_remaining");
+            }
+            Ok(None) | Err(KeycloakError::NotFound) => {
+                return Ok(Finish::Failed(Refusal::IdpUserMissing));
+            }
+            Err(e) => return Err(transient_code(e)),
+        }
+        Ok(Finish::Succeeded {
+            adopt: None,
+            found: None,
+        })
+    }
+
+    /// `idp_send_wa_reenroll` (rancangan A32-T14 §3.3, KEPUTUSAN-990, TD-264): riwayat niat asal tepat satu terminal
+    /// `succeeded` yang terakhir (riwayat niat ini sudah diperiksa [`Self::handle`]), niat asal `reset_wa_factor` akun
+    /// yang sama, akun aktif, pengikatan (KEPUTUSAN-986), lalu GET Keycloak: aktif, `rs_wa_reset_pending` tepat niat
+    /// asal, tanpa nomor terverifikasi. Penolakan = niat `rejected` tanpa `execute-actions-email`. Alamat email tidak
+    /// pernah dari muatan; Keycloak mengirim ke alamat akun.
+    async fn send_wa_reenroll(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<Step, &'static str> {
+        let reject = |r| Ok(Step::Finish(Finish::Rejected(r)));
+        let Some(origin) = i.origin else {
+            return reject(Refusal::OriginState);
+        };
+        let history = {
+            let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+            idp_repo::origin_history(&mut conn, origin)
+                .await
+                .map_err(|_| "database")?
+        };
+        match history {
+            Some(h)
+                if h.operation == IdpJobKind::ResetWaFactor.operation()
+                    && h.account_id == i.account_id
+                    && reenroll_origin_settled(&h.statuses) => {}
+            _ => return reject(Refusal::OriginState),
+        }
+        if i.account_status != "active" || i.account_deleted {
+            return reject(Refusal::AccountState);
+        }
+        let Some(binding) = idp_repo::binding_facts(&self.pool, i.account_id)
+            .await
+            .map_err(|_| "database")?
+        else {
+            return reject(Refusal::AccountState);
+        };
+        if binding.idp_realm != i.realm.as_str() {
+            return reject(Refusal::InvalidIntent);
+        }
+        let Some(subject) = binding.idp_subject else {
+            return reject(Refusal::IdpBindingMismatch);
+        };
+        let user = match kc.user_full(i.realm, &subject).await {
+            Ok(Some(u)) => u,
+            Ok(None) | Err(KeycloakError::NotFound) => return reject(Refusal::IdpUserMissing),
+            Err(KeycloakError::UnsafeRequest) => return reject(Refusal::IdpBindingMismatch),
+            Err(e) => return Err(transient_code(e)),
+        };
+        if let Err(r) = may_send_reenroll(&user.facts(&[]), &binding.create_intents, origin) {
+            return reject(r);
+        }
+        if self.reset_writes.is_none() {
+            return Ok(Step::Defer(LOG_WA_REENROLL_WRITES_UNAVAILABLE));
+        }
+        match kc
+            .send_actions_email(i.realm, &subject, reenroll_plan())
+            .await
+        {
+            Ok(()) => Ok(Step::Finish(Finish::Succeeded {
+                adopt: None,
+                found: None,
+            })),
+            Err(KeycloakError::NotFound) => reject(Refusal::IdpUserMissing),
+            Err(e) => Err(transient_code(e)),
+        }
+    }
+
+    /// Penerimaan batas harian reset lapis IdP di transaksi singkat berkunci, sebelum panggilan Keycloak
+    /// (KEPUTUSAN-125, -1051, -1191; TD-259). `reserve` = sakelar tulis hidup: tiket penerimaan niat ini disisipkan di
+    /// transaksi yang sama dengan hitungan.
+    async fn admission(&self, intent: Uuid, reserve: bool) -> Result<Admission, &'static str> {
         let mut tx = self.pool.begin().await.map_err(|_| "database")?;
-        let n = idp_repo::wa_resets_last_day(&mut tx)
+        let a = idp_repo::wa_reset_admission(&mut tx, intent, reserve)
             .await
             .map_err(|_| "database")?;
         tx.commit().await.map_err(|_| "database")?;
-        Ok(n)
+        Ok(a)
     }
 
-    /// Menunda job reset satu jam tanpa menghabiskan percobaan dan tanpa mengubah niat.
-    async fn defer_reset(&self, i: &Intent, lease: &Lease, why: &'static str) -> JobOutcome {
+    /// Menunda job satu jam tanpa menghabiskan percobaan dan tanpa mengubah niat.
+    async fn defer_job(&self, i: &Intent, lease: &Lease, why: &'static str) -> JobOutcome {
         if why == LOG_WA_RESET_DAILY_LIMIT {
             tracing::warn!(intent_id = %i.id, limit = WA_RESET_DAILY_LIMIT, "{}", LOG_WA_RESET_DAILY_LIMIT);
         } else {
@@ -756,8 +1041,19 @@ fn account_already_active(i: &Intent, r: Refusal) -> bool {
         && i.account_status == "active"
 }
 
-fn refuse_job(r: Refusal) -> JobOutcome {
-    tracing::warn!(reason_code = r.code(), "idp_job_refused");
+/// Job ditolak tanpa menyentuh niat (review keamanan B5a L-B): security log memuat ID niat bila sudah terbaca dan
+/// penanda `security_relevant` menurut alasan.
+fn refuse_job(intent: Option<Uuid>, r: Refusal) -> JobOutcome {
+    let security_relevant = r.is_security_relevant();
+    match intent {
+        Some(id) => tracing::warn!(
+            intent_id = %id,
+            reason_code = r.code(),
+            security_relevant,
+            "idp_job_refused"
+        ),
+        None => tracing::warn!(reason_code = r.code(), security_relevant, "idp_job_refused"),
+    }
     JobOutcome::Fail(code(r.code()))
 }
 
@@ -801,9 +1097,15 @@ fn base_event(
     action: &str,
     outcome: Outcome,
 ) -> Result<AuditEvent, Work> {
+    // Reset faktor dan email daftar ulang yang berhasil = perubahan faktor autentikasi (E-04, KEPUTUSAN-1196);
+    // penolakan dan hasil job lain = E-10.
+    let event_code = match (i.kind, matches!(outcome, Outcome::Success(_))) {
+        (IdpJobKind::ResetWaFactor | IdpJobKind::SendWaReenroll, true) => EventCode::E04,
+        _ => EventCode::E10,
+    };
     let ctx = AuditContext::new(i.correlation, Source::component(SourceComponent::Worker));
     let event = AuditEvent::new(
-        EventCode::E10,
+        event_code,
         audit_code(action)?,
         Actor::system(),
         ObjectRef::with_uuid(&IDP_ACCOUNT_POLICY, i.account_id),
@@ -974,10 +1276,33 @@ async fn write_result(
                     None,
                     Some(Value::Bool(found.unwrap_or(false))),
                 )),
-                // B5a tidak pernah menghasilkan `Succeeded` untuk reset; peristiwa E-04 `wa_factor_reset` di B5b
-                // (rancangan A32-T14 §3.2, TD-279 butir 3).
-                IdpJobKind::CreateUser | IdpJobKind::ResetWaFactor => e,
+                // E-04 `wa_factor_reset` (rancangan A32-T14 §3.2, KEPUTUSAN-1196, TD-279 butir 3): nama field saja.
+                IdpJobKind::ResetWaFactor => e
+                    .change(FieldChange::changed(WA_PHONE_AUDIT_FIELD))
+                    .change(FieldChange::changed("backup_codes"))
+                    .change(FieldChange::changed("idp_sessions"))
+                    .change(FieldChange::changed(RESET_PENDING_AUDIT_FIELD)),
+                IdpJobKind::SendWaReenroll => e.change(FieldChange::changed("reenroll_email")),
+                IdpJobKind::CreateUser => e,
             };
+            if i.kind == IdpJobKind::ResetWaFactor {
+                // Niat `send_wa_reenroll` (asal = niat ini) beserta jobnya di transaksi hasil yang sama (§3.2 "Hasil").
+                // Sudah ada = tidak disisipkan ulang (ON CONFLICT, TD-264 C-1).
+                record_reenroll_intent(
+                    conn,
+                    &IntentRequest {
+                        account_id: i.account_id,
+                        realm: i.realm,
+                        kind: IdpJobKind::SendWaReenroll,
+                        purpose: IntentPurpose::HrAccessRecovery,
+                        origin_intent_id: Some(i.id),
+                        actor: IntentActor::SYSTEM,
+                        correlation_id: i.correlation,
+                    },
+                    clock,
+                )
+                .await?;
+            }
             events.push(e);
             None
         }
@@ -1116,6 +1441,7 @@ fn success_action(kind: IdpJobKind) -> &'static str {
         IdpJobKind::DeleteOrphan => "idp_orphan_deleted",
         IdpJobKind::Reconcile => "idp_user_reconciled",
         IdpJobKind::ResetWaFactor => "wa_factor_reset",
+        IdpJobKind::SendWaReenroll => "wa_reenroll_email_sent",
     }
 }
 
@@ -1128,6 +1454,7 @@ fn failure_action(kind: IdpJobKind) -> &'static str {
         IdpJobKind::DeleteOrphan => "idp_orphan_delete_refused",
         IdpJobKind::Reconcile => "idp_user_reconcile_failed",
         IdpJobKind::ResetWaFactor => "wa_factor_reset_refused",
+        IdpJobKind::SendWaReenroll => "wa_reenroll_email_refused",
     }
 }
 

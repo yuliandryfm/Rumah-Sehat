@@ -141,6 +141,35 @@ pub(super) async fn insert_intent(conn: &mut PgConnection, i: &NewIntent) -> Res
     Ok(())
 }
 
+/// Niat `send_wa_reenroll` asal `i.origin_intent_id` (rancangan A32-T14 §3.2 "Hasil", KEPUTUSAN-990): `INSERT ... ON
+/// CONFLICT (origin_intent_id) WHERE operation = 'send_wa_reenroll' DO NOTHING` terhadap indeks
+/// `uqp_idp_intent_origin_intent_id_send_wa_reenroll` (migrasi 20261205700000), sehingga niat reenroll yang sudah ada
+/// untuk niat asal yang sama tidak membatalkan transaksi hasil (review keamanan ulang e348cf8 C-1, TD-264).
+/// `false` = tidak disisipkan (sudah ada).
+pub(super) async fn insert_reenroll_intent(
+    conn: &mut PgConnection,
+    i: &NewIntent,
+) -> Result<bool, RepoError> {
+    let n = sqlx::query!(
+        "INSERT INTO app.idp_provisioning_intent \
+             (id, created_by, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) \
+         VALUES ($1, $2, $3, $4, 'send_wa_reenroll', $5, $6, $7) \
+         ON CONFLICT (origin_intent_id) WHERE operation = 'send_wa_reenroll' DO NOTHING",
+        i.id,
+        i.created_by,
+        i.account_id,
+        i.realm.as_str(),
+        i.purpose.as_str(),
+        i.origin_intent_id,
+        i.correlation_id.as_uuid(),
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected();
+    Ok(n == 1)
+}
+
 /// Niat beserta status dan keadaan akunnya, seperti tersimpan.
 #[derive(Debug, Clone)]
 pub(super) struct IntentRow {
@@ -319,10 +348,31 @@ pub(super) async fn reset_settled(
     .map_err(map_db)
 }
 
-/// Jumlah niat `reset_wa_factor` yang riwayatnya mencatat `succeeded` dalam 24 jam terakhir (jam server,
-/// `created_at` event diisi `now()`), dihitung sesudah kunci advisory transaksi batas harian lapis IdP
-/// (KEPUTUSAN-1051; physical schema §6.4 namespace 102). Di transaksi pemanggil; kunci lepas saat transaksi selesai.
-pub(super) async fn wa_resets_last_day(conn: &mut PgConnection) -> Result<i64, RepoError> {
+/// Hasil penerimaan batas harian reset lapis IdP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Admission {
+    /// Niat ini boleh berjalan (diterima sekarang, atau sudah diterima di percobaan sebelumnya).
+    Admitted,
+    /// Batas harian tercapai: job ditunda.
+    Limited,
+}
+
+/// Batas harian reset lapis IdP dengan reservasi di transaksi berkunci (KEPUTUSAN-1051, KEPUTUSAN-1191, TD-259; review
+/// DBA bagian 3 D1, review keamanan L-C). Di transaksi pemanggil, sesudah `pg_advisory_xact_lock(102, 1)`:
+/// 1. niat yang sudah punya tiket penerimaan (`idp_wa_reset_admission`) = lanjutan percobaan sebelumnya, diterima tanpa
+///    dihitung ulang (urutan tulis yang sudah mulai tidak pernah ditahan batas di tengah jalan);
+/// 2. selain itu dihitung himpunan niat lain (gabungan, tanpa ganda) yang `succeeded` dalam 24 jam ATAU punya tiket
+///    penerimaan dalam 24 jam yang riwayatnya belum `rejected`/`failed`; ≥ [`WA_RESET_DAILY_LIMIT`] = ditunda;
+/// 3. bila `reserve`, tiket penerimaan niat ini disisipkan di transaksi berkunci yang sama, sehingga job serentak
+///    berikutnya ikut menghitungnya sebelum hasil `succeeded` tercatat.
+///
+/// Tanpa `reserve` (sakelar tulis mati, KEPUTUSAN-1190) hanya menghitung. Semua waktu jam server (`created_at` tiket
+/// diisi trigger).
+pub(super) async fn wa_reset_admission(
+    conn: &mut PgConnection,
+    intent: Uuid,
+    reserve: bool,
+) -> Result<Admission, RepoError> {
     sqlx::query_scalar!(
         r#"SELECT 1::int4 AS "locked!" FROM pg_advisory_xact_lock($1::int4, $2::int4)"#,
         super::idp_domain::WA_RESET_DAILY_LOCK_NAMESPACE,
@@ -331,13 +381,70 @@ pub(super) async fn wa_resets_last_day(conn: &mut PgConnection) -> Result<i64, R
     .fetch_one(&mut *conn)
     .await
     .map_err(map_db)?;
-    sqlx::query_scalar!(
-        r#"SELECT count(*) AS "n!" FROM app.idp_provisioning_intent i
-             JOIN app.idp_provisioning_intent_status_event e ON e.idp_provisioning_intent_id = i.id
-            WHERE i.operation = 'reset_wa_factor' AND e.to_status = 'succeeded'
-              AND e.created_at > now() - interval '24 hours'"#,
+    let admitted = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.idp_wa_reset_admission WHERE intent_id = $1) AS "admitted!""#,
+        intent,
     )
     .fetch_one(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    if admitted {
+        return Ok(Admission::Admitted);
+    }
+    let n = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM (
+             SELECT i.id FROM app.idp_provisioning_intent i
+               JOIN app.idp_provisioning_intent_status_event e ON e.idp_provisioning_intent_id = i.id
+              WHERE i.operation = 'reset_wa_factor' AND e.to_status = 'succeeded'
+                AND e.created_at > now() - interval '24 hours' AND i.id <> $1
+             UNION
+             SELECT a.intent_id FROM app.idp_wa_reset_admission a
+              WHERE a.created_at > now() - interval '24 hours' AND a.intent_id <> $1
+                AND NOT EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event e
+                                 WHERE e.idp_provisioning_intent_id = a.intent_id
+                                   AND e.to_status IN ('rejected', 'failed'))
+           ) x"#,
+        intent,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    if n >= super::idp_domain::WA_RESET_DAILY_LIMIT {
+        return Ok(Admission::Limited);
+    }
+    if reserve {
+        sqlx::query!(
+            "INSERT INTO app.idp_wa_reset_admission (id, intent_id) VALUES ($1, $2)",
+            foundation::new_id(),
+            intent,
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(map_db)?;
+    }
+    Ok(Admission::Admitted)
+}
+
+/// Fakta niat asal reenroll dari riwayat append-only (TD-264 butir 2-3): operasi, akun, dan status per versi (urut).
+pub(super) struct OriginHistory {
+    pub(super) operation: String,
+    pub(super) account_id: Uuid,
+    pub(super) statuses: Vec<String>,
+}
+
+pub(super) async fn origin_history(
+    conn: &mut PgConnection,
+    origin: Uuid,
+) -> Result<Option<OriginHistory>, RepoError> {
+    sqlx::query_as!(
+        OriginHistory,
+        r#"SELECT i.operation, i.account_id,
+                  ARRAY(SELECT e.to_status FROM app.idp_provisioning_intent_status_event e
+                         WHERE e.idp_provisioning_intent_id = i.id ORDER BY e.version) AS "statuses!"
+             FROM app.idp_provisioning_intent i WHERE i.id = $1"#,
+        origin,
+    )
+    .fetch_optional(&mut *conn)
     .await
     .map_err(map_db)
 }
