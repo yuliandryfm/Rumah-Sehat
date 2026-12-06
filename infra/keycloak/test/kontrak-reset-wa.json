@@ -1,6 +1,6 @@
 {
-  "keterangan": "Kontrak Admin REST reset faktor WhatsApp worker IdP realm korporat (A32-T14 B4, KEPUTUSAN-992, KEPUTUSAN-987; rancangan A32-T14 Revisi 1 §2.5; review keamanan S-2). Dibaca test Rust apps/rs-backend/tests/identity_idp_reset_client.rs (klien IdpUserAdmin terhadap server tiruan) dan kelak keycloak-check dengan token worker (B7a). Endpoint dan status dari kode sumber Keycloak 26.8.2 (SRC-1721 UserResource, SRC-1724 AttackDetectionResource). Versi 2 (perbaikan review keamanan B3-B4 L-1, L-2): `atribut_terlarang` = nama field puncak yang tidak boleh ada di peta `attributes` badan PUT; `delete_credential` hanya untuk kredensial bertipe `jenis_kredensial` (RecoveryAuthnCodesCredentialModel.TYPE, SRC-623). Mengubah berkas ini = mengubah kontrak T1 (review keamanan).",
-  "versi": 2,
+  "keterangan": "Kontrak Admin REST reset faktor WhatsApp worker IdP realm korporat (A32-T14 B4, KEPUTUSAN-992, KEPUTUSAN-987; rancangan A32-T14 Revisi 1 §2.5; review keamanan S-2). Dibaca test Rust apps/rs-backend/tests/identity_idp_reset_client.rs (klien IdpUserAdmin terhadap server tiruan) dan kelak keycloak-check dengan token worker (B7a). Endpoint dan status dari kode sumber Keycloak 26.8.2 (SRC-1721 UserResource, SRC-1724 AttackDetectionResource). Versi 2 (perbaikan review keamanan B3-B4 L-1, L-2): `atribut_terlarang` = nama field puncak yang tidak boleh ada di peta `attributes` badan PUT; `delete_credential` hanya untuk kredensial bertipe `jenis_kredensial` (RecoveryAuthnCodesCredentialModel.TYPE, SRC-623). Versi 3 (A32-T14 B5b/B7a, KEPUTUSAN-1195, TD-278): `urutan_reset` = urutan panggilan handler idp_reset_wa_factor (pencabutan sesi backend dicatat di antara `sessions` dan `delete_credential`, sebelum `logout`); `logout` tanpa badan, diulang cepat paling banyak 3 kali; `diff` = yang boleh berbeda antara GET awal dan GET verifikasi. Diputar ulang dengan token worker oleh keycloak_check.py cek_reset_wa_pekerja. Mengubah berkas ini = mengubah kontrak T1 (review keamanan).",
+  "versi": 3,
   "realm": "korporat",
   "atribut": {
     "niat_pembuat": "rs_intent_id",
@@ -8,8 +8,9 @@
     "dihapus_saat_reset": ["rs_wa_phone", "rs_wa_phone_pending"]
   },
   "badan_put_reset": {
-    "kunci_puncak": ["attributes", "requiredActions"],
-    "kunci_puncak_terlarang": ["enabled", "email", "emailVerified", "username", "firstName", "lastName", "credentials", "id"],
+    "kunci_puncak": ["attributes", "email", "requiredActions"],
+    "kunci_salin_dari_get": ["email"],
+    "kunci_puncak_terlarang": ["enabled", "emailVerified", "username", "firstName", "lastName", "credentials", "id"],
     "atribut_terlarang": ["firstName", "lastName", "username", "email", "emailVerified", "enabled", "locale"],
     "requiredActions": []
   },
@@ -21,5 +22,13 @@
     {"nama": "delete_credential", "metode": "DELETE", "path": "/admin/realms/{realm}/users/{id}/credentials/{credentialId}", "status_sukses": 204, "maks_per_job": 1, "jenis_kredensial": "recovery-authn-codes"},
     {"nama": "logout", "metode": "POST", "path": "/admin/realms/{realm}/users/{id}/logout", "status_sukses": 204, "maks_per_job": 4},
     {"nama": "brute_force_status", "metode": "GET", "path": "/admin/realms/{realm}/attack-detection/brute-force/users/{id}", "status_sukses": 200, "maks_per_job": 1}
-  ]
+  ],
+  "urutan_reset": ["user_full", "credentials", "put_reset_attributes", "sessions", "delete_credential", "logout", "user_full", "sessions"],
+  "logout": {"badan": null, "ulang_cepat_maks": 3, "jeda_detik": [2, 4, 8]},
+  "diff": {
+    "kunci_boleh_berubah": ["notBefore"],
+    "atribut_wajib_hilang": ["rs_wa_phone", "rs_wa_phone_pending"],
+    "atribut_wajib_niat_ini": "rs_wa_reset_pending",
+    "requiredActions_sesudah": []
+  }
 }

@@ -34,8 +34,8 @@ use rs_backend::modules::corporate::api::{
     recovery_execution_context, recovery_round,
 };
 use rs_backend::modules::identity::api::{
-    IdpRealm, IdpUserAdmin, IdpWorker, KeycloakAddress, RealmCredential, idp_job_types,
-    record_wa_reset_intent,
+    IdpRealm, IdpUserAdmin, IdpWorker, KeycloakAddress, RealmCredential, ResetWriteSettings,
+    idp_job_types, record_wa_reset_intent,
 };
 use rs_backend::rate_limit::RateBudget;
 use serde_json::{Value, json};
@@ -2809,23 +2809,79 @@ const KC_SECRET: &str = "rahasia-uji-reset-wa-korporat-0123456789";
 const KC_CLIENT: &str = "rs-backend-idp-worker";
 const KC_USERS: &str = "/admin/realms/korporat/users";
 
-/// Pengguna tiruan Keycloak: atribut yang dibaca handler reset dan jenis kredensial.
+/// Pengguna tiruan Keycloak: atribut yang dibaca handler reset, kredensial, sesi, dan field puncak untuk diff B5b.
 #[derive(Clone)]
 struct ResetKcUser {
     intent_attr: Vec<String>,
     enabled: bool,
     reset_pending: Vec<String>,
+    phone: Vec<String>,
+    phone_pending: Vec<String>,
+    email: String,
+    required_actions: Vec<String>,
+    recovery_id: Option<String>,
+    sessions: Vec<String>,
+    not_before: i64,
 }
 
-/// Tiruan Admin REST realm `korporat` untuk B5a: hanya GET pengguna dan GET kredensial yang dijawab; panggilan lain
-/// (tulis) dicatat lalu dijawab 500 supaya test dapat memastikan nol panggilan tulis.
-#[derive(Default)]
+impl ResetKcUser {
+    fn bound(create: Uuid) -> Self {
+        Self {
+            intent_attr: vec![create.hyphenated().to_string()],
+            enabled: true,
+            reset_pending: Vec::new(),
+            phone: vec!["+620000000000".into()],
+            phone_pending: Vec::new(),
+            email: "hr@example.com".into(),
+            required_actions: Vec::new(),
+            recovery_id: Some(new_id().hyphenated().to_string()),
+            sessions: Vec::new(),
+            not_before: 0,
+        }
+    }
+}
+
+/// Gangguan yang disuntikkan tiruan saat PUT reset (skenario lost update, review keamanan S-2).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KcTamper {
+    None,
+    /// Admin lain mengubah email di antara GET awal dan GET verifikasi.
+    EmailChanged,
+    /// Pengguna dinonaktifkan di antara GET awal dan GET verifikasi.
+    Disabled,
+}
+
+/// Tiruan Admin REST realm `korporat` untuk worker reset (B5a, B5b, B6): GET pengguna/kredensial/sesi, PUT pengguna,
+/// DELETE kredensial, POST logout, PUT execute-actions-email. Setiap panggilan dicatat (metode, path); badan dan
+/// query panggilan tulis dicatat terpisah. Saat logout, jumlah baris `session_revocation` `factor_reset` untuk sesi
+/// pengguna itu dibaca dari database (urutan S-4: pencabutan sebelum logout).
+/// Satu panggilan tulis yang dicatat tiruan: (metode, path, query, badan JSON).
+type KcBody = (String, String, Option<String>, Value);
+
 struct ResetKc {
     users: std::sync::Mutex<std::collections::HashMap<String, ResetKcUser>>,
     calls: std::sync::Mutex<Vec<(String, String)>>,
+    bodies: std::sync::Mutex<Vec<KcBody>>,
+    logout_failures: std::sync::atomic::AtomicUsize,
+    keep_sessions: std::sync::atomic::AtomicBool,
+    tamper: std::sync::Mutex<KcTamper>,
+    revoked_at_logout: std::sync::Mutex<Vec<i64>>,
+    db: PgPool,
 }
 
 impl ResetKc {
+    fn new(db: PgPool) -> Self {
+        Self {
+            users: std::sync::Mutex::default(),
+            calls: std::sync::Mutex::default(),
+            bodies: std::sync::Mutex::default(),
+            logout_failures: std::sync::atomic::AtomicUsize::new(0),
+            keep_sessions: std::sync::atomic::AtomicBool::new(false),
+            tamper: std::sync::Mutex::new(KcTamper::None),
+            revoked_at_logout: std::sync::Mutex::default(),
+            db,
+        }
+    }
     fn calls(&self) -> Vec<(String, String)> {
         self.calls.lock().unwrap().clone()
     }
@@ -2838,6 +2894,47 @@ impl ResetKc {
     fn edit(&self, id: &str, f: impl FnOnce(&mut ResetKcUser)) {
         f(self.users.lock().unwrap().get_mut(id).unwrap());
     }
+    fn user(&self, id: &str) -> ResetKcUser {
+        self.users.lock().unwrap().get(id).cloned().unwrap()
+    }
+    fn clear(&self) {
+        self.calls.lock().unwrap().clear();
+        self.bodies.lock().unwrap().clear();
+        self.revoked_at_logout.lock().unwrap().clear();
+    }
+    fn bodies(&self) -> Vec<KcBody> {
+        self.bodies.lock().unwrap().clone()
+    }
+}
+
+fn kc_user_json(id: &str, u: &ResetKcUser) -> Value {
+    let mut attrs = serde_json::Map::new();
+    attrs.insert("rs_intent_id".into(), json!(u.intent_attr));
+    if !u.phone.is_empty() {
+        attrs.insert("rs_wa_phone".into(), json!(u.phone));
+    }
+    if !u.phone_pending.is_empty() {
+        attrs.insert("rs_wa_phone_pending".into(), json!(u.phone_pending));
+    }
+    if !u.reset_pending.is_empty() {
+        attrs.insert("rs_wa_reset_pending".into(), json!(u.reset_pending));
+    }
+    json!({
+        "id": id, "username": "hr", "email": u.email, "emailVerified": true, "enabled": u.enabled,
+        "firstName": "Hr", "notBefore": u.not_before, "requiredActions": u.required_actions,
+        "attributes": attrs
+    })
+}
+
+fn kc_values(attrs: &Value, name: &str) -> Vec<String> {
+    attrs[name]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 async fn reset_kc_any(
@@ -2849,6 +2946,7 @@ async fn reset_kc_any(
 ) -> axum::response::Response {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
+    use std::sync::atomic::Ordering as O;
     let path = uri.path().to_string();
     if path == "/realms/korporat/protocol/openid-connect/token" {
         let form = String::from_utf8(body.to_vec()).unwrap();
@@ -2869,25 +2967,119 @@ async fn reset_kc_any(
         .lock()
         .unwrap()
         .push((method.to_string(), path.clone()));
+    if method != axum::http::Method::GET {
+        let parsed = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+        kc.bodies.lock().unwrap().push((
+            method.to_string(),
+            path.clone(),
+            uri.query().map(str::to_string),
+            parsed,
+        ));
+    }
     let rest = path.strip_prefix(KC_USERS).unwrap_or("!");
     let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
     let user = |id: &str| kc.users.lock().unwrap().get(id).cloned();
     match (method.as_str(), parts.as_slice()) {
         ("GET", [id]) => match user(id) {
-            Some(u) => axum::Json(json!({
-                "id": id, "username": "hr", "email": "hr@example.com", "enabled": u.enabled,
-                "attributes": {"rs_intent_id": u.intent_attr, "rs_wa_phone": ["+620000000000"],
-                               "rs_wa_reset_pending": u.reset_pending}
-            }))
-            .into_response(),
+            Some(u) => axum::Json(kc_user_json(id, &u)).into_response(),
             None => StatusCode::NOT_FOUND.into_response(),
         },
         ("GET", [id, "credentials"]) => match user(id) {
-            Some(_) => axum::Json(json!([
-                {"id": new_id().hyphenated().to_string(), "type": "password", "createdDate": 1},
-                {"id": new_id().hyphenated().to_string(), "type": "recovery-authn-codes", "createdDate": 1}
-            ]))
+            Some(u) => {
+                let mut creds = vec![
+                    json!({"id": new_id().hyphenated().to_string(), "type": "password", "createdDate": 1}),
+                ];
+                if let Some(r) = u.recovery_id {
+                    creds.push(json!({"id": r, "type": "recovery-authn-codes", "createdDate": 1}));
+                }
+                axum::Json(Value::Array(creds)).into_response()
+            }
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+        ("GET", [id, "sessions"]) => match user(id) {
+            Some(u) => axum::Json(Value::Array(
+                u.sessions
+                    .iter()
+                    .map(|s| json!({"id": s, "userId": id}))
+                    .collect(),
+            ))
             .into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+        ("PUT", [id]) => {
+            let v = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+            let tamper = *kc.tamper.lock().unwrap();
+            let mut users = kc.users.lock().unwrap();
+            let Some(u) = users.get_mut(*id) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            // Perilaku Keycloak 26.8.2 yang dipakai (SRC-1721, SRC-1722): peta `attributes` dikirim = atribut terkelola
+            // yang tidak dikirim dihapus; `requiredActions` dikirim = daftar diganti; `attributes` tanpa `email` =
+            // 400 `error-user-attribute-required` (dibuktikan B7a, KEPUTUSAN-1198); `email` dikirim = email diganti.
+            let Some(email) = v.get("email").and_then(Value::as_str) else {
+                return StatusCode::BAD_REQUEST.into_response();
+            };
+            u.email = email.to_string();
+            if let Some(attrs) = v.get("attributes") {
+                u.intent_attr = kc_values(attrs, "rs_intent_id");
+                u.phone = kc_values(attrs, "rs_wa_phone");
+                u.phone_pending = kc_values(attrs, "rs_wa_phone_pending");
+                u.reset_pending = kc_values(attrs, "rs_wa_reset_pending");
+            }
+            if let Some(actions) = v.get("requiredActions").and_then(Value::as_array) {
+                u.required_actions = actions
+                    .iter()
+                    .filter_map(|a| a.as_str().map(str::to_string))
+                    .collect();
+            }
+            match tamper {
+                KcTamper::None => {}
+                KcTamper::EmailChanged => u.email = "lain@example.com".into(),
+                KcTamper::Disabled => u.enabled = false,
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+        ("DELETE", [id, "credentials", cid]) => {
+            let mut users = kc.users.lock().unwrap();
+            match users.get_mut(*id) {
+                Some(u) if u.recovery_id.as_deref() == Some(*cid) => {
+                    u.recovery_id = None;
+                    StatusCode::NO_CONTENT.into_response()
+                }
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+        ("POST", [id, "logout"]) => {
+            let Some(u) = user(id) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            let revoked: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM app.session_revocation \
+                  WHERE idp_session_id = ANY($1) AND reason_code = 'factor_reset'",
+            )
+            .bind(&u.sessions)
+            .fetch_one(&kc.db)
+            .await
+            .unwrap();
+            kc.revoked_at_logout.lock().unwrap().push(revoked);
+            if kc
+                .logout_failures
+                .try_update(O::SeqCst, O::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            let keep = kc.keep_sessions.load(O::SeqCst);
+            kc.edit(id, |u| {
+                u.not_before += 1;
+                if !keep {
+                    u.sessions.clear();
+                }
+            });
+            StatusCode::NO_CONTENT.into_response()
+        }
+        ("PUT", [id, "execute-actions-email"]) => match user(id) {
+            Some(_) => StatusCode::NO_CONTENT.into_response(),
             None => StatusCode::NOT_FOUND.into_response(),
         },
         _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -2899,8 +3091,15 @@ struct ResetEnv {
     worker: IdpWorker,
 }
 
+/// Lingkungan worker IdP dengan sakelar tulis mati (perakitan production sampai B8a, KEPUTUSAN-1190).
 async fn reset_env(w: &World) -> ResetEnv {
-    let kc = Arc::new(ResetKc::default());
+    reset_env_with(w, false).await
+}
+
+/// Lingkungan worker IdP; `writes` = sakelar tulis reset hidup (`with_reset_writes`, hanya test) dengan jeda
+/// percobaan ulang logout 1 milidetik.
+async fn reset_env_with(w: &World, writes: bool) -> ResetEnv {
+    let kc = Arc::new(ResetKc::new(w.app.clone()));
     let app = axum::Router::new()
         .fallback(reset_kc_any)
         .with_state(Arc::clone(&kc));
@@ -2931,7 +3130,12 @@ async fn reset_env(w: &World) -> ResetEnv {
         Backoff::new(time::Duration::seconds(1), time::Duration::seconds(5)).unwrap(),
     )
     .unwrap();
-    let worker = IdpWorker::new(w.app.clone(), Arc::new(SystemClock), admin, cfg).unwrap();
+    let mut worker = IdpWorker::new(w.app.clone(), Arc::new(SystemClock), admin, cfg).unwrap();
+    if writes {
+        worker = worker.with_reset_writes(ResetWriteSettings {
+            logout_retry_delays: [std::time::Duration::from_millis(1); 3],
+        });
+    }
     ResetEnv { kc, worker }
 }
 
@@ -2959,14 +3163,7 @@ async fn bind_hr(w: &World, env: &ResetEnv, account: Uuid) -> String {
         .execute(&w.app)
         .await
         .unwrap();
-    env.kc.put(
-        &user,
-        ResetKcUser {
-            intent_attr: vec![create.hyphenated().to_string()],
-            enabled: true,
-            reset_pending: Vec::new(),
-        },
-    );
+    env.kc.put(&user, ResetKcUser::bound(create));
     user
 }
 
@@ -2990,12 +3187,16 @@ async fn intent_event(w: &World, intent: Uuid, version: i32, from: Option<&str>,
     .unwrap();
 }
 
-/// Mengosongkan jendela batas harian reset lapis IdP (global): event `succeeded` niat reset 24 jam terakhir dimundurkan
-/// 25 jam lewat pemilik skema.
+/// Mengosongkan jendela batas harian reset lapis IdP (global): event `succeeded` niat reset dan tiket penerimaan
+/// (KEPUTUSAN-1191) 24 jam terakhir dimundurkan 25 jam lewat pemilik skema.
 async fn clear_idp_reset_window(owner: &PgPool) {
     owner_exec(
         owner,
         &[
+            "ALTER TABLE app.idp_wa_reset_admission DISABLE TRIGGER tg_idp_reset_admission_reject_ud",
+            "UPDATE app.idp_wa_reset_admission SET created_at = created_at - interval '25 hours' \
+              WHERE created_at > now() - interval '24 hours'",
+            "ALTER TABLE app.idp_wa_reset_admission ENABLE TRIGGER tg_idp_reset_admission_reject_ud",
             "ALTER TABLE app.idp_provisioning_intent_status_event DISABLE TRIGGER tg_idp_intent_event_reject_ud",
             "UPDATE app.idp_provisioning_intent_status_event e SET created_at = e.created_at - interval '25 hours' \
                FROM app.idp_provisioning_intent i \
@@ -3196,6 +3397,14 @@ async fn reset_job_passes_preconditions_with_reads_only_then_refuses_conflicts_a
     ];
     assert_eq!(env.kc.calls(), reads, "hanya baca");
     assert_eq!(intent_history(&w, intent).await, pending_only());
+    // Sakelar tulis mati (KEPUTUSAN-1190): batas harian hanya dihitung, tanpa tiket penerimaan.
+    let tickets: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM app.idp_wa_reset_admission WHERE intent_id = $1")
+            .bind(intent)
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    assert_eq!(tickets, 0, "tanpa reservasi saat sakelar tulis mati");
     let (status, _, wait) = idp_job_state(&w, intent).await;
     assert_eq!(status, "queued");
     assert!(
@@ -3255,14 +3464,7 @@ async fn reset_job_refuses_a_swapped_subject_and_a_disabled_user() {
     let (intent, owner) = executed_reset(&w, &owner_db).await;
     bind_hr(&w, &env, owner.account_id).await;
     let foreign = new_id().hyphenated().to_string();
-    env.kc.put(
-        &foreign,
-        ResetKcUser {
-            intent_attr: vec![new_id().hyphenated().to_string()],
-            enabled: true,
-            reset_pending: Vec::new(),
-        },
-    );
+    env.kc.put(&foreign, ResetKcUser::bound(new_id()));
     sqlx::query("UPDATE app.account SET idp_subject = $2 WHERE id = $1")
         .bind(owner.account_id)
         .bind(&foreign)
@@ -3422,4 +3624,597 @@ async fn reset_job_honours_the_execution_age_the_daily_limit_and_settled_prior_r
     assert_eq!(limit[0]["intent_id"], intent.hyphenated().to_string());
     assert_eq!(env.kc.writes(), 0, "tanpa panggilan tulis");
     clear_idp_reset_window(&owner_db).await;
+}
+
+// ------------------------------------------------------------ worker IdP: urutan tulis reset dan reenroll (B5b, B6)
+
+/// Log JSON proses worker selama `f` berjalan (pola test batas harian di atas).
+async fn with_logs<F: std::future::Future>(f: F) -> (F::Output, Vec<Value>) {
+    let logs = MemorySink::default();
+    let layer = JsonLogLayer::new(Component::Worker, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(logs.clone()) as Arc<dyn LogSink>,
+            Arc::new(MemorySink::default()) as Arc<dyn LogSink>,
+        );
+    let guard = set_default_for_test(layer);
+    let out = f.await;
+    drop(guard);
+    let lines = logs
+        .lines()
+        .iter()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .collect();
+    (out, lines)
+}
+
+fn logs_named<'a>(lines: &'a [Value], message: &str) -> Vec<&'a Value> {
+    lines.iter().filter(|l| l["message"] == message).collect()
+}
+
+/// Panggilan tiruan Keycloak untuk pengguna `user` sebagai "METODE sufiks-path".
+fn kc_order(env: &ResetEnv, user: &str) -> Vec<String> {
+    let base = format!("{KC_USERS}/{user}");
+    env.kc
+        .calls()
+        .iter()
+        .map(|(m, p)| format!("{m} {}", p.strip_prefix(&base).unwrap_or(p)))
+        .collect()
+}
+
+fn kc_count(env: &ResetEnv, method: &str, suffix: &str) -> usize {
+    env.kc
+        .calls()
+        .iter()
+        .filter(|(m, p)| m == method && p.ends_with(suffix))
+        .count()
+}
+
+/// Pencabutan sesi: (alasan, detik tersisa sampai `expires_at`) per sesi, urut sesuai `sessions`.
+async fn revocations(w: &World, sessions: &[String]) -> Vec<(String, f64)> {
+    let mut out = Vec::new();
+    for s in sessions {
+        out.push(
+            sqlx::query_as(
+                "SELECT reason_code, extract(epoch FROM expires_at - now())::float8 \
+                   FROM app.session_revocation WHERE idp_session_id = $1",
+            )
+            .bind(s)
+            .fetch_one(&w.app)
+            .await
+            .unwrap(),
+        );
+    }
+    out
+}
+
+/// Event audit akun `account` beraksi `action` (outbox).
+async fn account_events(w: &World, account: Uuid, action: &str) -> Vec<Value> {
+    sqlx::query_scalar(
+        "SELECT payload FROM app.audit_outbox WHERE payload ->> 'object_id' = $1 AND payload ->> 'action_name' = $2 \
+          ORDER BY occurred_at, id",
+    )
+    .bind(account.hyphenated().to_string())
+    .bind(action)
+    .fetch_all(&w.relay)
+    .await
+    .unwrap()
+}
+
+/// Niat `send_wa_reenroll` satu-satunya untuk niat asal `origin`.
+async fn reenroll_of(w: &World, origin: Uuid) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT id FROM app.idp_provisioning_intent WHERE origin_intent_id = $1 AND operation = 'send_wa_reenroll'",
+    )
+    .bind(origin)
+    .fetch_all(&w.app)
+    .await
+    .unwrap()
+}
+
+async fn admission_tickets(w: &World, intent: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM app.idp_wa_reset_admission WHERE intent_id = $1")
+        .bind(intent)
+        .fetch_one(&w.app)
+        .await
+        .unwrap()
+}
+
+/// Niat `send_wa_reenroll` asal `origin` yang disisipkan langsung lewat `rs_app` (skenario `api` diretas) beserta status
+/// `pending` dan jobnya.
+async fn injected_reenroll(w: &World, account: Uuid, origin: Uuid) -> Uuid {
+    let id = new_id();
+    sqlx::query(
+        "INSERT INTO app.idp_provisioning_intent \
+             (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) \
+         VALUES ($1, $2, 'korporat', 'send_wa_reenroll', 'hr_access_recovery', $3, $4)",
+    )
+    .bind(id)
+    .bind(account)
+    .bind(origin)
+    .bind(new_id())
+    .execute(&w.app)
+    .await
+    .unwrap();
+    intent_event(w, id, 1, None, "pending").await;
+    sqlx::query(
+        "INSERT INTO app.idp_provisioning_intent_state (idp_provisioning_intent_id, status, version) \
+         VALUES ($1, 'pending', 1)",
+    )
+    .bind(id)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let mut conn = w.app.acquire().await.unwrap();
+    platform_jobs::enqueue(
+        &mut *conn,
+        &platform_jobs::NewJob::new(
+            platform_jobs::JobType::new("idp_send_wa_reenroll").unwrap(),
+            platform_jobs::JobPayload::new()
+                .with_id("intent_id", id)
+                .unwrap(),
+            SystemClock.now(),
+            platform_jobs::MaxAttempts::new(5).unwrap(),
+        ),
+    )
+    .await
+    .unwrap();
+    id
+}
+
+/// Niat reset akun `account` yang disisipkan lalu diberi riwayat `succeeded` (asal reenroll yang lulus TD-264).
+async fn settled_reset(w: &World, account: Uuid) -> Uuid {
+    let origin = injected_reset_intent(w, account).await;
+    intent_event(w, origin, 2, Some("pending"), "succeeded").await;
+    origin
+}
+
+fn succeeded() -> Vec<(String, Option<String>)> {
+    vec![
+        ("pending".to_string(), None),
+        ("succeeded".to_string(), None),
+    ]
+}
+
+// trace: rancangan A32-T14 §2.5, §3.2, §3.3, §9 B5b dan B6; KEPUTUSAN-987, -1023, -1029, -1191, -1192; review keamanan
+// S-2, S-4, S-13 (positif lalu NEGATIF): urutan tulis tepat GET, GET kredensial, PUT daftar izin, GET sesi, DELETE kode
+// pemulihan, logout; pencabutan `factor_reset` per sesi tercatat SEBELUM setiap logout dengan TTL 360 detik; logout
+// gagal 1 + 3 kali = `Retry`, pencabutan tetap ada; pengulangan sesudah PUT berhasil idempoten lalu selesai dengan
+// diff penuh lulus, sesi kosong, niat `succeeded`, E-04 `wa_factor_reset` tanpa nilai nomor/email, tiket penerimaan,
+// dan niat + job `idp_send_wa_reenroll`; job reenroll mengirim `[rs-wa-enroll]` 86400 detik lalu E-04
+// `wa_reenroll_email_sent`; job reenroll yang diantrekan ulang = `intent_replayed` tanpa panggilan Keycloak.
+// Merah dulu: cadangan/review/a32t14-p4-b5b-merah.log, a32t14-p4-b6-merah.log
+#[tokio::test]
+async fn reset_writes_follow_the_planned_order_then_send_the_reenroll_email() {
+    use std::sync::atomic::Ordering as O;
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    flag_on_since(&w, &owner_db, 48).await;
+    clear_idp_reset_window(&owner_db).await;
+    let env = reset_env_with(&w, true).await;
+    let (intent, owner) = executed_reset(&w, &owner_db).await;
+    let user = bind_hr(&w, &env, owner.account_id).await;
+    let sessions = vec![
+        format!("sesi-a-{}", new_id().simple()),
+        format!("sesi-b-{}", new_id().simple()),
+    ];
+    let recovery = env.kc.user(&user).recovery_id.unwrap();
+    let create_attr = env.kc.user(&user).intent_attr;
+    env.kc.edit(&user, |u| {
+        u.sessions = sessions.clone();
+        u.phone_pending = vec!["+620000000001".into()];
+        u.required_actions = vec!["rs-wa-enroll".into()];
+    });
+
+    // Percobaan 1: logout gagal empat kali (satu + tiga ulang cepat).
+    env.kc.logout_failures.store(4, O::SeqCst);
+    let out = run_idp_job(&w, &env, intent).await;
+    assert!(
+        matches!(out, JobOutcome::Retry(ref c) if c.as_str() == "keycloak_unavailable"),
+        "{out:?}"
+    );
+    let mut want = vec![
+        "GET ".to_string(),
+        "GET /credentials".to_string(),
+        "PUT ".to_string(),
+        "GET /sessions".to_string(),
+        format!("DELETE /credentials/{recovery}"),
+    ];
+    want.extend(std::iter::repeat_n("POST /logout".to_string(), 4));
+    assert_eq!(kc_order(&env, &user), want, "urutan tulis §2.5");
+    assert_eq!(
+        *env.kc.revoked_at_logout.lock().unwrap(),
+        vec![2, 2, 2, 2],
+        "pencabutan sebelum setiap logout"
+    );
+    for (reason, left) in revocations(&w, &sessions).await {
+        assert_eq!(reason, "factor_reset");
+        assert!((300.0..=361.0).contains(&left), "TTL 360 detik: {left}");
+    }
+    assert_eq!(intent_history(&w, intent).await, pending_only());
+    assert_eq!(admission_tickets(&w, intent).await, 1, "tiket penerimaan");
+    let u = env.kc.user(&user);
+    assert!(u.phone.is_empty() && u.phone_pending.is_empty());
+    assert_eq!(u.reset_pending, vec![intent.hyphenated().to_string()]);
+    assert_eq!(u.intent_attr, create_attr, "rs_intent_id utuh");
+    assert!(u.recovery_id.is_none() && u.required_actions.is_empty());
+    assert_eq!(u.sessions.len(), 2, "logout belum berhasil");
+    let puts: Vec<Value> = env
+        .kc
+        .bodies()
+        .into_iter()
+        .filter(|(m, p, _, _)| m == "PUT" && p == &format!("{KC_USERS}/{user}"))
+        .map(|(_, _, _, b)| b)
+        .collect();
+    assert_eq!(puts.len(), 1);
+    let mut keys: Vec<&String> = puts[0].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        ["attributes", "email", "requiredActions"],
+        "badan daftar izin"
+    );
+    assert_eq!(
+        puts[0]["email"],
+        json!("hr@example.com"),
+        "email disalin dari GET awal"
+    );
+    assert_eq!(puts[0]["requiredActions"], json!([]));
+    let attrs = puts[0]["attributes"].as_object().unwrap();
+    assert!(!attrs.contains_key("rs_wa_phone") && !attrs.contains_key("rs_wa_phone_pending"));
+    assert_eq!(
+        attrs["rs_wa_reset_pending"],
+        json!([intent.hyphenated().to_string()])
+    );
+
+    // Percobaan 2: pengulangan sesudah PUT berhasil = idempoten, lalu selesai.
+    env.kc.clear();
+    let out = run_idp_job(&w, &env, intent).await;
+    assert_eq!(out, JobOutcome::Completed(LeaseOutcome::Applied));
+    assert_eq!(
+        kc_order(&env, &user),
+        [
+            "GET ",
+            "GET /credentials",
+            "PUT ",
+            "GET /sessions",
+            "POST /logout",
+            "GET ",
+            "GET /sessions"
+        ],
+        "tanpa DELETE kedua (kode pemulihan sudah hilang)"
+    );
+    assert_eq!(*env.kc.revoked_at_logout.lock().unwrap(), vec![2]);
+    assert!(env.kc.user(&user).sessions.is_empty());
+    assert_eq!(intent_history(&w, intent).await, succeeded());
+    assert_eq!(admission_tickets(&w, intent).await, 1, "tiket tidak ganda");
+    let events = account_events(&w, owner.account_id, "wa_factor_reset").await;
+    assert_eq!(events.len(), 1);
+    audit_support::assert_event_complete(&events[0], "e_04");
+    let shown = events[0].to_string();
+    for name in [
+        "rs_wa_phone",
+        "backup_codes",
+        "idp_sessions",
+        "rs_wa_reset_pending",
+    ] {
+        assert!(shown.contains(name), "{name}: {shown}");
+    }
+    assert!(
+        !shown.contains("+6200") && !shown.contains("hr@example.com"),
+        "{shown}"
+    );
+    let reenroll = reenroll_of(&w, intent).await;
+    assert_eq!(reenroll.len(), 1, "satu niat reenroll");
+    let reenroll = reenroll[0];
+    assert_eq!(intent_history(&w, reenroll).await, pending_only());
+    let job_type: String = sqlx::query_scalar(
+        "SELECT job_type FROM app.job WHERE payload ->> 'intent_id' = $1 AND status = 'queued'",
+    )
+    .bind(reenroll.hyphenated().to_string())
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(job_type, "idp_send_wa_reenroll");
+
+    // B6: email daftar ulang.
+    env.kc.clear();
+    let out = run_idp_job(&w, &env, reenroll).await;
+    assert_eq!(out, JobOutcome::Completed(LeaseOutcome::Applied));
+    assert_eq!(
+        kc_order(&env, &user),
+        ["GET ", "PUT /execute-actions-email"]
+    );
+    let sent = env.kc.bodies();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2.as_deref(), Some("lifespan=86400"));
+    assert_eq!(sent[0].3, json!(["rs-wa-enroll"]));
+    assert_eq!(intent_history(&w, reenroll).await, succeeded());
+    let events = account_events(&w, owner.account_id, "wa_reenroll_email_sent").await;
+    assert_eq!(events.len(), 1);
+    audit_support::assert_event_complete(&events[0], "e_04");
+
+    // Job reenroll diantrekan ulang sesudah terminal: `intent_replayed`, nol panggilan Keycloak.
+    env.kc.clear();
+    let out = run_idp_job(&w, &env, reenroll).await;
+    assert!(
+        matches!(out, JobOutcome::Fail(ref c) if c.as_str() == "intent_replayed"),
+        "{out:?}"
+    );
+    assert!(env.kc.calls().is_empty());
+    assert_eq!(intent_history(&w, reenroll).await, succeeded());
+}
+
+// trace: rancangan A32-T14 §2.5 langkah 8, §9 B5b; KEPUTUSAN-987; review keamanan S-2 (NEGATIF): email atau `enabled`
+// berubah di antara GET awal dan GET verifikasi = niat `failed` `reset_lost_update`, security log
+// `idp_reset_lost_update` berisi NAMA kunci saja, satu PUT (tanpa tulis ulang), tanpa niat reenroll, E-10
+// `wa_factor_reset_refused`.
+// Merah dulu: cadangan/review/a32t14-p4-b5b-merah.log
+#[tokio::test]
+async fn reset_lost_update_fails_permanently_without_rewriting() {
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    flag_on_since(&w, &owner_db, 48).await;
+    let env = reset_env_with(&w, true).await;
+    for (tamper, key) in [
+        (KcTamper::EmailChanged, "email"),
+        (KcTamper::Disabled, "enabled"),
+    ] {
+        clear_idp_reset_window(&owner_db).await;
+        env.kc.clear();
+        let (intent, owner) = executed_reset(&w, &owner_db).await;
+        let user = bind_hr(&w, &env, owner.account_id).await;
+        *env.kc.tamper.lock().unwrap() = tamper;
+        let (out, lines) = with_logs(run_idp_job(&w, &env, intent)).await;
+        *env.kc.tamper.lock().unwrap() = KcTamper::None;
+        assert!(
+            matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "reset_lost_update"),
+            "{key}: {out:?}"
+        );
+        assert_eq!(
+            intent_history(&w, intent).await,
+            vec![
+                ("pending".to_string(), None),
+                ("failed".to_string(), Some("reset_lost_update".to_string()))
+            ]
+        );
+        assert_eq!(kc_count(&env, "PUT", &user), 1, "tanpa tulis ulang");
+        assert!(reenroll_of(&w, intent).await.is_empty(), "tanpa reenroll");
+        let lost = logs_named(&lines, "idp_reset_lost_update");
+        assert_eq!(lost.len(), 1, "{key}");
+        assert_eq!(lost[0]["intent_id"], intent.hyphenated().to_string());
+        assert_eq!(lost[0]["security_relevant"], true);
+        let shown = lost[0].to_string();
+        assert!(shown.contains(key), "{shown}");
+        assert!(
+            !shown.contains("lain@example.com") && !shown.contains("+6200"),
+            "{shown}"
+        );
+        let refused = account_events(&w, owner.account_id, "wa_factor_reset_refused").await;
+        assert_eq!(refused.len(), 1);
+        audit_support::assert_event_complete(&refused[0], "e_10");
+    }
+}
+
+// trace: rancangan A32-T14 §2.5 langkah 8, §11.2, §9 B5b (NEGATIF): sesi Keycloak yang tersisa sesudah logout = job
+// `Retry` `idp_sessions_remaining` dan niat tetap `pending`; security log `idp_wa_reset_sessions_remaining` baru ditulis
+// mulai percobaan job ke-3.
+// Merah dulu: cadangan/review/a32t14-p4-b5b-merah.log
+#[tokio::test]
+async fn sessions_remaining_after_logout_retry_and_alert_from_the_third_attempt() {
+    use std::sync::atomic::Ordering as O;
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    flag_on_since(&w, &owner_db, 48).await;
+    clear_idp_reset_window(&owner_db).await;
+    let env = reset_env_with(&w, true).await;
+    let (intent, owner) = executed_reset(&w, &owner_db).await;
+    let user = bind_hr(&w, &env, owner.account_id).await;
+    let sid = format!("sesi-sisa-{}", new_id().simple());
+    env.kc.edit(&user, |u| u.sessions = vec![sid.clone()]);
+    env.kc.keep_sessions.store(true, O::SeqCst);
+    for attempt in 1..=3 {
+        let (out, lines) = with_logs(run_idp_job(&w, &env, intent)).await;
+        assert!(
+            matches!(out, JobOutcome::Retry(ref c) if c.as_str() == "idp_sessions_remaining"),
+            "percobaan {attempt}: {out:?}"
+        );
+        let alerts = logs_named(&lines, "idp_wa_reset_sessions_remaining");
+        assert_eq!(
+            alerts.len(),
+            usize::from(attempt == 3),
+            "percobaan {attempt}"
+        );
+        if let Some(a) = alerts.first() {
+            assert_eq!(a["intent_id"], intent.hyphenated().to_string());
+            assert_eq!(a["security_relevant"], true);
+        }
+    }
+    env.kc.keep_sessions.store(false, O::SeqCst);
+    assert_eq!(intent_history(&w, intent).await, pending_only());
+    assert_eq!(revocations(&w, &[sid]).await[0].0, "factor_reset");
+}
+
+// trace: rancangan A32-T14 §3.2 "Batas harian lapis IdP", §9 B5b; KEPUTUSAN-1191, TD-259; review DBA D1, review
+// keamanan L-C (NEGATIF lalu positif): empat reset `succeeded` dalam 24 jam + satu reset yang sudah diterima tetapi
+// belum selesai (tiket penerimaan, logout gagal) = lima; reset berikutnya ditunda tanpa panggilan Keycloak walaupun
+// belum ada hasil `succeeded` kelima (sebelum TD-259 ditutup: lolos); reset yang sudah bertiket tetap diterima sebagai
+// lanjutan dan selesai.
+// Merah dulu: cadangan/review/a32t14-p4-b5b-merah.log
+#[tokio::test]
+async fn daily_limit_counts_admitted_resets_that_have_not_finished() {
+    use std::sync::atomic::Ordering as O;
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    flag_on_since(&w, &owner_db, 48).await;
+    clear_idp_reset_window(&owner_db).await;
+    let env = reset_env_with(&w, true).await;
+    let (first, owner_a) = executed_reset(&w, &owner_db).await;
+    let user_a = bind_hr(&w, &env, owner_a.account_id).await;
+    for _ in 0..4 {
+        let extra = injected_reset_intent(&w, owner_a.account_id).await;
+        intent_event(&w, extra, 2, Some("pending"), "succeeded").await;
+    }
+    env.kc.logout_failures.store(4, O::SeqCst);
+    let out = run_idp_job(&w, &env, first).await;
+    assert!(matches!(out, JobOutcome::Retry(_)), "{out:?}");
+    assert_eq!(admission_tickets(&w, first).await, 1);
+
+    let (second, owner_b) = executed_reset(&w, &owner_db).await;
+    bind_hr(&w, &env, owner_b.account_id).await;
+    env.kc.clear();
+    let out = run_idp_job(&w, &env, second).await;
+    assert_eq!(out, JobOutcome::Deferred(LeaseOutcome::Applied));
+    assert!(env.kc.calls().is_empty(), "tanpa panggilan Keycloak");
+    assert_eq!(admission_tickets(&w, second).await, 0);
+    assert_eq!(intent_history(&w, second).await, pending_only());
+
+    // Lanjutan niat yang sudah bertiket: diterima walau jendela penuh, lalu selesai.
+    let out = run_idp_job(&w, &env, first).await;
+    assert_eq!(out, JobOutcome::Completed(LeaseOutcome::Applied));
+    assert_eq!(intent_history(&w, first).await, succeeded());
+    assert!(env.kc.user(&user_a).sessions.is_empty());
+    clear_idp_reset_window(&owner_db).await;
+}
+
+// trace: rancangan A32-T14 §3.2, §9 B5a/B5b; review kode B5a (catatan `recovery_link_mismatch` lewat worker),
+// KEPUTUSAN-985 (NEGATIF, lapis kedua di belakang FK komposit): tautan eksekusi yang menunjuk niat akun lain (FK
+// `fk_car_execution_intent_id_hr_account_id` dilepas sesaat oleh pemilik skema untuk test ini lalu dipasang dan
+// divalidasi ulang) = niat `rejected` `recovery_link_mismatch` tanpa panggilan Keycloak.
+#[tokio::test]
+async fn reset_job_refuses_an_execution_link_to_another_account() {
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    flag_on_since(&w, &owner_db, 48).await;
+    clear_idp_reset_window(&owner_db).await;
+    let env = reset_env_with(&w, true).await;
+    let (linked, owner) = executed_reset(&w, &owner_db).await;
+    bind_hr(&w, &env, owner.account_id).await;
+    let client = w.client().await;
+    let other = w.hr(client).await;
+    bind_hr(&w, &env, other.account_id).await;
+    let foreign = injected_reset_intent(&w, other.account_id).await;
+    let swap = |from: Uuid, to: Uuid| {
+        format!(
+            "UPDATE app.corporate_access_recovery_execution SET intent_id = '{to}' WHERE intent_id = '{from}'"
+        )
+    };
+    let to_foreign = swap(linked, foreign);
+    owner_exec(
+        &owner_db,
+        &[
+            "ALTER TABLE app.corporate_access_recovery_execution DROP CONSTRAINT fk_car_execution_intent_id_hr_account_id",
+            "ALTER TABLE app.corporate_access_recovery_execution DISABLE TRIGGER tg_car_execution_reject_ud",
+            &to_foreign,
+            "ALTER TABLE app.corporate_access_recovery_execution ENABLE TRIGGER tg_car_execution_reject_ud",
+            "ALTER TABLE app.corporate_access_recovery_execution ADD CONSTRAINT fk_car_execution_intent_id_hr_account_id \
+               FOREIGN KEY (intent_id, hr_account_id) REFERENCES app.idp_provisioning_intent (id, account_id) NOT VALID",
+        ],
+    )
+    .await;
+    let out = run_idp_job(&w, &env, foreign).await;
+    let back = swap(foreign, linked);
+    owner_exec(
+        &owner_db,
+        &[
+            "ALTER TABLE app.corporate_access_recovery_execution DISABLE TRIGGER tg_car_execution_reject_ud",
+            &back,
+            "ALTER TABLE app.corporate_access_recovery_execution ENABLE TRIGGER tg_car_execution_reject_ud",
+            "ALTER TABLE app.corporate_access_recovery_execution VALIDATE CONSTRAINT fk_car_execution_intent_id_hr_account_id",
+        ],
+    )
+    .await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, _)),
+        "{out:?}"
+    );
+    assert_eq!(
+        intent_history(&w, foreign).await,
+        rejected("recovery_link_mismatch")
+    );
+    assert!(env.kc.calls().is_empty(), "tanpa panggilan Keycloak");
+}
+
+// trace: rancangan A32-T14 §3.3, §9 B6 H8; KEPUTUSAN-990, TD-264 (NEGATIF, skenario `api` diretas): niat reenroll yang
+// disisipkan langsung ditolak tanpa `execute-actions-email` bila niat asal belum `succeeded` (H8), bukan niat
+// `reset_wa_factor`, `rs_wa_reset_pending` Keycloak kosong atau berisi niat lain, atau nomor WhatsApp terverifikasi
+// masih ada; riwayat terminal = `intent_replayed`; semua prasyarat lulus dengan sakelar tulis mati = ditunda tanpa email.
+// Merah dulu: cadangan/review/a32t14-p4-b6-merah.log
+#[tokio::test]
+async fn reenroll_job_refuses_without_a_settled_reset_and_sends_no_email() {
+    let _guard = WORKER_LOCK.lock().await;
+    let w = world().await;
+    let env = reset_env_with(&w, true).await;
+    let client = w.client().await;
+    let hr = w.hr(client).await;
+    let user = bind_hr(&w, &env, hr.account_id).await;
+    let create: Uuid = env.kc.user(&user).intent_attr[0].parse().unwrap();
+    let emails = |env: &ResetEnv| kc_count(env, "PUT", "/execute-actions-email");
+
+    // H8: niat asal reset masih `pending`.
+    let origin = injected_reset_intent(&w, hr.account_id).await;
+    let r = injected_reenroll(&w, hr.account_id, origin).await;
+    run_idp_job(&w, &env, r).await;
+    assert_eq!(intent_history(&w, r).await, rejected("origin_state"));
+    // Niat asal bukan reset (niat create_user akun ini).
+    let r = injected_reenroll(&w, hr.account_id, create).await;
+    run_idp_job(&w, &env, r).await;
+    assert_eq!(intent_history(&w, r).await, rejected("origin_state"));
+    assert!(
+        env.kc.calls().is_empty(),
+        "prasyarat DB: tanpa panggilan Keycloak"
+    );
+
+    // Atribut Keycloak kosong, berisi niat lain, lalu nomor masih ada.
+    env.kc.edit(&user, |u| u.phone.clear());
+    for (pending, phone, reason) in [
+        ("kosong", false, "reenroll_pending_mismatch"),
+        ("niat lain", false, "reenroll_pending_mismatch"),
+        ("niat asal", true, "wa_phone_present"),
+    ] {
+        let origin = settled_reset(&w, hr.account_id).await;
+        env.kc.edit(&user, |u| {
+            u.reset_pending = match pending {
+                "kosong" => Vec::new(),
+                "niat asal" => vec![origin.hyphenated().to_string()],
+                _ => vec![new_id().hyphenated().to_string()],
+            };
+            u.phone = if phone {
+                vec!["+620000000000".into()]
+            } else {
+                Vec::new()
+            };
+        });
+        let r = injected_reenroll(&w, hr.account_id, origin).await;
+        run_idp_job(&w, &env, r).await;
+        assert_eq!(intent_history(&w, r).await, rejected(reason), "{reason}");
+        // Riwayat terminal: job ulang = `intent_replayed`.
+        let before = env.kc.calls().len();
+        let out = run_idp_job(&w, &env, r).await;
+        assert!(
+            matches!(out, JobOutcome::Fail(ref c) if c.as_str() == "intent_replayed"),
+            "{out:?}"
+        );
+        assert_eq!(env.kc.calls().len(), before);
+    }
+    assert_eq!(emails(&env), 0, "nol execute-actions-email");
+
+    // Semua prasyarat lulus tetapi sakelar tulis mati (perakitan production sampai B8a): ditunda tanpa email.
+    let off = reset_env(&w).await;
+    off.kc.put(&user, env.kc.user(&user));
+    let origin = settled_reset(&w, hr.account_id).await;
+    off.kc.edit(&user, |u| {
+        u.reset_pending = vec![origin.hyphenated().to_string()];
+        u.phone.clear();
+    });
+    let r = injected_reenroll(&w, hr.account_id, origin).await;
+    let out = run_idp_job(&w, &off, r).await;
+    assert_eq!(out, JobOutcome::Deferred(LeaseOutcome::Applied));
+    assert_eq!(intent_history(&w, r).await, pending_only());
+    assert_eq!(emails(&off), 0);
+    assert_eq!(off.kc.writes(), 0);
 }

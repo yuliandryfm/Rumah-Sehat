@@ -78,13 +78,52 @@ SELECT pg_temp.uji_nol('ADR-030 komentar kelas: idp_provisioning_intent T, _stat
                        ('idp_provisioning_intent_status_event', 'class:R module:identitas alias:idp_intent_event'),
                        ('idp_provisioning_intent_state', 'class:P module:identitas alias:idp_intent_state')) v(t, k)
          WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k));
-SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent: index persis pk, uq (id, account_id), ix (account_id, created_at), uqp niat asal send_wa_reenroll (A32-T14, KEPUTUSAN-1033), uqp satu create_user per akun (KEPUTUSAN-1045)',
+SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent: index persis pk, uq (id, account_id), ix (account_id, created_at), uqp niat asal send_wa_reenroll (A32-T14, KEPUTUSAN-1033), uqp satu create_user per akun (KEPUTUSAN-1045), ixp hitungan harian reset (review DBA bagian 3 D2)',
   ARRAY(SELECT pg_temp.uji_indeks('app.idp_provisioning_intent', ARRAY[
     'CREATE UNIQUE INDEX pk_idp_provisioning_intent ON app.idp_provisioning_intent USING btree (id)',
     'CREATE UNIQUE INDEX uq_idp_provisioning_intent_id_account_id ON app.idp_provisioning_intent USING btree (id, account_id)',
     'CREATE INDEX ix_idp_provisioning_intent_account_id_created_at ON app.idp_provisioning_intent USING btree (account_id, created_at)',
     'CREATE UNIQUE INDEX uqp_idp_intent_origin_intent_id_send_wa_reenroll ON app.idp_provisioning_intent USING btree (origin_intent_id) WHERE (operation = ''send_wa_reenroll''::text)',
-    'CREATE UNIQUE INDEX uqp_idp_intent_account_id_create_user ON app.idp_provisioning_intent USING btree (account_id) WHERE (operation = ''create_user''::text)'])));
+    'CREATE UNIQUE INDEX uqp_idp_intent_account_id_create_user ON app.idp_provisioning_intent USING btree (account_id) WHERE (operation = ''create_user''::text)',
+    'CREATE INDEX ix_idp_intent_id_reset_wa_factor ON app.idp_provisioning_intent USING btree (id) WHERE (operation = ''reset_wa_factor''::text)'])));
+-- A32-T14 B5b (migrasi 20261206300000, KEPUTUSAN-1191, TD-259): tiket penerimaan batas harian reset lapis IdP (T).
+SELECT pg_temp.uji_nol('A32-T14 tiket penerimaan reset: komentar kelas T modul identitas, hak persis rs_app S,I, trigger tolak U/D/T + jam server',
+  ARRAY(SELECT x FROM (
+    SELECT 'komentar: ' || coalesce(obj_description('app.idp_wa_reset_admission'::regclass, 'pg_class'), '<tidak ada>') AS x
+     WHERE obj_description('app.idp_wa_reset_admission'::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:identitas alias:idp_reset_admission'
+    UNION ALL
+    SELECT 'hak: ' || coalesce(string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type, ',' ORDER BY pg_get_userbyid(a.grantee) || ':' || a.privilege_type), '<kosong>')
+      FROM pg_class c, aclexplode(c.relacl) a
+     WHERE c.oid = 'app.idp_wa_reset_admission'::regclass AND a.grantee <> c.relowner
+    HAVING coalesce(string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type, ',' ORDER BY pg_get_userbyid(a.grantee) || ':' || a.privilege_type), '') <> 'rs_app:INSERT,rs_app:SELECT'
+    UNION ALL
+    SELECT 'trigger: ' || coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '<kosong>') FROM pg_trigger
+     WHERE tgrelid = 'app.idp_wa_reset_admission'::regclass AND NOT tgisinternal
+    HAVING coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '') <> 'tg_idp_reset_admission_reject_truncate,tg_idp_reset_admission_reject_ud,tg_idp_reset_admission_server_time'
+    UNION ALL
+    SELECT 'trigger jam server tidak sesuai' WHERE NOT EXISTS (
+      SELECT 1 FROM pg_trigger g
+       WHERE g.tgrelid = 'app.idp_wa_reset_admission'::regclass AND g.tgname = 'tg_idp_reset_admission_server_time'
+         AND g.tgenabled = 'O' AND g.tgtype = 7 AND g.tgnargs = 0
+         AND g.tgfoid = to_regprocedure('app.fn_idp_reset_admission_server_time()'))
+    UNION ALL
+    SELECT 'fungsi jam server tidak sesuai' WHERE NOT EXISTS (
+      SELECT 1 FROM pg_proc p
+       WHERE p.oid = to_regprocedure('app.fn_idp_reset_admission_server_time()')
+         AND p.prorettype = 'trigger'::regtype AND NOT p.prosecdef
+         AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+         AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql')
+         AND p.proowner = 'rs_migration'::regrole AND p.proacl IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner))) q));
+SELECT pg_temp.uji_nol('A32-T14 tiket penerimaan reset: index persis pk, uq intent_id; FK intent_id ke niat',
+  ARRAY(SELECT pg_temp.uji_indeks('app.idp_wa_reset_admission', ARRAY[
+    'CREATE UNIQUE INDEX pk_idp_wa_reset_admission ON app.idp_wa_reset_admission USING btree (id)',
+    'CREATE UNIQUE INDEX uq_idp_reset_admission_intent_id ON app.idp_wa_reset_admission USING btree (intent_id)'])
+        UNION ALL
+        SELECT 'FK tidak sesuai' WHERE NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conrelid = 'app.idp_wa_reset_admission'::regclass AND contype = 'f'
+             AND conname = 'fk_idp_reset_admission_intent_id'
+             AND pg_get_constraintdef(oid) = 'FOREIGN KEY (intent_id) REFERENCES app.idp_provisioning_intent(id)')));
 SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent_status_event: index persis pk, uq (niat, versi), uq (niat, versi, to_status)',
   ARRAY(SELECT pg_temp.uji_indeks('app.idp_provisioning_intent_status_event', ARRAY[
     'CREATE UNIQUE INDEX pk_idp_provisioning_intent_status_event ON app.idp_provisioning_intent_status_event USING btree (id)',
@@ -483,6 +522,25 @@ SELECT pg_temp.uji_boleh('A32-T14 rs_worker mencatat pencabutan sesi alasan fact
 SELECT pg_temp.uji_tolak('A32-T14 NEG alasan pencabutan tak dikenal (factor_changed)', 'rs_worker',
   'INSERT INTO app.session_revocation (id, account_id, idp_session_id, reason_code, expires_at) VALUES (''00000000-0000-7000-8000-00000000c004'', ''00000000-0000-7000-8000-00000000a002'', ''sid-4'', ''factor_changed'', now() + interval ''6 minutes'')',
   '23514', 'ck_session_revocation_reason_code');
+-- A32-T14 B5b (KEPUTUSAN-1191, TD-259): tiket penerimaan batas harian reset; created_at pemanggil diabaikan (jam server),
+-- satu tiket per niat, niat tidak dikenal ditolak FK, dan tiket tidak dapat diubah atau dihapus (juga oleh pemilik).
+SELECT pg_temp.uji_boleh('A32-T14 rs_worker menyisipkan tiket penerimaan reset niat b001 (created_at 2020 diabaikan)', 'rs_worker',
+  $q$INSERT INTO app.idp_wa_reset_admission (id, created_at, intent_id) VALUES ('00000000-0000-7000-8000-00000000d001', '2020-01-01 00:00:00+00', '00000000-0000-7000-8000-00000000b001')$q$, 1);
+SELECT pg_temp.uji_nol('A32-T14 created_at tiket penerimaan = jam server',
+  ARRAY(SELECT 'created_at bukan now()' FROM app.idp_wa_reset_admission
+         WHERE id = '00000000-0000-7000-8000-00000000d001' AND created_at <> now()));
+SELECT pg_temp.uji_tolak('A32-T14 NEG tiket kedua untuk niat yang sama (23505)', 'rs_api',
+  $q$INSERT INTO app.idp_wa_reset_admission (id, intent_id) VALUES ('00000000-0000-7000-8000-00000000d002', '00000000-0000-7000-8000-00000000b001')$q$,
+  '23505', 'uq_idp_reset_admission_intent_id');
+SELECT pg_temp.uji_tolak('A32-T14 NEG tiket untuk niat tidak dikenal (23503)', 'rs_api',
+  $q$INSERT INTO app.idp_wa_reset_admission (id, intent_id) VALUES ('00000000-0000-7000-8000-00000000d003', '00000000-0000-7000-8000-00000000dfff')$q$,
+  '23503', 'fk_idp_reset_admission_intent_id');
+SELECT pg_temp.uji_tolak('A32-T14 NEG tiket dimundurkan (UPDATE, pemilik; trigger, bukan hak)', 'rs_migration',
+  $q$UPDATE app.idp_wa_reset_admission SET created_at = now() - interval '25 hours'$q$,
+  '42501', 'immutable_violation');
+SELECT pg_temp.uji_tolak('A32-T14 NEG tiket dihapus (DELETE, pemilik)', 'rs_migration',
+  $q$DELETE FROM app.idp_wa_reset_admission$q$,
+  '42501', 'immutable_violation');
 ROLLBACK;
 
 DO $$
@@ -490,7 +548,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM app.account) OR EXISTS (SELECT 1 FROM app.rs_admin_role) OR EXISTS (SELECT 1 FROM app.session_revocation)
      OR EXISTS (SELECT 1 FROM app.idp_event_cursor) OR EXISTS (SELECT 1 FROM app.idp_event_receipt)
      OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent) OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event)
-     OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_state) THEN
+     OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_state) OR EXISTS (SELECT 1 FROM app.idp_wa_reset_admission) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a1: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a1: tidak ada data uji tersisa (ROLLBACK)';

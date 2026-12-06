@@ -19,7 +19,8 @@ use axum::response::{IntoResponse, Response};
 use foundation::{Clock, Sensitive, SystemClock, Uuid, new_id};
 use rs_backend::modules::identity::api::{
     IdpRealm, IdpUserAdmin, KcCredentialRef, KeycloakAddress, KeycloakError, LEASE_MARGIN_SECS,
-    MAX_ADMIN_CALLS_PER_JOB, RECOVERY_CODES_CREDENTIAL, RealmCredential, ResetPending,
+    MAX_ADMIN_CALLS_PER_JOB, RECOVERY_CODES_CREDENTIAL, RESET_DIFF_VOLATILE_KEYS,
+    RESET_REMOVED_ATTRIBUTES, RealmCredential, ResetPending, ResetWriteSettings,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
@@ -197,16 +198,77 @@ async fn start() -> (S, IdpUserAdmin) {
     (kc, admin)
 }
 
-/// Rujukan kredensial kode pemulihan dengan ID `id` (bentuk yang dikembalikan `credentials`).
-fn recovery_ref(id: &str) -> KcCredentialRef {
-    KcCredentialRef {
-        id: id.to_string(),
-        kind: RECOVERY_CODES_CREDENTIAL.to_string(),
-    }
+/// Rujukan kredensial kode pemulihan dari jawaban `credentials` (review keamanan B5a L-D: field `KcCredentialRef`
+/// privat, sehingga rujukan hanya lahir dari jawaban Keycloak yang sudah diperiksa).
+async fn recovery_ref(admin: &IdpUserAdmin, user_id: &str) -> KcCredentialRef {
+    admin
+        .job(&SystemClock, None)
+        .credentials(IdpRealm::Korporat, user_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .find(|k| k.kind() == RECOVERY_CODES_CREDENTIAL)
+        .unwrap()
 }
 
 fn contract() -> Value {
     serde_json::from_str(CONTRACT).unwrap()
+}
+
+// trace: rancangan A32-T14 §2.5 langkah 5-8, §9 B5b/B7a, KEPUTUSAN-1195, TD-278: kontrak versi 3 (urutan reset, logout,
+// diff) sama dengan konstanta yang dipakai handler worker; urutan memakai hanya nama panggilan kontrak, dan setiap
+// panggilan paling banyak sebanyak `maks_per_job`.
+#[test]
+fn contract_v3_order_logout_and_diff_match_the_worker() {
+    let c = contract();
+    assert_eq!(c["versi"], 3);
+    let order: Vec<&str> = c["urutan_reset"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "user_full",
+            "credentials",
+            "put_reset_attributes",
+            "sessions",
+            "delete_credential",
+            "logout",
+            "user_full",
+            "sessions"
+        ]
+    );
+    for name in &order {
+        let entry = c["panggilan"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["nama"] == *name)
+            .unwrap();
+        let used = order.iter().filter(|n| *n == name).count() as u64;
+        assert!(used <= entry["maks_per_job"].as_u64().unwrap(), "{name}");
+    }
+    let delays: Vec<u64> = ResetWriteSettings::default()
+        .logout_retry_delays
+        .iter()
+        .map(Duration::as_secs)
+        .collect();
+    assert_eq!(c["logout"]["jeda_detik"], json!(delays));
+    assert_eq!(c["logout"]["ulang_cepat_maks"], json!(delays.len()));
+    assert_eq!(c["logout"]["badan"], Value::Null);
+    assert_eq!(
+        c["diff"]["kunci_boleh_berubah"],
+        json!(RESET_DIFF_VOLATILE_KEYS)
+    );
+    assert_eq!(
+        c["diff"]["atribut_wajib_hilang"],
+        json!(RESET_REMOVED_ATTRIBUTES)
+    );
+    assert_eq!(c["diff"]["requiredActions_sesudah"], json!([]));
 }
 
 fn strings(v: &Value) -> BTreeSet<String> {
@@ -300,7 +362,7 @@ async fn reset_client_calls_match_the_shared_contract() {
         .unwrap()
         .expect("pengguna ada");
     assert_call(&kc, &c, "credentials", "");
-    let kinds: Vec<&str> = creds.iter().map(|k| k.kind.as_str()).collect();
+    let kinds: Vec<&str> = creds.iter().map(|k| k.kind()).collect();
     assert_eq!(kinds, vec!["password", "recovery-authn-codes"]);
 
     let facts = snap.facts(&creds);
@@ -320,6 +382,13 @@ async fn reset_client_calls_match_the_shared_contract() {
     for k in strings(&rule["kunci_puncak_terlarang"]) {
         assert!(body.get(&k).is_none(), "kunci terlarang {k}");
     }
+    // KEPUTUSAN-1198: `email` wajib di badan (validasi user profile Keycloak 26.8.2 menolak PUT dengan `attributes`
+    // tanpa `email`, dibuktikan B7a) dan disalin apa adanya dari GET awal, tidak pernah dari sumber lain.
+    assert_eq!(
+        strings(&rule["kunci_salin_dari_get"]),
+        strings(&json!(["email"]))
+    );
+    assert_eq!(body["email"], json!(EMAIL), "email disalin dari GET awal");
     // Review keamanan B3-B4 L-1: nama field puncak di dalam `attributes` (GET meneruskan firstName/lastName/locale
     // tiruan di atas) tidak pernah dikirim ulang.
     let forbidden = strings(&rule["atribut_terlarang"]);
@@ -360,8 +429,10 @@ async fn reset_client_calls_match_the_shared_contract() {
     );
     assert_eq!(attrs["rs_lain"], json!(["tetap"]));
     let text = body.to_string();
-    assert!(!text.contains(PHONE) && !text.contains(PHONE_PENDING) && !text.contains(EMAIL));
+    assert!(!text.contains(PHONE) && !text.contains(PHONE_PENDING));
     assert!(!text.contains("Sintetis"), "{text}");
+    // Email hanya di kunci puncak `email` (KEPUTUSAN-1198), tidak pernah di peta atribut.
+    assert!(!body["attributes"].to_string().contains(EMAIL));
 
     let sessions = job
         .sessions(realm, &kc.user_id)
@@ -376,7 +447,7 @@ async fn reset_client_calls_match_the_shared_contract() {
 
     let recovery = creds
         .iter()
-        .find(|k| k.kind == "recovery-authn-codes")
+        .find(|k| k.kind() == "recovery-authn-codes")
         .unwrap();
     let delete = c["panggilan"]
         .as_array()
@@ -388,10 +459,10 @@ async fn reset_client_calls_match_the_shared_contract() {
     job.delete_credential(realm, &kc.user_id, recovery)
         .await
         .unwrap();
-    assert_call(&kc, &c, "delete_credential", &recovery.id);
+    assert_call(&kc, &c, "delete_credential", recovery.id());
     // Review keamanan B3-B4 L-2: kredensial selain kode pemulihan tidak pernah dihapus (tanpa panggilan).
     let calls = kc.calls().len();
-    let password = creds.iter().find(|k| k.kind == "password").unwrap();
+    let password = creds.iter().find(|k| k.kind() == "password").unwrap();
     assert_eq!(
         job.delete_credential(realm, &kc.user_id, password).await,
         Err(KeycloakError::UnsafeRequest)
@@ -420,6 +491,7 @@ async fn reset_client_errors_carry_no_reply_content() {
     let (kc, admin) = start().await;
     let realm = IdpRealm::Korporat;
     let clock = SystemClock;
+    let recovery = recovery_ref(&admin, &kc.user_id).await;
     for (mode, want) in [
         (Mode::ServerError, KeycloakError::Status(500)),
         (Mode::Forbidden, KeycloakError::Status(403)),
@@ -438,13 +510,9 @@ async fn reset_client_errors_carry_no_reply_content() {
         );
         if mode != Mode::BrokenJson {
             errs.push(
-                job.delete_credential(
-                    realm,
-                    &kc.user_id,
-                    &recovery_ref("c0a8f5d2-0000-4000-8000-000000000002"),
-                )
-                .await
-                .unwrap_err(),
+                job.delete_credential(realm, &kc.user_id, &recovery)
+                    .await
+                    .unwrap_err(),
             );
         }
         for e in errs {
@@ -458,13 +526,9 @@ async fn reset_client_errors_carry_no_reply_content() {
     let before = kc.calls().len();
     // Review keamanan B3-B4 L-2: ID yang tidak aman untuk path = permintaan tidak sah (UnsafeRequest), bukan
     // "tidak ditemukan" yang dapat dibaca handler sebagai sukses idempoten. Merah dulu: a32t14-3-l2-merah.log
+    // Rujukan kredensial dengan ID karangan tidak dapat dibangun lagi di luar klien (L-D, field privat); ID kredensial
+    // dari jawaban yang tidak aman untuk path ditolak `credentials` sebagai jawaban tidak sah (`KeycloakError::Json`).
     for bad in ["../logout", "a/b", "", "x y"] {
-        assert_eq!(
-            job.delete_credential(realm, &kc.user_id, &recovery_ref(bad))
-                .await
-                .unwrap_err(),
-            KeycloakError::UnsafeRequest
-        );
         assert_eq!(
             job.sessions(realm, bad).await.unwrap_err(),
             KeycloakError::UnsafeRequest

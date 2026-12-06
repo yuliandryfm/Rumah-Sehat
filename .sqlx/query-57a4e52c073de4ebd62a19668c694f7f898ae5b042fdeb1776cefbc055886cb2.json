@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM (\n             SELECT i.id FROM app.idp_provisioning_intent i\n               JOIN app.idp_provisioning_intent_status_event e ON e.idp_provisioning_intent_id = i.id\n              WHERE i.operation = 'reset_wa_factor' AND e.to_status = 'succeeded'\n                AND e.created_at > now() - interval '24 hours' AND i.id <> $1\n             UNION\n             SELECT a.intent_id FROM app.idp_wa_reset_admission a\n              WHERE a.created_at > now() - interval '24 hours' AND a.intent_id <> $1\n                AND NOT EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event e\n                                 WHERE e.idp_provisioning_intent_id = a.intent_id\n                                   AND e.to_status IN ('rejected', 'failed'))\n           ) x",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "57a4e52c073de4ebd62a19668c694f7f898ae5b042fdeb1776cefbc055886cb2"
+}

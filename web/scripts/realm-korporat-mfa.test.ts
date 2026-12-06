@@ -77,7 +77,9 @@ interface Realm {
   identityProviders?: unknown[];
   identityProviderMappers?: unknown[];
   users?: { username?: string; clientRoles?: Record<string, string[]>; realmRoles?: string[] }[];
-  roles?: { realm?: { name: string; composite?: boolean; composites?: { client?: Record<string, string[]> } }[] };
+  roles?: {
+    realm?: { name: string; composite?: boolean; composites?: { realm?: string[]; client?: Record<string, string[]> } }[];
+  };
   clientScopeMappings?: Record<string, { client: string; roles: string[] }[]>;
   userProfile: { attributes: Atribut[]; unmanagedAttributePolicy?: string };
 }
@@ -515,6 +517,18 @@ describe("realm korporat: faktor kedua kode WhatsApp (A32-T6, ADR-032 butir 2)",
     const refs = korporat.authenticatorConfig.filter((c) => "default.reference.value" in c.config);
     expect(refs.map((c) => c.config["default.reference.value"]).sort()).toEqual(["pwd", "rcode", "wa_otp"]);
     for (const c of refs) expect(Number(c.config["default.reference.maxAge"])).toBeGreaterThanOrEqual(Number(MAX_AGE));
+  });
+
+  // A32-T14 B7a (rancangan §2.6 butir 2, KEPUTUSAN-1197, review keamanan S-5): token offline tidak terpengaruh logout
+  // admin (rancangan A32-T14 §2.5), jadi tidak ada pengguna HR yang boleh memegang peran offline_access (syarat penerbitan token offline,
+  // UserSessionManager.isOfflineTokenAllowed, SRC-1890). Bukti hidup (impor realm benar-benar tanpa offline_access di
+  // peran bawaan, permintaan scope offline_access tidak menerbitkan token offline): keycloak_check.py cek_reset_wa_pekerja.
+  it("peran bawaan realm tanpa offline_access; tidak ada pemetaan peran yang memberikannya", () => {
+    const bawaan = korporat.roles?.realm?.find((r) => r.name === "default-roles-korporat");
+    expect(bawaan?.composite).toBe(true);
+    expect(bawaan?.composites?.realm ?? []).not.toContain("offline_access");
+    const teks = JSON.stringify({ users: korporat.users ?? [], scope: korporat.clientScopeMappings ?? {} });
+    expect(teks).not.toContain("offline_access");
   });
 
   it("realm lain tidak merujuk provider rs-wa-* dan tetap memakai TOTP (ADR-032 butir 9)", () => {

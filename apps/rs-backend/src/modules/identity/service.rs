@@ -447,6 +447,41 @@ pub(super) async fn record_revocation_in_tx(
     })
 }
 
+/// Pencabutan setiap sesi Keycloak `sessions` milik `account_id` sesudah PUT reset faktor WhatsApp, SEBELUM logout
+/// (rancangan A32-T14 §2.5 langkah 5, KEPUTUSAN-1023, review keamanan S-4): alasan `factor_reset`, berlaku sampai
+/// `now + LOGOUT_REVOCATION_TTL` (360 detik), satu transaksi singkat sendiri (tanpa HTTP di dalamnya, KEPUTUSAN-125).
+/// Sesi yang sudah dicabut tetap memakai batas berlaku efektif dari `insert_revocation`. Pemanggil (worker IdP)
+/// menyalin hasilnya ke Valkey dengan [`AccountDirectory::publish_revocation`] sesudah commit.
+pub(super) async fn record_factor_reset_revocations(
+    pool: &PgPool,
+    account_id: Uuid,
+    sessions: &[String],
+    clock: &dyn Clock,
+) -> Result<Vec<RecordedRevocation>, IdentityError> {
+    if sessions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now = clock.now();
+    let expires_at = now + super::jobs::LOGOUT_REVOCATION_TTL;
+    let mut tx = pool.begin().await.map_err(|_| IdentityError::Database)?;
+    let mut out = Vec::with_capacity(sessions.len());
+    for sid in sessions {
+        out.push(
+            record_revocation_in_tx(
+                &mut tx,
+                account_id,
+                sid,
+                RevocationReason::FactorReset,
+                expires_at,
+                now,
+            )
+            .await?,
+        );
+    }
+    tx.commit().await.map_err(|_| IdentityError::Database)?;
+    Ok(out)
+}
+
 async fn rebuild(
     pool: &PgPool,
     valkey: &Valkey,

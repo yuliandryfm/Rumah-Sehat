@@ -46,13 +46,16 @@ pub enum IdpJobKind {
     Reconcile,
     /// Reset faktor WhatsApp HR sesudah pemulihan akses dieksekusi (ADR-030 amandemen 2026-12-05, ADR-032 butir
     /// 7.3, rancangan A32-T14 §3.2). Sejak B5a: prasyarat riwayat, konteks eksekusi, pengikatan, batas harian, dan
-    /// GET Keycloak saja; panggilan tulis menyusul di B5b (KEPUTUSAN-1049).
+    /// GET Keycloak saja (KEPUTUSAN-1049); sejak B5b urutan tulis §2.5 di balik sakelar tulis worker (KEPUTUSAN-1190).
     ResetWaFactor,
+    /// `PUT users/{id}/execute-actions-email` `[rs-wa-enroll]` 86400 detik sesudah reset faktor berhasil (rancangan
+    /// A32-T14 §3.3, KEPUTUSAN-990; B6). Niat asal wajib niat `reset_wa_factor` yang `succeeded`.
+    SendWaReenroll,
 }
 
 impl IdpJobKind {
     /// Semua jenis.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::CreateUser,
         Self::SendActivation,
         Self::DisableUser,
@@ -60,6 +63,7 @@ impl IdpJobKind {
         Self::DeleteOrphan,
         Self::Reconcile,
         Self::ResetWaFactor,
+        Self::SendWaReenroll,
     ];
 
     /// Awalan `job_type` yang dicadangkan untuk job IdP (jenis lain berawalan ini digagalkan penyapu).
@@ -75,6 +79,7 @@ impl IdpJobKind {
             Self::DeleteOrphan => "idp_delete_orphan",
             Self::Reconcile => "idp_reconcile",
             Self::ResetWaFactor => "idp_reset_wa_factor",
+            Self::SendWaReenroll => "idp_send_wa_reenroll",
         }
     }
 
@@ -93,6 +98,7 @@ impl IdpJobKind {
             Self::DeleteOrphan => "delete_orphan",
             Self::Reconcile => "reconcile",
             Self::ResetWaFactor => "reset_wa_factor",
+            Self::SendWaReenroll => "send_wa_reenroll",
         }
     }
 
@@ -101,11 +107,12 @@ impl IdpJobKind {
         Self::ALL.into_iter().find(|k| k.operation() == s)
     }
 
-    /// Operasi ini memeriksa atribut `rs_intent_id` milik niat asal (niat `create_user`).
+    /// Operasi ini wajib punya niat asal: niat `create_user` (atribut `rs_intent_id`) atau, untuk
+    /// [`Self::SendWaReenroll`], niat `reset_wa_factor` (CHECK `ck_idp_provisioning_intent_origin`).
     pub fn needs_origin(self) -> bool {
         matches!(
             self,
-            Self::SendActivation | Self::DeleteOrphan | Self::Reconcile
+            Self::SendActivation | Self::DeleteOrphan | Self::Reconcile | Self::SendWaReenroll
         )
     }
 }
@@ -183,7 +190,7 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
         K::LogoutUser => purpose == P::SessionRevocation,
         K::DeleteOrphan => matches!(purpose, P::ProvisioningCompensation | P::RegistrationExpiry),
         K::Reconcile => purpose == P::Reconciliation,
-        K::ResetWaFactor => purpose == P::HrAccessRecovery,
+        K::ResetWaFactor | K::SendWaReenroll => purpose == P::HrAccessRecovery,
     };
     let hr = matches!(
         purpose,
@@ -333,6 +340,14 @@ pub enum Refusal {
     IntentReplayed,
     /// Eksekusi pemulihan lebih tua dari [`RESET_EXECUTION_MAX_AGE`] menurut jam server (KEPUTUSAN-1024).
     StaleExecution,
+    /// Diff penuh sesudah urutan tulis reset menemukan perubahan di luar rencana (`enabled`, email, nama, atribut
+    /// lain): gagal permanen tanpa penulisan ulang (rancangan A32-T14 §2.5 langkah 8, review keamanan S-2).
+    ResetLostUpdate,
+    /// `rs_wa_reset_pending` pengguna bukan tepat niat asal reenroll (kosong, niat lain, atau tidak sah; rancangan
+    /// A32-T14 §3.3, H-A4).
+    ReenrollPendingMismatch,
+    /// Pengguna sudah punya nomor WhatsApp terverifikasi saat reenroll (rancangan A32-T14 §3.3).
+    WaPhonePresent,
 }
 
 impl Refusal {
@@ -359,6 +374,9 @@ impl Refusal {
             Self::ResetPendingConflict => "reset_pending_conflict",
             Self::IntentReplayed => "intent_replayed",
             Self::StaleExecution => "stale_execution",
+            Self::ResetLostUpdate => "reset_lost_update",
+            Self::ReenrollPendingMismatch => "reenroll_pending_mismatch",
+            Self::WaPhonePresent => "wa_phone_present",
         }
     }
 
@@ -430,6 +448,59 @@ pub fn reset_gate(
         ResetPending::Intent(other) => Ok(ResetGate::NeedsPriorCheck(other)),
         ResetPending::Invalid => Err(Refusal::ResetPendingConflict),
     }
+}
+
+/// Required action tautan daftar ulang nomor WhatsApp sesudah reset faktor (rancangan A32-T14 §3.3, ADR-032 butir 7.3
+/// langkah 2): hanya `rs-wa-enroll`, tanpa `UPDATE_PASSWORD`, sehingga provider memilih mode pemulihan (password saat
+/// ini wajib) hanya bila `rs_wa_reset_pending` ada (`EnrollMode.decide`).
+pub const WA_REENROLL_ACTIONS: &[&str] = &["rs-wa-enroll"];
+/// Masa berlaku tautan daftar ulang: 24 jam (KEPUTUSAN-990).
+pub const WA_REENROLL_LIFESPAN_SECONDS: u32 = 86_400;
+
+/// Rencana email aksi daftar ulang, tetap di kode (bukan dari muatan job atau baris niat).
+pub fn reenroll_plan() -> ActivationPlan {
+    ActivationPlan {
+        actions: WA_REENROLL_ACTIONS,
+        lifespan_seconds: WA_REENROLL_LIFESPAN_SECONDS,
+    }
+}
+
+/// Nama field audit (nama saja, tanpa nilai) untuk penanda pemulihan menunggu di event E-04 reset (rancangan A32-T14
+/// §3.2, KEPUTUSAN-1196). Hanya nama kolom audit; worker tidak menulis atribut lewat konstanta ini.
+pub const RESET_PENDING_AUDIT_FIELD: &str = "rs_wa_reset_pending";
+/// Nama field audit nomor WhatsApp terverifikasi (nama saja).
+pub const WA_PHONE_AUDIT_FIELD: &str = "rs_wa_phone";
+
+/// Riwayat append-only niat asal reenroll lulus TD-264 butir 2: tepat satu event berstatus terminal, yaitu
+/// `succeeded`, dan event itu yang terakhir (tidak ada event sesudahnya). Nilai tidak dikenal = gagal-tertutup.
+pub fn reenroll_origin_settled(statuses: &[String]) -> bool {
+    let terminal = statuses
+        .iter()
+        .filter(|s| IntentStatus::parse(s) != Some(IntentStatus::Pending))
+        .count();
+    terminal == 1 && statuses.last().map(String::as_str) == Some(IntentStatus::Succeeded.as_str())
+}
+
+/// Prasyarat Keycloak `idp_send_wa_reenroll` (rancangan A32-T14 §3.3, KEPUTUSAN-990): pengikatan KEPUTUSAN-986,
+/// pengguna aktif, `rs_wa_reset_pending` tepat niat asal (`origin`), dan tanpa nomor terverifikasi.
+pub fn may_send_reenroll(
+    user: &KcUserFacts,
+    create_intents: &[Uuid],
+    origin: Uuid,
+) -> Result<(), Refusal> {
+    if !user.bound_to(create_intents) {
+        return Err(Refusal::IdpBindingMismatch);
+    }
+    if !user.enabled {
+        return Err(Refusal::IdpUserDisabled);
+    }
+    if user.reset_pending != ResetPending::Intent(origin) {
+        return Err(Refusal::ReenrollPendingMismatch);
+    }
+    if user.wa_verified {
+        return Err(Refusal::WaPhonePresent);
+    }
+    Ok(())
 }
 
 /// Mengambil ID niat dari muatan job. Muatan wajib tepat satu entri `intent_id` berupa UUID; entri lain apa pun
@@ -988,7 +1059,7 @@ mod tests {
             }
         }
         for k in IdpJobKind::ALL {
-            if k != K::ResetWaFactor {
+            if !matches!(k, K::ResetWaFactor | K::SendWaReenroll) {
                 assert!(
                     !valid_combination(k, P::HrAccessRecovery, IdpRealm::Korporat),
                     "{k:?}"
@@ -996,6 +1067,17 @@ mod tests {
             }
         }
         assert!(!K::ResetWaFactor.needs_origin());
+        assert!(K::SendWaReenroll.needs_origin());
+        assert!(valid_combination(
+            K::SendWaReenroll,
+            P::HrAccessRecovery,
+            IdpRealm::Korporat
+        ));
+        assert!(!valid_combination(
+            K::SendWaReenroll,
+            P::HrAccessRecovery,
+            IdpRealm::Pasien
+        ));
         assert_eq!(
             activation_plan(IdpRealm::Korporat, P::HrAccessRecovery),
             None
@@ -1007,9 +1089,69 @@ mod tests {
             Refusal::ResetPendingConflict,
             Refusal::IntentReplayed,
             Refusal::StaleExecution,
+            Refusal::ResetLostUpdate,
+            Refusal::ReenrollPendingMismatch,
+            Refusal::WaPhonePresent,
         ] {
             assert!(r.is_security_relevant(), "{r:?}");
         }
+    }
+
+    // trace: rancangan A32-T14 §3.3, §9 B6; KEPUTUSAN-990, TD-264 butir 2 (NEGATIF dan positif): rencana reenroll tetap
+    // `[rs-wa-enroll]` 86400 detik; niat asal lulus hanya bila riwayatnya tepat satu terminal `succeeded` yang terakhir;
+    // pengguna wajib terikat, aktif, `rs_wa_reset_pending` = niat asal, dan tanpa nomor terverifikasi.
+    // Merah dulu: cadangan/review/a32t14-p4-b6-merah.log
+    #[test]
+    fn reenroll_requires_a_settled_origin_and_the_pending_marker() {
+        let plan = reenroll_plan();
+        assert_eq!(plan.actions, &["rs-wa-enroll"]);
+        assert_eq!(plan.lifespan_seconds, 86_400);
+        assert!(!plan.actions.contains(&"UPDATE_PASSWORD"));
+        let h = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        assert!(reenroll_origin_settled(&h(&["pending", "succeeded"])));
+        for bad in [
+            h(&["pending"]),
+            h(&["pending", "failed"]),
+            h(&["pending", "rejected"]),
+            h(&["pending", "succeeded", "pending"]),
+            h(&["pending", "succeeded", "succeeded"]),
+            h(&["pending", "selesai"]),
+            h(&[]),
+        ] {
+            assert!(!reenroll_origin_settled(&bad), "{bad:?}");
+        }
+        let create = new_id();
+        let origin = new_id();
+        let mut u = facts(&[&create.hyphenated().to_string()], &["password"], true);
+        u.reset_pending = ResetPending::Intent(origin);
+        assert_eq!(may_send_reenroll(&u, &[create], origin), Ok(()));
+        assert_eq!(
+            may_send_reenroll(&u, &[new_id()], origin),
+            Err(Refusal::IdpBindingMismatch)
+        );
+        assert_eq!(
+            may_send_reenroll(&u, &[create], new_id()),
+            Err(Refusal::ReenrollPendingMismatch)
+        );
+        u.wa_verified = true;
+        assert_eq!(
+            may_send_reenroll(&u, &[create], origin),
+            Err(Refusal::WaPhonePresent)
+        );
+        u.wa_verified = false;
+        for p in [ResetPending::Absent, ResetPending::Invalid] {
+            u.reset_pending = p;
+            assert_eq!(
+                may_send_reenroll(&u, &[create], origin),
+                Err(Refusal::ReenrollPendingMismatch)
+            );
+        }
+        u.reset_pending = ResetPending::Intent(origin);
+        u.enabled = false;
+        assert_eq!(
+            may_send_reenroll(&u, &[create], origin),
+            Err(Refusal::IdpUserDisabled)
+        );
     }
 
     #[test]
@@ -1035,6 +1177,9 @@ mod tests {
             Refusal::ResetPendingConflict,
             Refusal::IntentReplayed,
             Refusal::StaleExecution,
+            Refusal::ResetLostUpdate,
+            Refusal::ReenrollPendingMismatch,
+            Refusal::WaPhonePresent,
         ] {
             assert!(platform_jobs::ErrorCode::new(r.code()).is_ok(), "{r:?}");
         }

@@ -56,8 +56,8 @@ pub use super::idp_config::{
 pub use super::idp_domain::{
     HR_ACTIVATION_ACTIONS, HR_ACTIVATION_LIFESPAN_SECONDS, INTENT_ATTRIBUTE, IdpJobKind,
     IntentPurpose, IntentStatus, KcUserFacts, PAYLOAD_INTENT_KEY, RECOVERY_CODES_CREDENTIAL,
-    Refusal, ResetPending, WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE,
-    WA_RESET_PENDING_ATTRIBUTE,
+    Refusal, ResetPending, WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE, WA_REENROLL_ACTIONS,
+    WA_REENROLL_LIFESPAN_SECONDS, WA_RESET_PENDING_ATTRIBUTE,
 };
 pub use super::idp_repo::RepoError as IntentRepoError;
 pub use super::idp_service::{
@@ -65,12 +65,16 @@ pub use super::idp_service::{
     PendingAccount, PendingAccountRequest, record_intent, register_pending_account,
 };
 pub use super::idp_worker::{
-    IdpWorker, InvalidIdpWorkerConfig, PROVISIONING_FAILED_REASON, idp_job_types, run_idp_worker,
+    IdpWorker, InvalidIdpWorkerConfig, LOG_RESET_LOST_UPDATE, LOG_WA_REENROLL_WRITES_UNAVAILABLE,
+    LOG_WA_RESET_DAILY_LIMIT, LOG_WA_RESET_SESSIONS_REMAINING, LOG_WA_RESET_WRITES_UNAVAILABLE,
+    PROVISIONING_FAILED_REASON, ResetWriteSettings, SESSIONS_REMAINING_ALERT_ATTEMPT,
+    idp_job_types, run_idp_worker,
 };
 pub use super::idp_worker_client::{
     BruteForceStatus, CreateOutcome, HTTP_SENDS_PER_ADMIN_CALL, IdpAdminCalls, IdpUserAdmin,
     KcCredentialRef, KcUserSnapshot, LEASE_MARGIN_SECS, MAX_ADMIN_CALLS_PER_JOB,
-    MAX_IN_JOB_WAIT_SECS, RESET_BODY_KEYS, RESET_FORBIDDEN_ATTRIBUTES, RESET_REMOVED_ATTRIBUTES,
+    MAX_IN_JOB_WAIT_SECS, RESET_BODY_KEYS, RESET_DIFF_VOLATILE_KEYS, RESET_FORBIDDEN_ATTRIBUTES,
+    RESET_REMOVED_ATTRIBUTES, ResetDrift,
 };
 pub use super::jobs::{
     LOGOUT_REVOCATION_TTL, MAX_PAGES_PER_ROUND, PAGE_SIZE_RANGE, PullError, PullOptions, Puller,
@@ -343,9 +347,8 @@ pub enum BoundEmailError {
 /// selama HTTP (KEPUTUSAN-125). Alamat hanya di [`Sensitive`]; tidak pernah ke log.
 pub async fn bound_email(
     pool: &sqlx::PgPool,
-    admin: &IdpUserAdmin,
+    kc: &IdpAdminCalls<'_>,
     account_id: Uuid,
-    clock: &dyn foundation::Clock,
 ) -> Result<Sensitive<String>, BoundEmailError> {
     let facts = super::idp_repo::binding_facts(pool, account_id)
         .await
@@ -353,11 +356,13 @@ pub async fn bound_email(
         .ok_or(BoundEmailError::NotBound)?;
     let realm = IdpRealm::from_str(&facts.idp_realm).map_err(|_| BoundEmailError::NotBound)?;
     let subject = facts.idp_subject.ok_or(BoundEmailError::NotBound)?;
-    if !admin.serves(realm) {
+    if !kc.serves(realm) {
         return Err(BoundEmailError::NotBound);
     }
-    // Satu panggilan; anggaran panggilan tanpa sewa (pembaca di luar job IdP, review keamanan B3-B4 L-3).
-    let user = match admin.job(clock, None).user_full(realm, &subject).await {
+    // Satu panggilan dari anggaran job pemanggil (catatan review gate-2): pemakai di job (B8a) memberi
+    // `IdpAdminCalls` jobnya sendiri, sehingga batas jumlah panggilan dan sisa sewa (review keamanan B3-B4 L-3) ikut
+    // menghitung panggilan ini.
+    let user = match kc.user_full(realm, &subject).await {
         Ok(Some(u)) => u,
         Ok(None) | Err(KeycloakError::NotFound) => return Err(BoundEmailError::Missing),
         // `idp_subject` yang tidak aman untuk path (review keamanan B3-B4 L-2) bukan pengikatan yang sah.

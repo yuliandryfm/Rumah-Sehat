@@ -673,6 +673,36 @@ fn idp_admin_client_is_confined_to_the_worker_module_and_worker_subcommand() {
     );
 }
 
+// trace: rancangan A32-T14 §9 B5b, catatan review gate-1, KEPUTUSAN-1190 (NEGATIF): sakelar tulis reset faktor WhatsApp
+// tidak boleh dipasang di perakitan production (`cli.rs`, termasuk fungsi perakit worker) atau modul lain; hanya modul
+// worker IdP dan test.
+#[test]
+fn reset_writes_switch_is_confined_to_tests_until_owner_notice() {
+    let src = "fn idp_worker() { let w = w.with_reset_writes(ResetWriteSettings::default()); }";
+    for file in [
+        "apps/rs-backend/src/cli.rs",
+        "apps/rs-backend/src/app.rs",
+        "apps/rs-backend/src/modules/identity/api.rs",
+    ] {
+        assert!(
+            has(file, src, "reset-writes-switch:with_reset_writes"),
+            "{file}: {:?}",
+            rules(file, src)
+        );
+    }
+    for file in [
+        "apps/rs-backend/src/modules/identity/idp_worker.rs",
+        "apps/rs-backend/tests/corporate_access_recovery_staff.rs",
+    ] {
+        assert!(
+            !rules(file, src)
+                .iter()
+                .any(|r| r.starts_with("reset-writes-switch")),
+            "{file}"
+        );
+    }
+}
+
 // trace: TD-37 (review F1-T104): jenis objek audit dokumen perusahaan hanya di audit dan platform/service.rs
 #[test]
 fn corporate_document_object_type_is_confined_to_audit_and_platform_service() {

@@ -184,6 +184,7 @@ pub fn check_source_text(file: &str, src: &str) -> Vec<Finding> {
     }
     if !test {
         out.extend(idp_admin_client_findings(file, code));
+        out.extend(reset_writes_switch_findings(file, code));
         out.extend(corporate_document_object_findings(file, &sc));
     }
     if !test {
@@ -310,6 +311,30 @@ fn idp_admin_client_findings(file: &str, code: &str) -> Vec<Finding> {
         }
     }
     out
+}
+
+/// Sakelar tulis reset faktor WhatsApp worker IdP (catatan review A32-T14 gate-1, KEPUTUSAN-1190): panggilan Keycloak
+/// tulis reset dan email reenroll tetap mati di jalur production sampai prasyarat email pemilik B8a ada. `with_reset_writes`
+/// hanya boleh di modul worker IdP (definisi) dan di test; perakitan production (`cli.rs`) yang memanggilnya ditolak.
+fn reset_writes_switch_findings(file: &str, code: &str) -> Vec<Finding> {
+    if file.starts_with("crates/arch-check/")
+        || file == "apps/rs-backend/src/modules/identity/idp_worker.rs"
+    {
+        return Vec::new();
+    }
+    find_tokens(code, "with_reset_writes")
+        .into_iter()
+        .map(|off| {
+            Finding::new(
+                "reset-writes-switch",
+                file,
+                line_of(code, off),
+                "with_reset_writes",
+                "sakelar tulis reset faktor WhatsApp hanya di test sampai prasyarat email pemilik B8a ada \
+                 (KEPUTUSAN-1190)",
+            )
+        })
+        .collect()
 }
 
 /// `apps/<app>/src/...`: kode aplikasi (bukan test, bukan crate pustaka).

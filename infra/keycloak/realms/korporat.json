@@ -625,7 +625,6 @@
         "composite": true,
         "composites": {
           "realm": [
-            "offline_access",
             "uma_authorization"
           ],
           "client": {

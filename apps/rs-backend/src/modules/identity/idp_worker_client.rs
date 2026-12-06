@@ -106,13 +106,25 @@ struct KcCredential {
     kind: String,
 }
 
-/// Satu kredensial pengguna: ID (untuk `DELETE credentials/{id}`) dan jenis. Tanpa label atau data rahasia.
+/// Satu kredensial pengguna: ID (untuk `DELETE credentials/{id}`) dan jenis. Tanpa label atau data rahasia. Field
+/// privat (review keamanan bagian 3 L-D): nilai hanya lahir dari jawaban [`IdpAdminCalls::credentials`] yang sudah
+/// memeriksa ID aman untuk path, sehingga [`IdpAdminCalls::delete_credential`] tidak dapat diberi rujukan karangan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KcCredentialRef {
+    id: String,
+    kind: String,
+}
+
+impl KcCredentialRef {
     /// `id` kredensial (aman untuk path).
-    pub id: String,
-    /// `type` (`password`, `otp`, ...).
-    pub kind: String,
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// `type` (`password`, `otp`, `recovery-authn-codes`, ...).
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
 }
 
 #[derive(Deserialize)]
@@ -219,11 +231,91 @@ impl KcUserSnapshot {
     }
 }
 
+/// Kunci puncak representasi pengguna yang boleh berubah di luar `attributes` dan `requiredActions` di antara GET awal dan
+/// GET verifikasi reset (rancangan A32-T14 §2.5 langkah 8, review keamanan S-2; kontrak `diff.kunci_boleh_berubah`):
+/// `notBefore` dinaikkan `POST users/{id}/logout` (`setNotBeforeForUser`, SRC-1721). Diamati di Keycloak 26.8.2 lewat
+/// `keycloak-check` B7a. Kunci lain apa pun yang berubah = [`Refusal::ResetLostUpdate`](super::idp_domain::Refusal).
+pub const RESET_DIFF_VOLATILE_KEYS: [&str; 1] = ["notBefore"];
+
+/// Selisih tak terduga hasil [`KcUserSnapshot::reset_diff`]: hanya NAMA kunci puncak dan nama atribut (tanpa nilai),
+/// aman untuk security log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResetDrift(pub Vec<String>);
+
+impl KcUserSnapshot {
+    /// Diff penuh GET verifikasi `after` terhadap GET awal (`self`) sesudah urutan tulis reset niat `intent`
+    /// (rancangan A32-T14 §2.5 langkah 8, KEPUTUSAN-987, review keamanan S-2). Yang boleh berbeda hanya: atribut
+    /// nomor ([`RESET_REMOVED_ATTRIBUTES`]) yang wajib hilang, `rs_wa_reset_pending` yang wajib tepat `[intent]`,
+    /// `requiredActions` yang wajib kosong, dan [`RESET_DIFF_VOLATILE_KEYS`]. Kunci lain (termasuk `enabled`, `email`,
+    /// `emailVerified`, `username`, `firstName`, `lastName`, atribut lain) wajib sama persis.
+    pub fn reset_diff(&self, after: &KcUserSnapshot, intent: Uuid) -> Result<(), ResetDrift> {
+        let mut drift = Vec::new();
+        let empty = serde_json::Map::new();
+        let before_obj = self.raw.expose().as_object().unwrap_or(&empty);
+        let after_obj = after.raw.expose().as_object().unwrap_or(&empty);
+        let mut keys: Vec<&String> = before_obj.keys().chain(after_obj.keys()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        for key in keys {
+            let (b, a) = (before_obj.get(key), after_obj.get(key));
+            match key.as_str() {
+                "attributes" => {}
+                "requiredActions" => {
+                    let empty_after = a.is_none_or(|v| v.as_array().is_some_and(Vec::is_empty));
+                    if !empty_after {
+                        drift.push(key.clone());
+                    }
+                }
+                k if RESET_DIFF_VOLATILE_KEYS.contains(&k) => {}
+                _ => {
+                    if b != a {
+                        drift.push(key.clone());
+                    }
+                }
+            }
+        }
+        let mut names: Vec<&String> = self
+            .attributes
+            .keys()
+            .chain(after.attributes.keys())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let want_pending = vec![intent.hyphenated().to_string()];
+        for name in names {
+            let (b, a) = (self.attributes.get(name), after.attributes.get(name));
+            let ok = if RESET_REMOVED_ATTRIBUTES.contains(&name.as_str()) {
+                a.is_none_or(Vec::is_empty)
+            } else if name == WA_RESET_PENDING_ATTRIBUTE {
+                a == Some(&want_pending)
+            } else {
+                b == a
+            };
+            if !ok {
+                drift.push(format!("attributes.{name}"));
+            }
+        }
+        if !after.attributes.contains_key(WA_RESET_PENDING_ATTRIBUTE) {
+            let k = format!("attributes.{WA_RESET_PENDING_ATTRIBUTE}");
+            if !drift.contains(&k) {
+                drift.push(k);
+            }
+        }
+        if drift.is_empty() {
+            Ok(())
+        } else {
+            Err(ResetDrift(drift))
+        }
+    }
+}
+
 /// Kunci puncak satu-satunya di badan `PUT users/{id}` reset faktor WhatsApp (daftar izin, review keamanan S-2;
-/// dibekukan `infra/keycloak/test/kontrak-reset-wa.json`, KEPUTUSAN-992). `enabled`, `email`, `emailVerified`,
-/// `username`, `firstName`, `lastName`, `credentials`, dan `id` tidak pernah dikirim: `enabled: true` menghapus
-/// catatan brute force dan dapat mengaktifkan kembali pengguna yang baru dinonaktifkan (SRC-1721).
-pub const RESET_BODY_KEYS: [&str; 2] = ["attributes", "requiredActions"];
+/// dibekukan `infra/keycloak/test/kontrak-reset-wa.json`, KEPUTUSAN-992). `email` wajib ikut dan disalin apa adanya
+/// dari GET awal: validasi user profile Keycloak 26.8.2 menolak PUT berisi `attributes` tanpa `email` (HTTP 400
+/// `error-user-attribute-required`, dibuktikan B7a, KEPUTUSAN-1198). `enabled`, `emailVerified`, `username`,
+/// `firstName`, `lastName`, `credentials`, dan `id` tidak pernah dikirim: `enabled: true` menghapus catatan brute force
+/// dan dapat mengaktifkan kembali pengguna yang baru dinonaktifkan (SRC-1721).
+pub const RESET_BODY_KEYS: [&str; 3] = ["attributes", "email", "requiredActions"];
 
 /// Nama field puncak representasi pengguna yang tidak boleh ikut di peta `attributes` badan PUT reset (review keamanan
 /// B3-B4 L-1; kontrak `atribut_terlarang`). GET Keycloak 26.8.2 dapat meneruskan `firstName`/`lastName` lewat atribut
@@ -263,22 +355,36 @@ fn reset_body(current: &KcUserSnapshot, intent: Uuid) -> Result<serde_json::Valu
         WA_RESET_PENDING_ATTRIBUTE.to_string(),
         serde_json::json!([intent.hyphenated().to_string()]),
     );
+    let email = current.email().ok_or(KeycloakError::UnsafeRequest)?;
     let body = serde_json::json!({
         "attributes": attributes,
+        "email": email.expose(),
         "requiredActions": [],
     });
-    check_reset_body(&body, intent)?;
+    check_reset_body(&body, current, intent)?;
     Ok(body)
 }
 
-/// Penjaga terakhir sebelum PUT reset dikirim: kunci puncak tepat [`RESET_BODY_KEYS`], `requiredActions` kosong,
-/// tanpa atribut nomor, tanpa nama field puncak di `attributes` ([`RESET_FORBIDDEN_ATTRIBUTES`]), dan
-/// `rs_wa_reset_pending` tepat `[intent]`. Selain itu [`KeycloakError::UnsafeRequest`] tanpa panggilan.
-fn check_reset_body(body: &serde_json::Value, intent: Uuid) -> Result<(), KeycloakError> {
+/// Penjaga terakhir sebelum PUT reset dikirim: kunci puncak tepat [`RESET_BODY_KEYS`], `email` sama persis dengan
+/// GET awal `current` (KEPUTUSAN-1198), `requiredActions` kosong, tanpa atribut nomor, tanpa nama field puncak di
+/// `attributes` ([`RESET_FORBIDDEN_ATTRIBUTES`]), dan `rs_wa_reset_pending` tepat `[intent]`. Selain itu
+/// [`KeycloakError::UnsafeRequest`] tanpa panggilan.
+fn check_reset_body(
+    body: &serde_json::Value,
+    current: &KcUserSnapshot,
+    intent: Uuid,
+) -> Result<(), KeycloakError> {
     let refused = KeycloakError::UnsafeRequest;
     let obj = body.as_object().ok_or(refused)?;
     let keys_ok =
         obj.len() == RESET_BODY_KEYS.len() && RESET_BODY_KEYS.iter().all(|k| obj.contains_key(*k));
+    let email_ok = match (
+        obj.get("email").and_then(serde_json::Value::as_str),
+        current.email(),
+    ) {
+        (Some(sent), Some(seen)) => sent == seen.expose().as_str(),
+        _ => false,
+    };
     let actions_ok = obj
         .get("requiredActions")
         .and_then(serde_json::Value::as_array)
@@ -293,7 +399,7 @@ fn check_reset_body(body: &serde_json::Value, intent: Uuid) -> Result<(), Keyclo
         .all(|a| !attrs.contains_key(*a));
     let pending_ok = attrs.get(WA_RESET_PENDING_ATTRIBUTE)
         == Some(&serde_json::json!([intent.hyphenated().to_string()]));
-    if keys_ok && actions_ok && removed_ok && pending_ok {
+    if keys_ok && email_ok && actions_ok && removed_ok && pending_ok {
         Ok(())
     } else {
         Err(refused)
@@ -385,6 +491,11 @@ impl IdpAdminCalls<'_> {
     /// Jumlah panggilan yang sudah melewati penjaga anggaran (termasuk yang ditolaknya).
     pub fn calls_used(&self) -> u64 {
         self.used.load(Ordering::SeqCst)
+    }
+
+    /// Realm punya kredensial worker (tanpa panggilan, tidak memakai anggaran).
+    pub fn serves(&self, realm: IdpRealm) -> bool {
+        self.admin.serves(realm)
     }
 
     /// Penjaga anggaran sebelum setiap panggilan (review keamanan B3-B4 L-3).
@@ -727,6 +838,99 @@ mod tests {
         KcUserSnapshot::parse(&serde_json::to_vec(&rep).unwrap()).unwrap()
     }
 
+    // trace: rancangan A32-T14 §2.5 langkah 8, §9 B5b, review keamanan S-2, KEPUTUSAN-1195 (positif lalu NEGATIF): diff
+    // penuh hanya membolehkan atribut nomor hilang, `rs_wa_reset_pending` = `[niat]`, `requiredActions` kosong, dan
+    // `notBefore`; perubahan `enabled`, email, nama, atribut lain, penanda niat lain/hilang, atau aksi tersisa = drift
+    // berisi NAMA kunci saja (tanpa nilai).
+    // Merah dulu: cadangan/review/a32t14-p4-b5b-merah.log
+    #[test]
+    fn reset_diff_allows_only_the_planned_changes() {
+        let intent = new_id();
+        let before = snapshot();
+        let mut planned = before.raw().expose().clone();
+        planned["requiredActions"] = json!([]);
+        planned["notBefore"] = json!(1_700_000_000);
+        let attrs = planned["attributes"].as_object_mut().unwrap();
+        attrs.remove("rs_wa_phone");
+        attrs.insert("rs_wa_phone_pending".into(), json!([]));
+        attrs.insert(
+            "rs_wa_reset_pending".into(),
+            json!([intent.hyphenated().to_string()]),
+        );
+        let parse =
+            |v: &serde_json::Value| KcUserSnapshot::parse(&serde_json::to_vec(v).unwrap()).unwrap();
+        assert_eq!(before.reset_diff(&parse(&planned), intent), Ok(()));
+        type Mutation = Box<dyn Fn(&mut serde_json::Value)>;
+        let cases: Vec<(&str, Mutation)> = vec![
+            ("enabled", Box::new(|v| v["enabled"] = json!(false))),
+            (
+                "email",
+                Box::new(|v| v["email"] = json!("lain@contoh.invalid")),
+            ),
+            ("firstName", Box::new(|v| v["firstName"] = json!(null))),
+            (
+                "lastName",
+                Box::new(|v| {
+                    v.as_object_mut().unwrap().remove("lastName");
+                }),
+            ),
+            (
+                "requiredActions",
+                Box::new(|v| v["requiredActions"] = json!(["rs-wa-enroll"])),
+            ),
+            (
+                "attributes.rs_intent_id",
+                Box::new(|v| v["attributes"]["rs_intent_id"] = json!([])),
+            ),
+            (
+                "attributes.rs_wa_recovery_bound_at",
+                Box::new(|v| {
+                    v["attributes"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("rs_wa_recovery_bound_at");
+                }),
+            ),
+            (
+                "attributes.rs_wa_phone",
+                Box::new(|v| v["attributes"]["rs_wa_phone"] = json!(["6281299990009"])),
+            ),
+            (
+                "attributes.rs_wa_reset_pending",
+                Box::new(|v| {
+                    v["attributes"]["rs_wa_reset_pending"] =
+                        json!([new_id().hyphenated().to_string()]);
+                }),
+            ),
+            (
+                "attributes.rs_wa_reset_pending",
+                Box::new(|v| {
+                    v["attributes"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("rs_wa_reset_pending");
+                }),
+            ),
+            (
+                "attributes.DISABLED_REASON",
+                Box::new(|v| {
+                    v["attributes"]["DISABLED_REASON"] = json!(["permanentLockout"]);
+                }),
+            ),
+        ];
+        for (key, mutate) in cases {
+            let mut after = planned.clone();
+            mutate(&mut after);
+            let drift = before.reset_diff(&parse(&after), intent).unwrap_err();
+            assert_eq!(drift.0, vec![key.to_string()], "{key}");
+            let shown = format!("{drift:?}");
+            assert!(
+                !shown.contains("contoh.invalid") && !shown.contains("62812"),
+                "{shown}"
+            );
+        }
+    }
+
     // trace: rancangan A32-T14 §2.5, §9 B4, review keamanan S-2, KEPUTUSAN-987 (NEGATIF): badan PUT reset hanya
     // `attributes` + `requiredActions: []`; penjaga menolak badan yang memuat `enabled`, `email`, `username`, nama,
     // `emailVerified`, `credentials`, `id`, aksi tingkat pengguna, atribut nomor, atau penanda niat lain.
@@ -736,7 +940,8 @@ mod tests {
         let intent = new_id();
         let body = reset_body(&snapshot(), intent).unwrap();
         let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
-        assert_eq!(keys, vec!["attributes", "requiredActions"]);
+        assert_eq!(keys, vec!["attributes", "email", "requiredActions"]);
+        assert_eq!(body["email"], json!("hr@contoh.invalid"));
         assert_eq!(body["requiredActions"], json!([]));
         let attrs = body["attributes"].as_object().unwrap();
         assert!(!attrs.contains_key("rs_wa_phone") && !attrs.contains_key("rs_wa_phone_pending"));
@@ -748,10 +953,42 @@ mod tests {
             attrs["rs_intent_id"],
             json!(["0f0e0d0c-0000-4000-8000-000000000002"])
         );
-        assert_eq!(check_reset_body(&body, intent), Ok(()));
+        let snap = snapshot();
+        assert_eq!(check_reset_body(&body, &snap, intent), Ok(()));
+        // KEPUTUSAN-1198 (NEGATIF): `email` wajib ada dan sama persis dengan GET awal; nilai lain atau hilang = ditolak.
+        for email in [
+            json!("lain@contoh.invalid"),
+            json!(""),
+            json!(null),
+            json!(["hr@contoh.invalid"]),
+        ] {
+            let mut b = body.clone();
+            b["email"] = email.clone();
+            assert_eq!(
+                check_reset_body(&b, &snap, intent),
+                Err(KeycloakError::UnsafeRequest),
+                "{email}"
+            );
+        }
+        let mut b = body.clone();
+        b.as_object_mut().unwrap().remove("email");
+        assert_eq!(
+            check_reset_body(&b, &snap, intent),
+            Err(KeycloakError::UnsafeRequest)
+        );
+        let tanpa_email = KcUserSnapshot::parse(
+            &serde_json::to_vec(
+                &json!({"id": "0f0e0d0c-0000-4000-8000-000000000001", "enabled": true}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            reset_body(&tanpa_email, intent),
+            Err(KeycloakError::UnsafeRequest)
+        );
         for k in [
             "enabled",
-            "email",
             "emailVerified",
             "username",
             "firstName",
@@ -763,7 +1000,7 @@ mod tests {
             let mut b = body.clone();
             b[k] = json!(true);
             assert_eq!(
-                check_reset_body(&b, intent),
+                check_reset_body(&b, &snap, intent),
                 Err(KeycloakError::UnsafeRequest),
                 "{k}"
             );
@@ -771,30 +1008,30 @@ mod tests {
         let mut b = body.clone();
         b["requiredActions"] = json!(["UPDATE_PASSWORD"]);
         assert_eq!(
-            check_reset_body(&b, intent),
+            check_reset_body(&b, &snap, intent),
             Err(KeycloakError::UnsafeRequest)
         );
         let mut b = body.clone();
         b.as_object_mut().unwrap().remove("requiredActions");
         assert_eq!(
-            check_reset_body(&b, intent),
+            check_reset_body(&b, &snap, intent),
             Err(KeycloakError::UnsafeRequest)
         );
         for attr in ["rs_wa_phone", "rs_wa_phone_pending"] {
             let mut b = body.clone();
             b["attributes"][attr] = json!(["6281299990009"]);
             assert_eq!(
-                check_reset_body(&b, intent),
+                check_reset_body(&b, &snap, intent),
                 Err(KeycloakError::UnsafeRequest),
                 "{attr}"
             );
         }
         assert_eq!(
-            check_reset_body(&body, new_id()),
+            check_reset_body(&body, &snap, new_id()),
             Err(KeycloakError::UnsafeRequest)
         );
         assert_eq!(
-            check_reset_body(&json!([]), intent),
+            check_reset_body(&json!([]), &snap, intent),
             Err(KeycloakError::UnsafeRequest)
         );
     }
@@ -828,7 +1065,7 @@ mod tests {
             let mut b = body.clone();
             b["attributes"][k] = json!(["x"]);
             assert_eq!(
-                check_reset_body(&b, intent),
+                check_reset_body(&b, &snap, intent),
                 Err(KeycloakError::UnsafeRequest),
                 "{k}"
             );

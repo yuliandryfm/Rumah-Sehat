@@ -467,8 +467,11 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             Duration::from_secs(crate::modules::identity::api::DEFAULT_ACCOUNT_CACHE_TTL_SECONDS),
         ));
         // Worker IdP (ADR-030): rahasia klien manage-users dibaca dari OpenBao KV di sini, gagal-tertutup.
+        // Salinan Valkey pencabutan sesi `factor_reset` (rancangan A32-T14 §2.5 langkah 5, KEPUTUSAN-1194): direktori
+        // akun yang sama dengan pengambil event. Sakelar tulis reset TIDAK dipasang di sini sampai prasyarat email
+        // pemilik B8a ada (catatan review gate-1, KEPUTUSAN-1190).
         let idp = match idp_worker(&idp_config, &directory_url, Arc::clone(&clock)).await {
-            Ok(w) => w,
+            Ok(w) => w.map(|w| w.with_revocations(Arc::clone(&directory))),
             Err(stage) => {
                 tracing::error!(stage, "idp_worker_start_failed");
                 return false;
