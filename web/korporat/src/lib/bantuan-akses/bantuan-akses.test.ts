@@ -1,6 +1,6 @@
 import { RC } from "@rs/api-client";
 import { amplop, amplopGalat } from "@rs/api-client/testing";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { PESAN_TERHUBUNG_BANTUAN, buatKlienBantuan, galatAjukan } from "./klien.ts";
 import { ALASAN, ISIAN_BANTUAN_KOSONG, badanBantuan, periksaBantuan, type IsianBantuan } from "./model.ts";
 
@@ -102,19 +102,28 @@ describe("klien bantuan akses publik: langsung ke API publik di asal yang sama, 
   test("negatif: gagal jaringan atau batas waktu → status 0, pesan belum terkirim", async () => {
     const tolak = (() => Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
     expect(await buatKlienBantuan({ basis: BASIS, fetch: tolak }).ajukan(ISIAN)).toEqual({ ok: false, status: 0, pesan: PESAN_TERHUBUNG_BANTUAN, isian: {} });
-    const lambat = ((r: Request) =>
-      new Promise<Response>((_ok, gagal) => {
-        const tolakBatas = () => {
-          gagal(r.signal.reason instanceof Error ? r.signal.reason : new Error("batas waktu"));
-        };
-        // AbortSignal.timeout(5) dibuat sebelum Request; di runner yang sibuk sinyal bisa sudah batal
-        // saat fetch tiruan dipanggil, dan event "abort" tidak akan terpicu lagi (CI run 47533753805).
-        if (r.signal.aborted) {
-          tolakBatas();
-          return;
-        }
-        r.signal.addEventListener("abort", tolakBatas, { once: true });
-      })) as typeof fetch;
-    expect(await buatKlienBantuan({ basis: BASIS, fetch: lambat, batasMs: 5 }).ajukan(ISIAN)).toMatchObject({ ok: false, status: 0 });
+    // Batas waktu dibuat deterministik: `AbortSignal.timeout` ditiru sehingga tidak ada timer nyata dan tidak ada
+    // jendela GC/beban runner (CI run 47533753805, 47581770250). Asersi: klien memang memasang sinyal batas waktu
+    // sebesar `batasMs`, dan batal karena TimeoutError berujung status 0 dengan pesan "belum terkirim".
+    const pengendali = new AbortController();
+    const spyTimeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => pengendali.signal);
+    try {
+      const lambat = ((r: Request) =>
+        new Promise<Response>((_ok, gagal) => {
+          const tolakBatas = () => {
+            gagal(r.signal.reason instanceof Error ? r.signal.reason : new Error("batas waktu"));
+          };
+          r.signal.addEventListener("abort", tolakBatas, { once: true });
+          // Sinyal Request mengikuti sinyal masukan secara sinkron; abort di sini merambat tanpa timer.
+          pengendali.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+          if (r.signal.aborted) tolakBatas();
+        })) as typeof fetch;
+      const h = await buatKlienBantuan({ basis: BASIS, fetch: lambat, batasMs: 5 }).ajukan(ISIAN);
+      expect(h).toEqual({ ok: false, status: 0, pesan: PESAN_TERHUBUNG_BANTUAN, isian: {} });
+      expect(spyTimeout).toHaveBeenCalledTimes(1);
+      expect(spyTimeout).toHaveBeenCalledWith(5);
+    } finally {
+      spyTimeout.mockRestore();
+    }
   });
 });
