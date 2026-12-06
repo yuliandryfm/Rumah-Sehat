@@ -22,7 +22,7 @@ Menerapkan dan menguji:
 docker compose -f infra/local/compose.yaml up -d --wait keycloak   # pull_policy: build: image dibangun setiap up (SRC-1597)
 bash scripts/keycloak-check.sh compose     # terapkan (pra-impor, keycloak-config, pasca-impor) + test ke Keycloak compose (gagal bila tidak sehat)
 # Jangan menjalankan `--profile alat run --rm keycloak-config` sendirian: tanpa pasca-impor realm `korporat` tetap tertutup (TD-226)
-bash scripts/keycloak-check.sh ephemeral   # Keycloak sekali pakai, untuk CI/verify
+bash scripts/keycloak-check.sh ephemeral   # Keycloak sekali pakai; dijalankan manual (tidak di verify maupun CI, usulan job CI TD-310)
 ```
 
 Mode `ephemeral` menguji jalur email ADR-026 end-to-end tanpa AWS: Keycloak (realm apa adanya, STARTTLS ke `email-relay:2525`) → `rs-backend email-relay` (dibangun `cargo build`, sertifikat dari CA uji yang dibangkitkan `openssl` saat test) → `SesTiruan.java` (HTTPS, memvalidasi SigV4). Kunci akses contoh fiktif AWS dibaca relay dari OpenBao dev sekali pakai. Semua kontainer bantu berbagi namespace jaringan Keycloak (hanya 127.0.0.1). Mode `compose` tetap memakai penangkap SMTP tanpa TLS lewat fixture realm sementara, karena Keycloak compose tidak memuat CA uji relay email.

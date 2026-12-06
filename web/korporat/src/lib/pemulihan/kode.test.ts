@@ -21,6 +21,14 @@ describe("kode pemulihan akses member area (S-07, K-04)", () => {
     }
   });
 
+  // trace: review kode A32-T15 P7 K-2, review keamanan P7 N-1, KEPUTUSAN-1083
+  test("negatif: layout terautentikasi memasang PeringatanSesi (hapus niat saat sesi berakhir), bukan SessionTimeoutWarning polos", () => {
+    const teks = readFileSync(join(akar, "app/(terautentikasi)/layout.tsx"), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    expect(teks).toMatch(/import \{ PeringatanSesi \} from "\.\.\/\.\.\/komponen\/PeringatanSesi\.tsx";/);
+    expect(teks).toMatch(/<PeringatanSesi\s*\/>/);
+    expect(teks).not.toContain("SessionTimeoutWarning");
+  });
+
   test("negatif: sessionStorage hanya disentuh modul niat", () => {
     for (const b of berkas) {
       const teks = readFileSync(b, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
