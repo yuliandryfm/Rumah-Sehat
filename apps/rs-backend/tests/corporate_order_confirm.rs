@@ -12,6 +12,9 @@
 //! depan, `catalog_corporate_quote.rs` selalu ROLLBACK), dan biner test dijalankan berurutan oleh cargo menurut nama.
 //! Akibat FK harga terkunci ke `tax_rate`, `catalog_corporate_quote.rs` (mengosongkan deret di transaksinya) harus
 //! berjalan sebelum berkas ini di database yang sama; urutan nama cargo menjamin itu (`catalog_*` < `corporate_*`).
+//! Hal yang sama berlaku untuk deret margin default `default_margin` (KEPUTUSAN-1310): harga
+//! terkunci ber-FK ke baris default, dan `catalog_corporate_quote.rs` mengosongkan deret itu di transaksinya; tidak
+//! ada test yang meng-commit baris default (deret bersama berisi nilai awal migrasi 500 bp).
 //!
 //! Negatif yang dicakup: tarif belum diatur `3122`, peserta melebihi maksimal `3121`, layanan belum ditandai PPN
 //! tersembunyi `404` `3001`, on-site tidak tersedia `422`, harga berubah atau tarif berubah antara ringkasan dan
@@ -176,6 +179,19 @@ impl World {
         &self,
         partner_price: i64,
         margin_bp: i32,
+        capacity: (i32, i32),
+        treatment: Option<&str>,
+        onsite: bool,
+    ) -> Package {
+        self.package_with(partner_price, Some(margin_bp), capacity, treatment, onsite)
+            .await
+    }
+
+    /// Seperti [`Self::package`]; `margin_bp = None` = rekanan tanpa margin_rule (memakai margin default).
+    async fn package_with(
+        &self,
+        partner_price: i64,
+        margin_bp: Option<i32>,
         (min, max): (i32, i32),
         treatment: Option<&str>,
         onsite: bool,
@@ -194,16 +210,18 @@ impl World {
         .execute(&self.app)
         .await
         .unwrap();
-        sqlx::query!(
-            "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from) \
-             VALUES ($1, $2, 'percent', $3, now())",
-            new_id(),
-            partner,
-            margin_bp,
-        )
-        .execute(&self.app)
-        .await
-        .unwrap();
+        if let Some(margin_bp) = margin_bp {
+            sqlx::query!(
+                "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from) \
+                 VALUES ($1, $2, 'percent', $3, now())",
+                new_id(),
+                partner,
+                margin_bp,
+            )
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
         let service_type = new_id();
         let service_name = format!("Paket MCU Konfirmasi {}", random_hex(4));
         sqlx::query!(
@@ -586,6 +604,112 @@ async fn hr_quotes_then_confirms_one_order_with_locked_price_and_audit() {
     assert_eq!(events[0]["object_id"], json!(order.to_string()));
     common::assert_sukses("POST", "/v1/corporate/order-quotes");
     common::assert_sukses("POST", "/v1/corporate/orders");
+}
+
+// trace: KEPUTUSAN-1310, KEPUTUSAN-1311 (`[USER]` 2026-12-06 margin default 5% bila tidak ada margin_rule
+// berlaku), KEPUTUSAN-1312 (harga terkunci mencatat sumber default), AB-11a (dibulatkan per peserta setengah ke atas),
+// AB-81, AB-13
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn package_without_margin_rule_is_quoted_and_locked_with_the_default_margin() {
+    let w = world().await;
+    let _g = w.rates(1_000).await;
+    let a = w.company("active").await;
+    let default_id: Uuid = sqlx::query_scalar!(
+        "SELECT id FROM app.default_margin \
+          WHERE deleted_at IS NULL AND effective_from <= now() ORDER BY effective_from DESC LIMIT 1"
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    // Harga rekanan 10.010, default 5% = 500,5 -> 501: 10.511 per peserta; 4 peserta = 42.044; PPN 10% = 4.204,4 ->
+    // 4.204; mitra 40.040 × 10% = 4.004; Ruang Sehat 200.
+    let p = w
+        .package_with(10_010, None, (1, 50), Some("taxable"), false)
+        .await;
+    let body = quote_body(&p, 4);
+    let q = w.quote(&a.hr, &body).await;
+    assert_eq!(
+        (
+            &q["unit_price_idr"],
+            &q["subtotal_idr"],
+            &q["tax_idr"],
+            &q["total_idr"]
+        ),
+        (
+            &json!(10_511),
+            &json!(42_044),
+            &json!(4_204),
+            &json!(46_248)
+        )
+    );
+    let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
+    assert_eq!((r.status, rc(&r)), (201, "0000".into()), "{}", r.body);
+    assert!(!r.body.to_lowercase().contains("margin"), "{}", r.body);
+    let order: Uuid = r.json()["data"]["corporate_order_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let lock = sqlx::query!(
+        "SELECT margin_rule_id, default_margin_id, margin_type, margin_percent_bp, margin_fixed_idr, \
+                unit_margin_idr, unit_price_idr, partner_tax_idr, platform_tax_idr, total_idr \
+           FROM app.corporate_order_price_lock WHERE corporate_order_id = $1",
+        order
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        (lock.margin_rule_id, lock.default_margin_id),
+        (None, Some(default_id))
+    );
+    assert_eq!(
+        (
+            lock.margin_type.as_str(),
+            lock.margin_percent_bp,
+            lock.margin_fixed_idr,
+            lock.unit_margin_idr,
+            lock.unit_price_idr
+        ),
+        ("percent", Some(500), None, 501, 10_511)
+    );
+    assert_eq!(
+        (lock.partner_tax_idr, lock.platform_tax_idr, lock.total_idr),
+        (4_004, 200, 46_248)
+    );
+
+    // margin_rule berlaku 0% untuk rekanan lain: aturan menang, harga terkunci bersumber margin_rule (default tidak
+    // dipakai walau nilainya lebih besar).
+    let z = w
+        .package_with(10_010, Some(0), (1, 50), Some("taxable"), false)
+        .await;
+    let body = quote_body(&z, 4);
+    let q = w.quote(&a.hr, &body).await;
+    assert_eq!(q["unit_price_idr"], json!(10_010));
+    let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
+    assert_eq!((r.status, rc(&r)), (201, "0000".into()), "{}", r.body);
+    let order: Uuid = r.json()["data"]["corporate_order_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let lock = sqlx::query!(
+        r#"SELECT margin_rule_id IS NOT NULL AS "from_rule!", default_margin_id, margin_percent_bp,
+                  unit_margin_idr FROM app.corporate_order_price_lock WHERE corporate_order_id = $1"#,
+        order
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            lock.from_rule,
+            lock.default_margin_id,
+            lock.margin_percent_bp,
+            lock.unit_margin_idr
+        ),
+        (true, None, Some(0), 0)
+    );
 }
 
 // trace: KU-05, KEPUTUSAN-1220 (konfirmasi ganda berurutan = pesanan yang sama; isian berbeda = 3006)

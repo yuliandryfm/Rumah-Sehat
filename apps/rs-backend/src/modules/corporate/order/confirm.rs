@@ -33,7 +33,8 @@ use super::quote::{self, OrderRequest, RawOrderRequest, StoredRequest};
 use super::repo::{self, NewOrder, NewPriceLock, OrderActor, QUOTE_ID_UNIQUE};
 use super::service::{self, OrderTransitionError, require_active};
 use crate::modules::catalog::api::{
-    self as catalog, CatalogError, CorporateQuote, CorporateQuoteError, MarginTerms, QuoteRejection,
+    self as catalog, CatalogError, CorporateQuote, CorporateQuoteError, MarginSource, MarginTerms,
+    QuoteRejection,
 };
 use crate::modules::corporate::error::CorporateError;
 use audit::{
@@ -290,6 +291,15 @@ fn margin_columns(m: MarginTerms) -> (&'static str, Option<i32>, Option<i64>) {
     }
 }
 
+/// Kolom sumber margin harga terkunci (`margin_rule_id`, `default_margin_id`): tepat satu terisi
+/// (CHECK `ck_co_price_lock_margin_source`, KEPUTUSAN-1312).
+fn margin_source_columns(s: MarginSource) -> (Option<Uuid>, Option<Uuid>) {
+    match s {
+        MarginSource::Rule(id) => (Some(id), None),
+        MarginSource::Default(id) => (None, Some(id)),
+    }
+}
+
 /// Satu konfirmasi dalam transaksi pemanggil: hitung ulang, bandingkan sidik, pesanan, status versi 1, harga terkunci.
 /// Mengembalikan ID pesanan baru.
 async fn confirm_in_tx(
@@ -338,6 +348,7 @@ async fn confirm_in_tx(
         return Err(CorporateError::Internal("order_status_not_initial").into());
     }
     let (margin_type, margin_percent_bp, margin_fixed_idr) = margin_columns(q.margin);
+    let (margin_rule_id, default_margin_id) = margin_source_columns(q.margin_source);
     let unit_margin_idr = q
         .unit_price_idr
         .checked_sub(q.partner_unit_price_idr)
@@ -354,7 +365,8 @@ async fn confirm_in_tx(
         partner_name: &q.partner_name,
         partner_service_price_id: q.partner_service_price_id,
         partner_unit_price_idr: q.partner_unit_price_idr,
-        margin_rule_id: q.margin_rule_id,
+        margin_rule_id,
+        default_margin_id,
         margin_type,
         margin_percent_bp,
         margin_fixed_idr,

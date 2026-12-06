@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM app.default_margin",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "4c39c449427aa1387374f4d33cdaa95b206c5ddb597f94b0b082247fe997ccfd"
+}

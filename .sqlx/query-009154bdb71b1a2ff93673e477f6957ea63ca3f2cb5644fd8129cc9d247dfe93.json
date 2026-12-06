@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.default_margin (id, percent_bp, effective_from) VALUES ($1, $2, now() + ($3::bigint * interval '1 second'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "009154bdb71b1a2ff93673e477f6957ea63ca3f2cb5644fd8129cc9d247dfe93"
+}

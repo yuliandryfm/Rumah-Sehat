@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id AS offer_id,\n                  st.package_kind AS \"package_kind!\",\n                  st.name AS service_name,\n                  st.description AS service_description,\n                  p.display_name AS partner_name,\n                  p.city_name AS partner_city,\n                  p.province_name AS partner_province,\n                  o.onsite_available,\n                  pr.price_idr AS \"partner_price_idr!\",\n                  pr.min_participants AS \"min_participants!\",\n                  pr.max_participants AS \"max_participants!\",\n                  mr.margin_type AS \"margin_type!\",\n                  mr.percent_bp AS margin_percent_bp,\n                  mr.fixed_idr AS margin_fixed_idr\n           FROM app.partner p\n           JOIN app.partner_service_offer o ON o.partner_id = p.id AND o.deleted_at IS NULL\n           JOIN app.service_type st\n                ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NOT NULL\n               AND st.tax_treatment IS NOT NULL\n           JOIN LATERAL (\n                SELECT x.price_idr, x.min_participants, x.max_participants FROM app.partner_service_price x\n                 WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= now()\n                 ORDER BY x.effective_from DESC LIMIT 1) pr ON true\n           JOIN LATERAL (\n                SELECT m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m\n                 WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now()\n                 ORDER BY m.effective_from DESC LIMIT 1) mr ON true\n           WHERE p.deleted_at IS NULL AND p.lifecycle_status = 'active'\n           ORDER BY st.package_kind, st.name, p.display_name, o.id",
+  "query": "SELECT o.id AS offer_id,\n                  st.package_kind AS \"package_kind!\",\n                  st.name AS service_name,\n                  st.description AS service_description,\n                  p.display_name AS partner_name,\n                  p.city_name AS partner_city,\n                  p.province_name AS partner_province,\n                  o.onsite_available,\n                  pr.price_idr AS \"partner_price_idr!\",\n                  pr.min_participants AS \"min_participants!\",\n                  pr.max_participants AS \"max_participants!\",\n                  mr.id AS \"margin_rule_id?\",\n                  mr.margin_type AS \"margin_type?\",\n                  mr.percent_bp AS \"margin_percent_bp?\",\n                  mr.fixed_idr AS \"margin_fixed_idr?\",\n                  dm.id AS \"default_margin_id?\",\n                  dm.percent_bp AS \"default_margin_percent_bp?\"\n           FROM app.partner p\n           JOIN app.partner_service_offer o ON o.partner_id = p.id AND o.deleted_at IS NULL\n           JOIN app.service_type st\n                ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NOT NULL\n               AND st.tax_treatment IS NOT NULL\n           JOIN LATERAL (\n                SELECT x.price_idr, x.min_participants, x.max_participants FROM app.partner_service_price x\n                 WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= now()\n                 ORDER BY x.effective_from DESC LIMIT 1) pr ON true\n           LEFT JOIN LATERAL (\n                SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m\n                 WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now()\n                 ORDER BY m.effective_from DESC LIMIT 1) mr ON true\n           LEFT JOIN LATERAL (\n                SELECT d.id, d.percent_bp FROM app.default_margin d\n                 WHERE d.deleted_at IS NULL AND d.effective_from <= now()\n                 ORDER BY d.effective_from DESC LIMIT 1) dm ON true\n           WHERE p.deleted_at IS NULL AND p.lifecycle_status = 'active'\n             AND (mr.id IS NOT NULL OR dm.id IS NOT NULL)\n           ORDER BY st.package_kind, st.name, p.display_name, o.id",
   "describe": {
     "columns": [
       {
@@ -126,7 +126,18 @@
       },
       {
         "ordinal": 11,
-        "name": "margin_type!",
+        "name": "margin_rule_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "margin_type?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -136,8 +147,8 @@
         }
       },
       {
-        "ordinal": 12,
-        "name": "margin_percent_bp",
+        "ordinal": 13,
+        "name": "margin_percent_bp?",
         "type_info": "Int4",
         "origin": {
           "Table": {
@@ -147,13 +158,35 @@
         }
       },
       {
-        "ordinal": 13,
-        "name": "margin_fixed_idr",
+        "ordinal": 14,
+        "name": "margin_fixed_idr?",
         "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "margin_rule",
             "name": "fixed_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "default_margin_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "default_margin",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "default_margin_percent_bp?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "default_margin",
+            "name": "percent_bp"
           }
         }
       }
@@ -174,9 +207,12 @@
       false,
       false,
       false,
+      false,
       true,
-      true
+      true,
+      false,
+      false
     ]
   },
-  "hash": "25c2241574356a95ed516c40906b329de08d46bf98e55c49d14098a825ebf957"
+  "hash": "676d867941262fae24ab597c030e33d6f9aba0cf2b5b011418ae78bec4f4827c"
 }

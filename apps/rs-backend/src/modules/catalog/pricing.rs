@@ -273,8 +273,9 @@ pub struct CorporateQuote {
     pub onsite_available: bool,
     /// Baris `partner_service_price` yang berlaku pada `at`.
     pub partner_service_price_id: Uuid,
-    /// Baris `margin_rule` yang berlaku pada `at`.
-    pub margin_rule_id: Uuid,
+    /// Baris sumber margin yang berlaku pada `at`: `margin_rule` rekanan, atau margin default bila rekanan
+    /// tidak punya `margin_rule` berlaku (KEPUTUSAN-1310).
+    pub margin_source: MarginSource,
     /// Nilai margin baris itu (internal, AB-13; disalin ke harga terkunci, AB-81).
     pub margin: MarginTerms,
     /// Baris `tax_rate` yang berlaku pada `at` (selalu ada: tanpa tarif ringkasan ditolak).
@@ -320,6 +321,51 @@ impl From<Margin> for MarginTerms {
     }
 }
 
+/// Baris sumber margin berlaku (KEPUTUSAN-1310, KEPUTUSAN-1312). Internal: tidak pernah ke respons HR atau pasien
+/// (AB-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarginSource {
+    /// `margin_rule.id` rekanan yang berlaku (US-809). Selalu menang atas default, termasuk nilai 0.
+    Rule(Uuid),
+    /// `default_margin.id` yang berlaku (DD A6.9): rekanan tanpa `margin_rule` berlaku, semua kanal (`[USER]`
+    /// 2026-12-06 "gunakan margin default sebesar 5%", "1B 2A"). Selalu persen.
+    Default(Uuid),
+}
+
+/// Kolom margin satu baris katalog/ringkasan: `margin_rule` berlaku rekanan (semua `None` bila tidak ada) dan margin
+/// default berlaku (semua `None` bila tidak ada).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MarginColumns<'a> {
+    pub(super) rule_id: Option<Uuid>,
+    pub(super) rule_type: Option<&'a str>,
+    pub(super) rule_percent_bp: Option<i32>,
+    pub(super) rule_fixed_idr: Option<i64>,
+    pub(super) default_id: Option<Uuid>,
+    pub(super) default_percent_bp: Option<i32>,
+}
+
+/// Margin berlaku satu rekanan untuk SEMUA kanal (KEPUTUSAN-1310, KEPUTUSAN-1311): `margin_rule` berlaku menang
+/// (termasuk 0%); tanpa `margin_rule` berlaku dipakai margin default (persen, AB-11a). `None` bila keduanya tidak ada
+/// (tidak tampil, gagal-tertutup seperti KEPUTUSAN-552) atau kolom di luar CHECK database. Aturan yang rusak tidak
+/// pernah jatuh ke default (gagal-tertutup). Satu-satunya tempat urutan prioritas ini; jalur harga pasien (US-401,
+/// US-601, harga terkunci A8; belum dibangun, TD-431) wajib memakainya.
+pub(super) fn effective_margin(c: &MarginColumns<'_>) -> Option<(MarginSource, Margin)> {
+    match c.rule_id {
+        Some(id) => {
+            let m = Margin::from_columns(c.rule_type?, c.rule_percent_bp, c.rule_fixed_idr)?;
+            Some((MarginSource::Rule(id), m))
+        }
+        None => {
+            if c.rule_type.is_some() || c.rule_percent_bp.is_some() || c.rule_fixed_idr.is_some() {
+                return None;
+            }
+            let id = c.default_id?;
+            let m = Margin::from_columns("percent", c.default_percent_bp, None)?;
+            Some((MarginSource::Default(id), m))
+        }
+    }
+}
+
 impl CorporateQuote {
     /// HR memesan kurang dari minimal sehingga tagihan memakai minimal (peringatan sebelum konfirmasi, KEPUTUSAN-737).
     pub fn billed_at_minimum(&self) -> bool {
@@ -331,7 +377,8 @@ impl CorporateQuote {
 #[derive(Debug)]
 pub enum CorporateQuoteError {
     /// Butir katalog tidak ada atau tidak memenuhi syarat tampil (dihapus, rekanan tidak aktif, tanpa harga atau
-    /// margin berlaku, bukan paket korporat; KEPUTUSAN-552).
+    /// margin berlaku: tanpa `margin_rule` maupun margin default, KEPUTUSAN-1310; bukan paket korporat;
+    /// KEPUTUSAN-552).
     NotAvailable,
     /// Ditolak aturan harga (jumlah peserta, tanda PPN, tarif).
     Rejected(QuoteRejection),
@@ -642,6 +689,109 @@ mod tests {
                 Err(QuoteRejection::InvalidTerms),
                 "{t:?}"
             );
+        }
+    }
+
+    // ------------------------------------------------------------ margin default (KEPUTUSAN-1310, -1311)
+
+    type RuleCols = (Uuid, &'static str, Option<i32>, Option<i64>);
+
+    fn cols(
+        rule: Option<RuleCols>,
+        default: Option<(Uuid, Option<i32>)>,
+    ) -> MarginColumns<'static> {
+        MarginColumns {
+            rule_id: rule.map(|r| r.0),
+            rule_type: rule.map(|r| r.1),
+            rule_percent_bp: rule.and_then(|r| r.2),
+            rule_fixed_idr: rule.and_then(|r| r.3),
+            default_id: default.map(|d| d.0),
+            default_percent_bp: default.and_then(|d| d.1),
+        }
+    }
+
+    // trace: KEPUTUSAN-1310, KEPUTUSAN-1311 (default hanya tanpa margin_rule berlaku; aturan menang termasuk 0%)
+    #[test]
+    fn effective_rule_wins_and_default_applies_only_without_one() {
+        let (rule, default) = (new_id(), new_id());
+        let d = Some((default, Some(500)));
+        for (r, want) in [
+            (
+                (rule, "percent", Some(1_000), None),
+                Margin::PercentBp(1_000),
+            ),
+            ((rule, "percent", Some(0), None), Margin::PercentBp(0)),
+            ((rule, "fixed", None, Some(7)), Margin::FixedIdr(7)),
+            ((rule, "fixed", None, Some(0)), Margin::FixedIdr(0)),
+        ] {
+            assert_eq!(
+                effective_margin(&cols(Some(r), d)),
+                Some((MarginSource::Rule(rule), want)),
+                "{r:?}"
+            );
+            assert_eq!(
+                effective_margin(&cols(Some(r), None)),
+                Some((MarginSource::Rule(rule), want)),
+                "{r:?}"
+            );
+        }
+        for bp in [500, 0, 10_000] {
+            assert_eq!(
+                effective_margin(&cols(None, Some((default, Some(bp))))),
+                Some((MarginSource::Default(default), Margin::PercentBp(bp)))
+            );
+        }
+    }
+
+    // trace: KEPUTUSAN-552 (tanpa margin gagal-tertutup), KEPUTUSAN-1310 (aturan rusak tidak jatuh ke default)
+    #[test]
+    fn no_margin_or_columns_outside_checks_are_refused_fail_closed() {
+        let (rule, default) = (new_id(), new_id());
+        let d = Some((default, Some(500)));
+        assert_eq!(effective_margin(&cols(None, None)), None);
+        // Aturan di luar CHECK: ditolak, tidak memakai default.
+        for bad in [
+            (rule, "percent", Some(10_001), None),
+            (rule, "percent", Some(-1), None),
+            (rule, "percent", None, None),
+            (rule, "percent", Some(500), Some(1)),
+            (rule, "fixed", None, Some(-1)),
+            (rule, "tiered", Some(500), None),
+        ] {
+            assert_eq!(effective_margin(&cols(Some(bad), d)), None, "{bad:?}");
+        }
+        let mut no_type = cols(Some((rule, "percent", Some(500), None)), d);
+        no_type.rule_type = None;
+        assert_eq!(effective_margin(&no_type), None);
+        // Kolom aturan tanpa ID aturan: tidak konsisten.
+        let mut orphan = cols(None, d);
+        orphan.rule_type = Some("percent");
+        orphan.rule_percent_bp = Some(500);
+        assert_eq!(effective_margin(&orphan), None);
+        // Default di luar CHECK atau tanpa nilai.
+        for bp in [Some(-1), Some(10_001), None] {
+            assert_eq!(
+                effective_margin(&cols(None, Some((default, bp)))),
+                None,
+                "{bp:?}"
+            );
+        }
+        // Nilai default tanpa ID baris.
+        let mut no_id = cols(None, None);
+        no_id.default_percent_bp = Some(500);
+        assert_eq!(effective_margin(&no_id), None);
+    }
+
+    // trace: AB-11a (margin persen default dibulatkan per peserta setengah ke atas), KEPUTUSAN-1311 (5%)
+    #[test]
+    fn default_five_percent_rounds_per_participant_half_up() {
+        let mut t = terms(10_010, 500);
+        // 10.010 × 5% = 500,5 -> 501; 10.009 × 5% = 500,45 -> 500; 10 × 5% = 0,5 -> 1; 9 × 5% = 0,45 -> 0.
+        for (price, unit) in [(10_010, 10_511), (10_009, 10_509), (10, 11), (9, 9), (0, 0)] {
+            t.partner_unit_price_idr = price;
+            let a = corporate_amounts(&t, 10).unwrap();
+            assert_eq!(a.unit_price_idr, unit, "{price}");
+            assert_eq!(a.subtotal_idr, unit * 10, "{price}");
         }
     }
 

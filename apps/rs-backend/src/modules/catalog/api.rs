@@ -13,8 +13,8 @@ use time::OffsetDateTime;
 pub use super::domain::{PackageKind, TaxTreatment};
 pub use super::error::CatalogError;
 pub use super::pricing::{
-    CorporateQuote, CorporateQuoteError, EffectiveTaxRate, MarginTerms, PpnSplit, QuoteRejection,
-    TaxRateError,
+    CorporateQuote, CorporateQuoteError, EffectiveTaxRate, MarginSource, MarginTerms, PpnSplit,
+    QuoteRejection, TaxRateError,
 };
 
 /// Nama paket dan rekanan satu pilihan layanan (`partner_service_offer`) untuk tampilan pesanan korporat (CR-047

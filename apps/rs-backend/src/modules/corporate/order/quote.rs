@@ -194,7 +194,9 @@ pub(in crate::modules::corporate) fn same_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::catalog::api::{MarginTerms, PackageKind, PpnSplit, TaxTreatment};
+    use crate::modules::catalog::api::{
+        MarginSource, MarginTerms, PackageKind, PpnSplit, TaxTreatment,
+    };
     use foundation::new_id;
     use time::OffsetDateTime;
 
@@ -227,7 +229,7 @@ mod tests {
             partner_name: "Klinik".into(),
             onsite_available: true,
             partner_service_price_id: new_id(),
-            margin_rule_id: new_id(),
+            margin_source: MarginSource::Rule(new_id()),
             margin: MarginTerms::PercentBp(1_000),
             tax_rate_id: new_id(),
             tax_treatment: TaxTreatment::Taxable,
@@ -373,7 +375,8 @@ mod tests {
         // Baris lain bernilai sama (harga/margin/tarif baru, waktu lain): sidik sama.
         let mut same_values = base.clone();
         same_values.partner_service_price_id = new_id();
-        same_values.margin_rule_id = new_id();
+        // Sumber margin berganti (aturan -> default, KEPUTUSAN-1310) dengan nilai sama: sidik sama.
+        same_values.margin_source = MarginSource::Default(new_id());
         same_values.tax_rate_id = new_id();
         same_values.at += time::Duration::hours(1);
         assert_eq!(v, quote_version(&req, &same_values));

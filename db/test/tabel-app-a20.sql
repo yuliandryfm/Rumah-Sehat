@@ -897,8 +897,25 @@ SELECT pg_temp.uji_tolak(format('A20 NEG harga terkunci: %s', v.label), 'rs_api'
     ('PPN tidak dibulatkan dari dasar × tarif', '{"tax_idr": 302501, "platform_tax_idr": 27501, "total_idr": 3052501}', '23514', 'ck_co_price_lock_tax'),
     ('bagian PPN mitra tidak dari harga rekanan', '{"partner_tax_idr": 275001, "platform_tax_idr": 27499}', '23514', 'ck_co_price_lock_partner_tax'),
     ('pembagian PPN tidak menjumlah', '{"platform_tax_idr": 27499}', '23514', 'ck_co_price_lock_tax_split'),
-    ('total bukan subtotal + PPN', '{"total_idr": 3052499}', '23514', 'ck_co_price_lock_total')
+    ('total bukan subtotal + PPN', '{"total_idr": 3052499}', '23514', 'ck_co_price_lock_total'),
+    -- Sumber margin (migrasi 20261206800000, KEPUTUSAN-1312): tepat satu dari margin_rule_id dan default_margin_id.
+    ('sumber margin ganda (aturan dan default)', '{"default_margin_id": "01a24ad3-e3d0-7a62-abeb-71b5790968a8", "margin_percent_bp": 500, "unit_margin_idr": 5000, "unit_price_idr": 105000, "subtotal_idr": 2625000, "tax_base_idr": 2625000, "tax_idr": 288750, "platform_tax_idr": 13750, "total_idr": 2913750}',
+     '23514', 'ck_co_price_lock_margin_source'),
+    ('tanpa sumber margin', '{"margin_rule_id": null}', '23514', 'ck_co_price_lock_margin_source'),
+    ('default dengan margin nominal', '{"margin_rule_id": null, "default_margin_id": "01a24ad3-e3d0-7a62-abeb-71b5790968a8", "margin_type": "fixed", "margin_percent_bp": null, "margin_fixed_idr": 10000}',
+     '23514', 'ck_co_price_lock_margin_source'),
+    ('nilai default yang disalin berbeda dari baris sumber (FK komposit)', '{"margin_rule_id": null, "default_margin_id": "01a24ad3-e3d0-7a62-abeb-71b5790968a8"}',
+     '23503', 'fk_co_price_lock_default_margin_id_percent_bp'),
+    ('default yang tidak ada', '{"margin_rule_id": null, "default_margin_id": "00000000-0000-7000-8000-0000000a22fe", "margin_percent_bp": 500, "unit_margin_idr": 5000, "unit_price_idr": 105000, "subtotal_idr": 2625000, "tax_base_idr": 2625000, "tax_idr": 288750, "platform_tax_idr": 13750, "total_idr": 2913750}',
+     '23503', 'fk_co_price_lock_default_margin_id_percent_bp')
   ) v(label, ubah, state, pola);
+-- Harga terkunci bersumber margin default (nilai awal migrasi 500 bp): harga rekanan 100.000 + 5.000, 25 peserta,
+-- PPN 11% sintetis (KEPUTUSAN-1310, KEPUTUSAN-1312). Dibatalkan di akhir lewat SAVEPOINT supaya pesanan uji tetap
+-- tersedia untuk test berikutnya.
+SAVEPOINT a20_default;
+SELECT pg_temp.uji_boleh('A20 rs_api mengunci harga bersumber margin default (tanpa margin_rule)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_price_lock SELECT (pg_temp.a20_lock('{"margin_rule_id": null, "default_margin_id": "01a24ad3-e3d0-7a62-abeb-71b5790968a8", "margin_percent_bp": 500, "unit_margin_idr": 5000, "unit_price_idr": 105000, "subtotal_idr": 2625000, "tax_base_idr": 2625000, "tax_idr": 288750, "platform_tax_idr": 13750, "total_idr": 2913750}'::jsonb)).*$q$, 1);
+ROLLBACK TO SAVEPOINT a20_default;
 SELECT pg_temp.uji_boleh('A20 rs_api mengunci harga pesanan (baris konsisten)', 'rs_api',
   'INSERT INTO app.corporate_order_price_lock SELECT (pg_temp.a20_lock(''{}''::jsonb)).*', 1);
 SELECT pg_temp.uji_tolak('A20 NEG harga terkunci kedua untuk pesanan yang sama', 'rs_api',
@@ -948,11 +965,11 @@ SELECT pg_temp.uji_nol('A20 harga terkunci: kolom persis (STD-T + salinan harga,
          WHERE s.x IS DISTINCT FROM
            'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,corporate_order_id:uuid:nn,quote_id:uuid:nn,'
            || 'priced_at:timestamp with time zone:nn,partner_service_offer_id:uuid:nn,partner_id:uuid:nn,service_name:text:nn,'
-           || 'partner_name:text:nn,partner_service_price_id:uuid:nn,partner_unit_price_idr:bigint:nn,margin_rule_id:uuid:nn,'
+           || 'partner_name:text:nn,partner_service_price_id:uuid:nn,partner_unit_price_idr:bigint:nn,margin_rule_id:uuid:n,'
            || 'margin_type:text:nn,margin_percent_bp:integer:n,margin_fixed_idr:bigint:n,unit_margin_idr:bigint:nn,'
            || 'unit_price_idr:bigint:nn,min_participants:integer:nn,max_participants:integer:nn,billed_participants:integer:nn,'
            || 'subtotal_idr:bigint:nn,tax_treatment:text:nn,tax_rate_id:uuid:nn,tax_rate_bp:integer:nn,tax_base_idr:bigint:nn,'
-           || 'tax_idr:bigint:nn,partner_tax_idr:bigint:nn,platform_tax_idr:bigint:nn,total_idr:bigint:nn'));
+           || 'tax_idr:bigint:nn,partner_tax_idr:bigint:nn,platform_tax_idr:bigint:nn,total_idr:bigint:nn,default_margin_id:uuid:n'));
 SELECT pg_temp.uji_nol('A20 harga terkunci: hak persis rs_app SELECT, INSERT; tanpa hak kolom, pekerja privasi, relay, PUBLIC',
   ARRAY(SELECT format('tabel: %s', coalesce(a.k, '<kosong>'))
           FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
@@ -984,7 +1001,9 @@ SELECT pg_temp.uji_nol('A20 harga terkunci: FK persis tanpa CASCADE (pesanan + p
       ('fk_co_price_lock_partner_service_price_offer',
        'FOREIGN KEY (partner_service_price_id, partner_service_offer_id) REFERENCES app.partner_service_price(id, partner_service_offer_id)'),
       ('fk_co_price_lock_margin_rule_id_partner_id', 'FOREIGN KEY (margin_rule_id, partner_id) REFERENCES app.margin_rule(id, partner_id)'),
-      ('fk_co_price_lock_tax_rate_id', 'FOREIGN KEY (tax_rate_id) REFERENCES app.tax_rate(id)')
+      ('fk_co_price_lock_tax_rate_id', 'FOREIGN KEY (tax_rate_id) REFERENCES app.tax_rate(id)'),
+      ('fk_co_price_lock_default_margin_id_percent_bp',
+       'FOREIGN KEY (default_margin_id, margin_percent_bp) REFERENCES app.default_margin(id, percent_bp)')
       ) v(n, def),
         LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
                    FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = 'app.corporate_order_price_lock'::regclass) z
@@ -992,20 +1011,21 @@ SELECT pg_temp.uji_nol('A20 harga terkunci: FK persis tanpa CASCADE (pesanan + p
         UNION ALL
         SELECT format('jumlah FK: %s', count(*)) FROM pg_constraint
          WHERE conrelid = 'app.corporate_order_price_lock'::regclass AND contype = 'f'
-        HAVING count(*) <> 6));
+        HAVING count(*) <> 7));
 SELECT pg_temp.uji_nol('A20 harga terkunci: CHECK lengkap (nama, margin, harga, kapasitas, subtotal, pajak, total)',
   ARRAY(SELECT format('CHECK %s: %s', v.n, CASE WHEN k.oid IS NULL THEN '<tidak ada>' ELSE 'ada' END)
           FROM (VALUES ('ck_co_price_lock_service_name'), ('ck_co_price_lock_partner_name'), ('ck_co_price_lock_margin_type_value'),
                        ('ck_co_price_lock_partner_unit_price'), ('ck_co_price_lock_unit_margin'), ('ck_co_price_lock_unit_price'),
                        ('ck_co_price_lock_participants'), ('ck_co_price_lock_subtotal'), ('ck_co_price_lock_tax_treatment'),
                        ('ck_co_price_lock_tax_rate_bp'), ('ck_co_price_lock_tax_base'), ('ck_co_price_lock_tax'),
-                       ('ck_co_price_lock_partner_tax'), ('ck_co_price_lock_tax_split'), ('ck_co_price_lock_total')) v(n)
+                       ('ck_co_price_lock_partner_tax'), ('ck_co_price_lock_tax_split'), ('ck_co_price_lock_total'),
+                       ('ck_co_price_lock_margin_source')) v(n)
           LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = 'app.corporate_order_price_lock'::regclass AND k.contype = 'c'
          WHERE k.oid IS NULL
         UNION ALL
         SELECT format('jumlah CHECK: %s', count(*)) FROM pg_constraint
          WHERE conrelid = 'app.corporate_order_price_lock'::regclass AND contype = 'c'
-        HAVING count(*) <> 15));
+        HAVING count(*) <> 16));
 SELECT pg_temp.uji_nol('A20 harga terkunci: trigger penolak UPDATE/DELETE dan TRUNCATE (Transaksi)',
   ARRAY(SELECT format('trigger: %s', coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '<kosong>'))
           FROM pg_trigger WHERE tgrelid = 'app.corporate_order_price_lock'::regclass AND NOT tgisinternal

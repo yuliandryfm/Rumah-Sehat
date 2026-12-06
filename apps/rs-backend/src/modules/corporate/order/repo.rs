@@ -344,7 +344,9 @@ pub(super) struct NewPriceLock<'a> {
     pub(super) partner_name: &'a str,
     pub(super) partner_service_price_id: Uuid,
     pub(super) partner_unit_price_idr: i64,
-    pub(super) margin_rule_id: Uuid,
+    /// Sumber margin: tepat satu dari `margin_rule_id` dan `default_margin_id` (KEPUTUSAN-1312).
+    pub(super) margin_rule_id: Option<Uuid>,
+    pub(super) default_margin_id: Option<Uuid>,
     pub(super) margin_type: &'static str,
     pub(super) margin_percent_bp: Option<i32>,
     pub(super) margin_fixed_idr: Option<i64>,
@@ -377,11 +379,11 @@ pub(super) async fn insert_price_lock(
         "INSERT INTO app.corporate_order_price_lock \
              (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, \
               service_name, partner_name, partner_service_price_id, partner_unit_price_idr, margin_rule_id, \
-              margin_type, margin_percent_bp, margin_fixed_idr, unit_margin_idr, unit_price_idr, min_participants, \
-              max_participants, billed_participants, subtotal_idr, tax_treatment, tax_rate_id, tax_rate_bp, \
-              tax_base_idr, tax_idr, partner_tax_idr, platform_tax_idr, total_idr) \
+              default_margin_id, margin_type, margin_percent_bp, margin_fixed_idr, unit_margin_idr, \
+              unit_price_idr, min_participants, max_participants, billed_participants, subtotal_idr, tax_treatment, \
+              tax_rate_id, tax_rate_bp, tax_base_idr, tax_idr, partner_tax_idr, platform_tax_idr, total_idr) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, \
-                 $22, $23, $24, $25, $26, $27, $28, $29)",
+                 $22, $23, $24, $25, $26, $27, $28, $29, $30)",
         l.id,
         l.created_by,
         l.corporate_order_id,
@@ -394,6 +396,7 @@ pub(super) async fn insert_price_lock(
         l.partner_service_price_id,
         l.partner_unit_price_idr,
         l.margin_rule_id,
+        l.default_margin_id,
         l.margin_type,
         l.margin_percent_bp,
         l.margin_fixed_idr,

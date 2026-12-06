@@ -82,7 +82,7 @@ BEGIN;
 DO $$
 DECLARE
   c record;
-  kelas text := $q$SELECT pg_temp.uji_kelas_app('app', '{margin_rule,partner_service_price,consent_text_version}')$q$;
+  kelas text := $q$SELECT pg_temp.uji_kelas_app('app', '{margin_rule,partner_service_price,default_margin,consent_text_version}')$q$;
 BEGIN
   FOR c IN SELECT * FROM (VALUES
       ('T-06 DELETE harga untuk rs_app (Master, ADR-003)', 'GRANT DELETE ON app.partner_service_price TO rs_app', kelas, 'T-06 partner_service_price .*lebih rs_app:DELETE'),

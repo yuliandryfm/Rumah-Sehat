@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT margin_rule_id, default_margin_id, margin_type, margin_percent_bp, margin_fixed_idr, unit_margin_idr, unit_price_idr, partner_tax_idr, platform_tax_idr, total_idr FROM app.corporate_order_price_lock WHERE corporate_order_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "margin_rule_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "margin_rule_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "default_margin_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "default_margin_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "margin_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "margin_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "margin_percent_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "margin_percent_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "margin_fixed_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "margin_fixed_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "unit_margin_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "unit_margin_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "unit_price_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "unit_price_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "partner_tax_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "partner_tax_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "platform_tax_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "platform_tax_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "total_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7b8da73db71b3d48d08ac99810a10615503527443b0bead3af38a3a086fd6d41"
+}
