@@ -8,7 +8,8 @@
 //!   belum lewat = ditunda ke titik itu + jeda. Nilai flag tidak terbaca = ditunda (gagal-tertutup, R3.1 (c)).
 //!   Prasyarat berubah (akun atau perusahaan tidak aktif, keanggotaan pemohon bukan lagi yang tercatat, saksi J1
 //!   tidak aktif) = `approved -> cancelled` alasan `precondition_failed`, tanpa niat IdP dan tanpa percobaan ulang
-//!   (R2.8). Batas harian 5 eksekusi per 24 jam (kunci advisory transaksi, R2.8) tercapai = ditunda satu jam,
+//!   (R2.8). Email pemilik `request_created` dan `request_approved` belum tercatat terkirim = ditunda dengan log
+//!   `owner_notice_unsent`, tanpa transisi (KEPUTUSAN-1025, A32-T14 B8a). Batas harian 5 eksekusi per 24 jam (kunci advisory transaksi, R2.8) tercapai = ditunda satu jam,
 //!   peringatan. Lolos semua = `approved -> executed`, niat `reset_wa_factor` (`identity::api::record_wa_reset_intent`),
 //!   tautan eksekusi permintaan <-> niat <-> persetujuan (`car_execution`, KEPUTUSAN-985), pemberitahuan, dan E-04 di
 //!   transaksi yang sama (KEPUTUSAN-908). Worker IdP membaca tautan itu lewat [`recovery_execution_context`]
@@ -25,6 +26,7 @@
 //! eksekusi production saat ini hanya menunda. Nama event log stabil untuk aturan peringatan TD-240.
 
 use super::recovery_domain::{Actor as FlowActor, RecoveryStatus, RecoveryTimings};
+use super::recovery_notice_repo as notice_repo;
 use super::recovery_repo::{self as repo, EventDetails, Evidence, RepoError};
 use super::recovery_service::{
     REQUEST_CANCELLED_ACTION, REQUEST_POLICY, RecoveryError, audit_code, enqueue_cancel_notice,
@@ -73,6 +75,9 @@ pub const LOG_EXPIRED: &str = "corporate_recovery_expired";
 pub const LOG_EXECUTE_SKIPPED: &str = "corporate_recovery_execute_skipped";
 /// Alasan eksekusi dilewati/ditunda saat nilai flag tidak dapat dipercaya (gagal-tertutup, R3.1 (c)).
 const FLAG_STATE_UNKNOWN: &str = "flag_state_unknown";
+/// Alasan eksekusi ditunda karena email pemilik `request_created`/`request_approved` belum tercatat terkirim (rancangan
+/// A32-T14 §3.2, §4.1, §11.2; KEPUTUSAN-1025), dicatat dengan [`LOG_EXECUTE_SKIPPED`].
+const OWNER_NOTICE_UNSENT: &str = "owner_notice_unsent";
 
 /// Pengaturan pekerja pemulihan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -622,6 +627,17 @@ async fn execute_job(
                 )
                 .await;
             }
+            // 4b. Email pemilik `request_created` dan `request_approved` wajib tercatat terkirim (KEPUTUSAN-1025): pemilik
+            // harus sempat membatalkan. Belum = tunda tanpa transisi (gagal-tertutup).
+            if !notice_repo::owner_notices_sent(conn, request_id, state.hr_account_id)
+                .await
+                .map_err(repo_err)?
+            {
+                return Err(Stop::Defer {
+                    run_at: now + RECHECK,
+                    why: OWNER_NOTICE_UNSENT,
+                });
+            }
             // 5. Batas harian (kunci advisory transaksi, lalu hitung): tercapai = tunda, tanpa transisi.
             let executed =
                 worker_repo::lock_and_count_executed_since(conn, now - time::Duration::DAY)
@@ -735,6 +751,8 @@ async fn defer_job(
     let run_at = run_at.max(clock.now() + time::Duration::SECOND);
     if why == "daily_limit" {
         tracing::warn!(request_id = %request_id, limit = DAILY_EXECUTION_LIMIT, "{}", LOG_DAILY_LIMIT);
+    } else if why == OWNER_NOTICE_UNSENT {
+        tracing::warn!(request_id = %request_id, reason = why, "{}", LOG_EXECUTE_SKIPPED);
     } else {
         tracing::info!(request_id = %request_id, reason = why, "{}", LOG_DEFERRED);
     }
@@ -799,6 +817,9 @@ fn evaluate_execution(
             return Err("roles_not_distinct");
         }
     }
+    if !row.owner_notices_sent {
+        return Err(OWNER_NOTICE_UNSENT);
+    }
     if !row.member_active {
         return Err("member_inactive");
     }
@@ -816,8 +837,8 @@ fn evaluate_execution(
 /// minimal 24 jam sebelum eksekusi dan sebelum sekarang (jam server); pelaku berbeda berpasangan; akun HR aktif,
 /// keanggotaan yang tercatat masih aktif, dan perusahaan aktif. `None` bila salah satu tidak terpenuhi (dipakai
 /// handler worker IdP, rancangan §9 B5a, untuk menolak niat tanpa panggilan Keycloak). Hanya baca, di koneksi
-/// pemanggil; pemanggil tidak boleh menahan transaksi terbuka selama panggilan Keycloak (KEPUTUSAN-125). Syarat
-/// "email pemilik terkirim" (rancangan §3.2) ditambahkan bersama tabel pengiriman pemberitahuan (rancangan §9 B8a).
+/// pemanggil; pemanggil tidak boleh menahan transaksi terbuka selama panggilan Keycloak (KEPUTUSAN-125). Sejak B8a juga
+/// "email pemilik `request_created` dan `request_approved` tercatat terkirim" (rancangan §3.2, KEPUTUSAN-1025).
 pub async fn recovery_execution_context(
     conn: &mut sqlx::PgConnection,
     intent_id: Uuid,
@@ -967,6 +988,7 @@ mod tests {
         assert_eq!(LOG_EXPIRED, "corporate_recovery_expired");
         assert_eq!(LOG_EXECUTE_SKIPPED, "corporate_recovery_execute_skipped");
         assert_eq!(FLAG_STATE_UNKNOWN, "flag_state_unknown");
+        assert_eq!(OWNER_NOTICE_UNSENT, "owner_notice_unsent");
         for c in [
             EXPIRED_ACTION,
             EXECUTED_ACTION,
@@ -996,6 +1018,7 @@ mod tests {
             peer_account_id: Some(new_id()),
             member_active: true,
             client_status: Some("active".to_owned()),
+            owner_notices_sent: true,
             db_now: executed + time::Duration::hours(1),
         }
     }
@@ -1096,6 +1119,12 @@ mod tests {
             (
                 "roles_not_distinct",
                 Box::new(|r| r.peer_account_id = r.request_created_by),
+                true,
+            ),
+            // B8a, KEPUTUSAN-1025: email pemilik belum tercatat terkirim.
+            (
+                "owner_notice_unsent",
+                Box::new(|r| r.owner_notices_sent = false),
                 true,
             ),
             (

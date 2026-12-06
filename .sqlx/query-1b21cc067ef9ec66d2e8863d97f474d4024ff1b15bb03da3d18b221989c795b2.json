@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(DISTINCT kind) = 2 AS \"sent!\" FROM app.corporate_access_recovery_notice_delivery\n            WHERE request_id = $1 AND recipient_account_id = $2 AND kind = ANY($3::text[]) AND sent_at IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sent!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1b21cc067ef9ec66d2e8863d97f474d4024ff1b15bb03da3d18b221989c795b2"
+}

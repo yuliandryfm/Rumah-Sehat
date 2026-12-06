@@ -35,6 +35,8 @@ mod recovery_corporate;
 mod recovery_corporate_http;
 mod recovery_domain;
 mod recovery_http;
+mod recovery_notice;
+mod recovery_notice_repo;
 mod recovery_reauth;
 mod recovery_repo;
 mod recovery_service;

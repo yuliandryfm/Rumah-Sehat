@@ -431,6 +431,9 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let idp_config = config.idp.clone();
     let notice = config.notice_email.clone();
     let notification = config.notice_email.clone();
+    let recovery_notice_email = config.notice_email.clone();
+    let recovery_cancel_url = config.corporate_recovery_cancel_url.clone();
+    let recovery_timings = config.corporate_recovery_timings;
     let expiry = config.registration_expiry;
     let recovery_settings = crate::modules::corporate::api::RecoveryWorkerSettings::new(
         config.corporate_recovery_enabled,
@@ -468,13 +471,70 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         ));
         // Worker IdP (ADR-030): rahasia klien manage-users dibaca dari OpenBao KV di sini, gagal-tertutup.
         // Salinan Valkey pencabutan sesi `factor_reset` (rancangan A32-T14 §2.5 langkah 5, KEPUTUSAN-1194): direktori
-        // akun yang sama dengan pengambil event. Sakelar tulis reset TIDAK dipasang di sini sampai prasyarat email
-        // pemilik B8a ada (catatan review gate-1, KEPUTUSAN-1190).
-        let idp = match idp_worker(&idp_config, &directory_url, Arc::clone(&clock)).await {
-            Ok(w) => w.map(|w| w.with_revocations(Arc::clone(&directory))),
-            Err(stage) => {
-                tracing::error!(stage, "idp_worker_start_failed");
-                return false;
+        // akun yang sama dengan pengambil event. Sakelar tulis reset TIDAK dipasang di sini (catatan review gate-1,
+        // KEPUTUSAN-1190): prasyarat email pemilik sudah ditegakkan sejak A32-T14 B8a, tetapi pemasangan sakelar
+        // menunggu keputusan TD-371.
+        let (idp, idp_admin) =
+            match idp_worker(&idp_config, &directory_url, Arc::clone(&clock)).await {
+                Ok(Some((w, admin))) => (
+                    Some(w.with_revocations(Arc::clone(&directory))),
+                    Some(admin),
+                ),
+                Ok(None) => (None, None),
+                Err(stage) => {
+                    tracing::error!(stage, "idp_worker_start_failed");
+                    return false;
+                }
+            };
+        // Pemberitahuan email pemulihan akses HR (A32-T14 B8b, rancangan §4): alamat dibaca dari Keycloak lewat klien
+        // worker IdP yang sama (KEPUTUSAN-1025), email lewat SES email aplikasi. Mati (gagal-tertutup: job tetap antre
+        // dan eksekusi menunggu email pemilik) bila worker IdP, NOTICE_EMAIL_FROM, atau CORPORATE_RECOVERY_CANCEL_URL
+        // tidak dikonfigurasi. Gagal memuat kunci SES tidak menghentikan worker lain (dicoba lagi tiap 60 detik).
+        let recovery_notice_pool_url = directory_url.clone();
+        let recovery_notice_clock = Arc::clone(&clock);
+        let recovery_notice_loop = async move {
+            let (Some(admin), Some(email), Some(cancel_url)) =
+                (idp_admin, recovery_notice_email, recovery_cancel_url)
+            else {
+                tracing::warn!("corporate_recovery_notice_worker_disabled");
+                std::future::pending::<()>().await;
+                return;
+            };
+            let Ok(pool) = PgPoolOptions::new()
+                .max_connections(2)
+                .acquire_timeout(Duration::from_secs(5))
+                .connect_lazy(recovery_notice_pool_url.expose())
+            else {
+                tracing::error!("corporate_recovery_notice_database_url_invalid");
+                std::future::pending::<()>().await;
+                return;
+            };
+            let addresses: Arc<dyn crate::modules::identity::api::BoundEmailReader> =
+                Arc::new(crate::modules::identity::api::KeycloakBoundEmails::new(
+                    pool.clone(),
+                    admin,
+                    Arc::clone(&recovery_notice_clock),
+                ));
+            loop {
+                match recovery_notice_worker(
+                    &email,
+                    pool.clone(),
+                    Arc::clone(&addresses),
+                    recovery_timings,
+                    cancel_url.clone(),
+                    Arc::clone(&recovery_notice_clock),
+                )
+                .await
+                {
+                    Ok(jobs) => {
+                        crate::modules::corporate::api::run_recovery_notice_jobs(jobs).await;
+                        return;
+                    }
+                    Err(stage) => {
+                        tracing::error!(stage, "corporate_recovery_notice_start_failed_retrying");
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                    }
+                }
             }
         };
         // Email aplikasi "Anda sudah punya akun" (F1-T50, US-101 AC3): hanya bila NOTICE_EMAIL_FROM diisi. Gagal
@@ -575,6 +635,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = notification_loop => {}
             () = expiry_loop => {}
             () = recovery_loop => {}
+            () = recovery_notice_loop => {}
             () = shutdown_signal() => {}
         }
         true
@@ -650,6 +711,36 @@ async fn notice_ses_client(
     .map_err(|_| "notice_ses_setup")
 }
 
+/// Merakit pekerja pemberitahuan pemulihan akses HR (A32-T14 B8b): kunci SES email aplikasi dari OpenBao saat start.
+/// Galat = tahap (tanpa nilai rahasia).
+async fn recovery_notice_worker(
+    cfg: &crate::config::NoticeEmailConfig,
+    pool: sqlx::PgPool,
+    addresses: Arc<dyn crate::modules::identity::api::BoundEmailReader>,
+    timings: crate::modules::corporate::api::RecoveryTimings,
+    cancel_url: crate::modules::corporate::api::CancelUrl,
+    clock: Arc<dyn Clock>,
+) -> Result<Arc<crate::modules::corporate::api::RecoveryNoticeJobs>, &'static str> {
+    use crate::modules::corporate::api::{
+        RecoveryNoticeJobs, RecoveryNoticeSettings, SesRecoveryNoticeMailer,
+    };
+    let mailer = SesRecoveryNoticeMailer::new(
+        notice_ses_client(cfg).await?,
+        cfg.from_address.clone(),
+        cfg.from_header(),
+        Arc::clone(&clock),
+    );
+    let jobs = RecoveryNoticeJobs::new(
+        pool,
+        Arc::new(mailer),
+        addresses,
+        clock,
+        RecoveryNoticeSettings::new(timings, cancel_url),
+    )
+    .map_err(|_| "corporate_recovery_notice_config")?;
+    Ok(Arc::new(jobs))
+}
+
 /// Merakit pekerja notifikasi pasien (US-1001 slice 2). Galat = tahap (tanpa nilai rahasia).
 async fn notification_worker(
     cfg: &crate::config::NoticeEmailConfig,
@@ -684,13 +775,20 @@ async fn notification_worker(
     ))
 }
 
-/// Merakit worker IdP (ADR-030) bila `IDP_WORKER_REALMS` diisi; `Ok(None)` = tidak dikonfigurasi. Galat = tahap
-/// (tanpa nilai rahasia).
+/// Merakit worker IdP (ADR-030) bila `IDP_WORKER_REALMS` diisi; `Ok(None)` = tidak dikonfigurasi. Klien Admin REST
+/// ikut dikembalikan untuk pembaca alamat pemberitahuan pemulihan (A32-T14 B8b, KEPUTUSAN-1025). Galat = tahap (tanpa
+/// nilai rahasia).
 async fn idp_worker(
     cfg: &crate::modules::identity::api::IdpWorkerConfig,
     database_url: &Sensitive<String>,
     clock: Arc<dyn Clock>,
-) -> Result<Option<crate::modules::identity::api::IdpWorker>, &'static str> {
+) -> Result<
+    Option<(
+        crate::modules::identity::api::IdpWorker,
+        Arc<crate::modules::identity::api::IdpUserAdmin>,
+    )>,
+    &'static str,
+> {
     use crate::modules::identity::api::{
         IdpUserAdmin, IdpWorker, idp_job_types, load_idp_credentials,
     };
@@ -702,8 +800,10 @@ async fn idp_worker(
         .await
         .map_err(|_| "idp_worker_credentials")?;
     let addr = cfg.keycloak_url.ok_or("idp_worker_keycloak_url")?;
-    let admin = IdpUserAdmin::new(addr, cfg.timeout(), credentials)
-        .map_err(|_| "idp_worker_keycloak_url")?;
+    let admin = Arc::new(
+        IdpUserAdmin::new(addr, cfg.timeout(), credentials)
+            .map_err(|_| "idp_worker_keycloak_url")?,
+    );
     let pool = PgPoolOptions::new()
         .max_connections(4)
         .connect_lazy(database_url.expose())
@@ -718,9 +818,9 @@ async fn idp_worker(
     )
     .map_err(|_| "idp_worker_config")?;
     let worker =
-        IdpWorker::new(pool, clock, Arc::new(admin), jobs).map_err(|_| "idp_worker_config")?;
+        IdpWorker::new(pool, clock, Arc::clone(&admin), jobs).map_err(|_| "idp_worker_config")?;
     tracing::info!(realms = cfg.realms.realms().len(), "idp_worker_starting");
-    Ok(Some(worker))
+    Ok(Some((worker, admin)))
 }
 
 /// `audit-verify`: verifikasi rantai harian (kunci 7001003) atau sekali (`AUDIT_VERIFY_ONCE`).
