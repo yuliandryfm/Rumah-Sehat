@@ -25,7 +25,8 @@ import org.keycloak.services.managers.BruteForceProtector;
 import org.keycloak.sessions.AuthenticationSessionModel;
 
 /**
- * Required action {@code rs-wa-enroll}: mendaftarkan nomor WhatsApp HR (ADR-032 butir 6, 7.1, dan 7.3; A32-T5).
+ * Required action {@code rs-wa-enroll}: mendaftarkan nomor WhatsApp (ADR-032 butir 6, 7.1, dan 7.3; A32-T5). Realm
+ * {@code korporat} (HR) dan {@code pasien} (CR-048 B48-T3); realm lain gagal-tertutup lewat {@link WaRealm}.
  *
  * <p>Hanya berjalan di sesi yang dibuka tautan email ({@link EnrollMode}; KEPUTUSAN-759, KEPUTUSAN-799):
  *
@@ -39,7 +40,8 @@ import org.keycloak.sessions.AuthenticationSessionModel;
  * purpose=enroll} (mesin {@link OtpEngine} yang sama dengan rs-wa-otp-form), dan hanya kode benar yang menulis {@code
  * rs_wa_phone}. Kode salah dihitung brute force realm kategori {@code otp} per akun lintas sesi (KEPUTUSAN-758 butir 2).
  * Sesudah terikat: email pemberitahuan dengan empat digit terakhir (KEPUTUSAN-783; gagal kirim = tidak diikat), event
- * {@code UPDATE_CREDENTIAL} (E-04), lalu tawaran kode pemulihan opsional (P32-3 B).
+ * {@code UPDATE_CREDENTIAL} (E-04), lalu tawaran kode pemulihan menurut mode realm ({@link WaRealm.RecoveryCodes}:
+ * opsional untuk HR dan pasien, P32-3 B dan Q48-2 B).
  *
  * <p>Sesi tautan diakhiri Keycloak dengan halaman info tanpa sesi pengguna ({@code END_AFTER_REQUIRED_ACTIONS} token
  * aksi), sehingga login pertama selalu lewat rs-wa-gate dan rs-wa-otp-form (syarat A32-T6 butir 4). Di sesi lain
@@ -76,6 +78,8 @@ final class RsWaEnrollAction implements RequiredActionProvider {
 
     static final String ATTR_STEP = "rsWaStep";
     static final String ATTR_HINT = "rsWaHint";
+    /** Langkah tawaran: true bila kode pemulihan wajib di realm ini (tombol lewati tidak dirender). */
+    static final String ATTR_RECOVERY_REQUIRED = "rsWaKodeWajib";
 
     static final String MSG_BLOCKED = "rsWaEnrollDitolak";
     static final String MSG_LOCKED = "rsWaEnrollTerkunci";
@@ -457,29 +461,33 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         }
         events.bound(ctx, user, recovery ? "recovery" : "activation");
         ctx.getAuthenticationSession().setAuthNote(NOTE_BOUND, user.getId());
-        if (recoveryCodesOffered(ctx.getRealm())) {
+        if (recoveryCodes(ctx.getRealm()) != WaRealm.RecoveryCodes.OFF) {
             render(ctx, user, Step.OFFER, null);
         } else {
             ctx.success();
         }
     }
 
-    /** Tawaran kode pemulihan (opsional, ADR-032 butir 7.1): pilih buat (aksi bawaan Keycloak) atau lewati. */
+    /**
+     * Tawaran kode pemulihan (ADR-032 butir 7.1) menurut mode realm (B48-T2, Q48-2, KEPUTUSAN-1341): pilih buat (aksi
+     * bawaan Keycloak) atau, hanya pada mode opsional, lewati. Pada mode wajib "lewati" ditolak (halaman tawaran lagi).
+     */
     private void offer(RequiredActionContext ctx, UserModel user, String choice) {
-        if (RECOVERY_CODES_CREATE.equals(choice) && recoveryCodesOffered(ctx.getRealm())) {
+        WaRealm.RecoveryCodes mode = recoveryCodes(ctx.getRealm());
+        if (RECOVERY_CODES_CREATE.equals(choice) && mode != WaRealm.RecoveryCodes.OFF) {
             ctx.getAuthenticationSession().addRequiredAction(RECOVERY_CODES_ACTION);
             ctx.success();
-        } else if (RECOVERY_CODES_SKIP.equals(choice)) {
+        } else if (RECOVERY_CODES_SKIP.equals(choice) && mode != WaRealm.RecoveryCodes.REQUIRED) {
             ctx.success();
         } else {
             render(ctx, user, Step.OFFER, null);
         }
     }
 
-    /** Aksi bawaan kode pemulihan aktif di realm (bila tidak, tawaran tidak ditampilkan). */
-    static boolean recoveryCodesOffered(RealmModel realm) {
+    /** Mode kode pemulihan realm: atribut {@value WaRealm#ATTR_RECOVERY_CODES} dan keadaan aksi bawaan. */
+    static WaRealm.RecoveryCodes recoveryCodes(RealmModel realm) {
         RequiredActionProviderModel a = realm.getRequiredActionProviderByAlias(RECOVERY_CODES_ACTION);
-        return a != null && a.isEnabled();
+        return WaRealm.RecoveryCodes.parse(realm.getAttribute(WaRealm.ATTR_RECOVERY_CODES), a != null && a.isEnabled());
     }
 
     private void blocked(RequiredActionContext ctx, UserModel user) {
@@ -519,6 +527,9 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         LoginFormsProvider f = ctx.form();
         f.setAttribute(ATTR_STEP, step.wire);
         String pending = WaUser.pendingPhone(user::getFirstAttribute);
+        if (step == Step.OFFER) {
+            f.setAttribute(ATTR_RECOVERY_REQUIRED, recoveryCodes(ctx.getRealm()) == WaRealm.RecoveryCodes.REQUIRED);
+        }
         if (step == Step.CONFIRM || step == Step.CODE) {
             if (pending != null) {
                 f.setAttribute(ATTR_HINT, PhoneId.hint(pending));

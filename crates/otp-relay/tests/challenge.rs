@@ -121,7 +121,18 @@ async fn invalid_requests_never_reach_the_sender() {
     let r = relay(fake.clone());
     let ok = || req(Purpose::Login, NUMBER);
     let mut bad = Vec::new();
-    for realm in ["pasien", "admin", "nakes", "rme", "master", "Korporat", ""] {
+    // B48-T2: korporat dan pasien dilayani; admin belum beralih (TD-450), realm lain dan bentuk lain ditolak.
+    for realm in [
+        "admin",
+        "nakes",
+        "rme",
+        "master",
+        "Korporat",
+        "Pasien",
+        "pasien ",
+        "",
+        "korporat,pasien",
+    ] {
         bad.push(ChallengeRequest {
             realm: realm.into(),
             ..ok()
@@ -305,5 +316,94 @@ async fn enroll_from_other_accounts_cannot_exhaust_the_owners_login_quota() {
     for p in [Purpose::Login, Purpose::Reset, Purpose::Login] {
         i += 1;
         issued(r.challenge(&idem(i), &req_as(ACCOUNT, p)).await);
+    }
+}
+
+fn req_in(realm: &str, purpose: Purpose) -> ChallengeRequest {
+    ChallengeRequest {
+        realm: realm.into(),
+        ..req(purpose, NUMBER)
+    }
+}
+
+// trace: CR-048 B48-T2 (KEPUTUSAN-1340): realm pasien dilayani dengan kontrak yang sama; realm masuk MAC, jadi MAC
+// tantangan pasien tidak cocok dengan bidang korporat walau akun, nomor, tujuan, dan kode sama
+#[tokio::test]
+async fn pasien_realm_is_served_and_bound_into_the_mac() {
+    let fake = Fake::new(SendOutcome::Accepted);
+    let r = relay(fake.clone());
+    let (c, _) = issued(
+        r.challenge(&idem(1), &req_in("pasien", Purpose::Enroll))
+            .await,
+    );
+    assert_eq!(fake.sent.load(Ordering::SeqCst), 1);
+    let key = MacKey::new("k1", KEY_B64).unwrap();
+    let fields = |realm| MacFields {
+        salt: &c.salt,
+        challenge_id: &c.challenge_id,
+        realm,
+        account_ref: ACCOUNT,
+        purpose: "enroll",
+        recipient: NUMBER,
+    };
+    assert_eq!(key.sign(&fields("pasien"), CODE), c.mac);
+    assert_ne!(key.sign(&fields("korporat"), CODE), c.mac);
+}
+
+// trace: B48-T2: kunci idempotensi yang sama untuk realm lain = isi lain, ditolak tanpa kirim kedua
+#[tokio::test]
+async fn same_key_for_another_realm_is_refused() {
+    let fake = Fake::new(SendOutcome::Accepted);
+    let r = relay(fake.clone());
+    issued(
+        r.challenge(&idem(7), &req_in("korporat", Purpose::Login))
+            .await,
+    );
+    assert!(matches!(
+        r.challenge(&idem(7), &req_in("pasien", Purpose::Login))
+            .await,
+        Outcome::Rejected
+    ));
+    assert_eq!(fake.sent.load(Ordering::SeqCst), 1);
+}
+
+// trace: B48-T2: batas per akun dihitung per realm (ID akun sama di dua realm tidak saling menghabiskan), batas per
+// nomor lintas realm (melindungi pemilik nomor dari banjir kiriman lewat realm mana pun)
+#[tokio::test(start_paused = true)]
+async fn account_limit_is_per_realm_and_number_limit_spans_realms() {
+    let r = relay(Fake::new(SendOutcome::Accepted));
+    let mut i = 100;
+    for _ in 0..5 {
+        i += 1;
+        issued(
+            r.challenge(&idem(i), &req_in("korporat", Purpose::Login))
+                .await,
+        );
+    }
+    i += 1;
+    assert!(matches!(
+        r.challenge(&idem(i), &req_in("korporat", Purpose::Login))
+            .await,
+        Outcome::Limited(_)
+    ));
+    for _ in 0..5 {
+        i += 1;
+        issued(
+            r.challenge(&idem(i), &req_in("pasien", Purpose::Login))
+                .await,
+        );
+    }
+    // Sepuluh kiriman ke nomor yang sama (kelas login/reset) dalam 24 jam: kiriman berikutnya dari realm mana pun
+    // ditolak, juga sesudah jendela per akun lewat.
+    tokio::time::advance(Duration::from_secs(16 * 60)).await;
+    for realm in ["korporat", "pasien"] {
+        i += 1;
+        assert!(
+            matches!(
+                r.challenge(&idem(i), &req_in(realm, Purpose::Login)).await,
+                Outcome::Limited(_)
+            ),
+            "{realm}"
+        );
     }
 }

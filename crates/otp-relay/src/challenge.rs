@@ -13,8 +13,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// Satu-satunya realm yang dilayani (KEPUTUSAN-753); realm lain ditolak.
-pub const REALM: &str = "korporat";
+/// Realm yang dilayani (KEPUTUSAN-753; CR-048 B48-T2 menambah `pasien`, KEPUTUSAN-1340); realm lain ditolak. Daftar
+/// yang sama ada di provider Keycloak (`WaRealm.SERVED`). Realm ikut kunci batas per akun dan MAC; batas per nomor
+/// sengaja lintas realm (melindungi pemilik nomor), anggaran per realm milik B48-T10.
+pub const REALMS: &[&str] = &["korporat", "pasien"];
 /// Entri idempotensi paling banyak; penuh = gagal sementara.
 pub const MAX_IDEMPOTENCY_ENTRIES: usize = 50_000;
 
@@ -59,7 +61,7 @@ pub struct ChallengeRequest {
 
 impl ChallengeRequest {
     fn valid(&self) -> bool {
-        self.realm == REALM
+        REALMS.contains(&self.realm.as_str())
             && self.locale == "id"
             && phone_id::is_login_stored_form(&self.recipient)
             && Uuid::parse_str(&self.account_ref)
@@ -320,7 +322,7 @@ mod tests {
 
     fn req() -> ChallengeRequest {
         ChallengeRequest {
-            realm: REALM.into(),
+            realm: REALMS[0].into(),
             account_ref: "01890000-0000-7000-8000-000000000001".into(),
             recipient: "+6281234567890".into(),
             purpose: Purpose::Login,

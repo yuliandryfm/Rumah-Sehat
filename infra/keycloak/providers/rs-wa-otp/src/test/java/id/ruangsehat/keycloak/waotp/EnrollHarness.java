@@ -52,10 +52,15 @@ final class EnrollHarness {
     boolean enabled = true;
     boolean emailVerified = true;
     boolean recoveryCodesEnabled = true;
+    /** Nama realm (B48-T2: korporat dan pasien dilayani). */
+    String realmName = "korporat";
+    /** Atribut realm ({@link WaRealm#ATTR_RECOVERY_CODES}). */
+    final Map<String, String> realmAttrs = new HashMap<>();
 
     EnrollHarness() {
         realm = Fakes.fake(RealmModel.class, new Rec()
-                .on("getName", a -> "korporat")
+                .on("getName", a -> realmName)
+                .on("getAttribute", a -> a.length == 1 ? realmAttrs.get((String) a[0]) : null)
                 .on("isBruteForceProtected", a -> true)
                 .on("getRequiredActionProviderByAlias", a -> {
                     RequiredActionProviderModel m = new RequiredActionProviderModel();

@@ -98,7 +98,11 @@ for f in "$COMPOSE_FILE" infra/keycloak/keycloak.conf infra/keycloak/realms/pasi
   infra/keycloak/themes/ruang-sehat-korporat/login/template.ftl infra/keycloak/themes/ruang-sehat-korporat/login/login-rs-wa-otp.ftl \
   infra/keycloak/themes/ruang-sehat-korporat/login/login-rs-wa-enroll.ftl \
   infra/keycloak/themes/ruang-sehat-korporat/email/html/rs-wa-nomor-terdaftar.ftl \
-  infra/keycloak/themes/ruang-sehat-korporat/email/text/rs-wa-nomor-terdaftar.ftl; do
+  infra/keycloak/themes/ruang-sehat-korporat/email/text/rs-wa-nomor-terdaftar.ftl \
+  infra/keycloak/themes/ruang-sehat-pasien/login/theme.properties infra/keycloak/themes/ruang-sehat-pasien/login/login-rs-wa-otp.ftl \
+  infra/keycloak/themes/ruang-sehat-pasien/login/login-rs-wa-enroll.ftl \
+  infra/keycloak/themes/ruang-sehat-pasien/email/html/rs-wa-nomor-terdaftar.ftl \
+  infra/keycloak/themes/ruang-sehat-pasien/email/text/rs-wa-nomor-terdaftar.ftl; do
   if [ ! -f "$f" ]; then
     echo "berkas tidak ada: $f" >&2
     exit 1
@@ -324,7 +328,7 @@ else
     k=/opt/keycloak
     [ "$(id -u)" = 1000 ] || { echo "pengguna bukan uid 1000" >&2; exit 1; }
     [ -f $k/providers/rs-wa-otp.jar ] || { echo "JAR provider tidak ada" >&2; exit 1; }
-    for d in $k/themes/ruang-sehat/login $k/themes/ruang-sehat-korporat/login; do
+    for d in $k/themes/ruang-sehat/login $k/themes/ruang-sehat-korporat/login $k/themes/ruang-sehat-pasien/login; do
       [ -d "$d" ] || { echo "tema tidak ada: $d" >&2; exit 1; }
     done
     tulis="$(find $k -path $k/data -prune -o -writable -print)"

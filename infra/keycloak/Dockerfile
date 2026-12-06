@@ -40,6 +40,7 @@ COPY --from=provider /build/rs-wa-otp.jar /opt/keycloak/providers/rs-wa-otp.jar
 COPY keycloak.conf /opt/keycloak/conf/keycloak.conf
 COPY themes/ruang-sehat /opt/keycloak/themes/ruang-sehat
 COPY themes/ruang-sehat-korporat /opt/keycloak/themes/ruang-sehat-korporat
+COPY themes/ruang-sehat-pasien /opt/keycloak/themes/ruang-sehat-pasien
 RUN /opt/keycloak/bin/kc.sh build
 # Sesudah build, seluruh /opt/keycloak kecuali data/ menjadi milik root tanpa izin tulis grup dan lainnya. Image dasar
 # memberi uid 1000 dan grup 0 (pengguna keycloak) izin tulis atas seluruh distribusi (chown 1000:0, chmod -R g+rwX);

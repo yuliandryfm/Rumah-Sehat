@@ -3,7 +3,7 @@ package id.ruangsehat.keycloak.waotp;
 /** Panggilan Keycloak ke {@code POST /otp/v1/challenges} relay (ADR-032 butir 3). */
 interface RelayClient extends AutoCloseable {
     /** Permintaan; nomor hanya hidup di objek ini dan badan HTTP, tidak pernah dicatat. */
-    record Request(String accountRef, String recipient, Purpose purpose) {
+    record Request(String realm, String accountRef, String recipient, Purpose purpose) {
         @Override
         public String toString() {
             return "Request[purpose=" + purpose + "]";

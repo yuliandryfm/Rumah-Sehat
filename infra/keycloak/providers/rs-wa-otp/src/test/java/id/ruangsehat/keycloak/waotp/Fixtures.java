@@ -95,7 +95,7 @@ final class Fixtures {
             byte[] salt = new byte[16];
             new SecureRandom().nextBytes(salt);
             String id = UUID.randomUUID().toString();
-            byte[] mac = ChallengeMac.sign(key, new ChallengeMac.Fields(salt, id, "korporat", r.accountRef(),
+            byte[] mac = ChallengeMac.sign(key, new ChallengeMac.Fields(salt, id, r.realm(), r.accountRef(),
                     r.purpose().wire(), r.recipient()), code);
             return new Issued(id, salt, mac, keyId, expiresInS, mode, hint != null ? hint : PhoneId.hint(r.recipient()));
         }

@@ -4,6 +4,7 @@
 !keycloak.conf
 !themes/ruang-sehat/
 !themes/ruang-sehat-korporat/
+!themes/ruang-sehat-pasien/
 !providers/rs-wa-otp/pom.xml
 !providers/rs-wa-otp/.mvn/maven.config
 !providers/rs-wa-otp/.mvn/checksums/

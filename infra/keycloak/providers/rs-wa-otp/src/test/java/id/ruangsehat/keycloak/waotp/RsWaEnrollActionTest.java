@@ -247,6 +247,91 @@ class RsWaEnrollActionTest {
         assertEquals(1, h.count(h.ctxRec, "success"));
     }
 
+    // ------------------------------------------------------- CR-048 B48-T2/B48-T3: realm pasien, mode kode pemulihan
+
+    // trace: B48-T3 (KEPUTUSAN-1342): aktivasi pasien mengikat nomor yang diketik (Q48-1, KEPUTUSAN-662 jalur
+    // cadangan sampai isian formulir B48-T5) lewat relay realm pasien; kode pemulihan opsional (Q48-2 B, KEPUTUSAN-664)
+    @Test
+    void pasienActivationBindsTypedNumberWithPasienRealmAndOptionalRecoveryCodes() {
+        h.realmName = "pasien";
+        h.realmAttrs.put(WaRealm.ATTR_RECOVERY_CODES, "optional");
+        activationReady();
+        h.post(RsWaEnrollAction.PARAM_SEND, "1", RsWaEnrollAction.PARAM_PHONE, "081234567890");
+        action.processAction(h.ctx);
+        assertEquals("pasien", relay.requests.get(0).realm());
+        assertSame(Purpose.ENROLL, relay.requests.get(0).purpose());
+        h.post(RsWaEnrollAction.PARAM_CODE, Fixtures.CODE);
+        action.processAction(h.ctx);
+        assertEquals(Fixtures.PHONE, h.attrs.get(WaUser.ATTR_PHONE));
+        assertEquals("offer", h.step());
+        assertEquals(false, h.lastAttribute(RsWaEnrollAction.ATTR_RECOVERY_REQUIRED)[1]);
+        h.post(RsWaEnrollAction.PARAM_RECOVERY_CODES, RsWaEnrollAction.RECOVERY_CODES_SKIP);
+        action.processAction(h.ctx);
+        assertEquals(1, h.count(h.ctxRec, "success"));
+        assertFalse(h.sessionActions.contains(RsWaEnrollAction.RECOVERY_CODES_ACTION));
+    }
+
+    // trace: B48-T2 negatif: realm yang belum beralih (admin, TD-450) tidak pernah mengirim kode atau mengikat nomor
+    @Test
+    void unservedRealmNeverSendsOrBinds() {
+        h.realmName = "admin";
+        activationReady();
+        h.post(RsWaEnrollAction.PARAM_SEND, "1", RsWaEnrollAction.PARAM_PHONE, "081234567890");
+        action.processAction(h.ctx);
+        assertTrue(relay.requests.isEmpty());
+        assertNull(h.attrs.get(WaUser.ATTR_PHONE_PENDING));
+        h.post(RsWaEnrollAction.PARAM_CODE, Fixtures.CODE);
+        action.processAction(h.ctx);
+        assertNull(h.attrs.get(WaUser.ATTR_PHONE));
+        assertFalse(h.ctxRec.called("success"));
+    }
+
+    // trace: B48-T2 (Q48-2 B, KEPUTUSAN-1341): mode wajib (staf) menolak "lewati"; hanya "buat" yang menyelesaikan aksi
+    @Test
+    void requiredRecoveryCodesRefuseSkip() {
+        h.realmAttrs.put(WaRealm.ATTR_RECOVERY_CODES, "required");
+        bindViaActivation();
+        assertEquals("offer", h.step());
+        assertEquals(true, h.lastAttribute(RsWaEnrollAction.ATTR_RECOVERY_REQUIRED)[1]);
+        h.post(RsWaEnrollAction.PARAM_RECOVERY_CODES, RsWaEnrollAction.RECOVERY_CODES_SKIP);
+        action.processAction(h.ctx);
+        assertFalse(h.ctxRec.called("success"), "lewati ditolak pada mode wajib");
+        assertEquals("offer", h.step());
+        h.post(RsWaEnrollAction.PARAM_RECOVERY_CODES, "lain");
+        action.processAction(h.ctx);
+        assertFalse(h.ctxRec.called("success"));
+        h.post(RsWaEnrollAction.PARAM_RECOVERY_CODES, RsWaEnrollAction.RECOVERY_CODES_CREATE);
+        action.processAction(h.ctx);
+        assertTrue(h.sessionActions.contains(RsWaEnrollAction.RECOVERY_CODES_ACTION));
+        assertEquals(1, h.count(h.ctxRec, "success"));
+    }
+
+    @Test
+    void offRecoveryCodesSkipOfferEvenWhenActionEnabled() {
+        h.realmAttrs.put(WaRealm.ATTR_RECOVERY_CODES, "off");
+        bindViaActivation();
+        assertEquals(1, h.count(h.ctxRec, "success"));
+        assertFalse(h.sessionActions.contains(RsWaEnrollAction.RECOVERY_CODES_ACTION));
+    }
+
+    @ParameterizedTest(name = "{0}/{1} -> {2}")
+    @CsvSource({
+        // nilai atribut (kosong = tidak ada), aksi aktif, mode
+        "'',true,OPTIONAL",
+        "'',false,OFF",
+        "optional,true,OPTIONAL",
+        "OPTIONAL,true,OPTIONAL",
+        "optional,false,OFF",
+        "off,true,OFF",
+        "required,true,REQUIRED",
+        "required,false,REQUIRED",
+        "wajib,true,REQUIRED",
+        "' ',true,REQUIRED",
+    })
+    void recoveryCodesModeTable(String value, boolean enabled, String expected) {
+        assertSame(WaRealm.RecoveryCodes.valueOf(expected), WaRealm.RecoveryCodes.parse(value.isEmpty() ? null : value, enabled));
+    }
+
     @Test
     void invalidTypedNumberIsRejectedPerFieldWithoutRelayOrEcho() {
         activationReady();

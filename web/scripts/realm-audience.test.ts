@@ -40,7 +40,11 @@ const KLIEN_LOGIN: Record<string, Record<string, Aturan>> = {
 };
 
 // Mapper non-audience yang diizinkan per klien login; selain ini menggagalkan test (KEPUTUSAN A32-T6).
-const MAPPER_TAMBAHAN: Record<string, string[]> = { "korporat/rs-korporat-bff": ["oidc-amr-mapper"] };
+// amr: realm kode WhatsApp (A32-T6 korporat; CR-048 B48-T3 pasien), diuji realm-korporat-mfa.test.ts.
+const MAPPER_TAMBAHAN: Record<string, string[]> = {
+  "korporat/rs-korporat-bff": ["oidc-amr-mapper"],
+  "pasien/rs-pasien-mobile": ["oidc-amr-mapper"],
+};
 
 function envContoh(): Record<string, string> {
   const hasil: Record<string, string> = {};
