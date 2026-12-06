@@ -14,6 +14,7 @@ import {
   labelStatusPesanan,
   teksJumlahPeserta,
 } from "../../lib/pesanan/model.ts";
+import { ruteInvoice } from "../../lib/tagihan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 
 export interface DetailPesananProps {
@@ -28,7 +29,7 @@ export interface DetailPesananProps {
 /**
  * Detail pesanan (brief web korporat KR-26, CR-047 Paket 2): status, ringkasan (paket, rekanan, lokasi, jumlah
  * peserta), rincian harga terkunci (CR-047 Paket 3, AB-81), ringkasan invoice yang berlaku (nomor, status UP-80,
- * tanggal terbit, jatuh tempo, total; CR-047 Paket 5a, US-1909; daftar dan unduhan invoice di Paket 5b), dan linimasa status. Pesanan perusahaan lain, termasuk dengan mengganti ID di URL, tampil sama persis
+ * tanggal terbit, jatuh tempo, total, tautan "Lihat invoice" ke KR-28; CR-047 Paket 5a/5b, US-1909), dan linimasa status. Pesanan perusahaan lain, termasuk dengan mengganti ID di URL, tampil sama persis
  * dengan pesanan yang tidak ada: "Data tidak ditemukan" (KR-14, US-1904 AC3, KU-03). Nomor pesanan, panel
  * "Langkah berikutnya", dan tab invoice/peserta/jadwal/rekap belum ada karena data dan halamannya belum ada (TD-351).
  */
@@ -155,6 +156,9 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
             <dt>Total tagihan</dt>
             <dd>{formatRupiah(data.invoice.total_idr)}</dd>
           </dl>
+          <p>
+            <Link href={ruteInvoice(data.invoice.b2b_invoice_id)}>Lihat invoice</Link>
+          </p>
         </>
       )}
       <h2>Riwayat status</h2>

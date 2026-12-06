@@ -67,6 +67,7 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
     documents_http::router()
         .merge(recovery_corporate_http::router())
         .merge(order::router())
+        .merge(billing::corporate_router())
 }
 
 /// Rute backoffice verifikasi perusahaan (`/backoffice/v1`, realm `admin`, sub-peran Verifikator).

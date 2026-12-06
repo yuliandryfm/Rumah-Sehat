@@ -41,7 +41,7 @@ mod common;
 use common::{
     ADMIN_AUD, ADMIN_ISS, KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token,
 };
-use foundation::{SystemClock, Uuid, new_id};
+use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::corporate::api::{BankAccount, CorporateBilling};
@@ -117,6 +117,13 @@ async fn world() -> World {
 
 /// `billing = None` = penagihan tidak aktif (rekening belum dikonfigurasi, KEPUTUSAN-1321).
 async fn world_with(billing: Option<CorporateBilling>) -> World {
+    world_with_clock(billing, Arc::new(SystemClock)).await
+}
+
+/// Proses `api` dengan jam aplikasi `clock` (CR-047 Paket 5b): status Lewat jatuh tempo dan tanggal invoice dihitung dari
+/// jam aplikasi, sedangkan harga berlaku-mulai dibaca dari jam database dan token dari jam sistem, sehingga jam aplikasi
+/// boleh digeser tanpa memengaruhi katalog atau login.
+async fn world_with_clock(billing: Option<CorporateBilling>, clock: Arc<dyn Clock>) -> World {
     let app = pool("RS_TEST_DB_APP_URL").await;
     let relay = pool("RS_TEST_DB_RELAY_URL").await;
     let keys = TestKeys::generate();
@@ -126,7 +133,7 @@ async fn world_with(billing: Option<CorporateBilling>) -> World {
         Vec::new(),
         AppServices {
             pool: app.clone(),
-            clock: Arc::new(SystemClock),
+            clock,
             identity: common::unused_identity_services(app.clone(), Arc::clone(&files)),
             files,
             public_content_limit: common::roomy_limiter(),
@@ -1473,4 +1480,573 @@ async fn concurrent_replacements_of_one_invoice_issue_exactly_one_replacement() 
     }
     assert_eq!(created, 1);
     assert_eq!(w.invoices_of(order).await.len(), 2);
+}
+
+// ===== CR-047 Paket 5b: daftar, detail, unduhan, isolasi, Lewat jatuh tempo, kanal turunan, TD-443, TD-445 =====
+
+const HR_INVOICES: &str = "/v1/corporate/invoices";
+
+impl World {
+    async fn get_raw(&self, hr: &str, path: &str) -> (u16, Vec<(String, String)>, Vec<u8>) {
+        common::request_raw(self.addr, "GET", path, &[&self.bearer(hr)]).await
+    }
+
+    async fn admin_get(&self, sub: &str, path: &str) -> Resp {
+        let bearer = format!(
+            "Authorization: Bearer {}",
+            token(&self.keys.admin, ADMIN_ISS, ADMIN_AUD, sub)
+        );
+        common::request(self.addr, "GET", path, &[&bearer]).await
+    }
+
+    /// Nama badan usaha dan NPWP perusahaan (penanda kebocoran).
+    async fn company_identity(&self, client: Uuid) -> (String, String) {
+        let r = sqlx::query!(
+            "SELECT legal_name, npwp FROM app.corporate_client WHERE id = $1",
+            client
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        (r.legal_name, r.npwp)
+    }
+
+    /// Event E-12 unduhan invoice untuk objek `invoice` (tenant apa pun).
+    async fn download_events(&self, invoice: Uuid) -> Vec<Value> {
+        sqlx::query_scalar!(
+            r#"SELECT payload AS "payload!" FROM app.audit_outbox
+               WHERE payload ->> 'action_name' = 'b2b_invoice_downloaded' AND payload ->> 'object_id' = $1
+               ORDER BY occurred_at, id"#,
+            invoice.hyphenated().to_string(),
+        )
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+}
+
+fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
+
+/// Pesanan baru dari paket kena PPN; mengembalikan (pesanan, ID invoice, nomor invoice, total).
+async fn ordered_invoice(w: &World, hr: &str, participants: i32) -> (Uuid, Uuid, String, i64) {
+    let p = w
+        .package(10_010, 1_000, (1, 100), Some("taxable"), false)
+        .await;
+    let d = w.order(hr, &quote_body(&p, participants)).await;
+    (
+        d["corporate_order_id"].as_str().unwrap().parse().unwrap(),
+        d["invoice"]["b2b_invoice_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap(),
+        d["invoice"]["invoice_number"].as_str().unwrap().to_string(),
+        d["invoice"]["total_idr"].as_i64().unwrap(),
+    )
+}
+
+// trace: US-1909 AC1 (semua isian), AC3 (unduhan hanya data perusahaannya, E-12), KR-27, KR-28, KEPUTUSAN-1370,
+// KEPUTUSAN-1372; jawaban orkestrator Q4 (nomor rekening lengkap dari salinan invoice)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hr_lists_opens_and_downloads_own_invoice_with_e12() {
+    let w = world().await;
+    let _g = w.rates(1_000).await;
+    let a = w.company("active").await;
+    let (legal_name, npwp) = w.company_identity(a.client).await;
+    let (order, invoice, number, total) = ordered_invoice(&w, &a.hr, 4).await;
+
+    // Daftar: invoice tampil dengan status Terbit, tanggal, dan total; tanpa NPWP dan rekening.
+    let r = w.get(&a.hr, HR_INVOICES).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let items = r.json()["data"]["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 1, "{}", r.body);
+    let it = &items[0];
+    assert_eq!(it["b2b_invoice_id"], json!(invoice.to_string()));
+    assert_eq!(it["invoice_number"], json!(number));
+    assert_eq!(it["corporate_order_id"], json!(order.to_string()));
+    assert_eq!(it["status"], json!("issued"));
+    assert_eq!(it["total_idr"], json!(total));
+    assert!(it["replaces_invoice_number"].is_null());
+    assert!(
+        !r.body.contains(TEST_ACCOUNT) && !r.body.contains(&npwp),
+        "{}",
+        r.body
+    );
+    common::assert_sukses("GET", "/v1/corporate/invoices");
+
+    // Detail dengan ID dan dengan nomor: isian AC1 lengkap dan sama.
+    let by_id = w.get(&a.hr, &format!("{HR_INVOICES}/{invoice}")).await;
+    assert_eq!(by_id.status, 200, "{}", by_id.body);
+    common::assert_sukses("GET", "/v1/corporate/invoices/{b2b_invoice_id}");
+    let by_number = w.get(&a.hr, &format!("{HR_INVOICES}/{number}")).await;
+    assert_eq!(by_number.status, 200, "{}", by_number.body);
+    assert_eq!(by_id.json()["data"], by_number.json()["data"]);
+    let d = by_id.json()["data"].clone();
+    assert_eq!(d["invoice_number"], json!(number));
+    assert_eq!(d["corporate_order_id"], json!(order.to_string()));
+    assert_eq!(d["status"], json!("issued"));
+    assert_eq!(d["company"]["legal_name"], json!(legal_name));
+    assert_eq!(d["company"]["npwp"], json!(npwp));
+    assert_eq!(d["company"]["office_address"], json!("Jl. Uji No. 1"));
+    assert_eq!(d["payment_term_days"], json!(14));
+    assert_eq!(d["tax_treatment"], json!("taxable"));
+    assert_eq!(d["tax_rate_bp"], json!(1_000));
+    assert_eq!(
+        d["bank_account"],
+        json!({"bank_name": "Bank Contoh Uji", "account_holder": "PT Ruang Sehat Uji", "account_number": TEST_ACCOUNT})
+    );
+    let lines = d["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["quantity"], json!(4));
+    assert_eq!(
+        lines[0]["amount_idr"].as_i64().unwrap(),
+        lines[0]["unit_price_idr"].as_i64().unwrap() * 4
+    );
+    assert_eq!(
+        d["subtotal_idr"].as_i64().unwrap() + d["tax_idr"].as_i64().unwrap(),
+        total
+    );
+    assert_eq!(d["total_idr"], json!(total));
+    let issue = d["issue_date"].as_str().unwrap().replace('-', "");
+    assert_eq!(&number[3..9], &issue[2..]);
+    assert!(d["replaces"].is_null() && d["replaced_by"].is_null());
+    // Margin dan harga rekanan tidak pernah ada (AB-13).
+    assert!(
+        !by_id.body.contains("margin") && !by_id.body.contains("partner"),
+        "{}",
+        by_id.body
+    );
+
+    // Unduh: PDF lampiran no-store berisi nomor, NPWP, status, pajak, dan rekening; E-12 tercatat sekali per unduhan.
+    assert!(w.download_events(invoice).await.is_empty());
+    let (status, headers, body) = w
+        .get_raw(&a.hr, &format!("{HR_INVOICES}/{invoice}/document"))
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(header(&headers, "content-type"), Some("application/pdf"));
+    assert_eq!(
+        header(&headers, "content-disposition"),
+        Some(format!("attachment; filename=\"invoice-{number}.pdf\"").as_str())
+    );
+    assert_eq!(header(&headers, "cache-control"), Some("no-store"));
+    assert_eq!(header(&headers, "x-content-type-options"), Some("nosniff"));
+    assert!(body.starts_with(b"%PDF-1.4"));
+    let text = String::from_utf8_lossy(&body).into_owned();
+    for s in [
+        number.as_str(),
+        npwp.as_str(),
+        TEST_ACCOUNT,
+        "Terbit",
+        r"Pajak PPN \(10%\)",
+        "Rincian tagihan",
+    ] {
+        assert!(text.contains(s), "{s}");
+    }
+    let (status, _, by_number_pdf) = w
+        .get_raw(&a.hr, &format!("{HR_INVOICES}/{number}/document"))
+        .await;
+    assert_eq!(status, 200);
+    assert!(by_number_pdf.starts_with(b"%PDF-1.4"));
+    let downloads = w.download_events(invoice).await;
+    assert_eq!(downloads.len(), 2);
+    for e in &downloads {
+        assert_eq!(e["event_code"], json!("e_12"));
+        assert_eq!(e["object_id"], json!(invoice.to_string()));
+    }
+    audit_support::assert_corporate_events_clean(
+        &downloads,
+        &["e_12"],
+        Some(&a.client.to_string()),
+        &[&legal_name, &npwp, TEST_ACCOUNT, &number],
+    );
+}
+
+// trace: US-1909 AC4 (negatif isolasi: ID atau nomor perusahaan lain = 404), AC3 (tanpa berkas dan tanpa E-12),
+// ADR-028 butir 1, KU-03
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn other_company_gets_404_by_id_or_number_without_file_or_audit() {
+    let w = world().await;
+    let _g = w.rates(1_000).await;
+    let a = w.company("active").await;
+    let b = w.company("active").await;
+    let (legal_name, npwp) = w.company_identity(a.client).await;
+    let (_, invoice, number, _) = ordered_invoice(&w, &a.hr, 3).await;
+    let unknown = w.get(&b.hr, &format!("{HR_INVOICES}/{}", new_id())).await;
+    assert_eq!((unknown.status, rc(&unknown)), (404, "3001".into()));
+    let unknown_message = unknown.json()["metadata"]["message"].clone();
+    for path in [
+        format!("{HR_INVOICES}/{invoice}"),
+        format!("{HR_INVOICES}/{number}"),
+        format!("{HR_INVOICES}/{invoice}/document"),
+        format!("{HR_INVOICES}/{number}/document"),
+        format!("{HR_INVOICES}/{}", number.to_lowercase()),
+        format!("{HR_INVOICES}/bukan-invoice/document"),
+    ] {
+        let r = w.get(&b.hr, &path).await;
+        assert_eq!(
+            (r.status, rc(&r)),
+            (404, "3001".into()),
+            "{path}: {}",
+            r.body
+        );
+        assert_eq!(r.json()["metadata"]["message"], unknown_message, "{path}");
+        assert!(
+            r.header("content-type")
+                .is_some_and(|c| c.starts_with("application/json")),
+            "{path}"
+        );
+        for marker in [
+            legal_name.as_str(),
+            npwp.as_str(),
+            number.as_str(),
+            TEST_ACCOUNT,
+        ] {
+            assert!(!r.body.contains(marker), "{path}: {marker}");
+        }
+    }
+    common::assert_gagal("GET", "/v1/corporate/invoices/{b2b_invoice_id}");
+    // Daftar B tidak memuat invoice A; tidak ada catatan unduhan atas invoice A.
+    let r = w.get(&b.hr, HR_INVOICES).await;
+    assert_eq!(r.status, 200);
+    assert!(!r.body.contains(&number), "{}", r.body);
+    assert!(w.download_events(invoice).await.is_empty());
+    // Tanpa token / token realm lain: 401.
+    let r = common::request(w.addr, "GET", &format!("{HR_INVOICES}/{invoice}"), &[]).await;
+    assert_eq!(r.status, 401);
+    let pasien = format!(
+        "Authorization: Bearer {}",
+        token(&w.keys.pasien, PASIEN_ISS, PASIEN_AUD, &a.hr)
+    );
+    let r = common::request(
+        w.addr,
+        "GET",
+        &format!("{HR_INVOICES}/{invoice}/document"),
+        &[&pasien],
+    )
+    .await;
+    assert_eq!(r.status, 401);
+    assert!(w.download_events(invoice).await.is_empty());
+    // Parameter daftar tidak sah dan ID perusahaan yang diselipkan di kueri: 422.
+    for q in [
+        "?limit=0".to_string(),
+        "?limit=101".to_string(),
+        "?cursor=x".to_string(),
+        format!("?corporate_client_id={}", a.client),
+    ] {
+        let r = w.get(&b.hr, &format!("{HR_INVOICES}{q}")).await;
+        assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{q}: {}", r.body);
+    }
+}
+
+// trace: US-1909 AC5 ("Lewat jatuh tempo" sesudah akhir hari jatuh tempo WIB; akibat bagi pesanan [TIDAK DIKETAHUI]
+// PT-63, TD-470), KEPUTUSAN-1322, KEPUTUSAN-1371
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn issued_invoice_reads_overdue_after_the_due_day_without_changing_the_order() {
+    let w = world().await;
+    let _g = w.rates(1_000).await;
+    let a = w.company("active").await;
+    let (order, invoice, number, _) = ordered_invoice(&w, &a.hr, 2).await;
+    let d = w
+        .get(&a.hr, &format!("{HR_INVOICES}/{invoice}"))
+        .await
+        .json()["data"]
+        .clone();
+    let parts: Vec<i32> = d["due_date"]
+        .as_str()
+        .unwrap()
+        .split('-')
+        .map(|p| p.parse().unwrap())
+        .collect();
+    let due = time::Date::from_calendar_date(
+        parts[0],
+        time::Month::try_from(u8::try_from(parts[1]).unwrap()).unwrap(),
+        u8::try_from(parts[2]).unwrap(),
+    )
+    .unwrap();
+    // 23:59:59 WIB hari jatuh tempo = masih Terbit; 00:00:00 WIB hari berikutnya = Lewat jatuh tempo.
+    let clock = Arc::new(FixedClock::new(
+        due.with_hms(16, 59, 59).unwrap().assume_utc(),
+    ));
+    let late = world_with_clock(Some(test_billing()), clock.clone()).await;
+    let r = late.get(&a.hr, &format!("{HR_INVOICES}/{invoice}")).await;
+    assert_eq!(r.json()["data"]["status"], json!("issued"), "{}", r.body);
+    clock.set(due.with_hms(17, 0, 0).unwrap().assume_utc());
+    let r = late.get(&a.hr, &format!("{HR_INVOICES}/{invoice}")).await;
+    assert_eq!(r.json()["data"]["status"], json!("overdue"), "{}", r.body);
+    let r = late.get(&a.hr, HR_INVOICES).await;
+    assert_eq!(r.json()["data"]["items"][0]["status"], json!("overdue"));
+    // Detail pesanan menampilkan status invoice yang sama; status pesanan tidak berubah (PT-63).
+    let r = late.get(&a.hr, &format!("{ORDERS}/{order}")).await;
+    assert_eq!(r.json()["data"]["invoice"]["status"], json!("overdue"));
+    assert_eq!(r.json()["data"]["status"], json!("awaiting_payment"));
+    let (status, _, pdf) = late
+        .get_raw(&a.hr, &format!("{HR_INVOICES}/{number}/document"))
+        .await;
+    assert_eq!(status, 200);
+    assert!(String::from_utf8_lossy(&pdf).contains("Lewat jatuh tempo"));
+    // Status tersimpan tetap Terbit (tidak ada transisi yang dikarang); Keuangan melihat Lewat jatuh tempo.
+    assert_eq!(w.invoice_state(invoice).await, ("issued".into(), 1));
+    let finance = w.admin(&["finance"]).await;
+    let r = late
+        .admin_get(&finance, &format!("{INVOICES}?limit=100"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses("GET", "/backoffice/v1/corporate-invoices");
+    let items = r.json()["data"]["items"].as_array().unwrap().clone();
+    let mine: Vec<&Value> = items
+        .iter()
+        .filter(|i| i["b2b_invoice_id"] == json!(invoice.to_string()))
+        .collect();
+    assert_eq!(mine.len(), 1, "{}", r.body);
+    assert_eq!(mine[0]["status"], json!("overdue"));
+    assert_eq!(mine[0]["corporate_client_id"], json!(a.client.to_string()));
+    // Invoice Lewat jatuh tempo tetap dapat dibatalkan + diganti Keuangan.
+    let r = late
+        .admin_post(
+            &finance,
+            &format!("{INVOICES}/{invoice}/replacement"),
+            &json!({"reason_code": "other"}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(r.json()["data"]["status"], json!("issued"));
+}
+
+// trace: daftar invoice Keuangan (TD-441): hanya sub-peran Keuangan, tanpa NPWP dan rekening, cursor berhalaman
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_finance_lists_invoices_across_companies_without_terbatas_data() {
+    let w = world().await;
+    let _g = w.rates(1_000).await;
+    let a = w.company("active").await;
+    let (_, npwp) = w.company_identity(a.client).await;
+    let (_, first, _, _) = ordered_invoice(&w, &a.hr, 1).await;
+    let (_, second, _, _) = ordered_invoice(&w, &a.hr, 2).await;
+    for roles in [&["super_admin"][..], &["verifier", "customer_service"][..]] {
+        let sub = w.admin(roles).await;
+        let r = w.admin_get(&sub, INVOICES).await;
+        assert_eq!(r.status, 403, "{roles:?}: {}", r.body);
+    }
+    common::assert_gagal("GET", "/backoffice/v1/corporate-invoices");
+    let r = w.get(&a.hr, INVOICES).await;
+    assert_eq!(r.status, 401);
+    let finance = w.admin(&["finance"]).await;
+    // Berhalaman dua item lewat cursor sampai habis: tiap invoice muncul sekali, terbaru dulu (invoice test lain dengan jam
+    // aplikasi digeser ikut terdaftar, jadi yang diuji urutan relatif kedua invoice ini).
+    let mut seen: Vec<String> = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let q = match &cursor {
+            Some(c) => format!("{INVOICES}?limit=2&cursor={c}"),
+            None => format!("{INVOICES}?limit=2"),
+        };
+        let r = w.admin_get(&finance, &q).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        assert!(!r.body.contains(&npwp) && !r.body.contains(TEST_ACCOUNT));
+        let page = r.json()["data"].clone();
+        let items = page["items"].as_array().unwrap();
+        assert!(items.len() <= 2);
+        for i in items {
+            seen.push(i["b2b_invoice_id"].as_str().unwrap().to_string());
+        }
+        match page["next_cursor"].as_str() {
+            Some(c) => cursor = Some(c.to_string()),
+            None => break,
+        }
+    }
+    let pos = |id: Uuid| {
+        let s = id.to_string();
+        let all: Vec<usize> = seen
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| **v == s)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(all.len(), 1, "{s} muncul {} kali", all.len());
+        all[0]
+    };
+    assert!(pos(second) < pos(first));
+    for q in ["?limit=0", "?cursor=x", "?status=issued"] {
+        let r = w.admin_get(&finance, &format!("{INVOICES}{q}")).await;
+        assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{q}: {}", r.body);
+    }
+}
+
+// trace: US-1909 AC6 (negatif kanal turunan, AB-87: baris invoice tidak menyebut peserta dan tidak dapat dikaitkan ke
+// peserta), ADR-028 butir 3, ADR-029 butir 5
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn invoice_lines_cannot_name_or_link_to_participants() {
+    let w = world().await;
+    let _g = w.rates(1_000).await;
+    let a = w.company("active").await;
+    let (_, invoice, _, _) = ordered_invoice(&w, &a.hr, 5).await;
+    // Struktur: baris invoice hanya uraian paket, jumlah, dan harga; tanpa kolom atau FK menuju data orang.
+    let cols: Vec<String> = sqlx::query_scalar!(
+        r#"SELECT column_name::text AS "c!" FROM information_schema.columns
+           WHERE table_schema = 'app' AND table_name = 'b2b_invoice_line' ORDER BY column_name"#
+    )
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        cols,
+        [
+            "amount_idr",
+            "b2b_invoice_id",
+            "created_at",
+            "created_by",
+            "description",
+            "id",
+            "line_no",
+            "quantity",
+            "unit_price_idr"
+        ]
+    );
+    let fk_targets: Vec<String> = sqlx::query_scalar!(
+        r#"SELECT DISTINCT confrelid::regclass::text AS "t!" FROM pg_constraint
+           WHERE contype = 'f' AND conrelid IN ('app.b2b_invoice'::regclass, 'app.b2b_invoice_line'::regclass,
+                                                 'app.b2b_invoice_status_event'::regclass,
+                                                 'app.b2b_invoice_state'::regclass)
+           ORDER BY 1"#
+    )
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert!(!fk_targets.is_empty());
+    for t in &fk_targets {
+        assert!(
+            !t.contains("participant") && !t.contains("patient") && !t.contains("care_recipient"),
+            "{fk_targets:?}"
+        );
+    }
+    // Isi: baris di detail hanya kunci yang diizinkan; uraian = nama paket, tanpa nama atau email orang.
+    let r = w.get(&a.hr, &format!("{HR_INVOICES}/{invoice}")).await;
+    let lines = r.json()["data"]["lines"].as_array().unwrap().clone();
+    assert!(!lines.is_empty());
+    for l in &lines {
+        let mut keys: Vec<&str> = l.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "amount_idr",
+                "description",
+                "line_no",
+                "quantity",
+                "unit_price_idr"
+            ]
+        );
+        assert!(
+            l["description"]
+                .as_str()
+                .unwrap()
+                .starts_with("Paket MCU Konfirmasi")
+        );
+    }
+    assert!(!r.body.contains("@example.com"), "{}", r.body);
+}
+
+// trace: TD-443 (keputusan orkestrator Q3 = A: perusahaan terhapus = 409 3125 tanpa pembatalan dan tanpa pengganti; invoice
+// lama tetap berlaku), KEPUTUSAN-1373, US-1909 AC2
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replacement_for_a_soft_deleted_company_is_refused_without_effects() {
+    let w = world().await;
+    let _g = w.rates(1_000).await;
+    let a = w.company("active").await;
+    let (order, invoice, _, _) = ordered_invoice(&w, &a.hr, 2).await;
+    let before = w.invoice_row(invoice).await;
+    let events_before = w.events(a.client).await.len();
+    let finance = w.admin(&["finance"]).await;
+    let finance_id: Uuid =
+        sqlx::query_scalar!("SELECT id FROM app.account WHERE idp_subject = $1", finance)
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    sqlx::query!(
+        "UPDATE app.corporate_client SET deleted_at = now(), deleted_by = $2, delete_reason = 'uji TD-443' \
+         WHERE id = $1",
+        a.client,
+        finance_id
+    )
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let r = w
+        .admin_post(
+            &finance,
+            &format!("{INVOICES}/{invoice}/replacement"),
+            &json!({"reason_code": "company_data_correction"}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3125".into()), "{}", r.body);
+    assert_eq!(
+        r.json()["metadata"]["message"],
+        json!(
+            "Perusahaan sudah dihapus sehingga invoice tidak dapat diganti. Invoice lama tetap berlaku"
+        )
+    );
+    common::assert_gagal(
+        "POST",
+        "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/replacement",
+    );
+    // Tanpa efek: invoice lama identik dan tetap Terbit v1, tanpa pengganti, tanpa job email baru, tanpa event audit.
+    assert_eq!(w.invoice_row(invoice).await, before);
+    assert_eq!(w.invoice_state(invoice).await, ("issued".into(), 1));
+    assert_eq!(w.invoices_of(order).await, vec![invoice]);
+    assert_eq!(w.invoice_jobs(invoice).await, 1);
+    assert_eq!(w.events(a.client).await.len(), events_before);
+}
+
+// trace: TD-445 (nomor invoice, issue_date, dan due_date konsisten di sekitar tengah malam WIB, CHECK
+// ck_b2b_invoice_invoice_number_date), KEPUTUSAN-1320, KEPUTUSAN-1322, ADR-017
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn invoice_number_and_dates_follow_the_wib_day_around_midnight() {
+    let base = world().await;
+    let _g = base.rates(1_000).await;
+    let a = base.company("active").await;
+    // 31 Desember 2026 23:59:59,999999 WIB dan 1 Januari 2027 00:00:00 WIB (pergantian hari dan tahun).
+    let cases = [
+        (
+            time::macros::datetime!(2026-12-31 16:59:59.999999 UTC),
+            "IV-261231-",
+            "2026-12-31",
+            "2027-01-14",
+        ),
+        (
+            time::macros::datetime!(2026-12-31 17:00:00 UTC),
+            "IV-270101-",
+            "2027-01-01",
+            "2027-01-15",
+        ),
+    ];
+    for (at, prefix, issue, due) in cases {
+        let w = world_with_clock(Some(test_billing()), Arc::new(FixedClock::new(at))).await;
+        let (_, invoice, number, _) = ordered_invoice(&w, &a.hr, 1).await;
+        assert!(number.starts_with(prefix), "{at}: {number}");
+        let row = sqlx::query!(
+            r#"SELECT issue_date::text AS "issue!", due_date::text AS "due!", issued_at
+               FROM app.b2b_invoice WHERE id = $1"#,
+            invoice
+        )
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert_eq!((row.issue.as_str(), row.due.as_str()), (issue, due), "{at}");
+        assert_eq!(row.issued_at, at);
+        let d = w
+            .get(&a.hr, &format!("{HR_INVOICES}/{invoice}"))
+            .await
+            .json()["data"]
+            .clone();
+        assert_eq!(
+            (d["issue_date"].as_str(), d["due_date"].as_str()),
+            (Some(issue), Some(due))
+        );
+    }
 }

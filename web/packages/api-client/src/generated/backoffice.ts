@@ -569,6 +569,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Daftar invoice B2B semua perusahaan untuk Keuangan, terbaru dulu (TD-441): nomor, perusahaan (nama salinan saat
+         *     terbit), paket, status UP-80 (Terbit yang melewati jatuh tempo tampil Lewat jatuh tempo), tanggal, total, dan nomor
+         *     invoice yang digantikan. Tanpa NPWP, alamat, rekening, dan peserta.
+         */
+        get: operations["corporate_invoice_list_backoffice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/replacement": {
         parameters: {
             query?: never;
@@ -1192,6 +1213,59 @@ export interface components {
         AuditSyncStatusEnvelope: {
             data: components["schemas"]["AuditSyncStatusDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Bentuk dokumentasi respons daftar invoice Keuangan. */
+        BackofficeInvoiceListEnvelope: {
+            data: components["schemas"]["BackofficeInvoicePageData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        BackofficeInvoicePageData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["BackofficeInvoiceSummaryDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Satu invoice di daftar Keuangan (lintas perusahaan). Tanpa NPWP, alamat, rekening, dan peserta. */
+        BackofficeInvoiceSummaryDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            b2b_invoice_id: string;
+            /**
+             * @description Nama badan usaha perusahaan (salinan saat invoice terbit).
+             * @example PT Contoh Sejahtera
+             */
+            company_legal_name: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
+            corporate_client_id: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8056 */
+            corporate_order_id: string;
+            /**
+             * Format: date
+             * @example 2026-12-20
+             */
+            due_date: string;
+            /** @example IV-261206-7K3QXP */
+            invoice_number: string;
+            /**
+             * Format: date
+             * @example 2026-12-06
+             */
+            issue_date: string;
+            /**
+             * @description Nomor invoice yang digantikan bila ini invoice pengganti.
+             * @example IV-261205-AAAAAA
+             */
+            replaces_invoice_number?: string | null;
+            /** @example Paket MCU dasar */
+            service_name: string;
+            /** @description Status: Terbit yang melewati jatuh tempo tampil `overdue` (US-1909 AC5). */
+            status: components["schemas"]["CorporateInvoiceStatusDto"];
+            /**
+             * Format: int64
+             * @example 3052500
+             */
+            total_idr: number;
         };
         /** @description Teks balasan (pasien, Layanan Pelanggan, atau catatan tanggapan rekanan). */
         BodyRequest: {
@@ -5311,6 +5385,67 @@ export interface operations {
             };
         };
     };
+    corporate_invoice_list_backoffice: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar invoice. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackofficeInvoiceListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (cursor atau limit). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_invoice_replace: {
         parameters: {
             query?: never;
@@ -5372,7 +5507,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. */
+            /** @description 3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku. */
             409: {
                 headers: {
                     [name: string]: unknown;

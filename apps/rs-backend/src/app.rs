@@ -458,7 +458,8 @@ mod tests {
         // + 10 pemulihan akses HR (A32-T13b: antrean, catat, detail, ambil, verifikasi, bukti, setujui, tolak, tutup, batal)
         // + 1 tanda PPN jenis layanan khusus Keuangan (CR-047 Paket 1, KEPUTUSAN-1141)
         // + 1 pembatalan + invoice pengganti khusus Keuangan (CR-047 Paket 5a, KEPUTUSAN-1327)
-        assert_eq!(entries.len(), 57);
+        // + 1 daftar invoice korporat khusus Keuangan (CR-047 Paket 5b, KEPUTUSAN-1377)
+        assert_eq!(entries.len(), 58);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -545,8 +546,13 @@ mod tests {
                 continue;
             }
             if path.starts_with("/backoffice/v1/corporate-invoices") {
-                // trace: US-1909 AC2, KEPUTUSAN-1327 ([USER] 2026-12-06: pembatalan + pengganti hanya Keuangan)
-                assert_eq!(method, "POST", "{path}");
+                // trace: US-1909 AC2, KEPUTUSAN-1327 ([USER] 2026-12-06: pembatalan + pengganti hanya Keuangan);
+                // daftar (GET persis di jalur koleksi) juga hanya Keuangan (CR-047 Paket 5b, KEPUTUSAN-1377)
+                if method == "GET" {
+                    assert_eq!(path, "/backoffice/v1/corporate-invoices", "{path}");
+                } else {
+                    assert_eq!(method, "POST", "{path}");
+                }
                 assert_eq!(
                     policy,
                     &Policy::rs_admin(&[authz::AdminSubRole::Finance]),
@@ -656,8 +662,9 @@ mod tests {
         let router = corporate_router();
         let entries: Vec<_> = router.registry().iter().collect();
         // + 3 rute pemulihan akses HR (A32-T13b), + 2 rute pesanan (CR-047 Paket 2), + ringkasan dan konfirmasi
-        // pesanan (CR-047 Paket 3)
-        assert_eq!(entries.len(), 17);
+        // pesanan (CR-047 Paket 3), + 3 rute invoice HR: daftar, detail, unduh PDF
+        // (CR-047 Paket 5b, KEPUTUSAN-1372)
+        assert_eq!(entries.len(), 20);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -665,7 +672,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 17);
+        assert_eq!(corporate_endpoints().len(), 20);
     }
 
     #[test]

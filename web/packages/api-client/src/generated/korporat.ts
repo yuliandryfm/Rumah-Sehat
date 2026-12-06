@@ -170,6 +170,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/corporate/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Daftar invoice perusahaan Anda, terbaru dulu (KR-27): nomor, paket, status UP-80 (Terbit yang melewati jatuh tempo
+         *     tampil Lewat jatuh tempo), tanggal terbit, jatuh tempo, total, dan nomor invoice yang digantikan.
+         */
+        get: operations["corporate_invoice_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/invoices/{b2b_invoice_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Detail satu invoice perusahaan Anda dengan ID atau nomornya (US-1909 AC1, KR-28): data perusahaan dan rekening tujuan
+         *     salinan saat terbit, baris paket tanpa peserta, pajak, total, jatuh tempo, dan rujukan invoice pengganti. Invoice
+         *     perusahaan lain dijawab sama dengan invoice yang tidak ada (US-1909 AC4).
+         */
+        get: operations["corporate_invoice_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/invoices/{b2b_invoice_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Unduh invoice perusahaan Anda sebagai PDF (US-1909 AC3): isi sama dengan detail invoice, hanya data perusahaan Anda.
+         *     Unduhan tercatat E-12 sebelum berkas dikirim; invoice perusahaan lain atau tidak ada = `404` tanpa berkas dan tanpa
+         *     catatan unduhan.
+         */
+        get: operations["corporate_invoice_document"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/member-invitations": {
         parameters: {
             query?: never;
@@ -423,11 +485,181 @@ export interface components {
              */
             submitted_at: string;
         };
+        /** @description Rekening tujuan pembayaran (salinan saat terbit, KEPUTUSAN-1323; arah dana menunggu PT-59/L-21). */
+        CorporateInvoiceBankAccountDto: {
+            /** @example PT Contoh Penerima */
+            account_holder: string;
+            /** @example 0000012345 */
+            account_number: string;
+            /** @example Bank Contoh */
+            bank_name: string;
+        };
+        /** @description Data perusahaan pada invoice (salinan saat terbit, KEPUTUSAN-1323). */
+        CorporateInvoiceCompanyDto: {
+            /** @example PT Contoh Sejahtera */
+            legal_name: string;
+            /**
+             * @description NPWP perusahaan Anda sendiri (salinan saat terbit).
+             * @example 0123456789012345
+             */
+            npwp: string;
+            /** @example Jl. Contoh No. 1, Jakarta */
+            office_address: string;
+        };
+        /** @description Detail invoice perusahaan Anda (US-1909 AC1, KR-28). */
+        CorporateInvoiceDetailDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            b2b_invoice_id: string;
+            bank_account: components["schemas"]["CorporateInvoiceBankAccountDto"];
+            company: components["schemas"]["CorporateInvoiceCompanyDto"];
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8056 */
+            corporate_order_id: string;
+            /**
+             * Format: date
+             * @description Jatuh tempo (WIB), berlaku sampai akhir hari itu.
+             * @example 2026-12-20
+             */
+            due_date: string;
+            /** @example IV-261206-7K3QXP */
+            invoice_number: string;
+            /**
+             * Format: date
+             * @example 2026-12-06
+             */
+            issue_date: string;
+            /** Format: date-time */
+            issued_at: string;
+            lines: components["schemas"]["CorporateInvoiceLineDto"][];
+            /**
+             * Format: int32
+             * @description Jangka jatuh tempo dalam hari kalender (PB-25).
+             * @example 14
+             */
+            payment_term_days: number;
+            replaced_by?: components["schemas"]["CorporateInvoiceLinkDto"] | null;
+            replaces?: components["schemas"]["CorporateInvoiceLinkDto"] | null;
+            /** @description Status yang dilihat HR: Terbit yang melewati jatuh tempo tampil `overdue` (US-1909 AC5). */
+            status: components["schemas"]["CorporateInvoiceStatusDto"];
+            /**
+             * Format: int64
+             * @example 2775000
+             */
+            subtotal_idr: number;
+            /**
+             * Format: int64
+             * @example 305250
+             */
+            tax_idr: number;
+            /**
+             * Format: int32
+             * @description Tarif PPN dalam basis poin (1100 = 11%).
+             * @example 1100
+             */
+            tax_rate_bp: number;
+            tax_treatment: components["schemas"]["CorporateInvoiceTaxTreatmentDto"];
+            /**
+             * Format: int64
+             * @example 3080250
+             */
+            total_idr: number;
+        };
+        /** @description Bentuk dokumentasi respons detail invoice. */
+        CorporateInvoiceEnvelope: {
+            data: components["schemas"]["CorporateInvoiceDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu baris invoice: paket, jumlah, harga per peserta, jumlah harga. Tidak pernah menyebut peserta (AB-87). */
+        CorporateInvoiceLineDto: {
+            /**
+             * Format: int64
+             * @example 2775000
+             */
+            amount_idr: number;
+            /** @example Paket MCU dasar */
+            description: string;
+            /**
+             * Format: int32
+             * @example 1
+             */
+            line_no: number;
+            /**
+             * Format: int32
+             * @description Jumlah peserta yang ditagih.
+             * @example 25
+             */
+            quantity: number;
+            /**
+             * Format: int64
+             * @example 111000
+             */
+            unit_price_idr: number;
+        };
+        /** @description Rujukan invoice lain di rantai pengganti (perusahaan Anda). */
+        CorporateInvoiceLinkDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8058 */
+            b2b_invoice_id: string;
+            /** @example IV-261206-AAAAAA */
+            invoice_number: string;
+        };
+        /** @description Bentuk dokumentasi respons daftar invoice perusahaan Anda. */
+        CorporateInvoiceListEnvelope: {
+            data: components["schemas"]["CorporateInvoicePageData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        CorporateInvoicePageData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["CorporateInvoiceSummaryDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
         /**
          * @description Status invoice B2B (UP-80).
          * @enum {string}
          */
         CorporateInvoiceStatusDto: "issued" | "paid" | "overdue" | "cancelled";
+        /** @description Satu invoice di daftar invoice perusahaan Anda (KR-27). Tanpa NPWP, alamat, rekening, dan peserta. */
+        CorporateInvoiceSummaryDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            b2b_invoice_id: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8056 */
+            corporate_order_id: string;
+            /**
+             * Format: date
+             * @example 2026-12-20
+             */
+            due_date: string;
+            /** @example IV-261206-7K3QXP */
+            invoice_number: string;
+            /**
+             * Format: date
+             * @example 2026-12-06
+             */
+            issue_date: string;
+            /**
+             * @description Nomor invoice yang digantikan bila ini invoice pengganti (US-1909 AC2).
+             * @example IV-261205-AAAAAA
+             */
+            replaces_invoice_number?: string | null;
+            /**
+             * @description Nama paket (uraian baris invoice, salinan saat konfirmasi).
+             * @example Paket MCU dasar
+             */
+            service_name: string;
+            /** @description Status yang dilihat HR: Terbit yang melewati jatuh tempo tampil `overdue` (US-1909 AC5). */
+            status: components["schemas"]["CorporateInvoiceStatusDto"];
+            /**
+             * Format: int64
+             * @example 3052500
+             */
+            total_idr: number;
+        };
+        /**
+         * @description Perlakuan PPN baris pajak (sama dengan harga terkunci).
+         * @enum {string}
+         */
+        CorporateInvoiceTaxTreatmentDto: "taxable" | "exempt";
         /**
          * @description Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah
          *     (rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).
@@ -1784,6 +2016,194 @@ export interface operations {
                 };
             };
             /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invoice_list: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar invoice perusahaan Anda. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateInvoiceListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (cursor atau limit). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invoice_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID invoice (UUID) atau nomor invoice (IV-YYMMDD-XXXXXX). */
+                b2b_invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail invoice. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateInvoiceEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invoice tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invoice_document: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID invoice (UUID) atau nomor invoice (IV-YYMMDD-XXXXXX). */
+                b2b_invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Berkas PDF invoice (lampiran, tanpa cache). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": number[];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invoice tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk event E-12 gagal dicatat (tidak ada berkas). */
             500: {
                 headers: {
                     [name: string]: unknown;

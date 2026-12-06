@@ -16,7 +16,9 @@
 //! Event audit E-08 disusun [`issued_event`]; pemanggil memasukkannya ke daftar event transaksinya.
 
 use super::config::CorporateBilling;
-use super::domain::{InvoiceRules, InvoiceStatus, actor_may, due_date, invoice_number, wib_date};
+use super::domain::{
+    InvoiceRules, InvoiceStatus, actor_may, due_date, effective_status, invoice_number, wib_date,
+};
 use super::repo::{
     self, INVOICE_NUMBER_UNIQUE, InvoiceActor, InvoiceRepoError, InvoiceStatusStore, NewInvoice,
 };
@@ -395,11 +397,14 @@ pub(in crate::modules::corporate) struct CurrentInvoiceView {
     pub(in crate::modules::corporate) total_idr: i64,
 }
 
-/// Invoice berlaku pesanan `order_id` milik perusahaan `client_id` (sudah diperiksa pemanggil), bila ada.
+/// Invoice berlaku pesanan `order_id` milik perusahaan `client_id` (sudah diperiksa pemanggil), bila ada. Status
+/// dibaca seperti daftar invoice: Terbit yang jatuh temponya sudah lewat pada `today` (WIB) = Lewat jatuh tempo
+/// (KEPUTUSAN-1371).
 pub(in crate::modules::corporate) async fn current_invoice(
     pool: &PgPool,
     client_id: Uuid,
     order_id: Uuid,
+    today: Date,
 ) -> Result<Option<CurrentInvoiceView>, CorporateError> {
     repo::current_invoice(pool, client_id, order_id)
         .await
@@ -407,10 +412,14 @@ pub(in crate::modules::corporate) async fn current_invoice(
         .map(|r| {
             Ok(CurrentInvoiceView {
                 id: r.id,
-                status: InvoiceStatus::parse(&r.status).ok_or_else(|| {
-                    tracing::error!(error = "invoice_status", "b2b_invoice_row_invalid");
-                    CorporateError::Internal("b2b_invoice_row_invalid")
-                })?,
+                status: effective_status(
+                    InvoiceStatus::parse(&r.status).ok_or_else(|| {
+                        tracing::error!(error = "invoice_status", "b2b_invoice_row_invalid");
+                        CorporateError::Internal("b2b_invoice_row_invalid")
+                    })?,
+                    r.due_date,
+                    today,
+                ),
                 number: r.invoice_number,
                 issue_date: r.issue_date,
                 due_date: r.due_date,

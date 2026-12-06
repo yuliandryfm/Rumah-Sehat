@@ -4,6 +4,7 @@
 //! SATU transaksi `audit::in_audited_tx`:
 //! 1. proyeksi invoice dikunci (`FOR UPDATE`); hanya Terbit atau Lewat jatuh tempo (invoice tanpa alokasi pembayaran;
 //!    alokasi lahir di Paket 6 dan akan membuat invoice Lunas) yang dapat dibatalkan, selain itu `409` `3005`;
+//!    perusahaan yang sudah dihapus lunak ditolak `409` `3125` tanpa efek (TD-443, KEPUTUSAN-1373);
 //! 2. status Dibatalkan dengan kode alasan lewat `status_flow` di savepoint;
 //! 3. invoice pengganti terbit lewat [`super::service::issue_in_tx`]: nominal dari harga terkunci yang sama, data
 //!    perusahaan dan rekening disalin ulang saat itu, jatuh tempo dihitung dari tanggal terbit pengganti, email
@@ -97,6 +98,17 @@ pub(super) async fn replace(
                 .ok_or(CorporateError::Internal("b2b_invoice_row_invalid"))?;
             if !matches!(from, InvoiceStatus::Issued | InvoiceStatus::Overdue) {
                 return Err(CorporateError::StatusConflict);
+            }
+            // TD-443 (keputusan orkestrator Q3 = A, KEPUTUSAN-1373): perusahaan yang sudah dihapus lunak tidak mendapat
+            // invoice pengganti; ditolak SEBELUM pembatalan sehingga invoice lama tetap berlaku. Baris perusahaan
+            // dikunci `FOR SHARE` sampai transaksi selesai, jadi penghapusan bersamaan menunggu.
+            match repo::company_deleted(&mut *conn, locked.corporate_client_id)
+                .await
+                .map_err(|_| CorporateError::Database)?
+            {
+                Some(false) => {}
+                Some(true) => return Err(CorporateError::InvoiceCompanyDeleted),
+                None => return Err(CorporateError::Internal("invoice_company_missing")),
             }
             let rs_actor = InvoiceActor::RsAdmin(account_id);
             let mut sp = conn.begin().await.map_err(|_| CorporateError::Database)?;

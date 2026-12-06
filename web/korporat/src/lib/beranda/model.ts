@@ -25,7 +25,7 @@ export function isiBeranda(m: Muatan): IsiBeranda {
       status: LABEL_STATUS.active,
       kalimat: [
         "Verifikasi selesai. Ajak rekan HR lain untuk ikut mengelola akun perusahaan.",
-        "Menu Peserta dan Tagihan segera hadir.",
+        "Menu Peserta segera hadir.",
       ],
       tindakan: { label: "Undang rekan HR", href: "/kelola-hr" },
     };

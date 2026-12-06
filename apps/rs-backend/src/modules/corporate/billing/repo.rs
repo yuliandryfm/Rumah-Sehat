@@ -233,6 +233,201 @@ pub(super) async fn current_invoice(
     .await
 }
 
+/// Satu baris daftar invoice (HR dan backoffice, CR-047 Paket 5b): uraian baris pertama sebagai nama paket, nomor invoice
+/// yang digantikan bila pengganti. Tanpa NPWP, alamat, rekening, dan peserta.
+pub(super) struct InvoiceListRow {
+    pub(super) id: Uuid,
+    pub(super) invoice_number: String,
+    pub(super) corporate_client_id: Uuid,
+    pub(super) company_legal_name: String,
+    pub(super) corporate_order_id: Uuid,
+    pub(super) service_name: String,
+    pub(super) issued_at: OffsetDateTime,
+    pub(super) issue_date: Date,
+    pub(super) due_date: Date,
+    pub(super) total_idr: i64,
+    pub(super) status: String,
+    pub(super) replaces_invoice_number: Option<String>,
+}
+
+/// Invoice perusahaan `client_id`, terbaru dulu, sesudah kursor `(after_issued_at, after_id)` bila ada (HR; filter
+/// tenant di query, ADR-028 butir 1).
+pub(super) async fn list_for_client(
+    pool: &PgPool,
+    client_id: Uuid,
+    after_issued_at: Option<OffsetDateTime>,
+    after_id: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<InvoiceListRow>, sqlx::Error> {
+    sqlx::query_as!(
+        InvoiceListRow,
+        r#"SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name, i.corporate_order_id,
+                  l.description AS service_name, i.issued_at, i.issue_date, i.due_date, i.total_idr, s.status,
+                  r.invoice_number AS "replaces_invoice_number?"
+           FROM app.b2b_invoice i
+           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
+           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
+           LEFT JOIN app.b2b_invoice r ON r.id = i.replaces_invoice_id AND r.corporate_client_id = i.corporate_client_id
+           WHERE i.corporate_client_id = $1
+             AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (i.issued_at, i.id) < ($2, $3))
+           ORDER BY i.issued_at DESC, i.id DESC
+           LIMIT $4"#,
+        client_id,
+        after_issued_at,
+        after_id,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Semua invoice lintas perusahaan untuk Keuangan (backoffice), terbaru dulu, berhalaman kursor.
+pub(super) async fn list_all(
+    pool: &PgPool,
+    after_issued_at: Option<OffsetDateTime>,
+    after_id: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<InvoiceListRow>, sqlx::Error> {
+    sqlx::query_as!(
+        InvoiceListRow,
+        r#"SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name, i.corporate_order_id,
+                  l.description AS service_name, i.issued_at, i.issue_date, i.due_date, i.total_idr, s.status,
+                  r.invoice_number AS "replaces_invoice_number?"
+           FROM app.b2b_invoice i
+           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
+           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
+           LEFT JOIN app.b2b_invoice r ON r.id = i.replaces_invoice_id AND r.corporate_client_id = i.corporate_client_id
+           WHERE ($1::timestamptz IS NULL OR $2::uuid IS NULL OR (i.issued_at, i.id) < ($1, $2))
+           ORDER BY i.issued_at DESC, i.id DESC
+           LIMIT $3"#,
+        after_issued_at,
+        after_id,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Perusahaan pemilik invoice `id` (tanpa filter tenant; hanya untuk `authz::corporate_object`).
+pub(super) async fn invoice_owner(pool: &PgPool, id: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT corporate_client_id FROM app.b2b_invoice WHERE id = $1",
+        id
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// ID dan perusahaan pemilik invoice bernomor `number` (tanpa filter tenant; hanya untuk `authz::corporate_object`).
+pub(super) async fn invoice_owner_by_number(
+    pool: &PgPool,
+    number: &str,
+) -> Result<Option<(Uuid, Uuid)>, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT id, corporate_client_id FROM app.b2b_invoice WHERE invoice_number = $1",
+        number
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| (r.id, r.corporate_client_id)))
+}
+
+/// Header invoice lengkap untuk HR perusahaannya (US-1909 AC1): salinan data perusahaan dan rekening tujuan saat terbit,
+/// nominal, status tersimpan, serta rujukan invoice yang digantikan dan penggantinya.
+pub(super) struct InvoiceDetailRow {
+    pub(super) id: Uuid,
+    pub(super) invoice_number: String,
+    pub(super) corporate_order_id: Uuid,
+    pub(super) replaces_invoice_id: Option<Uuid>,
+    pub(super) replaces_invoice_number: Option<String>,
+    pub(super) replaced_by_invoice_id: Option<Uuid>,
+    pub(super) replaced_by_invoice_number: Option<String>,
+    pub(super) issued_at: OffsetDateTime,
+    pub(super) issue_date: Date,
+    pub(super) payment_term_days: i32,
+    pub(super) due_date: Date,
+    pub(super) company_legal_name: String,
+    pub(super) company_npwp: String,
+    pub(super) company_office_address: String,
+    pub(super) bank_name: String,
+    pub(super) bank_account_holder: String,
+    pub(super) bank_account_number: String,
+    pub(super) subtotal_idr: i64,
+    pub(super) tax_treatment: String,
+    pub(super) tax_rate_bp: i32,
+    pub(super) tax_idr: i64,
+    pub(super) total_idr: i64,
+    pub(super) status: String,
+}
+
+/// Invoice `id` milik perusahaan `client_id` (selain itu `None`).
+pub(super) async fn find_invoice(
+    pool: &PgPool,
+    client_id: Uuid,
+    id: Uuid,
+) -> Result<Option<InvoiceDetailRow>, sqlx::Error> {
+    sqlx::query_as!(
+        InvoiceDetailRow,
+        r#"SELECT i.id, i.invoice_number, i.corporate_order_id, i.replaces_invoice_id,
+                  r.invoice_number AS "replaces_invoice_number?", n.id AS "replaced_by_invoice_id?",
+                  n.invoice_number AS "replaced_by_invoice_number?", i.issued_at, i.issue_date, i.payment_term_days,
+                  i.due_date, i.company_legal_name, i.company_npwp, i.company_office_address, i.bank_name,
+                  i.bank_account_holder, i.bank_account_number, i.subtotal_idr, i.tax_treatment, i.tax_rate_bp,
+                  i.tax_idr, i.total_idr, s.status
+           FROM app.b2b_invoice i
+           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
+           LEFT JOIN app.b2b_invoice r ON r.id = i.replaces_invoice_id AND r.corporate_client_id = i.corporate_client_id
+           LEFT JOIN app.b2b_invoice n ON n.replaces_invoice_id = i.id AND n.corporate_client_id = i.corporate_client_id
+           WHERE i.id = $1 AND i.corporate_client_id = $2"#,
+        id,
+        client_id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Satu baris invoice (tanpa peserta, AB-87).
+pub(super) struct InvoiceLineRow {
+    pub(super) line_no: i32,
+    pub(super) description: String,
+    pub(super) quantity: i32,
+    pub(super) unit_price_idr: i64,
+    pub(super) amount_idr: i64,
+}
+
+/// Baris invoice `id` milik perusahaan `client_id`, urut nomor baris.
+pub(super) async fn invoice_lines(
+    pool: &PgPool,
+    client_id: Uuid,
+    id: Uuid,
+) -> Result<Vec<InvoiceLineRow>, sqlx::Error> {
+    sqlx::query_as!(
+        InvoiceLineRow,
+        "SELECT l.line_no, l.description, l.quantity, l.unit_price_idr, l.amount_idr \
+         FROM app.b2b_invoice_line l JOIN app.b2b_invoice i ON i.id = l.b2b_invoice_id \
+         WHERE l.b2b_invoice_id = $1 AND i.corporate_client_id = $2 \
+         ORDER BY l.line_no",
+        id,
+        client_id,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Apakah perusahaan `client_id` sudah dihapus lunak, di transaksi pemanggil; baris dikunci `FOR SHARE` sampai
+/// transaksi selesai, sehingga penghapusan bersamaan menunggu (TD-443). `None` = baris tidak ada.
+pub(super) async fn company_deleted(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT (deleted_at IS NOT NULL) AS "deleted!" FROM app.corporate_client WHERE id = $1 FOR SHARE"#,
+        client_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
 /// Pelaku transisi status invoice (STD-R `actor_type`/`actor_account_id`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::modules::corporate) enum InvoiceActor {

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_order_price_lock (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, service_name, partner_name, partner_service_price_id, partner_unit_price_idr, margin_rule_id, margin_type, margin_percent_bp, unit_margin_idr, unit_price_idr, min_participants, max_participants, billed_participants, subtotal_idr, tax_treatment, tax_rate_id, tax_rate_bp, tax_base_idr, tax_idr, partner_tax_idr, platform_tax_idr, total_idr) SELECT $1, $2, o.id, $3, now(), o.partner_service_offer_id, o.partner_id, 'Paket Lab Isolasi', 'Klinik Isolasi', $4, 100000, $5, 'percent', 1000, 10000, 110000, 1, 100, 10, 1100000, 'taxable', $6, 1100, 1100000, 121000, 110000, 11000, 1221000 FROM app.corporate_order o WHERE o.id = $7",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f90f028ab8b4835c9f7eca7db54771f89fe92afc14b7e7ca78c0ab412fafc211"
+}

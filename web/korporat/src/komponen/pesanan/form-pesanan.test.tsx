@@ -237,7 +237,7 @@ describe("FormPesanan", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Ringkasan pesanan" }));
   });
 
-  test("konfirmasi: tombol terkunci 'Memproses...' sehingga klik ganda hanya satu permintaan, lalu ke detail pesanan", async () => {
+  test("konfirmasi: tombol terkunci 'Memproses...' sehingga klik ganda hanya satu permintaan, lalu ke layar KR-24 pesanan dibuat (TD-382)", async () => {
     let selesai: (v: { ok: true; data: { pesanan: DetailPesanan; baru: boolean } }) => void = () => undefined;
     const konfirmasi = vi.fn(
       () => new Promise<{ ok: true; data: { pesanan: DetailPesanan; baru: boolean } }>((r) => { selesai = r; }),
@@ -261,6 +261,17 @@ describe("FormPesanan", () => {
     expect(konfirmasi).toHaveBeenCalledTimes(1);
     expect(tombol.textContent).toContain("Memproses...");
     selesai({ ok: true, data: { pesanan: detail(), baru: true } });
+    await waitFor(() => { expect(arahkan).toHaveBeenCalledWith(`/pesanan/${PESANAN}/dibuat`); });
+  });
+
+  test("kiriman ulang yang mengembalikan pesanan yang sama (200, KU-05) ke detail pesanan, bukan layar pesanan dibuat", async () => {
+    const arahkan = vi.fn();
+    const konfirmasi = vi.fn(() => ok({ pesanan: detail(), baru: false }));
+    render(<FormPesanan csrfToken="c" paketId={PAKET} arahkan={arahkan} klienKatalog={katalog()} klienPesanan={pesanan({ ringkas: () => ok(ringkasan()), konfirmasi })} />);
+    await isiJumlah("8");
+    fireEvent.click(await screen.findByRole("button", { name: "Lihat ringkasan" }));
+    await setujuiSyarat();
+    fireEvent.click(await screen.findByRole("button", { name: /Konfirmasi pesanan/ }));
     await waitFor(() => { expect(arahkan).toHaveBeenCalledWith(`/pesanan/${PESANAN}`); });
   });
 
@@ -281,7 +292,7 @@ describe("FormPesanan", () => {
     expect(screen.getByText("Rp1.332.000")).toBeTruthy();
     expect(arahkan).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Konfirmasi pesanan/ }));
-    await waitFor(() => { expect(arahkan).toHaveBeenCalledWith(`/pesanan/${PESANAN}`); });
+    await waitFor(() => { expect(arahkan).toHaveBeenCalledWith(`/pesanan/${PESANAN}/dibuat`); });
     expect(konfirmasi.mock.calls[1]?.[0]).toMatchObject({ quote_id: terbaru.quote_id, quote_version: terbaru.quote_version });
   });
 

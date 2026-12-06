@@ -1,0 +1,163 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name, i.corporate_order_id,\n                  l.description AS service_name, i.issued_at, i.issue_date, i.due_date, i.total_idr, s.status,\n                  r.invoice_number AS \"replaces_invoice_number?\"\n           FROM app.b2b_invoice i\n           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1\n           LEFT JOIN app.b2b_invoice r ON r.id = i.replaces_invoice_id AND r.corporate_client_id = i.corporate_client_id\n           WHERE i.corporate_client_id = $1\n             AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (i.issued_at, i.id) < ($2, $3))\n           ORDER BY i.issued_at DESC, i.id DESC\n           LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "invoice_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "invoice_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "company_legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "company_legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "corporate_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "service_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_line",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "issued_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "issued_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "issue_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "issue_date"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "due_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "due_date"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "total_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "replaces_invoice_number?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "invoice_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7a50ed839fe25a6dc36b50233f46d50408fa3e8c03fc0540fe7802430b260ac8"
+}

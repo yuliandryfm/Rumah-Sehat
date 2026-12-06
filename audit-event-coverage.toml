@@ -325,3 +325,13 @@ tests = [
   "apps/rs-backend/tests/corporate_order_confirm.rs::hr_quotes_then_confirms_one_order_with_locked_price_and_audit",
   "apps/rs-backend/tests/corporate_order_confirm.rs::finance_cancels_an_invoice_and_issues_a_replacement_keeping_the_original_immutable",
 ]
+
+# E-12 unduhan PDF invoice B2B oleh HR (CR-047 Paket 5b, US-1909 AC3, KEPUTUSAN-1372): dicatat sebelum berkas dikirim,
+# bertenant perusahaan, objek = ID invoice; tanpa nomor invoice, NPWP, nama, atau rekening. Invoice perusahaan lain atau
+# tidak ada = 404 tanpa event.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/billing/document.rs"
+codes = ["E12"]
+tests = [
+  "apps/rs-backend/tests/corporate_order_confirm.rs::hr_lists_opens_and_downloads_own_invoice_with_e12",
+]

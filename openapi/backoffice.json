@@ -3921,6 +3921,95 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-invoices": {
+      "get": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "Daftar invoice B2B semua perusahaan untuk Keuangan, terbaru dulu (TD-441): nomor, perusahaan (nama salinan saat\nterbit), paket, status UP-80 (Terbit yang melewati jatuh tempo tampil Lewat jatuh tempo), tanggal, total, dan nomor\ninvoice yang digantikan. Tanpa NPWP, alamat, rekening, dan peserta.",
+        "operationId": "corporate_invoice_list_backoffice",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar invoice.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeInvoiceListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/replacement": {
       "post": {
         "tags": [
@@ -4001,7 +4090,7 @@
             }
           },
           "409": {
-            "description": "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif.",
+            "description": "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6811,6 +6900,120 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "BackofficeInvoiceListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar invoice Keuangan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BackofficeInvoicePageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "BackofficeInvoicePageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackofficeInvoiceSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "BackofficeInvoiceSummaryDto": {
+        "type": "object",
+        "description": "Satu invoice di daftar Keuangan (lintas perusahaan). Tanpa NPWP, alamat, rekening, dan peserta.",
+        "required": [
+          "b2b_invoice_id",
+          "invoice_number",
+          "corporate_client_id",
+          "company_legal_name",
+          "corporate_order_id",
+          "service_name",
+          "status",
+          "issue_date",
+          "due_date",
+          "total_idr"
+        ],
+        "properties": {
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "company_legal_name": {
+            "type": "string",
+            "description": "Nama badan usaha perusahaan (salinan saat invoice terbit).",
+            "example": "PT Contoh Sejahtera"
+          },
+          "corporate_client_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8055"
+          },
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8056"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-20"
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "IV-261206-7K3QXP"
+          },
+          "issue_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "replaces_invoice_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor invoice yang digantikan bila ini invoice pengganti.",
+            "example": "IV-261205-AAAAAA"
+          },
+          "service_name": {
+            "type": "string",
+            "example": "Paket MCU dasar"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateInvoiceStatusDto",
+            "description": "Status: Terbit yang melewati jatuh tempo tampil `overdue` (US-1909 AC5)."
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 3052500
           }
         }
       },

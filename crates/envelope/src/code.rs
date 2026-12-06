@@ -307,6 +307,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Penagihan korporat belum aktif sehingga pesanan belum dapat dikonfirmasi. Hubungi kami",
     );
+    /// Invoice pengganti untuk perusahaan yang sudah dihapus lunak ditolak tanpa efek: invoice lama tidak dibatalkan
+    /// dan tetap berlaku (CR-047 Paket 5b, TD-443; keputusan orkestrator Q3 = A, KEPUTUSAN-1373).
+    pub const CORPORATE_INVOICE_COMPANY_DELETED: ResponseCode = ResponseCode::new(
+        "3125",
+        StatusCode::CONFLICT,
+        "Perusahaan sudah dihapus sehingga invoice tidak dapat diganti. Invoice lama tetap berlaku",
+    );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
         StatusCode::CONFLICT,
@@ -386,7 +393,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 35] = [
+    pub const MODULE: [ResponseCode; 36] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -411,6 +418,7 @@ pub mod codes {
         CORPORATE_ORDER_TAX_RATE_NOT_SET,
         CORPORATE_ORDER_QUOTE_CHANGED,
         CORPORATE_BILLING_INACTIVE,
+        CORPORATE_INVOICE_COMPANY_DELETED,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,

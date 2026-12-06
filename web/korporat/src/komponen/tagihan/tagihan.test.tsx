@@ -1,0 +1,375 @@
+import { RC } from "@rs/api-client";
+import type React from "react";
+import { amplop, amplopDaftar, amplopGalat } from "@rs/api-client/testing";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import axe from "axe-core";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { galat } from "../../lib/hr/klien.ts";
+import type { DetailPesanan, KlienPesanan } from "../../lib/pesanan/klien.ts";
+import {
+  buatKlienTagihan,
+  namaBerkasDari,
+  type BerkasInvoice,
+  type DetailInvoice,
+  type HalamanApi,
+  type KlienTagihan,
+  type RingkasanInvoice,
+} from "../../lib/tagihan/klien.ts";
+import { PENANDA_REKENING, TAMPILKAN_REKENING_LENGKAP, TEKS_PESANAN_DIBUAT, ruteInvoice, rujukanSah } from "../../lib/tagihan/model.ts";
+import { PesananDibuat } from "../pesanan/PesananDibuat.tsx";
+import { DaftarTagihan } from "./DaftarTagihan.tsx";
+import { DetailTagihan } from "./DetailTagihan.tsx";
+import { RekeningTujuan } from "./RekeningTujuan.tsx";
+
+beforeAll(() => {
+  document.documentElement.lang = "id";
+});
+afterEach(cleanup);
+
+async function pelanggaranA11y(wadah: HTMLElement): Promise<string[]> {
+  const hasil = await axe.run(wadah, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
+    rules: { "color-contrast": { enabled: false } },
+  });
+  return hasil.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+}
+
+const dalamMain = { wrapper: ({ children }: { children: React.ReactNode }) => <main>{children}</main> };
+
+const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
+const ID_LAMA = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a20";
+const PESANAN = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
+const NOMOR = "IV-261206-7K3QXP";
+const REKENING = "1234567890";
+
+const ringkasan = (o: Partial<RingkasanInvoice> = {}): RingkasanInvoice => ({
+  b2b_invoice_id: ID,
+  invoice_number: NOMOR,
+  corporate_order_id: PESANAN,
+  service_name: "Paket MCU dasar",
+  status: "issued",
+  issue_date: "2026-12-06",
+  due_date: "2026-12-20",
+  total_idr: 3_052_500,
+  replaces_invoice_number: null,
+  ...o,
+});
+
+const detail = (o: Partial<DetailInvoice> = {}): DetailInvoice => ({
+  b2b_invoice_id: ID,
+  invoice_number: NOMOR,
+  corporate_order_id: PESANAN,
+  status: "issued",
+  issued_at: "2026-12-06T03:00:00Z",
+  issue_date: "2026-12-06",
+  payment_term_days: 14,
+  due_date: "2026-12-20",
+  company: { legal_name: "PT Maju Bersama", npwp: "01.234.567.8-901.000", office_address: "Jl. Sudirman No. 1, Jakarta" },
+  lines: [{ line_no: 1, description: "Paket MCU dasar", quantity: 25, unit_price_idr: 110_000, amount_idr: 2_750_000 }],
+  subtotal_idr: 2_750_000,
+  tax_treatment: "taxable",
+  tax_rate_bp: 1_100,
+  tax_idr: 302_500,
+  total_idr: 3_052_500,
+  bank_account: { bank_name: "Bank Contoh", account_holder: "PT Ruang Sehat", account_number: REKENING },
+  replaces: null,
+  replaced_by: null,
+  ...o,
+});
+
+const halaman = (items: readonly RingkasanInvoice[], nextCursor: string | null = null): HalamanApi<RingkasanInvoice> => ({
+  items,
+  hasMore: nextCursor !== null,
+  nextCursor,
+});
+
+const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
+const gagal = (status: number, kode: string) => Promise.resolve(galat(status, amplopGalat(kode)));
+const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
+const klien = (o: Partial<KlienTagihan>): KlienTagihan => ({ daftar: tidakDipakai, detail: tidakDipakai, unduh: tidakDipakai, ...o });
+
+const json = (status: number, badan: unknown) =>
+  Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));
+
+describe("model dan klien tagihan", () => {
+  test("rujukan hanya UUID atau nomor IV-YYMMDD-XXXXXX huruf besar; rute di-encode", () => {
+    expect(rujukanSah(ID)).toBe(true);
+    expect(rujukanSah(NOMOR)).toBe(true);
+    for (const salah of [NOMOR.toLowerCase(), "IV-261206-7K3QXI", "../pesanan", "", `${NOMOR}/document`, "IV-2612-ABCDEF"]) {
+      expect(rujukanSah(salah), salah).toBe(false);
+    }
+    expect(ruteInvoice(NOMOR)).toBe(`/tagihan/${NOMOR}`);
+    expect(ruteInvoice("a/../b")).toBe("/tagihan/a%2F..%2Fb");
+  });
+
+  test("rekening lengkap tampil (KEPUTUSAN-1392); peralihan ke penanda hanya satu nilai", () => {
+    expect(TAMPILKAN_REKENING_LENGKAP).toBe(true);
+    expect(PENANDA_REKENING).toBe("[rekening tujuan]");
+  });
+
+  test("nama berkas hanya dari Content-Disposition yang aman; selain itu nama bawaan", () => {
+    expect(namaBerkasDari(`attachment; filename="invoice-${NOMOR}.pdf"`, "x.pdf")).toBe(`invoice-${NOMOR}.pdf`);
+    expect(namaBerkasDari('attachment; filename="../../etc/passwd"', "x.pdf")).toBe("x.pdf");
+    expect(namaBerkasDari(null, "x.pdf")).toBe("x.pdf");
+  });
+
+  test("daftar, detail, dan unduh lewat BFF dengan token CSRF; unduhan mengembalikan PDF dan nama berkas", async () => {
+    const dipanggil: string[] = [];
+    const f = vi.fn((r: Request) => {
+      const u = new URL(r.url);
+      dipanggil.push(`${r.method} ${u.pathname}${u.search} csrf=${r.headers.get("x-csrf-token") ?? "-"}`);
+      if (u.pathname.endsWith("/document")) {
+        return Promise.resolve(
+          new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+            status: 200,
+            headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename="invoice-${NOMOR}.pdf"` },
+          }),
+        );
+      }
+      if (u.pathname.endsWith("/invoices")) return json(200, amplopDaftar([ringkasan()], { has_more: true, next_cursor: "k2" }));
+      return json(200, amplop(detail()));
+    });
+    const k = buatKlienTagihan("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const h = await k.daftar();
+    expect(h.ok && h.data).toEqual({ items: [ringkasan()], hasMore: true, nextCursor: "k2" });
+    await k.daftar("k2");
+    const d = await k.detail(NOMOR);
+    expect(d.ok && d.data.invoice_number).toBe(NOMOR);
+    const u = await k.unduh(ID);
+    expect(u.ok && u.data.namaBerkas).toBe(`invoice-${NOMOR}.pdf`);
+    expect(u.ok && (await u.data.isi.arrayBuffer()).byteLength).toBe(4);
+    expect(dipanggil).toEqual([
+      "GET /bff/v1/corporate/invoices?limit=20 csrf=c",
+      "GET /bff/v1/corporate/invoices?limit=20&cursor=k2 csrf=c",
+      `GET /bff/v1/corporate/invoices/${NOMOR} csrf=c`,
+      `GET /bff/v1/corporate/invoices/${ID}/document csrf=c`,
+    ]);
+  });
+
+  test("negatif: unduhan 404, 403, bukan PDF, dan galat jaringan menjadi galat terkendali tanpa berkas", async () => {
+    const opsi = (f: () => Promise<Response>) => ({ fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    expect(
+      await buatKlienTagihan(
+        "c",
+        opsi(() => json(404, amplopGalat(RC.tidakDitemukan))),
+      ).unduh(ID),
+    ).toMatchObject({
+      ok: false,
+      status: 404,
+      kode: RC.tidakDitemukan,
+    });
+    expect(
+      await buatKlienTagihan(
+        "c",
+        opsi(() => json(403, amplopGalat(RC.tidakDiizinkan))),
+      ).unduh(ID),
+    ).toMatchObject({ ok: false, status: 403 });
+    expect(
+      await buatKlienTagihan(
+        "c",
+        opsi(() => Promise.resolve(new Response("<html>", { status: 200, headers: { "content-type": "text/html" } }))),
+      ).unduh(ID),
+    ).toMatchObject({ ok: false, status: 502 });
+    expect(
+      await buatKlienTagihan(
+        "c",
+        opsi(() => Promise.reject(new Error("x"))),
+      ).unduh(ID),
+    ).toMatchObject({ ok: false, status: 503 });
+    expect(
+      await buatKlienTagihan(
+        "c",
+        opsi(() => json(404, amplopGalat(RC.tidakDitemukan))),
+      ).detail(NOMOR),
+    ).toMatchObject({ ok: false, status: 404 });
+  });
+});
+
+describe("DaftarTagihan", () => {
+  test("nomor, paket, tanggal, jatuh tempo, total, dan status bersimbol termasuk Lewat jatuh tempo dan rujukan pengganti", async () => {
+    const { container } = render(
+      <DaftarTagihan
+        csrfToken="c"
+        klien={klien({
+          daftar: () =>
+            ok(
+              halaman([
+                ringkasan({ status: "overdue" }),
+                ringkasan({ b2b_invoice_id: ID_LAMA, invoice_number: "IV-261207-AAAAAA", replaces_invoice_number: NOMOR }),
+              ]),
+            ),
+        })}
+      />,
+      dalamMain,
+    );
+    const tabel = await screen.findByRole("table");
+    const baris = within(tabel).getAllByRole("row");
+    expect(baris).toHaveLength(3);
+    const pertama = baris[1];
+    expect(pertama?.textContent).toContain("Lewat jatuh tempo");
+    expect(pertama?.textContent).toContain("6 Desember 2026");
+    expect(pertama?.textContent).toContain("20 Desember 2026");
+    expect(pertama?.textContent).toContain("Rp3.052.500");
+    expect(within(tabel).getByRole("link", { name: NOMOR }).getAttribute("href")).toBe(`/tagihan/${ID}`);
+    expect(baris[2]?.textContent).toContain(`(pengganti ${NOMOR})`);
+    expect(baris[2]?.textContent).toContain("Terbit");
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("kosong: 'Belum ada invoice'; muat lebih banyak memakai cursor", async () => {
+    render(<DaftarTagihan csrfToken="c" klien={klien({ daftar: () => ok(halaman([])) })} />, dalamMain);
+    expect(await screen.findByRole("heading", { name: "Belum ada invoice" })).toBeTruthy();
+    cleanup();
+    const daftar = vi
+      .fn()
+      .mockReturnValueOnce(ok(halaman([ringkasan()], "k2")))
+      .mockReturnValueOnce(ok(halaman([ringkasan({ b2b_invoice_id: ID_LAMA, invoice_number: "IV-261201-BBBBBB" })])));
+    render(<DaftarTagihan csrfToken="c" klien={klien({ daftar })} />, dalamMain);
+    fireEvent.click(await screen.findByRole("button", { name: "Muat lebih banyak" }));
+    expect(await screen.findByText("IV-261201-BBBBBB")).toBeTruthy();
+    expect(daftar).toHaveBeenLastCalledWith("k2");
+    expect(screen.queryByRole("button", { name: "Muat lebih banyak" })).toBeNull();
+  });
+
+  test("negatif: perusahaan belum Aktif (403) tampil sebagai layar akses, tanpa tabel", async () => {
+    render(<DaftarTagihan csrfToken="c" klien={klien({ daftar: () => gagal(403, RC.tidakDiizinkan) })} />, dalamMain);
+    expect(await screen.findByRole("heading", { level: 1, name: "Menu ini belum dapat dipakai" })).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+});
+
+describe("DetailTagihan", () => {
+  test("semua isian US-1909 AC1: nomor, perusahaan, paket, harga per satuan, jumlah, pajak, total, tanggal, jatuh tempo, rekening", async () => {
+    const { container } = render(<DetailTagihan csrfToken="c" rujukan={NOMOR} klien={klien({ detail: () => ok(detail()) })} />, dalamMain);
+    expect(await screen.findByRole("heading", { level: 1, name: `Invoice ${NOMOR}` })).toBeTruthy();
+    const teks = document.body.textContent;
+    for (const s of [
+      "Terbit",
+      "6 Desember 2026",
+      "20 Desember 2026 (14 hari kalender)",
+      "PT Maju Bersama",
+      "01.234.567.8-901.000",
+      "Jl. Sudirman No. 1, Jakarta",
+      "Paket MCU dasar",
+      "25",
+      "Rp110.000",
+      "Rp2.750.000",
+      "Pajak PPN (11%)",
+      "Rp302.500",
+      "Rp3.052.500",
+      "Bank Contoh",
+      "PT Ruang Sehat",
+      REKENING,
+    ]) {
+      expect(teks, s).toContain(s);
+    }
+    expect(screen.getByRole("link", { name: "Lihat pesanan" }).getAttribute("href")).toBe(`/pesanan/${PESANAN}`);
+    // Baris invoice tidak menyebut peserta dan tidak ada margin (AB-87, AB-13).
+    expect(teks).not.toMatch(/margin|@/i);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("Lewat jatuh tempo tampil sebagai status saja, tanpa sanksi yang dikarang (PT-63)", async () => {
+    render(<DetailTagihan csrfToken="c" rujukan={ID} klien={klien({ detail: () => ok(detail({ status: "overdue" })) })} />, dalamMain);
+    expect(await screen.findByText("Lewat jatuh tempo")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/denda|sanksi|dibatalkan otomatis/i);
+  });
+
+  test("invoice Dibatalkan menaut ke penggantinya; pengganti menaut ke invoice yang digantikan", async () => {
+    render(
+      <DetailTagihan
+        csrfToken="c"
+        rujukan={ID_LAMA}
+        klien={klien({ detail: () => ok(detail({ status: "cancelled", replaced_by: { b2b_invoice_id: ID, invoice_number: "IV-261207-CCCCCC" } })) })}
+      />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Invoice ini sudah dibatalkan")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "IV-261207-CCCCCC" }).getAttribute("href")).toBe(`/tagihan/${ID}`);
+    cleanup();
+    render(
+      <DetailTagihan
+        csrfToken="c"
+        rujukan={ID}
+        klien={klien({ detail: () => ok(detail({ replaces: { b2b_invoice_id: ID_LAMA, invoice_number: "IV-261201-DDDDDD" } })) })}
+      />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Menggantikan invoice")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "IV-261201-DDDDDD" }).getAttribute("href")).toBe(`/tagihan/${ID_LAMA}`);
+  });
+
+  test("unduh: satu permintaan dengan ID invoice, berkas diserahkan untuk disimpan; galat unduh tampil tanpa berkas", async () => {
+    const berkas: BerkasInvoice = { isi: new Blob(["%PDF"]), namaBerkas: `invoice-${NOMOR}.pdf` };
+    const unduh = vi.fn().mockReturnValueOnce(ok(berkas)).mockReturnValueOnce(gagal(503, "9003"));
+    const simpan = vi.fn();
+    render(<DetailTagihan csrfToken="c" rujukan={NOMOR} simpan={simpan} klien={klien({ detail: () => ok(detail()), unduh })} />, dalamMain);
+    fireEvent.click(await screen.findByRole("button", { name: "Unduh invoice (PDF)" }));
+    await waitFor(() => {
+      expect(simpan).toHaveBeenCalledWith(berkas);
+    });
+    expect(unduh).toHaveBeenCalledWith(ID);
+    fireEvent.click(screen.getByRole("button", { name: "Unduh invoice (PDF)" }));
+    expect(await screen.findByText("Invoice tidak dapat diunduh")).toBeTruthy();
+    expect(simpan).toHaveBeenCalledTimes(1);
+  });
+
+  test("negatif isolasi: invoice perusahaan lain (404) tampil 'Data tidak ditemukan' tanpa isi invoice dan tanpa tombol unduh", async () => {
+    render(<DetailTagihan csrfToken="c" rujukan={NOMOR} klien={klien({ detail: () => gagal(404, RC.tidakDitemukan) })} />, dalamMain);
+    expect(await screen.findByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Unduh/ })).toBeNull();
+    expect(document.body.textContent).not.toContain(NOMOR);
+  });
+
+  test("rekening: penanda saja bila peralihan dimatikan, tanpa nomor rekening", () => {
+    render(<RekeningTujuan rekening={detail().bank_account} lengkap={false} />);
+    expect(screen.getByText(PENANDA_REKENING)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(REKENING);
+  });
+});
+
+describe("PesananDibuat (KR-24)", () => {
+  const pesanan = (o: Partial<DetailPesanan> = {}): DetailPesanan => ({
+    corporate_order_id: PESANAN,
+    created_at: "2026-12-06T03:00:00Z",
+    status: "awaiting_payment",
+    service_name: "Paket MCU dasar",
+    package_kind: "mass_mcu",
+    partner_name: "Klinik Sehat Sentosa",
+    location_kind: "partner_site",
+    participant_count: 25,
+    onsite_address: null,
+    status_history: [{ status: "awaiting_payment", changed_at: "2026-12-06T03:00:00Z" }],
+    invoice: { b2b_invoice_id: ID, invoice_number: NOMOR, status: "issued", issue_date: "2026-12-06", due_date: "2026-12-20", total_idr: 3_052_500 },
+    ...o,
+  });
+  const klienPesanan = (detail: KlienPesanan["detail"]): KlienPesanan => ({
+    daftar: tidakDipakai,
+    detail,
+    ringkas: tidakDipakai,
+    konfirmasi: tidakDipakai,
+  });
+
+  test("status pesanan, invoice, langkah berikutnya, dan tombol Lihat invoice / Unggah peserta / Pesan lagi", async () => {
+    const { container } = render(<PesananDibuat csrfToken="c" id={PESANAN} klien={klienPesanan(() => ok(pesanan()))} />, dalamMain);
+    expect(await screen.findByRole("heading", { level: 1, name: TEKS_PESANAN_DIBUAT.judul })).toBeTruthy();
+    const teks = document.body.textContent;
+    for (const s of ["Menunggu pembayaran", NOMOR, "Terbit", "20 Desember 2026", "Rp3.052.500", ...TEKS_PESANAN_DIBUAT.langkah]) {
+      expect(teks, s).toContain(s);
+    }
+    expect(screen.getByRole("link", { name: "Lihat invoice" }).getAttribute("href")).toBe(`/tagihan/${ID}`);
+    expect(screen.getByRole("link", { name: "Pesan lagi" }).getAttribute("href")).toBe("/katalog");
+    // Unggah peserta belum punya halaman (US-1907): nonaktif bertuliskan "segera hadir", bukan tautan.
+    const unggah = screen.getByRole("button", { name: "Unggah peserta" });
+    expect((unggah as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("link", { name: "Unggah peserta" })).toBeNull();
+    expect(teks).toContain("segera hadir");
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("negatif: pesanan perusahaan lain (404) tampil 'Data tidak ditemukan' tanpa data invoice", async () => {
+    render(<PesananDibuat csrfToken="c" id={PESANAN} klien={klienPesanan(() => gagal(404, RC.tidakDitemukan))} />, dalamMain);
+    expect(await screen.findByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Lihat invoice" })).toBeNull();
+  });
+});

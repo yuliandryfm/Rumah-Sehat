@@ -79,6 +79,9 @@ export const teksJumlahPeserta = (n: number): string => `${String(n)} orang`;
 /** Rute detail pesanan; ID di-encode supaya tidak pernah membentuk jalur lain. */
 export const rutePesanan = (id: string): string => `/pesanan/${encodeURIComponent(id)}`;
 
+/** Rute layar KR-24 "Pesanan dibuat dan invoice terbit" setelah konfirmasi sukses (TD-382). */
+export const rutePesananDibuat = (id: string): string => `${rutePesanan(id)}/dibuat`;
+
 /** Rute formulir pesanan untuk satu paket katalog (KR-22); ID di-encode. */
 export const ruteBuatPesanan = (paketId: string): string => `/pesanan/baru?paket=${encodeURIComponent(paketId)}`;
 

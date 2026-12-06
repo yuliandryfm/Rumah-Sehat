@@ -35,6 +35,7 @@ export const RC = {
   pesananTarifPajakBelumDiatur: "3122",
   pesananRingkasanBerubah: "3123",
   penagihanBelumAktif: "3124",
+  invoicePerusahaanDihapus: "3125",
   kunciIdempotensiDipakai: "3006",
   nikTerpakai: "3203",
   sudahDiputuskan: "3204",
