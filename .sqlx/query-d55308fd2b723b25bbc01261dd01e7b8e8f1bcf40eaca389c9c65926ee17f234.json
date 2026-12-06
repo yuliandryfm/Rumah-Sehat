@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM app.idp_phone_pending WHERE intent_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d55308fd2b723b25bbc01261dd01e7b8e8f1bcf40eaca389c9c65926ee17f234"
+}

@@ -609,6 +609,84 @@ pub(super) async fn abandon_pending_account(
     Ok(n == 1)
 }
 
+/// CR-048 B48-T5 (KEPUTUSAN-1352): sisipkan penyangga nomor terenkripsi untuk niat `create_user` (transaksi pendaftaran).
+pub(super) async fn insert_phone_pending(
+    conn: &mut PgConnection,
+    intent_id: Uuid,
+    sealed: &super::phone_pending::SealedPhone,
+    expires_at: OffsetDateTime,
+) -> Result<(), RepoError> {
+    sqlx::query!(
+        "INSERT INTO app.idp_phone_pending (id, intent_id, ciphertext, key_version, expires_at) \
+         VALUES ($1, $2, $3, $4, $5)",
+        foundation::new_id(),
+        intent_id,
+        sealed.ciphertext.expose(),
+        sealed.key_version,
+        expires_at,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    Ok(())
+}
+
+/// Penyangga nomor niat yang belum kedaluwarsa menurut jam aplikasi (KEPUTUSAN-131); `None` bila tidak ada.
+pub(super) async fn load_phone_pending(
+    conn: &mut PgConnection,
+    intent_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<Option<super::phone_pending::SealedPhone>, RepoError> {
+    let row = sqlx::query!(
+        "SELECT ciphertext, key_version FROM app.idp_phone_pending WHERE intent_id = $1 AND expires_at > $2",
+        intent_id,
+        now,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    Ok(row.map(|r| super::phone_pending::SealedPhone {
+        ciphertext: foundation::Sensitive::new(r.ciphertext),
+        key_version: r.key_version,
+    }))
+}
+
+/// Hapus penyangga nomor niat (sesudah dipakai atau saat niat berakhir). Jumlah baris terhapus.
+pub(super) async fn delete_phone_pending(
+    conn: &mut PgConnection,
+    intent_id: Uuid,
+) -> Result<u64, RepoError> {
+    Ok(sqlx::query!(
+        "DELETE FROM app.idp_phone_pending WHERE intent_id = $1",
+        intent_id,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected())
+}
+
+/// Penyapu bertahap (ADR-032 butir 12 bagian 1): hapus paling banyak `limit` baris yang kedaluwarsa menurut jam
+/// aplikasi. Tanpa `FOR UPDATE SKIP LOCKED`: itu menuntut hak UPDATE yang sengaja tidak diberikan (KEPUTUSAN-1352);
+/// dua worker yang menyapu bersamaan hanya saling menunggu sebentar lalu menghapus sisa. Jumlah baris terhapus.
+pub(super) async fn delete_expired_phone_pending(
+    conn: &mut PgConnection,
+    now: OffsetDateTime,
+    limit: i64,
+) -> Result<u64, RepoError> {
+    Ok(sqlx::query!(
+        "DELETE FROM app.idp_phone_pending WHERE id IN ( \
+           SELECT id FROM app.idp_phone_pending WHERE expires_at <= $1 \
+            ORDER BY expires_at LIMIT $2)",
+        now,
+        limit,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected())
+}
+
 /// Isi event riwayat selain status.
 #[derive(Debug, Clone)]
 pub(super) struct IntentEventDetails {

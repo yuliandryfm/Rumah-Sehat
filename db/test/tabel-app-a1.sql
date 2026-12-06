@@ -124,6 +124,29 @@ SELECT pg_temp.uji_nol('A32-T14 tiket penerimaan reset: index persis pk, uq inte
           SELECT 1 FROM pg_constraint WHERE conrelid = 'app.idp_wa_reset_admission'::regclass AND contype = 'f'
              AND conname = 'fk_idp_reset_admission_intent_id'
              AND pg_get_constraintdef(oid) = 'FOREIGN KEY (intent_id) REFERENCES app.idp_provisioning_intent(id)')));
+-- CR-048 B48-T5 (migrasi 20261206900000, KEPUTUSAN-1350..1352): penyangga nomor WhatsApp belum terverifikasi (O).
+SELECT pg_temp.uji_nol('B48-T5 idp_phone_pending: komentar kelas O modul identitas, hak persis rs_app S,I,D (tanpa UPDATE), tanpa trigger',
+  ARRAY(SELECT x FROM (
+    SELECT 'komentar: ' || coalesce(obj_description('app.idp_phone_pending'::regclass, 'pg_class'), '<tidak ada>') AS x
+     WHERE obj_description('app.idp_phone_pending'::regclass, 'pg_class') IS DISTINCT FROM 'class:O module:identitas'
+    UNION ALL
+    SELECT 'hak: ' || coalesce(string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type, ',' ORDER BY pg_get_userbyid(a.grantee) || ':' || a.privilege_type), '<kosong>')
+      FROM pg_class c, aclexplode(c.relacl) a
+     WHERE c.oid = 'app.idp_phone_pending'::regclass AND a.grantee <> c.relowner
+    HAVING coalesce(string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type, ',' ORDER BY pg_get_userbyid(a.grantee) || ':' || a.privilege_type), '') <> 'rs_app:DELETE,rs_app:INSERT,rs_app:SELECT'
+    UNION ALL
+    SELECT 'trigger: ' || string_agg(tgname::text, ',') FROM pg_trigger
+     WHERE tgrelid = 'app.idp_phone_pending'::regclass AND NOT tgisinternal HAVING count(*) > 0) q));
+SELECT pg_temp.uji_nol('B48-T5 idp_phone_pending: index persis pk, uq intent_id, ix expires_at; FK intent_id ke niat',
+  ARRAY(SELECT pg_temp.uji_indeks('app.idp_phone_pending', ARRAY[
+    'CREATE UNIQUE INDEX pk_idp_phone_pending ON app.idp_phone_pending USING btree (id)',
+    'CREATE UNIQUE INDEX uq_idp_phone_pending_intent_id ON app.idp_phone_pending USING btree (intent_id)',
+    'CREATE INDEX ix_idp_phone_pending_expires_at ON app.idp_phone_pending USING btree (expires_at)'])
+        UNION ALL
+        SELECT 'FK tidak sesuai' WHERE NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conrelid = 'app.idp_phone_pending'::regclass AND contype = 'f'
+             AND conname = 'fk_idp_phone_pending_intent_id'
+             AND pg_get_constraintdef(oid) = 'FOREIGN KEY (intent_id) REFERENCES app.idp_provisioning_intent(id)')));
 SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent_status_event: index persis pk, uq (niat, versi), uq (niat, versi, to_status)',
   ARRAY(SELECT pg_temp.uji_indeks('app.idp_provisioning_intent_status_event', ARRAY[
     'CREATE UNIQUE INDEX pk_idp_provisioning_intent_status_event ON app.idp_provisioning_intent_status_event USING btree (id)',
@@ -541,6 +564,36 @@ SELECT pg_temp.uji_tolak('A32-T14 NEG tiket dimundurkan (UPDATE, pemilik; trigge
 SELECT pg_temp.uji_tolak('A32-T14 NEG tiket dihapus (DELETE, pemilik)', 'rs_migration',
   $q$DELETE FROM app.idp_wa_reset_admission$q$,
   '42501', 'immutable_violation');
+-- CR-048 B48-T5 (KEPUTUSAN-1352): penyangga nomor. api menyisipkan, worker membaca dan menghapus; tidak ada UPDATE
+-- untuk siapa pun selain pemilik; bentuk ciphertext Transit, versi kunci, dan masa berlaku dijaga CHECK.
+SELECT pg_temp.uji_boleh('B48-T5 rs_api menyisipkan penyangga nomor niat b001', 'rs_api',
+  $q$INSERT INTO app.idp_phone_pending (id, intent_id, ciphertext, key_version, expires_at) VALUES ('00000000-0000-7000-8000-00000000e001', '00000000-0000-7000-8000-00000000b001', 'vault:v1:c2ludGV0aXM=', 1, now() + interval '48 hours')$q$, 1);
+SELECT pg_temp.uji_tolak('B48-T5 NEG penyangga kedua untuk niat yang sama (23505)', 'rs_api',
+  $q$INSERT INTO app.idp_phone_pending (id, intent_id, ciphertext, key_version, expires_at) VALUES ('00000000-0000-7000-8000-00000000e002', '00000000-0000-7000-8000-00000000b001', 'vault:v1:eA==', 1, now() + interval '48 hours')$q$,
+  '23505', 'uq_idp_phone_pending_intent_id');
+SELECT pg_temp.uji_tolak('B48-T5 NEG niat tidak dikenal (23503)', 'rs_api',
+  $q$INSERT INTO app.idp_phone_pending (id, intent_id, ciphertext, key_version, expires_at) VALUES ('00000000-0000-7000-8000-00000000e003', '00000000-0000-7000-8000-00000000efff', 'vault:v1:eA==', 1, now() + interval '48 hours')$q$,
+  '23503', 'fk_idp_phone_pending_intent_id');
+SELECT pg_temp.uji_tolak('B48-T5 NEG nomor terbuka, bukan ciphertext Transit (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_phone_pending (id, intent_id, ciphertext, key_version, expires_at) VALUES ('00000000-0000-7000-8000-00000000e004', '00000000-0000-7000-8000-00000000b002', '+6281200000000', 1, now() + interval '48 hours')$q$,
+  '23514', 'ck_idp_phone_pending_ciphertext');
+SELECT pg_temp.uji_tolak('B48-T5 NEG versi kunci 0 (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_phone_pending (id, intent_id, ciphertext, key_version, expires_at) VALUES ('00000000-0000-7000-8000-00000000e005', '00000000-0000-7000-8000-00000000b002', 'vault:v1:eA==', 0, now() + interval '48 hours')$q$,
+  '23514', 'ck_idp_phone_pending_key_version');
+SELECT pg_temp.uji_tolak('B48-T5 NEG kedaluwarsa tidak sesudah dibuat (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_phone_pending (id, intent_id, ciphertext, key_version, expires_at) VALUES ('00000000-0000-7000-8000-00000000e006', '00000000-0000-7000-8000-00000000b002', 'vault:v1:eA==', 1, now())$q$,
+  '23514', 'ck_idp_phone_pending_expires_at');
+SELECT pg_temp.uji_tolak('B48-T5 NEG rs_api mengubah penyangga (tanpa hak UPDATE)', 'rs_api',
+  $q$UPDATE app.idp_phone_pending SET expires_at = now() + interval '30 days'$q$,
+  '42501', 'permission denied');
+SELECT pg_temp.uji_tolak('B48-T5 NEG rs_worker mengubah penyangga (tanpa hak UPDATE)', 'rs_worker',
+  $q$UPDATE app.idp_phone_pending SET intent_id = '00000000-0000-7000-8000-00000000b002'$q$,
+  '42501', 'permission denied');
+SELECT pg_temp.uji_tolak('B48-T5 NEG pekerja privasi membaca penyangga (tanpa hak)', 'rs_privacy_worker_login',
+  $q$SELECT count(*) FROM app.idp_phone_pending$q$,
+  '42501', 'permission denied');
+SELECT pg_temp.uji_boleh('B48-T5 rs_worker menghapus penyangga sesudah dipakai', 'rs_worker',
+  $q$DELETE FROM app.idp_phone_pending WHERE intent_id = '00000000-0000-7000-8000-00000000b001'$q$, 1);
 ROLLBACK;
 
 DO $$
@@ -548,7 +601,8 @@ BEGIN
   IF EXISTS (SELECT 1 FROM app.account) OR EXISTS (SELECT 1 FROM app.rs_admin_role) OR EXISTS (SELECT 1 FROM app.session_revocation)
      OR EXISTS (SELECT 1 FROM app.idp_event_cursor) OR EXISTS (SELECT 1 FROM app.idp_event_receipt)
      OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent) OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event)
-     OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_state) OR EXISTS (SELECT 1 FROM app.idp_wa_reset_admission) THEN
+     OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_state) OR EXISTS (SELECT 1 FROM app.idp_wa_reset_admission)
+     OR EXISTS (SELECT 1 FROM app.idp_phone_pending) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a1: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a1: tidak ada data uji tersisa (ROLLBACK)';

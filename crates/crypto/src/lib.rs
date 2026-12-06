@@ -8,6 +8,8 @@
 //!   (KEPUTUSAN-79, KEPUTUSAN-106, skema fisik §7.3). Bahan kunci DEK tidak keluar dari crate ini.
 //! - Baris `data_key` di database aplikasi ([`insert_data_key`], [`load_data_key`]; F1-T60) dan keyring
 //!   yang dapat dipakai sebagai objek trait ([`DataKeyring`]) oleh service modul bisnis.
+//! - Enkripsi langsung Transit dengan kunci turunan untuk data penyangga berumur pendek ([`TransitCipher`],
+//!   CR-048 B48-T5, pengecualian ADR-013 per ADR-032 butir 12).
 //! - Blind index NIK HMAC-SHA256 dengan kunci berversi dari OpenBao KV (skema fisik §7.2).
 //! - Pembacaan rahasia OpenBao KV v2 untuk kredensial pihak ketiga ([`read_kv_secret`], F1-T36) dan
 //!   penyedia kripto TLS rustls berbasis aws-lc-rs ([`tls_crypto_provider`], F1-T36).
@@ -30,6 +32,7 @@ mod store;
 pub mod test_keys;
 mod tls;
 mod transit;
+mod transit_cipher;
 
 pub use blind_index::{
     BLIND_INDEX_KEY_LEN, BLIND_INDEX_LEN, BlindIndex, InvalidNik, NIK_BIDX_LABEL_V1, NIK_DIGITS,
@@ -57,3 +60,4 @@ pub use primitives::{
 pub use store::{insert_data_key, load_data_key};
 pub use tls::tls_crypto_provider;
 pub use transit::{GeneratedDek, KEK_REF_SCHEME, KeyEncryptionKey, TransitConfig, TransitKek};
+pub use transit_cipher::{MAX_CONTEXT_LEN, MAX_PLAINTEXT_LEN, TransitCipher, TransitCiphertext};

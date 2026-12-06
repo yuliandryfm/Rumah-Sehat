@@ -251,6 +251,11 @@ fn run_audit_relay(config: AuditRelayConfig) -> ExitCode {
 /// Batas waktu satu permintaan ke OpenBao saat memuat kredensial SES.
 const OPENBAO_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Batas waktu seluruh panggilan `encrypt` nomor WhatsApp di transaksi pendaftaran pasien (CR-048 B48-T5, catatan
+/// review 1): koneksi database dan kunci baris akun baru tertahan selama panggilan, jadi lebih ketat dari
+/// [`OPENBAO_TIMEOUT`]. Lewat batas = pendaftaran `503` dan transaksi dibatalkan.
+const PHONE_SEAL_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// `email-relay` (F1-T36, ADR-026): memuat sertifikat TLS relay dan kunci akses SES dari OpenBao KV saat start
 /// (rotasi kunci = restart proses), lalu melayani SMTP sampai SIGINT/SIGTERM. Galat start keluar dengan kode
 /// gagal tanpa mencetak nilai rahasia.
@@ -888,6 +893,30 @@ async fn idp_worker(
     .map_err(|_| "idp_worker_config")?;
     let worker =
         IdpWorker::new(pool, clock, Arc::clone(&admin), jobs).map_err(|_| "idp_worker_config")?;
+    // CR-048 B48-T5 (KEPUTUSAN-1351): pembuka nomor penyangga pendaftaran pasien; token worker hanya `decrypt`
+    // kunci `idp-phone`. Dekripsi butuh ciphertext sungguhan, jadi tidak diperiksa saat start: hak yang salah
+    // terlihat sebagai job `idp_create_user` yang dicoba ulang (`phone_open`).
+    let worker = match cfg.secrets.as_ref() {
+        Some(s)
+            if cfg
+                .realms
+                .realms()
+                .contains(&crate::modules::identity::api::IdpRealm::Pasien) =>
+        {
+            let opener = crate::modules::identity::api::TransitPhoneCrypto::new(
+                &crypto::OpenBaoConfig {
+                    address: s.openbao_addr.clone(),
+                    token: s.openbao_token.clone(),
+                    timeout: cfg.timeout(),
+                },
+                s.phone_transit_mount.clone(),
+                s.phone_transit_key.clone(),
+            )
+            .map_err(|_| "idp_worker_phone_transit")?;
+            worker.with_phone_opener(Arc::new(opener))
+        }
+        _ => worker,
+    };
     tracing::info!(realms = cfg.realms.realms().len(), "idp_worker_starting");
     Ok(Some((worker, admin)))
 }
@@ -1129,11 +1158,19 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         config.complaint_limits,
         config.complaint_partner_forwarding,
     ));
-    let state = state.with_patient_registration_guard(PatientRegistrationGuard::with_settings(
-        config.patient_rate,
-        Some(rate_valkey),
-        Some(email_quota),
-    ));
+    // CR-048 B48-T5 (KEPUTUSAN-1351): nomor WhatsApp pendaftaran dienkripsi Transit `idp-phone` (token api hanya
+    // `encrypt`); diperiksa saat start, gagal = start gagal (nomor wajib, pendaftaran tanpa penyangga tidak mungkin).
+    let phone_sealer = patient_phone_sealer(&config.identity_keys)
+        .await
+        .map_err(setup_failed)?;
+    let state = state.with_patient_registration_guard(
+        PatientRegistrationGuard::with_settings(
+            config.patient_rate,
+            Some(rate_valkey),
+            Some(email_quota),
+        )
+        .with_phone_sealer(phone_sealer),
+    );
     let state = state.with_admin_accounts(admin_accounts);
     // CR-047 Paket 5a (KEPUTUSAN-1321): tanpa rekening tujuan penagihan korporat tidak aktif. Hanya status dan jangka
     // yang dicatat, tidak pernah nilai rekening.
@@ -1181,6 +1218,29 @@ async fn probe_transit<K: KeyEncryptionKey>(kek: &K) -> Result<(), ()> {
     } else {
         Err(())
     }
+}
+
+/// CR-048 B48-T5: enkripsi nomor WhatsApp pendaftaran pasien (OpenBao Transit, kunci turunan, context = ID niat).
+/// Galat dikembalikan sebagai nama bagian saja.
+async fn patient_phone_sealer(
+    keys: &crate::config::IdentityKeysConfig,
+) -> Result<Arc<dyn crate::modules::identity::api::PhoneSealer>, &'static str> {
+    let openbao = crypto::OpenBaoConfig {
+        address: keys.openbao_addr.clone(),
+        token: keys.openbao_token.clone(),
+        timeout: PHONE_SEAL_TIMEOUT,
+    };
+    let sealer = crate::modules::identity::api::TransitPhoneCrypto::new(
+        &openbao,
+        keys.transit_mount.clone(),
+        keys.phone_transit_key.clone(),
+    )
+    .map_err(|_| "openbao_phone_transit")?;
+    sealer
+        .probe_encrypt()
+        .await
+        .map_err(|_| "openbao_phone_transit_probe")?;
+    Ok(Arc::new(sealer))
 }
 
 /// F1-T61 (KEPUTUSAN-293): keyring DEK lewat OpenBao Transit dan kunci blind index NIK dari OpenBao KV,

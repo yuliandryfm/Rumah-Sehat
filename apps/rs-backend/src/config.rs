@@ -136,6 +136,9 @@ pub struct IdentityKeysConfig {
     pub dek_cache_ttl: DekCacheTtl,
     /// `API_DEK_CACHE_CAPACITY` (1..=100000): jumlah DEK maksimum di cache. Wajib eksplisit.
     pub dek_cache_capacity: DekCacheCapacity,
+    /// `IDP_PHONE_TRANSIT_KEY` (bawaan `idp-phone`, CR-048 B48-T5, KEPUTUSAN-1351): kunci Transit turunan penyangga
+    /// nomor WhatsApp pendaftaran, di mount `API_DEK_TRANSIT_MOUNT`. Token api hanya berhak `encrypt`.
+    pub phone_transit_key: String,
 }
 
 /// Umur cache DEK dalam detik `1..=3600`; di luar rentang = tidak valid.
@@ -244,6 +247,10 @@ impl ApiConfig {
                 blind_index_kv_path: env.required("NIK_BLIND_INDEX_KV_PATH")?,
                 dek_cache_ttl: env.required("API_DEK_CACHE_TTL_SECONDS")?,
                 dek_cache_capacity: env.required("API_DEK_CACHE_CAPACITY")?,
+                phone_transit_key: env.optional_or(
+                    "IDP_PHONE_TRANSIT_KEY",
+                    crate::modules::identity::api::DEFAULT_PHONE_TRANSIT_KEY.to_string(),
+                )?,
             },
             files: FileStorageConfig::load_for(env, deploy_env_to_deployment(deploy_env))?,
             pdf_inspector: load_pdf_inspector(env)?,

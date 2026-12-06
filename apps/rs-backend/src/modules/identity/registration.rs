@@ -41,6 +41,7 @@ use super::idp_service::{
     register_pending_account,
 };
 use super::notice::enqueue_exists_notice;
+use super::phone_pending::{PHONE_PENDING_TTL, PhoneSealer};
 use super::quota::{EmailQuota, NoticeKind};
 use super::rate::{DistributedLimiter, RateLimitSettings};
 use crate::modules::privacy::api::{
@@ -58,6 +59,7 @@ use sqlx::PgPool;
 use std::convert::Infallible;
 use std::fmt;
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 use valkey::Valkey;
 
@@ -85,6 +87,9 @@ pub struct PatientRegistrationGuard {
     pub min_response: Duration,
     /// Kuota email per alamat tujuan (Valkey); `None` bila belum dipasang.
     pub quota: Option<EmailQuota>,
+    /// Enkripsi nomor WhatsApp ke penyangga (CR-048 B48-T5, OpenBao Transit `idp-phone`); `None` = pendaftaran
+    /// ditolak `503` (gagal-tertutup: nomor wajib dan tidak pernah disimpan terbuka).
+    pub phone_sealer: Option<Arc<dyn PhoneSealer>>,
 }
 
 impl PatientRegistrationGuard {
@@ -112,7 +117,14 @@ impl PatientRegistrationGuard {
             ),
             min_response: Duration::from_millis(900),
             quota,
+            phone_sealer: None,
         }
+    }
+
+    /// Memasang enkripsi nomor WhatsApp (perakitan `serve` dan test).
+    pub fn with_phone_sealer(mut self, sealer: Arc<dyn PhoneSealer>) -> Self {
+        self.phone_sealer = Some(sealer);
+        self
     }
 }
 
@@ -131,6 +143,8 @@ pub struct PatientRegistrationDeps<'a> {
     pub client_ip: Option<IpAddr>,
     /// Kuota email per alamat tujuan; `None` = tidak ada email aplikasi/kirim ulang (gagal-tertutup).
     pub quota: Option<&'a EmailQuota>,
+    /// Enkripsi nomor WhatsApp; `None` = pendaftaran `503` (kirim ulang tidak memakainya).
+    pub phone_sealer: Option<&'a Arc<dyn PhoneSealer>>,
 }
 
 impl fmt::Debug for PatientRegistrationDeps<'_> {
@@ -150,6 +164,8 @@ pub struct NewPatientRegistration {
     pub birth_date: Sensitive<String>,
     /// `male` atau `female`.
     pub sex: String,
+    /// Nomor WhatsApp untuk kode masuk, wajib (KEPUTUSAN-662, KEPUTUSAN-751; `[USER]` 2026-12-06 12:58 UTC).
+    pub whatsapp_phone: Sensitive<String>,
     /// Versi teks persetujuan yang ditampilkan ke pendaftar.
     pub consent_text_version_id: Uuid,
     /// Butir yang dicentang.
@@ -165,6 +181,11 @@ impl fmt::Debug for NewPatientRegistration {
 
 fn email_error() -> FieldError {
     FieldError::new("email", "invalid_format", "Format email tidak valid")
+}
+
+/// Isian nomor WhatsApp (ADR-032 butir 6): pesan galat dari `phone_id`, tanpa nilai masukan.
+fn phone_error(e: phone_id::LoginPhoneError) -> FieldError {
+    FieldError::new("whatsapp_phone", "invalid_format", e.to_string())
 }
 
 fn consent_required() -> FieldError {
@@ -222,6 +243,13 @@ pub async fn register_patient(
     if email.is_none() {
         errors.push(email_error());
     }
+    let phone = match phone_id::normalize_login(input.whatsapp_phone.expose()) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            errors.push(phone_error(e));
+            None
+        }
+    };
     let owner = match profile::validate_owner_profile(
         &OwnerProfileInput {
             full_name: input.full_name.expose(),
@@ -273,8 +301,13 @@ pub async fn register_patient(
             .cloned()
             .collect(),
     };
-    let (Some(email), Some(owner), true) = (email, owner, errors.is_empty()) else {
+    let (Some(email), Some(owner), Some(phone), true) = (email, owner, phone, errors.is_empty())
+    else {
         return Err(RegistrationError::Validation(errors));
+    };
+    let Some(sealer) = deps.phone_sealer.map(Arc::clone) else {
+        tracing::error!("registration_phone_sealer_missing");
+        return Err(RegistrationError::Unavailable);
     };
     // S1 (review keamanan; DIPUTUSKAN `[USER]` 2026-11-28 "A", KEPUTUSAN-524 s.d. KEPUTUSAN-526): bukti persetujuan dan
     // profil pemilik dicatat saat pendaftaran tetapi berstatus "belum terkonfirmasi" (`patient.profile_confirmed_at`
@@ -314,6 +347,20 @@ pub async fn register_patient(
                 IntentError::EmailInUse => Work::EmailTaken,
                 _ => Work::Stage("pending_account"),
             })?;
+            // CR-048 B48-T5 (ADR-032 butir 12 bagian 1): nomor terenkripsi, context = niat `create_user`, di
+            // transaksi yang sama; OpenBao tidak tersedia = seluruh pendaftaran batal (tanpa akun setengah jadi).
+            let sealed = sealer
+                .seal(&phone, pending.intent_id)
+                .await
+                .map_err(|_| Work::Stage("phone_seal"))?;
+            idp_repo::insert_phone_pending(
+                conn,
+                pending.intent_id,
+                &sealed,
+                now + PHONE_PENDING_TTL,
+            )
+            .await
+            .map_err(|_| Work::Stage("phone_pending"))?;
             let created = profile::create_patient_with_owner(conn, pending.account_id, &owner, now)
                 .await
                 .map_err(|_| Work::Stage("patient"))?;
@@ -571,6 +618,27 @@ mod tests {
         }
     }
 
+    // trace: ADR-032 butir 6, CR-048 B48-T5: pesan galat nomor tanpa nilai masukan
+    #[test]
+    fn phone_error_names_the_field_and_never_echoes_the_input() {
+        for bad in [
+            "",
+            "12345",
+            "+6581234567",
+            "0062812345678",
+            "620812345678",
+            "0812-3456-7890-1234-5",
+        ] {
+            let e = phone_id::normalize_login(bad).expect_err(bad);
+            let f = phone_error(e);
+            let j = serde_json::to_string(&f).unwrap();
+            assert!(j.contains("whatsapp_phone"), "{j}");
+            if !bad.is_empty() {
+                assert!(!j.contains(bad), "{j}");
+            }
+        }
+    }
+
     #[test]
     fn debug_output_hides_personal_fields() {
         let r = NewPatientRegistration {
@@ -578,11 +646,18 @@ mod tests {
             full_name: Sensitive::new("Nama Rahasia".to_string()),
             birth_date: Sensitive::new("1990-01-01".to_string()),
             sex: "male".to_string(),
+            whatsapp_phone: Sensitive::new("081200009876".to_string()),
             consent_text_version_id: Uuid::nil(),
             consent_item_ids: vec![],
         };
         let d = format!("{r:?}");
-        for secret in ["pasien@example.com", "Nama Rahasia", "1990-01-01"] {
+        for secret in [
+            "pasien@example.com",
+            "Nama Rahasia",
+            "1990-01-01",
+            "081200009876",
+            "9876",
+        ] {
             assert!(!d.contains(secret));
         }
     }

@@ -302,6 +302,8 @@ BIDX="$(head -c 32 /dev/urandom | base64 | tr -d '\n')" SK_KORPORAT="$(acak_b64u
     done
     bao secrets enable transit >/dev/null
     bao write -f transit/keys/rs-dek-kek type=aes256-gcm96 >/dev/null
+    # CR-048 B48-T5 (KEPUTUSAN-1351): kunci turunan penyangga nomor WhatsApp pendaftaran pasien.
+    bao write -f transit/keys/idp-phone type=aes256-gcm96 derived=true >/dev/null
     bao kv put secret/ruang-sehat/blind-index/nik 1=@"$d/BIDX" >/dev/null
     bao kv put secret/rs/bff/korporat oidc_client_secret=@"$d/RS_KC_KORPORAT_BFF_SECRET" \
       valkey_password=@"$d/VALKEY_PASSWORD" session_key=@"$d/SK_KORPORAT" session_key_id=e2e-1 >/dev/null

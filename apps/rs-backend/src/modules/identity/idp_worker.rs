@@ -40,6 +40,7 @@ use super::idp_service::{
 };
 use super::idp_worker_client::{CreateOutcome, IdpAdminCalls, IdpUserAdmin, KcUserSnapshot};
 use super::keycloak::KeycloakError;
+use super::phone_pending::{PhoneCryptoError, PhoneOpener};
 use super::registration;
 use super::registration_expiry::{FinalizeError, finalize_expired};
 use super::service::{AccountDirectory, record_factor_reset_revocations};
@@ -50,6 +51,7 @@ use audit::{
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
 };
 use foundation::{Clock, CorrelationId, Uuid, new_id};
+use phone_id::LoginPhone;
 use platform_jobs::{
     BatchReport, ClaimedJob, ErrorCode, JobError, JobOutcome, JobType, Lease, LeaseOutcome,
     WorkerConfig, complete, defer, fail, fail_unknown_types, run_batch, sweep_expired,
@@ -159,6 +161,11 @@ pub const LOG_RESET_LOST_UPDATE: &str = "idp_reset_lost_update";
 pub const LOG_WA_RESET_SESSIONS_REMAINING: &str = "idp_wa_reset_sessions_remaining";
 /// Percobaan job reset mulai menulis [`LOG_WA_RESET_SESSIONS_REMAINING`].
 pub const SESSIONS_REMAINING_ALERT_ATTEMPT: i16 = 3;
+/// Log worker tanpa pembuka nomor sementara niat `create_user` punya baris penyangga (CR-048 B48-T5): salah rakit,
+/// job dicoba ulang lalu gagal.
+pub const LOG_WA_BUFFER_OPENER_MISSING: &str = "idp_wa_buffer_opener_missing";
+/// Jumlah baris penyangga nomor kedaluwarsa yang dihapus per putaran worker (KEPUTUSAN-1353).
+pub const PHONE_PURGE_BATCH: i64 = 500;
 /// Penundaan job reset/reenroll (batas harian, atau sakelar tulis mati).
 const WA_RESET_DEFER: time::Duration = time::Duration::hours(1);
 
@@ -241,6 +248,7 @@ pub struct IdpWorker {
     known: Vec<JobType>,
     reset_writes: Option<ResetWriteSettings>,
     revocations: Option<Arc<AccountDirectory>>,
+    phone_opener: Option<Arc<dyn PhoneOpener>>,
 }
 
 impl std::fmt::Debug for IdpWorker {
@@ -304,7 +312,16 @@ impl IdpWorker {
             known,
             reset_writes: None,
             revocations: None,
+            phone_opener: None,
         })
+    }
+
+    /// Pembuka nomor WhatsApp penyangga pendaftaran (CR-048 B48-T5, OpenBao Transit `idp-phone`, token worker hanya
+    /// `decrypt`). Tanpa ini niat `create_user` yang punya baris penyangga dicoba ulang lalu gagal
+    /// ([`LOG_WA_BUFFER_OPENER_MISSING`]); nomor tidak pernah dilewati diam-diam.
+    pub fn with_phone_opener(mut self, opener: Arc<dyn PhoneOpener>) -> Self {
+        self.phone_opener = Some(opener);
+        self
     }
 
     /// Menyalakan urutan tulis reset faktor WhatsApp dan `execute-actions-email` reenroll (B5b, B6). HANYA untuk test,
@@ -344,6 +361,7 @@ impl IdpWorker {
             );
         }
         sweep_expired(&self.pool, &self.known, clock).await?;
+        self.purge_expired_phones().await;
         run_batch(&self.pool, &self.cfg, clock, |job| self.handle(job)).await
     }
 
@@ -448,6 +466,48 @@ impl IdpWorker {
             .map_err(|_| "database")
     }
 
+    /// Penyapu baris penyangga nomor yang kedaluwarsa (CR-048 B48-T5, KEPUTUSAN-1353): satu batch per putaran.
+    /// Gagal hanya dicatat; putaran berikut mencoba lagi (baris kedaluwarsa tidak pernah dibaca).
+    async fn purge_expired_phones(&self) {
+        let now = self.clock.now();
+        let Ok(mut conn) = self.pool.acquire().await else {
+            tracing::warn!("idp_phone_pending_purge_failed");
+            return;
+        };
+        match idp_repo::delete_expired_phone_pending(&mut conn, now, PHONE_PURGE_BATCH).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(rows = n, "idp_phone_pending_purged"),
+            Err(_) => tracing::warn!("idp_phone_pending_purge_failed"),
+        }
+    }
+
+    /// Nomor WhatsApp belum terverifikasi milik niat dari penyangga (CR-048 B48-T5). `None` = tidak ada baris yang
+    /// masih berlaku (pendaftaran sebelum B48-T5 atau kedaluwarsa): pengguna dibuat tanpa nomor dan halaman pertama
+    /// login meminta nomor (alur P1). Isi rusak (dekripsi berhasil tetapi bukan nomor) juga `None` dengan peringatan.
+    async fn pending_phone(&self, intent: Uuid) -> Result<Option<LoginPhone>, &'static str> {
+        let sealed = {
+            let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+            idp_repo::load_phone_pending(&mut conn, intent, self.clock.now())
+                .await
+                .map_err(|_| "database")?
+        };
+        let Some(sealed) = sealed else {
+            return Ok(None);
+        };
+        let Some(opener) = self.phone_opener.as_ref() else {
+            tracing::warn!(intent_id = %intent, "{}", LOG_WA_BUFFER_OPENER_MISSING);
+            return Err("phone_opener_missing");
+        };
+        match opener.open(&sealed, intent).await {
+            Ok(phone) => Ok(Some(phone)),
+            Err(PhoneCryptoError::Invalid) => {
+                tracing::warn!(intent_id = %intent, "idp_phone_pending_invalid");
+                Ok(None)
+            }
+            Err(PhoneCryptoError::Unavailable) => Err("phone_open"),
+        }
+    }
+
     async fn create_user(
         &self,
         i: &Intent,
@@ -473,8 +533,9 @@ impl IdpWorker {
         let Some(email) = self.account_email(i.account_id).await? else {
             return Ok(Finish::Rejected(Refusal::AccountState));
         };
+        let phone = self.pending_phone(i.id).await?;
         match kc
-            .create_user(i.realm, &email, i.id)
+            .create_user(i.realm, &email, i.id, phone.as_ref())
             .await
             .map_err(transient_code)?
         {
@@ -1193,6 +1254,12 @@ async fn write_result(
                 };
             }
         }
+    }
+    // CR-048 B48-T5 (KEPUTUSAN-1353): niat `create_user` berakhir (berhasil, ditolak, atau gagal) = baris penyangga
+    // nomor tidak diperlukan lagi; dihapus di transaksi hasil yang sama. Nomor sudah ada di atribut Keycloak atau
+    // pengguna tidak dibuat.
+    if i.kind == IdpJobKind::CreateUser {
+        idp_repo::delete_phone_pending(conn, i.id).await?;
     }
     let tenant = intent_tenant(conn, i).await?;
     let mut events = Vec::new();

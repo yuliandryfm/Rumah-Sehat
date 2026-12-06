@@ -30,14 +30,15 @@ use platform_jobs::{
 use rs_backend::modules::identity::api::sweep_once;
 use rs_backend::modules::identity::api::{
     CreateOutcome, IdpJobKind, IdpRealm, IdpUserAdmin, IdpWorker, IntentActor, IntentError,
-    IntentPurpose, IntentRequest, KeycloakAddress, PendingAccount, PendingAccountRequest,
-    RealmCredential, idp_job_types, record_intent, register_pending_account,
+    IntentPurpose, IntentRequest, KeycloakAddress, LOG_WA_BUFFER_OPENER_MISSING, PendingAccount,
+    PendingAccountRequest, PhoneCryptoError, PhoneFuture, PhoneOpener, RealmCredential,
+    SealedPhone, idp_job_types, record_intent, register_pending_account,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -244,6 +245,45 @@ async fn any(
     }
 }
 
+// ------------------------------------------------------------------- tiruan pembuka nomor (B48-T5)
+
+/// Nomor sintetis bentuk simpan.
+const PHONE: &str = "+6281200004321";
+const OPEN_OK: u8 = 0;
+const OPEN_UNAVAILABLE: u8 = 1;
+const OPEN_INVALID: u8 = 2;
+
+/// Tiruan dekripsi Transit (CR-048 B48-T5): ciphertext tiruan `vault:v1:<ID niat>:<nomor>`; context lain = ditolak
+/// seperti OpenBao (kunci turunan berbeda). Mode diatur test.
+#[derive(Debug, Default)]
+struct FakeOpener {
+    mode: AtomicU8,
+    calls: AtomicUsize,
+}
+
+impl PhoneOpener for FakeOpener {
+    fn open<'a>(
+        &'a self,
+        sealed: &'a SealedPhone,
+        intent: Uuid,
+    ) -> PhoneFuture<'a, phone_id::LoginPhone> {
+        Box::pin(async move {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            match self.mode.load(Ordering::SeqCst) {
+                OPEN_UNAVAILABLE => return Err(PhoneCryptoError::Unavailable),
+                OPEN_INVALID => return Err(PhoneCryptoError::Invalid),
+                _ => {}
+            }
+            let rest = sealed
+                .ciphertext
+                .expose()
+                .strip_prefix(&format!("vault:v1:{}:", intent.simple()))
+                .ok_or(PhoneCryptoError::Unavailable)?;
+            phone_id::LoginPhone::from_stored(rest).ok_or(PhoneCryptoError::Invalid)
+        })
+    }
+}
+
 // ------------------------------------------------------------------------------------- perakitan
 
 async fn connect(var: &str) -> PgPool {
@@ -269,6 +309,18 @@ struct Env {
     worker: IdpWorker,
     /// Jam pengambilan job (di depan jam sistem supaya job baru sudah jatuh tempo).
     claim_clock: FixedClock,
+    opener: Arc<FakeOpener>,
+}
+
+fn worker_cfg() -> WorkerConfig {
+    WorkerConfig::new(
+        WorkerId::new("idp_worker").unwrap(),
+        idp_job_types().unwrap(),
+        10,
+        time::Duration::seconds(60),
+        Backoff::new(time::Duration::seconds(1), time::Duration::seconds(5)).unwrap(),
+    )
+    .unwrap()
 }
 
 async fn start() -> Env {
@@ -303,16 +355,15 @@ async fn start() -> Env {
         )
         .unwrap(),
     );
-    let cfg = WorkerConfig::new(
-        WorkerId::new("idp_worker").unwrap(),
-        idp_job_types().unwrap(),
-        10,
-        time::Duration::seconds(60),
-        Backoff::new(time::Duration::seconds(1), time::Duration::seconds(5)).unwrap(),
+    let opener = Arc::new(FakeOpener::default());
+    let worker = IdpWorker::new(
+        pool.clone(),
+        Arc::new(SystemClock),
+        Arc::clone(&admin),
+        worker_cfg(),
     )
-    .unwrap();
-    let worker =
-        IdpWorker::new(pool.clone(), Arc::new(SystemClock), Arc::clone(&admin), cfg).unwrap();
+    .unwrap()
+    .with_phone_opener(Arc::clone(&opener) as Arc<dyn PhoneOpener>);
     let claim_clock = FixedClock::new(SystemClock.now() + time::Duration::hours(1));
     Env {
         pool,
@@ -321,6 +372,7 @@ async fn start() -> Env {
         admin,
         worker,
         claim_clock,
+        opener,
     }
 }
 
@@ -567,6 +619,56 @@ impl Env {
         id
     }
 
+    /// Baris penyangga nomor seperti `api` (CR-048 B48-T5) dengan ciphertext tiruan [`FakeOpener`]; `expired` =
+    /// dibuat 49 jam lalu, kedaluwarsa 1 jam lalu.
+    async fn buffer_phone(&self, intent: Uuid, expired: bool) {
+        // Jam: dibuat `now() - $4 jam`, kedaluwarsa `now() + $5 jam`.
+        let (age, left): (i32, i32) = if expired { (49, -1) } else { (0, 48) };
+        sqlx::query(
+            "INSERT INTO app.idp_phone_pending (id, created_at, intent_id, ciphertext, key_version, expires_at) \
+             VALUES ($1, now() - make_interval(hours => $4), $2, $3, 1, now() + make_interval(hours => $5))",
+        )
+        .bind(new_id())
+        .bind(intent)
+        .bind(format!("vault:v1:{}:{PHONE}", intent.simple()))
+        .bind(age)
+        .bind(left)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn phone_rows(&self, intent: Uuid) -> i64 {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM app.idp_phone_pending WHERE intent_id = $1",
+        )
+        .bind(intent)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    /// Menjalankan job email aktivasi yang diantrekan sesudah pengguna dibuat.
+    async fn drain_activation(&self) {
+        let job = self.claim().await;
+        assert_eq!(job.job_type().as_str(), "idp_send_activation");
+        assert_eq!(
+            self.worker.handle(job).await,
+            JobOutcome::Completed(LeaseOutcome::Applied)
+        );
+    }
+
+    /// Badan `POST users` terakhir ke tiruan Keycloak.
+    fn last_create_body(&self) -> Value {
+        self.kc
+            .calls()
+            .into_iter()
+            .rev()
+            .find(|(m, path, _)| m == "POST" && path == USERS)
+            .map(|(_, _, b)| b)
+            .unwrap()
+    }
+
     /// Menuakan akun 8 hari (melewati masa berlaku 7 hari).
     async fn backdate(&self, account: Uuid) {
         sqlx::query("UPDATE app.account SET created_at = now() - interval '8 days' WHERE id = $1")
@@ -605,6 +707,168 @@ impl Env {
         .unwrap();
         (p, c)
     }
+}
+
+// trace: CR-048 B48-T5, ADR-032 butir 6 dan 12 bagian 1, KEPUTUSAN-1353: nomor penyangga ditulis ke
+// `rs_wa_phone_pending` (bukan `rs_wa_phone`) saat pengguna dibuat, lalu baris dihapus di transaksi hasil
+#[tokio::test]
+async fn pending_whatsapp_phone_from_the_buffer_is_written_as_unverified_attribute_and_the_row_is_removed()
+ {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let mail = email("nomor");
+    let p = env.register_patient(&mail).await;
+    env.buffer_phone(p.intent_id, false).await;
+
+    // NEGATIF: OpenBao tidak tersedia = coba ulang, belum ada panggilan POST, baris tetap.
+    env.opener.mode.store(OPEN_UNAVAILABLE, Ordering::SeqCst);
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::Retry(ref c) if c.as_str() == "phone_open"),
+        "{out:?}"
+    );
+    assert_eq!(env.kc.count("POST", USERS), 0);
+    assert_eq!(env.phone_rows(p.intent_id).await, 1);
+
+    // Pulih: pengguna dibuat dengan nomor belum terverifikasi.
+    env.opener.mode.store(OPEN_OK, Ordering::SeqCst);
+    let later = FixedClock::new(env.claim_clock.now() + time::Duration::minutes(5));
+    sweep_expired(&env.pool, &idp_job_types().unwrap(), &later)
+        .await
+        .unwrap();
+    let job = env
+        .claim_as(&WorkerId::new("idp_worker").unwrap(), &later)
+        .await
+        .expect("job dikembalikan penyapu");
+    assert_eq!(
+        env.worker.handle(job).await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    let body = env.last_create_body();
+    assert_eq!(body["attributes"]["rs_wa_phone_pending"], json!([PHONE]));
+    assert!(
+        body["attributes"].get("rs_wa_phone").is_none(),
+        "nomor dari formulir belum terverifikasi"
+    );
+    assert_eq!(
+        body["attributes"]["rs_intent_id"],
+        json!([p.intent_id.hyphenated().to_string()])
+    );
+    assert_eq!(env.account(p.account_id).await.0, "pending_activation");
+    assert_eq!(
+        env.phone_rows(p.intent_id).await,
+        0,
+        "baris dihapus sesudah dipakai"
+    );
+    // Nomor tidak masuk audit, job, atau niat.
+    for e in env.audit(p.account_id).await {
+        assert!(!e.to_string().contains("81200004321"), "{e}");
+    }
+    let dumps: Vec<String> = sqlx::query_scalar::<_, String>(
+        "SELECT to_jsonb(j)::text FROM app.job j WHERE (payload ->> 'intent_id')::uuid = $1",
+    )
+    .bind(p.intent_id)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    assert!(dumps.iter().all(|d| !d.contains("81200004321")));
+}
+
+// trace: CR-048 B48-T5, KEPUTUSAN-1353 (tanpa baris berlaku, isi rusak, pembuka tidak dirakit, penyapu kedaluwarsa)
+#[tokio::test]
+async fn phone_buffer_edge_cases_never_block_or_leak_and_expired_rows_are_purged() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+
+    // Tanpa baris (pendaftaran sebelum B48-T5): pengguna dibuat tanpa nomor, pembuka tidak dipanggil.
+    let legacy = env.register_patient(&email("tanpa-nomor")).await;
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(
+        env.last_create_body()["attributes"]
+            .get("rs_wa_phone_pending")
+            .is_none()
+    );
+    assert_eq!(env.account(legacy.account_id).await.0, "pending_activation");
+    assert_eq!(env.opener.calls.load(Ordering::SeqCst), 0);
+    env.drain_activation().await;
+
+    // Baris kedaluwarsa tidak pernah dibaca: pengguna dibuat tanpa nomor; baris dihapus bersama hasil.
+    let old = env.register_patient(&email("kedaluwarsa")).await;
+    env.buffer_phone(old.intent_id, true).await;
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(
+        env.last_create_body()["attributes"]
+            .get("rs_wa_phone_pending")
+            .is_none()
+    );
+    assert_eq!(env.opener.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(env.phone_rows(old.intent_id).await, 0);
+    env.drain_activation().await;
+
+    // NEGATIF: hasil dekripsi bukan nomor = pengguna dibuat tanpa nomor (halaman pertama login meminta nomor),
+    // baris dihapus; nilai tidak pernah dikirim ke Keycloak.
+    let bad = env.register_patient(&email("rusak")).await;
+    env.buffer_phone(bad.intent_id, false).await;
+    env.opener.mode.store(OPEN_INVALID, Ordering::SeqCst);
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(
+        env.last_create_body()["attributes"]
+            .get("rs_wa_phone_pending")
+            .is_none()
+    );
+    assert_eq!(env.phone_rows(bad.intent_id).await, 0);
+    env.opener.mode.store(OPEN_OK, Ordering::SeqCst);
+    env.drain_activation().await;
+
+    // NEGATIF: worker tanpa pembuka (salah rakit) = coba ulang, tidak membuat pengguna tanpa nomor diam-diam.
+    let bare = IdpWorker::new(
+        env.pool.clone(),
+        Arc::new(SystemClock),
+        Arc::clone(&env.admin),
+        worker_cfg(),
+    )
+    .unwrap();
+    let miss = env.register_patient(&email("tanpa-pembuka")).await;
+    env.buffer_phone(miss.intent_id, false).await;
+    let posts = env.kc.count("POST", USERS);
+    let out = bare.handle(env.claim().await).await;
+    assert!(
+        matches!(out, JobOutcome::Retry(ref c) if c.as_str() == "phone_opener_missing"),
+        "{out:?} ({LOG_WA_BUFFER_OPENER_MISSING})"
+    );
+    assert_eq!(env.kc.count("POST", USERS), posts);
+    assert_eq!(env.phone_rows(miss.intent_id).await, 1);
+
+    // Penyapu putaran worker: baris kedaluwarsa niat yang tidak lagi berjalan dihapus; baris berlaku tidak.
+    let stale = env.register_patient(&email("sapu")).await;
+    env.buffer_phone(stale.intent_id, true).await;
+    sqlx::query(
+        "UPDATE app.job SET status = 'failed', finished_at = now(), locked_until = NULL, \
+         last_error = 'test_cleanup' WHERE job_type LIKE 'idp\\_%' AND status IN ('queued', 'running')",
+    )
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    env.worker.round().await.unwrap();
+    assert_eq!(
+        env.phone_rows(stale.intent_id).await,
+        0,
+        "kedaluwarsa disapu"
+    );
+    assert_eq!(
+        env.phone_rows(miss.intent_id).await,
+        1,
+        "berlaku tidak disentuh"
+    );
 }
 
 // trace: US-101 AC1, AC1c, AC2; ADR-030 butir 3, 4 R1 (VERIFY_EMAIL + UPDATE_PASSWORD + rs-wa-enroll, tanpa
@@ -858,7 +1122,7 @@ async fn keycloak_failures_are_retried_and_permanent_failure_compensates_and_fre
         let orphan = match env
             .admin
             .job(&SystemClock, None)
-            .create_user(IdpRealm::Pasien, &mail, p.intent_id)
+            .create_user(IdpRealm::Pasien, &mail, p.intent_id, None)
             .await
             .unwrap()
         {
@@ -1182,7 +1446,7 @@ async fn pending_compensation_of_an_old_registration_never_touches_the_new_one_w
     let orphan = match env
         .admin
         .job(&SystemClock, None)
-        .create_user(IdpRealm::Pasien, &mail, a.intent_id)
+        .create_user(IdpRealm::Pasien, &mail, a.intent_id, None)
         .await
         .unwrap()
     {

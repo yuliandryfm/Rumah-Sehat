@@ -83,6 +83,11 @@ pub struct IdpWorkerSecrets {
     pub kv_mount: String,
     /// `IDP_WORKER_KV_PATH_<REALM>` per realm.
     pub kv_paths: HashMap<IdpRealm, String>,
+    /// `IDP_PHONE_TRANSIT_MOUNT` (bawaan `transit`, CR-048 B48-T5): mount Transit kunci penyangga nomor.
+    pub phone_transit_mount: String,
+    /// `IDP_PHONE_TRANSIT_KEY` (bawaan `idp-phone`, KEPUTUSAN-1351): kunci Transit turunan penyangga nomor; token
+    /// worker hanya berhak `decrypt`.
+    pub phone_transit_key: String,
 }
 
 impl fmt::Debug for IdpWorkerSecrets {
@@ -91,6 +96,8 @@ impl fmt::Debug for IdpWorkerSecrets {
             .field("openbao_addr", &self.openbao_addr)
             .field("kv_mount", &self.kv_mount)
             .field("kv_paths", &self.kv_paths)
+            .field("phone_transit_mount", &self.phone_transit_mount)
+            .field("phone_transit_key", &self.phone_transit_key)
             .finish_non_exhaustive()
     }
 }
@@ -151,6 +158,12 @@ impl IdpWorkerConfig {
                 openbao_token: env.required_secret("OPENBAO_TOKEN")?,
                 kv_mount: env.optional_or("IDP_WORKER_KV_MOUNT", "secret".to_string())?,
                 kv_paths,
+                phone_transit_mount: env
+                    .optional_or("IDP_PHONE_TRANSIT_MOUNT", "transit".to_string())?,
+                phone_transit_key: env.optional_or(
+                    "IDP_PHONE_TRANSIT_KEY",
+                    super::phone_pending::DEFAULT_PHONE_TRANSIT_KEY.to_string(),
+                )?,
             })
         } else {
             None

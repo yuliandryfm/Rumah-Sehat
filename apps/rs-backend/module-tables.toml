@@ -13,7 +13,7 @@ tables = [
   # ADR-030 langkah 1 (CR-026): niat penyediaan identitas worker IdP.
   "idp_provisioning_intent", "idp_provisioning_intent_status_event", "idp_provisioning_intent_state",
   # A32-T14 B5b (KEPUTUSAN-1191, TD-259): tiket penerimaan batas harian reset faktor WhatsApp lapis IdP.
-  "idp_wa_reset_admission",
+  "idp_wa_reset_admission", "idp_phone_pending",
 ]
 
 [modules.profile]

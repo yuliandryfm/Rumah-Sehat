@@ -92,6 +92,12 @@ pub(super) struct RegistrationRequest {
     /// Jenis kelamin.
     #[schema(example = "female")]
     sex: SexDto,
+    /// Nomor WhatsApp untuk kode masuk, wajib (CR-048 B48-T5; KEPUTUSAN-662, KEPUTUSAN-751). Hanya nomor Indonesia:
+    /// awalan `+62`, `62`, atau `0`; spasi, `-`, `.`, `(`, `)` boleh; 8-13 digit sesudah kode negara; tanpa `0` sesudah
+    /// `62` (ADR-032 butir 6). Belum terverifikasi: dibuktikan dengan kode WhatsApp di tautan aktivasi email. Juga
+    /// menjadi nomor HP profil (KEPUTUSAN-752, task terpisah).
+    #[schema(example = "0812 3456 7890", min_length = 1, max_length = 20)]
+    whatsapp_phone: String,
     /// Versi teks persetujuan yang ditampilkan (`GET /patient/v1/consent-texts/current`).
     #[schema(
         example = "01a2008d-7400-7000-8000-000000000a49",
@@ -163,13 +169,14 @@ pub(super) fn body_error(e: &JsonRejection) -> RegistrationError {
     }
 }
 
-/// Pendaftaran pasien dengan email, nama, tanggal lahir, dan jenis kelamin (US-101 AC1–AC4, US-104 AC2, AC5).
+/// Pendaftaran pasien dengan email, nama, tanggal lahir, jenis kelamin, dan nomor WhatsApp (US-101 AC1–AC4, US-104
+/// AC2, AC5; nomor wajib sejak CR-048 B48-T5).
 /// Password tidak diminta: diatur pasien lewat tautan aktivasi di email (KEPUTUSAN-303). Respons sukses sama untuk
 /// email baru dan email yang sudah terdaftar, dan ditahan sampai 900 ms sejak permintaan diterima (UP-73).
 ///
 /// **Perubahan yang melanggar kompatibilitas klien (KEPUTUSAN-498, CR-019):** field `password` dihapus dan
 /// ditolak (422); `full_name`, `birth_date`, dan `sex` wajib. Klien mobile yang masih mengirim `password` harus
-/// diperbarui.
+/// diperbarui. **CR-048 B48-T5:** `whatsapp_phone` wajib; badan tanpa isian ini ditolak 422.
 #[utoipa::path(
     post,
     path = "/patient/v1/registrations",
@@ -236,6 +243,7 @@ async fn register(
         full_name: Sensitive::new(req.full_name),
         birth_date: Sensitive::new(req.birth_date),
         sex: req.sex.as_str().to_string(),
+        whatsapp_phone: Sensitive::new(req.whatsapp_phone),
         consent_text_version_id: version,
         consent_item_ids: items,
     };
@@ -246,6 +254,7 @@ async fn register(
         correlation_id: cid,
         client_ip: addr.0,
         quota: guard.quota.as_ref(),
+        phone_sealer: guard.phone_sealer.as_ref(),
     };
     match use_case::register_patient(&deps, &input).await {
         Ok(()) => accepted(cid, started, guard.min_response).await,
@@ -325,6 +334,7 @@ async fn resend_verification(
         correlation_id: cid,
         client_ip: addr.0,
         quota: guard.quota.as_ref(),
+        phone_sealer: None,
     };
     match use_case::resend_verification(&deps, &req.email).await {
         Ok(()) => accepted(cid, started, guard.min_response).await,

@@ -65,10 +65,10 @@ pub use super::idp_service::{
     PendingAccount, PendingAccountRequest, record_intent, register_pending_account,
 };
 pub use super::idp_worker::{
-    IdpWorker, InvalidIdpWorkerConfig, LOG_RESET_LOST_UPDATE, LOG_WA_REENROLL_WRITES_UNAVAILABLE,
-    LOG_WA_RESET_DAILY_LIMIT, LOG_WA_RESET_SESSIONS_REMAINING, LOG_WA_RESET_WRITES_UNAVAILABLE,
-    PROVISIONING_FAILED_REASON, ResetWriteSettings, SESSIONS_REMAINING_ALERT_ATTEMPT,
-    idp_job_types, run_idp_worker,
+    IdpWorker, InvalidIdpWorkerConfig, LOG_RESET_LOST_UPDATE, LOG_WA_BUFFER_OPENER_MISSING,
+    LOG_WA_REENROLL_WRITES_UNAVAILABLE, LOG_WA_RESET_DAILY_LIMIT, LOG_WA_RESET_SESSIONS_REMAINING,
+    LOG_WA_RESET_WRITES_UNAVAILABLE, PHONE_PURGE_BATCH, PROVISIONING_FAILED_REASON,
+    ResetWriteSettings, SESSIONS_REMAINING_ALERT_ATTEMPT, idp_job_types, run_idp_worker,
 };
 pub use super::idp_worker_client::{
     BruteForceStatus, CreateOutcome, HTTP_SENDS_PER_ADMIN_CALL, IdpAdminCalls, IdpUserAdmin,
@@ -83,6 +83,10 @@ pub use super::jobs::{
 pub use super::keycloak::{
     ACTIVATION_ACTIONS, InvalidKeycloakAddress, KeycloakAddress, KeycloakClient, KeycloakError,
     RealmCredential,
+};
+pub use super::phone_pending::{
+    DEFAULT_PHONE_TRANSIT_KEY, PHONE_PENDING_TTL, PhoneCryptoError, PhoneFuture, PhoneOpener,
+    PhoneSealer, SealedPhone, TransitPhoneCrypto,
 };
 pub use super::service::{
     AccountDirectory, DEFAULT_ACCOUNT_CACHE_TTL_SECONDS, RecordedRevocation, RevocationReason,

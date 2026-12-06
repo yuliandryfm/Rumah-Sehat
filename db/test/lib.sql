@@ -332,7 +332,8 @@ BEGIN
       v_harap := v_harap || 'rs_privacy_worker:SELECT'::text;
     ELSIF t.relname IN ('corporate_access_recovery_request_state',    -- DD A21, KEPUTUSAN-932: UPDATE rs_app
                         'corporate_access_recovery_cancel_token',      --   hanya per kolom (diperiksa di bawah)
-                        'corporate_access_recovery_notice_delivery') THEN  -- A32-T14 B8a, DD A21.11
+                        'corporate_access_recovery_notice_delivery',   -- A32-T14 B8a, DD A21.11
+                        'idp_phone_pending') THEN                      -- CR-048 B48-T5, DD A1.9 (KEPUTUSAN-1352)
       v_harap := array_remove(v_harap, 'rs_app:UPDATE');
     END IF;
 

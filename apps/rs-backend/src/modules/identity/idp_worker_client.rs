@@ -38,6 +38,7 @@ use super::keycloak::{
 };
 use foundation::{Clock, Sensitive, Uuid};
 use http::{Method, StatusCode};
+use phone_id::LoginPhone;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -546,19 +547,33 @@ impl IdpAdminCalls<'_> {
     }
 
     /// `POST users`: pengguna aktif tanpa kredensial, email sebagai username, `emailVerified=false`, atribut
-    /// `rs_intent_id` = `intent`.
+    /// `rs_intent_id` = `intent`. `pending_phone` (CR-048 B48-T5) menambah atribut `rs_wa_phone_pending`: nomor
+    /// WhatsApp dari formulir daftar yang BELUM terverifikasi (dibuktikan dengan kode di tautan aktivasi, ADR-032
+    /// butir 6); tidak pernah `rs_wa_phone`.
     pub async fn create_user(
         &self,
         realm: IdpRealm,
         email: &str,
         intent: Uuid,
+        pending_phone: Option<&LoginPhone>,
     ) -> Result<CreateOutcome, KeycloakError> {
+        let mut attributes = serde_json::Map::new();
+        attributes.insert(
+            INTENT_ATTRIBUTE.to_string(),
+            serde_json::json!([intent.hyphenated().to_string()]),
+        );
+        if let Some(phone) = pending_phone {
+            attributes.insert(
+                WA_PHONE_PENDING_ATTRIBUTE.to_string(),
+                serde_json::json!([phone.expose()]),
+            );
+        }
         let body = serde_json::to_vec(&serde_json::json!({
             "username": email,
             "email": email,
             "enabled": true,
             "emailVerified": false,
-            "attributes": { INTENT_ATTRIBUTE: [intent.hyphenated().to_string()] },
+            "attributes": attributes,
         }))
         .map_err(|_| KeycloakError::Json)?;
         let reply = self
