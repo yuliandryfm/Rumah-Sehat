@@ -482,8 +482,18 @@ body.rs-korporat--masuk {
   color: var(--k-on-error-container);
 }
 
+/* Tombol aksi bertumpuk sama lebar dengan jarak seragam (masukan user Telegram 2026-12-06 13:58 UTC: tombol
+   "Kirim ulang" di halaman kode tidak simetris). Tombol sekunder di blok aksi ikut selebar kolom, bentuk outline. */
 .rs-aksi {
   padding-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rs-aksi > .rs-tombol--sekunder {
+  width: 100%;
+  padding: 13px 24px;
 }
 
 .rs-tombol,
