@@ -15,6 +15,7 @@ import {
   formatRupiah,
   kodeTampakValid,
   labelJenisPaket,
+  labelPerlakuanPpn,
   uraiHarga,
   uraiPeserta,
   teksKapasitas,
@@ -37,6 +38,7 @@ const jenis = (o: Partial<JenisLayanan> = {}): JenisLayanan => ({
   name: "Paket MCU dasar",
   description: "Isi paket",
   package_kind: "mass_mcu",
+  tax_treatment: null,
   created_at: "2030-03-01T01:00:00Z",
   updated_at: "2030-03-01T01:00:00Z",
   ...o,
@@ -147,6 +149,29 @@ describe("klien", () => {
   });
 });
 
+describe("PanelMasterLayanan PPN", () => {
+  test("label tanda PPN: kosong berarti belum ditandai Keuangan (KEPUTUSAN-674, KEPUTUSAN-1140)", () => {
+    expect(labelPerlakuanPpn("taxable")).toBe("Kena PPN");
+    expect(labelPerlakuanPpn("exempt")).toBe("Bebas PPN");
+    expect(labelPerlakuanPpn(null)).toBe("Belum ditandai Keuangan");
+    expect(labelPerlakuanPpn(undefined)).toBe("Belum ditandai Keuangan");
+  });
+  test("kolom PPN menampilkan tanda tiap jenis layanan", async () => {
+    const daftar = [
+      jenis({ service_type_id: "a", name: "Kena", tax_treatment: "taxable" }),
+      jenis({ service_type_id: "b", name: "Bebas", tax_treatment: "exempt" }),
+      jenis({ service_type_id: "c", name: "Kosong", tax_treatment: null }),
+    ];
+    render(<PanelMasterLayanan csrfToken="c" klien={klien({ daftarJenis: () => ok(daftar) })} />);
+    const tabel = await screen.findByRole("table", { name: "Jenis layanan di master" });
+    expect(within(tabel).getByRole("columnheader", { name: "PPN" })).toBeTruthy();
+    const baris = (nama: string) => within(tabel).getByText(nama).closest("tr") as HTMLElement;
+    expect(within(baris("Kena")).getByText(/Kena PPN/)).toBeTruthy();
+    expect(within(baris("Bebas")).getByText(/Bebas PPN/)).toBeTruthy();
+    expect(within(baris("Kosong")).getByText(/Belum ditandai Keuangan/)).toBeTruthy();
+  });
+});
+
 describe("PanelMasterLayanan", () => {
   test("menampilkan daftar dan menambah jenis layanan", async () => {
     const buat = vi.fn(() => ok(jenis({ code: "lab_dasar", name: "Panel lab" })));
@@ -217,7 +242,7 @@ describe("PanelLayananRekanan", () => {
     fireEvent.change(await screen.findByLabelText("Rekanan"), { target: { value: ID_P } });
     await screen.findByRole("table", { name: "Layanan Lab Uji" });
     fireEvent.change(screen.getByLabelText("Jenis layanan"), { target: { value: ID_J } });
-    fireEvent.change(screen.getByLabelText(/Harga rekanan per paket \(Rupiah\)/), { target: { value: "275.000" } });
+    fireEvent.change(screen.getByLabelText(/Harga rekanan per peserta \(Rupiah\)/), { target: { value: "275.000" } });
     fireEvent.change(screen.getByLabelText("Peserta minimum per paket"), { target: { value: "5" } });
     fireEvent.change(screen.getByLabelText("Peserta maksimum per paket"), { target: { value: "40" } });
     fireEvent.click(screen.getByLabelText(/on-site/));
@@ -233,7 +258,7 @@ describe("PanelLayananRekanan", () => {
     fireEvent.change(await screen.findByLabelText("Rekanan"), { target: { value: ID_P } });
     await screen.findByRole("table");
     fireEvent.change(screen.getByLabelText("Jenis layanan"), { target: { value: ID_J } });
-    fireEvent.change(screen.getByLabelText(/Harga rekanan per paket \(Rupiah\)/), { target: { value: "-5" } });
+    fireEvent.change(screen.getByLabelText(/Harga rekanan per peserta \(Rupiah\)/), { target: { value: "-5" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan layanan" }));
     expect(await screen.findByText(/Harga harus bilangan bulat Rupiah/)).toBeTruthy();
     expect(isi).not.toHaveBeenCalled();
@@ -247,7 +272,7 @@ describe("PanelLayananRekanan", () => {
     fireEvent.change(await screen.findByLabelText("Rekanan"), { target: { value: ID_P } });
     await screen.findByRole("table");
     fireEvent.change(screen.getByLabelText("Jenis layanan"), { target: { value: ID_J } });
-    fireEvent.change(screen.getByLabelText(/Harga rekanan per paket \(Rupiah\)/), { target: { value: "1000" } });
+    fireEvent.change(screen.getByLabelText(/Harga rekanan per peserta \(Rupiah\)/), { target: { value: "1000" } });
     const kirim = () => fireEvent.click(screen.getByRole("button", { name: "Simpan layanan" }));
     for (const [min, maks, pesan] of [
       ["0", "10", /bilangan bulat 1 sampai 100\.000/],

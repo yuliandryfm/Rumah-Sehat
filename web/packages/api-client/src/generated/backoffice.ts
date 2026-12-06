@@ -842,7 +842,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per satuan saat onboarding (KEPUTUSAN-547).
+         * Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per peserta (KEPUTUSAN-736) saat onboarding (KEPUTUSAN-547).
          *     Harga berbeda dari yang berlaku menambah riwayat harga baru yang berlaku segera; permintaan identik tidak
          *     mengubah apa pun. Hanya Super Admin (KEPUTUSAN-578). Dicatat E-14.
          */
@@ -923,6 +923,26 @@ export interface paths {
          *     dari katalog. Dicatat E-16.
          */
         post: operations["service_type_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/service-types/{service_type_id}/tax-treatment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Menandai jenis layanan kena atau bebas PPN (KEPUTUSAN-674, KEPUTUSAN-1140). Hanya sub-peran Keuangan
+         *     (KEPUTUSAN-1141). Nilai sama dengan yang tersimpan tidak mengubah apa pun; perubahan dicatat E-14.
+         */
+        put: operations["service_type_tax_treatment_set"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1676,7 +1696,7 @@ export interface components {
             price_effective_from?: string | null;
             /**
              * Format: int64
-             * @description Harga rekanan per satuan yang berlaku; kosong bila belum ada harga berlaku.
+             * @description Harga rekanan per peserta yang berlaku; kosong bila belum ada harga berlaku.
              */
             price_idr?: number | null;
             service_type_id: string;
@@ -1695,7 +1715,7 @@ export interface components {
             data: components["schemas"]["PartnerServiceListData"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
-        /** @description Pilih jenis layanan untuk rekanan dan isi harga rekanan per satuan. */
+        /** @description Pilih jenis layanan untuk rekanan dan isi harga rekanan per peserta (KEPUTUSAN-736). */
         PartnerServiceRequest: {
             /**
              * Format: int32
@@ -1713,8 +1733,8 @@ export interface components {
             onsite_available: boolean;
             /**
              * Format: int64
-             * @description Harga rekanan per satuan, bilangan bulat Rupiah 0 sampai 999.999.999.999. Satuan harga belum ditetapkan
-             *     (PT-62). Harga ke HR dihitung server dari harga ini ditambah margin.
+             * @description Harga rekanan per peserta (KEPUTUSAN-736, mengganti KEPUTUSAN-575), bilangan bulat Rupiah 0 sampai
+             *     999.999.999.999. Harga ke HR dihitung server dari harga ini ditambah margin.
              * @example 250000
              */
             price_idr: number;
@@ -1983,6 +2003,7 @@ export interface components {
             package_kind?: components["schemas"]["PackageKind"] | null;
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
             service_type_id: string;
+            tax_treatment?: components["schemas"]["TaxTreatment"] | null;
             /** Format: date-time */
             updated_at: string;
         };
@@ -2107,6 +2128,21 @@ export interface components {
              * @example 0000
              */
             rc: string;
+        };
+        /**
+         * @description Perlakuan PPN satu jenis layanan (`service_type.tax_treatment`, CHECK `ck_service_type_tax_treatment`), diatur
+         *     Keuangan (`[KEPUTUSAN-674]`). Kolom kosong (belum ditandai) tidak punya varian di sini: layanan itu tidak dapat
+         *     dipesan (`[KEPUTUSAN-1140]`, keputusan D2). "Bebas PPN" berbeda dari tarif 0% (TD-120).
+         * @enum {string}
+         */
+        TaxTreatment: "taxable" | "exempt";
+        /**
+         * @description Tanda kena atau bebas PPN satu jenis layanan (hanya Keuangan, KEPUTUSAN-674). Kembali ke "belum ditandai" tidak
+         *     disediakan.
+         */
+        TaxTreatmentRequest: {
+            /** @description `taxable` = kena PPN; `exempt` = bebas PPN (berbeda dari tarif 0%). */
+            tax_treatment: components["schemas"]["TaxTreatment"];
         };
         /**
          * @description Slot teks situs (CR-043, `ck_cms_content_text_slot`). Isian per slot: [`TextSlot::fields`].
@@ -6749,6 +6785,105 @@ export interface operations {
                 };
             };
             /** @description Alasan tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    service_type_tax_treatment_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID jenis layanan (UUID). */
+                service_type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaxTreatmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Tanda PPN tersimpan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceTypeEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan (tanda PPN hanya diatur Keuangan, KEPUTUSAN-674). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis layanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Nilai bukan `taxable` atau `exempt`. */
             422: {
                 headers: {
                     [name: string]: unknown;

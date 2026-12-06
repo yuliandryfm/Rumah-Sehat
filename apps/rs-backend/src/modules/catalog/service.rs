@@ -9,9 +9,12 @@
 //! - Harga ke HR dihitung server dari harga rekanan dan margin berlaku (AB-80); margin dan harga rekanan tidak
 //!   keluar dari modul ini ke respons korporat (AB-13).
 
-use super::domain::{self, Margin, PackageKind};
+use super::domain::{self, Margin, PackageKind, TaxTreatment};
 use super::error::CatalogError;
-use super::pricing::{EffectiveTaxRate, TaxRateError};
+use super::pricing::{
+    self, CorporateQuote, CorporateQuoteError, CorporateTerms, EffectiveTaxRate, QuoteRejection,
+    TaxRateError,
+};
 use super::repo::{self, CatalogRow, OfferRow, PartnerRow, PriceTerms, ServiceTypeRow, TaxRateRow};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
@@ -32,6 +35,7 @@ static SERVICE_TYPE_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("name"),
         FieldRule::name_only("description"),
         FieldRule::value("package_kind"),
+        FieldRule::value("tax_treatment"),
         FieldRule::value("deleted_at"),
         FieldRule::name_only("delete_reason"),
     ],
@@ -89,7 +93,7 @@ impl ServiceTypeInput {
     }
 }
 
-/// Masukan memilih layanan rekanan (belum divalidasi): harga per paket, peserta minimum dan maksimum per paket,
+/// Masukan memilih layanan rekanan (belum divalidasi): harga per peserta (KEPUTUSAN-736), peserta minimum dan maksimum per paket,
 /// dan ketersediaan on-site.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PartnerServiceInput {
@@ -402,7 +406,7 @@ pub(super) async fn list_partner_services(
     Ok(repo::list_offers(deps.pool, partner_id).await?)
 }
 
-/// Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per paket beserta peserta minimum dan maksimum (KEPUTUSAN-547, KEPUTUSAN-575, KEPUTUSAN-576, KEPUTUSAN-578).
+/// Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per peserta beserta peserta minimum dan maksimum (KEPUTUSAN-547, KEPUTUSAN-736, KEPUTUSAN-576, KEPUTUSAN-578).
 /// Idempoten: bila pilihan dan harga sama dengan yang berlaku, tidak ada baris baru dan tidak ada event. Harga
 /// berbeda menambah baris harga baru yang berlaku segera (DD §0.8); riwayat tetap.
 pub(super) async fn set_partner_service(
@@ -677,9 +681,175 @@ pub(super) async fn effective_tax_rate(
     to_effective_tax_rate(row)
 }
 
+// ---------------------------------------------------------------- tanda PPN per jenis layanan (CR-047 Paket 1)
+
+/// Pertahanan berlapis (T1): tanda kena/bebas PPN hanya sub-peran Keuangan (KEPUTUSAN-674, KEPUTUSAN-1141); Super
+/// Admin tanpa Keuangan ditolak. Gagal = `403` `2003` tanpa menyebut alasan.
+fn finance_gate(held: impl Fn(AdminSubRole) -> bool) -> Result<(), CatalogError> {
+    if held(AdminSubRole::Finance) {
+        Ok(())
+    } else {
+        Err(CatalogError::Forbidden)
+    }
+}
+
+fn require_finance(principal: &Principal) -> Result<(), CatalogError> {
+    finance_gate(|r| principal.has_sub_role(r)).inspect_err(|_| {
+        observability::security::access_denied(
+            Some(principal.account_id()),
+            "catalog_use_case",
+            observability::security::AccessDenial::RoleNotAllowed,
+        );
+    })
+}
+
+/// Menandai jenis layanan kena atau bebas PPN (KEPUTUSAN-674, D2/KEPUTUSAN-1140). Hanya Keuangan. Nilai sama dengan
+/// yang tersimpan = tanpa perubahan dan tanpa event; perubahan dicatat E-14 dalam transaksi yang sama (ADR-009 butir
+/// 2) dengan nilai sebelum dan sesudah (kode, bukan data pribadi). Kembali ke "belum ditandai" tidak disediakan.
+pub(super) async fn set_tax_treatment(
+    deps: &Deps<'_>,
+    principal: &Principal,
+    id: Uuid,
+    treatment: TaxTreatment,
+) -> Result<ServiceTypeRow, CatalogError> {
+    require_finance(principal)?;
+    let ip = client_ip(principal)?;
+    let ctx = audit_context(principal, ip);
+    let actor_id = principal.account_id();
+    let principal_for_event = principal.clone();
+    let after = treatment.as_str();
+    unchanged_is_ok(audited(
+        audit::in_audited_tx(deps.pool, deps.clock, move |conn| {
+            Box::pin(async move {
+                let before = repo::lock_service_type(conn, id)
+                    .await?
+                    .ok_or(CatalogError::NotFound)?;
+                if before.tax_treatment.as_deref() == Some(after) {
+                    return Err(CatalogError::Unchanged);
+                }
+                if !repo::update_tax_treatment(conn, id, actor_id, after).await? {
+                    return Err(CatalogError::NotFound);
+                }
+                let ev = event(
+                    EventCode::E14,
+                    "service_type_tax_treatment_set",
+                    &principal_for_event,
+                    &SERVICE_TYPE_OBJECT,
+                    id,
+                    vec![FieldChange::new(
+                        "tax_treatment",
+                        kind_value(before.tax_treatment.as_deref())?,
+                        kind_value(Some(after))?,
+                    )],
+                    &ctx,
+                )?;
+                Ok(((), vec![ev]))
+            })
+        })
+        .await,
+    ))?;
+    tracing::info!(service_type_id = %id, tax_treatment = after, "service_type_tax_treatment_set");
+    repo::find_service_type(deps.pool, id)
+        .await?
+        .ok_or(CatalogError::NotFound)
+}
+
+// ---------------------------------------------------------------- harga pesanan korporat (CR-047 Paket 1)
+
+/// Ringkasan harga satu pesanan korporat dari satu snapshot (satu pernyataan SQL, `at` dari jam database; TD-123
+/// R-3/R-4, K-4). Hitungan di [`pricing::corporate_amounts`]. Tidak menulis apa pun; penguncian harga milik Paket 3
+/// (kolom pajak harga terkunci: KEPUTUSAN-1145).
+pub(super) async fn corporate_quote(
+    conn: &mut PgConnection,
+    offer_id: Uuid,
+    requested_participants: i32,
+) -> Result<CorporateQuote, CorporateQuoteError> {
+    let row = repo::corporate_quote_row(conn, offer_id)
+        .await?
+        .ok_or(CorporateQuoteError::NotAvailable)?;
+    let internal = |what: &'static str| {
+        tracing::error!(offer_id = %offer_id, error = what, "corporate_quote_row_invalid");
+        CorporateQuoteError::Catalog(CatalogError::Internal(what))
+    };
+    let margin = Margin::from_columns(
+        &row.margin_type,
+        row.margin_percent_bp,
+        row.margin_fixed_idr,
+    )
+    .ok_or_else(|| internal("margin_row_invalid"))?;
+    let tax_treatment = match row.tax_treatment.as_deref() {
+        None => None,
+        Some(code) => {
+            Some(TaxTreatment::parse(code).ok_or_else(|| internal("tax_treatment_invalid"))?)
+        }
+    };
+    let rate = match (row.tax_rate_id, row.tax_code, row.rate_bp) {
+        (Some(rid), Some(code), Some(bp)) => Some(
+            EffectiveTaxRate::from_columns(rid, code, bp, row.at)
+                .ok_or_else(|| internal("tax_rate_row_invalid"))?,
+        ),
+        (None, None, None) => None,
+        _ => return Err(internal("tax_rate_row_invalid")),
+    };
+    let terms = CorporateTerms {
+        partner_unit_price_idr: row.partner_price_idr,
+        margin,
+        min_participants: row.min_participants,
+        max_participants: row.max_participants,
+        tax_treatment,
+        rate_bp: rate.as_ref().map(|r| r.rate_bp),
+    };
+    let amounts = match pricing::corporate_amounts(&terms, requested_participants) {
+        Ok(a) => a,
+        Err(QuoteRejection::InvalidTerms) => return Err(internal("quote_terms_invalid")),
+        Err(r) => return Err(CorporateQuoteError::Rejected(r)),
+    };
+    let tax_rate_id = rate
+        .map(|r| r.id)
+        .ok_or_else(|| internal("tax_rate_missing_after_amounts"))?;
+    Ok(CorporateQuote {
+        at: row.at,
+        offer_id: row.offer_id,
+        partner_id: row.partner_id,
+        service_type_id: row.service_type_id,
+        partner_service_price_id: row.price_id,
+        margin_rule_id: row.margin_rule_id,
+        tax_rate_id,
+        tax_treatment: amounts.tax_treatment,
+        tax_rate_bp: amounts.rate_bp,
+        requested_participants,
+        billed_participants: amounts.billed_participants,
+        min_participants: row.min_participants,
+        max_participants: row.max_participants,
+        unit_price_idr: amounts.unit_price_idr,
+        partner_unit_price_idr: row.partner_price_idr,
+        subtotal_idr: amounts.subtotal_idr,
+        tax_base_idr: amounts.tax_base_idr,
+        ppn: amounts.ppn,
+        total_idr: amounts.total_idr,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // trace: KEPUTUSAN-674, KEPUTUSAN-1141 (pertahanan berlapis: tanda PPN hanya Keuangan, Super Admin ditolak)
+    #[test]
+    fn only_finance_passes_the_tax_treatment_gate() {
+        for role in AdminSubRole::ALL {
+            let r = finance_gate(|held| held == role);
+            if role == AdminSubRole::Finance {
+                assert!(r.is_ok());
+            } else {
+                assert!(matches!(r, Err(CatalogError::Forbidden)), "{role}");
+            }
+        }
+        assert!(matches!(
+            finance_gate(|_| false),
+            Err(CatalogError::Forbidden)
+        ));
+    }
 
     // trace: KEPUTUSAN-577, KEPUTUSAN-578 (pertahanan berlapis: gerbang use case, tanpa middleware)
     #[test]

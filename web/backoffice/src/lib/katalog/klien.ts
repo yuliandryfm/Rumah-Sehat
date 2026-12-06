@@ -52,7 +52,7 @@ export interface KlienKatalog {
   hapusJenis(id: string, alasan: string): Promise<Hasil<{ removed: boolean }>>;
   daftarRekanan(): Promise<Hasil<readonly RekananPilihan[]>>;
   layananRekanan(partnerId: string): Promise<Hasil<readonly LayananRekanan[]>>;
-  /** Memilih jenis layanan dan mengisi harga rekanan per paket (Rupiah bulat) beserta peserta minimum dan maksimum; berlaku segera. */
+  /** Memilih jenis layanan dan mengisi harga rekanan per peserta (Rupiah bulat, KEPUTUSAN-736) beserta peserta minimum dan maksimum; berlaku segera. */
   isiLayanan(
     partnerId: string,
     jenisId: string,

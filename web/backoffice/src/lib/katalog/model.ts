@@ -22,6 +22,20 @@ export function labelJenisPaket(k: JenisPaket | null | undefined): string {
   return k === null || k === undefined ? LABEL_BUKAN_PAKET : LABEL_JENIS_PAKET[k];
 }
 
+export type PerlakuanPpn = NonNullable<JenisLayanan["tax_treatment"]>;
+
+/** Tanda PPN per jenis layanan, diatur Keuangan (KEPUTUSAN-674); kosong = belum ditandai, belum dapat dipesan (KEPUTUSAN-1140). */
+export const LABEL_PERLAKUAN_PPN: Readonly<Record<PerlakuanPpn, string>> = {
+  taxable: "Kena PPN",
+  exempt: "Bebas PPN",
+};
+
+export const LABEL_PPN_BELUM = "Belum ditandai Keuangan";
+
+export function labelPerlakuanPpn(t: PerlakuanPpn | null | undefined): string {
+  return t === null || t === undefined ? LABEL_PPN_BELUM : LABEL_PERLAKUAN_PPN[t];
+}
+
 /** Batas harga rekanan (Rupiah), sama dengan CHECK di database dan validasi server. */
 export const HARGA_MAKS = 999_999_999_999;
 /** Batas atas peserta per paket, sama dengan CHECK di database dan validasi server (KEPUTUSAN-576). */

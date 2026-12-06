@@ -8,7 +8,7 @@ use super::dto::{
     CatalogEnvelope, CatalogItemDto, DeleteRequest, PartnerDto, PartnerListEnvelope,
     PartnerServiceDto, PartnerServiceEnvelope, PartnerServiceListEnvelope, PartnerServiceRequest,
     RemovedDto, RemovedEnvelope, ServiceTypeCreateRequest, ServiceTypeDto, ServiceTypeEnvelope,
-    ServiceTypeListEnvelope, ServiceTypeUpdateRequest,
+    ServiceTypeListEnvelope, ServiceTypeUpdateRequest, TaxTreatmentRequest,
 };
 use super::error::CatalogError;
 use super::policy;
@@ -34,6 +34,10 @@ pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
         .routes(policy::service_master_write(), routes!(create_service_type))
         .routes(policy::service_master_write(), routes!(update_service_type))
         .routes(policy::service_master_write(), routes!(delete_service_type))
+        .routes(
+            policy::service_tax_treatment_write(),
+            routes!(set_service_type_tax_treatment),
+        )
         .routes(policy::partner_services(), routes!(list_partners))
         .routes(policy::partner_services(), routes!(list_partner_services))
         .routes(policy::partner_services(), routes!(set_partner_service))
@@ -263,6 +267,52 @@ async fn delete_service_type(
     }
 }
 
+/// Menandai jenis layanan kena atau bebas PPN (KEPUTUSAN-674, KEPUTUSAN-1140). Hanya sub-peran Keuangan
+/// (KEPUTUSAN-1141). Nilai sama dengan yang tersimpan tidak mengubah apa pun; perubahan dicatat E-14.
+#[utoipa::path(
+    put,
+    path = "/backoffice/v1/service-types/{service_type_id}/tax-treatment",
+    tag = "service-catalog",
+    operation_id = "service_type_tax_treatment_set",
+    security(("bearer" = [])),
+    params(("service_type_id" = String, Path, description = "ID jenis layanan (UUID).")),
+    request_body(content = TaxTreatmentRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Tanda PPN tersimpan.", body = ServiceTypeEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan (tanda PPN hanya diatur Keuangan, KEPUTUSAN-674).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Jenis layanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Nilai bukan `taxable` atau `exempt`.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn set_service_type_tax_treatment(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<TaxTreatmentRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let r = async {
+        let id = parse_id(&raw)?;
+        let row =
+            service::set_tax_treatment(&deps(&state), &principal, id, req.tax_treatment).await?;
+        ServiceTypeDto::from_row(row).map_err(format_error)
+    }
+    .await;
+    match r {
+        Ok(d) => ok(cid, d),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
 // ---------------------------------------------------------------- rekanan memilih layanan dan harga
 
 /// Daftar rekanan untuk dipilih staf. Besaran margin tidak ditampilkan.
@@ -329,7 +379,7 @@ async fn list_partner_services(
     }
 }
 
-/// Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per satuan saat onboarding (KEPUTUSAN-547).
+/// Memilih jenis layanan untuk rekanan dan mengisi harga rekanan per peserta (KEPUTUSAN-736) saat onboarding (KEPUTUSAN-547).
 /// Harga berbeda dari yang berlaku menambah riwayat harga baru yang berlaku segera; permintaan identik tidak
 /// mengubah apa pun. Hanya Super Admin (KEPUTUSAN-578). Dicatat E-14.
 #[utoipa::path(
@@ -450,7 +500,7 @@ async fn remove_partner_service(
 // ---------------------------------------------------------------- katalog korporat
 
 /// Katalog paket korporat untuk HR perusahaan Aktif (US-1905). Paket per jenis dan rekanan pelaksana dengan isi
-/// paket, lokasi, dan harga satu angka per satuan yang dihitung server (AB-80); margin dan harga rekanan tidak
+/// paket, lokasi, dan harga satu angka per peserta (KEPUTUSAN-736) yang dihitung server (AB-80); margin dan harga rekanan tidak
 /// ada di respons (AB-13). Paket yang dihapus dan rekanan yang tidak aktif atau belum bermargin tidak tampil
 /// (AC3, KU-04).
 #[utoipa::path(

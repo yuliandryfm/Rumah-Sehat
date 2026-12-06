@@ -15,6 +15,8 @@ pub(super) struct ServiceTypeRow {
     pub(super) name: String,
     pub(super) description: Option<String>,
     pub(super) package_kind: Option<String>,
+    /// Tanda PPN (`taxable`/`exempt`); NULL = belum ditandai Keuangan (KEPUTUSAN-1140).
+    pub(super) tax_treatment: Option<String>,
     pub(super) created_at: OffsetDateTime,
     pub(super) updated_at: OffsetDateTime,
 }
@@ -80,7 +82,7 @@ pub(super) struct CatalogRow {
 pub(super) async fn list_service_types(pool: &PgPool) -> Result<Vec<ServiceTypeRow>, sqlx::Error> {
     sqlx::query_as!(
         ServiceTypeRow,
-        "SELECT id, code, name, description, package_kind, created_at, updated_at \
+        "SELECT id, code, name, description, package_kind, tax_treatment, created_at, updated_at \
          FROM app.service_type WHERE deleted_at IS NULL ORDER BY name, id",
     )
     .fetch_all(pool)
@@ -93,7 +95,7 @@ pub(super) async fn find_service_type(
 ) -> Result<Option<ServiceTypeRow>, sqlx::Error> {
     sqlx::query_as!(
         ServiceTypeRow,
-        "SELECT id, code, name, description, package_kind, created_at, updated_at \
+        "SELECT id, code, name, description, package_kind, tax_treatment, created_at, updated_at \
          FROM app.service_type WHERE id = $1 AND deleted_at IS NULL",
         id,
     )
@@ -108,7 +110,7 @@ pub(super) async fn lock_service_type(
 ) -> Result<Option<ServiceTypeRow>, sqlx::Error> {
     sqlx::query_as!(
         ServiceTypeRow,
-        "SELECT id, code, name, description, package_kind, created_at, updated_at \
+        "SELECT id, code, name, description, package_kind, tax_treatment, created_at, updated_at \
          FROM app.service_type WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
         id,
     )
@@ -157,6 +159,25 @@ pub(super) async fn update_service_type(
         name,
         description,
         package_kind,
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Menandai jenis layanan kena/bebas PPN (KEPUTUSAN-674, KEPUTUSAN-1140). Dipanggil setelah `lock_service_type`.
+pub(super) async fn update_tax_treatment(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    tax_treatment: &str,
+) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query!(
+        "UPDATE app.service_type SET tax_treatment = $3, updated_at = now(), updated_by = $2 \
+         WHERE id = $1 AND deleted_at IS NULL",
+        id,
+        actor,
+        tax_treatment,
     )
     .execute(&mut *conn)
     .await?;
@@ -486,6 +507,80 @@ pub(super) async fn effective_tax_rate(
          FROM app.tax_rate WHERE deleted_at IS NULL AND effective_from <= $1 \
          ORDER BY effective_from DESC LIMIT 1",
         at,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+// ---------------------------------------------------------------- harga pesanan korporat (CR-047 Paket 1)
+
+/// Semua masukan harga satu paket korporat dari satu snapshot (TD-123 R-3/R-4).
+pub(super) struct CorporateQuoteRow {
+    pub(super) at: OffsetDateTime,
+    pub(super) offer_id: Uuid,
+    pub(super) partner_id: Uuid,
+    pub(super) service_type_id: Uuid,
+    pub(super) tax_treatment: Option<String>,
+    pub(super) price_id: Uuid,
+    pub(super) partner_price_idr: i64,
+    pub(super) min_participants: i32,
+    pub(super) max_participants: i32,
+    pub(super) margin_rule_id: Uuid,
+    pub(super) margin_type: String,
+    pub(super) margin_percent_bp: Option<i32>,
+    pub(super) margin_fixed_idr: Option<i64>,
+    pub(super) tax_rate_id: Option<Uuid>,
+    pub(super) tax_code: Option<String>,
+    pub(super) rate_bp: Option<i32>,
+}
+
+/// Masukan harga satu butir katalog korporat dalam **satu pernyataan SQL**, sehingga harga rekanan, margin, tarif PPN,
+/// dan tanda PPN dibaca dari satu snapshot walau koneksi berada di transaksi READ COMMITTED (TD-123 R-3). Instan
+/// `at` diambil sekali dari jam database (`statement_timestamp()`, awal pernyataan ini, bukan awal transaksi seperti
+/// `now()`) dan dipakai untuk ketiga deret berlaku-mulai (TD-123 R-4, K-4: tidak pernah dari masukan).
+/// Syarat tampil sama dengan [`catalog_rows`] (KEPUTUSAN-552): tidak memenuhi = `None`. Tarif tidak ada = kolom tarif
+/// NULL (ditolak di service, KEPUTUSAN-682); tanda PPN NULL ditolak di service (KEPUTUSAN-1140).
+pub(super) async fn corporate_quote_row(
+    conn: &mut PgConnection,
+    offer_id: Uuid,
+) -> Result<Option<CorporateQuoteRow>, sqlx::Error> {
+    sqlx::query_as!(
+        CorporateQuoteRow,
+        r#"WITH clock AS MATERIALIZED (SELECT statement_timestamp() AS at)
+           SELECT c.at AS "at!",
+                  o.id AS offer_id,
+                  p.id AS partner_id,
+                  st.id AS service_type_id,
+                  st.tax_treatment,
+                  pr.id AS "price_id!",
+                  pr.price_idr AS "partner_price_idr!",
+                  pr.min_participants AS "min_participants!",
+                  pr.max_participants AS "max_participants!",
+                  mr.id AS "margin_rule_id!",
+                  mr.margin_type AS "margin_type!",
+                  mr.percent_bp AS margin_percent_bp,
+                  mr.fixed_idr AS margin_fixed_idr,
+                  tr.id AS "tax_rate_id?",
+                  tr.tax_code AS "tax_code?",
+                  tr.rate_bp AS "rate_bp?"
+           FROM clock c
+           JOIN app.partner_service_offer o ON o.id = $1 AND o.deleted_at IS NULL
+           JOIN app.partner p ON p.id = o.partner_id AND p.deleted_at IS NULL AND p.lifecycle_status = 'active'
+           JOIN app.service_type st
+                ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NOT NULL
+           JOIN LATERAL (
+                SELECT x.id, x.price_idr, x.min_participants, x.max_participants FROM app.partner_service_price x
+                 WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= c.at
+                 ORDER BY x.effective_from DESC LIMIT 1) pr ON true
+           JOIN LATERAL (
+                SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m
+                 WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= c.at
+                 ORDER BY m.effective_from DESC LIMIT 1) mr ON true
+           LEFT JOIN LATERAL (
+                SELECT t.id, t.tax_code, t.rate_bp FROM app.tax_rate t
+                 WHERE t.deleted_at IS NULL AND t.effective_from <= c.at
+                 ORDER BY t.effective_from DESC LIMIT 1) tr ON true"#,
+        offer_id,
     )
     .fetch_optional(&mut *conn)
     .await

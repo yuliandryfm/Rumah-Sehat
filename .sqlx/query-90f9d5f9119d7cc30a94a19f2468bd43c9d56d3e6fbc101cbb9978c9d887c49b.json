@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, code, name, description, package_kind, created_at, updated_at FROM app.service_type WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+  "query": "SELECT id, code, name, description, package_kind, tax_treatment, created_at, updated_at FROM app.service_type WHERE id = $1 AND deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "tax_treatment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "tax_treatment"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,9 +103,10 @@
       false,
       true,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "8e198549f48a39fc3e576390616bed4d805fa5d1e562c63aae9656fa06198a91"
+  "hash": "90f9d5f9119d7cc30a94a19f2468bd43c9d56d3e6fbc101cbb9978c9d887c49b"
 }

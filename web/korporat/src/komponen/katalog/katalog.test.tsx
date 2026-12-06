@@ -70,7 +70,7 @@ describe("klien katalog", () => {
 });
 
 describe("KatalogKorporat", () => {
-  test("menampilkan paket per jenis dengan satu harga per paket, tanpa margin", async () => {
+  test("menampilkan paket per jenis dengan satu harga per peserta, tanpa margin (KEPUTUSAN-736)", async () => {
     render(
       <KatalogKorporat
         csrfToken="c"
@@ -89,7 +89,9 @@ describe("KatalogKorporat", () => {
     expect(within(vaksin).getByText(/dapat juga di kantor perusahaan/)).toBeTruthy();
     expect(screen.queryByRole("table", { name: "Pemeriksaan lab" })).toBeNull();
     expect(document.body.textContent).not.toMatch(/margin/i);
-    expect(screen.getAllByText("Harga per paket").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Harga per peserta").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Harga per paket")).toBeNull();
+    expect(screen.getByText(/ditagih sebanyak peserta minimum/)).toBeTruthy();
   });
   test("katalog kosong menjelaskan keadaannya", async () => {
     render(<KatalogKorporat csrfToken="c" klien={klien(() => ok([]))} />);

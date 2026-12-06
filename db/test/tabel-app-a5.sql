@@ -66,6 +66,17 @@ SELECT pg_temp.uji_nol('C8 batas harga dan margin di CHECK (0..999999999999)',
                    FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = v.t::regclass) z
          WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)));
 
+SELECT pg_temp.uji_nol('CR-047 P1 service_type.tax_treatment: text NULL tanpa nilai bawaan, CHECK persis (KEPUTUSAN-1140)',
+  ARRAY(SELECT x FROM (VALUES
+      ((SELECT format('%s null=%s default=%s', format_type(atttypid, atttypmod), NOT attnotnull, atthasdef)
+          FROM pg_attribute WHERE attrelid = 'app.service_type'::regclass AND attname = 'tax_treatment' AND NOT attisdropped),
+       'text null=t default=f'),
+      ((SELECT pg_get_constraintdef(oid) FROM pg_constraint
+         WHERE conrelid = 'app.service_type'::regclass AND conname = 'ck_service_type_tax_treatment'),
+       'CHECK (((tax_treatment IS NULL) OR (tax_treatment = ANY (ARRAY[''taxable''::text, ''exempt''::text]))))')) v(dapat, harap),
+        LATERAL (SELECT format('%s <> %s', coalesce(v.dapat, '<tidak ada>'), v.harap) AS x) z
+         WHERE v.dapat IS DISTINCT FROM v.harap));
+
 -- 2. Negatif atas pemeriksa kelas, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;
 DO $$
@@ -145,6 +156,13 @@ SELECT pg_temp.uji_tolak('C8 NEG kode jenis layanan ganda yang belum dihapus', '
   'INSERT INTO app.service_type (id, code, name) VALUES (''00000000-0000-7000-8000-0000000a5022'', ''mcu_uji'', ''x'')', '23505', 'uqp_service_type_code');
 SELECT pg_temp.uji_tolak('C8 NEG package_kind di luar daftar', 'rs_api',
   'UPDATE app.service_type SET package_kind = ''lain'' WHERE id = ''00000000-0000-7000-8000-0000000a5021''', '23514', 'ck_service_type_package_kind');
+SELECT pg_temp.uji_tolak('CR-047 P1 NEG tax_treatment di luar daftar (KEPUTUSAN-1140)', 'rs_api',
+  'UPDATE app.service_type SET tax_treatment = ''zero'' WHERE id = ''00000000-0000-7000-8000-0000000a5021''', '23514', 'ck_service_type_tax_treatment');
+SELECT pg_temp.uji_tolak('CR-047 P1 NEG tax_treatment huruf besar', 'rs_api',
+  'UPDATE app.service_type SET tax_treatment = ''Taxable'' WHERE id = ''00000000-0000-7000-8000-0000000a5021''', '23514', 'ck_service_type_tax_treatment');
+SELECT pg_temp.uji_boleh('CR-047 P1 rs_api menandai jenis layanan kena lalu bebas PPN (KEPUTUSAN-674)', 'rs_api',
+  'UPDATE app.service_type SET tax_treatment = ''taxable'' WHERE id = ''00000000-0000-7000-8000-0000000a5021''; '
+  || 'UPDATE app.service_type SET tax_treatment = ''exempt'' WHERE id = ''00000000-0000-7000-8000-0000000a5021''', 1);
 SELECT pg_temp.uji_tolak('C8 NEG kode jenis layanan tidak dapat diubah (KEPUTUSAN-571)', 'rs_api',
   'UPDATE app.service_type SET code = ''kode_baru'' WHERE id = ''00000000-0000-7000-8000-0000000a5021''', '42501', 'immutable_column');
 SELECT pg_temp.uji_tolak('C8 NEG pilihan layanan ganda untuk rekanan dan jenis yang sama', 'rs_api',

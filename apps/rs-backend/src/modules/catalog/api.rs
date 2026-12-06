@@ -1,28 +1,47 @@
 //! Antarmuka publik modul `catalog` (coding-standards §1.3): hanya yang dibutuhkan penyambung aplikasi dan modul lain.
 //!
 //! EN-24 (CR-013): tarif PPN berlaku dibaca hanya lewat [`effective_tax_rate`]; tidak ada tarif di kode
-//! (KEPUTUSAN-673) dan penghitungan pajak task terpisah (KEPUTUSAN-738). Tanpa tarif berlaku pesanan wajib ditolak
-//! (KEPUTUSAN-673 butir 5, KEPUTUSAN-682).
+//! (KEPUTUSAN-673). Tanpa tarif berlaku pesanan wajib ditolak (KEPUTUSAN-673 butir 5, KEPUTUSAN-682).
+//! CR-047 Paket 1: ringkasan harga pesanan korporat lewat [`corporate_quote`] (harga, margin, tanda PPN, dan tarif dari
+//! satu snapshot dengan instan dari jam database, TD-123 R-3/R-4).
 
 use super::service;
-use sqlx::PgPool;
+use foundation::Uuid;
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 
-pub use super::domain::PackageKind;
+pub use super::domain::{PackageKind, TaxTreatment};
 pub use super::error::CatalogError;
-pub use super::pricing::{EffectiveTaxRate, TaxRateError};
+pub use super::pricing::{
+    CorporateQuote, CorporateQuoteError, EffectiveTaxRate, PpnSplit, QuoteRejection, TaxRateError,
+};
 
 /// Tarif PPN PB-21 yang berlaku pada instan `at` (DD A6.8, pola berlaku-mulai §0.8). Belum diatur Keuangan =
 /// [`TaxRateError::NotSet`] (gagal-tertutup, tidak pernah 0%, KEPUTUSAN-673 butir 5). Database tidak tersedia =
 /// [`CatalogError::Database`]; baris di luar CHECK = [`CatalogError::Internal`], keduanya di [`TaxRateError::Catalog`].
 ///
-/// Fungsi ini memakai koneksi sendiri; mesin harga (US-801) wajib membaca harga, margin, dan tarif lewat satu koneksi
-/// bersama dalam satu snapshot (satu query atau REPEATABLE READ), dengan `at` diambil sekali dari jam database dan
-/// dipakai untuk ketiganya (TD-123).
+/// Fungsi ini memakai koneksi sendiri dan instan dari pemanggil; mesin harga memakai [`corporate_quote`], yang membaca
+/// harga, margin, dan tarif dalam satu snapshot dengan instan dari jam database (TD-123).
 pub async fn effective_tax_rate(
     pool: &PgPool,
     at: OffsetDateTime,
 ) -> Result<EffectiveTaxRate, TaxRateError> {
     let mut conn = pool.acquire().await?;
     service::effective_tax_rate(&mut conn, at).await
+}
+
+/// Ringkasan harga pesanan korporat untuk butir katalog `offer_id` dan `participants` peserta (US-1906 AC1,
+/// KEPUTUSAN-736/737): dasar = maks(jumlah, minimal) × harga per peserta; PPN per total pesanan, setengah ke atas,
+/// bagian mitra dibulatkan sendiri (KEPUTUSAN-675/676). Satu pernyataan SQL pada `conn` (boleh di dalam transaksi
+/// pemanggil), instan `at` dari `statement_timestamp()` database, tidak pernah dari masukan.
+///
+/// Galat: butir tidak tersedia = [`CorporateQuoteError::NotAvailable`]; jumlah tidak sah, melebihi maksimal, layanan
+/// belum ditandai PPN, atau tarif belum diatur = [`CorporateQuoteError::Rejected`]; database/data rusak =
+/// [`CorporateQuoteError::Catalog`]. Tidak menulis apa pun.
+pub async fn corporate_quote(
+    conn: &mut PgConnection,
+    offer_id: Uuid,
+    participants: i32,
+) -> Result<CorporateQuote, CorporateQuoteError> {
+    service::corporate_quote(conn, offer_id, participants).await
 }

@@ -2,7 +2,7 @@
 //! dengan offset (ADR-017 butir 1); permintaan menolak field yang tidak dikenal (`deny_unknown_fields`).
 //! Respons korporat tidak memuat margin dan harga rekanan (AB-13).
 
-use super::domain::PackageKind;
+use super::domain::{PackageKind, TaxTreatment};
 use super::repo::{OfferRow, PartnerRow, ServiceTypeRow};
 use super::service::CatalogItem;
 use crate::openapi::envelope_schema;
@@ -56,6 +56,15 @@ pub(super) struct ServiceTypeUpdateRequest {
     pub(super) package_kind: Option<PackageKind>,
 }
 
+/// Tanda kena atau bebas PPN satu jenis layanan (hanya Keuangan, KEPUTUSAN-674). Kembali ke "belum ditandai" tidak
+/// disediakan.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TaxTreatmentRequest {
+    /// `taxable` = kena PPN; `exempt` = bebas PPN (berbeda dari tarif 0%).
+    pub(super) tax_treatment: TaxTreatment,
+}
+
 /// Hapus lunak dengan alasan wajib (ADR-003).
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +84,8 @@ pub(super) struct ServiceTypeDto {
     pub(super) description: Option<String>,
     /// Kosong = bukan paket korporat.
     pub(super) package_kind: Option<PackageKind>,
+    /// Tanda PPN yang diatur Keuangan; kosong = belum ditandai, layanan tidak dapat dipesan (KEPUTUSAN-674).
+    pub(super) tax_treatment: Option<TaxTreatment>,
     #[schema(format = DateTime)]
     pub(super) created_at: String,
     #[schema(format = DateTime)]
@@ -89,6 +100,7 @@ impl ServiceTypeDto {
             name: r.name,
             description: r.description,
             package_kind: kind(r.package_kind.as_deref()),
+            tax_treatment: r.tax_treatment.as_deref().and_then(TaxTreatment::parse),
             created_at: ts(r.created_at)?,
             updated_at: ts(r.updated_at)?,
         })
@@ -97,12 +109,12 @@ impl ServiceTypeDto {
 
 // ---------------------------------------------------------------- rekanan memilih layanan
 
-/// Pilih jenis layanan untuk rekanan dan isi harga rekanan per satuan.
+/// Pilih jenis layanan untuk rekanan dan isi harga rekanan per peserta (KEPUTUSAN-736).
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PartnerServiceRequest {
-    /// Harga rekanan per satuan, bilangan bulat Rupiah 0 sampai 999.999.999.999. Satuan harga belum ditetapkan
-    /// (PT-62). Harga ke HR dihitung server dari harga ini ditambah margin.
+    /// Harga rekanan per peserta (KEPUTUSAN-736, mengganti KEPUTUSAN-575), bilangan bulat Rupiah 0 sampai
+    /// 999.999.999.999. Harga ke HR dihitung server dari harga ini ditambah margin.
     #[schema(example = 250000, minimum = 0, maximum = 999_999_999_999_i64)]
     pub(super) price_idr: i64,
     /// Peserta minimum per paket (>= 1), `[KEPUTUSAN-576]`.
@@ -124,7 +136,7 @@ pub(super) struct PartnerServiceDto {
     pub(super) name: String,
     pub(super) package_kind: Option<PackageKind>,
     pub(super) onsite_available: bool,
-    /// Harga rekanan per satuan yang berlaku; kosong bila belum ada harga berlaku.
+    /// Harga rekanan per peserta yang berlaku; kosong bila belum ada harga berlaku.
     pub(super) price_idr: Option<i64>,
     /// Peserta minimum per paket yang berlaku; kosong bila belum ada harga berlaku.
     pub(super) min_participants: Option<i32>,
@@ -184,7 +196,7 @@ pub(super) struct RemovedDto {
 
 // ---------------------------------------------------------------- katalog korporat
 
-/// Satu paket di katalog korporat. Harga satu angka per satuan, dihitung server (AB-80); margin dan harga
+/// Satu paket di katalog korporat. Harga satu angka per peserta (KEPUTUSAN-736), dihitung server (AB-80); margin dan harga
 /// rekanan tidak pernah ada di respons (AB-13). Pajak tampil terpisah di ringkasan pesanan.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct CatalogItemDto {
@@ -199,7 +211,8 @@ pub(super) struct CatalogItemDto {
     pub(super) partner_province: String,
     /// Apakah rekanan dapat melayani di lokasi perusahaan (on-site); lokasi lain adalah tempat rekanan.
     pub(super) onsite_available: bool,
-    /// Harga per paket dalam Rupiah (satu angka; satu harga untuk satu kegiatan, KEPUTUSAN-575).
+    /// Harga per peserta dalam Rupiah (satu angka, KEPUTUSAN-736). Pesanan ditagih maks(jumlah peserta, peserta minimum)
+    /// × harga ini (KEPUTUSAN-737); PPN tampil terpisah di ringkasan pesanan.
     #[schema(example = 275000)]
     pub(super) unit_price_idr: i64,
     /// Peserta minimum per paket.

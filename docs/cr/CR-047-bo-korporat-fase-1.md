@@ -483,11 +483,13 @@ Alasan memilih B: hanya skenario B yang menjaga go-live dalam jarak ±2–3 ming
 | Peserta | US-1907 (unggah daftar peserta) | 21 |
 | Invoice | US-1909, ditambah email aplikasi korporat (outbox, templat invoice) | 21 + 12 |
 | Catat transfer | US-1910, ditambah mutasi bank dan alokasi | 21 + 6 |
-| Kehadiran | US-1912 | 12 |
+| ~~Kehadiran~~ | US-1912: **keluar dari set prioritas 2026-12-15** (D5 = A, `[KEPUTUSAN-1146]`); tetap wajib di Fase 1 sebelum gerbang 2027-01-15, sesudah US-1911 | ~~12~~ 0 |
 | BO kelola admin | F1-T67 | 3 |
 | BO keluhan | US-1104 | 12 |
 | BO audit log | US-1502 | 12 |
-| **Total** | | **±153** |
+| **Total** | | **±141** (semula ±153; US-1912 keluar, KEPUTUSAN-1146) |
+
+Pembaruan 2026-12-05: user memutuskan D5 = A (`[USER]` Telegram 2026-12-05 23:35 UTC "D1 A, D5 A", `[KEPUTUSAN-1146]`): US-1912 keluar dari set prioritas target antara; tetap wajib di Fase 1 sebelum gerbang 2027-01-15 dan dikerjakan sesudah US-1911. Angka ±153 di bawah adalah perhitungan semula.
 
 Pemetaan butir user ke ID dilakukan penyusun dari tabel §3 `[KEPUTUSAN-540]`. Undangan peserta (US-1908) tidak disebut user, jadi tidak masuk set prioritas.
 
