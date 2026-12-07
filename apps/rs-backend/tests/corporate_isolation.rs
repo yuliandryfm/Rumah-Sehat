@@ -244,7 +244,69 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/invoices/{b2b_invoice_id}/document",
         probe: Probe::Hr { body: None },
     },
+    // CR-051 P1: peserta perusahaan (US-1918 AC11). Daftar dan tambah tanpa ID (`corporate_client_id` yang diselipkan
+    // harness ditolak `deny_unknown_fields`, 422); detail, ubah, dan hapus dengan `{corporate_participant_id}` milik
+    // kedua perusahaan fixture (peserta perusahaan lain `404` `3001`; kepemilikan diperiksa sebelum badan dibaca).
+    // Pembanding positif berjalan berurutan: ubah dengan versi 1 fixture, lalu hapus di kasus terakhir. Skenario
+    // tambahan (grup perusahaan lain, ID tambah milik perusahaan lain `3006`, audit) di `corporate_participants.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/participants",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participants",
+        probe: Probe::Hr {
+            body: Some(participant_create_body),
+        },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/participants/{corporate_participant_id}",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "PUT",
+        path: "/v1/corporate/participants/{corporate_participant_id}",
+        probe: Probe::Hr {
+            body: Some(participant_update_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participants/{corporate_participant_id}/delete",
+        probe: Probe::Hr {
+            body: Some(participant_delete_body),
+        },
+    },
 ];
+
+/// Isi tambah peserta yang sah, ID dan email sintetis unik per panggilan.
+fn participant_create_body(_t: &Tenant) -> Value {
+    let id = new_id();
+    json!({
+        "corporate_participant_id": id.to_string(),
+        "full_name": "Peserta Harness",
+        "email": format!("peserta-{}@example.com", id.simple()),
+        "birth_date": "1990-01-01",
+    })
+}
+
+/// Isi ubah peserta fixture (versi 1) yang sah.
+fn participant_update_body(_t: &Tenant) -> Value {
+    json!({
+        "version": 1,
+        "full_name": "Peserta Fixture Diubah",
+        "phone": "081200000001",
+        "birth_date": "1991-02-03",
+    })
+}
+
+/// Isi hapus peserta yang sah.
+fn participant_delete_body(_t: &Tenant) -> Value {
+    json!({ "delete_reason": "Uji harness isolasi" })
+}
 
 /// Isi ringkasan pesanan dengan jumlah peserta tidak sah (422 sebelum harga dihitung).
 fn order_quote_body(_t: &Tenant) -> Value {
@@ -458,6 +520,10 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
             "b2b_invoice_id",
             seed_invoice(pool, client_id, account_id, order).await,
         );
+        ids.insert(
+            "corporate_participant_id",
+            seed_participant(pool, client_id, account_id).await,
+        );
     }
     if status == "pending_verification" {
         let file = new_id();
@@ -493,6 +559,24 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
         npwp,
         ids,
     }
+}
+
+/// CR-051 P1: satu peserta perusahaan (versi 1) untuk `{corporate_participant_id}`. Data sintetis.
+async fn seed_participant(pool: &PgPool, client_id: Uuid, account_id: Uuid) -> Uuid {
+    let id = new_id();
+    sqlx::query!(
+        "INSERT INTO app.corporate_participant \
+           (id, created_by, updated_by, corporate_client_id, full_name, email, birth_date) \
+         VALUES ($1, $2, $2, $3, 'Peserta Fixture', $4, DATE '1990-01-01')",
+        id,
+        account_id,
+        client_id,
+        format!("fixture-{}@example.com", id.simple()),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    id
 }
 
 /// A32-T13b: HR kedua perusahaan dengan permintaan pemulihan terbuka (`{request_id}`), supaya HR utama perusahaan

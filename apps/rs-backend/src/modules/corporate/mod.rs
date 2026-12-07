@@ -19,6 +19,7 @@
 //! CR-047 Paket 2 (D4, KEPUTUSAN-1161): submodul `order/` pesanan korporat (`/v1/corporate/orders*`, status UP-80 lewat
 //! `status_flow`); submodul `billing/` (invoice B2B) dibuat Paket 5a: terbit di transaksi konfirmasi, pembatalan +
 //! pengganti oleh Keuangan (`/backoffice/v1/corporate-invoices/*`).
+//! CR-051 P1 (US-1918): submodul `participant/` peserta perusahaan (`/v1/corporate/participants*`).
 
 mod admin_create;
 mod admin_create_http;
@@ -32,6 +33,7 @@ mod dto;
 mod error;
 mod http;
 mod order;
+mod participant;
 mod policy;
 mod recovery_corporate;
 mod recovery_corporate_http;
@@ -67,6 +69,7 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
     documents_http::router()
         .merge(recovery_corporate_http::router())
         .merge(order::router())
+        .merge(participant::router())
         .merge(billing::corporate_router())
 }
 

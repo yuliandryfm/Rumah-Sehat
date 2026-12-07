@@ -18,15 +18,20 @@
 //! - Batas dari pemanggil tidak punya plafon keras di sini (TD-143).
 //! - Batas usia anak (AC13) TIDAK diperiksa: `[TIDAK DIKETAHUI]` (PT-77, L-08). Pemanggil wajib memutuskannya
 //!   sebelum mengimpor.
-//! - Duplikat terhadap peserta di pesanan yang sama (bagian kedua AC5) diperiksa pemanggil.
+//! - Duplikat terhadap peserta tersimpan di perusahaan yang sama (bagian kedua AC5, CR-051 KEPUTUSAN-1420) diperiksa
+//!   pemanggil.
+//! - [`validate_entry`] memakai aturan field yang sama untuk satu peserta dari formulir menu Peserta (CR-051
+//!   US-1918 AC4); tidak bergantung pada PB-23 karena bukan unggahan berkas.
 //!
 //! Byte masukan milik pemanggil dan tidak dinolkan di sini. Sel dipinjam dari masukan; hanya sel berkutip ganda
 //! yang disalin.
 
+mod entry;
 mod fields;
 mod parse;
 mod scan;
 
+pub use entry::{EMPLOYEE_NUMBER_MAX_CHARS, Entry, EntryInput, employee_number, validate_entry};
 pub use parse::parse;
 
 use crypto::{BlindIndex, Nik, NikBlindIndexKeyring};
@@ -109,6 +114,8 @@ pub enum Field {
     Phone,
     BirthDate,
     Nik,
+    /// Nomor induk karyawan (KEPUTUSAN-1429; formulir menu Peserta CR-051, kolom impor menyusul P5).
+    EmployeeNumber,
 }
 
 /// Kode alasan galat baris (AC4, AC5, AC12).

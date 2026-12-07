@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(bool_or(email = $3), false) AS \"email!\",\n                  coalesce(bool_or(phone = $4), false) AS \"phone!\",\n                  coalesce(bool_or(lower(employee_number) = lower($5)), false) AS \"employee_number!\"\n           FROM app.corporate_participant\n           WHERE corporate_client_id = $1 AND deleted_at IS NULL AND id <> $2\n             AND (email = $3 OR phone = $4 OR lower(employee_number) = lower($5))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "phone!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "employee_number!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "de91206772a47af004b6ba55b397b4bcb286a1cb57e68a3548763e50d0092622"
+}

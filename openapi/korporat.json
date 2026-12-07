@@ -1833,6 +1833,596 @@
         ]
       }
     },
+    "/v1/corporate/participants": {
+      "get": {
+        "tags": [
+          "corporate-participants"
+        ],
+        "summary": "Daftar peserta perusahaan Anda, urut nama (US-1918 AC1, AC2). Kontak tersamar; kontak lengkap hanya di detail.",
+        "operationId": "corporate_participant_list",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Cari nama, email, nomor HP, atau nomor induk karyawan (tanpa beda huruf besar/kecil; maks. 100 karakter).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "group_id",
+            "in": "query",
+            "description": "Hanya anggota grup ini (UUID). Grup peserta menyusul (CR-051 P3); sampai saat itu setiap grup dijawab `404`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ungrouped",
+            "in": "query",
+            "description": "`true` = hanya peserta tanpa grup. Tidak boleh bersama `group_id`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar peserta perusahaan Anda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateParticipantListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Grup tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (q, group_id, ungrouped, cursor, atau limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "corporate-participants"
+        ],
+        "summary": "Tambah peserta (US-1918 AC3-AC6). Kiriman ulang dengan `corporate_participant_id` dan isian sama mengembalikan\npeserta yang sama (`200`, KU-05).",
+        "operationId": "corporate_participant_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateParticipantCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kiriman ulang: peserta yang sudah dibuat dengan ID ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateParticipantEnvelope"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Peserta dibuat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateParticipantCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3126: email, nomor HP, atau nomor induk karyawan sudah dipakai peserta lain di perusahaan Anda (galat per field). 3006: ID peserta sudah dipakai dengan isian berbeda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (per field), NIK diisi, atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/participants/{corporate_participant_id}": {
+      "get": {
+        "tags": [
+          "corporate-participants"
+        ],
+        "summary": "Detail satu peserta perusahaan Anda dengan kontak lengkap (US-1918 AC7). Pembukaan dicatat (E-05).",
+        "operationId": "corporate_participant_get",
+        "parameters": [
+          {
+            "name": "corporate_participant_id",
+            "in": "path",
+            "description": "ID peserta (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail peserta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateParticipantEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Peserta tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "corporate-participants"
+        ],
+        "summary": "Ubah data peserta (US-1918 AC3-AC6, AC8, AC9). Kirim seluruh isian dan `version` dari detail.",
+        "operationId": "corporate_participant_update",
+        "parameters": [
+          {
+            "name": "corporate_participant_id",
+            "in": "path",
+            "description": "ID peserta (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateParticipantUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Peserta sesudah diubah (tanpa perubahan data = versi tersimpan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateParticipantEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Peserta tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3127: data peserta sudah diubah sejak dibuka; muat ulang. 3126: email, nomor HP, atau nomor induk karyawan sudah dipakai peserta lain di perusahaan Anda (galat per field).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (per field), NIK diisi, atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/participants/{corporate_participant_id}/delete": {
+      "post": {
+        "tags": [
+          "corporate-participants"
+        ],
+        "summary": "Hapus peserta dengan alasan wajib (US-1918 AC10, soft delete). Peserta hilang dari daftar; datanya disimpan sesuai\nretensi. Dicatat E-16.",
+        "operationId": "corporate_participant_delete",
+        "parameters": [
+          {
+            "name": "corporate_participant_id",
+            "in": "path",
+            "description": "ID peserta (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateParticipantDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Peserta dihapus (soft delete).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateParticipantDeletedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Peserta tidak ditemukan atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan wajib diisi (1-500 karakter tanpa karakter kontrol) atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/verification-resubmissions": {
       "post": {
         "tags": [
@@ -3101,6 +3691,368 @@
           }
         }
       },
+      "CorporateParticipantCreateRequest": {
+        "type": "object",
+        "description": "Isian pembuatan peserta (US-1918 AC3, AC4).",
+        "required": [
+          "corporate_participant_id",
+          "full_name",
+          "birth_date"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal lahir `YYYY-MM-DD` (tidak di masa depan, tidak lebih dari 120 tahun lalu).",
+            "example": "1990-05-17"
+          },
+          "corporate_participant_id": {
+            "type": "string",
+            "description": "ID peserta baru (UUIDv7) yang dibuat klien. Kiriman ulang dengan ID dan isian sama mengembalikan peserta yang\nsama (`200`, KU-05); ID yang sudah dipakai dengan isian berbeda = `3006`.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Email; disimpan huruf kecil. Email atau nomor HP wajib salah satu.",
+            "example": "budi.santoso@contoh.co.id"
+          },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor induk karyawan (opsional, 1-50 karakter: huruf, angka, `-`, `.`, `/`, `_`).",
+            "example": "KRY-001",
+            "maxLength": 50
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Nama lengkap (1-100 karakter: huruf, spasi, titik, koma, apostrof, tanda hubung).",
+            "example": "Budi Santoso",
+            "maxLength": 100
+          },
+          "nik": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NIK belum dapat diisi (menunggu PT-66); diisi = `422`."
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor HP `+62...` atau `0...` (8-13 digit sesudah awalan); disimpan `+62...`.",
+            "example": "081234567788"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorporateParticipantCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pembuatan peserta perusahaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateParticipantDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateParticipantDeleteRequest": {
+        "type": "object",
+        "description": "Isian hapus peserta.",
+        "required": [
+          "delete_reason"
+        ],
+        "properties": {
+          "delete_reason": {
+            "type": "string",
+            "description": "Alasan penghapusan (1-500 karakter).",
+            "example": "Karyawan sudah tidak bekerja di perusahaan",
+            "maxLength": 500
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorporateParticipantDeletedDto": {
+        "type": "object",
+        "description": "Hasil hapus peserta.",
+        "required": [
+          "corporate_participant_id",
+          "deleted_at"
+        ],
+        "properties": {
+          "corporate_participant_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CorporateParticipantDeletedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons hapus peserta perusahaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateParticipantDeletedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateParticipantDto": {
+        "type": "object",
+        "description": "Detail peserta (kontak lengkap).",
+        "required": [
+          "corporate_participant_id",
+          "full_name",
+          "birth_date",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": "string",
+            "format": "date",
+            "example": "1990-05-17"
+          },
+          "corporate_participant_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "budi.santoso@contoh.co.id"
+          },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "KRY-001"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Budi Santoso"
+          },
+          "nik_last4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "4 digit terakhir NIK; selalu kosong sampai NIK dapat diisi (PT-66)."
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bentuk `+62...`.",
+            "example": "+6281234567788"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Versi untuk ubah berikutnya.",
+            "example": 1,
+            "minimum": 1
+          }
+        }
+      },
+      "CorporateParticipantEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail peserta perusahaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateParticipantDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateParticipantListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar peserta perusahaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateParticipantPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateParticipantPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateParticipantSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "CorporateParticipantSummaryDto": {
+        "type": "object",
+        "description": "Satu peserta di daftar; kontak tersamar.",
+        "required": [
+          "corporate_participant_id",
+          "full_name"
+        ],
+        "properties": {
+          "corporate_participant_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "email_masked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Email tersamar (huruf pertama + `***` + domain).",
+            "example": "b***@contoh.co.id"
+          },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "KRY-001"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Budi Santoso"
+          },
+          "phone_masked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor HP tersamar (4 digit terakhir).",
+            "example": "****7788"
+          }
+        }
+      },
+      "CorporateParticipantUpdateRequest": {
+        "type": "object",
+        "description": "Isian ubah peserta: seluruh data (bukan sebagian) ditambah versi yang dilihat.",
+        "required": [
+          "version",
+          "full_name",
+          "birth_date"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal lahir `YYYY-MM-DD` (tidak di masa depan, tidak lebih dari 120 tahun lalu).",
+            "example": "1990-05-17"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Email; disimpan huruf kecil. Email atau nomor HP wajib salah satu.",
+            "example": "budi.santoso@contoh.co.id"
+          },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor induk karyawan (opsional, 1-50 karakter: huruf, angka, `-`, `.`, `/`, `_`).",
+            "example": "KRY-001",
+            "maxLength": 50
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Nama lengkap (1-100 karakter: huruf, spasi, titik, koma, apostrof, tanda hubung).",
+            "example": "Budi Santoso",
+            "maxLength": 100
+          },
+          "nik": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NIK belum dapat diisi (menunggu PT-66); diisi = `422`."
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor HP `+62...` atau `0...` (8-13 digit sesudah awalan); disimpan `+62...`.",
+            "example": "081234567788"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`version` dari detail peserta. Berbeda dari versi tersimpan = `3127`.",
+            "example": 1,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "CorporateUploadMethodDto": {
         "type": "string",
         "description": "Cara unggah langsung ke object storage.",
@@ -3848,6 +4800,10 @@
     {
       "name": "corporate-orders",
       "description": "Pesanan korporat: daftar dan detail (US-1906, CR-047 Paket 2)"
+    },
+    {
+      "name": "corporate-participants",
+      "description": "Peserta perusahaan: daftar, tambah, detail, ubah, hapus (US-1918, CR-051)"
     }
   ]
 }

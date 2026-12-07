@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_participant (id, created_by, updated_by, corporate_client_id, full_name, email, birth_date) VALUES ($1, $2, $2, $3, 'Peserta Fixture', $4, DATE '1990-01-01')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c7d47ab243b412f2b37e37f89e5867041b830b83b1c390bf4f7018ad78c9f391"
+}

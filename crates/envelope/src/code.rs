@@ -314,6 +314,19 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Perusahaan sudah dihapus sehingga invoice tidak dapat diganti. Invoice lama tetap berlaku",
     );
+    /// Peserta perusahaan: email, nomor HP, atau nomor induk karyawan sudah dipakai peserta aktif lain di perusahaan
+    /// yang sama; `errors` per field (kode `duplicate`) tanpa isi peserta lain (CR-051 US-1918 AC5, KEPUTUSAN-1420).
+    pub const CORPORATE_PARTICIPANT_DUPLICATE: ResponseCode = ResponseCode::new(
+        "3126",
+        StatusCode::CONFLICT,
+        "Data peserta sama dengan peserta lain di perusahaan Anda",
+    );
+    /// Peserta perusahaan sudah diubah sejak dibuka (versi berbeda; CR-051 US-1918 AC9, KEPUTUSAN-1426, KEPUTUSAN-1450).
+    pub const CORPORATE_PARTICIPANT_VERSION_CONFLICT: ResponseCode = ResponseCode::new(
+        "3127",
+        StatusCode::CONFLICT,
+        "Data peserta sudah diubah. Muat ulang lalu ulangi",
+    );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
         StatusCode::CONFLICT,
@@ -393,7 +406,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 36] = [
+    pub const MODULE: [ResponseCode; 38] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -419,6 +432,8 @@ pub mod codes {
         CORPORATE_ORDER_QUOTE_CHANGED,
         CORPORATE_BILLING_INACTIVE,
         CORPORATE_INVOICE_COMPANY_DELETED,
+        CORPORATE_PARTICIPANT_DUPLICATE,
+        CORPORATE_PARTICIPANT_VERSION_CONFLICT,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,

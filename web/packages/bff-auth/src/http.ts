@@ -121,6 +121,8 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3123": { http: 409, message: "Harga atau ketersediaan paket berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang" },
   "3124": { http: 409, message: "Penagihan korporat belum aktif sehingga pesanan belum dapat dikonfirmasi. Hubungi kami" },
   "3125": { http: 409, message: "Perusahaan sudah dihapus sehingga invoice tidak dapat diganti. Invoice lama tetap berlaku" },
+  "3126": { http: 409, message: "Data peserta sama dengan peserta lain di perusahaan Anda" },
+  "3127": { http: 409, message: "Data peserta sudah diubah. Muat ulang lalu ulangi" },
   "3201": { http: 409, message: "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan" },
   "3202": { http: 409, message: "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda." },
   "3203": { http: 409, message: "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable." },
