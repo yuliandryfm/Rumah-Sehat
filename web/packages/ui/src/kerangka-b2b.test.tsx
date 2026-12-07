@@ -422,6 +422,30 @@ describe("Dialog", () => {
     expect(screen.getByRole("dialog")).toBeDefined();
   });
 
+  test("portal (KEPUTUSAN-1486): lapisan dialog anak langsung body, di luar konteks tumpukan pemanggil; isi lain inert selama terbuka", () => {
+    // Pemanggil di dalam kerangka dengan konteks tumpukan sendiri (seperti `.kp-app > .kp-main { z-index: 1 }`).
+    const { container } = render(
+      <div className="kp-main" style={{ position: "relative", zIndex: 1 }}>
+        <Uji />
+      </div>,
+    );
+    const pemicu = screen.getByRole("button", { name: "Buka" });
+    pemicu.focus();
+    fireEvent.click(pemicu);
+    const dlg = screen.getByRole("dialog");
+    const lapisan = dlg.parentElement;
+    expect(lapisan?.className).toBe("rs-dialog__scrim");
+    expect(lapisan?.parentElement).toBe(document.body);
+    expect(dlg.closest(".kp-main")).toBeNull();
+    expect(container.contains(dlg)).toBe(false);
+    // Isi halaman (termasuk kepala dan navigasi) tidak dapat diklik atau difokus selama modal terbuka.
+    expect(container.hasAttribute("inert")).toBe(true);
+    expect(lapisan?.hasAttribute("inert")).toBe(false);
+    fireEvent.click(within(dlg).getByRole("button", { name: "Batal" }));
+    expect(container.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(pemicu);
+  });
+
   test("Tab berputar di dalam dialog (terakhir → pertama, Shift+Tab pertama → terakhir)", () => {
     render(<Uji />);
     fireEvent.click(screen.getByRole("button", { name: "Buka" }));

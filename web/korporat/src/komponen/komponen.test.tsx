@@ -6,6 +6,7 @@ import MasukGagal from "../app/(publik)/masuk-gagal/page.tsx";
 import Galat from "../app/error.tsx";
 import GalatGlobal from "../app/global-error.tsx";
 import { DataTidakDitemukan } from "./DataTidakDitemukan.tsx";
+import { NavSamping } from "./NavSamping.tsx";
 import { CATATAN_PRIVASI, KerangkaKorporat, inisial } from "./KerangkaKorporat.tsx";
 
 const jalur = vi.hoisted(() => ({ nilai: "/" }));
@@ -33,7 +34,7 @@ describe("KerangkaKorporat", () => {
     expect(form?.querySelector<HTMLInputElement>("input[name=csrf_token]")?.value).toBe("token-csrf-uji");
   });
 
-  test("lima menu berurutan (CR-039); halaman aktif ditandai; fitur belum ada tampil abu-abu 'segera hadir', bukan tautan", () => {
+  test("lima menu berurutan (CR-039), semuanya tautan (Peserta aktif sejak CR-051 P2); halaman aktif ditandai", () => {
     render(
       <KerangkaKorporat csrfToken="t">
         <p>isi</p>
@@ -41,27 +42,43 @@ describe("KerangkaKorporat", () => {
     );
     const nav = screen.getByRole("navigation", { name: "Menu" });
     // Urutan DOM = urutan menu: Beranda, Pesanan, Peserta, Tagihan, Tim HR.
-    expect([...nav.children].map((e) => e.textContent)).toEqual([
-      "Beranda",
-      "Pesanan",
-      "Peserta (segera hadir)",
-      "Tagihan",
-      "Tim HR",
-    ]);
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Beranda", "Pesanan", "Tagihan", "Tim HR"]);
+    expect([...nav.children].map((e) => e.textContent)).toEqual(["Beranda", "Pesanan", "Peserta", "Tagihan", "Tim HR"]);
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Beranda", "Pesanan", "Peserta", "Tagihan", "Tim HR"]);
+    expect(within(nav).getByRole("link", { name: "Peserta" }).getAttribute("href")).toBe("/peserta");
+    expect(nav.querySelector(".kp-nonaktif")).toBeNull();
+    expect(nav.textContent).not.toContain("segera hadir");
     expect(within(nav).getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBeNull();
-    for (const nama of ["Peserta"]) {
-      const el = within(nav).getByText(new RegExp(`^${nama}`)).closest(".kp-nonaktif");
-      expect(el).not.toBeNull();
-      expect(el?.hasAttribute("aria-disabled")).toBe(false);
-      expect(el?.textContent).toContain("segera hadir");
-      expect(el?.closest("a")).toBeNull();
-      expect(el?.getAttribute("href")).toBeNull();
-      expect(el?.getAttribute("tabindex")).toBeNull();
-    }
     // Nama lama tidak muncul lagi.
     expect(nav.textContent).not.toMatch(/Dasbor|Invoice|Kelola HR|Status verifikasi/);
+  });
+
+  test("Peserta menu aktif di /peserta dan turunannya (tambah, detail)", () => {
+    for (const j of ["/peserta", "/peserta/tambah", "/peserta/0193a5e6-7f00-7abc-8def-0123456789ab"]) {
+      jalur.nilai = j;
+      const { unmount } = render(
+        <KerangkaKorporat csrfToken="t">
+          <p>isi</p>
+        </KerangkaKorporat>,
+      );
+      const nav = screen.getByRole("navigation", { name: "Menu" });
+      expect(within(nav).getByRole("link", { name: "Peserta" }).getAttribute("aria-current"), j).toBe("page");
+      expect(within(nav).getByRole("link", { name: "Pesanan" }).getAttribute("aria-current"), j).toBeNull();
+      unmount();
+    }
+    jalur.nilai = "/";
+  });
+
+  test("item menu tanpa halaman tetap tampil abu-abu 'segera hadir', bukan tautan (pola CR-039 untuk fitur berikutnya)", () => {
+    render(<NavSamping menu={[{ label: "Beranda", href: "/", ikon: "home" }, { label: "Fitur uji", ikon: "group" }]} />);
+    const nav = screen.getByRole("navigation", { name: "Menu" });
+    const el = within(nav).getByText(/^Fitur uji/).closest(".kp-nonaktif");
+    expect(el).not.toBeNull();
+    expect(el?.hasAttribute("aria-disabled")).toBe(false);
+    expect(el?.textContent).toContain("segera hadir");
+    expect(el?.closest("a")).toBeNull();
+    expect(el?.getAttribute("tabindex")).toBeNull();
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Beranda"]);
   });
 
   test("Beranda tetap menu aktif di /verifikasi (dicapai dari Beranda); Tim HR aktif di /kelola-hr", () => {

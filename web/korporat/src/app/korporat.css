@@ -196,6 +196,36 @@ main:focus { outline: none; }
 .kp-sel-ikon { display: inline-flex; align-items: center; gap: var(--s1); }
 .kp-sel-ikon .rs-icon { flex: none; color: var(--c-text-secondary); }
 
+/* Peserta (CR-051 P2, mockup menu Peserta): tabel di dalam panel dengan bilah cari di atasnya. */
+.kp-panel--tabel { padding: 0; gap: 0; overflow: hidden; }
+.kp-panel__isi { padding: var(--s4) var(--s6); }
+.kp-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); padding: var(--s4) var(--s6); border-bottom: 1px solid var(--c-border-divider); }
+.kp-cari { position: relative; flex: 1 1 320px; max-width: 480px; }
+.kp-cari__ikon { position: absolute; left: var(--s3); top: 50%; transform: translateY(-50%); color: var(--c-text-secondary); pointer-events: none; }
+.kp-cari__isian { width: 100%; padding-left: calc(var(--s3) + 20px + var(--s2)); }
+.kp-cari__isian::-webkit-search-cancel-button { cursor: pointer; }
+.kp-tanpa-nilai { color: var(--c-text-secondary); } /* K2 */
+.kp-angka { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kp-fokus-pesan { border-radius: var(--r-md); }
+.kp-fokus-pesan:focus { outline: none; }
+.kp-fokus-pesan:focus-visible { box-shadow: var(--focus-ring); }
+.kp-alert-aksi { display: block; margin-top: var(--s3); }
+/* Nama peserta di daftar: teks utama tebal; teal hanya saat baris disorot atau tautan difokus (tinjauan visual P2). */
+.kp-tautan-nama { color: var(--c-text-primary); font-weight: 600; text-decoration: none; } /* K1 */
+.rs-dt tr:hover .kp-tautan-nama, .kp-tautan-nama:hover, .kp-tautan-nama:focus-visible { color: var(--c-primary-strong); text-decoration: underline; }
+/* Kontak: email dan nomor HP satu kelompok; galat "isi salah satu" tampil sekali di bawah keduanya. */
+.kp-kelompok-kontak { display: flex; flex-direction: column; gap: var(--s5); }
+.kp-kelompok-kontak > .rs-field__error { margin-top: calc(var(--s1) - var(--s5)); }
+/* Tanggal lahir: tanggal, bulan, tahun dalam satu fieldset (KEPUTUSAN-1487). */
+.kp-tanggal { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--s1); font-family: var(--f-sans); }
+.kp-tanggal > legend { padding: 0; margin-bottom: var(--s1); }
+.kp-tanggal__bagian { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.kp-tanggal__isi { display: flex; flex-direction: column; gap: var(--s1); }
+.kp-tanggal__label { font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); color: var(--c-text-secondary); } /* K2 */
+.kp-tanggal__isi--hari .rs-field__input { width: 64px; }
+.kp-tanggal__isi--bulan .rs-field__input { width: 176px; }
+.kp-tanggal__isi--tahun .rs-field__input { width: 88px; }
+
 /* Beranda: satu kartu dibatasi lebarnya sampai paket dasbor tiba. */
 .kp-beranda-kartu { max-width: var(--form-max-width); }
 

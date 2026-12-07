@@ -5,7 +5,7 @@
 import type { Page } from "@playwright/test";
 
 /** Panggilan BFF dari halaman (cookie sesi + token CSRF sesi), seperti klien aplikasi. */
-export async function bff(page: Page, metode: "GET" | "POST", jalur: string, body?: unknown): Promise<{ status: number; teks: string }> {
+export async function bff(page: Page, metode: "GET" | "POST" | "PUT", jalur: string, body?: unknown): Promise<{ status: number; teks: string }> {
   return page.evaluate(
     async ({ metode, jalur, body }) => {
       const sesi = (await (await fetch("/auth/session", { credentials: "same-origin" })).json()) as {

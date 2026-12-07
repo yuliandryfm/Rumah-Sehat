@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { cx } from "./cx.ts";
 
 export interface DialogProps {
@@ -30,6 +31,9 @@ const BISA_FOKUS =
  * Dialog web (DG §4 "Dialog": `elevation.3`, fokus berpindah ke dialog dan kembali ke pemicu saat ditutup; audit desain
  * korporat #13). Modal: latar redup 48% seperti dialog sesi (KEPUTUSAN-170), Tab berputar di dalam dialog, Escape
  * menutup bila `dismissible`. Klik di luar dialog tidak menutup (mencegah pembatalan tak sengaja).
+ * Dirender lewat portal ke `document.body` (KEPUTUSAN-1486): latar redup selalu menutupi seluruh layar, termasuk kepala
+ * dan navigasi, walau pemanggil berada di dalam konteks tumpukan (`z-index`) sendiri. Selama terbuka, semua anak
+ * `body` lain diberi `inert` sehingga tidak dapat diklik atau difokus; dikembalikan saat ditutup.
  */
 export function Dialog({ open, title, description, children, actions, onClose, role = "dialog", dismissible = true, initialFocusRef, className }: DialogProps) {
   const id = useId();
@@ -38,8 +42,16 @@ export function Dialog({ open, title, description, children, actions, onClose, r
   useEffect(() => {
     if (!open) return undefined;
     const sebelumnya = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const lapisan = panel.current?.parentElement ?? null;
+    const dibekukan: Element[] = [];
+    for (const anak of Array.from(document.body.children)) {
+      if (anak === lapisan || anak.hasAttribute("inert")) continue;
+      anak.setAttribute("inert", "");
+      dibekukan.push(anak);
+    }
     (initialFocusRef?.current ?? panel.current)?.focus();
     return () => {
+      for (const anak of dibekukan) anak.removeAttribute("inert");
       // Kembalikan fokus ke pemicu bila masih ada di halaman dan fokus tidak sudah dipindah pemanggil ke tempat lain.
       const aktif = document.activeElement;
       const fokusHilang = aktif === null || aktif === document.body || panel.current?.contains(aktif) === true;
@@ -47,7 +59,7 @@ export function Dialog({ open, title, description, children, actions, onClose, r
     };
   }, [open, initialFocusRef]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
   const tekanTombol = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -75,7 +87,7 @@ export function Dialog({ open, title, description, children, actions, onClose, r
     }
   };
 
-  return (
+  return createPortal(
     <div className="rs-dialog__scrim" role="presentation">
       <div
         ref={panel}
@@ -98,6 +110,7 @@ export function Dialog({ open, title, description, children, actions, onClose, r
         {children}
         <div className="rs-dialog__aksi">{actions}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

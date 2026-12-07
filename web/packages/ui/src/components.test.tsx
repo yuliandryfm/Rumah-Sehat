@@ -91,6 +91,21 @@ describe("TextField", () => {
     expect(isian.hasAttribute("aria-describedby")).toBe(false);
   });
 
+  test("invalid tanpa pesan → aria-invalid; aria-describedby luar digabung dengan hint", () => {
+    render(
+      <>
+        <p id="pesan-gabungan">Isi email atau nomor HP</p>
+        <TextField label="Nomor HP" hint="Diawali 0" invalid aria-describedby="pesan-gabungan" />
+      </>,
+    );
+    const isian = screen.getByLabelText("Nomor HP");
+    expect(isian.getAttribute("aria-invalid")).toBe("true");
+    const ids = (isian.getAttribute("aria-describedby") ?? "").split(" ");
+    expect(ids).toHaveLength(2);
+    expect(ids).toContain("pesan-gabungan");
+    expect(document.querySelector(".rs-field__error")).toBeNull();
+  });
+
   test("galat berupa string kosong → tidak dianggap galat", () => {
     render(<TextField label="Kota" error="" />);
     expect(screen.getByLabelText("Kota").hasAttribute("aria-invalid")).toBe(false);
