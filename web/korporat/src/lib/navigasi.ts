@@ -44,6 +44,7 @@ const BERANDA: ButirJejak = { label: "Beranda", href: "/" };
 const PESANAN: ButirJejak = { label: "Pesanan", href: "/pesanan" };
 const KATALOG: ButirJejak = { label: "Katalog layanan", href: "/katalog" };
 const PESERTA: ButirJejak = { label: "Peserta", href: "/peserta" };
+const GRUP: ButirJejak = { label: "Grup", href: "/peserta/grup" };
 const TAGIHAN: ButirJejak = { label: "Tagihan", href: "/tagihan" };
 const TIM_HR: ButirJejak = { label: "Tim HR", href: "/kelola-hr" };
 
@@ -69,6 +70,11 @@ export function jejakHalaman(jalur: string): readonly ButirJejak[] {
   }
   if (a === "peserta") {
     if (s.length === 1) return [sekarang("Peserta")];
+    if (b === "grup") {
+      if (s.length === 2) return [PESERTA, sekarang("Grup")];
+      if (s.length === 3) return [PESERTA, GRUP, sekarang("Detail grup")];
+      return [];
+    }
     if (b === "tambah" && s.length === 2) return [PESERTA, sekarang("Tambah peserta")];
     if (s.length === 2) return [PESERTA, sekarang("Detail peserta")];
     return [];

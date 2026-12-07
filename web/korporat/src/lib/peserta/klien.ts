@@ -77,6 +77,12 @@ export interface CariPeserta {
   readonly q?: string;
   /** `nextCursor` halaman sebelumnya. */
   readonly cursor?: string;
+  /** Hanya anggota grup ini (CR-051 P3); tidak bersama `tanpaGrup`. */
+  readonly grupId?: string;
+  /** Hanya peserta yang belum masuk grup mana pun. */
+  readonly tanpaGrup?: boolean;
+  /** Ukuran halaman bila bukan {@link UKURAN_HALAMAN} (mis. pemilih anggota). */
+  readonly limit?: number;
 }
 
 export interface KlienPeserta {
@@ -131,7 +137,9 @@ export function buatKlienPeserta(csrfToken: string, opsi: OpsiKlien = {}): Klien
         c.GET("/v1/corporate/participants", {
           params: {
             query: {
-              limit: UKURAN_HALAMAN,
+              limit: cari.limit ?? UKURAN_HALAMAN,
+              ...(cari.grupId === undefined ? {} : { group_id: cari.grupId }),
+              ...(cari.tanpaGrup === true ? { ungrouped: true } : {}),
               ...(cari.q === undefined || cari.q === "" ? {} : { q: cari.q }),
               ...(cari.cursor === undefined ? {} : { cursor: cari.cursor }),
             },

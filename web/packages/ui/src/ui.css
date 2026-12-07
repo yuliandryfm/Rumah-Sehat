@@ -150,6 +150,10 @@
   outline: none;
   box-shadow: var(--focus-ring);
 }
+/* Isian galat yang sedang fokus: cincin fokus merah (bukan hijau) supaya galat tetap terbaca (tinjauan visual P3). */
+.rs-field__input[aria-invalid="true"]:focus-visible {
+  box-shadow: 0 0 0 2px var(--c-bg-surface), 0 0 0 4px var(--c-danger);
+}
 .rs-field__input:disabled {
   background: var(--c-bg-neutral);
   color: var(--c-border-control);
@@ -243,6 +247,20 @@
 }
 .rs-check__input:disabled + .rs-check__label {
   color: var(--c-text-secondary);
+}
+/* Setengah terpilih (kotak "pilih semua" sebagian): garis datar. */
+.rs-check__input:indeterminate {
+  background: var(--c-primary-strong);
+  border-color: var(--c-primary-strong);
+}
+.rs-check__input:indeterminate::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 9px;
+  width: 12px;
+  height: 0;
+  border-top: 2px solid var(--c-on-primary);
 }
 .rs-check__input[aria-invalid="true"] {
   border-color: var(--c-danger);
@@ -694,6 +712,7 @@
 }
 .rs-dialog__aksi {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--s2);
@@ -839,7 +858,7 @@
   right: 0;
   bottom: 0;
   z-index: 0;
-  width: min(440px, 40vw);
+  width: min(520px, 44vw);
   aspect-ratio: 1;
   overflow: hidden;
   pointer-events: none;

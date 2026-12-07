@@ -96,5 +96,5 @@
   --r-panel: var(--r-xl); /* G3: radius 12 untuk panel data (belum disetujui) */
 
   /* Watermark logo member area (permintaan user 2026-12-07). Dibaca scripts/kontras.mjs (W1-W2): ubah = cek ulang. */
-  --watermark-opacity: 0.05;
+  --watermark-opacity: 0.1;
 }

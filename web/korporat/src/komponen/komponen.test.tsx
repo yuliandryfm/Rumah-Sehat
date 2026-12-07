@@ -53,8 +53,8 @@ describe("KerangkaKorporat", () => {
     expect(nav.textContent).not.toMatch(/Dasbor|Invoice|Kelola HR|Status verifikasi/);
   });
 
-  test("Peserta menu aktif di /peserta dan turunannya (tambah, detail)", () => {
-    for (const j of ["/peserta", "/peserta/tambah", "/peserta/0193a5e6-7f00-7abc-8def-0123456789ab"]) {
+  test("Peserta menu aktif di /peserta dan turunannya (tambah, detail, grup)", () => {
+    for (const j of ["/peserta", "/peserta/tambah", "/peserta/grup", "/peserta/grup/0193a5e6-7f00-7abc-8def-0123456789ab", "/peserta/0193a5e6-7f00-7abc-8def-0123456789ab"]) {
       jalur.nilai = j;
       const { unmount } = render(
         <KerangkaKorporat csrfToken="t">

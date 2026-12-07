@@ -183,8 +183,9 @@ const atauNull = (s: string): string | null => {
 };
 
 /** Isian `POST /v1/corporate/participants`. NIK tidak pernah dikirim (US-1918 AC6, KEPUTUSAN-1428). */
-export function keIsianTambah(id: string, i: IsianFormPeserta): IsianTambahPeserta {
+export function keIsianTambah(id: string, i: IsianFormPeserta, grupIds: readonly string[] = []): IsianTambahPeserta {
   return {
+    ...(grupIds.length === 0 ? {} : { group_ids: [...grupIds] }),
     corporate_participant_id: id,
     full_name: i.full_name.trim(),
     email: atauNull(i.email),

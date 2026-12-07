@@ -21,6 +21,12 @@ import { TambahPeserta } from "./TambahPeserta.tsx";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/peserta/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b" }));
 
+// Pemuatan grup diuji di grup.test.tsx; di sini daftar grup dianggap kosong supaya tes peserta tidak bergantung pada jaringan.
+vi.mock("./useSemuaGrup.ts", () => ({
+  GRUP_TAMPIL_MAKS: 500,
+  useSemuaGrup: () => ({ grup: [], gagal: null, terpotong: false, muatUlang: () => undefined }),
+}));
+
 beforeAll(() => {
   document.documentElement.lang = "id";
 });
@@ -129,12 +135,12 @@ describe("DaftarPeserta (US-1918 AC1-AC2)", () => {
       dalamMain,
     );
     const tabel = await screen.findByRole("table", { name: "Peserta perusahaan Anda, urut nama" });
-    expect(within(tabel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Nama", "Email", "Nomor HP", "Buka detail"]);
+    expect(within(tabel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Nama", "Email", "Nomor HP", "Grup", "Buka detail"]);
     const baris = within(tabel).getAllByRole("row").slice(1);
     expect(baris.map((b) => within(b).getAllByRole("cell").map((c) => c.textContent))).toEqual([
-      ["Budi SantosoNo. induk KRY-001", "b***@contoh.co.id", "•••• 7788", ""],
+      ["Budi SantosoNo. induk KRY-001", "b***@contoh.co.id", "•••• 7788", "—Tidak ada grup", ""],
       // Baris kedua selalu ada supaya tinggi baris rata.
-      ["Dewi LestariNo. induk —Tidak ada", "—Tidak ada", "•••• 2051", ""],
+      ["Dewi LestariNo. induk —Tidak ada", "—Tidak ada", "•••• 2051", "—Tidak ada grup", ""],
     ]);
     for (const b of baris) expect(b.className).toContain("rs-dt__baris-klik");
     const tautan = within(tabel).getByRole("link", { name: "Budi Santoso" });
@@ -142,8 +148,8 @@ describe("DaftarPeserta (US-1918 AC1-AC2)", () => {
     expect(tautan.hasAttribute("data-row-link")).toBe(true);
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["Peserta"]);
     expect(screen.getByRole("link", { name: "Tambah peserta" }).getAttribute("href")).toBe("/peserta/tambah");
-    // Grup menyusul di P3 (TD-512); impor menyusul di P5 (TD-520): belum ada tombol atau kolomnya.
-    expect(document.body.textContent).not.toMatch(/Grup|Impor/);
+    // Impor menyusul di P5 (TD-520): belum ada tombol atau kolomnya.
+    expect(document.body.textContent).not.toMatch(/Impor/);
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 

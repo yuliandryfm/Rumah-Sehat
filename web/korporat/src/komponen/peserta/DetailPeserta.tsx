@@ -3,6 +3,8 @@
 import { Alert, Button, Dialog, Icon, PageHeader, Skeleton, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { buatKlienGrup, type KlienGrup } from "../../lib/grup/klien.ts";
+import { ruteGrup } from "../../lib/grup/model.ts";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { useJejakHalaman, type ButirJejakHalaman } from "../JejakHalaman.tsx";
 import {
@@ -30,6 +32,8 @@ import {
 import { formatTanggal } from "../../lib/pesanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { IsianPeserta } from "./IsianPeserta.tsx";
+import { PilihGrup } from "./PilihGrup.tsx";
+import { useSemuaGrup } from "./useSemuaGrup.ts";
 
 export interface DetailPesertaProps {
   readonly csrfToken: string;
@@ -37,6 +41,7 @@ export interface DetailPesertaProps {
   readonly id: string;
   /** Hanya untuk test. */
   readonly klien?: KlienPeserta;
+  readonly klienGrup?: KlienGrup;
   readonly arahkan?: (url: string) => void;
 }
 
@@ -61,9 +66,12 @@ const atauTidakDiisi = (v: string | null | undefined): string => (v === null || 
  * 404 baru datang saat memuat ulang, menyimpan, atau menghapus (peserta dihapus HR lain di tengah jalan).
  * Jejak halaman memuat nama peserta, dan di mode ubah "Peserta › {nama} › Ubah data" (KEPUTUSAN-1510).
  */
-export function DetailPeserta({ csrfToken, id, klien, arahkan }: DetailPesertaProps) {
+export function DetailPeserta({ csrfToken, id, klien, klienGrup, arahkan }: DetailPesertaProps) {
   const api = useMemo(() => klien ?? buatKlienPeserta(csrfToken), [klien, csrfToken]);
   const pindah = arahkan ?? arahkanBawaan;
+  const apiGrup = useMemo(() => klienGrup ?? buatKlienGrup(csrfToken), [klienGrup, csrfToken]);
+  const semuaGrup = useSemuaGrup(apiGrup);
+  const [grupIds, setGrupIds] = useState<readonly string[]>([]);
   const [data, setData] = useState<Detail | null>(null);
   const [galatMuat, setGalatMuat] = useState<Gagal | null>(null);
   const [mengubah, setMengubah] = useState(false);
@@ -167,6 +175,7 @@ export function DetailPeserta({ csrfToken, id, klien, arahkan }: DetailPesertaPr
 
   const mulaiUbah = () => {
     setIsian(dariDetail(data));
+    setGrupIds(data.groups.map((g) => g.corporate_participant_group_id));
     setGalatIsian({});
     setGalatSimpan(null);
     setInfo(null);
@@ -189,14 +198,36 @@ export function DetailPeserta({ csrfToken, id, klien, arahkan }: DetailPesertaPr
     }
     setSibuk(true);
     const h = await api.ubah(data.corporate_participant_id, keIsianUbah(data.version, isian));
-    setSibuk(false);
+    if (!h.ok) setSibuk(false);
     if (h.ok) {
-      setData(h.data);
+      // PUT peserta tidak memuat grup: perubahan grup lewat endpoint keanggotaan grup (CR-051 P3), satu per grup yang berubah.
+      const awal = data.groups.map((g) => g.corporate_participant_group_id);
+      const tambah = grupIds.filter((g) => !awal.includes(g));
+      const keluar = awal.filter((g) => !grupIds.includes(g));
+      const pid = data.corporate_participant_id;
+      let gagalGrup: Gagal | null = null;
+      for (const g of tambah) {
+        const r = await apiGrup.tambahAnggota(g, [pid]);
+        if (!r.ok) gagalGrup ??= r;
+      }
+      for (const g of keluar) {
+        const r = await apiGrup.keluarkanAnggota(g, [pid]);
+        if (!r.ok) gagalGrup ??= r;
+      }
+      if (tambah.length + keluar.length > 0) {
+        const segar = await api.detail(pid);
+        setData(segar.ok ? segar.data : h.data);
+      } else setData(h.data);
+      setSibuk(false);
       setMengubah(false);
       setIsian(null);
       setGalatIsian({});
       setGalatSimpan(null);
-      setInfo("Perubahan data peserta disimpan.");
+      setInfo(
+        gagalGrup === null
+          ? "Perubahan data peserta disimpan."
+          : "Data peserta disimpan, tetapi grup belum seluruhnya diperbarui. Periksa grup peserta ini lalu ulangi bila perlu.",
+      );
       return;
     }
     setGalatSimpan(h);
@@ -313,6 +344,7 @@ export function DetailPeserta({ csrfToken, id, klien, arahkan }: DetailPesertaPr
               </div>
             )}
             <IsianPeserta isian={isian} galat={galatIsian} ubah={ubah} />
+            <PilihGrup semua={semuaGrup} dipilih={grupIds} ubah={setGrupIds} nonaktif={sibuk} />
             <div className="kp-baris-aksi kp-kiri">
               <Button type="submit" loading={sibuk} loadingLabel="Menyimpan...">
                 Simpan perubahan
@@ -339,6 +371,22 @@ export function DetailPeserta({ csrfToken, id, klien, arahkan }: DetailPesertaPr
             <dd>{formatTanggal(data.birth_date)}</dd>
             <dt>Nomor induk karyawan</dt>
             <dd>{atauTidakDiisi(data.employee_number)}</dd>
+            <dt>Grup</dt>
+            <dd>
+              {data.groups.length === 0 ? (
+                <span className="kp-tanpa-nilai">Belum masuk grup</span>
+              ) : (
+                <ul className="kp-butir-daftar kp-butir-daftar--rapat" aria-label="Grup peserta">
+                  {data.groups.map((g) => (
+                    <li key={g.corporate_participant_group_id}>
+                      <Link className="kp-chip kp-chip--tautan" href={ruteGrup(g.corporate_participant_group_id)} prefetch={false}>
+                        {g.name}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </dd>
             <dt>Ditambahkan</dt>
             <dd>{formatWib(data.created_at)}</dd>
             <dt>Terakhir diubah</dt>

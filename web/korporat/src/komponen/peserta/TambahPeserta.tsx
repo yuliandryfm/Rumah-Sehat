@@ -3,6 +3,7 @@
 import { Alert, Button, PageHeader } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { buatKlienGrup, type KlienGrup } from "../../lib/grup/klien.ts";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { KODE_ID_SUDAH_DIPAKAI, buatKlienPeserta, type GagalPeserta, type KlienPeserta } from "../../lib/peserta/klien.ts";
 import {
@@ -18,11 +19,14 @@ import {
 } from "../../lib/peserta/model.ts";
 import { uuidv7 } from "../../lib/uuidv7.ts";
 import { IsianPeserta } from "./IsianPeserta.tsx";
+import { PilihGrup } from "./PilihGrup.tsx";
+import { useSemuaGrup } from "./useSemuaGrup.ts";
 
 export interface TambahPesertaProps {
   readonly csrfToken: string;
   /** Hanya untuk test. */
   readonly klien?: KlienPeserta;
+  readonly klienGrup?: KlienGrup;
   readonly arahkan?: (url: string) => void;
   readonly buatId?: () => string;
 }
@@ -42,8 +46,11 @@ interface Tersimpan {
  * peserta yang baru disimpan (KEPUTUSAN-1480). Galat server per isian (`1001`, `3126` ganda) ditampilkan di isiannya;
  * isian yang benar tidak hilang (AC4).
  */
-export function TambahPeserta({ csrfToken, klien, arahkan, buatId = uuidv7 }: TambahPesertaProps) {
+export function TambahPeserta({ csrfToken, klien, klienGrup, arahkan, buatId = uuidv7 }: TambahPesertaProps) {
   const api = useMemo(() => klien ?? buatKlienPeserta(csrfToken), [klien, csrfToken]);
+  const apiGrup = useMemo(() => klienGrup ?? buatKlienGrup(csrfToken), [klienGrup, csrfToken]);
+  const semuaGrup = useSemuaGrup(apiGrup);
+  const [grupIds, setGrupIds] = useState<readonly string[]>([]);
   const [id, setId] = useState(buatId);
   const [isian, setIsian] = useState<IsianFormPeserta>(ISIAN_KOSONG);
   const [galatIsian, setGalatIsian] = useState<GalatIsian>({});
@@ -83,11 +90,12 @@ export function TambahPeserta({ csrfToken, klien, arahkan, buatId = uuidv7 }: Ta
       return;
     }
     setSibuk(true);
-    const h = await api.tambah(keIsianTambah(id, isian));
+    const h = await api.tambah(keIsianTambah(id, isian, grupIds));
     setSibuk(false);
     if (h.ok) {
       setTersimpan({ id: h.data.peserta.corporate_participant_id, nama: h.data.peserta.full_name });
       setIsian(ISIAN_KOSONG);
+      setGrupIds([]);
       setGalatIsian({});
       setGalat(null);
       setId(buatId());
@@ -97,7 +105,8 @@ export function TambahPeserta({ csrfToken, klien, arahkan, buatId = uuidv7 }: Ta
     // ke layar). Pesan meminta HR memeriksa daftar; ID diganti supaya kiriman berikutnya yang disengaja dapat diproses,
     // dan ganda tetap dicegah keunikan email/nomor HP/nomor induk (`3126`).
     if (h.kode === KODE_ID_SUDAH_DIPAKAI) setId(buatId());
-    setGalat(h);
+    // 404 pada tambah hanya berasal dari `group_ids`: satu grup tidak ada, terhapus, atau milik perusahaan lain.
+    setGalat(h.status === 404 ? { ...h, pesan: "Salah satu grup yang dipilih tidak ditemukan atau sudah dihapus. Muat ulang halaman, lalu pilih grup lagi." } : h);
     setGalatIsian(galatKeIsian(h.isian));
     setFokusGalat((n) => n + 1);
   };
@@ -130,6 +139,7 @@ export function TambahPeserta({ csrfToken, klien, arahkan, buatId = uuidv7 }: Ta
             </div>
           )}
           <IsianPeserta isian={isian} galat={galatIsian} ubah={ubah} />
+          <PilihGrup semua={semuaGrup} dipilih={grupIds} ubah={setGrupIds} nonaktif={sibuk} />
           <div className="kp-baris-aksi kp-kiri">
             <Button type="submit" loading={sibuk} loadingLabel="Menyimpan...">
               Simpan peserta

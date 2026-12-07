@@ -103,6 +103,8 @@ describe("jejak halaman (kepala member area, mockup 2026-12-07)", () => {
     expect(label("/peserta")).toEqual(["Peserta"]);
     expect(label("/peserta/tambah")).toEqual(["Peserta>/peserta", "Tambah peserta"]);
     expect(label("/peserta/0193a5e6-7f00-7abc-8def-0123456789ab")).toEqual(["Peserta>/peserta", "Detail peserta"]);
+    expect(label("/peserta/grup")).toEqual(["Peserta>/peserta", "Grup"]);
+    expect(label("/peserta/grup/0193a5e6-7f00-7abc-8def-0123456789ab")).toEqual(["Peserta>/peserta", "Grup>/peserta/grup", "Detail grup"]);
     expect(label("/tagihan")).toEqual(["Tagihan"]);
     expect(label("/tagihan/IV-261206-7K3M9Q")).toEqual(["Tagihan>/tagihan", "Detail invoice"]);
     expect(label("/kelola-hr")).toEqual(["Tim HR"]);

@@ -119,7 +119,7 @@ describe("periksaKontras", () => {
 
 describe("periksaWatermark (W1-W2: watermark logo member area)", () => {
   test("token opasitas terbaca dan semua pasangan lulus dengan token saat ini", () => {
-    expect(bacaOpasitasWatermark(tokensCss)).toBe(0.05);
+    expect(bacaOpasitasWatermark(tokensCss)).toBe(0.1);
     const hasil = periksaWatermark(tokensCss);
     expect(new Set(hasil.map((h) => h.id))).toEqual(new Set(["W1", "W2"]));
     expect(hasil.filter((h) => !h.lulus)).toEqual([]);
@@ -132,7 +132,7 @@ describe("periksaWatermark (W1-W2: watermark logo member area)", () => {
   });
 
   test("negatif: watermark terlalu pekat (0,3) → teks sekunder W1 gagal", () => {
-    const css = tokensCss.replace("--watermark-opacity: 0.05;", "--watermark-opacity: 0.3;");
+    const css = tokensCss.replace("--watermark-opacity: 0.1;", "--watermark-opacity: 0.3;");
     expect(periksaWatermark(css).some((h) => h.id === "W1" && h.fg === "text-secondary" && !h.lulus)).toBe(true);
   });
 
