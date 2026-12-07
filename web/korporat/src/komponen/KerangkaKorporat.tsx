@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import type { KlienPemulihan } from "../lib/pemulihan/klien.ts";
 import { MENU, type ItemMenu } from "../lib/navigasi.ts";
 import { FormKeluar } from "./FormKeluar.tsx";
-import { JejakHalaman } from "./JejakHalaman.tsx";
+import { JejakHalaman, PenyediaJejak } from "./JejakHalaman.tsx";
 import { NavSamping } from "./NavSamping.tsx";
 import { BannerPemulihan } from "./pemulihan/BannerPemulihan.tsx";
 
@@ -55,55 +55,57 @@ export function inisial(nama: string): string {
  */
 export function KerangkaKorporat({ csrfToken, menu = MENU, identitas, perusahaan, klienPemulihan, children }: KerangkaKorporatProps) {
   return (
-    <div className="kp-app">
-      <a className="kp-skip" href="#isi">
-        Lewati ke isi
-      </a>
-      <header className="kp-top">
-        <Link href="/" prefetch={false} className="kp-merek" aria-label="Ruang Sehat Member Area HR, ke Beranda">
-          <BrandLogo className="kp-merek__logo" />
-          <span className="kp-merek__teks">
-            <span className="kp-merek__nama">Ruang Sehat</span>
-            <span className="kp-merek__sub">Member Area HR</span>
-          </span>
-        </Link>
-        <JejakHalaman />
-        <span className="kp-grow" />
-        {identitas === undefined ? null : (
-          <div className="kp-pengguna">
-            <span className="kp-avatar" aria-hidden="true">
-              {inisial(identitas.nama)}
+    <PenyediaJejak>
+      <div className="kp-app">
+        <a className="kp-skip" href="#isi">
+          Lewati ke isi
+        </a>
+        <header className="kp-top">
+          <Link href="/" prefetch={false} className="kp-merek" aria-label="Ruang Sehat Member Area HR, ke Beranda">
+            <BrandLogo className="kp-merek__logo" />
+            <span className="kp-merek__teks">
+              <span className="kp-merek__nama">Ruang Sehat</span>
+              <span className="kp-merek__sub">Member Area HR</span>
             </span>
-            <span className="kp-pengguna__teks">
-              <span className="kp-pengguna__nama">{identitas.nama}</span>
-              {identitas.email === undefined ? null : <span className="kp-pengguna__email">{identitas.email}</span>}
-            </span>
-            <span className="kp-pemisah" aria-hidden="true" />
-          </div>
-        )}
-        <FormKeluar csrfToken={csrfToken} />
-      </header>
-      <div className="kp-side">
-        {perusahaan === undefined ? null : (
-          <div className="kp-perusahaan">
-            <p className="kp-perusahaan__nama">{perusahaan.nama}</p>
-            <Badge tone={perusahaan.status.tone}>{perusahaan.status.label}</Badge>
-          </div>
-        )}
-        <NavSamping menu={menu} />
-        {/* Catatan privasi di kaki sidebar (mockup yang disetujui; ADR-027, BR-143). */}
-        <p className="kp-side__catatan">
-          <Icon name="shield" size={16} />
-          <span>{CATATAN_PRIVASI}</span>
-        </p>
-      </div>
-      <main id="isi" tabIndex={-1} className="kp-main">
-        <div className="kp-isi">
-          <BannerPemulihan csrfToken={csrfToken} {...(klienPemulihan === undefined ? {} : { klien: klienPemulihan })} />
-          {children}
+          </Link>
+          <JejakHalaman />
+          <span className="kp-grow" />
+          {identitas === undefined ? null : (
+            <div className="kp-pengguna">
+              <span className="kp-avatar" aria-hidden="true">
+                {inisial(identitas.nama)}
+              </span>
+              <span className="kp-pengguna__teks">
+                <span className="kp-pengguna__nama">{identitas.nama}</span>
+                {identitas.email === undefined ? null : <span className="kp-pengguna__email">{identitas.email}</span>}
+              </span>
+              <span className="kp-pemisah" aria-hidden="true" />
+            </div>
+          )}
+          <FormKeluar csrfToken={csrfToken} />
+        </header>
+        <div className="kp-side">
+          {perusahaan === undefined ? null : (
+            <div className="kp-perusahaan">
+              <p className="kp-perusahaan__nama">{perusahaan.nama}</p>
+              <Badge tone={perusahaan.status.tone}>{perusahaan.status.label}</Badge>
+            </div>
+          )}
+          <NavSamping menu={menu} />
+          {/* Catatan privasi di kaki sidebar (mockup yang disetujui; ADR-027, BR-143). */}
+          <p className="kp-side__catatan">
+            <Icon name="shield" size={16} />
+            <span>{CATATAN_PRIVASI}</span>
+          </p>
         </div>
-      </main>
-      <BrandWatermark />
-    </div>
+        <main id="isi" tabIndex={-1} className="kp-main">
+          <div className="kp-isi">
+            <BannerPemulihan csrfToken={csrfToken} {...(klienPemulihan === undefined ? {} : { klien: klienPemulihan })} />
+            {children}
+          </div>
+        </main>
+        <BrandWatermark />
+      </div>
+    </PenyediaJejak>
   );
 }

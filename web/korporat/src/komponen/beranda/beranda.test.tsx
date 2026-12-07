@@ -80,9 +80,10 @@ describe("Beranda: satu status dan SATU tombol langkah berikutnya", () => {
     expect(document.body.textContent).not.toContain("company_data_mismatch");
   });
 
-  test("aktif: Peserta hanya disebut 'segera hadir', bukan tautan", async () => {
+  test("aktif: menu Peserta disebut sebagai teks (CR-051 P2), tetap satu tombol utama (KEPUTUSAN-431)", async () => {
     render(<Beranda csrfToken="t" klien={klien(() => ok({ jenis: "aktif" }))} />);
-    expect(await screen.findByText("Menu Peserta segera hadir.")).toBeDefined();
+    expect(await screen.findByText("Data karyawan untuk pesanan dikelola di menu Peserta.")).toBeDefined();
+    expect(document.body.textContent).not.toContain("segera hadir");
     expect(screen.queryByRole("link", { name: /Peserta/ })).toBeNull();
   });
 

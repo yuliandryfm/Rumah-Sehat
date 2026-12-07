@@ -23,7 +23,8 @@ export const MENU: readonly ItemMenu[] = [
   // Daftar dan detail pesanan (KR-25/KR-26, CR-047 Paket 2); /pesanan/{id} ikut aktif lewat awalan rute. Katalog dicapai
   // dari "Buat pesanan" di kepala daftar pesanan (audit desain korporat #6), jadi Pesanan tetap menu aktif di sana.
   { label: "Pesanan", href: "/pesanan", cakup: ["/katalog"], ikon: "receipt_long" },
-  { label: "Peserta", ikon: "group" },
+  // Daftar, tambah, dan detail peserta perusahaan (CR-051 P2, US-1918); /peserta/{id} ikut aktif lewat awalan rute.
+  { label: "Peserta", href: "/peserta", ikon: "group" },
   // Daftar dan detail invoice (KR-27/KR-28, CR-047 Paket 5b); /tagihan/{id} ikut aktif lewat awalan rute.
   { label: "Tagihan", href: "/tagihan", ikon: "request_quote" },
   // Rute tetap /kelola-hr; hanya label dan judul yang berganti dari "Kelola HR".
@@ -42,6 +43,7 @@ export interface ButirJejak {
 const BERANDA: ButirJejak = { label: "Beranda", href: "/" };
 const PESANAN: ButirJejak = { label: "Pesanan", href: "/pesanan" };
 const KATALOG: ButirJejak = { label: "Katalog layanan", href: "/katalog" };
+const PESERTA: ButirJejak = { label: "Peserta", href: "/peserta" };
 const TAGIHAN: ButirJejak = { label: "Tagihan", href: "/tagihan" };
 const TIM_HR: ButirJejak = { label: "Tim HR", href: "/kelola-hr" };
 
@@ -63,6 +65,12 @@ export function jejakHalaman(jalur: string): readonly ButirJejak[] {
     if (b === "baru" && s.length === 2) return [PESANAN, KATALOG, sekarang("Pesan paket")];
     if (s.length === 2) return [PESANAN, sekarang("Detail pesanan")];
     if (c === "dibuat" && s.length === 3) return [PESANAN, sekarang("Pesanan dibuat")];
+    return [];
+  }
+  if (a === "peserta") {
+    if (s.length === 1) return [sekarang("Peserta")];
+    if (b === "tambah" && s.length === 2) return [PESERTA, sekarang("Tambah peserta")];
+    if (s.length === 2) return [PESERTA, sekarang("Detail peserta")];
     return [];
   }
   if (a === "tagihan") {
