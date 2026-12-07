@@ -663,8 +663,9 @@ mod tests {
         let entries: Vec<_> = router.registry().iter().collect();
         // + 3 rute pemulihan akses HR (A32-T13b), + 2 rute pesanan (CR-047 Paket 2), + ringkasan dan konfirmasi
         // pesanan (CR-047 Paket 3), + 3 rute invoice HR: daftar, detail, unduh PDF
-        // (CR-047 Paket 5b, KEPUTUSAN-1372), + 5 rute peserta perusahaan (CR-051 US-1918)
-        assert_eq!(entries.len(), 25);
+        // (CR-047 Paket 5b, KEPUTUSAN-1372), + 5 rute peserta perusahaan (CR-051 US-1918), + 8 rute grup peserta:
+        // daftar, buat, detail, ganti nama, hapus, daftar/tambah/keluarkan anggota (CR-051 P3, US-1919)
+        assert_eq!(entries.len(), 33);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -672,7 +673,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 25);
+        assert_eq!(corporate_endpoints().len(), 33);
     }
 
     #[test]

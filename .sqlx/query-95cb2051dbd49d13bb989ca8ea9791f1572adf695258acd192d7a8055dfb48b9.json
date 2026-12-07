@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.corporate_participant_id AS participant_id, g.id AS group_id, g.name\n           FROM app.corporate_participant_group_member m\n           JOIN app.corporate_participant_group g\n             ON g.id = m.corporate_participant_group_id AND g.corporate_client_id = m.corporate_client_id\n                AND g.deleted_at IS NULL\n           WHERE m.corporate_client_id = $1 AND m.corporate_participant_id = ANY($2) AND m.deleted_at IS NULL\n           ORDER BY m.corporate_participant_id, lower(g.name), g.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant_group_member",
+            "name": "corporate_participant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "group_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant_group",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant_group",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "95cb2051dbd49d13bb989ca8ea9791f1572adf695258acd192d7a8055dfb48b9"
+}

@@ -60,6 +60,13 @@ pub(super) fn hr_participants() -> Policy {
     Policy::corporate_hr()
 }
 
+/// Grup peserta perusahaan HR (`/v1/corporate/participant-groups*`, CR-051 US-1919 AC11): HR perusahaan **Aktif**
+/// (perusahaan Menunggu verifikasi atau Ditolak `403`, Nonaktif `401`); grup atau peserta perusahaan lain `404`
+/// (tercatat).
+pub(super) fn hr_participant_groups() -> Policy {
+    Policy::corporate_hr()
+}
+
 /// Pembatalan invoice B2B dan invoice pengganti (`/backoffice/v1/corporate-invoices/*`, CR-047 Paket 5a): hanya
 /// Keuangan (`[USER]` 2026-12-06, KEPUTUSAN-1327). Sub-peran lain termasuk Super Admin `403`.
 pub(super) fn finance_invoices() -> Policy {

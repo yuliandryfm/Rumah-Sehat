@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_participant (id, created_by, updated_by, corporate_client_id, full_name, email, birth_date)\n           SELECT u.id, $2, $2, $3, 'Peserta Massal', 'massal-' || u.id::text || '@contoh.co.id', DATE '1990-01-01'\n           FROM unnest($1::uuid[]) AS u(id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b54f3c9b04bb6c904225746ca7302fb0f31a95efa3ebbe6888286abda916c8c6"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT delete_reason AS \"r!\" FROM app.corporate_participant_group_member\n           WHERE corporate_participant_id = $1 AND deleted_at IS NOT NULL ORDER BY delete_reason",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "r!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant_group_member",
+            "name": "delete_reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "68971e135ebbb58de6b1dd1c7a130041ed001cbd864572df88f1c2ad63d54252"
+}

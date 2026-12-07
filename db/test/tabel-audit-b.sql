@@ -63,7 +63,7 @@ SELECT pg_temp.uji_nol('B CHECK persis (event_code e_01-e_18, actor_type, subjec
       ('audit_event', 'ck_audit_event_prev_hash', 'CHECK ((octet_length(prev_hash) = 32))'),
       ('audit_event', 'ck_audit_event_event_hash', 'CHECK ((octet_length(event_hash) = 32))'),
       ('audit_event_key', 'ck_audit_event_key_seq', 'CHECK ((seq >= 1))'),
-      ('audit_event_subject', 'ck_audit_event_subject_subject_kind', 'CHECK ((subject_kind = ANY (ARRAY[''care_recipient''::text, ''rme_patient''::text])))'),
+      ('audit_event_subject', 'ck_audit_event_subject_subject_kind', 'CHECK ((subject_kind = ANY (ARRAY[''care_recipient''::text, ''rme_patient''::text, ''corporate_participant''::text])))'),
       ('audit_chain_anchor', 'ck_audit_chain_anchor_event_hash', 'CHECK ((octet_length(event_hash) = 32))'),
       ('audit_chain_verification', 'ck_audit_chain_verification_outcome', 'CHECK ((outcome = ANY (ARRAY[''match''::text, ''mismatch''::text, ''error''::text])))'),
       ('audit_archive_manifest', 'ck_audit_archive_manifest_boundary_event_hash', 'CHECK ((octet_length(boundary_event_hash) = 32))'),
@@ -260,10 +260,10 @@ SELECT pg_temp.uji_boleh('T-09 writer INSERT audit_event lewat induk (empat even
       '00000000-0000-7000-8000-00000000d002', 1, '00000000-0000-7000-8000-00000000a00b', 'rme', 'success', '00000000-0000-7000-8000-00000000c103', 1, decode(repeat('22', 32), 'hex'), decode(repeat('33', 32), 'hex')),
      ('00000000-0000-7000-8000-00000000b104', '2027-04-01 00:00:00+00', 4, '2027-03-31 23:59:59+00', 'e_05', 'read_record', 'account', 'rme_medical_record',
       '00000000-0000-7000-8000-00000000d001', 1, '00000000-0000-7000-8000-00000000a00a', 'rme', 'success', '00000000-0000-7000-8000-00000000c104', 1, decode(repeat('33', 32), 'hex'), decode(repeat('44', 32), 'hex'))$s$, 4);
-SELECT pg_temp.uji_boleh('T-09 writer INSERT audit_event_subject (subjek ganda E1, subjek E2, E3)', :'penulis',
+SELECT pg_temp.uji_boleh('T-09 writer INSERT audit_event_subject (subjek ganda E1 termasuk jenis corporate_participant TD-510, subjek E2, E3)', :'penulis',
   $s$INSERT INTO audit.audit_event_subject (id, recorded_at, event_id, subject_id, subject_kind) VALUES
      ('00000000-0000-7000-8000-00000000e101', '2027-03-15 01:00:00+00', '00000000-0000-7000-8000-00000000b101', '00000000-0000-7000-8000-00000000d001', 'rme_patient'),
-     ('00000000-0000-7000-8000-00000000e102', '2027-03-15 01:00:00+00', '00000000-0000-7000-8000-00000000b101', '00000000-0000-7000-8000-00000000d003', 'rme_patient'),
+     ('00000000-0000-7000-8000-00000000e102', '2027-03-15 01:00:00+00', '00000000-0000-7000-8000-00000000b101', '00000000-0000-7000-8000-00000000d003', 'corporate_participant'),
      ('00000000-0000-7000-8000-00000000e103', '2027-03-15 02:00:00+00', '00000000-0000-7000-8000-00000000b102', '00000000-0000-7000-8000-00000000d001', 'rme_patient'),
      ('00000000-0000-7000-8000-00000000e104', '2027-03-15 03:00:00+00', '00000000-0000-7000-8000-00000000b103', '00000000-0000-7000-8000-00000000d002', 'care_recipient')$s$, 4);
 DO $$

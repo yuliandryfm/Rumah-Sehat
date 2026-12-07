@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_participant_group_member\n             (id, created_by, updated_by, corporate_client_id, corporate_participant_group_id, corporate_participant_id)\n           SELECT u.id, $1, $1, $2, $3, u.participant_id\n           FROM unnest($4::uuid[], $5::uuid[]) AS u(id, participant_id)\n           ON CONFLICT (corporate_participant_group_id, corporate_participant_id) WHERE deleted_at IS NULL\n           DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "896e84a677cee7d8e9b929e6b54e7431d0084818bf8abab638523969e2816b0e"
+}
