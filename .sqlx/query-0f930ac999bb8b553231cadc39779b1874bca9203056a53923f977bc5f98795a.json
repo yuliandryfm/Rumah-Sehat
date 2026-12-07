@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT previous_email FROM app.email_change_notice WHERE confirmation_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "previous_email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "email_change_notice",
+            "name": "previous_email"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0f930ac999bb8b553231cadc39779b1874bca9203056a53923f977bc5f98795a"
+}

@@ -43,6 +43,11 @@ pub use super::recovery_notice::{
     RecoveryNoticeMessage, RecoveryNoticeSettings, SesRecoveryNoticeMailer, notice_mime,
     parse_notice_payload, run_recovery_notice_jobs,
 };
+/// Aturan autentikasi ulang `auth_time` ≤ 5 menit (KEPUTUSAN-910, ADR-011 butir 9); dipakai juga pengajuan ubah email
+/// pasien di modul `identity` (US-105 AC4a, KEPUTUSAN-195; F1-T57) supaya satu aturan berlaku untuk keduanya.
+pub use super::recovery_reauth::{
+    REAUTH_CLOCK_SKEW, REAUTH_WINDOW, ReauthRequired, require_recent_authentication,
+};
 pub use super::recovery_service::{
     CancelToken, CancelTokenError, CorporateRecoveryServices, NOTICE_JOB_TYPE, NOTICE_KIND_KEY,
     NOTICE_REQUEST_KEY, issue_cancel_token,

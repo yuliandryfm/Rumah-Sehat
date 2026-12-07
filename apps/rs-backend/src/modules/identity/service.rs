@@ -73,6 +73,9 @@ pub enum RevocationReason {
     /// Faktor WhatsApp HR direset worker pemulihan akses; sesi Keycloak akun itu dicabut sebelum logout
     /// (A32-T14, KEPUTUSAN-1023).
     FactorReset,
+    /// Email pasien diganti worker IdP sesudah tautan ubah email ditukar; sesi Keycloak lain akun itu dicabut sebelum
+    /// `DELETE sessions/{id}` (US-105 AC4d, KEPUTUSAN-198 butir 3; ADR-030 amandemen 2026-12-07).
+    EmailChanged,
 }
 
 impl RevocationReason {
@@ -84,6 +87,7 @@ impl RevocationReason {
             Self::AccountDeactivated => "account_deactivated",
             Self::RoleChanged => "role_changed",
             Self::FactorReset => "factor_reset",
+            Self::EmailChanged => "email_changed",
         }
     }
 }
@@ -447,15 +451,18 @@ pub(super) async fn record_revocation_in_tx(
     })
 }
 
-/// Pencabutan setiap sesi Keycloak `sessions` milik `account_id` sesudah PUT reset faktor WhatsApp, SEBELUM logout
-/// (rancangan A32-T14 §2.5 langkah 5, KEPUTUSAN-1023, review keamanan S-4): alasan `factor_reset`, berlaku sampai
+/// Pencabutan setiap sesi Keycloak `sessions` milik `account_id` oleh worker IdP sebelum sesi itu diakhiri di Keycloak:
+/// sesudah PUT reset faktor WhatsApp, SEBELUM logout (rancangan A32-T14 §2.5 langkah 5, KEPUTUSAN-1023, review keamanan
+/// S-4; alasan `factor_reset`), atau sesudah PUT ubah email pasien, SEBELUM `DELETE sessions/{id}` (F1-T57; alasan
+/// `email_changed`). Berlaku sampai
 /// `now + LOGOUT_REVOCATION_TTL` (360 detik), satu transaksi singkat sendiri (tanpa HTTP di dalamnya, KEPUTUSAN-125).
 /// Sesi yang sudah dicabut tetap memakai batas berlaku efektif dari `insert_revocation`. Pemanggil (worker IdP)
 /// menyalin hasilnya ke Valkey dengan [`AccountDirectory::publish_revocation`] sesudah commit.
-pub(super) async fn record_factor_reset_revocations(
+pub(super) async fn record_worker_revocations(
     pool: &PgPool,
     account_id: Uuid,
     sessions: &[String],
+    reason: RevocationReason,
     clock: &dyn Clock,
 ) -> Result<Vec<RecordedRevocation>, IdentityError> {
     if sessions.is_empty() {
@@ -466,17 +473,7 @@ pub(super) async fn record_factor_reset_revocations(
     let mut tx = pool.begin().await.map_err(|_| IdentityError::Database)?;
     let mut out = Vec::with_capacity(sessions.len());
     for sid in sessions {
-        out.push(
-            record_revocation_in_tx(
-                &mut tx,
-                account_id,
-                sid,
-                RevocationReason::FactorReset,
-                expires_at,
-                now,
-            )
-            .await?,
-        );
+        out.push(record_revocation_in_tx(&mut tx, account_id, sid, reason, expires_at, now).await?);
     }
     tx.commit().await.map_err(|_| IdentityError::Database)?;
     Ok(out)

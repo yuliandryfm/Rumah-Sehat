@@ -214,9 +214,86 @@ impl ApiError for RegistrationError {
     }
 }
 
+/// Galat ubah email pasien (F1-T57; US-105 AC4, AC4a, AC4c).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmailChangeError {
+    /// Badan permintaan tidak dapat dibaca (400).
+    BadRequest,
+    /// Badan bukan JSON (415).
+    UnsupportedMediaType,
+    /// Badan JSON melewati batas ukuran (413 `1005`).
+    PayloadTooLarge,
+    /// Batas laju per alamat IP (429 `1006`, KEPUTUSAN-192).
+    RateLimited,
+    /// Isian tidak valid (422 `1001`).
+    Validation(Vec<FieldError>),
+    /// Autentikasi terakhir lebih tua dari 5 menit atau tidak ada (401 `2008`, AC4a, KEPUTUSAN-195).
+    ReauthRequired,
+    /// Token tautan tidak berlaku, satu kode untuk semua sebab (409 `3130`, AC4c).
+    LinkInvalid,
+    /// Database atau dependensi tidak tersedia (503).
+    Unavailable,
+}
+
+impl fmt::Display for EmailChangeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::BadRequest => "permintaan tidak dapat dibaca",
+            Self::UnsupportedMediaType => "jenis media tidak didukung",
+            Self::PayloadTooLarge => "permintaan terlalu besar",
+            Self::RateLimited => "batas laju",
+            Self::Validation(_) => "data tidak valid",
+            Self::ReauthRequired => "autentikasi ulang diperlukan",
+            Self::LinkInvalid => "tautan ubah email tidak berlaku",
+            Self::Unavailable => "layanan tidak tersedia",
+        })
+    }
+}
+
+impl std::error::Error for EmailChangeError {}
+
+impl ApiError for EmailChangeError {
+    fn response_code(&self) -> ResponseCode {
+        match self {
+            Self::BadRequest => codes::BAD_REQUEST,
+            Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
+            Self::RateLimited => codes::RATE_LIMITED,
+            Self::Validation(_) => codes::INVALID,
+            Self::ReauthRequired => codes::REAUTHENTICATION_REQUIRED,
+            Self::LinkInvalid => codes::EMAIL_CHANGE_LINK_INVALID,
+            Self::Unavailable => codes::UNAVAILABLE,
+        }
+    }
+
+    fn field_errors(&self) -> &[FieldError] {
+        match self {
+            Self::Validation(e) => e,
+            _ => &[],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // trace: US-105 AC4a, AC4c (F1-T57)
+    #[test]
+    fn email_change_errors_map_to_registered_codes() {
+        for (e, code) in [
+            (EmailChangeError::BadRequest, "1003"),
+            (EmailChangeError::UnsupportedMediaType, "1004"),
+            (EmailChangeError::PayloadTooLarge, "1005"),
+            (EmailChangeError::RateLimited, "1006"),
+            (EmailChangeError::Validation(vec![]), "1001"),
+            (EmailChangeError::ReauthRequired, "2008"),
+            (EmailChangeError::LinkInvalid, "3130"),
+            (EmailChangeError::Unavailable, "9003"),
+        ] {
+            assert_eq!(e.response_code().as_str(), code);
+        }
+    }
 
     #[test]
     fn registration_errors_map_to_registered_codes() {

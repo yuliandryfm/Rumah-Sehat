@@ -1,6 +1,7 @@
 # ADR-030: Aksi Keycloak Admin REST yang membutuhkan `manage-users` hanya dijalankan proses `worker`, lewat niat dan job outbox dengan daftar jenis tertutup
 
 Status: **Diterima** (2026-11-22, `[USER]` Telegram "A"; `[KEPUTUSAN-302]`). Satu butir menunggu keputusan user: butir 4, jalur password pada pendaftaran mandiri (pasien US-101, HR US-1901). Lihat bagian "Butir yang menunggu keputusan user". Usulan revisi butir 3 (penghapusan pengguna Keycloak berkredensial untuk pendaftaran pasien kedaluwarsa) berstatus **Diusulkan**, bukan Diterima (bagian "Usulan revisi butir 3", P30-3).
+Catatan 2026-12-07: **usulan amandemen F1-T57** (bagian "Amandemen 2026-12-07", jenis job `idp_update_email` dan lanjutannya `idp_end_other_sessions` untuk ubah email pasien US-105 AC4): **Diusulkan, menunggu review keamanan T1**. Butir 1–11 tidak diubah. Revisi sesudah review pertama (keamanan BLOKIR-1, DBA B1) dan keputusan pemilik 2026-12-07 15:49 UTC (pemberitahuan sebelum perubahan, masa tenang 72 jam) ada di bagian yang sama.
 Catatan 2026-12-05: **diamandemen A32-T14 bagian B0** (bagian "Amandemen 2026-12-05" sebelum riwayat revisi): dua jenis job pemulihan akses HR (`idp_reset_wa_factor`, `idp_send_wa_reenroll`) yang sudah disetujui sebagai tabel amandemen di ADR-032 butir 7.3 `[USER]` KEPUTUSAN-920, ditambah perincian teknis dan peta izin admin event per jenis job (KEPUTUSAN-1028). Butir 1–11 tidak diubah. Status review amandemen: review keamanan T1 atas B0–B2 (e2953a8) **LULUS DENGAN CATATAN**, dengan butir "amandemen ADR-030 tidak memperluas kuasa" lulus; fact-check B0 (4006238) **TIDAK LULUS** dengan satu blokir pada KEPUTUSAN-994 dan catatan ADR-032, bukan pada isi amandemen ini. Blokir dan catatan non-blokir (lokasi SRC-1721, syarat `disabled == true`, rujukan KEPUTUSAN-1025) diperbaiki di perbaikan review B0–B2 dan menunggu fact-check ulang.
 Catatan 2026-11-30: **dipengaruhi CR-048** (`docs/backlog.md`). Amandemen ADR-032 untuk ADR ini (job `idp_reset_wa_factor`, `idp_send_wa_reenroll`, dan nomor belum terverifikasi di `idp_create_user`) akan berlaku juga untuk realm selain `korporat` bila CR-048 disetujui; isi ADR ini belum diubah.
 Mengubah: ADR-011 butir 2 (klien Admin REST backend), butir 6 (pendaftaran dan pembuatan akun), dan butir 8 (penonaktifan di Keycloak); ADR-027 butir 3 (klien Admin REST realm `korporat`, pendaftaran mandiri dengan kompensasi). Juga KEPUTUSAN-201 kolom "alternatif ditolak" dan `docs/07-klarifikasi-ac-fase-1.md` §2.7 butir 4 poin 2 (pembuatan akun asinkron ditolak), dengan syarat butir 4 ADR ini.
@@ -329,6 +330,121 @@ Catatan B5a (KEPUTUSAN-1050): job `idp_reset_wa_factor` yang menunjuk niat berop
 - Badan PUT yang memuat `enabled`, `email`, `username`, atau `firstName` menggagalkan test kontrak. Pengguna terkunci sementara yang direset tidak kehilangan penghitung brute force.
 - Reenroll tanpa reset, dengan `rs_wa_reset_pending` milik niat lain, atau saat `rs_wa_phone` ada: `rejected`, tanpa email aksi.
 
+## Amandemen 2026-12-07 (US-105 AC4, F1-T57): jenis job `idp_update_email`
+
+**Status: Diusulkan, menunggu review keamanan T1** (dan review DBA untuk migrasinya). Bagian ini belum Diterima. Kodenya dibangun di F1-T57, tetapi job ini baru boleh dianggap bagian ADR yang berlaku sesudah review itu lulus.
+
+**Dasar.**
+- User memilih opsi A untuk ubah email pasien, termasuk tiga sub-butirnya `[USER]` Telegram 2026-12-07 10:09 UTC (KEPUTUSAN-1530):
+  - pasien mengetik email baru di aplikasi sesudah masuk ulang;
+  - tautan sekali pakai ke email baru memakai App Links/Universal Links (pola KEPUTUSAN-267);
+  - token hanya dapat ditukar pemilik akun yang sedang masuk di aplikasi pasien;
+  - sesudah itu job worker mengganti email dan username, mengakhiri sesi lain, dan email lama diberi tahu.
+  - Sub-butir: (1) tautan yang dibuka di desktop hanya menampilkan "buka di ponsel"; (2) email baru yang keburu dipakai akun lain di antara pengajuan dan penukaran diperlakukan seperti AC4c (email tidak berubah, pasien diminta mengajukan ulang); (3) masuk ulang `max_age=0` di realm `pasien` meminta kode WhatsApp (KEPUTUSAN-1349), dan biayanya diterima.
+- Butir 3 ADR ini melarang klien worker mengubah email atau username. Butir itu menyebut ubah email (US-105 AC4) sebagai fitur yang wajib merevisi ADR dengan analisis ancaman tersendiri. Bagian ini adalah revisi itu.
+- AC yang diimplementasikan: PRD US-105 AC4 dan AC4a–AC4e; KEPUTUSAN-187 (24 jam, sekali pakai, permintaan baru membatalkan tautan lama), KEPUTUSAN-192 (batas laju), KEPUTUSAN-195 (masuk ulang 5 menit), KEPUTUSAN-198 butir 3 (sesi lain diakhiri), KEPUTUSAN-200 (email lama tetap berlaku sampai tautan dibuka, lalu diberi tahu), UP-73 butir 7 `[USER] C2-B4`.
+- Teks butir 1 sampai 11 dan amandemen 2026-12-05 **tidak diubah**.
+
+**Ancaman utama.**
+- Email adalah identitas masuk: di realm `pasien` username sama dengan email (`registrationEmailAsUsername: true`).
+- Email juga kanal pemulihan: atur ulang password dan pemulihan nomor WhatsApp lewat tautan email (`rs-wa-enroll` mode pemulihan, TD-453).
+- Siapa pun yang dapat mengganti email akun ke alamat miliknya dapat mengambil alih akun lewat "Lupa password" ditambah pemulihan nomor.
+- Butir 3 mengasumsikan `api` dapat diretas dan menulis semua tabel `rs_app` (api dan worker berbagi role, KEPUTUSAN-305). Jadi worker tidak boleh mengganti email hanya karena database aplikasi berkata begitu.
+
+**Bukti yang diperiksa worker: alternatif yang ditimbang.**
+
+| Alternatif | Yang dibuktikan | Dapat dipalsukan `api` yang diretas? | Putusan |
+| --- | --- | --- | --- |
+| A1. Hanya database (permintaan, token, konfirmasi) | Ada baris yang ditulis `api` | Ya, seluruhnya | Ditolak sebagai satu-satunya bukti |
+| A2. Penanda di atribut Keycloak khusus Admin (mis. `rs_email_change_pending` berisi ID permintaan dan hash email baru), ditulis worker saat pengajuan | Pengajuan sudah melewati worker | Ya: penanda ditulis worker atas job yang juga dapat disisipkan `api`. Menambah satu PUT atribut, satu atribut user profile, dan satu job, tanpa membuktikan kehendak pemilik | Ditolak. Pengikatan email baru sudah dijamin baris permintaan yang tidak dapat di-UPDATE: `rs_app` tidak diberi hak UPDATE atas tabel itu (tidak ada trigger penolak) |
+| A3. Token akses pengguna disalin ke muatan job, lalu tanda tangannya diperiksa worker | Pemilik memegang token segar | Hanya oleh penyerang yang hidup di `api` saat pemilik memakai tokennya | Ditolak: menulis token ke database melanggar ADR-005 dan TD-14, dan muatan job hanya boleh ID niat (butir 2) |
+| A4. **Event `LOGIN` Keycloak milik pengguna itu dari klien `rs-pasien-mobile` dalam jendela autentikasi ulang di sekitar waktu server pengajuan**, dibaca langsung dari Keycloak dengan klien `rs-backend-event-reader` (`view-events`) yang sudah ada di proses `worker` | Ada event `LOGIN` apa pun milik pengguna itu dari klien tersebut beberapa menit sebelum pengajuan. Yang diharapkan adalah autentikasi ulang `max_age=0` (password dan kode WhatsApp, KEPUTUSAN-1349), tetapi event itu sendiri tidak membedakannya dari login lain klien itu (lihat "Risiko sisa" 2 dan 3) | Tidak: event Keycloak tidak ditulis `rs_app`, `api` tidak memegang klien Admin REST mana pun (butir 1), dan waktu pengajuan diisi trigger jam server, bukan masukan | **Dipilih** |
+| A5. Pemberitahuan ke email lama | Pemilik lama diberi tahu (detektif, bukan pencegah) | Sebagian: job pemberitahuan ada di `app.job`, sehingga `rs_app` yang diretas dapat menghapusnya | Dipakai sebagai kontrol detektif (AC4d), bukan bukti |
+
+Komponen yang dipakai sudah ada: klien pembaca event Keycloak (F1-T34), klien worker `manage-users` (butir 1), antrean job, dan pekerja email aplikasi (ADR-026 butir 7). Tidak ada komponen, atribut Keycloak, atau rahasia baru.
+
+**Tambahan daftar jenis job butir 3.**
+
+| Jenis | Panggilan Keycloak (urut, tanpa transaksi DB terbuka selama HTTP) | Prasyarat yang diperiksa worker | Dampak bila `api` diretas lalu menyisipkan job jenis ini |
+| --- | --- | --- | --- |
+| `idp_update_email` (operasi `update_email`, tujuan `email_change`, realm `pasien` saja) | 1. Klien pembaca event: `GET /admin/realms/pasien/events?type=LOGIN&user={id}&client=rs-pasien-mobile&dateFrom=..&dateTo=..` (parameter `type`, `client`, `user`, `dateFrom`, `dateTo` dan `requireViewEvents` di `RealmAdminResource.getEvents` `[SRC-1940]`; milidetik inklusif `[SRC-620]`). 2. `GET users/{id}` (representasi utuh di memori). 3. Bila email di Keycloak belum sama dengan email baru: `GET users?email=<baru>&exact=true` (pengguna lain pemegang alamat itu), lalu `PUT users/{id}` dengan badan tepat `{"email": <baru>, "emailVerified": true}`: tanpa peta `attributes` (atribut lama digabung `[SRC-1721]`), tanpa `enabled`, `username`, `requiredActions`, atau `credentials`. Username ikut berganti karena `DefaultAttributes.normalizeAttributes` mengisi username dari email bila `isRegistrationEmailAsUsername()` `[SRC-1941]`. 4. `GET users/{id}` verifikasi. Email sudah alamat baru = hasil "email berganti" (lihat "Hasil sesudah PUT"); `emailVerified`, username, `enabled`, atau atribut di luar rencana hanya menambah security log `idp_email_change_lost_update`. Sesi lain TIDAK diakhiri di job ini (review keamanan BLOKIR-1 b) | **Database (tidak cukup sendiri, A1):** niat terikat ke tepat satu konfirmasi (`email_change_confirmation.intent_id` UNIQUE); permintaan milik akun niat, `delivery = link`, dan masih permintaan terakhir akun itu; konfirmasi dibuat sebelum permintaan kedaluwarsa (24 jam, jam server), dan umur konfirmasi ≤ 48 jam; akun aktif, realm `pasien`, belum terhapus. **Identitas:** atribut `rs_intent_id` pengguna Keycloak sama persis dengan satu-satunya niat `create_user` akun itu yang berhasil (pengikatan KEPUTUSAN-986, sama dengan reset). **Keycloak (A4):** ada event `LOGIN` pengguna itu dari klien `rs-pasien-mobile` dengan `time` di [waktu permintaan − 360 detik, waktu permintaan + 60 detik] (jendela KEPUTUSAN-195 ditambah toleransi jam yang sama dengan pemeriksaan `auth_time`); pengguna `enabled`; alamat baru tidak dipegang pengguna lain. Prasyarat gagal = niat `rejected`, security log, nol panggilan tulis. Alamat dipegang akun hidup lain di database atau pengguna Keycloak lain, atau PUT 409 = niat `rejected` `idp_email_taken` (sub-butir 2); klien melihatnya di `GET /patient/v1/email-change-requests/latest` sebagai `failed` | Email akun pasien hanya dapat diganti untuk pasien yang punya event `LOGIN` dari aplikasi pasien saat penyerang hidup di `api`, dan hanya dalam 6 menit sesudah event itu. Pasien lain tidak tersentuh. Email lama menerima pemberitahuan sebelum dan sesudah perubahan, kecuali penyerang juga menghapus job pemberitahuannya (A5). Lihat "Risiko sisa" |
+| `idp_end_other_sessions` (operasi `end_other_sessions`, tujuan `email_change`, realm `pasien` saja; niat asal wajib = niat `update_email` yang `succeeded`; dicatat di transaksi hasil "email berganti") | 1. `GET users/{id}/sessions`. 2. Catat `session_revocation` alasan `email_changed` untuk **semua** sesi selain sesi yang menukar token (API menolak sesi itu sejak saat ini). 3. `DELETE /admin/realms/pasien/sessions/{session}` per sesi itu, paling banyak 10 per percobaan (anggaran 12 panggilan per job); sisanya pada percobaan berikutnya. 4. Percobaan terakhir yang masih menyisakan sesi (melebihi anggaran, atau `DELETE` gagal) mencatat pencabutan sesi penukar token juga, lalu `POST users/{id}/logout` mengakhiri **semua** sesi pengguna, termasuk sesi penukar token (review keamanan catatan 1; paling banyak 1 + 10 + 1 panggilan) (`auth.users().requireManage()`, `backchannelLogout` `[SRC-1940]`; metode itu tidak memeriksa pemilik sesi, sehingga worker hanya menghapus ID sesi dari `GET users/{id}/sessions` pengguna itu). Klien `rs-pasien-mobile` tidak memakai sesi offline (`offline_access` tidak ada di cakupannya), jadi daftar itu mencakup semua sesinya | Niat asal `update_email` `succeeded` milik akun yang sama; konfirmasinya ada (ID sesi yang dipertahankan dibaca dari sana). Daftar sesi 404 = `rejected` `idp_user_missing`; percobaan habis = `failed`. Kegagalannya tidak menyentuh hasil ubah email maupun pemberitahuan email lama | Hanya sesi pengguna yang emailnya baru saja berganti yang diakhiri, kecuali sesi penukar token (cadangan logout percobaan terakhir: semua sesinya, termasuk sesi penukar token). Tidak ada efek ke pasien lain. Risiko sisa: bila cadangan logout pun gagal di percobaan terakhir, niat `failed` dan sesi Keycloak dapat bertahan sampai kedaluwarsa; API tetap menolaknya karena pencabutan dicatat lebih dulu (lihat "Risiko sisa" 6) |
+
+**Larangan butir 3 sesudah amandemen.**
+- "Mengubah email atau username" hanya diizinkan untuk `idp_update_email`, hanya di realm `pasien`, dan hanya lewat badan PUT dua kunci di atas. Badan dibekukan di kode (`check_email_body`), dan test menolak badan yang memuat kunci lain.
+- `DELETE sessions/{session}` hanya diizinkan untuk `idp_end_other_sessions`; jenis job itu juga boleh `POST users/{id}/logout` sebagai cadangan percobaan terakhir.
+- `idp_update_email` tidak pernah mengirim `enabled`, `attributes`, `requiredActions`, atau `credentials`, dan tidak menghapus kredensial.
+
+**Metode klien baru.**
+- Klien worker (`IdpAdminCalls`): `find_by_email_exact` (`GET users?email=..&exact=true&briefRepresentation=true`, hanya `id` yang diuraikan), `put_email` (badan dua kunci dengan penjaga terakhir sebelum kirim), dan `delete_session`.
+- Klien pembaca event (`KeycloakClient`): `fetch_user_logins`. Hanya `time`, `type`, `userId`, dan `clientId` yang diuraikan; IP dan ID sesi tidak dibaca.
+
+**Token dan penukaran** (bukan panggilan Keycloak, tetapi bagian dari analisis).
+- Token 32 byte dari CSPRNG, base64url (43 karakter), dibuat pekerja email saat tautan dikirim.
+  - Database hanya menyimpan SHA-256-nya (`email_change_token`).
+  - Token hanya ada di fragmen URL (`…#t=<token>`), sehingga tidak masuk log server web. Token tidak pernah masuk log, audit, atau muatan job.
+- Masa berlaku 24 jam dihitung dari waktu server permintaan.
+  - Sekali pakai lewat `UNIQUE (request_id)` di `email_change_confirmation`.
+  - Permintaan baru membuat semua token permintaan lama tidak berlaku, karena penukaran dan worker sama-sama mensyaratkan permintaan terakhir akun.
+- Penukaran mensyaratkan sesi pasien yang sah **untuk akun yang sama** dengan pemilik permintaan.
+  - Token akun lain, bekas, kedaluwarsa, digantikan, atau berbentuk salah dijawab satu kode seragam `3130`, dan penolakannya tercatat E-04 hasil gagal.
+  - Orang yang menerima tautan karena salah ketik tidak dapat memakainya.
+- Batas laju:
+  - per alamat IP 30 per 60 menit untuk pengajuan dan penukaran (`1006`, KEPUTUSAN-192);
+  - email tautan 1 per 60 detik dan 5 per 60 menit per akun pemohon (diam);
+  - email "alamat ini sudah terdaftar" berbagi kuota per alamat tujuan dengan email "Anda sudah punya akun" (KEPUTUSAN-192; kunci = ID akun pemegang alamat).
+- Pengajuan mensyaratkan `auth_time` ≤ 5 menit (`401` `2008`, pola KEPUTUSAN-910).
+- Tautan = `EMAIL_CHANGE_LINK_URL` (konfigurasi worker, `https://` wajib di luar `local`) + `#t=<token>`. Tanpa konfigurasi itu job tautan tidak diambil (gagal-tertutup). Berkas App Links/Universal Links dan halaman "buka di ponsel" di domain itu belum ada karena nama paket, sidik jari sertifikat, dan Team ID aplikasi `[TIDAK DIKETAHUI]` (TD).
+- Kedaluwarsa dihitung terhadap jam server aplikasi (`Clock`) dari `created_at` pengajuan yang diisi trigger jam server database.
+
+**Hasil sesudah PUT (review keamanan US-105 BLOKIR-1).** Begitu Keycloak berganti, email lama selalu diberi tahu dan salinan email akun mengikuti Keycloak, atau niat ditandai jelas untuk rekonsiliasi.
+- a. GET verifikasi menunjukkan alamat baru = transaksi hasil tunggal: kunci baris akun (`FOR UPDATE`), periksa ulang "pengajuan terakhir", ganti `account.email`, simpan alamat lama (`email_change_notice`) dan job pemberitahuannya, catat niat lanjutan `idp_end_other_sessions`, E-04 `email_changed`, dan tandai job selesai.
+- b. Mengakhiri sesi lain dipindah ke niat lanjutan, sehingga kegagalannya (404, anggaran, percobaan habis) tidak pernah membatalkan pemberitahuan.
+- c. Setiap hasil akhir gagal (`rejected`, `failed`, atau percobaan habis) didahului `GET users/{id}`. Bila email Keycloak sudah alamat baru, hasilnya "email berganti" (security log `idp_email_change_applied_on_failure_path`), bukan gagal. GET itu gagal = job ditunda satu jam tanpa menghabiskan percobaan (`idp_email_change_settle_deferred`).
+- d. Di transaksi hasil:
+  - pengajuan sudah digantikan pengajuan lain (niat bertumpuk) = `failed` `email_change_lost_update`;
+  - salinan email tidak dapat diganti karena alamat sudah tercatat pada akun pasien hidup lain atau akun tidak hidup. `app.account` tidak punya indeks unik email (keunikan di Keycloak per realm, KEPUTUSAN-46; `ix_account_idp_realm_lower_email` hanya indeks biasa), jadi akun lain diperiksa eksplisit; `23505` tetap ditangkap lewat savepoint sebagai lapis bertahan. Hasilnya = `failed` `email_change_account_conflict`.
+  Keduanya tetap memberi tahu email lama, security log `idp_email_change_needs_reconciliation`, tanpa percobaan ulang tanpa akhir.
+- e. GET verifikasi menunjukkan email Keycloak berubah ke alamat di luar rencana = `failed` `email_change_lost_update`, email lama tetap diberi tahu. Email Keycloak tidak berubah sama sekali = `failed` tanpa pemberitahuan.
+
+**Pemberitahuan dan audit.**
+- Sebelum perubahan (US-105 AC4f, keputusan pemilik 2026-12-07 15:49 UTC "A", merevisi KEPUTUSAN-200): saat token ditukar, di transaksi yang sama dengan konfirmasi, dijadwalkan job `identity_email_change_pending_notice` (muatan: ID konfirmasi saja).
+  - Penerimanya email akun saat dikirim, dibaca dari baris akun. Isinya "email akun akan diganti ke b***@domain" (alamat baru tersamar) dan kontak Layanan Pelanggan, tanpa tautan atau token.
+  - Bila worker lebih dulu mengganti email akun, job ini selesai tanpa email (pemberitahuan sesudah perubahan yang menjangkau email lama).
+- Sesudah perubahan (AC4d): email lama menerima pemberitahuan "email akun diganti" beserta kontak Layanan Pelanggan.
+  - Alamatnya = salinan `app.account.email` yang dibaca di bawah kunci baris di transaksi hasil (bukan representasi Keycloak).
+  - Alamat lama disimpan di `email_change_notice` di transaksi hasil, lalu dikirim pekerja email (at-least-once).
+- Retensi (review DBA B1): penyapu worker IdP menghapus pengajuan beserta token, konfirmasi, dan pemberitahuannya sesudah 96 jam (24 jam tautan + 48 jam umur konfirmasi + margin 24 jam), 500 per putaran, kecuali yang niatnya masih `pending`; baris pemberitahuan dihapus begitu jobnya selesai. Pengajuan `address_taken` tidak menyimpan alamat (CHECK `ck_email_change_request_delivery_new_email`).
+- Audit:
+  - E-04 `email_change_requested` untuk pengajuan, sama untuk alamat bebas dan alamat terpakai;
+  - E-04 `email_change_confirmed`, atau hasil gagal `email_change_confirm_refused`, untuk penukaran;
+  - E-04 `email_changed` dari worker (field `account_email`, nama saja; nama `email` tidak dipakai karena kebijakan objek akun worker melarang nama itu, test `idp_account_policy_records_no_identifier_value`); hasil gagal dan rekonsiliasi E-10 `email_change_refused` dengan kode alasan;
+  - E-10 `email_change_sessions_ended` (field `idp_sessions`) atau `email_change_sessions_end_failed` dari niat lanjutan.
+  - Tidak ada token, hash token, alamat email, kode, atau password di audit, log, atau muatan job.
+
+**Kanal pemulihan WhatsApp (TD-453; US-105 AC4g, keputusan pemilik 2026-12-07 15:49 UTC "A").** Sesudah email berganti, atur ulang password dan pemulihan nomor lewat tautan email pergi ke alamat baru. Karena itu pemulihan nomor WhatsApp lewat tautan email ditolak selama **72 jam** sejak perubahan diterapkan, dan pasien diarahkan ke Layanan Pelanggan.
+- Waktu penerapan = `created_at` riwayat status niat `update_email` (`succeeded`, atau `failed` rekonsiliasi sesudah Keycloak mungkin berganti), diisi `DEFAULT now()` dan append-only. Pembandingnya `now()` database, jadi keduanya jam server database.
+- Penjaga: `wa_recovery_blocked_by_email_change` (modul identitas). Jalur pasien yang memulai pemulihan nomor (B48-T7, US-207 AC5: petugas memulai reset, lalu tautan `rs-wa-enroll` mode pemulihan) belum dibangun, dan realm `pasien` belum dapat mencapai mode pemulihan (`rs_wa_reset_pending` hanya ditulis job reset yang kini khusus realm `korporat`). B48-T7 wajib memanggil penjaga ini sebelum niat reset dicatat, dengan jawaban seragam yang mengarahkan ke Layanan Pelanggan. Kode respons baru ditetapkan di task itu bila endpoint-nya memerlukannya.
+
+**Risiko sisa (catatan jujur, semangatnya sama dengan ADR-032 butir 7.3).**
+1. Penyerang yang hidup di `api` saat seorang pasien punya event `LOGIN` dari klien `rs-pasien-mobile` dapat menyisipkan pengajuan dalam 6 menit sesudahnya. Kontrolnya hanya detektif: pemberitahuan ke email lama, yang juga dapat dihapus penyerang dengan hak `rs_app` atas `app.job`.
+2. A4 menerima event `LOGIN` apa pun dari klien `rs-pasien-mobile`. Event itu tidak membedakan autentikasi ulang `max_age=0` dari login biasa di perangkat baru, maupun dari login yang hanya memakai cookie SSO yang masih hidup. Login dengan cookie SSO juga menghasilkan event `LOGIN` tanpa password dan kode WhatsApp. Ini wajib dibuktikan `scripts/keycloak-check.sh` sebelum fitur dinyalakan (TD); bila terbukti, bukti A4 lebih lemah dari "login penuh".
+3. Bahwa autentikasi ulang `max_age=0` di dalam sesi yang ada menghasilkan event `LOGIN` di Keycloak 26.8.2 belum diamati di mesin ini `[TIDAK DIKETAHUI]`. Wajib dibuktikan `scripts/keycloak-check.sh` sebelum fitur dinyalakan. Bila tidak menghasilkan event, worker selalu menolak (gagal-tertutup).
+4. Masa simpan event Keycloak realm `pasien` 7 hari (`eventsExpiration` 604800). Jendela 24 jam ditambah 48 jam masih di dalamnya. Bila masa simpan diperpendek di bawah 3 hari, A4 gagal-tertutup.
+5. Celah tipis antara pemeriksaan "alamat dipegang pengguna lain" dan PUT ditutup Keycloak sendiri: PUT 409 menjadi `rejected`.
+6. Sesi lain dapat bertahan di Keycloak bila percobaan `idp_end_other_sessions` habis dan cadangan `POST users/{id}/logout` di percobaan terakhir juga gagal (Keycloak tidak terjangkau). Niat menjadi `failed` (E-10 `email_change_sessions_end_failed`); API tetap menolak sesi itu karena `session_revocation` dicatat sebelum panggilan Keycloak, tetapi token refresh di Keycloak baru berhenti saat sesi kedaluwarsa.
+
+**Peta izin admin event (butir 9 (a)).**
+
+| Jenis job | Panggilan tulis yang diizinkan |
+| --- | --- |
+| `idp_update_email` | `PUT users/{id}` |
+| `idp_end_other_sessions` | `DELETE sessions/{session}`, `POST users/{id}/logout` (cadangan percobaan terakhir) |
+
+`PUT users/{id}` milik `idp_update_email` dibedakan dari milik `idp_disable_user` dan `idp_reset_wa_factor` lewat pencocokan catatan operasi (butir 9 (b), TD-260).
+
+**Test negatif tambahan** (`apps/rs-backend/tests/identity_email_change.rs`): token asing, kedaluwarsa, digantikan, dan dipakai ulang; token ditukar akun lain yang sedang masuk; pengajuan tanpa autentikasi ulang; alamat terpakai saat pengajuan (respons sama, pemberitahuan ke pemegang alamat) dan saat PUT (409); batas laju; worker menolak job tanpa event `LOGIN` di jendela (nol PUT); badan PUT di luar dua kunci; audit dan log tanpa token, hash token, dan alamat. Sesudah review pertama: PUT berhasil lalu gagal sementara sampai percobaan habis (hasil "email berganti", email lama diberi tahu; GET terakhir gagal = ditunda); GET verifikasi tidak cocok (rekonsiliasi, email lama diberi tahu); daftar sesi 404 di niat lanjutan (hasil ubah email dan pemberitahuan tetap); penyapu retensi (niat `pending` tidak disapu); pemberitahuan sebelum perubahan dengan alamat tersamar; masa tenang 72 jam (di dalam ditolak, sesudahnya boleh, akun lain tidak terpengaruh).
+
 ## Riwayat revisi
 
 | Tanggal | Revisi | Sumber |
@@ -338,3 +454,6 @@ Catatan B5a (KEPUTUSAN-1050): job `idp_reset_wa_factor` yang menunjuk niat berop
 | 2026-11-29 | **Diusulkan** (belum Diterima): revisi butir 3, penghapusan pengguna Keycloak berkredensial untuk pendaftaran pasien kedaluwarsa dengan pengaman butir 1 s.d. 5 (lihat "Usulan revisi butir 3"). Butuh persetujuan user dan review keamanan T1 | F1-T50 review putaran 2 (KEPUTUSAN-537) |
 | 2026-12-05 | Amandemen (bagian "Amandemen 2026-12-05"): jenis job `idp_reset_wa_factor` dan `idp_send_wa_reenroll` sesuai tabel amandemen ADR-032 butir 7.3 yang disetujui user, dengan prasyarat, badan PUT daftar izin, metode klien baru, pengecualian sempit atas larangan butir 3, dan peta izin admin event per jenis job. Prasyarat `enabled` tidak dilonggarkan. Teks butir 1–11 tidak diubah | `[USER]` KEPUTUSAN-920 (tabel amandemen ADR-032); rancangan A32-T14 Revisi 1 dan review keamanannya (S-1–S-13); KEPUTUSAN-1028 |
 | 2026-12-05 | Perbaikan sesudah review amandemen: review keamanan T1 B0–B2 (e2953a8) LULUS DENGAN CATATAN; fact-check B0 (4006238) TIDAK LULUS karena KEPUTUSAN-994 (catatan ADR-032), dikoreksi. Di bagian amandemen: syarat `disabled == true` ditambahkan ke syarat buka kunci (bila kelak dibuka UQ-3), rujukan KEPUTUSAN-1025 untuk syarat email pemilik terkirim, dan test negatif menyebut rantai versi riwayat serta proyeksi maju saja (KEPUTUSAN-1031, -1032). Isi kuasa job tidak berubah; menunggu fact-check ulang | Fact-check B0 B-1 dan catatan non-blokir; review keamanan K-1, K-2; KEPUTUSAN-994, -1031, -1032 |
+| 2026-12-07 | **Diusulkan** (belum Diterima): amandemen jenis job `idp_update_email` (US-105 AC4, F1-T57) dengan bukti event `LOGIN` Keycloak (A4), badan PUT dua kunci, `DELETE sessions/{session}` untuk sesi lain, dan peta izin admin event. Menunggu review keamanan T1 dan DBA. Teks butir 1–11 dan amandemen 2026-12-05 tidak diubah | `[USER]` Telegram 2026-12-07 10:09 UTC, opsi A (KEPUTUSAN-1530); SRC-1940, SRC-1941 |
+| 2026-12-07 | Revisi usulan sesudah review pertama (tetap **Diusulkan**): A2 tanpa trigger penolak (hanya tanpa hak UPDATE); A4 = event `LOGIN` apa pun dari klien itu, dengan risiko sisa login cookie SSO; bagian "Hasil sesudah PUT" (hasil "email berganti" begitu GET verifikasi cocok, GET sebelum setiap hasil gagal, kunci baris akun dan periksa ulang pengajuan terakhir, `23505` jadi rekonsiliasi); sesi lain diakhiri niat lanjutan `idp_end_other_sessions` dengan batas 10 per percobaan; retensi 96 jam dan `address_taken` tanpa alamat; pemberitahuan sebelum perubahan (merevisi KEPUTUSAN-200) dan masa tenang pemulihan nomor 72 jam | Review keamanan T1 US-105 BLOKIR-1 dan catatan 2, 4; review DBA B1, N1, N4; `[USER]` Telegram 2026-12-07 15:49 UTC "A" |
+| 2026-12-07 | Revisi kedua (tetap **Diusulkan**; review ulang keamanan dan DBA LULUS DENGAN CATATAN): "Risiko sisa" 1 memakai "punya event `LOGIN` dari klien `rs-pasien-mobile`"; cadangan `POST users/{id}/logout` di percobaan terakhir `idp_end_other_sessions` (peta izin diperbarui) dan risiko sisa 6; satu niat `end_other_sessions` per niat asal (index unik parsial); `app.account` tanpa indeks unik email sehingga akun lain diperiksa eksplisit di transaksi hasil; worker tidak start tanpa `NOTICE_SUPPORT_CONTACT` di luar `local` | Review ulang keamanan T1 US-105 catatan 1, 3, 4; review ulang DBA catatan 1 |

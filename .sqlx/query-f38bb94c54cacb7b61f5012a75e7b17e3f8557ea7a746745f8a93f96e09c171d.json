@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.email_change_notice (id, confirmation_id, previous_email) VALUES ($1, $2, $3) ON CONFLICT (confirmation_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f38bb94c54cacb7b61f5012a75e7b17e3f8557ea7a746745f8a93f96e09c171d"
+}

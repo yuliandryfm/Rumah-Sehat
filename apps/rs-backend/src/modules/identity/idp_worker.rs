@@ -25,10 +25,14 @@
 //! rekonsiliasi terjadwal niat yang tertahan `pending` atau job yang digagalkan penyapu sewa.
 
 use super::domain::IdpRealm;
+use super::email::normalize_email;
+use super::email_change::{JOB_EMAIL_CHANGED_NOTICE, PATIENT_APP_CLIENT};
+use super::email_change_repo;
 use super::idp_domain::{
-    IdpJobKind, IntentPurpose, IntentRules, IntentStatus, RECOVERY_CODES_CREDENTIAL,
-    RESET_PENDING_AUDIT_FIELD, Refusal, ResetGate, WA_PHONE_AUDIT_FIELD, WA_RESET_DAILY_LIMIT,
-    activation_plan, execution_stale, history_has_terminal, intent_id_from_payload,
+    EMAIL_CHANGE_RETENTION, EMAIL_CHANGE_SESSIONS_PER_JOB, IdpJobKind, IntentPurpose, IntentRules,
+    IntentStatus, RECOVERY_CODES_CREDENTIAL, RESET_PENDING_AUDIT_FIELD, Refusal, ResetGate,
+    WA_PHONE_AUDIT_FIELD, WA_RESET_DAILY_LIMIT, activation_plan, email_change_stale,
+    execution_stale, history_has_terminal, intent_id_from_payload, login_proof_window,
     may_delete_expired, may_delete_orphan, may_send_activation, may_send_reenroll,
     reenroll_origin_settled, reenroll_plan, reset_gate, valid_combination,
 };
@@ -39,11 +43,11 @@ use super::idp_service::{
     IntentActor, IntentError, IntentRequest, record_intent, record_reenroll_intent,
 };
 use super::idp_worker_client::{CreateOutcome, IdpAdminCalls, IdpUserAdmin, KcUserSnapshot};
-use super::keycloak::KeycloakError;
+use super::keycloak::{KeycloakClient, KeycloakError};
 use super::phone_pending::{PhoneCryptoError, PhoneOpener};
 use super::registration;
 use super::registration_expiry::{FinalizeError, finalize_expired};
-use super::service::{AccountDirectory, record_factor_reset_revocations};
+use super::service::{AccountDirectory, RevocationReason, record_worker_revocations};
 use crate::modules::corporate::api as corporate;
 use crate::modules::profile::api as profile;
 use audit::{
@@ -53,8 +57,9 @@ use audit::{
 use foundation::{Clock, CorrelationId, Uuid, new_id};
 use phone_id::LoginPhone;
 use platform_jobs::{
-    BatchReport, ClaimedJob, ErrorCode, JobError, JobOutcome, JobType, Lease, LeaseOutcome,
-    WorkerConfig, complete, defer, fail, fail_unknown_types, run_batch, sweep_expired,
+    BatchReport, ClaimedJob, ErrorCode, JobError, JobOutcome, JobPayload, JobType, Lease,
+    LeaseOutcome, MaxAttempts, NewJob, WorkerConfig, complete, defer, fail, fail_unknown_types,
+    run_batch, sweep_expired,
 };
 use sqlx::{PgConnection, PgPool};
 use std::sync::Arc;
@@ -88,6 +93,8 @@ static IDP_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("backup_codes"),
         FieldRule::name_only(RESET_PENDING_AUDIT_FIELD),
         FieldRule::name_only("reenroll_email"),
+        // E-04 `email_changed` (F1-T57, ADR-030 amandemen 2026-12-07): nama saja, tanpa alamat lama atau baru.
+        FieldRule::name_only("account_email"),
     ],
 );
 
@@ -118,6 +125,7 @@ fn idp_account_policy_records_no_identifier_value() {
         "backup_codes",
         RESET_PENDING_AUDIT_FIELD,
         "reenroll_email",
+        "account_email",
     ] {
         assert!(
             IDP_ACCOUNT_POLICY
@@ -144,6 +152,44 @@ enum Finish {
     LoggedIn,
     /// Gagal permanen.
     Failed(Refusal),
+    /// Email Keycloak pasien sudah alamat baru (`idp_update_email`, GET verifikasi). Transaksi hasil mengunci baris akun,
+    /// memeriksa ulang "pengajuan terakhir", lalu dalam satu transaksi: salinan `account.email`, alamat lama, job
+    /// pemberitahuannya, dan niat lanjutan `end_other_sessions` (review keamanan US-105 BLOKIR-1 a, b, d).
+    EmailUpdated(Box<EmailUpdate>),
+    /// Email Keycloak berubah ke alamat di luar rencana sesudah PUT (ID konfirmasi): niat gagal untuk rekonsiliasi,
+    /// email lama tetap diberi tahu.
+    EmailDiverged(Uuid),
+}
+
+/// Hasil `idp_update_email` untuk transaksi hasil. Alamat tidak pernah ke `Debug` atau log.
+#[derive(Clone, PartialEq, Eq)]
+struct EmailUpdate {
+    confirmation_id: Uuid,
+    new_email: String,
+}
+
+/// Sasaran `idp_update_email` yang sudah terbaca dari database. Alamat tidak pernah ke `Debug` atau log.
+struct EmailTarget {
+    confirmation_id: Uuid,
+    new_email: String,
+    subject: String,
+}
+
+impl EmailTarget {
+    fn updated(&self) -> Finish {
+        Finish::EmailUpdated(Box::new(EmailUpdate {
+            confirmation_id: self.confirmation_id,
+            new_email: self.new_email.clone(),
+        }))
+    }
+}
+
+impl std::fmt::Debug for EmailUpdate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EmailUpdate")
+            .field("confirmation_id", &self.confirmation_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Log batas harian reset lapis IdP (rancangan A32-T14 §11.2, KEPUTUSAN-1051).
@@ -159,6 +205,19 @@ pub const LOG_RESET_LOST_UPDATE: &str = "idp_reset_lost_update";
 /// Security log sesi Keycloak masih ada sesudah logout pada percobaan job ke-[`SESSIONS_REMAINING_ALERT_ATTEMPT`] atau
 /// sesudahnya (rancangan A32-T14 §2.5 langkah 8, §11.2).
 pub const LOG_WA_RESET_SESSIONS_REMAINING: &str = "idp_wa_reset_sessions_remaining";
+/// Log worker tanpa klien pembaca event (bukti A4 `idp_update_email`): job ditunda tanpa panggilan Keycloak dan niat
+/// tetap `pending` (gagal-tertutup).
+pub const LOG_CONTACT_CHANGE_PROOF_UNAVAILABLE: &str = "idp_email_change_proof_unavailable";
+/// Security log GET verifikasi sesudah PUT ubah email menemukan keadaan di luar rencana: gagal permanen.
+pub const LOG_CONTACT_CHANGE_LOST_UPDATE: &str = "idp_email_change_lost_update";
+/// Log hasil akhir gagal `idp_update_email` yang tidak dapat dipastikan karena GET pengguna gagal (review keamanan
+/// US-105 BLOKIR-1 c): job ditunda tanpa menghabiskan percobaan, sehingga email yang mungkin sudah berganti tidak
+/// pernah dicatat gagal tanpa pemberitahuan ke email lama.
+pub const LOG_CONTACT_CHANGE_SETTLE_DEFERRED: &str = "idp_email_change_settle_deferred";
+/// Batas baris ubah email per putaran penyapu retensi (pola A1.9).
+pub const EMAIL_CHANGE_SWEEP_BATCH: i64 = 500;
+/// Percobaan maksimal job pemberitahuan ke email lama.
+const EMAIL_CHANGED_NOTICE_ATTEMPTS: i16 = 6;
 /// Percobaan job reset mulai menulis [`LOG_WA_RESET_SESSIONS_REMAINING`].
 pub const SESSIONS_REMAINING_ALERT_ATTEMPT: i16 = 3;
 /// Log worker tanpa pembuka nomor sementara niat `create_user` punya baris penyangga (CR-048 B48-T5): salah rakit,
@@ -249,6 +308,7 @@ pub struct IdpWorker {
     reset_writes: Option<ResetWriteSettings>,
     revocations: Option<Arc<AccountDirectory>>,
     phone_opener: Option<Arc<dyn PhoneOpener>>,
+    login_events: Option<Arc<KeycloakClient>>,
 }
 
 impl std::fmt::Debug for IdpWorker {
@@ -313,7 +373,16 @@ impl IdpWorker {
             reset_writes: None,
             revocations: None,
             phone_opener: None,
+            login_events: None,
         })
+    }
+
+    /// Klien pembaca event Keycloak (`view-events`, F1-T34) untuk bukti A4 `idp_update_email` (ADR-030 amandemen
+    /// 2026-12-07). Tanpa ini job ubah email ditunda ([`LOG_CONTACT_CHANGE_PROOF_UNAVAILABLE`]) dan email tidak pernah
+    /// diganti.
+    pub fn with_login_events(mut self, client: Arc<KeycloakClient>) -> Self {
+        self.login_events = Some(client);
+        self
     }
 
     /// Pembuka nomor WhatsApp penyangga pendaftaran (CR-048 B48-T5, OpenBao Transit `idp-phone`, token worker hanya
@@ -362,6 +431,7 @@ impl IdpWorker {
         }
         sweep_expired(&self.pool, &self.known, clock).await?;
         self.purge_expired_phones().await;
+        self.sweep_email_change().await;
         run_batch(&self.pool, &self.cfg, clock, |job| self.handle(job)).await
     }
 
@@ -441,6 +511,11 @@ impl IdpWorker {
             IdpJobKind::Reconcile => self.reconcile(&intent, &kc).await.map(Step::Finish),
             IdpJobKind::ResetWaFactor => self.reset_wa_factor(&intent, &kc, attempt).await,
             IdpJobKind::SendWaReenroll => self.send_wa_reenroll(&intent, &kc).await,
+            IdpJobKind::UpdateEmail => self.update_email(&intent, &kc, last_attempt).await,
+            IdpJobKind::EndOtherSessions => self
+                .end_other_sessions(&intent, &kc, last_attempt)
+                .await
+                .map(Step::Finish),
         };
         match stepped {
             Ok(Step::Finish(finish)) => self.finish(&intent, &lease, finish).await,
@@ -478,6 +553,15 @@ impl IdpWorker {
             Ok(0) => {}
             Ok(n) => tracing::info!(rows = n, "idp_phone_pending_purged"),
             Err(_) => tracing::warn!("idp_phone_pending_purge_failed"),
+        }
+    }
+
+    /// Penyapu retensi ubah email (review DBA US-105 B1 b, pola A1.9): satu batch pengajuan lama per putaran. Gagal hanya dicatat; putaran berikut mencoba lagi.
+    async fn sweep_email_change(&self) {
+        match sweep_email_change_once(&self.pool, self.clock.as_ref()).await {
+            Ok(0) => {}
+            Ok(requests) => tracing::info!(requests, "idp_email_change_swept"),
+            Err(_) => tracing::warn!("idp_email_change_sweep_failed"),
         }
     }
 
@@ -857,10 +941,11 @@ impl IdpWorker {
             Err(e) => return Err(transient_code(e)),
         };
         // Langkah 5: pencabutan per sesi SEBELUM logout (S-4), transaksi singkat sendiri, lalu salinan Valkey.
-        let recorded = record_factor_reset_revocations(
+        let recorded = record_worker_revocations(
             &self.pool,
             i.account_id,
             &sessions,
+            RevocationReason::FactorReset,
             self.clock.as_ref(),
         )
         .await
@@ -1020,6 +1105,350 @@ impl IdpWorker {
         }
     }
 
+    /// `idp_update_email` (US-105 AC4d, F1-T57; ADR-030 amandemen 2026-12-07, **Diusulkan**).
+    ///
+    /// Prasyarat database (tidak cukup sendiri, A1): konfirmasi yang mengikat niat ini untuk akun niat, pengajuan
+    /// `link` yang masih terakhir, konfirmasi dibuat sebelum pengajuan kedaluwarsa dan berumur ≤ 48 jam, akun aktif,
+    /// pengikatan KEPUTUSAN-986. Prasyarat Keycloak: event `LOGIN` pengguna itu dari klien aplikasi pasien di jendela
+    /// [pengajuan − 360 detik, pengajuan + 60 detik] (bukti A4, dibaca dengan klien pembaca event), lalu GET pengguna
+    /// (pengikatan, `enabled`). Setiap penolakan = niat `rejected` tanpa panggilan tulis.
+    ///
+    /// Urutan tulis: alamat dipegang akun hidup lain di database atau pengguna Keycloak lain = `rejected`
+    /// `email_taken` (sub-butir 2 KEPUTUSAN-1530); PUT dua kunci (409 = `email_taken`); GET verifikasi; pencabutan
+    /// sesi lain dicatat SEBELUM `DELETE sessions/{id}`. Percobaan ulang sesudah PUT berhasil melewati PUT (email
+    /// Keycloak sudah alamat baru) dan mengambil alamat lama dari `account.email` yang belum diganti.
+    /// Niat `update_email` (ADR-030 amandemen 2026-12-07). Pemeriksaan database dan bukti A4 lebih dulu, lalu PUT dan GET
+    /// verifikasi. Setiap hasil akhir gagal (ditolak, gagal, atau percobaan habis) didahului GET pengguna (review
+    /// keamanan US-105 BLOKIR-1 c): bila email Keycloak sudah alamat baru, hasilnya "email berganti", bukan gagal,
+    /// sehingga salinan email akun dan pemberitahuan ke email lama tidak pernah tertinggal. GET itu gagal = job ditunda
+    /// tanpa menghabiskan percobaan ([`LOG_CONTACT_CHANGE_SETTLE_DEFERRED`]).
+    async fn update_email(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+        last_attempt: bool,
+    ) -> Result<Step, &'static str> {
+        let reject = |r| Ok(Step::Finish(Finish::Rejected(r)));
+        let change = {
+            let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+            email_change_repo::confirmed_change(&mut conn, i.id, i.account_id)
+                .await
+                .map_err(|_| "database")?
+        };
+        let Some(change) = change else {
+            return reject(Refusal::EmailChangeNotConfirmed);
+        };
+        let Some(new_email) = change
+            .new_email
+            .clone()
+            .filter(|_| change.delivery == "link")
+        else {
+            return reject(Refusal::EmailChangeNotConfirmed);
+        };
+        if normalize_email(&new_email).as_deref() != Some(new_email.as_str()) {
+            return reject(Refusal::InvalidIntent);
+        }
+        let Some(binding) = idp_repo::binding_facts(&self.pool, i.account_id)
+            .await
+            .map_err(|_| "database")?
+        else {
+            return reject(Refusal::AccountState);
+        };
+        if binding.idp_realm != i.realm.as_str() {
+            return reject(Refusal::InvalidIntent);
+        }
+        let Some(subject) = binding.idp_subject.clone() else {
+            return reject(Refusal::IdpBindingMismatch);
+        };
+        let target = EmailTarget {
+            confirmation_id: change.confirmation_id,
+            new_email,
+            subject,
+        };
+        let stepped = self
+            .update_email_steps(i, kc, &change, &binding.create_intents, &target)
+            .await;
+        let terminal = match &stepped {
+            Ok(Step::Finish(Finish::Rejected(_) | Finish::Failed(_))) => true,
+            Err(_) => last_attempt,
+            Ok(_) => false,
+        };
+        if !terminal {
+            return stepped;
+        }
+        match kc.user_full(i.realm, &target.subject).await {
+            Ok(Some(u)) if u.email_is(&target.new_email) => {
+                tracing::warn!(
+                    intent_id = %i.id,
+                    account_id = %i.account_id,
+                    security_relevant = true,
+                    "idp_email_change_applied_on_failure_path"
+                );
+                Ok(Step::Finish(target.updated()))
+            }
+            Ok(_) | Err(KeycloakError::NotFound) => stepped,
+            Err(_) => Ok(Step::Defer(LOG_CONTACT_CHANGE_SETTLE_DEFERRED)),
+        }
+    }
+
+    /// Langkah `update_email` sesudah konteks database terbaca; hasil akhir gagalnya diperiksa ulang pemanggil.
+    async fn update_email_steps(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+        change: &email_change_repo::ConfirmedChange,
+        create_intents: &[Uuid],
+        t: &EmailTarget,
+    ) -> Result<Step, &'static str> {
+        let reject = |r| Ok(Step::Finish(Finish::Rejected(r)));
+        if !change.latest {
+            return reject(Refusal::EmailChangeSuperseded);
+        }
+        if email_change_stale(change.requested_at, change.confirmed_at, self.clock.now()) {
+            return reject(Refusal::EmailChangeStale);
+        }
+        if i.account_status != "active" || i.account_deleted || i.realm != IdpRealm::Pasien {
+            return reject(Refusal::AccountState);
+        }
+        // Bukti A4: event Keycloak, bukan baris `rs_app`. Klien pembaca event tidak dirakit = ditunda (gagal-tertutup).
+        let Some(events) = self.login_events.as_deref() else {
+            return Ok(Step::Defer(LOG_CONTACT_CHANGE_PROOF_UNAVAILABLE));
+        };
+        let Some((from_ms, to_ms)) = login_proof_window(change.requested_at) else {
+            return reject(Refusal::InvalidIntent);
+        };
+        let logins = match events
+            .fetch_user_logins(
+                i.realm,
+                &t.subject,
+                PATIENT_APP_CLIENT,
+                from_ms,
+                to_ms,
+                self.clock.as_ref(),
+            )
+            .await
+        {
+            Ok(l) => l,
+            Err(KeycloakError::UnsafeRequest) => return reject(Refusal::IdpBindingMismatch),
+            Err(e) => return Err(transient_code(e)),
+        };
+        if logins.is_empty() {
+            return reject(Refusal::LoginProofMissing);
+        }
+        let before = match kc.user_full(i.realm, &t.subject).await {
+            Ok(Some(u)) => u,
+            Ok(None) | Err(KeycloakError::NotFound) => return reject(Refusal::IdpUserMissing),
+            Err(KeycloakError::UnsafeRequest) => return reject(Refusal::IdpBindingMismatch),
+            Err(e) => return Err(transient_code(e)),
+        };
+        if !before.facts(&[]).bound_to(create_intents) {
+            return reject(Refusal::IdpBindingMismatch);
+        }
+        if !before.enabled() {
+            return reject(Refusal::IdpUserDisabled);
+        }
+        if before.email_is(&t.new_email) {
+            // Percobaan ulang sesudah PUT berhasil: email Keycloak sudah berganti; hasilnya dicatat tanpa menulis ulang.
+            if !before.email_change_applied(&before, &t.new_email) {
+                self.email_drift(i);
+            }
+            return Ok(Step::Finish(t.updated()));
+        }
+        let taken = {
+            let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+            email_change_repo::other_live_account_with_email(&mut conn, i.account_id, &t.new_email)
+                .await
+                .map_err(|_| "database")?
+        };
+        if taken {
+            return reject(Refusal::EmailTaken);
+        }
+        match kc.find_by_email_exact(i.realm, &t.new_email).await {
+            Ok(ids) if ids.iter().any(|id| *id != t.subject) => {
+                return reject(Refusal::EmailTaken);
+            }
+            Ok(_) => {}
+            Err(KeycloakError::UnsafeRequest) => return reject(Refusal::InvalidIntent),
+            Err(e) => return Err(transient_code(e)),
+        }
+        match kc.put_email(i.realm, &t.subject, &t.new_email).await {
+            Ok(()) => {}
+            Err(KeycloakError::Conflict) => return reject(Refusal::EmailTaken),
+            Err(KeycloakError::NotFound) => return reject(Refusal::IdpUserMissing),
+            Err(KeycloakError::UnsafeRequest) => return reject(Refusal::InvalidIntent),
+            Err(e) => return Err(transient_code(e)),
+        }
+        let after = match kc.user_full(i.realm, &t.subject).await {
+            Ok(Some(u)) => u,
+            Ok(None) | Err(KeycloakError::NotFound) => {
+                return Ok(Step::Finish(Finish::Failed(Refusal::IdpUserMissing)));
+            }
+            Err(e) => return Err(transient_code(e)),
+        };
+        if after.email_is(&t.new_email) {
+            // Email sudah berganti: hasil "email berganti" dicatat sekarang juga (BLOKIR-1 a); bagian lain di luar
+            // rencana hanya security log (tanpa nilai).
+            if !before.email_change_applied(&after, &t.new_email) {
+                self.email_drift(i);
+            }
+            return Ok(Step::Finish(t.updated()));
+        }
+        self.email_drift(i);
+        let unchanged = match (before.email(), after.email()) {
+            (Some(b), Some(a)) => b.expose().eq_ignore_ascii_case(a.expose()),
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            // Email Keycloak tidak berubah sama sekali: tidak ada yang perlu diberitahukan.
+            Ok(Step::Finish(Finish::Failed(Refusal::EmailChangeLostUpdate)))
+        } else {
+            // Email Keycloak berubah ke alamat di luar rencana: email lama tetap diberi tahu, niat gagal (rekonsiliasi).
+            Ok(Step::Finish(Finish::EmailDiverged(t.confirmation_id)))
+        }
+    }
+
+    /// GET sesudah PUT ubah email menemukan keadaan di luar rencana: security log tanpa nilai.
+    fn email_drift(&self, i: &Intent) {
+        tracing::warn!(
+            intent_id = %i.id,
+            account_id = %i.account_id,
+            security_relevant = true,
+            "{}",
+            LOG_CONTACT_CHANGE_LOST_UPDATE
+        );
+    }
+
+    /// Niat lanjutan `end_other_sessions` (BLOKIR-1 b): sesi selain sesi penukar token diakhiri sesudah email berganti.
+    /// Pencabutan semua sesi lain dicatat lebih dulu (API menolaknya sejak itu), lalu paling banyak
+    /// [`EMAIL_CHANGE_SESSIONS_PER_JOB`] `DELETE` per percobaan; sisanya dicoba ulang. Percobaan terakhir yang masih
+    /// menyisakan sesi memakai `POST users/{id}/logout` ([`Self::end_all_sessions`]). Kegagalannya tidak menyentuh
+    /// hasil ubah email.
+    async fn end_other_sessions(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+        last_attempt: bool,
+    ) -> Result<Finish, &'static str> {
+        let Some(origin) = i.origin else {
+            return Ok(Finish::Rejected(Refusal::OriginState));
+        };
+        match self.origin_status(origin).await? {
+            Some((op, Some(st)))
+                if op == IdpJobKind::UpdateEmail.operation()
+                    && st == IntentStatus::Succeeded.as_str() => {}
+            _ => return Ok(Finish::Rejected(Refusal::OriginState)),
+        }
+        let keep = {
+            let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+            email_change_repo::keep_session_for_intent(&mut conn, origin, i.account_id)
+                .await
+                .map_err(|_| "database")?
+        };
+        let Some(keep) = keep else {
+            return Ok(Finish::Rejected(Refusal::OriginState));
+        };
+        let Some(subject) = i.idp_subject.as_deref() else {
+            return Ok(Finish::Rejected(Refusal::AccountState));
+        };
+        let sessions = match kc.sessions(i.realm, subject).await {
+            Ok(Some(s)) => s,
+            Ok(None) | Err(KeycloakError::NotFound) => {
+                return Ok(Finish::Rejected(Refusal::IdpUserMissing));
+            }
+            Err(e) => return Err(transient_code(e)),
+        };
+        let (kept, others): (Vec<String>, Vec<String>) = sessions
+            .into_iter()
+            .partition(|s| keep.as_deref() == Some(s.as_str()));
+        self.revoke_and_publish(i, &others).await?;
+        // Review keamanan US-105 catatan 1: di percobaan terakhir, sesi yang masih tersisa (melebihi anggaran atau
+        // DELETE gagal) diakhiri sekaligus lewat `POST users/{id}/logout`, termasuk sesi penukar token.
+        if last_attempt && others.len() > EMAIL_CHANGE_SESSIONS_PER_JOB {
+            return self.end_all_sessions(i, kc, subject, &kept).await;
+        }
+        for sid in others.iter().take(EMAIL_CHANGE_SESSIONS_PER_JOB) {
+            match kc.delete_session(i.realm, sid).await {
+                Ok(()) | Err(KeycloakError::NotFound) => {}
+                Err(_) if last_attempt => {
+                    return self.end_all_sessions(i, kc, subject, &kept).await;
+                }
+                Err(e) => return Err(transient_code(e)),
+            }
+        }
+        if others.len() > EMAIL_CHANGE_SESSIONS_PER_JOB {
+            tracing::warn!(
+                intent_id = %i.id,
+                sessions = others.len(),
+                "idp_email_change_sessions_over_budget"
+            );
+            return Err("idp_call_budget");
+        }
+        Ok(Finish::Succeeded {
+            adopt: None,
+            found: None,
+        })
+    }
+
+    /// Cadangan percobaan terakhir `end_other_sessions`: sesi penukar token ikut dicabut di API lebih dulu, lalu
+    /// `POST users/{id}/logout` mengakhiri semua sesi pengguna (1 panggilan; anggaran tetap ≤ 12).
+    async fn end_all_sessions(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+        subject: &str,
+        kept: &[String],
+    ) -> Result<Finish, &'static str> {
+        tracing::warn!(
+            intent_id = %i.id,
+            account_id = %i.account_id,
+            security_relevant = true,
+            "idp_email_change_sessions_logout_fallback"
+        );
+        self.revoke_and_publish(i, kept).await?;
+        match kc.logout(i.realm, subject).await {
+            Ok(()) => Ok(Finish::Succeeded {
+                adopt: None,
+                found: None,
+            }),
+            Err(KeycloakError::NotFound) => Ok(Finish::Rejected(Refusal::IdpUserMissing)),
+            Err(e) => Err(transient_code(e)),
+        }
+    }
+
+    /// Mencatat pencabutan sesi (alasan `email_changed`) lalu menyalinnya ke Valkey bila tersedia.
+    async fn revoke_and_publish(
+        &self,
+        i: &Intent,
+        sessions: &[String],
+    ) -> Result<(), &'static str> {
+        if sessions.is_empty() {
+            return Ok(());
+        }
+        let recorded = record_worker_revocations(
+            &self.pool,
+            i.account_id,
+            sessions,
+            RevocationReason::EmailChanged,
+            self.clock.as_ref(),
+        )
+        .await
+        .map_err(|_| "database")?;
+        for rec in &recorded {
+            match self.revocations.as_deref() {
+                Some(d) => {
+                    if d.publish_revocation(rec).await.is_err() {
+                        tracing::warn!(intent_id = %i.id, "idp_email_change_revocation_publish_deferred");
+                    }
+                }
+                None => {
+                    tracing::warn!(intent_id = %i.id, "idp_email_change_revocation_not_published")
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Penerimaan batas harian reset lapis IdP di transaksi singkat berkunci, sebelum panggilan Keycloak
     /// (KEPUTUSAN-125, -1051, -1191; TD-259). `reserve` = sakelar tulis hidup: tiket penerimaan niat ini disisipkan di
     /// transaksi yang sama dengan hitungan.
@@ -1161,7 +1590,10 @@ fn base_event(
     // Reset faktor dan email daftar ulang yang berhasil = perubahan faktor autentikasi (E-04, KEPUTUSAN-1196);
     // penolakan dan hasil job lain = E-10.
     let event_code = match (i.kind, matches!(outcome, Outcome::Success(_))) {
-        (IdpJobKind::ResetWaFactor | IdpJobKind::SendWaReenroll, true) => EventCode::E04,
+        (
+            IdpJobKind::ResetWaFactor | IdpJobKind::SendWaReenroll | IdpJobKind::UpdateEmail,
+            true,
+        ) => EventCode::E04,
         _ => EventCode::E10,
     };
     let ctx = AuditContext::new(i.correlation, Source::component(SourceComponent::Worker));
@@ -1350,7 +1782,8 @@ async fn write_result(
                     .change(FieldChange::changed("idp_sessions"))
                     .change(FieldChange::changed(RESET_PENDING_AUDIT_FIELD)),
                 IdpJobKind::SendWaReenroll => e.change(FieldChange::changed("reenroll_email")),
-                IdpJobKind::CreateUser => e,
+                IdpJobKind::EndOtherSessions => e.change(FieldChange::changed("idp_sessions")),
+                IdpJobKind::CreateUser | IdpJobKind::UpdateEmail => e,
             };
             if i.kind == IdpJobKind::ResetWaFactor {
                 // Niat `send_wa_reenroll` (asal = niat ini) beserta jobnya di transaksi hasil yang sama (§3.2 "Hasil").
@@ -1372,6 +1805,21 @@ async fn write_result(
             }
             events.push(e);
             None
+        }
+        Finish::EmailUpdated(u) => {
+            email_change_result(
+                conn,
+                i,
+                tenant,
+                u.confirmation_id,
+                Some(&u.new_email),
+                clock,
+                &mut events,
+            )
+            .await?
+        }
+        Finish::EmailDiverged(confirmation_id) => {
+            email_change_result(conn, i, tenant, confirmation_id, None, clock, &mut events).await?
         }
         Finish::LoggedIn => {
             let reason = Refusal::AlreadyLoggedIn.code();
@@ -1494,6 +1942,114 @@ async fn write_result(
     Ok((failed, events))
 }
 
+/// Satu putaran penyapu retensi ubah email (review DBA US-105 B1 b): paling banyak [`EMAIL_CHANGE_SWEEP_BATCH`]
+/// pengajuan yang lebih tua dari [`EMAIL_CHANGE_RETENTION`] menurut `clock` (beserta token, pemberitahuan, dan
+/// konfirmasinya; yang niatnya masih `pending` dilewati). Jumlah pengajuan terhapus. Baris pemberitahuan yang
+/// jobnya selesai dihapus pekerja email ([`super::notice`]).
+pub async fn sweep_email_change_once(
+    pool: &PgPool,
+    clock: &dyn Clock,
+) -> Result<u64, &'static str> {
+    let cutoff = clock.now() - EMAIL_CHANGE_RETENTION;
+    email_change_repo::sweep_email_change(pool, cutoff, EMAIL_CHANGE_SWEEP_BATCH)
+        .await
+        .map_err(|_| "database")
+}
+
+/// Hasil ubah email di transaksi hasil (review keamanan US-105 BLOKIR-1 a, c, d). Baris akun dikunci lebih dulu,
+/// sehingga hasil niat `update_email` yang bertumpuk untuk akun yang sama berurutan. `new_email` = email Keycloak sudah
+/// alamat baru; `None` = berubah ke alamat di luar rencana. Email lama (salinan akun sebelum hasil ini) SELALU diberi
+/// tahu bila Keycloak berganti, apa pun hasil penggantian salinannya:
+/// - pengajuan masih terakhir dan salinan berhasil diganti = berhasil (E-04), ditambah niat `end_other_sessions`;
+/// - pengajuan sudah digantikan, atau Keycloak berubah ke alamat lain = gagal `email_change_lost_update`;
+/// - alamat sudah tercatat pada akun pasien hidup lain (diperiksa eksplisit; `app.account` tanpa indeks unik email)
+///   atau akun tidak hidup = gagal `email_change_account_conflict`.
+///
+/// Kegagalan di sini adalah hasil rekonsiliasi (niat `failed` dengan kode alasannya), bukan percobaan ulang.
+async fn email_change_result(
+    conn: &mut PgConnection,
+    i: &Intent,
+    tenant: Option<Uuid>,
+    confirmation_id: Uuid,
+    new_email: Option<&str>,
+    clock: &dyn Clock,
+    events: &mut Vec<AuditEvent>,
+) -> Result<Option<ErrorCode>, Work> {
+    let previous = email_change_repo::lock_account_email(conn, i.account_id)
+        .await?
+        .and_then(|e| normalize_email(&e));
+    let latest = email_change_repo::confirmation_is_latest(conn, confirmation_id).await?;
+    let outcome = match (new_email, previous.is_some(), latest) {
+        (Some(_), false, _) => Err(Refusal::EmailChangeAccountConflict),
+        (Some(_), true, false) | (None, _, _) => Err(Refusal::EmailChangeLostUpdate),
+        (Some(email), true, true) => {
+            match email_change_repo::set_account_email(conn, i.account_id, email).await? {
+                email_change_repo::AccountEmailSet::Set => Ok(()),
+                email_change_repo::AccountEmailSet::NotLive
+                | email_change_repo::AccountEmailSet::Taken => {
+                    Err(Refusal::EmailChangeAccountConflict)
+                }
+            }
+        }
+    };
+    let notify = previous.filter(|p| Some(p.as_str()) != new_email);
+    if let Some(p) = &notify {
+        email_change_repo::insert_notice(conn, new_id(), confirmation_id, p).await?;
+        let bad = |_| Work::Db;
+        let job = NewJob::new(
+            JobType::new(JOB_EMAIL_CHANGED_NOTICE).map_err(bad)?,
+            JobPayload::new()
+                .with_id("confirmation_id", confirmation_id)
+                .map_err(bad)?,
+            clock.now(),
+            MaxAttempts::new(EMAIL_CHANGED_NOTICE_ATTEMPTS).map_err(bad)?,
+        );
+        platform_jobs::enqueue(&mut *conn, &job).await?;
+    }
+    match outcome {
+        Ok(()) => {
+            transition(conn, i, IntentStatus::Succeeded, None).await?;
+            record_intent(
+                conn,
+                &IntentRequest {
+                    account_id: i.account_id,
+                    realm: i.realm,
+                    kind: IdpJobKind::EndOtherSessions,
+                    purpose: IntentPurpose::EmailChange,
+                    origin_intent_id: Some(i.id),
+                    actor: IntentActor::SYSTEM,
+                    correlation_id: i.correlation,
+                },
+                clock,
+            )
+            .await?;
+            events.push(
+                base_event(i, tenant, success_action(i.kind), Outcome::success())?
+                    .change(FieldChange::changed("account_email")),
+            );
+            Ok(None)
+        }
+        Err(r) => {
+            tracing::warn!(
+                intent_id = %i.id,
+                account_id = %i.account_id,
+                reason_code = r.code(),
+                previous_notified = notify.is_some(),
+                security_relevant = true,
+                "idp_email_change_needs_reconciliation"
+            );
+            transition(conn, i, IntentStatus::Failed, Some(r.code())).await?;
+            events.push(base_event(
+                i,
+                tenant,
+                failure_action(i.kind),
+                Outcome::failure(audit_code(r.code())?),
+            )?);
+            Ok(Some(code(r.code())))
+        }
+    }
+}
+
 /// Niat `create_user` pembuat pengguna: niat ini sendiri (create) atau asalnya (rekonsiliasi).
 fn origin_of(i: &Intent) -> Uuid {
     i.origin.unwrap_or(i.id)
@@ -1509,6 +2065,8 @@ fn success_action(kind: IdpJobKind) -> &'static str {
         IdpJobKind::Reconcile => "idp_user_reconciled",
         IdpJobKind::ResetWaFactor => "wa_factor_reset",
         IdpJobKind::SendWaReenroll => "wa_reenroll_email_sent",
+        IdpJobKind::UpdateEmail => "email_changed",
+        IdpJobKind::EndOtherSessions => "email_change_sessions_ended",
     }
 }
 
@@ -1522,6 +2080,8 @@ fn failure_action(kind: IdpJobKind) -> &'static str {
         IdpJobKind::Reconcile => "idp_user_reconcile_failed",
         IdpJobKind::ResetWaFactor => "wa_factor_reset_refused",
         IdpJobKind::SendWaReenroll => "wa_reenroll_email_refused",
+        IdpJobKind::UpdateEmail => "email_change_refused",
+        IdpJobKind::EndOtherSessions => "email_change_sessions_end_failed",
     }
 }
 

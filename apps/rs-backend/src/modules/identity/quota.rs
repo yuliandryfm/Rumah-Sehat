@@ -23,6 +23,9 @@ pub enum NoticeKind {
     AccountExists,
     /// Tautan verifikasi email (US-101 AC2b).
     Verification,
+    /// Tautan ubah email ke alamat baru (US-105 AC4b, F1-T57): kunci = akun pemohon, karena alamat baru belum milik
+    /// akun mana pun (KEPUTUSAN-192 dipakai per pemohon).
+    EmailChangeLink,
 }
 
 impl NoticeKind {
@@ -30,6 +33,7 @@ impl NoticeKind {
         match self {
             Self::AccountExists => "account_exists",
             Self::Verification => "verification",
+            Self::EmailChangeLink => "email_change_link",
         }
     }
 }

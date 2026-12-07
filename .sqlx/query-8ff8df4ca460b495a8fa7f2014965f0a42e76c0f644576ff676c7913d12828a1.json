@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM app.email_change_confirmation c\n               JOIN app.email_change_request r ON r.id = c.request_id\n              WHERE c.id = $1\n                AND NOT EXISTS (SELECT 1 FROM app.email_change_request n\n                                 WHERE n.account_id = r.account_id\n                                   AND (n.created_at, n.id) > (r.created_at, r.id))) AS \"latest!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "latest!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8ff8df4ca460b495a8fa7f2014965f0a42e76c0f644576ff676c7913d12828a1"
+}

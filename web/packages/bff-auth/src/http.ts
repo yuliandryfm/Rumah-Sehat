@@ -125,6 +125,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3127": { http: 409, message: "Data peserta sudah diubah. Muat ulang lalu ulangi" },
   "3128": { http: 409, message: "Nama grup sudah dipakai grup lain di perusahaan Anda" },
   "3129": { http: 409, message: "Grup sudah diubah. Muat ulang lalu ulangi" },
+  "3130": { http: 409, message: "Tautan ubah email tidak berlaku. Ajukan ulang perubahan email" },
   "3201": { http: 409, message: "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan" },
   "3202": { http: 409, message: "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda." },
   "3203": { http: 409, message: "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable." },

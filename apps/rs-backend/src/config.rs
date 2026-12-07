@@ -1033,6 +1033,10 @@ pub struct WorkerConfig {
     /// untuk tautan email pemilik (`<url>#t=<token>`). `None` bila tidak diisi: pekerja pemberitahuan pemulihan mati
     /// (gagal-tertutup, job tetap antre dan eksekusi menunggu email pemilik). `https://` wajib di luar `local`.
     pub corporate_recovery_cancel_url: Option<CancelUrl>,
+    /// Email ubah email pasien (F1-T57): `EMAIL_CHANGE_LINK_URL` (URL dasar halaman App Links, `<url>#t=<token>`;
+    /// `https://` wajib di luar `local`) dan `NOTICE_SUPPORT_CONTACT` versi ASCII untuk pemberitahuan ke email lama.
+    /// Yang tidak diisi = jenis job email itu tidak diambil (gagal-tertutup, job tetap antre).
+    pub email_change_notices: crate::modules::identity::api::EmailChangeNoticeSettings,
 }
 
 impl WorkerConfig {
@@ -1051,8 +1055,45 @@ impl WorkerConfig {
             corporate_recovery_enabled: worker_recovery_flag(env)?,
             corporate_recovery_timings: load_recovery_timings(env)?,
             corporate_recovery_cancel_url: recovery_cancel_url(env)?,
+            email_change_notices: email_change_notices(env)?,
         })
     }
+}
+
+/// `EMAIL_CHANGE_LINK_URL` dan `NOTICE_SUPPORT_CONTACT` untuk email ubah email pasien (F1-T57). URL diisi tetapi tidak
+/// sah menggagalkan start tanpa mencetak nilai. Kontak non-ASCII tidak dipakai untuk email 7bit ini (`None`).
+fn email_change_notices(
+    env: &EnvSource,
+) -> Result<crate::modules::identity::api::EmailChangeNoticeSettings, ConfigError> {
+    use crate::modules::identity::api::{
+        EmailChangeLinkUrl, EmailChangeNoticeSettings, SupportText,
+    };
+    const NAME: &str = "EMAIL_CHANGE_LINK_URL";
+    let value: String = env.optional_or(NAME, String::new())?;
+    let link_url = if value.is_empty() {
+        None
+    } else {
+        let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+        Some(
+            EmailChangeLinkUrl::parse(&value, deploy_env == DeployEnv::Local)
+                .map_err(|_| ConfigError::invalid(NAME))?,
+        )
+    };
+    let contact: String = env.optional_or("NOTICE_SUPPORT_CONTACT", String::new())?;
+    let support = SupportText::parse(&contact);
+    // Review keamanan US-105 catatan 4: tanpa kontak, pemberitahuan ke email lama (sebelum dan sesudah perubahan) tidak
+    // terkirim sementara worker IdP tetap dapat mengganti email. Di luar `local` (termasuk `DEPLOY_ENV` tidak diisi,
+    // gagal-tertutup) worker tidak start.
+    if support.is_none() {
+        let local = matches!(
+            env.required::<DeployEnv>("DEPLOY_ENV"),
+            Ok(DeployEnv::Local)
+        );
+        if !local {
+            return Err(ConfigError::invalid("NOTICE_SUPPORT_CONTACT"));
+        }
+    }
+    Ok(EmailChangeNoticeSettings { link_url, support })
 }
 
 /// `CORPORATE_RECOVERY_CANCEL_URL` (A32-T14 B8b): kosong = `None`; diisi = `DEPLOY_ENV` wajib dan `https://` wajib
@@ -1290,6 +1331,7 @@ mod tests {
             ("WORKER_VALKEY_URL", "redis://127.0.0.1:16379"),
             ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18080"),
             ("KEYCLOAK_EVENT_SECRET_PASIEN", "s1"),
+            ("NOTICE_SUPPORT_CONTACT", "Layanan Pelanggan"),
             ("KEYCLOAK_EVENT_SECRET_ADMIN", "s2"),
             ("KEYCLOAK_EVENT_SECRET_KORPORAT", "s3"),
         ];
@@ -1920,6 +1962,42 @@ mod tests {
         assert_eq!(e.name(), "NOTICE_SUPPORT_CONTACT");
     }
 
+    // trace: review keamanan US-105 catatan 4: di luar `local` worker tidak start tanpa kontak Layanan Pelanggan
+    // (pemberitahuan ke email lama ubah email); `DEPLOY_ENV` tidak diisi diperlakukan sama (gagal-tertutup).
+    #[test]
+    fn worker_refuses_to_start_without_support_contact_outside_local() {
+        for (deploy, contact) in [
+            (Some("staging"), None),
+            (Some("production"), None),
+            (Some("production"), Some("   ")),
+            (Some("production"), Some("Layanan Pelanggan \u{2014} 1500")),
+            (None, None),
+        ] {
+            let mut pairs = Vec::new();
+            if let Some(d) = deploy {
+                pairs.push(("DEPLOY_ENV", d));
+            }
+            if let Some(c) = contact {
+                pairs.push(("NOTICE_SUPPORT_CONTACT", c));
+            }
+            let e = email_change_notices(&EnvSource::from_pairs(pairs)).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, "NOTICE_SUPPORT_CONTACT"),
+                "{deploy:?}"
+            );
+        }
+        let ok = email_change_notices(&EnvSource::from_pairs([
+            ("DEPLOY_ENV", "production"),
+            ("NOTICE_SUPPORT_CONTACT", "Layanan Pelanggan 1500-000"),
+        ]))
+        .unwrap();
+        assert!(ok.support.is_some());
+        let local =
+            email_change_notices(&EnvSource::from_pairs([("DEPLOY_ENV", "local")])).unwrap();
+        assert!(local.support.is_none());
+    }
+
     #[test]
     fn worker_needs_database_and_keycloak_event_credentials() {
         let ok = EnvSource::from_pairs([
@@ -1929,6 +2007,7 @@ mod tests {
             ),
             ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
             ("KEYCLOAK_EVENT_SECRET_PASIEN", "rahasia-pasien"),
+            ("NOTICE_SUPPORT_CONTACT", "Layanan Pelanggan"),
             ("KEYCLOAK_EVENT_SECRET_ADMIN", "rahasia-admin"),
             ("KEYCLOAK_EVENT_SECRET_KORPORAT", "rahasia-korporat"),
             (
@@ -1980,6 +2059,7 @@ mod tests {
             ),
             ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
             ("KEYCLOAK_EVENT_SECRET_PASIEN", "x"),
+            ("NOTICE_SUPPORT_CONTACT", "Layanan Pelanggan"),
             ("KEYCLOAK_EVENT_SECRET_ADMIN", "x"),
             ("KEYCLOAK_EVENT_SECRET_KORPORAT", "x"),
             ("WORKER_VALKEY_URL", "redis://:x@127.0.0.1:16379"),
@@ -2044,6 +2124,7 @@ mod tests {
             ),
             ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
             ("KEYCLOAK_EVENT_SECRET_PASIEN", "x"),
+            ("NOTICE_SUPPORT_CONTACT", "Layanan Pelanggan"),
             ("KEYCLOAK_EVENT_SECRET_ADMIN", "x"),
             ("KEYCLOAK_EVENT_SECRET_KORPORAT", "x"),
             ("WORKER_VALKEY_URL", "redis://:x@127.0.0.1:16379"),

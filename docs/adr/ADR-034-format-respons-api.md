@@ -44,6 +44,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3121`–`3125` baru | Pesanan dan invoice korporat (CR-047 Paket 3, 5a, dan 5b): peserta melebihi maksimal, tarif pajak belum diatur, ringkasan berubah, penagihan korporat belum aktif, invoice pengganti untuk perusahaan yang sudah dihapus; urutan sama | `4090121`–`4090125` |
 | `3126`–`3127` baru | Peserta perusahaan (CR-051 P1, US-1918): data sama dengan peserta lain di perusahaan yang sama, data peserta sudah diubah (versi berbeda); urutan sama | `4090126`–`4090127` |
 | `3128`–`3129` baru | Grup peserta perusahaan (CR-051 P3, US-1919): nama grup sama dengan grup lain di perusahaan yang sama, grup sudah diubah (versi berbeda); urutan sama | `4090128`–`4090129` |
+| `3130` baru | Tautan ubah email pasien tidak berlaku (F1-T57, US-105 AC4c): kedaluwarsa, dipakai, digantikan, milik akun lain, atau berbentuk salah | `4090130` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |

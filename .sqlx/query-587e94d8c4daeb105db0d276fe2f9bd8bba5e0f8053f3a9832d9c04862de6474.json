@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM app.account\n                           WHERE idp_realm = 'pasien' AND lower(email) = lower($2)\n                             AND deleted_at IS NULL AND id <> $1) AS \"held!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "held!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "587e94d8c4daeb105db0d276fe2f9bd8bba5e0f8053f3a9832d9c04862de6474"
+}

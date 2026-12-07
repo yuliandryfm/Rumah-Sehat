@@ -51,11 +51,20 @@ pub enum IdpJobKind {
     /// `PUT users/{id}/execute-actions-email` `[rs-wa-enroll]` 86400 detik sesudah reset faktor berhasil (rancangan
     /// A32-T14 §3.3, KEPUTUSAN-990; B6). Niat asal wajib niat `reset_wa_factor` yang `succeeded`.
     SendWaReenroll,
+    /// Ubah email pasien sesudah token tautan ditukar pemilik akun (US-105 AC4d, F1-T57; ADR-030 amandemen
+    /// 2026-12-07, **Diusulkan**): bukti event `LOGIN` Keycloak, `PUT users/{id}` dua kunci (`email`,
+    /// `emailVerified`), GET verifikasi, lalu hasil "email berganti" (salinan email akun + pemberitahuan ke email
+    /// lama) di satu transaksi. Realm `pasien` saja.
+    UpdateEmail,
+    /// Langkah lanjutan sesudah email berganti (review keamanan US-105 BLOKIR-1 b): `GET users/{id}/sessions` lalu
+    /// `DELETE sessions/{id}` untuk sesi selain sesi penukar token, paling banyak [`EMAIL_CHANGE_SESSIONS_PER_JOB`]
+    /// per percobaan. Niat asal wajib niat `update_email`; kegagalannya tidak membatalkan pemberitahuan email lama.
+    EndOtherSessions,
 }
 
 impl IdpJobKind {
     /// Semua jenis.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::CreateUser,
         Self::SendActivation,
         Self::DisableUser,
@@ -64,6 +73,8 @@ impl IdpJobKind {
         Self::Reconcile,
         Self::ResetWaFactor,
         Self::SendWaReenroll,
+        Self::UpdateEmail,
+        Self::EndOtherSessions,
     ];
 
     /// Awalan `job_type` yang dicadangkan untuk job IdP (jenis lain berawalan ini digagalkan penyapu).
@@ -80,6 +91,8 @@ impl IdpJobKind {
             Self::Reconcile => "idp_reconcile",
             Self::ResetWaFactor => "idp_reset_wa_factor",
             Self::SendWaReenroll => "idp_send_wa_reenroll",
+            Self::UpdateEmail => "idp_update_email",
+            Self::EndOtherSessions => "idp_end_other_sessions",
         }
     }
 
@@ -99,6 +112,8 @@ impl IdpJobKind {
             Self::Reconcile => "reconcile",
             Self::ResetWaFactor => "reset_wa_factor",
             Self::SendWaReenroll => "send_wa_reenroll",
+            Self::UpdateEmail => "update_email",
+            Self::EndOtherSessions => "end_other_sessions",
         }
     }
 
@@ -108,11 +123,16 @@ impl IdpJobKind {
     }
 
     /// Operasi ini wajib punya niat asal: niat `create_user` (atribut `rs_intent_id`) atau, untuk
-    /// [`Self::SendWaReenroll`], niat `reset_wa_factor` (CHECK `ck_idp_provisioning_intent_origin`).
+    /// [`Self::SendWaReenroll`], niat `reset_wa_factor`; untuk [`Self::EndOtherSessions`], niat `update_email` (CHECK
+    /// `ck_idp_provisioning_intent_origin`).
     pub fn needs_origin(self) -> bool {
         matches!(
             self,
-            Self::SendActivation | Self::DeleteOrphan | Self::Reconcile | Self::SendWaReenroll
+            Self::SendActivation
+                | Self::DeleteOrphan
+                | Self::Reconcile
+                | Self::SendWaReenroll
+                | Self::EndOtherSessions
         )
     }
 }
@@ -139,11 +159,13 @@ pub enum IntentPurpose {
     RegistrationExpiry,
     /// Pemulihan akses HR korporat (ADR-032 butir 7.3; migrasi 20261205100000, realm `korporat` saja).
     HrAccessRecovery,
+    /// Ubah email pasien (US-105 AC4, F1-T57; migrasi 20261207900000, realm `pasien` saja).
+    EmailChange,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
@@ -153,6 +175,7 @@ impl IntentPurpose {
         Self::PatientSelfRegistration,
         Self::RegistrationExpiry,
         Self::HrAccessRecovery,
+        Self::EmailChange,
     ];
 
     /// Nilai kolom `purpose`.
@@ -167,6 +190,7 @@ impl IntentPurpose {
             Self::PatientSelfRegistration => "patient_self_registration",
             Self::RegistrationExpiry => "registration_expiry",
             Self::HrAccessRecovery => "hr_access_recovery",
+            Self::EmailChange => "email_change",
         }
     }
 
@@ -191,12 +215,16 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
         K::DeleteOrphan => matches!(purpose, P::ProvisioningCompensation | P::RegistrationExpiry),
         K::Reconcile => purpose == P::Reconciliation,
         K::ResetWaFactor | K::SendWaReenroll => purpose == P::HrAccessRecovery,
+        K::UpdateEmail | K::EndOtherSessions => purpose == P::EmailChange,
     };
     let hr = matches!(
         purpose,
         P::HrSelfRegistration | P::HrInvitation | P::HrAccessRecovery
     );
-    let patient = matches!(purpose, P::PatientSelfRegistration | P::RegistrationExpiry);
+    let patient = matches!(
+        purpose,
+        P::PatientSelfRegistration | P::RegistrationExpiry | P::EmailChange
+    );
     pair && (!hr || realm == IdpRealm::Korporat) && (!patient || realm == IdpRealm::Pasien)
 }
 
@@ -353,6 +381,21 @@ pub enum Refusal {
     ReenrollPendingMismatch,
     /// Pengguna sudah punya nomor WhatsApp terverifikasi saat reenroll (rancangan A32-T14 §3.3).
     WaPhonePresent,
+    /// Niat `update_email` tanpa konfirmasi penukaran token yang sah untuk akun niat (F1-T57).
+    EmailChangeNotConfirmed,
+    /// Pengajuan ubah email sudah digantikan pengajuan yang lebih baru (KEPUTUSAN-187).
+    EmailChangeSuperseded,
+    /// Konfirmasi dibuat sesudah pengajuan kedaluwarsa, atau lebih tua dari batas umur (jam server).
+    EmailChangeStale,
+    /// Tidak ada event `LOGIN` Keycloak pengguna itu dari klien aplikasi pasien di jendela autentikasi ulang sekitar
+    /// waktu pengajuan (ADR-030 amandemen 2026-12-07, bukti A4).
+    LoginProofMissing,
+    /// GET verifikasi sesudah PUT email menemukan keadaan di luar rencana (email/username tidak berganti,
+    /// `emailVerified` salah, atau `enabled`/atribut berubah): gagal permanen tanpa penulisan ulang.
+    EmailChangeLostUpdate,
+    /// Email Keycloak sudah berganti, tetapi salinan `account.email` tidak dapat mengikutinya: alamat keburu dipakai
+    /// akun lain (`23505`), atau akun tidak hidup lagi. Gagal permanen untuk rekonsiliasi; email lama tetap diberi tahu.
+    EmailChangeAccountConflict,
 }
 
 impl Refusal {
@@ -382,6 +425,12 @@ impl Refusal {
             Self::ResetLostUpdate => "reset_lost_update",
             Self::ReenrollPendingMismatch => "reenroll_pending_mismatch",
             Self::WaPhonePresent => "wa_phone_present",
+            Self::EmailChangeNotConfirmed => "email_change_not_confirmed",
+            Self::EmailChangeSuperseded => "email_change_superseded",
+            Self::EmailChangeStale => "email_change_stale",
+            Self::LoginProofMissing => "login_proof_missing",
+            Self::EmailChangeLostUpdate => "email_change_lost_update",
+            Self::EmailChangeAccountConflict => "email_change_account_conflict",
         }
     }
 
@@ -389,7 +438,11 @@ impl Refusal {
     pub fn is_security_relevant(self) -> bool {
         !matches!(
             self,
-            Self::RetriesExhausted | Self::EmailTaken | Self::AlreadyLoggedIn
+            Self::RetriesExhausted
+                | Self::EmailTaken
+                | Self::AlreadyLoggedIn
+                | Self::EmailChangeSuperseded
+                | Self::EmailChangeStale
         )
     }
 }
@@ -421,6 +474,59 @@ pub fn history_has_terminal(statuses: &[String]) -> bool {
 /// Eksekusi lebih tua dari [`RESET_EXECUTION_MAX_AGE`]; kedua waktu dari jam server DB.
 pub fn execution_stale(executed_at: time::OffsetDateTime, db_now: time::OffsetDateTime) -> bool {
     db_now - executed_at > RESET_EXECUTION_MAX_AGE
+}
+
+/// Jendela bukti A4 sebelum waktu pengajuan ubah email: jendela autentikasi ulang 5 menit (KEPUTUSAN-195) ditambah
+/// toleransi jam 60 detik pemeriksaan `auth_time` (ADR-030 amandemen 2026-12-07).
+pub const LOGIN_PROOF_BEFORE: time::Duration = time::Duration::seconds(360);
+/// Jendela bukti A4 sesudah waktu pengajuan: toleransi jam 60 detik.
+pub const LOGIN_PROOF_AFTER: time::Duration = time::Duration::seconds(60);
+/// Masa berlaku tautan ubah email sejak pengajuan (KEPUTUSAN-187).
+pub const EMAIL_CHANGE_LINK_VALIDITY: time::Duration = time::Duration::hours(24);
+/// Umur maksimal konfirmasi ubah email saat worker menjalankannya (job tertahan lebih lama = ditolak).
+pub const EMAIL_CHANGE_CONFIRMATION_MAX_AGE: time::Duration = time::Duration::hours(48);
+/// Retensi baris ubah email (review DBA US-105 B1 b): pengajuan lebih tua dari masa berlaku tautan (24 jam) + umur
+/// maksimal konfirmasi (48 jam) + margin 24 jam disapu worker IdP, kecuali yang konfirmasinya masih punya niat
+/// `pending` (niat `update_email` atau lanjutannya).
+pub const EMAIL_CHANGE_RETENTION: time::Duration = time::Duration::hours(96);
+/// Masa tenang pemulihan nomor WhatsApp lewat tautan email sesudah email akun berganti (US-105 AC4g; keputusan
+/// pemilik 2026-12-07 15:49 UTC "A"): selama 72 jam sejak perubahan diterapkan (jam server database) pemulihan nomor
+/// ditolak dan pasien diarahkan ke Layanan Pelanggan.
+pub const WA_RECOVERY_EMAIL_COOL_OFF: time::Duration = time::Duration::hours(72);
+
+/// Masa tenang [`WA_RECOVERY_EMAIL_COOL_OFF`] masih berlaku: ada perubahan email yang diterapkan pada `applied_at` dan
+/// `db_now` belum mencapai `applied_at` + 72 jam. Keduanya jam server database.
+pub fn wa_recovery_cooling_off(
+    applied_at: Option<time::OffsetDateTime>,
+    db_now: time::OffsetDateTime,
+) -> bool {
+    applied_at.is_some_and(|a| db_now < a + WA_RECOVERY_EMAIL_COOL_OFF)
+}
+
+/// Sesi lain yang diakhiri paling banyak per percobaan job [`IdpJobKind::EndOtherSessions`] (anggaran 12 panggilan
+/// Admin REST per job: satu daftar sesi + paling banyak 10 `DELETE`); sisanya pada percobaan berikutnya.
+pub const EMAIL_CHANGE_SESSIONS_PER_JOB: usize = 10;
+
+/// Jendela event `LOGIN` bukti A4 dalam milidetik epoch, inklusif: [pengajuan − 360 detik, pengajuan + 60 detik].
+pub fn login_proof_window(requested_at: time::OffsetDateTime) -> Option<(i64, i64)> {
+    let ms = |t: time::OffsetDateTime| i64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok();
+    Some((
+        ms(requested_at.checked_sub(LOGIN_PROOF_BEFORE)?)?,
+        ms(requested_at.checked_add(LOGIN_PROOF_AFTER)?)?,
+    ))
+}
+
+/// Konfirmasi ubah email tidak sah menurut waktu: dibuat sebelum pengajuan, pada atau sesudah pengajuan kedaluwarsa,
+/// atau sudah lebih tua dari [`EMAIL_CHANGE_CONFIRMATION_MAX_AGE`] terhadap `now`. Waktu pengajuan dan konfirmasi dari
+/// trigger jam server.
+pub fn email_change_stale(
+    requested_at: time::OffsetDateTime,
+    confirmed_at: time::OffsetDateTime,
+    now: time::OffsetDateTime,
+) -> bool {
+    confirmed_at < requested_at
+        || confirmed_at >= requested_at + EMAIL_CHANGE_LINK_VALIDITY
+        || now - confirmed_at > EMAIL_CHANGE_CONFIRMATION_MAX_AGE
 }
 
 /// Hasil penilaian prasyarat Keycloak reset faktor yang lulus.
@@ -682,7 +788,7 @@ mod tests {
         for bad in [
             "idp_reset_password",
             "idp_remove_credentials",
-            "idp_update_email",
+            "idp_update_email_address",
             "idp_role_mapping",
             "IDP_CREATE_USER",
             "",
@@ -1180,6 +1286,105 @@ mod tests {
         );
     }
 
+    // trace: ADR-030 amandemen 2026-12-07 (F1-T57, US-105 AC4d): jendela bukti LOGIN, umur konfirmasi, dan kombinasi
+    // niat `update_email` (realm `pasien` saja, tanpa niat asal).
+    #[test]
+    fn update_email_window_staleness_and_combination() {
+        use time::macros::datetime;
+        let t = datetime!(2027-01-10 03:00:00 UTC);
+        let ms = t.unix_timestamp() * 1000;
+        assert_eq!(login_proof_window(t), Some((ms - 360_000, ms + 60_000)));
+        assert!(!email_change_stale(t, t, t));
+        assert!(!email_change_stale(
+            t,
+            t + time::Duration::hours(24) - time::Duration::seconds(1),
+            t + time::Duration::hours(25)
+        ));
+        assert!(email_change_stale(
+            t,
+            t + time::Duration::hours(24),
+            t + time::Duration::hours(24)
+        ));
+        assert!(email_change_stale(t, t - time::Duration::seconds(1), t));
+        assert!(email_change_stale(
+            t,
+            t + time::Duration::hours(1),
+            t + time::Duration::hours(49) + time::Duration::seconds(1)
+        ));
+        assert!(valid_combination(
+            IdpJobKind::UpdateEmail,
+            IntentPurpose::EmailChange,
+            IdpRealm::Pasien
+        ));
+        assert!(!valid_combination(
+            IdpJobKind::UpdateEmail,
+            IntentPurpose::EmailChange,
+            IdpRealm::Korporat
+        ));
+        for p in IntentPurpose::ALL {
+            if p != IntentPurpose::EmailChange {
+                assert!(
+                    !valid_combination(IdpJobKind::UpdateEmail, p, IdpRealm::Pasien),
+                    "{p:?}"
+                );
+            }
+        }
+        for k in IdpJobKind::ALL {
+            if !matches!(k, IdpJobKind::UpdateEmail | IdpJobKind::EndOtherSessions) {
+                assert!(
+                    !valid_combination(k, IntentPurpose::EmailChange, IdpRealm::Pasien),
+                    "{k:?}"
+                );
+            }
+        }
+        assert!(valid_combination(
+            IdpJobKind::EndOtherSessions,
+            IntentPurpose::EmailChange,
+            IdpRealm::Pasien
+        ));
+        assert!(!valid_combination(
+            IdpJobKind::EndOtherSessions,
+            IntentPurpose::EmailChange,
+            IdpRealm::Korporat
+        ));
+        assert!(!IdpJobKind::UpdateEmail.needs_origin());
+        assert!(IdpJobKind::EndOtherSessions.needs_origin());
+        for r in [
+            Refusal::EmailChangeNotConfirmed,
+            Refusal::LoginProofMissing,
+            Refusal::EmailChangeLostUpdate,
+            Refusal::EmailChangeAccountConflict,
+        ] {
+            assert!(r.is_security_relevant(), "{r:?}");
+        }
+        for r in [Refusal::EmailChangeSuperseded, Refusal::EmailChangeStale] {
+            assert!(!r.is_security_relevant(), "{r:?}");
+        }
+    }
+
+    // trace: US-105 AC4g (keputusan pemilik 2026-12-07): masa tenang 72 jam sejak perubahan email diterapkan, batas
+    // atas eksklusif; tanpa perubahan = tidak ada masa tenang. Retensi = 24 jam tautan + 48 jam konfirmasi + 24 jam.
+    #[test]
+    fn wa_recovery_cool_off_and_email_change_retention() {
+        let t = time::OffsetDateTime::UNIX_EPOCH + time::Duration::days(20_000);
+        assert!(!wa_recovery_cooling_off(None, t));
+        assert!(wa_recovery_cooling_off(Some(t), t));
+        assert!(wa_recovery_cooling_off(
+            Some(t),
+            t + time::Duration::hours(72) - time::Duration::seconds(1)
+        ));
+        assert!(!wa_recovery_cooling_off(
+            Some(t),
+            t + time::Duration::hours(72)
+        ));
+        assert_eq!(
+            EMAIL_CHANGE_RETENTION,
+            EMAIL_CHANGE_LINK_VALIDITY
+                + EMAIL_CHANGE_CONFIRMATION_MAX_AGE
+                + time::Duration::hours(24)
+        );
+    }
+
     #[test]
     fn refusal_codes_are_job_error_codes() {
         for r in [
@@ -1206,6 +1411,12 @@ mod tests {
             Refusal::ResetLostUpdate,
             Refusal::ReenrollPendingMismatch,
             Refusal::WaPhonePresent,
+            Refusal::EmailChangeNotConfirmed,
+            Refusal::EmailChangeSuperseded,
+            Refusal::EmailChangeStale,
+            Refusal::LoginProofMissing,
+            Refusal::EmailChangeLostUpdate,
+            Refusal::EmailChangeAccountConflict,
         ] {
             assert!(platform_jobs::ErrorCode::new(r.code()).is_ok(), "{r:?}");
         }

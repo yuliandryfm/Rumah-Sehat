@@ -194,6 +194,21 @@ pub fn valid_user_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Batas event `LOGIN` per pembacaan bukti A4 (jendela 7 menit satu pengguna).
+const MAX_LOGIN_EVENTS: usize = 50;
+
+/// Event `LOGIN` untuk bukti A4: hanya empat field; sisanya (IP, sesi, detail) dilewati serde tanpa disalin.
+#[derive(Deserialize)]
+struct LoginEventRaw {
+    time: Option<i64>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(rename = "userId")]
+    user_id: Option<String>,
+    #[serde(rename = "clientId")]
+    client_id: Option<String>,
+}
+
 /// Satu halaman event mentah beserta jumlah elemen yang diterima.
 pub struct EventPage {
     /// Event urut menurut `time` naik (urutan Keycloak `direction=asc`).
@@ -254,6 +269,56 @@ impl KeycloakClient {
             let events: Vec<RawEvent> =
                 serde_json::from_slice(&reply.body).map_err(|_| KeycloakError::Json)?;
             return Ok(EventPage { events });
+        }
+        Err(KeycloakError::Status(StatusCode::UNAUTHORIZED.as_u16()))
+    }
+
+    /// Waktu (milidetik epoch) event `LOGIN` pengguna `user_id` dari klien `client_id` dengan `time` di
+    /// [`from_ms`, `to_ms`] (bukti A4 job `idp_update_email`, ADR-030 amandemen 2026-12-07). Parameter `type`, `user`,
+    /// `client`, `dateFrom`, `dateTo` milik `RealmAdminResource.getEvents` (SRC-1940); hanya `time`, `type`, `userId`,
+    /// dan `clientId` yang diuraikan, lalu dicocokkan ulang persis di sisi ini (filter server tidak dipercaya sendiri).
+    /// IP, ID sesi, dan detail lain tidak dibaca. ID pengguna yang tidak aman untuk path atau klien di luar pola =
+    /// [`KeycloakError::UnsafeRequest`] tanpa panggilan.
+    pub async fn fetch_user_logins(
+        &self,
+        realm: IdpRealm,
+        user_id: &str,
+        client_id: &str,
+        from_ms: i64,
+        to_ms: i64,
+        clock: &dyn Clock,
+    ) -> Result<Vec<i64>, KeycloakError> {
+        if !valid_user_id(user_id) || !valid_user_id(client_id) || from_ms > to_ms {
+            return Err(KeycloakError::UnsafeRequest);
+        }
+        let path = format!(
+            "/admin/realms/{}/events?type=LOGIN&user={user_id}&client={client_id}&dateFrom={from_ms}&dateTo={to_ms}&first=0&max={MAX_LOGIN_EVENTS}",
+            realm.as_str()
+        );
+        for attempt in 0..2 {
+            let token = self.token(realm, clock).await?;
+            let reply = self
+                .send(Method::GET, &path, Some(&token), None, MAX_EVENTS_BYTES)
+                .await?;
+            if reply.status == StatusCode::UNAUTHORIZED && attempt == 0 {
+                self.tokens.lock().await.remove(&realm);
+                continue;
+            }
+            if reply.status != StatusCode::OK {
+                return Err(KeycloakError::Status(reply.status.as_u16()));
+            }
+            let events: Vec<LoginEventRaw> =
+                serde_json::from_slice(&reply.body).map_err(|_| KeycloakError::Json)?;
+            return Ok(events
+                .into_iter()
+                .filter(|e| {
+                    e.kind.as_deref() == Some("LOGIN")
+                        && e.user_id.as_deref() == Some(user_id)
+                        && e.client_id.as_deref() == Some(client_id)
+                })
+                .filter_map(|e| e.time)
+                .filter(|t| (from_ms..=to_ms).contains(t))
+                .collect());
         }
         Err(KeycloakError::Status(StatusCode::UNAUTHORIZED.as_u16()))
     }

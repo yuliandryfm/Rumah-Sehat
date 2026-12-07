@@ -1,0 +1,84 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id AS confirmation_id, c.created_at AS confirmed_at,\n                  r.created_at AS requested_at, r.new_email AS \"new_email?\", r.delivery,\n                  NOT EXISTS (SELECT 1 FROM app.email_change_request n\n                               WHERE n.account_id = r.account_id\n                                 AND (n.created_at, n.id) > (r.created_at, r.id)) AS \"latest!\"\n             FROM app.email_change_confirmation c\n             JOIN app.email_change_request r ON r.id = c.request_id AND r.account_id = c.account_id\n            WHERE c.intent_id = $1 AND c.account_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "confirmation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "email_change_confirmation",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "confirmed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "email_change_confirmation",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "requested_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "email_change_request",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "new_email?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "email_change_request",
+            "name": "new_email"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "delivery",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "email_change_request",
+            "name": "delivery"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "latest!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      null
+    ]
+  },
+  "hash": "d3e2bf03bd1996831b7913d25e2c41dbd6dc77c31336ea25eaf30f64c49671de"
+}

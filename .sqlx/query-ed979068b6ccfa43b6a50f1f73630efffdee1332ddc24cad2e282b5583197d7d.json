@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.created_at AS requested_at,\n                  (r.created_at + interval '24 hours' > $2) AS \"fresh!\",\n                  (c.id IS NOT NULL) AS \"confirmed!\",\n                  s.status AS \"intent_status?\"\n             FROM app.email_change_request r\n             LEFT JOIN app.email_change_confirmation c ON c.request_id = r.id\n             LEFT JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = c.intent_id\n            WHERE r.account_id = $1\n            ORDER BY r.created_at DESC, r.id DESC\n            LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "requested_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "email_change_request",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "fresh!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "confirmed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "intent_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "idp_provisioning_intent_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "ed979068b6ccfa43b6a50f1f73630efffdee1332ddc24cad2e282b5583197d7d"
+}

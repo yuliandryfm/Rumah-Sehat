@@ -8,6 +8,11 @@ pub(super) fn registration() -> Policy {
     Policy::Public(PublicReason::AccountRegistration)
 }
 
+/// Ubah email pasien (F1-T57, US-105 AC4): akun pasien aktif yang sedang masuk (realm `pasien`).
+pub(super) fn patient() -> Policy {
+    Policy::patient()
+}
+
 /// Kelola akun admin dan sub-peran (`/backoffice/v1/admin-accounts`, US-208): hanya Super Admin (PRD §7.5
 /// `[UP-18]`). Sub-peran lain dijawab `403`, token realm lain `401`. Use case membaca ulang hak Super Admin
 /// dari database (M-13), jadi cache yang basi tidak cukup untuk lolos.

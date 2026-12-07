@@ -5,10 +5,22 @@
 //! Job [`JOB_EXISTS_NOTICE`] membawa hanya ID akun (DD A19.4); email dibaca dari `account` saat dikirim dan tidak
 //! pernah ditulis ke log. Handler idempoten dan menolak email yang bukan bentuk ternormalisasi (gagal-tertutup).
 //! Email aplikasi lewat adaptor SES v2 langsung, tidak lewat relay Keycloak.
+//!
+//! Ubah email pasien (F1-T57, US-105 AC4b, AC4d, AC4e): job [`JOB_EMAIL_CHANGE_LINK`] (token tautan dibuat di sini,
+//! hanya SHA-256 yang disimpan, token hanya di fragmen URL), [`JOB_EMAIL_TAKEN_NOTICE`] (pemegang alamat), dan
+//! [`JOB_EMAIL_CHANGED_NOTICE`] (email lama, dengan kontak Layanan Pelanggan). Teks ketiganya draf yang menunggu
+//! persetujuan copy `[TIDAK DIKETAHUI]`.
 
 use super::email::normalize_email;
+use super::email_change::{
+    JOB_EMAIL_CHANGE_LINK, JOB_EMAIL_CHANGE_PENDING_NOTICE, JOB_EMAIL_CHANGED_NOTICE,
+    JOB_EMAIL_TAKEN_NOTICE, TOKEN_BYTES,
+};
+use super::email_change_repo;
 use super::idp_repo;
-use foundation::{Clock, Uuid};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use foundation::{Clock, Sensitive, Uuid, new_id};
 use platform_jobs::{
     Backoff, ClaimedJob, ErrorCode, JobError, JobOutcome, JobPayload, JobType, MaxAttempts, NewJob,
     WorkerConfig, WorkerId, run_batch,
@@ -54,10 +66,195 @@ pub enum NoticeError {
 /// Future pengiriman email.
 pub type NoticeFuture<'a> = Pin<Box<dyn Future<Output = Result<(), NoticeError>> + Send + 'a>>;
 
-/// Pengirim email "Anda sudah punya akun" ke satu alamat. Produksi: [`SesNoticeSender`]; test memakai tiruan.
+/// Pengirim email aplikasi ke satu alamat. Produksi: [`SesNoticeSender`]; test memakai tiruan.
 pub trait NoticeSender: Send + Sync {
-    /// Mengirim email ke `to` (alamat yang sudah divalidasi).
+    /// Mengirim email "Anda sudah punya akun" ke `to` (alamat yang sudah divalidasi).
     fn send_account_exists<'a>(&'a self, to: &'a str) -> NoticeFuture<'a>;
+
+    /// Mengirim email teks biasa `subject` + `body` (baris dipisah `\n`, ASCII) ke `to`. Badan dapat memuat tautan
+    /// bertoken: tidak pernah ke log.
+    fn send_text<'a>(
+        &'a self,
+        to: &'a str,
+        subject: &'static str,
+        body: &'a Sensitive<String>,
+    ) -> NoticeFuture<'a>;
+}
+
+/// URL dasar tautan ubah email `EMAIL_CHANGE_LINK_URL` (F1-T57): halaman App Links/Universal Links (KEPUTUSAN-267,
+/// KEPUTUSAN-1530; di desktop hanya menampilkan "buka di ponsel"). Tautan = URL dasar + `#t=<token>`, token hanya di
+/// fragmen sehingga tidak masuk log server web. `https://` wajib di luar `local`; aturan sama dengan URL halaman batal
+/// pemulihan akses (`CORPORATE_RECOVERY_CANCEL_URL`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct EmailChangeLinkUrl(String);
+
+/// URL tautan ubah email tidak sah (tanpa isi).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidEmailChangeLinkUrl;
+
+impl EmailChangeLinkUrl {
+    /// Panjang maksimal.
+    pub const MAX_LEN: usize = 200;
+
+    /// Memvalidasi URL dasar: `https://` (`http://` hanya bila `allow_http`), host tidak kosong tanpa `@`, ASCII
+    /// tercetak tanpa query, fragmen, kutip, atau karakter yang dapat memecah teks email.
+    pub fn parse(url: &str, allow_http: bool) -> Result<Self, InvalidEmailChangeLinkUrl> {
+        let rest = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+            (Some(r), _) => r,
+            (None, Some(r)) if allow_http => r,
+            _ => return Err(InvalidEmailChangeLinkUrl),
+        };
+        let host = rest.split('/').next().unwrap_or("");
+        let ok = url.len() <= Self::MAX_LEN
+            && !host.is_empty()
+            && !host.contains('@')
+            && url.bytes().all(|b| {
+                b.is_ascii_graphic()
+                    && !matches!(
+                        b,
+                        b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`' | b'?' | b'#' | b';' | b'%'
+                    )
+            });
+        if ok {
+            Ok(Self(url.to_owned()))
+        } else {
+            Err(InvalidEmailChangeLinkUrl)
+        }
+    }
+
+    fn link(&self, token: &str) -> String {
+        format!("{}#t={token}", self.0)
+    }
+}
+
+impl std::fmt::Debug for EmailChangeLinkUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EmailChangeLinkUrl(..)")
+    }
+}
+
+/// Kontak Layanan Pelanggan untuk email "email akun diganti" (`NOTICE_SUPPORT_CONTACT`), ASCII tercetak 1-120 karakter.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SupportText(String);
+
+impl SupportText {
+    /// `None` bila kosong, lebih dari 120 karakter, atau bukan ASCII tercetak (email aplikasi 7bit).
+    pub fn parse(text: &str) -> Option<Self> {
+        let t = text.trim();
+        let ok =
+            !t.is_empty() && t.len() <= 120 && t.bytes().all(|b| b == b' ' || b.is_ascii_graphic());
+        ok.then(|| Self(t.to_owned()))
+    }
+}
+
+impl std::fmt::Debug for SupportText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SupportText(..)")
+    }
+}
+
+/// Subjek email tautan ubah email.
+pub const CHANGE_LINK_SUBJECT: &str = "Konfirmasi email baru akun Ruang Sehat";
+/// Subjek pemberitahuan alamat sudah terdaftar (AC4e).
+pub const EMAIL_TAKEN_SUBJECT: &str = "Alamat email ini sudah terdaftar di Ruang Sehat";
+/// Subjek pemberitahuan ke email lama (AC4d).
+pub const EMAIL_CHANGED_SUBJECT: &str = "Email akun Ruang Sehat Anda telah diganti";
+/// Subjek pemberitahuan "akan diganti" ke email akun saat tautan ditukar (AC4f).
+pub const EMAIL_CHANGE_PENDING_SUBJECT: &str = "Email akun Ruang Sehat Anda akan diganti";
+
+/// Alamat tersamar untuk pemberitahuan: huruf pertama bagian lokal, `***`, lalu domain utuh (`b***@contoh.com`).
+/// Bentuk di luar `lokal@domain` = `***`.
+pub fn mask_email(email: &str) -> String {
+    match email.split_once('@') {
+        Some((local, domain)) if !domain.is_empty() => match local.chars().next() {
+            Some(c) => format!("{c}***@{domain}"),
+            None => "***".to_string(),
+        },
+        _ => "***".to_string(),
+    }
+}
+
+/// Badan pemberitahuan "akan diganti" (AC4f; draf copy) ke email akun sekarang, dengan alamat baru tersamar dan
+/// kontak Layanan Pelanggan. Tanpa tautan atau token.
+pub fn email_change_pending_body(masked_new: &str, support: &SupportText) -> Sensitive<String> {
+    let first = format!(
+        "Email untuk masuk ke akun Ruang Sehat Anda akan diganti ke {masked_new}. Perubahan diproses"
+    );
+    Sensitive::new(
+        [
+            "Halo,",
+            "",
+            first.as_str(),
+            "dalam beberapa menit; sesudahnya email ini tidak lagi dipakai untuk masuk atau menerima",
+            "pemberitahuan akun.",
+            "",
+            "Bila Anda yang memintanya, abaikan email ini. Bila bukan Anda, segera hubungi Layanan Pelanggan",
+            "Ruang Sehat:",
+            support.0.as_str(),
+            "",
+            "Ruang Sehat",
+        ]
+        .join("\n"),
+    )
+}
+
+/// Badan email tautan (draf copy `[TIDAK DIKETAHUI]`). Tautan hanya bertahan di memori.
+pub fn change_link_body(link: &str) -> Sensitive<String> {
+    Sensitive::new(
+        [
+            "Halo,",
+            "",
+            "Ada permintaan mengganti email akun Ruang Sehat ke alamat ini. Untuk menyetujuinya, buka tautan",
+            "berikut di ponsel yang terpasang aplikasi Ruang Sehat, lalu masuk dengan akun Anda:",
+            "",
+            link,
+            "",
+            "Tautan berlaku 24 jam dan hanya dapat dipakai sekali. Sampai tautan dibuka, email lama tetap",
+            "dipakai untuk masuk dan menerima pemberitahuan.",
+            "",
+            "Bila Anda tidak meminta perubahan ini, abaikan email ini. Email akun tidak akan berubah.",
+            "",
+            "Ruang Sehat",
+        ]
+        .join("\n"),
+    )
+}
+
+/// Badan pemberitahuan alamat sudah terdaftar (AC4e; draf copy). Tanpa tautan dan tanpa data akun lain.
+pub fn email_taken_body() -> Sensitive<String> {
+    Sensitive::new(
+        [
+            "Halo,",
+            "",
+            "Ada permintaan mengganti email sebuah akun Ruang Sehat ke alamat ini. Alamat ini sudah dipakai",
+            "akun Ruang Sehat, sehingga permintaan itu tidak diproses dan akun Anda tidak berubah.",
+            "",
+            "Bila Anda tidak mengenali permintaan ini, abaikan email ini.",
+            "",
+            "Ruang Sehat",
+        ]
+        .join("\n"),
+    )
+}
+
+/// Badan pemberitahuan ke email lama (AC4d; draf copy) dengan kontak Layanan Pelanggan. Alamat baru tidak disebut.
+pub fn email_changed_body(support: &SupportText) -> Sensitive<String> {
+    Sensitive::new(
+        [
+            "Halo,",
+            "",
+            "Email untuk masuk ke akun Ruang Sehat Anda baru saja diganti ke alamat lain, dan sesi di perangkat",
+            "lain sudah diakhiri. Mulai sekarang email ini tidak lagi dipakai untuk masuk atau menerima",
+            "pemberitahuan akun.",
+            "",
+            "Bila Anda yang menggantinya, abaikan email ini. Bila bukan Anda, segera hubungi Layanan Pelanggan",
+            "Ruang Sehat:",
+            support.0.as_str(),
+            "",
+            "Ruang Sehat",
+        ]
+        .join("\n"),
+    )
 }
 
 /// Isi email "Anda sudah punya akun" (UP-73 opsi B). Teks final menunggu persetujuan copy `[TIDAK DIKETAHUI]`;
@@ -80,19 +277,40 @@ pub const EXISTS_BODY: &[&str] = &[
 
 /// Pesan MIME teks biasa (7bit, CRLF) untuk SES `SendEmail` Raw.
 pub fn exists_message(from: &str, to: &str, date_rfc2822: &str) -> Option<Vec<u8>> {
+    text_message(
+        from,
+        to,
+        date_rfc2822,
+        EXISTS_SUBJECT,
+        &EXISTS_BODY.join("\n"),
+    )
+}
+
+/// Pesan MIME teks biasa (7bit, CRLF) dengan subjek dan badan apa adanya. Header dan badan wajib ASCII; badan tanpa
+/// `\r` (baris dipisah `\n`, diubah ke CRLF di sini). Selain itu `None`.
+pub fn text_message(
+    from: &str,
+    to: &str,
+    date_rfc2822: &str,
+    subject: &str,
+    body: &str,
+) -> Option<Vec<u8>> {
     let header_ok = |s: &str| s.is_ascii() && !s.contains(['\r', '\n']);
-    if !(header_ok(from) && header_ok(to) && header_ok(date_rfc2822)) {
+    if !(header_ok(from) && header_ok(to) && header_ok(date_rfc2822) && header_ok(subject))
+        || !body.is_ascii()
+        || body.contains('\r')
+    {
         return None;
     }
     let mut m = String::new();
     m.push_str(&format!("From: {from}\r\n"));
     m.push_str(&format!("To: <{to}>\r\n"));
-    m.push_str(&format!("Subject: {EXISTS_SUBJECT}\r\n"));
+    m.push_str(&format!("Subject: {subject}\r\n"));
     m.push_str(&format!("Date: {date_rfc2822}\r\n"));
     m.push_str("MIME-Version: 1.0\r\n");
     m.push_str("Content-Type: text/plain; charset=UTF-8\r\n");
     m.push_str("Content-Transfer-Encoding: 7bit\r\n\r\n");
-    for line in EXISTS_BODY {
+    for line in body.split('\n') {
         m.push_str(line);
         m.push_str("\r\n");
     }
@@ -124,29 +342,70 @@ impl SesNoticeSender {
     }
 }
 
+impl SesNoticeSender {
+    async fn send_message(
+        &self,
+        to: &str,
+        subject: &str,
+        body: &str,
+        sent_log: &'static str,
+    ) -> Result<(), NoticeError> {
+        let now = self.clock.now();
+        let date = now
+            .format(&time::format_description::well_known::Rfc2822)
+            .map_err(|_| NoticeError::Permanent)?;
+        let raw = text_message(&self.from_header, to, &date, subject, body)
+            .ok_or(NoticeError::Permanent)?;
+        let email = ses::RawEmail {
+            from: &self.from_address,
+            to,
+            raw: &raw,
+        };
+        match self.client.send_raw(&email, now).await {
+            Ok(id) => {
+                tracing::info!(message_id = id.as_str(), "{}", sent_log);
+                Ok(())
+            }
+            Err(e) if e.is_temporary() => Err(NoticeError::Temporary),
+            Err(_) => Err(NoticeError::Permanent),
+        }
+    }
+}
+
 impl NoticeSender for SesNoticeSender {
     fn send_account_exists<'a>(&'a self, to: &'a str) -> NoticeFuture<'a> {
         Box::pin(async move {
-            let now = self.clock.now();
-            let date = now
-                .format(&time::format_description::well_known::Rfc2822)
-                .map_err(|_| NoticeError::Permanent)?;
-            let raw = exists_message(&self.from_header, to, &date).ok_or(NoticeError::Permanent)?;
-            let email = ses::RawEmail {
-                from: &self.from_address,
+            self.send_message(
                 to,
-                raw: &raw,
-            };
-            match self.client.send_raw(&email, now).await {
-                Ok(id) => {
-                    tracing::info!(message_id = id.as_str(), "account_exists_notice_sent");
-                    Ok(())
-                }
-                Err(e) if e.is_temporary() => Err(NoticeError::Temporary),
-                Err(_) => Err(NoticeError::Permanent),
-            }
+                EXISTS_SUBJECT,
+                &EXISTS_BODY.join("\n"),
+                "account_exists_notice_sent",
+            )
+            .await
         })
     }
+
+    fn send_text<'a>(
+        &'a self,
+        to: &'a str,
+        subject: &'static str,
+        body: &'a Sensitive<String>,
+    ) -> NoticeFuture<'a> {
+        Box::pin(async move {
+            self.send_message(to, subject, body.expose(), "app_notice_sent")
+                .await
+        })
+    }
+}
+
+/// Pengaturan email ubah email pasien di pekerja email aplikasi. Jenis job yang konfigurasinya tidak ada TIDAK diambil
+/// (job tetap antre, gagal-tertutup): tautan butuh [`EmailChangeLinkUrl`], pemberitahuan email lama butuh kontak.
+#[derive(Debug, Clone, Default)]
+pub struct EmailChangeNoticeSettings {
+    /// `EMAIL_CHANGE_LINK_URL`.
+    pub link_url: Option<EmailChangeLinkUrl>,
+    /// `NOTICE_SUPPORT_CONTACT` (ASCII).
+    pub support: Option<SupportText>,
 }
 
 /// Handler job email aplikasi.
@@ -154,6 +413,7 @@ pub struct NoticeJobs {
     pool: PgPool,
     notices: Arc<dyn NoticeSender>,
     clock: Arc<dyn Clock>,
+    email_change: EmailChangeNoticeSettings,
 }
 
 fn retry(s: &str) -> JobOutcome {
@@ -177,12 +437,31 @@ impl NoticeJobs {
             pool,
             notices,
             clock,
+            email_change: EmailChangeNoticeSettings::default(),
         }
     }
 
-    /// Jenis job yang ditangani.
-    pub fn job_types() -> Result<Vec<JobType>, JobError> {
-        Ok(vec![JobType::new(JOB_EXISTS_NOTICE)?])
+    /// Memasang pengaturan email ubah email pasien (F1-T57).
+    pub fn with_email_change(mut self, settings: EmailChangeNoticeSettings) -> Self {
+        self.email_change = settings;
+        self
+    }
+
+    /// Jenis job yang ditangani: "sudah punya akun" dan "alamat sudah terdaftar" selalu; tautan ubah email dan
+    /// pemberitahuan email lama hanya bila konfigurasinya ada.
+    pub fn job_types(&self) -> Result<Vec<JobType>, JobError> {
+        let mut types = vec![
+            JobType::new(JOB_EXISTS_NOTICE)?,
+            JobType::new(JOB_EMAIL_TAKEN_NOTICE)?,
+        ];
+        if self.email_change.link_url.is_some() {
+            types.push(JobType::new(JOB_EMAIL_CHANGE_LINK)?);
+        }
+        if self.email_change.support.is_some() {
+            types.push(JobType::new(JOB_EMAIL_CHANGED_NOTICE)?);
+            types.push(JobType::new(JOB_EMAIL_CHANGE_PENDING_NOTICE)?);
+        }
+        Ok(types)
     }
 
     /// Menjalankan satu job.
@@ -190,10 +469,29 @@ impl NoticeJobs {
         let Ok(payload) = job.payload() else {
             return fail("invalid_payload");
         };
-        if job.job_type().as_str() != JOB_EXISTS_NOTICE || payload.len() != 1 {
+        if payload.len() != 1 {
             return fail("invalid_payload");
         }
-        let Some(account_id) = payload.id("account_id") else {
+        match job.job_type().as_str() {
+            JOB_EXISTS_NOTICE => self.account_exists(payload.id("account_id")).await,
+            JOB_EMAIL_TAKEN_NOTICE => self.email_taken(payload.id("account_id")).await,
+            JOB_EMAIL_CHANGE_LINK => self.change_link(payload.id("request_id")).await,
+            JOB_EMAIL_CHANGED_NOTICE => {
+                let last_attempt = job.attempt() >= job.max_attempts();
+                self.email_changed(payload.id("confirmation_id"), last_attempt)
+                    .await
+            }
+            JOB_EMAIL_CHANGE_PENDING_NOTICE => {
+                self.email_change_pending(payload.id("confirmation_id"))
+                    .await
+            }
+            _ => fail("invalid_payload"),
+        }
+    }
+
+    /// US-101 AC3: "Anda sudah punya akun".
+    async fn account_exists(&self, account_id: Option<Uuid>) -> JobOutcome {
+        let Some(account_id) = account_id else {
             return fail("invalid_payload");
         };
         let email = match idp_repo::live_patient_email(&self.pool, account_id).await {
@@ -204,11 +502,159 @@ impl NoticeJobs {
         if normalize_email(&email).as_deref() != Some(email.as_str()) {
             return fail("invalid_address");
         }
-        match self.notices.send_account_exists(&email).await {
-            Ok(()) => JobOutcome::Succeeded,
-            Err(NoticeError::Temporary) => retry("ses_temporary"),
-            Err(NoticeError::Permanent) => fail("ses_rejected"),
+        sent(self.notices.send_account_exists(&email).await)
+    }
+
+    /// AC4e: "alamat ini sudah terdaftar" ke pemegang alamat (akun pasien hidup; alamat dibaca dari `account`).
+    async fn email_taken(&self, account_id: Option<Uuid>) -> JobOutcome {
+        let Some(account_id) = account_id else {
+            return fail("invalid_payload");
+        };
+        let email = match idp_repo::live_patient_email(&self.pool, account_id).await {
+            Ok(Some(e)) => e,
+            Ok(None) => return JobOutcome::Succeeded,
+            Err(_) => return retry("database"),
+        };
+        if normalize_email(&email).as_deref() != Some(email.as_str()) {
+            return fail("invalid_address");
         }
+        let body = email_taken_body();
+        sent(
+            self.notices
+                .send_text(&email, EMAIL_TAKEN_SUBJECT, &body)
+                .await,
+        )
+    }
+
+    /// AC4b: token baru (CSPRNG 32 byte, hanya SHA-256 disimpan) dan tautan ke alamat baru. Pengajuan yang sudah tidak
+    /// berlaku (bukan tautan, digantikan, ditukar, kedaluwarsa, akun tidak aktif) = selesai tanpa email. Percobaan
+    /// ulang sesudah token tersimpan membuat token baru; token lama tetap terikat pengajuan yang sama dan batasnya.
+    async fn change_link(&self, request_id: Option<Uuid>) -> JobOutcome {
+        let (Some(request_id), Some(url)) = (request_id, self.email_change.link_url.as_ref())
+        else {
+            return fail("invalid_payload");
+        };
+        let new_email =
+            match email_change_repo::link_target(&self.pool, request_id, self.clock.now()).await {
+                Ok(Some(email_change_repo::LinkTarget {
+                    new_email: Some(e),
+                    sendable: true,
+                })) => e,
+                Ok(_) => {
+                    tracing::info!(request_id = %request_id, "email_change_link_skipped");
+                    return JobOutcome::Succeeded;
+                }
+                Err(_) => return retry("database"),
+            };
+        if normalize_email(&new_email).as_deref() != Some(new_email.as_str()) {
+            return fail("invalid_address");
+        }
+        let mut buf = vec![0u8; TOKEN_BYTES];
+        let filled = crypto::fill_random(&mut buf);
+        // Vec dipindah ke wadah yang di-zeroize saat dibuang, juga bila pengisian gagal.
+        let raw = crypto::secret_bytes(buf);
+        if filled.is_err() {
+            return retry("rng");
+        }
+        let token = Sensitive::new(URL_SAFE_NO_PAD.encode(raw.expose()));
+        drop(raw);
+        let hash = crypto::sha256(token.expose().as_bytes());
+        if email_change_repo::insert_token(&self.pool, new_id(), request_id, &hash)
+            .await
+            .is_err()
+        {
+            return retry("database");
+        }
+        let body = change_link_body(&url.link(token.expose()));
+        drop(token);
+        sent(
+            self.notices
+                .send_text(&new_email, CHANGE_LINK_SUBJECT, &body)
+                .await,
+        )
+    }
+
+    /// AC4f: "email akun akan diganti" ke email akun sekarang (dibaca dari baris akun saat dikirim). Bila email akun
+    /// sudah alamat baru (worker lebih dulu), pemberitahuan sesudah perubahan yang menjangkau email lama; job ini
+    /// selesai tanpa email supaya alamat baru tidak menerima pemberitahuan ini.
+    async fn email_change_pending(&self, confirmation_id: Option<Uuid>) -> JobOutcome {
+        let (Some(confirmation_id), Some(support)) =
+            (confirmation_id, self.email_change.support.as_ref())
+        else {
+            return fail("invalid_payload");
+        };
+        let target =
+            match email_change_repo::pending_notice_target(&self.pool, confirmation_id).await {
+                Ok(Some(t)) => t,
+                Ok(None) => return JobOutcome::Succeeded,
+                Err(_) => return retry("database"),
+            };
+        let Some(new_email) = target.new_email else {
+            return fail("invalid_payload");
+        };
+        let Some(current) =
+            normalize_email(&target.account_email).filter(|e| *e == target.account_email)
+        else {
+            return fail("invalid_address");
+        };
+        if current == new_email {
+            return JobOutcome::Succeeded;
+        }
+        let body = email_change_pending_body(&mask_email(&new_email), support);
+        sent(
+            self.notices
+                .send_text(&current, EMAIL_CHANGE_PENDING_SUBJECT, &body)
+                .await,
+        )
+    }
+
+    /// AC4d: pemberitahuan ke email lama yang disimpan worker IdP di transaksi hasil. Begitu job selesai (terkirim,
+    /// gagal permanen, atau gagal di percobaan terakhir), alamat lama dihapus (review DBA US-105 B1 b); gagal hapus
+    /// diserahkan ke penyapu umur pakai 96 jam di worker IdP.
+    async fn email_changed(&self, confirmation_id: Option<Uuid>, last_attempt: bool) -> JobOutcome {
+        let out = self.send_email_changed(confirmation_id).await;
+        let finished = match &out {
+            JobOutcome::Retry(_) => last_attempt,
+            _ => true,
+        };
+        if let (true, Some(id)) = (finished, confirmation_id)
+            && email_change_repo::delete_notice(&self.pool, id)
+                .await
+                .is_err()
+        {
+            tracing::warn!("identity_email_change_notice_cleanup_failed");
+        }
+        out
+    }
+
+    async fn send_email_changed(&self, confirmation_id: Option<Uuid>) -> JobOutcome {
+        let (Some(confirmation_id), Some(support)) =
+            (confirmation_id, self.email_change.support.as_ref())
+        else {
+            return fail("invalid_payload");
+        };
+        let email = match email_change_repo::notice_address(&self.pool, confirmation_id).await {
+            Ok(Some(e)) => e,
+            Ok(None) => return fail("notice_missing"),
+            Err(_) => return retry("database"),
+        };
+        if normalize_email(&email).as_deref() != Some(email.as_str()) {
+            return fail("invalid_address");
+        }
+        let body = email_changed_body(support);
+        sent(
+            self.notices
+                .send_text(&email, EMAIL_CHANGED_SUBJECT, &body)
+                .await,
+        )
+    }
+}
+
+fn sent(r: Result<(), NoticeError>) -> JobOutcome {
+    match r {
+        Ok(()) => JobOutcome::Succeeded,
+        Err(NoticeError::Temporary) => retry("ses_temporary"),
+        Err(NoticeError::Permanent) => fail("ses_rejected"),
     }
 }
 
@@ -227,7 +673,7 @@ pub struct NoticeJobSettings {
 pub async fn run_notice_jobs(jobs: Arc<NoticeJobs>, settings: NoticeJobSettings) {
     let cfg = match (
         WorkerId::new("notice_worker"),
-        NoticeJobs::job_types(),
+        jobs.job_types(),
         Backoff::new(settings.backoff.0, settings.backoff.1),
     ) {
         (Ok(w), Ok(t), Ok(b)) => match WorkerConfig::new(w, t, 10, settings.lease, b) {
@@ -262,9 +708,78 @@ pub async fn run_notice_jobs(jobs: Arc<NoticeJobs>, settings: NoticeJobSettings)
 mod tests {
     use super::*;
 
+    // trace: F1-T57: jenis job email ubah email kode sah; pengaturan bawaan kosong (gagal-tertutup).
     #[test]
-    fn job_type_is_a_valid_code() {
-        assert_eq!(NoticeJobs::job_types().unwrap().len(), 1);
+    fn email_change_job_types_are_valid_codes() {
+        let s = EmailChangeNoticeSettings::default();
+        assert!(s.link_url.is_none() && s.support.is_none());
+        for t in [
+            JOB_EXISTS_NOTICE,
+            JOB_EMAIL_TAKEN_NOTICE,
+            JOB_EMAIL_CHANGE_LINK,
+            JOB_EMAIL_CHANGED_NOTICE,
+            JOB_EMAIL_CHANGE_PENDING_NOTICE,
+        ] {
+            assert!(JobType::new(t).is_ok(), "{t}");
+        }
+        assert_eq!(mask_email("baru@contoh.com"), "b***@contoh.com");
+        for bad in ["", "@contoh.com", "tanpa-at", "a@"] {
+            assert_eq!(mask_email(bad), "***", "{bad}");
+        }
+    }
+
+    // trace: US-105 AC4b: URL dasar tautan tanpa query/fragmen; tautan = URL + `#t=<token>`.
+    #[test]
+    fn email_change_link_url_rules() {
+        let u = EmailChangeLinkUrl::parse("https://ruangsehat.example/ubah-email", false).unwrap();
+        assert_eq!(u.link("abc"), "https://ruangsehat.example/ubah-email#t=abc");
+        for bad in [
+            "http://ruangsehat.example/x",
+            "https://ruangsehat.example/x?t=1",
+            "https://ruangsehat.example/x#t=",
+            "https://user@ruangsehat.example/x",
+            "https:///x",
+            "https://ruangsehat.example/x y",
+        ] {
+            assert!(EmailChangeLinkUrl::parse(bad, false).is_err(), "{bad}");
+        }
+        assert!(EmailChangeLinkUrl::parse("http://localhost:3000/x", true).is_ok());
+        assert!(format!("{u:?}").contains(".."));
+    }
+
+    // trace: US-105 AC4d, AC4e: badan email ASCII 7bit, pemberitahuan tanpa tautan; kontak wajib ASCII.
+    #[test]
+    fn email_change_bodies_are_ascii_and_notices_have_no_link() {
+        let support = SupportText::parse("WhatsApp 0800-000-000").unwrap();
+        for (subject, body) in [
+            (EMAIL_TAKEN_SUBJECT, email_taken_body()),
+            (EMAIL_CHANGED_SUBJECT, email_changed_body(&support)),
+        ] {
+            let m = text_message(
+                "a@example.com",
+                "b@example.com",
+                "d",
+                subject,
+                body.expose(),
+            )
+            .unwrap();
+            let text = String::from_utf8(m).unwrap();
+            assert!(text.is_ascii());
+            assert!(!text.contains("http"));
+            assert!(!text.contains("#t="));
+        }
+        assert!(
+            email_changed_body(&support)
+                .expose()
+                .contains("0800-000-000")
+        );
+        let link = change_link_body("https://x.example/u#t=TOKEN");
+        assert!(link.expose().contains("https://x.example/u#t=TOKEN"));
+        assert!(!format!("{link:?}").contains("TOKEN"));
+        assert!(SupportText::parse("").is_none());
+        assert!(SupportText::parse("Layanan\r\nBcc: x").is_none());
+        assert!(SupportText::parse("Layanan Pelanggan \u{2014}").is_none());
+        assert!(text_message("a@example.com", "b@example.com", "d", "s", "x\r\nBcc: y").is_none());
     }
 
     // trace: US-101 AC3

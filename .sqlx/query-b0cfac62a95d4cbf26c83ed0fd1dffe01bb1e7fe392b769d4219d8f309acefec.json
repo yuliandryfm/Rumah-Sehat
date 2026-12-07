@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id AS request_id, r.account_id, r.delivery,\n                  (r.created_at + interval '24 hours' > $2) AS \"fresh!\",\n                  NOT EXISTS (SELECT 1 FROM app.email_change_request n\n                               WHERE n.account_id = r.account_id\n                                 AND (n.created_at, n.id) > (r.created_at, r.id)) AS \"latest!\",\n                  EXISTS (SELECT 1 FROM app.email_change_confirmation c WHERE c.request_id = r.id) AS \"used!\"\n             FROM app.email_change_token t\n             JOIN app.email_change_request r ON r.id = t.request_id\n            WHERE t.token_hash = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "request_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "email_change_request",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "email_change_request",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "delivery",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "email_change_request",
+            "name": "delivery"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "fresh!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "latest!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "used!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b0cfac62a95d4cbf26c83ed0fd1dffe01bb1e7fe392b769d4219d8f309acefec"
+}

@@ -1090,6 +1090,274 @@
         }
       }
     },
+    "/patient/v1/email-change-confirmations": {
+      "post": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Menukar token tautan ubah email (US-105 AC4c, AC4d). Hanya pemilik akun yang sedang masuk di aplikasi pasien:\ntoken akun lain, kedaluwarsa (24 jam), sudah dipakai, digantikan pengajuan baru, atau berbentuk salah dijawab\n`409` `3130` yang sama dan email tidak berubah. Diterima = email diganti di latar belakang (`processing`); sesi lain\ndiakhiri dan email lama diberi tahu. Pantau dengan `GET /patient/v1/email-change-requests/latest`.",
+        "operationId": "email_change_confirmation_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailChangeConfirmationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Diterima: email sedang diganti (`processing`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailChangeAcceptedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Tautan tidak berlaku (3130): kedaluwarsa, sudah dipakai, digantikan, milik akun lain, atau berbentuk salah. Ajukan ulang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Badan tidak lengkap atau bertipe salah (1001).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Lebih dari batas per alamat IP (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/email-change-requests": {
+      "post": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Mengajukan email baru (US-105 AC4, AC4a, AC4b, AC4e). Menuntut autentikasi dalam 5 menit terakhir: bila tidak,\n`401` `2008` dan aplikasi memicu masuk ulang `max_age=0` (kode WhatsApp diminta lagi) lalu mengirim ulang.\nTautan sekali pakai berlaku 24 jam dikirim ke email baru; email lama tetap dipakai sampai tautan dibuka, dan\npengajuan baru membatalkan tautan sebelumnya. Bila email baru sudah dipakai akun lain, respons sama persis (`202`\n`awaiting_confirmation`), pemegang alamat menerima pemberitahuan, dan email akun tidak berubah. Respons ditahan\nsampai 900 ms sejak permintaan diterima (UP-73).",
+        "operationId": "email_change_request_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Diterima: periksa email baru (sama untuk alamat bebas dan alamat yang sudah dipakai).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailChangeAcceptedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau autentikasi terakhir lebih dari 5 menit lalu (2008: masuk ulang lalu kirim ulang).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Format email tidak valid, atau sama dengan email akun sekarang (1001, field `new_email`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Lebih dari batas per alamat IP (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/email-change-requests/latest": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Keadaan pengajuan ubah email terakhir akun pemanggil (US-105 AC4c; KEPUTUSAN-1530 sub-butir 2): `failed` berarti\nemail tidak berganti (mis. alamat keburu dipakai akun lain) dan pasien diminta mengajukan ulang. Alamat email tidak\nikut dijawab.",
+        "operationId": "email_change_request_latest",
+        "responses": {
+          "200": {
+            "description": "Keadaan pengajuan terakhir (`none` bila belum pernah).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailChangeStatusEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/email-verifications": {
       "post": {
         "tags": [
@@ -2141,6 +2409,105 @@
           }
         },
         "additionalProperties": false
+      },
+      "EmailChangeAcceptedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pengajuan dan penukaran ubah email diterima (202).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EmailChangeStatusDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "EmailChangeConfirmationRequest": {
+        "type": "object",
+        "description": "Penukaran token tautan ubah email (US-105 AC4c, AC4d).",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Token dari fragmen tautan email (`#t=<token>`), base64url 43 karakter.",
+            "example": "q3Yd0p9m2bH7xT1cV8sK4nR6wE5aZ0jL2uF9gP3oQ1i",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "EmailChangeRequest": {
+        "type": "object",
+        "description": "Pengajuan email baru (US-105 AC4).",
+        "required": [
+          "new_email"
+        ],
+        "properties": {
+          "new_email": {
+            "type": "string",
+            "description": "Email baru. Huruf besar/kecil tidak dibedakan; tidak boleh sama dengan email sekarang.",
+            "example": "pasien.baru@example.com",
+            "maxLength": 254,
+            "pattern": "^[A-Za-z0-9_+-]+(\\.[A-Za-z0-9_+-]+)*@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EmailChangeStateDto": {
+        "type": "string",
+        "description": "Keadaan pengajuan ubah email.",
+        "enum": [
+          "none",
+          "awaiting_confirmation",
+          "expired",
+          "processing",
+          "completed",
+          "failed"
+        ]
+      },
+      "EmailChangeStatusDto": {
+        "type": "object",
+        "description": "Keadaan pengajuan ubah email terakhir.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Batas tautan berlaku (RFC 3339); hanya untuk `awaiting_confirmation`, selain itu `null`."
+          },
+          "state": {
+            "$ref": "#/components/schemas/EmailChangeStateDto",
+            "description": "Keadaan."
+          }
+        }
+      },
+      "EmailChangeStatusEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons keadaan ubah email (200).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EmailChangeStatusDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "EmptyData": {
         "type": "object",

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM app.email_change_notice WHERE confirmation_id IN (SELECT id FROM app.email_change_confirmation WHERE request_id = ANY($1))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b2e622494a26fd75da157389458e6243afa8c8c0395fa01530c6ef1ce49d27e8"
+}

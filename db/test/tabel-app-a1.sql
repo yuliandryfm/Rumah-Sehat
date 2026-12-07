@@ -78,14 +78,15 @@ SELECT pg_temp.uji_nol('ADR-030 komentar kelas: idp_provisioning_intent T, _stat
                        ('idp_provisioning_intent_status_event', 'class:R module:identitas alias:idp_intent_event'),
                        ('idp_provisioning_intent_state', 'class:P module:identitas alias:idp_intent_state')) v(t, k)
          WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k));
-SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent: index persis pk, uq (id, account_id), ix (account_id, created_at), uqp niat asal send_wa_reenroll (A32-T14, KEPUTUSAN-1033), uqp satu create_user per akun (KEPUTUSAN-1045), ixp hitungan harian reset (review DBA bagian 3 D2)',
+SELECT pg_temp.uji_nol('ADR-030 idp_provisioning_intent: index persis pk, uq (id, account_id), ix (account_id, created_at), uqp niat asal send_wa_reenroll (A32-T14, KEPUTUSAN-1033), uqp satu create_user per akun (KEPUTUSAN-1045), ixp hitungan harian reset (review DBA bagian 3 D2), uqp niat asal end_other_sessions (review DBA US-105 N1)',
   ARRAY(SELECT pg_temp.uji_indeks('app.idp_provisioning_intent', ARRAY[
     'CREATE UNIQUE INDEX pk_idp_provisioning_intent ON app.idp_provisioning_intent USING btree (id)',
     'CREATE UNIQUE INDEX uq_idp_provisioning_intent_id_account_id ON app.idp_provisioning_intent USING btree (id, account_id)',
     'CREATE INDEX ix_idp_provisioning_intent_account_id_created_at ON app.idp_provisioning_intent USING btree (account_id, created_at)',
     'CREATE UNIQUE INDEX uqp_idp_intent_origin_intent_id_send_wa_reenroll ON app.idp_provisioning_intent USING btree (origin_intent_id) WHERE (operation = ''send_wa_reenroll''::text)',
     'CREATE UNIQUE INDEX uqp_idp_intent_account_id_create_user ON app.idp_provisioning_intent USING btree (account_id) WHERE (operation = ''create_user''::text)',
-    'CREATE INDEX ix_idp_intent_id_reset_wa_factor ON app.idp_provisioning_intent USING btree (id) WHERE (operation = ''reset_wa_factor''::text)'])));
+    'CREATE INDEX ix_idp_intent_id_reset_wa_factor ON app.idp_provisioning_intent USING btree (id) WHERE (operation = ''reset_wa_factor''::text)',
+    'CREATE UNIQUE INDEX uqp_idp_intent_origin_intent_id_end_other_sessions ON app.idp_provisioning_intent USING btree (origin_intent_id) WHERE (operation = ''end_other_sessions''::text)'])));
 -- A32-T14 B5b (migrasi 20261206300000, KEPUTUSAN-1191, TD-259): tiket penerimaan batas harian reset lapis IdP (T).
 SELECT pg_temp.uji_nol('A32-T14 tiket penerimaan reset: komentar kelas T modul identitas, hak persis rs_app S,I, trigger tolak U/D/T + jam server',
   ARRAY(SELECT x FROM (
@@ -594,6 +595,140 @@ SELECT pg_temp.uji_tolak('B48-T5 NEG pekerja privasi membaca penyangga (tanpa ha
   '42501', 'permission denied');
 SELECT pg_temp.uji_boleh('B48-T5 rs_worker menghapus penyangga sesudah dipakai', 'rs_worker',
   $q$DELETE FROM app.idp_phone_pending WHERE intent_id = '00000000-0000-7000-8000-00000000b001'$q$, 1);
+
+-- F1-T57 (migrasi 20261207900000, DD A1.10-A1.13; ADR-030 amandemen 2026-12-07 Diusulkan): ubah email pasien.
+SELECT pg_temp.uji_nol('F1-T57 tabel ubah email: komentar kelas O modul identitas, hak persis rs_app S,I,D (tanpa UPDATE)',
+  ARRAY(SELECT format('%s: komentar %s', t, coalesce(obj_description(t::regclass, 'pg_class'), '<tidak ada>'))
+          FROM unnest(ARRAY['app.email_change_request','app.email_change_token','app.email_change_confirmation','app.email_change_notice']) t
+         WHERE obj_description(t::regclass, 'pg_class') IS DISTINCT FROM 'class:O module:identitas'
+        UNION ALL
+        SELECT format('%s: hak %s', t, h) FROM (
+          SELECT t, (SELECT coalesce(string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type, ',' ORDER BY pg_get_userbyid(a.grantee) || ':' || a.privilege_type), '')
+                       FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = t::regclass AND a.grantee <> c.relowner) AS h
+            FROM unnest(ARRAY['app.email_change_request','app.email_change_token','app.email_change_confirmation','app.email_change_notice']) t) q
+         WHERE h <> 'rs_app:DELETE,rs_app:INSERT,rs_app:SELECT'));
+SELECT pg_temp.uji_nol('F1-T57 trigger: jam server hanya di pengajuan dan konfirmasi; token dan pemberitahuan tanpa trigger',
+  ARRAY(SELECT format('%s: trigger %s', t, coalesce(g, '<kosong>')) FROM (
+          SELECT t, e, (SELECT string_agg(tgname::text, ',' ORDER BY tgname) FROM pg_trigger
+                         WHERE tgrelid = t::regclass AND NOT tgisinternal) AS g
+            FROM (VALUES ('app.email_change_request', 'tg_email_change_request_server_time'),
+                         ('app.email_change_confirmation', 'tg_email_change_confirmation_server_time'),
+                         ('app.email_change_token', NULL), ('app.email_change_notice', NULL)) v(t, e)) q
+         WHERE g IS DISTINCT FROM e
+        UNION ALL
+        SELECT 'trigger jam server tidak sesuai: ' || tgname FROM pg_trigger
+         WHERE tgname IN ('tg_email_change_request_server_time', 'tg_email_change_confirmation_server_time')
+           AND NOT (tgenabled = 'O' AND tgtype = 7 AND tgnargs = 0 AND tgfoid = to_regprocedure('app.fn_email_change_server_time()'))
+        UNION ALL
+        SELECT 'fungsi jam server tidak sesuai' WHERE NOT EXISTS (
+          SELECT 1 FROM pg_proc p
+           WHERE p.oid = to_regprocedure('app.fn_email_change_server_time()')
+             AND p.prorettype = 'trigger'::regtype AND NOT p.prosecdef
+             AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+             AND p.proowner = 'rs_migration'::regrole AND p.proacl IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner))));
+SELECT pg_temp.uji_nol('F1-T57 email_change_request: index persis pk, uq (id, account_id), ix (account_id, created_at), ix created_at (penyapu retensi)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.email_change_request', ARRAY[
+    'CREATE UNIQUE INDEX pk_email_change_request ON app.email_change_request USING btree (id)',
+    'CREATE UNIQUE INDEX uq_email_change_request_id_account_id ON app.email_change_request USING btree (id, account_id)',
+    'CREATE INDEX ix_email_change_request_account_id_created_at ON app.email_change_request USING btree (account_id, created_at)',
+    'CREATE INDEX ix_email_change_request_created_at ON app.email_change_request USING btree (created_at)'])));
+SELECT pg_temp.uji_nol('F1-T57 email_change_token: index persis pk, uq token_hash, ix request_id',
+  ARRAY(SELECT pg_temp.uji_indeks('app.email_change_token', ARRAY[
+    'CREATE UNIQUE INDEX pk_email_change_token ON app.email_change_token USING btree (id)',
+    'CREATE UNIQUE INDEX uq_email_change_token_token_hash ON app.email_change_token USING btree (token_hash)',
+    'CREATE INDEX ix_email_change_token_request_id ON app.email_change_token USING btree (request_id)'])));
+SELECT pg_temp.uji_nol('F1-T57 email_change_confirmation: index persis pk, uq request_id, uq intent_id; FK komposit ke pengajuan dan niat',
+  ARRAY(SELECT pg_temp.uji_indeks('app.email_change_confirmation', ARRAY[
+    'CREATE UNIQUE INDEX pk_email_change_confirmation ON app.email_change_confirmation USING btree (id)',
+    'CREATE UNIQUE INDEX uq_email_change_confirmation_request_id ON app.email_change_confirmation USING btree (request_id)',
+    'CREATE UNIQUE INDEX uq_email_change_confirmation_intent_id ON app.email_change_confirmation USING btree (intent_id)'])
+        UNION ALL
+        SELECT 'FK ' || e FROM unnest(ARRAY[
+          'FOREIGN KEY (request_id, account_id) REFERENCES app.email_change_request(id, account_id)',
+          'FOREIGN KEY (intent_id, account_id) REFERENCES app.idp_provisioning_intent(id, account_id)']) e
+         WHERE NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'app.email_change_confirmation'::regclass
+                              AND contype = 'f' AND pg_get_constraintdef(oid) = e)));
+SELECT pg_temp.uji_nol('F1-T57 email_change_notice: index persis pk, uq confirmation_id',
+  ARRAY(SELECT pg_temp.uji_indeks('app.email_change_notice', ARRAY[
+    'CREATE UNIQUE INDEX pk_email_change_notice ON app.email_change_notice USING btree (id)',
+    'CREATE UNIQUE INDEX uq_email_change_notice_confirmation_id ON app.email_change_notice USING btree (confirmation_id)'])));
+-- Perilaku. Akun pasien a002 (aktif) ada di awal berkas.
+SELECT pg_temp.uji_boleh('F1-T57 rs_api mencatat pengajuan (created_at 2020 diabaikan: jam server)', 'rs_api',
+  $q$INSERT INTO app.email_change_request (id, created_at, account_id, new_email, delivery, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec001', '2020-01-01 00:00:00+00', '00000000-0000-7000-8000-00000000a002', 'baru@contoh.invalid', 'link', '00000000-0000-7000-8000-0000000ec0ff')$q$, 1);
+SELECT pg_temp.uji_nol('F1-T57 created_at pengajuan = jam server',
+  ARRAY(SELECT 'created_at bukan now()' FROM app.email_change_request
+         WHERE id = '00000000-0000-7000-8000-0000000ec001' AND created_at <> now()));
+SELECT pg_temp.uji_tolak('F1-T57 NEG email huruf besar (23514)', 'rs_api',
+  $q$INSERT INTO app.email_change_request (id, account_id, new_email, delivery, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec002', '00000000-0000-7000-8000-00000000a002', 'Baru@contoh.invalid', 'link', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23514', 'ck_email_change_request_new_email');
+SELECT pg_temp.uji_tolak('F1-T57 NEG delivery di luar daftar (23514)', 'rs_api',
+  $q$INSERT INTO app.email_change_request (id, account_id, new_email, delivery, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec002', '00000000-0000-7000-8000-00000000a002', 'baru@contoh.invalid', 'sms', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23514', 'ck_email_change_request_delivery');
+-- Review DBA US-105 B1 a: alamat hanya untuk pengajuan tautan; alamat milik akun lain tidak disimpan.
+SELECT pg_temp.uji_boleh('F1-T57 rs_api mencatat pengajuan address_taken tanpa alamat', 'rs_api',
+  $q$INSERT INTO app.email_change_request (id, account_id, new_email, delivery, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec003', '00000000-0000-7000-8000-00000000a002', NULL, 'address_taken', '00000000-0000-7000-8000-0000000ec0ff')$q$, 1);
+SELECT pg_temp.uji_tolak('F1-T57 NEG pengajuan address_taken menyimpan alamat (23514)', 'rs_api',
+  $q$INSERT INTO app.email_change_request (id, account_id, new_email, delivery, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec004', '00000000-0000-7000-8000-00000000a002', 'milik-orang@contoh.invalid', 'address_taken', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23514', 'ck_email_change_request_delivery_new_email');
+SELECT pg_temp.uji_tolak('F1-T57 NEG pengajuan tautan tanpa alamat (23514)', 'rs_api',
+  $q$INSERT INTO app.email_change_request (id, account_id, new_email, delivery, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec005', '00000000-0000-7000-8000-00000000a002', NULL, 'link', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23514', 'ck_email_change_request_delivery_new_email');
+SELECT pg_temp.uji_tolak('F1-T57 NEG rs_api mengubah pengajuan (tanpa hak UPDATE)', 'rs_api',
+  $q$UPDATE app.email_change_request SET new_email = 'lain@contoh.invalid'$q$, '42501', 'permission denied');
+SELECT pg_temp.uji_tolak('F1-T57 NEG rs_worker memundurkan created_at pengajuan (tanpa hak UPDATE)', 'rs_worker',
+  $q$UPDATE app.email_change_request SET created_at = now() - interval '1 hour'$q$, '42501', 'permission denied');
+SELECT pg_temp.uji_boleh('F1-T57 rs_worker mencatat hash token 32 byte', 'rs_worker',
+  $q$INSERT INTO app.email_change_token (id, request_id, token_hash) VALUES ('00000000-0000-7000-8000-0000000ec101', '00000000-0000-7000-8000-0000000ec001', decode(repeat('ab', 32), 'hex'))$q$, 1);
+SELECT pg_temp.uji_tolak('F1-T57 NEG hash token bukan 32 byte (23514)', 'rs_worker',
+  $q$INSERT INTO app.email_change_token (id, request_id, token_hash) VALUES ('00000000-0000-7000-8000-0000000ec102', '00000000-0000-7000-8000-0000000ec001', decode('abcd', 'hex'))$q$,
+  '23514', 'ck_email_change_token_token_hash');
+SELECT pg_temp.uji_tolak('F1-T57 NEG hash token kembar (23505)', 'rs_worker',
+  $q$INSERT INTO app.email_change_token (id, request_id, token_hash) VALUES ('00000000-0000-7000-8000-0000000ec103', '00000000-0000-7000-8000-0000000ec001', decode(repeat('ab', 32), 'hex'))$q$,
+  '23505', 'uq_email_change_token_token_hash');
+SELECT pg_temp.uji_tolak('F1-T57 NEG rs_api mengganti hash token (tanpa hak UPDATE)', 'rs_api',
+  $q$UPDATE app.email_change_token SET token_hash = decode(repeat('cd', 32), 'hex')$q$, '42501', 'permission denied');
+SELECT pg_temp.uji_boleh('F1-T57 niat update_email realm pasien tujuan email_change', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec201', '00000000-0000-7000-8000-00000000a002', 'pasien', 'update_email', 'email_change', '00000000-0000-7000-8000-0000000ec0ff')$q$, 1);
+SELECT pg_temp.uji_tolak('F1-T57 NEG niat update_email dengan tujuan lain (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec202', '00000000-0000-7000-8000-00000000a002', 'pasien', 'update_email', 'session_revocation', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('F1-T57 NEG niat email_change di realm korporat (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec203', '00000000-0000-7000-8000-00000000a010', 'korporat', 'update_email', 'email_change', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
+SELECT pg_temp.uji_tolak('F1-T57 NEG niat update_email dengan niat asal (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec204', '00000000-0000-7000-8000-00000000a002', 'pasien', 'update_email', 'email_change', '00000000-0000-7000-8000-0000000ec201', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_origin');
+-- Niat lanjutan end_other_sessions (review keamanan US-105 BLOKIR-1 b): tujuan email_change, niat asal wajib.
+SELECT pg_temp.uji_boleh('F1-T57 niat end_other_sessions dengan niat asal update_email', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec205', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_other_sessions', 'email_change', '00000000-0000-7000-8000-0000000ec201', '00000000-0000-7000-8000-0000000ec0ff')$q$, 1);
+SELECT pg_temp.uji_tolak('F1-T57 NEG niat end_other_sessions kedua untuk niat asal yang sama (23505)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec208', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_other_sessions', 'email_change', '00000000-0000-7000-8000-0000000ec201', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23505', 'uqp_idp_intent_origin_intent_id_end_other_sessions');
+SELECT pg_temp.uji_tolak('F1-T57 NEG niat end_other_sessions tanpa niat asal (23514)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec206', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_other_sessions', 'email_change', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_origin');
+SELECT pg_temp.uji_tolak('F1-T57 NEG niat end_other_sessions tujuan lain (23514)', 'rs_worker',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec207', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_other_sessions', 'session_revocation', '00000000-0000-7000-8000-0000000ec201', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+-- Sebelum konfirmasi sah: sesudahnya UQ(request_id) menolak lebih dulu (23505) dan FK tidak teruji.
+SELECT pg_temp.uji_tolak('F1-T57 NEG konfirmasi pengajuan akun lain (FK komposit, 23503)', 'rs_api',
+  $q$INSERT INTO app.email_change_confirmation (id, request_id, account_id, intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec303', '00000000-0000-7000-8000-0000000ec001', '00000000-0000-7000-8000-00000000a010', '00000000-0000-7000-8000-0000000ec201', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23503', 'fk_email_change_confirmation_');
+SELECT pg_temp.uji_boleh('F1-T57 rs_api mencatat konfirmasi (sesi yang dipertahankan)', 'rs_api',
+  $q$INSERT INTO app.email_change_confirmation (id, request_id, account_id, intent_id, keep_session_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec301', '00000000-0000-7000-8000-0000000ec001', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-0000000ec201', 'b1c2d3e4-sesi', '00000000-0000-7000-8000-0000000ec0ff')$q$, 1);
+SELECT pg_temp.uji_tolak('F1-T57 NEG konfirmasi kedua untuk pengajuan yang sama: sekali pakai (23505)', 'rs_api',
+  $q$INSERT INTO app.email_change_confirmation (id, request_id, account_id, intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec302', '00000000-0000-7000-8000-0000000ec001', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-0000000ec201', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23505', 'uq_email_change_confirmation_');
+SELECT pg_temp.uji_tolak('F1-T57 NEG ID sesi berisi karakter di luar pola (23514)', 'rs_api',
+  $q$INSERT INTO app.email_change_confirmation (id, request_id, account_id, intent_id, keep_session_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec304', '00000000-0000-7000-8000-0000000ec001', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-0000000ec201', 'sesi; DROP', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  '23514', 'ck_email_change_confirmation_keep_session_id');
+SELECT pg_temp.uji_boleh('F1-T57 rs_worker mencatat alamat lama yang diberi tahu', 'rs_worker',
+  $q$INSERT INTO app.email_change_notice (id, confirmation_id, previous_email) VALUES ('00000000-0000-7000-8000-0000000ec401', '00000000-0000-7000-8000-0000000ec301', 'pasien1@contoh.invalid')$q$, 1);
+SELECT pg_temp.uji_boleh('F1-T57 rs_worker mencatat pencabutan sesi alasan email_changed', 'rs_worker',
+  'INSERT INTO app.session_revocation (id, account_id, idp_session_id, reason_code, expires_at) VALUES (''00000000-0000-7000-8000-0000000ec501'', ''00000000-0000-7000-8000-00000000a002'', ''sid-ec-1'', ''email_changed'', now() + interval ''6 minutes'')', 1);
+SELECT pg_temp.uji_tolak('F1-T57 NEG pekerja privasi membaca pengajuan (belum diberi hak)', 'rs_privacy_worker_login',
+  $q$SELECT count(*) FROM app.email_change_request$q$, '42501', 'permission denied');
 ROLLBACK;
 
 DO $$
@@ -602,7 +737,9 @@ BEGIN
      OR EXISTS (SELECT 1 FROM app.idp_event_cursor) OR EXISTS (SELECT 1 FROM app.idp_event_receipt)
      OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent) OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event)
      OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_state) OR EXISTS (SELECT 1 FROM app.idp_wa_reset_admission)
-     OR EXISTS (SELECT 1 FROM app.idp_phone_pending) THEN
+     OR EXISTS (SELECT 1 FROM app.idp_phone_pending) OR EXISTS (SELECT 1 FROM app.email_change_request)
+     OR EXISTS (SELECT 1 FROM app.email_change_token) OR EXISTS (SELECT 1 FROM app.email_change_confirmation)
+     OR EXISTS (SELECT 1 FROM app.email_change_notice) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a1: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a1: tidak ada data uji tersisa (ROLLBACK)';

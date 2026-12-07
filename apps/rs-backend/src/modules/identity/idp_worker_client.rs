@@ -217,6 +217,32 @@ impl KcUserSnapshot {
         self.attributes.get(name).cloned().unwrap_or_default()
     }
 
+    fn text(&self, key: &str) -> Option<&str> {
+        self.raw
+            .expose()
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+    }
+
+    /// Email Keycloak sama dengan `email` tanpa beda huruf besar/kecil (ubah email, F1-T57).
+    pub fn email_is(&self, email: &str) -> bool {
+        self.text("email")
+            .is_some_and(|e| e.eq_ignore_ascii_case(email))
+    }
+
+    /// Verifikasi sesudah PUT ubah email terhadap GET awal `self` (ADR-030 amandemen 2026-12-07 langkah 4): email dan
+    /// username sama dengan `email` (tanpa beda huruf besar/kecil), `emailVerified` benar, `enabled` dan atribut sama
+    /// persis dengan GET awal.
+    pub fn email_change_applied(&self, after: &KcUserSnapshot, email: &str) -> bool {
+        after.email_is(email)
+            && after
+                .text("username")
+                .is_some_and(|u| u.eq_ignore_ascii_case(email))
+            && after.raw.expose().get("emailVerified") == Some(&serde_json::Value::Bool(true))
+            && after.enabled == self.enabled
+            && after.attributes == self.attributes
+    }
+
     /// Fakta prasyarat dari representasi ini dan daftar kredensialnya.
     pub fn facts(&self, credentials: &[KcCredentialRef]) -> KcUserFacts {
         KcUserFacts {
@@ -230,6 +256,13 @@ impl KcUserSnapshot {
             reset_pending: ResetPending::from_values(&self.values(WA_RESET_PENDING_ATTRIBUTE)),
         }
     }
+}
+
+/// Jawaban `GET users?email=..`: hanya `id` dan `email` (untuk pencocokan ulang di memori).
+#[derive(Deserialize)]
+struct KcUserEmail {
+    id: String,
+    email: Option<String>,
 }
 
 /// Kunci puncak representasi pengguna yang boleh berubah di luar `attributes` dan `requiredActions` di antara GET awal dan
@@ -405,6 +438,42 @@ fn check_reset_body(
     } else {
         Err(refused)
     }
+}
+
+/// Kunci badan PUT ubah email (ADR-030 amandemen 2026-12-07): tanpa `attributes` (atribut lama digabung, SRC-1721),
+/// `enabled`, `username` (diisi Keycloak dari email, SRC-1941), `requiredActions`, atau `credentials`.
+pub const EMAIL_BODY_KEYS: [&str; 2] = ["email", "emailVerified"];
+
+/// Penjaga terakhir sebelum PUT ubah email: realm `pasien`, kunci puncak tepat [`EMAIL_BODY_KEYS`], `email` bentuk
+/// ternormalisasi, `emailVerified` tepat `true`. Selain itu [`KeycloakError::UnsafeRequest`] tanpa panggilan.
+pub fn check_email_body(realm: IdpRealm, body: &serde_json::Value) -> Result<(), KeycloakError> {
+    let refused = KeycloakError::UnsafeRequest;
+    let obj = body.as_object().ok_or(refused)?;
+    let keys_ok =
+        obj.len() == EMAIL_BODY_KEYS.len() && EMAIL_BODY_KEYS.iter().all(|k| obj.contains_key(*k));
+    let email_ok = obj
+        .get("email")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|e| super::email::normalize_email(e).as_deref() == Some(e));
+    let verified_ok = obj.get("emailVerified") == Some(&serde_json::Value::Bool(true));
+    if realm == IdpRealm::Pasien && keys_ok && email_ok && verified_ok {
+        Ok(())
+    } else {
+        Err(refused)
+    }
+}
+
+/// Pengodean persen nilai query (RFC 3986): selain huruf, angka, `-`, `.`, `_`, `~` dikodekan `%XX`.
+fn query_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() * 3);
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn status(reply_status: StatusCode, ok: StatusCode) -> Result<(), KeycloakError> {
@@ -761,6 +830,76 @@ impl IdpAdminCalls<'_> {
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Some)
+    }
+
+    /// `GET users?email=<email>&exact=true` (ubah email, ADR-030 amandemen 2026-12-07): ID pengguna yang emailnya sama
+    /// persis (tanpa beda huruf besar/kecil) dengan `email`. Hanya `id` dan `email` jawaban yang dibaca, dan pencocokan
+    /// diulang di sisi ini. Email di luar bentuk ternormalisasi = [`KeycloakError::UnsafeRequest`] tanpa panggilan.
+    pub async fn find_by_email_exact(
+        &self,
+        realm: IdpRealm,
+        email: &str,
+    ) -> Result<Vec<String>, KeycloakError> {
+        if super::email::normalize_email(email).as_deref() != Some(email) {
+            return Err(KeycloakError::UnsafeRequest);
+        }
+        let path = format!(
+            "{}?email={}&exact=true&briefRepresentation=true&first=0&max=5",
+            IdpUserAdmin::users_path(realm),
+            query_escape(email)
+        );
+        let reply = self.call(realm, Method::GET, &path, None).await?;
+        status(reply.status, StatusCode::OK)?;
+        let users: Vec<KcUserEmail> =
+            serde_json::from_slice(&reply.body).map_err(|_| KeycloakError::Json)?;
+        users
+            .into_iter()
+            .filter(|u| {
+                u.email
+                    .as_deref()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(email))
+            })
+            .map(|u| {
+                if valid_user_id(&u.id) {
+                    Ok(u.id)
+                } else {
+                    Err(KeycloakError::Json)
+                }
+            })
+            .collect()
+    }
+
+    /// `PUT users/{id}` ubah email pasien (ADR-030 amandemen 2026-12-07): badan tepat [`EMAIL_BODY_KEYS`]
+    /// (`{"email": <baru>, "emailVerified": true}`), diperiksa [`check_email_body`] sebelum dikirim. Hanya realm `pasien`.
+    /// 409 = [`KeycloakError::Conflict`] (alamat dipegang pengguna lain).
+    pub async fn put_email(
+        &self,
+        realm: IdpRealm,
+        user_id: &str,
+        new_email: &str,
+    ) -> Result<(), KeycloakError> {
+        let path = IdpUserAdmin::user_path(realm, user_id)?;
+        let body = serde_json::json!({ "email": new_email, "emailVerified": true });
+        check_email_body(realm, &body)?;
+        let bytes = serde_json::to_vec(&body).map_err(|_| KeycloakError::Json)?;
+        let reply = self.call(realm, Method::PUT, &path, Some(bytes)).await?;
+        status(reply.status, StatusCode::NO_CONTENT)
+    }
+
+    /// `DELETE /admin/realms/{realm}/sessions/{session}` (SRC-1940 `RealmAdminResource.deleteSession`, `requireManage`):
+    /// mengakhiri satu sesi lain sesudah ubah email (KEPUTUSAN-198 butir 3). Hanya realm `pasien`; ID sesi yang tidak aman
+    /// untuk path = [`KeycloakError::UnsafeRequest`] tanpa panggilan. Sesi tidak ada = [`KeycloakError::NotFound`].
+    pub async fn delete_session(
+        &self,
+        realm: IdpRealm,
+        session_id: &str,
+    ) -> Result<(), KeycloakError> {
+        if realm != IdpRealm::Pasien || !valid_user_id(session_id) {
+            return Err(KeycloakError::UnsafeRequest);
+        }
+        let path = format!("/admin/realms/{}/sessions/{session_id}", realm.as_str());
+        let reply = self.call(realm, Method::DELETE, &path, None).await?;
+        status(reply.status, StatusCode::NO_CONTENT)
     }
 
     /// `GET attack-detection/brute-force/users/{id}` (SRC-1724; `requireView`, izin token worker diuji B7b). ID tidak
@@ -1138,5 +1277,68 @@ mod tests {
             );
         }
         assert_eq!(s.email().unwrap().expose(), "hr@contoh.invalid");
+    }
+
+    // trace: ADR-030 amandemen 2026-12-07: badan PUT ubah email tepat dua kunci, realm `pasien`, email ternormalisasi,
+    // `emailVerified` benar; kunci lain apa pun (username, enabled, attributes, requiredActions, credentials) ditolak.
+    #[test]
+    fn email_body_is_exactly_two_keys_for_pasien() {
+        let ok = json!({"email": "baru@example.com", "emailVerified": true});
+        assert_eq!(check_email_body(IdpRealm::Pasien, &ok), Ok(()));
+        assert_eq!(
+            check_email_body(IdpRealm::Korporat, &ok),
+            Err(KeycloakError::UnsafeRequest)
+        );
+        for bad in [
+            json!({"email": "baru@example.com"}),
+            json!({"email": "baru@example.com", "emailVerified": false}),
+            json!({"email": "Baru@Example.com", "emailVerified": true}),
+            json!({"email": "baru@example.com", "emailVerified": true, "username": "x"}),
+            json!({"email": "baru@example.com", "emailVerified": true, "enabled": true}),
+            json!({"email": "baru@example.com", "emailVerified": true, "attributes": {}}),
+            json!({"email": "baru@example.com", "emailVerified": true, "requiredActions": []}),
+            json!({"email": "baru@example.com", "emailVerified": true, "credentials": []}),
+            json!({"emailVerified": true, "username": "baru@example.com"}),
+            json!(["email"]),
+        ] {
+            assert_eq!(
+                check_email_body(IdpRealm::Pasien, &bad),
+                Err(KeycloakError::UnsafeRequest),
+                "{bad}"
+            );
+        }
+        assert_eq!(query_escape("a.b+c@d-e_f~g"), "a.b%2Bc%40d-e_f~g");
+    }
+
+    // trace: ADR-030 amandemen 2026-12-07 langkah 4: verifikasi sesudah PUT (email, username, emailVerified, enabled,
+    // atribut sama dengan GET awal).
+    #[test]
+    fn email_change_applied_checks_every_planned_field() {
+        let snap = |v: serde_json::Value| KcUserSnapshot::parse(v.to_string().as_bytes()).unwrap();
+        let before = snap(
+            json!({"id": "u1", "username": "lama@example.com", "email": "lama@example.com",
+            "emailVerified": true, "enabled": true, "attributes": {"rs_intent_id": ["a"]}}),
+        );
+        let good = snap(
+            json!({"id": "u1", "username": "baru@example.com", "email": "baru@example.com",
+            "emailVerified": true, "enabled": true, "attributes": {"rs_intent_id": ["a"]}}),
+        );
+        assert!(before.email_change_applied(&good, "baru@example.com"));
+        assert!(good.email_is("BARU@example.com"));
+        for bad in [
+            json!({"id": "u1", "username": "lama@example.com", "email": "baru@example.com",
+                "emailVerified": true, "enabled": true, "attributes": {"rs_intent_id": ["a"]}}),
+            json!({"id": "u1", "username": "baru@example.com", "email": "baru@example.com",
+                "emailVerified": false, "enabled": true, "attributes": {"rs_intent_id": ["a"]}}),
+            json!({"id": "u1", "username": "baru@example.com", "email": "baru@example.com",
+                "emailVerified": true, "enabled": false, "attributes": {"rs_intent_id": ["a"]}}),
+            json!({"id": "u1", "username": "baru@example.com", "email": "baru@example.com",
+                "emailVerified": true, "enabled": true, "attributes": {"rs_intent_id": ["b"]}}),
+        ] {
+            assert!(
+                !before.email_change_applied(&snap(bad.clone()), "baru@example.com"),
+                "{bad}"
+            );
+        }
     }
 }

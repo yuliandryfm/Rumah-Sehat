@@ -186,6 +186,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/email-change-confirmations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Menukar token tautan ubah email (US-105 AC4c, AC4d). Hanya pemilik akun yang sedang masuk di aplikasi pasien:
+         *     token akun lain, kedaluwarsa (24 jam), sudah dipakai, digantikan pengajuan baru, atau berbentuk salah dijawab
+         *     `409` `3130` yang sama dan email tidak berubah. Diterima = email diganti di latar belakang (`processing`); sesi lain
+         *     diakhiri dan email lama diberi tahu. Pantau dengan `GET /patient/v1/email-change-requests/latest`.
+         */
+        post: operations["email_change_confirmation_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/email-change-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mengajukan email baru (US-105 AC4, AC4a, AC4b, AC4e). Menuntut autentikasi dalam 5 menit terakhir: bila tidak,
+         *     `401` `2008` dan aplikasi memicu masuk ulang `max_age=0` (kode WhatsApp diminta lagi) lalu mengirim ulang.
+         *     Tautan sekali pakai berlaku 24 jam dikirim ke email baru; email lama tetap dipakai sampai tautan dibuka, dan
+         *     pengajuan baru membatalkan tautan sebelumnya. Bila email baru sudah dipakai akun lain, respons sama persis (`202`
+         *     `awaiting_confirmation`), pemegang alamat menerima pemberitahuan, dan email akun tidak berubah. Respons ditahan
+         *     sampai 900 ms sejak permintaan diterima (UP-73).
+         */
+        post: operations["email_change_request_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/email-change-requests/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Keadaan pengajuan ubah email terakhir akun pemanggil (US-105 AC4c; KEPUTUSAN-1530 sub-butir 2): `failed` berarti
+         *     email tidak berganti (mis. alamat keburu dipakai akun lain) dan pasien diminta mengajukan ulang. Alamat email tidak
+         *     ikut dijawab.
+         */
+        get: operations["email_change_request_latest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/email-verifications": {
         parameters: {
             query?: never;
@@ -494,6 +561,47 @@ export interface components {
             body: string;
             /** @description Kategori: layanan, pembayaran, akun, atau lainnya. */
             category: components["schemas"]["Category"];
+        };
+        /** @description Bentuk dokumentasi respons pengajuan dan penukaran ubah email diterima (202). */
+        EmailChangeAcceptedEnvelope: {
+            data: components["schemas"]["EmailChangeStatusDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Penukaran token tautan ubah email (US-105 AC4c, AC4d). */
+        EmailChangeConfirmationRequest: {
+            /**
+             * @description Token dari fragmen tautan email (`#t=<token>`), base64url 43 karakter.
+             * @example q3Yd0p9m2bH7xT1cV8sK4nR6wE5aZ0jL2uF9gP3oQ1i
+             */
+            token: string;
+        };
+        /** @description Pengajuan email baru (US-105 AC4). */
+        EmailChangeRequest: {
+            /**
+             * @description Email baru. Huruf besar/kecil tidak dibedakan; tidak boleh sama dengan email sekarang.
+             * @example pasien.baru@example.com
+             */
+            new_email: string;
+        };
+        /**
+         * @description Keadaan pengajuan ubah email.
+         * @enum {string}
+         */
+        EmailChangeStateDto: "none" | "awaiting_confirmation" | "expired" | "processing" | "completed" | "failed";
+        /** @description Keadaan pengajuan ubah email terakhir. */
+        EmailChangeStatusDto: {
+            /**
+             * Format: date-time
+             * @description Batas tautan berlaku (RFC 3339); hanya untuk `awaiting_confirmation`, selain itu `null`.
+             */
+            expires_at?: string | null;
+            /** @description Keadaan. */
+            state: components["schemas"]["EmailChangeStateDto"];
+        };
+        /** @description Bentuk dokumentasi respons keadaan ubah email (200). */
+        EmailChangeStatusEnvelope: {
+            data: components["schemas"]["EmailChangeStatusDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Objek kosong: `data` pada respons galat. */
         EmptyData: Record<string, never>;
@@ -1725,6 +1833,227 @@ export interface operations {
                 };
             };
             /** @description Belum ada versi teks yang berlaku atau layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    email_change_confirmation_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailChangeConfirmationRequest"];
+            };
+        };
+        responses: {
+            /** @description Diterima: email sedang diganti (`processing`). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailChangeAcceptedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tautan tidak berlaku (3130): kedaluwarsa, sudah dipakai, digantikan, milik akun lain, atau berbentuk salah. Ajukan ulang. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan tidak lengkap atau bertipe salah (1001). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Lebih dari batas per alamat IP (1006). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia; coba lagi. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    email_change_request_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Diterima: periksa email baru (sama untuk alamat bebas dan alamat yang sudah dipakai). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailChangeAcceptedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau autentikasi terakhir lebih dari 5 menit lalu (2008: masuk ulang lalu kirim ulang). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Format email tidak valid, atau sama dengan email akun sekarang (1001, field `new_email`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Lebih dari batas per alamat IP (1006). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia; coba lagi. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    email_change_request_latest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Keadaan pengajuan terakhir (`none` bila belum pernah). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailChangeStatusEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;

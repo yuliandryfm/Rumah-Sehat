@@ -83,6 +83,10 @@ pub struct PatientRegistrationGuard {
     pub register_limiter: DistributedLimiter,
     /// Batas laju kirim ulang verifikasi: lebih dari batas per sumber dijawab `1006` (AC2b).
     pub resend_limiter: DistributedLimiter,
+    /// Batas laju pengajuan ubah email pasien per alamat IP (`1006`, US-105 AC4, KEPUTUSAN-192; F1-T57).
+    pub email_change_limiter: DistributedLimiter,
+    /// Batas laju penukaran token ubah email per alamat IP (`1006`, F1-T57).
+    pub email_change_confirm_limiter: DistributedLimiter,
     /// Waktu respons minimum (900 ms sejak permintaan diterima, AC3, KEPUTUSAN-201 butir 3).
     pub min_response: Duration,
     /// Kuota email per alamat tujuan (Valkey); `None` bila belum dipasang.
@@ -112,6 +116,16 @@ impl PatientRegistrationGuard {
             ),
             resend_limiter: DistributedLimiter::new(
                 "/patient/v1/email-verifications",
+                settings,
+                valkey.clone(),
+            ),
+            email_change_limiter: DistributedLimiter::new(
+                "/patient/v1/email-change-requests",
+                settings,
+                valkey.clone(),
+            ),
+            email_change_confirm_limiter: DistributedLimiter::new(
+                "/patient/v1/email-change-confirmations",
                 settings,
                 valkey,
             ),

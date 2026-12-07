@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.email AS account_email, r.new_email AS \"new_email?\"\n             FROM app.email_change_confirmation c\n             JOIN app.email_change_request r ON r.id = c.request_id\n             JOIN app.account a ON a.id = c.account_id\n            WHERE c.id = $1 AND a.idp_realm = 'pasien' AND a.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "new_email?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "email_change_request",
+            "name": "new_email"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "5511886a177843234680e335f67b9de89d94dfae85135d5b50caeb56c5dabac0"
+}

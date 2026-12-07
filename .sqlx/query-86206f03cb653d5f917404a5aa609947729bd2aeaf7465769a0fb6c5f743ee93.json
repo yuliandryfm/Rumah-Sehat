@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT keep_session_id FROM app.email_change_confirmation WHERE intent_id = $1 AND account_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "keep_session_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "email_change_confirmation",
+            "name": "keep_session_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "86206f03cb653d5f917404a5aa609947729bd2aeaf7465769a0fb6c5f743ee93"
+}

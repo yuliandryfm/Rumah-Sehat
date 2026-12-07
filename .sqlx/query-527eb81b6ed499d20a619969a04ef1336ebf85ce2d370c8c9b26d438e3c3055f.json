@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id FROM app.email_change_request r\n            WHERE r.created_at < $1\n              AND NOT EXISTS (\n                SELECT 1 FROM app.email_change_confirmation c\n                  JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = c.intent_id\n                 WHERE c.request_id = r.id AND s.status = 'pending')\n              AND NOT EXISTS (\n                SELECT 1 FROM app.email_change_confirmation c\n                  JOIN app.idp_provisioning_intent i\n                    ON i.origin_intent_id = c.intent_id AND i.operation = 'end_other_sessions'\n                  JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id\n                 WHERE c.request_id = r.id AND s.status = 'pending')\n            ORDER BY r.created_at\n            LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "email_change_request",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "527eb81b6ed499d20a619969a04ef1336ebf85ce2d370c8c9b26d438e3c3055f"
+}

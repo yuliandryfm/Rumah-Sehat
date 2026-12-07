@@ -46,6 +46,9 @@ mod corporate_hr_repo;
 mod corporate_hr_service;
 mod domain;
 mod email;
+mod email_change;
+mod email_change_http;
+mod email_change_repo;
 mod error;
 mod http;
 mod idp_config;
@@ -91,5 +94,5 @@ pub(crate) fn backoffice_profile_router() -> PolicyRouter<AppState> {
 /// Rute API pasien tanpa login modul ini (`openapi/pasien.json`): pendaftaran dan kirim ulang verifikasi,
 /// masing-masing dengan kebijakannya (KEPUTUSAN-127).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
-    http::router()
+    http::router().merge(email_change_http::router())
 }

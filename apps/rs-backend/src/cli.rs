@@ -438,6 +438,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let notification = config.notice_email.clone();
     let recovery_notice_email = config.notice_email.clone();
     let recovery_cancel_url = config.corporate_recovery_cancel_url.clone();
+    let email_change_notices = config.email_change_notices.clone();
     let recovery_timings = config.corporate_recovery_timings;
     let corporate_notification = config.notice_email.clone();
     let expiry = config.registration_expiry;
@@ -480,10 +481,16 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         // akun yang sama dengan pengambil event. Sakelar tulis reset TIDAK dipasang di sini (catatan review gate-1,
         // KEPUTUSAN-1190): prasyarat email pemilik sudah ditegakkan sejak A32-T14 B8a, tetapi pemasangan sakelar
         // menunggu keputusan TD-371.
+        // Bukti A4 ubah email pasien (ADR-030 amandemen 2026-12-07): event LOGIN dibaca dengan klien pembaca event yang
+        // sama dengan pengambil (`view-events`), bukan klien `manage-users`.
+        let login_events = Arc::clone(&client);
         let (idp, idp_admin) =
             match idp_worker(&idp_config, &directory_url, Arc::clone(&clock)).await {
                 Ok(Some((w, admin))) => (
-                    Some(w.with_revocations(Arc::clone(&directory))),
+                    Some(
+                        w.with_revocations(Arc::clone(&directory))
+                            .with_login_events(login_events),
+                    ),
                     Some(admin),
                 ),
                 Ok(None) => (None, None),
@@ -555,7 +562,14 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 return;
             };
             loop {
-                match notice_worker(Some(&cfg), &notice_pool_url, Arc::clone(&notice_clock)).await {
+                match notice_worker(
+                    Some(&cfg),
+                    &notice_pool_url,
+                    Arc::clone(&notice_clock),
+                    email_change_notices.clone(),
+                )
+                .await
+                {
                     Ok(Some((jobs, settings))) => {
                         crate::modules::identity::api::run_notice_jobs(jobs, settings).await;
                         return;
@@ -692,6 +706,7 @@ async fn notice_worker(
     notice: Option<&crate::config::NoticeEmailConfig>,
     database_url: &Sensitive<String>,
     clock: Arc<dyn Clock>,
+    email_change: crate::modules::identity::api::EmailChangeNoticeSettings,
 ) -> Result<
     Option<(
         Arc<crate::modules::identity::api::NoticeJobs>,
@@ -718,7 +733,7 @@ async fn notice_worker(
         notice.from_header(),
         Arc::clone(&clock),
     ));
-    let jobs = Arc::new(NoticeJobs::new(pool, sender, clock));
+    let jobs = Arc::new(NoticeJobs::new(pool, sender, clock).with_email_change(email_change));
     let settings = NoticeJobSettings {
         poll_interval: Duration::from_secs(2),
         lease: time::Duration::seconds(60),

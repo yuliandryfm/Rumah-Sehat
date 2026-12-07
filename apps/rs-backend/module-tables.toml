@@ -14,6 +14,8 @@ tables = [
   "idp_provisioning_intent", "idp_provisioning_intent_status_event", "idp_provisioning_intent_state",
   # A32-T14 B5b (KEPUTUSAN-1191, TD-259): tiket penerimaan batas harian reset faktor WhatsApp lapis IdP.
   "idp_wa_reset_admission", "idp_phone_pending",
+  # US-105 AC4 / F1-T57 (ADR-030 amandemen 2026-12-07, KEPUTUSAN-1530): ubah email pasien lewat tautan.
+  "email_change_request", "email_change_token", "email_change_confirmation", "email_change_notice",
 ]
 
 [modules.profile]

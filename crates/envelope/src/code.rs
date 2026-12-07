@@ -340,6 +340,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Grup sudah diubah. Muat ulang lalu ulangi",
     );
+    /// Tautan ubah email pasien tidak berlaku: kedaluwarsa, sudah dipakai, digantikan permintaan baru, milik akun lain,
+    /// atau berbentuk salah; satu kode seragam (US-105 AC4c, KEPUTUSAN-187; F1-T57, ADR-030 amandemen 2026-12-07).
+    pub const EMAIL_CHANGE_LINK_INVALID: ResponseCode = ResponseCode::new(
+        "3130",
+        StatusCode::CONFLICT,
+        "Tautan ubah email tidak berlaku. Ajukan ulang perubahan email",
+    );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
         StatusCode::CONFLICT,
@@ -419,7 +426,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 40] = [
+    pub const MODULE: [ResponseCode; 41] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -449,6 +456,7 @@ pub mod codes {
         CORPORATE_PARTICIPANT_VERSION_CONFLICT,
         CORPORATE_PARTICIPANT_GROUP_NAME_DUPLICATE,
         CORPORATE_PARTICIPANT_GROUP_VERSION_CONFLICT,
+        EMAIL_CHANGE_LINK_INVALID,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,

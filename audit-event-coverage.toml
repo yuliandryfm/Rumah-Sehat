@@ -16,7 +16,8 @@
 # e05_events: apps/rs-backend/tests/platform_files_download.rs (idem)
 # assert_corporate_events_clean: apps/rs-backend/tests/audit_support/mod.rs (F1-T109: kelengkapan + tenant perusahaan +
 # tanpa nilai mentah/URL/kunci objek/email/deret digit NIB-NPWP-NIK untuk event korporat)
-checkers = ["assert_event_complete", "assert_events_complete", "audit_events", "audit_events_for_object", "e05_events", "assert_corporate_events_clean"]
+# assert_email_change_events_complete: apps/rs-backend/tests/identity_email_change.rs (US-105 AC4 / F1-T57)
+checkers = ["assert_event_complete", "assert_events_complete", "audit_events", "audit_events_for_object", "e05_events", "assert_corporate_events_clean", "assert_email_change_events_complete"]
 
 # E-05 hasil gagal atas penerima layanan milik pasien lain (F1-T38, KU-03).
 [[emitter]]
@@ -89,6 +90,16 @@ tests = [
   "apps/rs-backend/tests/identity_registration.rs::registration_creates_pending_account_owner_recipient_consent_intent_and_complete_audit",
   "apps/rs-backend/tests/identity_registration.rs::registered_email_is_indistinguishable_changes_nothing_and_is_audited_as_failure",
   "apps/rs-backend/tests/identity_keycloak_events.rs::first_patient_login_activates_pending_patient_account",
+]
+
+# E-04 ubah email pasien (US-105 AC4 / F1-T57, ADR-030 amandemen 2026-12-07): pengajuan, penukaran tautan, dan
+# penolakan penukaran (tanpa alamat, token, atau hash). Hasil job `idp_update_email` dicatat idp_worker.rs.
+[[emitter]]
+file = "apps/rs-backend/src/modules/identity/email_change.rs"
+codes = ["E04"]
+tests = [
+  "apps/rs-backend/tests/identity_email_change.rs::email_change_round_trip_changes_keycloak_and_app_and_notifies_old_email",
+  "apps/rs-backend/tests/identity_email_change.rs::invalid_links_are_refused_uniformly_without_effect",
 ]
 
 # E-16 pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari: akun, pasien, penerima layanan dihapus lunak

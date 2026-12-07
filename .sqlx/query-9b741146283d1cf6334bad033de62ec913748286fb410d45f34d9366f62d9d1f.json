@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.account SET email = $2, updated_at = now() WHERE id = $1 AND idp_realm = 'pasien' AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9b741146283d1cf6334bad033de62ec913748286fb410d45f34d9366f62d9d1f"
+}

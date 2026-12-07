@@ -592,7 +592,8 @@ mod tests {
         // 4 identitas (US-106) + 6 profil dan alamat (US-105) + 1 teks persetujuan tanpa login (US-104)
         // + 2 pendaftaran dan kirim ulang verifikasi tanpa login (US-101) + 1 konfirmasi data diri (US-101 AC1d)
         // + 4 tiket keluhan (US-1103: buat, daftar, detail, balas)
-        assert_eq!(entries.len(), 18);
+        // + 3 ubah email (US-105 AC4 / F1-T57: ajukan, tukar tautan, status pengajuan terakhir)
+        assert_eq!(entries.len(), 21);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

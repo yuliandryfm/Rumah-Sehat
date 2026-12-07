@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.new_email AS \"new_email?\",\n                  (r.delivery = 'link'\n                   AND r.created_at + interval '24 hours' > $2\n                   AND a.status = 'active' AND a.deleted_at IS NULL\n                   AND NOT EXISTS (SELECT 1 FROM app.email_change_request n\n                                    WHERE n.account_id = r.account_id\n                                      AND (n.created_at, n.id) > (r.created_at, r.id))\n                   AND NOT EXISTS (SELECT 1 FROM app.email_change_confirmation c WHERE c.request_id = r.id))\n                  AS \"sendable!\"\n             FROM app.email_change_request r\n             JOIN app.account a ON a.id = r.account_id\n            WHERE r.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "new_email?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "email_change_request",
+            "name": "new_email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sendable!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "0aa0dd1a5f33efb7ab2f2df0eb161e96cff3f1dca57685cb05849bb82a3c2a04"
+}

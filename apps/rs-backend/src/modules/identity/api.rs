@@ -54,10 +54,12 @@ pub use super::idp_config::{
     IdpSecretError, IdpWorkerConfig, load_idp_credentials,
 };
 pub use super::idp_domain::{
-    HR_ACTIVATION_ACTIONS, HR_ACTIVATION_LIFESPAN_SECONDS, INTENT_ATTRIBUTE, IdpJobKind,
-    IntentPurpose, IntentStatus, KcUserFacts, PAYLOAD_INTENT_KEY, RECOVERY_CODES_CREDENTIAL,
-    Refusal, ResetPending, WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE, WA_REENROLL_ACTIONS,
-    WA_REENROLL_LIFESPAN_SECONDS, WA_RESET_PENDING_ATTRIBUTE,
+    EMAIL_CHANGE_RETENTION, EMAIL_CHANGE_SESSIONS_PER_JOB, HR_ACTIVATION_ACTIONS,
+    HR_ACTIVATION_LIFESPAN_SECONDS, INTENT_ATTRIBUTE, IdpJobKind, IntentPurpose, IntentStatus,
+    KcUserFacts, PAYLOAD_INTENT_KEY, RECOVERY_CODES_CREDENTIAL, Refusal, ResetPending,
+    WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE, WA_RECOVERY_EMAIL_COOL_OFF,
+    WA_REENROLL_ACTIONS, WA_REENROLL_LIFESPAN_SECONDS, WA_RESET_PENDING_ATTRIBUTE,
+    wa_recovery_cooling_off,
 };
 pub use super::idp_repo::RepoError as IntentRepoError;
 pub use super::idp_service::{
@@ -65,16 +67,18 @@ pub use super::idp_service::{
     PendingAccount, PendingAccountRequest, record_intent, register_pending_account,
 };
 pub use super::idp_worker::{
-    IdpWorker, InvalidIdpWorkerConfig, LOG_RESET_LOST_UPDATE, LOG_WA_BUFFER_OPENER_MISSING,
-    LOG_WA_REENROLL_WRITES_UNAVAILABLE, LOG_WA_RESET_DAILY_LIMIT, LOG_WA_RESET_SESSIONS_REMAINING,
-    LOG_WA_RESET_WRITES_UNAVAILABLE, PHONE_PURGE_BATCH, PROVISIONING_FAILED_REASON,
-    ResetWriteSettings, SESSIONS_REMAINING_ALERT_ATTEMPT, idp_job_types, run_idp_worker,
+    EMAIL_CHANGE_SWEEP_BATCH, IdpWorker, InvalidIdpWorkerConfig, LOG_CONTACT_CHANGE_LOST_UPDATE,
+    LOG_CONTACT_CHANGE_PROOF_UNAVAILABLE, LOG_CONTACT_CHANGE_SETTLE_DEFERRED,
+    LOG_RESET_LOST_UPDATE, LOG_WA_BUFFER_OPENER_MISSING, LOG_WA_REENROLL_WRITES_UNAVAILABLE,
+    LOG_WA_RESET_DAILY_LIMIT, LOG_WA_RESET_SESSIONS_REMAINING, LOG_WA_RESET_WRITES_UNAVAILABLE,
+    PHONE_PURGE_BATCH, PROVISIONING_FAILED_REASON, ResetWriteSettings,
+    SESSIONS_REMAINING_ALERT_ATTEMPT, idp_job_types, run_idp_worker, sweep_email_change_once,
 };
 pub use super::idp_worker_client::{
-    BruteForceStatus, CreateOutcome, HTTP_SENDS_PER_ADMIN_CALL, IdpAdminCalls, IdpUserAdmin,
-    KcCredentialRef, KcUserSnapshot, LEASE_MARGIN_SECS, MAX_ADMIN_CALLS_PER_JOB,
+    BruteForceStatus, CreateOutcome, EMAIL_BODY_KEYS, HTTP_SENDS_PER_ADMIN_CALL, IdpAdminCalls,
+    IdpUserAdmin, KcCredentialRef, KcUserSnapshot, LEASE_MARGIN_SECS, MAX_ADMIN_CALLS_PER_JOB,
     MAX_IN_JOB_WAIT_SECS, RESET_BODY_KEYS, RESET_DIFF_VOLATILE_KEYS, RESET_FORBIDDEN_ATTRIBUTES,
-    RESET_REMOVED_ATTRIBUTES, ResetDrift,
+    RESET_REMOVED_ATTRIBUTES, ResetDrift, check_email_body,
 };
 pub use super::jobs::{
     LOGOUT_REVOCATION_TTL, MAX_PAGES_PER_ROUND, PAGE_SIZE_RANGE, PullError, PullOptions, Puller,
@@ -95,10 +99,19 @@ pub use super::service::{
 pub use super::email::{
     EMAIL_PATTERN, matches_email_pattern, normalize_email as normalize_patient_email,
 };
-pub use super::error::RegistrationError;
+pub use super::email_change::{
+    EmailChangeState, JOB_EMAIL_CHANGE_LINK, JOB_EMAIL_CHANGE_PENDING_NOTICE,
+    JOB_EMAIL_CHANGED_NOTICE, JOB_EMAIL_TAKEN_NOTICE, PATIENT_APP_CLIENT,
+    TOKEN_CHARS as EMAIL_CHANGE_TOKEN_CHARS, email_change_applied_at,
+    wa_recovery_blocked_by_email_change,
+};
+pub use super::error::{EmailChangeError, RegistrationError};
 pub use super::notice::{
-    EXISTS_BODY, EXISTS_SUBJECT, JOB_EXISTS_NOTICE, NoticeError, NoticeFuture, NoticeJobSettings,
-    NoticeJobs, NoticeSender, SesNoticeSender, exists_message, run_notice_jobs,
+    CHANGE_LINK_SUBJECT, EMAIL_CHANGE_PENDING_SUBJECT, EMAIL_CHANGED_SUBJECT, EMAIL_TAKEN_SUBJECT,
+    EXISTS_BODY, EXISTS_SUBJECT, EmailChangeLinkUrl, EmailChangeNoticeSettings,
+    InvalidEmailChangeLinkUrl, JOB_EXISTS_NOTICE, NoticeError, NoticeFuture, NoticeJobSettings,
+    NoticeJobs, NoticeSender, SesNoticeSender, SupportText, exists_message, mask_email,
+    run_notice_jobs, text_message,
 };
 pub use super::quota::{EmailQuota, NoticeKind};
 pub use super::rate::{

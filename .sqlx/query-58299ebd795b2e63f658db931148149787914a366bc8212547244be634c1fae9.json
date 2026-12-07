@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT max(e.created_at)\n                     FROM app.idp_provisioning_intent i\n                     JOIN app.idp_provisioning_intent_status_event e ON e.idp_provisioning_intent_id = i.id\n                    WHERE i.account_id = $1 AND i.operation = 'update_email'\n                      AND (e.to_status = 'succeeded'\n                           OR (e.to_status = 'failed'\n                               AND e.reason_code IN ('email_change_lost_update', 'email_change_account_conflict'))))\n                  AS \"applied_at?\",\n                  now() AS \"db_now!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "applied_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "db_now!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "58299ebd795b2e63f658db931148149787914a366bc8212547244be634c1fae9"
+}
