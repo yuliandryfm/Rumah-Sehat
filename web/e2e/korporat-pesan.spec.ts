@@ -236,6 +236,10 @@ test("PS-3: lokasi on-site + jumlah peserta menghasilkan ringkasan dengan rincia
 test("PS-4: konfirmasi menerbitkan pesanan berstatus Menunggu pembayaran dengan harga terkunci dan invoice IV-YYMMDD-XXXXXX berjatuh tempo 14 hari (WIB); daftar /pesanan memuatnya (US-1906 AC2, AC4, AB-81, KEPUTUSAN-1320/1322)", async () => {
   const sebelum = tanggalWib(new Date());
   await halamanA.getByRole("button", { name: TOMBOL_KONFIRMASI }).click();
+  // Pesanan baru membuka layar KR-24 (CR-047 Paket 5b, TD-382; isinya diuji korporat-tagihan.spec.ts TG-1), lalu detail.
+  await halamanA.waitForURL(/\/pesanan\/[0-9a-f-]{36}\/dibuat$/);
+  await expect(halamanA.getByRole("heading", { level: 1, name: "Pesanan dibuat dan invoice terbit" })).toBeVisible();
+  await halamanA.getByRole("link", { name: "Lihat detail pesanan" }).click();
   await halamanA.waitForURL(/\/pesanan\/[0-9a-f-]{36}$/);
   idPesanan = new URL(halamanA.url()).pathname.split("/").pop() ?? "";
   expect(idPesanan).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/);

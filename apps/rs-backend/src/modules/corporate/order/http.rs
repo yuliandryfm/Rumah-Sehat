@@ -148,7 +148,7 @@ async fn get_order(
 ) -> Response {
     let r = async {
         let id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
-        let v = service::detail(state.pool(), &scope, id).await?;
+        let v = service::detail(state.pool(), state.clock(), &scope, id).await?;
         CorporateOrderDetailDto::from_view(v)
     }
     .await;
@@ -261,7 +261,7 @@ async fn confirm_order(
         )
         .await?;
         let created = matches!(outcome, ConfirmOutcome::Created(_));
-        let v = service::detail(state.pool(), &scope, outcome.order_id()).await?;
+        let v = service::detail(state.pool(), state.clock(), &scope, outcome.order_id()).await?;
         Ok::<_, CorporateError>((created, CorporateOrderDetailDto::from_view(v)?))
     }
     .await;

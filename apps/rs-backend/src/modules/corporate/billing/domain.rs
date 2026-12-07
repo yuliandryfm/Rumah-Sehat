@@ -167,6 +167,22 @@ pub(in crate::modules::corporate) fn due_date(issue_date: Date, term_days: u16) 
     issue_date.checked_add(Duration::days(i64::from(term_days)))
 }
 
+/// Status invoice yang dilihat pengguna (US-1909 AC5, UP-80; KEPUTUSAN-1371): invoice Terbit yang jatuh temponya sudah
+/// lewat (`today` WIB sesudah `due_date`, karena jatuh tempo berlaku sampai akhir hari itu WIB, KEPUTUSAN-1322) dibaca
+/// "Lewat jatuh tempo". Diturunkan saat dibaca dari jam server, tidak ditulis ke riwayat status: akibat lewat jatuh
+/// tempo bagi pesanan `[TIDAK DIKETAHUI]` (PT-63, TD-470), jadi tidak ada job atau transisi yang dikarang. Status lain
+/// apa adanya.
+pub(in crate::modules::corporate) fn effective_status(
+    stored: InvoiceStatus,
+    due_date: Date,
+    today: Date,
+) -> InvoiceStatus {
+    match stored {
+        InvoiceStatus::Issued if today > due_date => InvoiceStatus::Overdue,
+        s => s,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,6 +274,41 @@ mod tests {
         assert_eq!(tail.len(), 6);
         assert!(tail.bytes().all(|b| ALPHABET.contains(&b)));
         assert!(!tail.contains(['I', 'L', 'O', 'U']));
+    }
+
+    // trace: US-1909 AC5 (UP-80 "Lewat jatuh tempo"), KEPUTUSAN-1322 (berlaku sampai akhir hari jatuh tempo WIB),
+    // KEPUTUSAN-1371 (diturunkan saat dibaca)
+    #[test]
+    fn issued_invoice_reads_as_overdue_only_after_the_due_day_ends() {
+        use InvoiceStatus as S;
+        let due = date!(2026 - 12 - 20);
+        assert_eq!(
+            effective_status(S::Issued, due, date!(2026 - 12 - 06)),
+            S::Issued
+        );
+        assert_eq!(effective_status(S::Issued, due, due), S::Issued);
+        assert_eq!(
+            effective_status(S::Issued, due, date!(2026 - 12 - 21)),
+            S::Overdue
+        );
+        // 23:59 WIB hari jatuh tempo masih Terbit; 00:00 WIB hari berikutnya Lewat jatuh tempo.
+        assert_eq!(
+            effective_status(
+                S::Issued,
+                due,
+                wib_date(datetime!(2026-12-20 16:59:59.999 UTC))
+            ),
+            S::Issued
+        );
+        assert_eq!(
+            effective_status(S::Issued, due, wib_date(datetime!(2026-12-20 17:00:00 UTC))),
+            S::Overdue
+        );
+        // Lunas, Dibatalkan, dan Lewat jatuh tempo yang tersimpan tidak pernah berubah karena tanggal.
+        for s in [S::Paid, S::Cancelled, S::Overdue] {
+            assert_eq!(effective_status(s, due, date!(2027 - 06 - 01)), s, "{s:?}");
+            assert_eq!(effective_status(s, due, date!(2026 - 12 - 01)), s, "{s:?}");
+        }
     }
 
     // trace: KEPUTUSAN-1322 ([USER] 2026-12-06 Q2 = A: 14 hari kalender dari tanggal terbit WIB), PB-25

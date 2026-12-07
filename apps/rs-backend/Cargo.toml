@@ -18,6 +18,7 @@ observability = { path = "../../crates/observability" }
 audit = { path = "../../crates/audit" }
 audit-store = { path = "../../crates/audit-store" }
 csv-safe = { path = "../../crates/csv-safe" }
+pdf-text = { path = "../../crates/pdf-text" }
 # Normalisasi nomor HP (US-105 AC1a, ADR-032 butir 6, A32-T12).
 phone-id = { path = "../../crates/phone-id" }
 platform-jobs = { path = "../../crates/platform-jobs" }

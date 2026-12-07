@@ -1,0 +1,224 @@
+"use client";
+
+import { Alert, Badge, Button, Card } from "@rs/ui";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { buatKlienInvoice, type AlasanBatal, type Gagal, type InvoiceKorporat, type KlienInvoice } from "../../lib/invoice/klien.ts";
+import { ALASAN_BATAL, dapatDiganti, labelStatusInvoice } from "../../lib/invoice/model.ts";
+import { formatRupiah } from "../../lib/katalog/model.ts";
+import { formatTanggal } from "../../lib/verifikasi/model.ts";
+import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
+
+export interface DaftarInvoiceKorporatProps {
+  readonly csrfToken: string;
+  /** Hanya untuk test. */
+  readonly klien?: KlienInvoice;
+}
+
+/**
+ * Invoice B2B untuk Keuangan (CR-047 Paket 5b, TD-441; US-1909 AC2, AC5): semua perusahaan, terbaru dulu, dengan status
+ * UP-80 (Terbit yang melewati jatuh tempo tampil "Lewat jatuh tempo"). Invoice Terbit atau Lewat jatuh tempo dapat
+ * dibatalkan dan diganti dalam satu langkah dengan kode alasan (KEPUTUSAN-1326; label DRAF, TD-472): invoice lama tetap
+ * tersimpan berstatus Dibatalkan, pengganti merujuknya, nominal dari harga terkunci yang sama. NPWP, alamat, dan
+ * rekening tidak tampil di daftar. Otorisasi (hanya Keuangan) tetap di API Rust.
+ */
+export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorporatProps) {
+  const api = useMemo(() => klien ?? buatKlienInvoice(csrfToken), [klien, csrfToken]);
+  const idAlasan = useId();
+  const [item, setItem] = useState<readonly InvoiceKorporat[] | null>(null);
+  const [berikut, setBerikut] = useState<string | null>(null);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [pilihan, setPilihan] = useState<InvoiceKorporat | null>(null);
+  const [alasan, setAlasan] = useState<AlasanBatal | "">("");
+  const [galatAlasan, setGalatAlasan] = useState<string | null>(null);
+  const [galatAksi, setGalatAksi] = useState<Gagal | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const pemicu = useRef<HTMLButtonElement | null>(null);
+
+  const muat = useCallback(
+    async (cursor?: string): Promise<void> => {
+      const h = await api.daftar(cursor);
+      if (!h.ok) {
+        setGalat(h);
+        return;
+      }
+      setGalat(null);
+      setItem((lama) => (cursor === undefined ? h.data.items : [...(lama ?? []), ...h.data.items]));
+      setBerikut(h.data.hasMore ? h.data.nextCursor : null);
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  const buka = (i: InvoiceKorporat, tombol: HTMLButtonElement): void => {
+    pemicu.current = tombol;
+    setPilihan(i);
+    setAlasan("");
+    setGalatAlasan(null);
+    setGalatAksi(null);
+    setInfo(null);
+  };
+
+  const tutup = (): void => {
+    setPilihan(null);
+    pemicu.current?.focus();
+  };
+
+  const kirim = async (): Promise<void> => {
+    if (pilihan === null || sibuk) return;
+    if (alasan === "") {
+      setGalatAlasan("Pilih alasan pembatalan.");
+      return;
+    }
+    setSibuk(true);
+    setGalatAksi(null);
+    const h = await api.ganti(pilihan.b2b_invoice_id, alasan);
+    setSibuk(false);
+    if (!h.ok) {
+      setGalatAksi(h);
+      return;
+    }
+    setInfo(`Invoice ${pilihan.invoice_number} dibatalkan. Invoice pengganti ${h.data.invoice_number} terbit dan dikirim ke HR perusahaan.`);
+    setPilihan(null);
+    await muat();
+  };
+
+  return (
+    <>
+      <h1>Invoice korporat</h1>
+      <p className="bo-bantu">
+        Invoice B2B semua perusahaan, terbaru di atas. Koreksi invoice berupa pembatalan dan invoice pengganti; invoice lama tetap tersimpan berstatus
+        Dibatalkan. Tanggal dalam WIB.
+      </p>
+      {info === null ? null : (
+        <Alert variant="success" title="Invoice pengganti terbit">
+          {info}
+        </Alert>
+      )}
+      {galat === null ? null : (
+        <Alert variant="danger" title="Daftar invoice gagal dimuat">
+          {galat.pesan}
+        </Alert>
+      )}
+      {pilihan === null ? null : (
+        <KonfirmasiAksi
+          judul={`Batalkan invoice ${pilihan.invoice_number} dan terbitkan pengganti`}
+          labelAksi="Batalkan dan terbitkan pengganti"
+          sibuk={sibuk}
+          onBatal={tutup}
+          onKirim={() => void kirim()}
+        >
+          <p>
+            {pilihan.company_legal_name}: {pilihan.service_name}, {formatRupiah(pilihan.total_idr)}. Nominal pengganti sama dengan harga terkunci pesanan; data
+            perusahaan dan rekening tujuan disalin ulang saat ini, jatuh tempo dihitung dari tanggal terbit pengganti.
+          </p>
+          <div className="rs-field">
+            <label className="rs-field__label" htmlFor={idAlasan}>
+              Alasan pembatalan
+            </label>
+            <select
+              id={idAlasan}
+              className="rs-field__input"
+              value={alasan}
+              aria-invalid={galatAlasan === null ? undefined : true}
+              {...(galatAlasan === null ? {} : { "aria-describedby": `${idAlasan}-galat` })}
+              onChange={(e) => {
+                setAlasan(e.target.value as AlasanBatal | "");
+                setGalatAlasan(null);
+              }}
+            >
+              <option value="">Pilih alasan</option>
+              {ALASAN_BATAL.map((a) => (
+                <option key={a.kode} value={a.kode}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+            {galatAlasan === null ? null : (
+              <p className="rs-field__error" id={`${idAlasan}-galat`}>
+                {galatAlasan}
+              </p>
+            )}
+          </div>
+          {galatAksi === null ? null : (
+            <Alert variant="danger" title="Invoice tidak dapat diganti">
+              {galatAksi.pesan}
+            </Alert>
+          )}
+        </KonfirmasiAksi>
+      )}
+      {item === null && galat === null ? (
+        <Card loading aria-label="Memuat invoice" />
+      ) : item !== null && item.length === 0 ? (
+        <Card>
+          <h2>Belum ada invoice</h2>
+          <p>Invoice terbit saat HR perusahaan mengonfirmasi pesanan.</p>
+        </Card>
+      ) : item === null ? null : (
+        <div className="bo-tabel-bungkus">
+          <table className="bo-tabel">
+            <caption className="bo-sr">Invoice B2B semua perusahaan</caption>
+            <thead>
+              <tr>
+                <th scope="col">Nomor invoice</th>
+                <th scope="col">Perusahaan</th>
+                <th scope="col">Paket</th>
+                <th scope="col">Terbit</th>
+                <th scope="col">Jatuh tempo</th>
+                <th scope="col">Total</th>
+                <th scope="col">Status</th>
+                <th scope="col">Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {item.map((i) => {
+                const s = labelStatusInvoice(i.status);
+                return (
+                  <tr key={i.b2b_invoice_id}>
+                    <th scope="row">
+                      {i.invoice_number}
+                      {i.replaces_invoice_number === null || i.replaces_invoice_number === undefined ? null : (
+                        <span className="bo-kecil"> (pengganti {i.replaces_invoice_number})</span>
+                      )}
+                    </th>
+                    <td>{i.company_legal_name}</td>
+                    <td>{i.service_name}</td>
+                    <td>{formatTanggal(i.issue_date)}</td>
+                    <td>{formatTanggal(i.due_date)}</td>
+                    <td>{formatRupiah(i.total_idr)}</td>
+                    <td>
+                      <Badge tone={s.tone}>{s.label}</Badge>
+                    </td>
+                    <td>
+                      {dapatDiganti(i.status) ? (
+                        <Button
+                          variant="secondary"
+                          aria-label={`Batalkan dan ganti invoice ${i.invoice_number}`}
+                          onClick={(e) => {
+                            buka(i, e.currentTarget);
+                          }}
+                        >
+                          Batalkan dan ganti
+                        </Button>
+                      ) : (
+                        "-"
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {berikut === null ? null : (
+            <Button variant="secondary" onClick={() => void muat(berikut)}>
+              Muat lebih banyak
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}

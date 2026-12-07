@@ -45,13 +45,13 @@ describe("KerangkaKorporat", () => {
       "Beranda",
       "Pesanan",
       "Peserta (segera hadir)",
-      "Tagihan (segera hadir)",
+      "Tagihan",
       "Tim HR",
     ]);
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Beranda", "Pesanan", "Tim HR"]);
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Beranda", "Pesanan", "Tagihan", "Tim HR"]);
     expect(within(nav).getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBeNull();
-    for (const nama of ["Peserta", "Tagihan"]) {
+    for (const nama of ["Peserta"]) {
       const el = within(nav).getByText(new RegExp(`^${nama}`)).closest(".kp-nonaktif");
       expect(el).not.toBeNull();
       expect(el?.hasAttribute("aria-disabled")).toBe(false);

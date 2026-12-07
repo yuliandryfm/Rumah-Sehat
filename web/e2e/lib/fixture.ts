@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { E2E } from "./lingkungan.ts";
 import { akunBaru, type Akun } from "./mfa.ts";
 
-export type SubPeranAdmin = "verifier" | "content" | "customer_service";
+export type SubPeranAdmin = "verifier" | "content" | "customer_service" | "finance";
 
 /** Password sintetis acak yang memenuhi kebijakan password realm (panjang, campuran kelas karakter). */
 export function passwordAcak(): string {

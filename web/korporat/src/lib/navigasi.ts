@@ -19,7 +19,8 @@ export const MENU: readonly ItemMenu[] = [
   // Daftar dan detail pesanan (KR-25/KR-26, CR-047 Paket 2); /pesanan/{id} ikut aktif lewat awalan rute.
   { label: "Pesanan", href: "/pesanan" },
   { label: "Peserta" },
-  { label: "Tagihan" },
+  // Daftar dan detail invoice (KR-27/KR-28, CR-047 Paket 5b); /tagihan/{id} ikut aktif lewat awalan rute.
+  { label: "Tagihan", href: "/tagihan" },
   // Rute tetap /kelola-hr; hanya label dan judul yang berganti dari "Kelola HR".
   { label: "Tim HR", href: "/kelola-hr" },
 ];

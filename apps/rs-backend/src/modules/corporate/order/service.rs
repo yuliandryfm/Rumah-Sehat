@@ -12,12 +12,13 @@ use super::repo::{self, OrderActor, OrderRepoError, OrderRow, OrderStatusStore};
 use crate::modules::catalog::api::{
     self as catalog, CatalogError, OfferLabel, PackageKind, TaxTreatment,
 };
+use crate::modules::corporate::billing::domain::wib_date;
 use crate::modules::corporate::billing::service::{self as billing, CurrentInvoiceView};
 use crate::modules::corporate::domain::QueueCursor;
 use crate::modules::corporate::error::CorporateError;
 use authz::{CorporateClientStatus, CorporateScope, corporate_object};
 use envelope::{FieldError, Meta};
-use foundation::{CorrelationId, Uuid, new_id};
+use foundation::{Clock, CorrelationId, Uuid, new_id};
 use sqlx::{PgPool, Postgres, Transaction};
 use status_flow::{Step, TransitionError};
 use std::collections::HashMap;
@@ -193,6 +194,7 @@ pub(super) async fn list(
 /// Detail pesanan `order_id` milik perusahaan pemanggil. Tidak ada atau milik perusahaan lain = `NotFound` yang sama.
 pub(super) async fn detail(
     pool: &PgPool,
+    clock: &dyn Clock,
     scope: &CorporateScope,
     order_id: Uuid,
 ) -> Result<OrderDetailView, CorporateError> {
@@ -235,7 +237,8 @@ pub(super) async fn detail(
             })
         })
         .transpose()?;
-    let invoice = billing::current_invoice(pool, client_id, order_id).await?;
+    let invoice =
+        billing::current_invoice(pool, client_id, order_id, wib_date(clock.now())).await?;
     let labels = labels(pool, std::slice::from_ref(&row)).await?;
     let mut order = to_view(row, &labels)?;
     // Status dari riwayat yang sama dengan linimasa (review DBA C9): kepala detail dan langkah terakhir linimasa tidak

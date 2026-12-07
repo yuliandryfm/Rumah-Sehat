@@ -22,6 +22,7 @@ import {
   labelBarisPajak,
   labelLokasi,
   rutePesanan,
+  rutePesananDibuat,
   teksJumlahPeserta,
 } from "../../lib/pesanan/model.ts";
 
@@ -47,8 +48,8 @@ const arahkanBawaan = (url: string) => {
  * pesanan yang sama. Harga atau ketersediaan berubah (`3123`): ringkasan terbaru dimuat dan wajib disetujui ulang
  * (US-1906 AC4). Kotak centang syarat pemesanan wajib dicentang sebelum tombol konfirmasi aktif; teksnya masih dummy
  * (keputusan user B, KEPUTUSAN-1224) dan wajib diganti teks yang disetujui legal sebelum produksi (TD-381). Tombol
- * mengikuti brief "Konfirmasi pesanan dan terbitkan invoice"; invoice baru terbit di CR-047 Paket 5, sampai itu sukses
- * diarahkan ke detail pesanan (TD-382).
+ * mengikuti brief "Konfirmasi pesanan dan terbitkan invoice"; pesanan baru diarahkan ke layar KR-24 (CR-047 Paket 5b,
+ * TD-382), kiriman ulang yang mengembalikan pesanan yang sama ke detail pesanan.
  */
 export function FormPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, arahkan }: FormPesananProps) {
   const katalog = useMemo(() => klienKatalog ?? buatKlienKatalog(csrfToken), [klienKatalog, csrfToken]);
@@ -164,7 +165,9 @@ export function FormPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, ar
     setMemuat(true);
     const h = await api.konfirmasi(ringkasan, isianTerkirim);
     if (h.ok) {
-      pindah(rutePesanan(h.data.pesanan.corporate_order_id));
+      // Pesanan baru ke layar KR-24 (TD-382); kiriman ulang yang mengembalikan pesanan yang sama ke detail pesanan.
+      const id = h.data.pesanan.corporate_order_id;
+      pindah(h.data.baru ? rutePesananDibuat(id) : rutePesanan(id));
       return;
     }
     if (h.kode === KODE_RINGKASAN_BERUBAH || h.kode === KODE_RINGKASAN_SUDAH_DIPAKAI) {

@@ -54,6 +54,8 @@ pub enum CorporateError {
     IdempotencyConflict,
     /// Penagihan korporat belum aktif: rekening tujuan invoice belum dikonfigurasi (409 `3124`, KEPUTUSAN-1321).
     BillingInactive,
+    /// Invoice pengganti untuk perusahaan yang sudah dihapus lunak (409 `3125`, TD-443, KEPUTUSAN-1373).
+    InvoiceCompanyDeleted,
     /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
     StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
@@ -92,6 +94,7 @@ impl fmt::Display for CorporateError {
             Self::OrderQuoteChanged => f.write_str("ringkasan pesanan berubah"),
             Self::IdempotencyConflict => f.write_str("quote_id dipakai dengan isi berbeda"),
             Self::BillingInactive => f.write_str("penagihan korporat belum aktif"),
+            Self::InvoiceCompanyDeleted => f.write_str("perusahaan invoice sudah dihapus"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
@@ -127,6 +130,7 @@ impl ApiError for CorporateError {
             Self::OrderQuoteChanged => codes::CORPORATE_ORDER_QUOTE_CHANGED,
             Self::IdempotencyConflict => codes::IDEMPOTENCY_KEY_REUSED,
             Self::BillingInactive => codes::CORPORATE_BILLING_INACTIVE,
+            Self::InvoiceCompanyDeleted => codes::CORPORATE_INVOICE_COMPANY_DELETED,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
@@ -172,6 +176,7 @@ mod tests {
             (CorporateError::OrderQuoteChanged, "3123"),
             (CorporateError::IdempotencyConflict, "3006"),
             (CorporateError::BillingInactive, "3124"),
+            (CorporateError::InvoiceCompanyDeleted, "3125"),
             (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),

@@ -64,8 +64,8 @@ describe("ID korelasi dan kode referensi (KEPUTUSAN-172)", () => {
 describe("navigasi member area (K01 layar 9)", () => {
   test("lima menu (CR-039); hanya halaman yang ada yang menjadi tautan; fitur belum ada bukan tautan", () => {
     expect(MENU.map((i) => i.label)).toEqual(["Beranda", "Pesanan", "Peserta", "Tagihan", "Tim HR"]);
-    expect(MENU.filter((i) => i.href !== undefined).map((i) => i.href)).toEqual(["/", "/pesanan", "/kelola-hr"]);
-    expect(MENU.filter((i) => i.href === undefined).map((i) => i.label)).toEqual(["Peserta", "Tagihan"]);
+    expect(MENU.filter((i) => i.href !== undefined).map((i) => i.href)).toEqual(["/", "/pesanan", "/tagihan", "/kelola-hr"]);
+    expect(MENU.filter((i) => i.href === undefined).map((i) => i.label)).toEqual(["Peserta"]);
   });
 
   test("negatif: setiap tautan menu menunjuk rute yang punya berkas halaman", () => {
@@ -76,7 +76,7 @@ describe("navigasi member area (K01 layar 9)", () => {
       expect(existsSync(berkas), `${i.label} -> ${i.href}`).toBe(true);
     }
     // Item "segera hadir" tidak punya halaman: tautan ke sana akan menjadi 404.
-    for (const rute of ["peserta", "tagihan", "invoice"]) {
+    for (const rute of ["peserta", "invoice"]) {
       expect(existsSync(join(akar, rute, "page.tsx"))).toBe(false);
     }
   });
