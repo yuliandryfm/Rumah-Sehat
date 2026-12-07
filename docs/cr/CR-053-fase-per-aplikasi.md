@@ -101,7 +101,7 @@ Butir **tanpa layar** (aktor sistem atau Auditor tanpa antarmuka): syarat 2 dan 
 | S Situs + CMS | 3 | 1 | 2 (0) | 0 | Berikutnya: penutupan US-1802 dan US-1101 (sisa test dan renderer pratinjau, §4.1) |
 | K Web Korporat | 15 | 0 | 7 (1) | 8 | **Sedang: US-1918** Kelola peserta perusahaan (CR-051 P1 backend `f21e18d` di cabang; P2 web berikutnya) |
 | B Backoffice | 28 | 0 | 11 (0) | 17 | Tidak ada yang aktif. Berikutnya: US-1910 sesudah CR-051 (D-2), lalu CR-052 (D-4) |
-| P Aplikasi Pasien | 38 | 0 | 9 (0) | 29 | Backend P1 sebagian besar ada; layar menunggu repositori mobile (mulai `[ASUMSI-CR053-1]` pertengahan Desember, Q53-6) |
+| P Aplikasi Pasien | 38 | 0 | 9 (0) | 29 | Backend P1 sebagian besar ada; layar menunggu repositori mobile (mulai 2026-12-07 oleh mobile developer terpisah `[KEPUTUSAN-1488]`) |
 | N Aplikasi Nakes | 11 | 0 | 0 | 11 | Layar mulai Januari 2027 `[USER]` Q53-5a, target 2027-03-01 `[KEPUTUSAN-1478]`; prasyarat FD-D1 (realm `nakes`, `nakes.json`, D-09) sebelum 2027-01-01 |
 | R Portal Rekanan | 5 | 0 | 0 | 5 | Prasyarat EN-20 (FD-D2) dan US-206 (B4) |
 | M Web RME (menyusul) | 9 | 0 | 0 | 9 | Bersyarat PT-05 `[KEPUTUSAN-1475]` |
@@ -361,7 +361,7 @@ Tidak dikoreksi (sel sudah "Sebagian/Dikerjakan" dan sesuai audit): US-101, US-1
 | Go-live | 2027-03-01 (web + Portal Rekanan + aplikasi pasien + aplikasi nakes; backend mobile siap) | `[KEPUTUSAN-1474]`, `[KEPUTUSAN-1475]`, `[KEPUTUSAN-1478]` |
 | Mulai layar Aplikasi Nakes | Januari 2027 | `[USER]` Q53-5a |
 | Backend siap untuk layar Nakes (FD-D1) | Paling lambat 2026-12-31 | Turunan `[KEPUTUSAN-1478]` (arahan orkestrator), `[KEPUTUSAN-1497]` |
-| Mulai layar Aplikasi Pasien | **pertengahan Desember 2026 `[ASUMSI-CR053-1]`** — asumsi perencanaan atas instruksi orkestrator, bukan fakta; pembuatnya `[TIDAK DIKETAHUI]` (Q53-6) | — |
+| Mulai layar Aplikasi Pasien | **2026-12-07 `[KEPUTUSAN-1488]`** oleh mobile developer terpisah (menggantikan `[ASUMSI-CR053-1]` pertengahan Desember; hitungan §6 yang memakai asumsi itu menjadi lebih longgar ±1 minggu) | — |
 | Laju terukur | Rata-rata 2026-11-18 – 11-29 ±26 jam-task/hari; laju sejak 2026-11-30 belum diukur di dokumen `[TIDAK DIKETAHUI]` | `[DOK: cr/CR-047-bo-korporat-fase-1.md]` §8.2 |
 | Skenario laju | A 30, B 20, C 12 jam-task terencana per hari kalender | `[ASUMSI-05]` |
 
@@ -369,7 +369,7 @@ Tidak dikoreksi (sel sudah "Sebagian/Dikerjakan" dan sesuai audit): US-101, US-1
 
 - **Jalur 1, Korporat + Backoffice + Situs** (U-2, D-1, D-2): satu story tuntas sekali jalan, ditambah Fondasi dan Integrasi yang dibutuhkannya.
 - **Jalur 2, backend mobile** (`[KEPUTUSAN-1474]`, `[KEPUTUSAN-1478]`: seluruh backend mobile siap): FD-D1 lebih dulu (sebelum 2027-01-01), lalu backend P1–P4 dan N1–N2 (§6.3a). Porsi kapasitas Claude untuk jalur ini `[TIDAK DIKETAHUI]`; kedua jalur memakai kapasitas sesi yang sama, jadi setiap jam-task jalur 2 menggeser tanggal jalur 1.
-- **Jalur mobile** (repositori terpisah): FD-M, layar P mulai `[ASUMSI-CR053-1]`, layar N mulai Januari 2027 `[USER]`.
+- **Jalur mobile** (repositori terpisah): FD-M, layar P mulai 2026-12-07 `[KEPUTUSAN-1488]`, layar N mulai Januari 2027 `[USER]`.
 
 ### 6.3 Urutan jalur 1 (estimasi) `[KEPUTUSAN-1493]`
 
@@ -441,7 +441,7 @@ Di laju 12, urutan 7 (K3) sudah lewat gerbang 2027-01-15. Pilihan yang tersedia 
 - Penutupan dan gate dijalankan **per fase aplikasi** (mis. K2, B3), bukan per Fase 1/2/3 global. Laporan: `docs/fase-<kode>-laporan.md`. Isi gate: semua butir fase Selesai (§2.2, AC bertahap tercantum), verify/CI hijau, functional test QA fase itu tanpa bug Critical/High, consistency review, persetujuan user. Fact-check penuh tetap di gate.
 - Tahap 8 `selesai` setelah semua fase aplikasi dalam rilis 2027-03-01 lulus gate. Tahap 9–13 dijalankan per rilis (rilis 1 Maret; rilis berikutnya untuk RME, antrean, home visit, produk).
 - Gerbang 2027-01-15 menjadi gerbang gabungan S1, K1–K3, B1–B3 (B4/B5 ikut bila laju ≥ ±20, `[KEPUTUSAN-1477]`).
-- Perubahan berkas runbook `.claude/skills/runbook/references/tahap-08-development.md` **belum** dilakukan di CR ini; perubahan cara kerja runbook butuh persetujuan user (Q53-8).
+- Perubahan berkas runbook `.claude/skills/runbook/SKILL.md` dan `references/tahap-08-development.md` sudah dilakukan setelah user menyetujui Q53-8 `[KEPUTUSAN-1489]`.
 
 ### 7.2 Templat laporan per jam `[KEPUTUSAN-1496]`
 
@@ -483,7 +483,7 @@ Contoh isi per audit ini: Situs 1/3 · Web Korporat 0/15 (sedang US-1918, P1 bac
 | `docs/decision-log.md` | Register KEPUTUSAN-1490–1497 dan ASUMSI-CR053-1..7 (§9); baris KEPUTUSAN-1478 (target Nakes) | **Oleh orkestrator saat merge** (`[KEPUTUSAN-1211]` butir 5) |
 | `docs/traceability.md` | Kolom fase story → kode fase aplikasi | Belum (bagian berikutnya; tidak mengubah BR → story) |
 | `docs/cr/CR-047-bo-korporat-fase-1.md`, `docs/fase-1-catatan.md`, `docs/rencana-mobile-20-hari.md` | Catatan rujukan ke CR-053 | Belum |
-| `.claude/skills/runbook/references/tahap-08-development.md` | Gate per fase aplikasi | Menunggu persetujuan user (Q53-8) |
+| `.claude/skills/runbook/references/tahap-08-development.md`, `SKILL.md` | Gate per fase aplikasi | Selesai `[KEPUTUSAN-1489]` |
 
 ### 7.5 Dampak scope, waktu, arsitektur
 
@@ -498,8 +498,8 @@ Contoh isi per audit ini: Situs 1/3 · Web Korporat 0/15 (sedang US-1918, P1 bac
 
 | No | Pertanyaan `[TIDAK DIKETAHUI]` | Pemilik | Dibutuhkan paling lambat | Catatan |
 | --- | --- | --- | --- | --- |
-| Q53-6 | Kapan layar Aplikasi Pasien mulai dikerjakan, siapa yang membangun layar Pasien dan Nakes, dan apakah ada tambahan mobile developer? Satu developer ±40 jam/minggu di bawah kebutuhan ±6,5 jam per hari kalender untuk kedua aplikasi (§6.5) | User | Segera (menentukan semua target P dan N) | Sementara `[ASUMSI-CR053-1]` pertengahan Desember |
-| Q53-8 | Persetujuan perubahan runbook: penutupan dan gate per fase aplikasi (§7.1) | User | Sebelum gate fase aplikasi pertama | Aturan memori: perubahan cara kerja butuh persetujuan |
+| Q53-6 | Kapan layar Aplikasi Pasien mulai dikerjakan, siapa yang membangun layar Pasien dan Nakes, dan apakah ada tambahan mobile developer? Satu developer ±40 jam/minggu di bawah kebutuhan ±6,5 jam per hari kalender untuk kedua aplikasi (§6.5) | User | Segera (menentukan semua target P dan N) | **Terjawab** sebagian: mobile developer terpisah, mulai 2026-12-07 `[KEPUTUSAN-1488]`; jumlah developer dan pembuat layar Nakes `[TIDAK DIKETAHUI]` |
+| Q53-8 | Persetujuan perubahan runbook: penutupan dan gate per fase aplikasi (§7.1) | User | Sebelum gate fase aplikasi pertama | **Terjawab** Setuju `[KEPUTUSAN-1489]` |
 | R-1 | Vonis review T1 US-1905 (backlog "menunggu review") | Orkestrator | Penutupan K2 | Bila LULUS, US-1905 Selesai tanpa kode baru |
 | R-2 | US-1909: TD-440 dikerjakan sebelum US-1909 ditutup, atau dijadikan AC bertahap? Menurut §2.2 ini sisa teknis, jadi butir tetap Berjalan | Orkestrator; bila diubah menjadi gerbang bisnis, user | Penutupan K2 | |
 | R-3 | Ukuran CR-052, CR-054, Beranda dasbor | Orkestrator saat merinci | Sebelum urutan 4 | |
