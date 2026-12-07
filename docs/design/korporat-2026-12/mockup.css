@@ -1,0 +1,148 @@
+/* Mockup arah desain web korporat. Hanya token docs/06-design-guideline.md §3 (nilai disalin dari
+   web/packages/ui/src/tokens.css), font sistem, tanpa CDN. Data di halaman sintetis. */
+:root {
+  --c-primary: #087f78; --c-mint: #dff4ed; --c-bg-app: #fafbf7; --c-bg-surface: #ffffff;
+  --c-primary-strong: #065f59; --c-text-primary: #1a2b2e; --c-text-secondary: #5c6b6f;
+  --c-border-control: #7a898c; --c-border-divider: #dce3e1; --c-bg-neutral: #eef1f0;
+  --c-danger: #b3261e; --c-danger-bg: #fdecea; --c-success: #1e7a3e; --c-warning: #8a5300; --c-warning-bg: #fff4db;
+  --f-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px;
+  --r-sm: 4px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px; --r-full: 999px;
+  --e1: 0 1px 2px rgb(26 43 46 / 12%), 0 0 0 1px var(--c-border-divider);
+  --e2: 0 4px 12px rgb(26 43 46 / 16%);
+  --focus-ring: 0 0 0 2px #fff, 0 0 0 4px var(--c-primary-strong);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; background: var(--c-bg-app); color: var(--c-text-primary); font: 400 14px/20px var(--f-sans); }
+a { color: var(--c-primary-strong); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--c-text-secondary); }
+.sm { font-size: 13px; line-height: 18px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+svg.i-sm { width: 16px; height: 16px; }
+
+/* ---------- Kerangka: navigasi samping 240 + kepala 56 (DG §8) ---------- */
+.app { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+.side { background: var(--c-bg-surface); border-right: 1px solid var(--c-border-divider); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+.brand { height: 56px; display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s5); border-bottom: 1px solid var(--c-border-divider); }
+.brand svg { width: 28px; height: 28px; }
+.brand b { font-size: 16px; line-height: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.brand span { display: block; font-size: 12px; line-height: 16px; color: var(--c-text-secondary); font-weight: 400; }
+.org { margin: var(--s4) var(--s3) var(--s2); padding: var(--s3); border: 1px solid var(--c-border-divider); border-radius: var(--r-lg); }
+.org .nm { font-weight: 600; line-height: 20px; }
+.org .meta { margin-top: var(--s1); display: flex; align-items: center; gap: var(--s2); }
+.nav { padding: var(--s2) var(--s3); display: flex; flex-direction: column; gap: var(--s1); }
+.nav .lbl { padding: var(--s3) var(--s3) var(--s1); font-size: 12px; line-height: 16px; color: var(--c-text-secondary); font-weight: 600; }
+.nav a, .nav .off { display: flex; align-items: center; gap: var(--s3); min-height: 40px; padding: 0 var(--s3); border-radius: var(--r-md); color: var(--c-text-primary); font-weight: 500; }
+.nav a:hover { background: var(--c-bg-neutral); text-decoration: none; }
+.nav a[aria-current="page"] { background: var(--c-mint); color: var(--c-primary-strong); font-weight: 600; }
+.nav .off { color: var(--c-text-secondary); }
+.nav .soon { margin-left: auto; font-size: 12px; line-height: 16px; padding: 2px var(--s2); border-radius: var(--r-full); background: var(--c-bg-neutral); color: var(--c-text-secondary); }
+.side .foot { margin-top: auto; padding: var(--s4) var(--s5); border-top: 1px solid var(--c-border-divider); font-size: 13px; line-height: 18px; color: var(--c-text-secondary); }
+
+.top { height: 56px; display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s8); background: var(--c-bg-surface); border-bottom: 1px solid var(--c-border-divider); }
+.crumb { display: flex; align-items: center; gap: var(--s2); color: var(--c-text-secondary); }
+.crumb [aria-current] { color: var(--c-text-primary); font-weight: 600; }
+.grow { flex: 1; }
+.user { display: flex; align-items: center; gap: var(--s3); }
+.avatar { width: 32px; height: 32px; border-radius: var(--r-full); background: var(--c-mint); color: var(--c-primary-strong); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+.user .who { line-height: 18px; font-size: 13px; }
+.user .who b { display: block; font-size: 14px; line-height: 20px; font-weight: 600; }
+.vsep { width: 1px; height: 24px; background: var(--c-border-divider); }
+
+.main { min-width: 0; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: var(--s8); }
+
+/* ---------- Kepala halaman ---------- */
+.ph { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s6); margin-bottom: var(--s6); }
+.ph h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.01em; }
+.ph p { margin: var(--s1) 0 0; color: var(--c-text-secondary); max-width: 760px; }
+.ph .acts { display: flex; gap: var(--s2); flex: none; }
+
+/* ---------- Tombol (DG §4) ---------- */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); min-height: 40px; padding: var(--s2) var(--s4); border-radius: var(--r-md); border: 1px solid transparent; font: 600 14px/20px var(--f-sans); cursor: pointer; white-space: nowrap; }
+.btn-primary { background: var(--c-primary); color: #fff; }
+.btn-primary:hover { background: var(--c-primary-strong); }
+.btn-secondary { background: #fff; color: var(--c-primary-strong); border-color: var(--c-primary-strong); }
+.btn-text { background: transparent; color: var(--c-primary-strong); padding: var(--s2) var(--s3); }
+.btn-icon { width: 36px; min-width: 36px; min-height: 36px; padding: 0; background: transparent; color: var(--c-text-secondary); border-radius: var(--r-md); }
+.btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* ---------- Badge (DG §5.6, simbol + teks) ---------- */
+.badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px; border-radius: var(--r-full); font-size: 13px; line-height: 18px; font-weight: 600; white-space: nowrap; }
+.b-info { background: var(--c-mint); color: var(--c-primary-strong); }
+.b-success { background: var(--c-mint); color: var(--c-success); }
+.b-warning { background: var(--c-warning-bg); color: var(--c-warning); }
+.b-danger { background: var(--c-danger-bg); color: var(--c-danger); }
+.b-neutral { background: var(--c-bg-neutral); color: var(--c-text-secondary); }
+.chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--r-full); background: var(--c-bg-neutral); color: var(--c-text-secondary); font-size: 12px; line-height: 18px; font-weight: 500; white-space: nowrap; }
+
+/* ---------- Panel, toolbar, tabel ---------- */
+.panel { background: #fff; border-radius: var(--r-xl); box-shadow: var(--e1); }
+.tabs { display: flex; gap: var(--s1); padding: 0 var(--s4); border-bottom: 1px solid var(--c-border-divider); }
+.tabs a { display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s3); color: var(--c-text-secondary); font-weight: 500; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.tabs a:hover { text-decoration: none; color: var(--c-text-primary); }
+.tabs a[aria-current] { color: var(--c-primary-strong); border-bottom-color: var(--c-primary-strong); font-weight: 600; }
+.tabs .n { font-size: 12px; line-height: 16px; padding: 1px 7px; border-radius: var(--r-full); background: var(--c-bg-neutral); color: var(--c-text-secondary); font-weight: 600; }
+.tabs a[aria-current] .n { background: var(--c-mint); color: var(--c-primary-strong); }
+.toolbar { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); }
+.search { display: flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s3); border: 1px solid var(--c-border-control); border-radius: var(--r-md); background: #fff; color: var(--c-text-secondary); min-width: 300px; }
+.select { display: inline-flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s3); border: 1px solid var(--c-border-control); border-radius: var(--r-md); background: #fff; }
+.select .k { color: var(--c-text-secondary); }
+
+table.dt { width: 100%; border-collapse: collapse; }
+.dt th { text-align: left; background: var(--c-bg-neutral); color: var(--c-text-secondary); font-size: 13px; line-height: 18px; font-weight: 600; padding: 10px var(--s4); white-space: nowrap; }
+.dt td { padding: var(--s3) var(--s4); border-top: 1px solid var(--c-border-divider); vertical-align: middle; height: 56px; }
+.dt tbody tr:hover td { background: var(--c-bg-neutral); }
+.dt .r { text-align: right; }
+.dt .t2 { display: block; font-size: 13px; line-height: 18px; color: var(--c-text-secondary); margin-top: 2px; }
+.dt .ttl { font-weight: 600; color: var(--c-text-primary); }
+.dt .id { font-variant-numeric: tabular-nums; font-weight: 600; }
+.dt .cb { width: 44px; padding-right: 0; }
+.loc { display: inline-flex; align-items: center; gap: 6px; }
+.tfoot { display: flex; align-items: center; justify-content: space-between; padding: var(--s3) var(--s4); border-top: 1px solid var(--c-border-divider); color: var(--c-text-secondary); }
+.pager { display: flex; gap: var(--s1); align-items: center; }
+.pager a, .pager span { min-width: 36px; height: 36px; display: inline-grid; place-items: center; border-radius: var(--r-md); color: var(--c-text-primary); padding: 0 var(--s2); }
+.pager [aria-current] { background: var(--c-mint); color: var(--c-primary-strong); font-weight: 700; }
+.pager .dis { color: var(--c-border-control); }
+
+/* checkbox tampilan (DG §4: kotak, batas primary, terpilih primaryStrong + centang) */
+.ck { width: 20px; height: 20px; border: 2px solid var(--c-primary); border-radius: var(--r-sm); background: #fff; display: inline-grid; place-items: center; flex: none; }
+.ck.on { background: var(--c-primary-strong); border-color: var(--c-primary-strong); }
+.ck.on::after { content: ""; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+
+/* Peringatan (DG §4 Alert) */
+.alert { display: flex; gap: var(--s3); padding: var(--s3) var(--s4); border-left: 4px solid; border-radius: var(--r-lg); }
+.a-success { background: var(--c-mint); border-left-color: var(--c-success); }
+.a-success .ic { color: var(--c-success); }
+.a-info { background: var(--c-mint); border-left-color: var(--c-primary-strong); }
+.a-info .ic { color: var(--c-primary-strong); }
+.alert b { display: block; }
+
+.note { margin-top: var(--s6); font-size: 12px; line-height: 16px; color: var(--c-text-secondary); text-align: center; }
+.dt td { white-space: nowrap; }
+.dt td.wrap { white-space: normal; }
+.dt th, .dt td { padding-left: var(--s3); padding-right: var(--s3); }
+.dt th:first-child, .dt td:first-child { padding-left: var(--s4); }
+section.panel { overflow: hidden; }
+
+/* Logo di kepala (permintaan user 2026-12-07): kepala selebar layar, logo resmi docs/design/aset/logo-ruang-sehat.svg
+   (tidak digambar ulang) + nama merek sebagai teks; navigasi samping di bawah kepala. */
+.app { grid-template-rows: 56px 1fr; }
+.app > .top { grid-column: 1 / -1; position: sticky; top: 0; z-index: 2; padding-left: 0; }
+.top .brand { width: 240px; height: 56px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 var(--s5); border-right: 1px solid var(--c-border-divider); border-bottom: 0; color: var(--c-text-primary); margin-right: var(--s4); }
+.top .brand:hover { text-decoration: none; }
+.top .brand img { width: 32px; height: 32px; flex: none; }
+.top .brand b { font-size: 16px; line-height: 24px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+.top .bsep { width: 1px; height: 20px; background: var(--c-border-divider); }
+.top .bsub { font-size: 13px; line-height: 18px; color: var(--c-text-secondary); white-space: nowrap; }
+.side { top: 56px; height: calc(100vh - 56px); }
+.top .brand { overflow: hidden; margin-right: var(--s8); gap: var(--s3); }
+.top .btx { display: flex; flex-direction: column; min-width: 0; }
+.top .btx b { line-height: 20px; }
+.top .bsub { font-size: 12px; line-height: 16px; }
+.top .brand { margin-right: var(--s4); }
+.top .brand span.btx { color: var(--c-text-primary); margin: 0; }
+.top .brand span.bsub { color: var(--c-text-secondary); }

@@ -251,6 +251,14 @@ Sumber: PRD v1.3 EP-19; fase dari phase plan v0.3 (skenario S3 `[USER] C21-P4`).
 | US-1915 | Hasil lengkap untuk peserta | BR-143 | Must | 3 (setelah US-901) | Backlog |
 | US-1916 | Pengelolaan perusahaan di backoffice | BR-136, BR-060 | Must | 1 (bagian K1, F1-T106); pesanan dan invoice di Fase 3 | Sebagian: antrean verifikasi di F1-T106; daftar perusahaan/anggota HR menunggu endpoint backoffice |
 | US-1917 | Penerusan pesanan korporat ke rekanan pelaksana | BR-134, BR-070 | Must | 3 (setelah EN-21; PT-74) | Backlog |
+| US-1918 | Kelola peserta perusahaan | BR-139, BR-145 | Must | 1 (CR-051; sesudah US-1909, sebelum US-1910) | Backlog (CR-051 paket P1, P2) |
+| US-1919 | Kelola grup peserta | BR-139, BR-145 | Must | 1 (CR-051; sesudah US-1918) | Backlog (CR-051 paket P3) |
+| US-1920 | Batalkan pesanan sebelum dibayar | BR-135, BR-141, BR-142 | Must | 1 (CR-051; sesudah perubahan US-1906) | Backlog (CR-051 paket P6) |
+
+Catatan status CR-051 (2026-12-07, `docs/cr/CR-051-peserta-grup-wizard.md`):
+- **US-1906:** AC1, AC2, AC4, AC6 diubah dan AC1a–AC1e ditambah oleh CR-051 (wizard empat langkah, peserta dari grup atau pilihan "Semua peserta", jumlah peserta dihitung server, snapshot peserta saat konfirmasi; pembatalan sebelum dibayar di US-1920). AC yang sudah tertutup oleh CR-047 Paket 3/5a (harga terkunci, idempotensi, invoice) tetap berlaku; bagian yang berubah dikerjakan di CR-051 paket P4. Status tetap "Dikerjakan".
+- **US-1907:** AC1, AC2, AC5, AC8, AC9 diubah dan AC14–AC15 ditambah oleh CR-051 (unggahan ke daftar peserta perusahaan, opsional ke satu grup, bukan ke pesanan; orang yang sudah terdaftar dimasukkan ke grup tanpa duplikat dan tanpa menimpa data; kolom nomor induk karyawan). Slice 1 (`crates/participant-import`) tetap dipakai; slice 2 dikerjakan di CR-051 paket P5. Status tetap "Dikerjakan".
+- **US-1908:** undangan dikirim ke daftar peserta beku pesanan (catatan, tanpa perubahan AC).
 
 ## Enabler (Tahap 4–5)
 
@@ -1000,6 +1008,32 @@ Pembaruan 2026-12-04 (KEPUTUSAN-920, -930): P32-8, P32-9 (kanal; kontak dan SLA 
 - Uji yang ditambahkan saat alur WhatsApp sungguhan aktif: berpindah ke aplikasi WhatsApp lalu kembali ke halaman Keycloak di browser sistem (Android dan iOS) tidak menghilangkan sesi autentikasi.
 
 Keputusan: **Diajukan, menunggu persetujuan user** atas isi §2–§5 dan jawaban Q48-1–Q48-8. Arah (WhatsApp untuk semua pengguna, tanpa TOTP) sudah diputuskan user `[USER]` KEPUTUSAN-650, KEPUTUSAN-651. KEPUTUSAN-652–KEPUTUSAN-661.
+
+### CR-051: Menu Peserta dan grup peserta, wizard pesanan korporat
+
+Diajukan: 2026-12-06. Tingkat ketelitian: T1 (isolasi data per perusahaan, data pribadi peserta, harga pesanan).
+
+Pernyataan user:
+- `[USER]` Telegram 2026-12-06 23:34 UTC: "lanjtkan full story untuk menu peserta, baik tambah,edit atau daftar peserta. saya mau ada semacam group dalam peserta dan group ini yg dipilih saat membuat pesanan." (KEPUTUSAN-1410)
+- `[USER]` Telegram 2026-12-06 23:36 UTC Q1 "A": peserta boleh di lebih dari satu grup (KEPUTUSAN-1412).
+- `[USER]` Telegram 2026-12-07 00:04 UTC Q2 "A": satu pesanan memilih satu grup atau lebih; peserta = gabungan anggota, orang di dua grup dihitung sekali; jumlah dihitung otomatis; divalidasi server terhadap minimal/maksimal paket (KEPUTUSAN-1413).
+- `[USER]` Telegram 2026-12-07 00:05 UTC: "saat pilih group, harus ada preview list pesertanya agat tidak salah." (KEPUTUSAN-1414)
+- `[USER]` Telegram 2026-12-07 00:05 UTC Q3 "A": daftar peserta dibekukan saat konfirmasi (KEPUTUSAN-1415).
+- `[USER]` Telegram 2026-12-07 00:06 UTC Q4 "B": tanpa penggantian peserta setelah konfirmasi; perubahan lewat batal + pesanan pengganti (KEPUTUSAN-1416).
+- `[USER]` Telegram 2026-12-07 00:06 UTC: "pembuatan pesanan dibuat menggunakan metode wizard agar lebih nyaman untuk HR" (KEPUTUSAN-1417; langkah wizard diusulkan orkestrator, user tidak keberatan).
+- `[USER]` Telegram 2026-12-07 00:07 UTC Q5 "A": isian opsional nomor induk karyawan, juga kolom impor (KEPUTUSAN-1418).
+- Urutan: sesudah US-1909, sebelum US-1910 (diumumkan orkestrator, user tidak keberatan; KEPUTUSAN-1411).
+- `[USER]` Telegram 2026-12-07 00:52 UTC Q51-1 "A": HR membatalkan sendiri pesanan selama "Menunggu pembayaran", invoice ikut dibatalkan, pengganti lewat wizard; tanpa pembatalan setelah pembayaran (refund) (KEPUTUSAN-1430).
+- `[USER]` Telegram 2026-12-07 00:53 UTC Q51-2 "A": unggahan berisi orang yang sudah terdaftar tidak membuat duplikat; dimasukkan ke grup tujuan bila dipilih; data lama tidak ditimpa (KEPUTUSAN-1431).
+- `[USER]` Telegram 2026-12-07 01:27 UTC: arah visual mockup web korporat disetujui ("selebihnya desain ini oke, lanjutkan") dan watermark siluet logo di pojok kanan bawah setiap halaman (KEPUTUSAN-1432).
+- `[USER]` Telegram 2026-12-07 01:28 UTC "Q51-3 B": pilihan bawaan "Semua peserta" di wizard (KEPUTUSAN-1438).
+- Terkait, di luar lingkup CR-051: `[USER]` Telegram 2026-12-07 01:28 UTC "Q-B1 A", Beranda perusahaan Aktif menjadi dasbor, membalik KEPUTUSAN-431 dan KEPUTUSAN-440 (KEPUTUSAN-1439; butuh endpoint ringkasan pesanan di server, TD-351).
+
+Deskripsi: menu Peserta (daftar, cari, filter grup, tambah, ubah, hapus lunak), grup peserta, wizard pesanan empat langkah dengan pratinjau peserta, pilihan "Semua peserta", dan jumlah peserta otomatis, snapshot peserta saat konfirmasi, pembatalan pesanan oleh HR sebelum dibayar, unggahan ke daftar peserta perusahaan, watermark logo di kerangka web korporat. Story baru US-1918, US-1919, US-1920; US-1906 dan US-1907 berubah (AC bertanda "(CR-051)" di PRD); US-1908 dan US-1909 catatan. Isi lengkap: `docs/cr/CR-051-peserta-grup-wizard.md`.
+Alasan: keputusan bisnis user; HR cukup mengisi data karyawan sekali dan memilih grup saat memesan.
+Dampak ke scope / waktu / arsitektur: +3 story Must; ±77 jam-task backend/web (±25%), enam paket kerja P1–P6 (dokumen CR §9–§10), tanpa Beranda dasbor; tanpa ADR baru; `corporate_order_participant` di DD A20 berubah kelas T → MS (KEPUTUSAN-1419); NIK peserta dinonaktifkan sampai PT-66 agar ADR-028 butir 5 tetap terpenuhi (KEPUTUSAN-1428); HR ditambahkan sebagai pelaku pembatalan invoice hanya lewat pembatalan pesanan (perluasan KEPUTUSAN-1325/1326 oleh jawaban user Q51-1, KEPUTUSAN-1434). Koreksi fakta: pembatalan pesanan belum ada di kode (Paket 5a hanya invoice pengganti oleh Keuangan; TD-350); dibangun di US-1920.
+Keputusan teknis: KEPUTUSAN-1419–1429, 1433–1437. Pertanyaan ke user yang masih terbuka: Q51-4 (koreksi data di snapshot) di dokumen CR §8.
+Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan orkestrator), masuk Fase 1.
 
 ## Tech Debt
 

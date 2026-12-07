@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buat pesanan · Ruang Sehat Member Area (mockup)</title><link rel="stylesheet" href="mockup.css"></head>
+<body><svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></symbol>
+<symbol id="i-order" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17.5 14.5c2.2.3 3.6 1.9 4 4.5"/></symbol>
+<symbol id="i-bill" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></symbol>
+<symbol id="i-team" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+<symbol id="i-building" viewBox="0 0 24 24"><path d="M4 21V5l8-2v18M12 7h8v14M8 8v.01M8 12v.01M8 16v.01M16 11v.01M16 15v.01M2 21h20"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11A6.5 6.5 0 0 1 18.5 10c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.4 3 7.9 7 9.5 4-1.6 7-5.1 7-9.5V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.01"/></symbol>
+</svg>
+<div class="app">
+  <header class="top">
+      <a class="brand" href="#" aria-label="Ruang Sehat Member Area HR, ke Beranda"><img src="logo-ruang-sehat.svg" alt="" width="32" height="32"><span class="btx"><b>Ruang Sehat</b><span class="bsub">Member Area HR</span></span></a>
+      <nav class="crumb" aria-label="Lokasi halaman"><a href="#" class="muted">Pesanan</a><svg class="i i-sm"><use href="#i-right"/></svg><span aria-current="page">Buat pesanan</span></nav>
+      <span class="grow"></span>
+      <div class="user"><span class="avatar" aria-hidden="true">RK</span>
+        <div class="who"><b>Rina Kartika</b><span class="muted">rina.k***@contoh.co.id</span></div>
+        <span class="vsep"></span><a class="btn btn-text" href="#">Keluar</a></div>
+  </header>
+  <aside class="side">
+    <div class="org"><div class="nm">PT Sinar Contoh Nusantara</div>
+      <div class="meta"><span class="badge b-success">✓ Aktif</span><span class="sm muted">Terverifikasi</span></div></div>
+    <nav class="nav" aria-label="Menu"><a href="#"><svg class="i"><use href="#i-home"/></svg>Beranda</a>
+<a href="#" aria-current="page"><svg class="i"><use href="#i-order"/></svg>Pesanan</a>
+<a href="#"><svg class="i"><use href="#i-users"/></svg>Peserta</a>
+<a href="#"><svg class="i"><use href="#i-bill"/></svg>Tagihan</a>
+<a href="#"><svg class="i"><use href="#i-team"/></svg>Tim HR</a></nav>
+    <div class="foot"><svg class="i i-sm" style="vertical-align:-3px"><use href="#i-shield"/></svg> Hasil pemeriksaan karyawan tidak pernah tampil di member area.</div>
+  </aside>
+  <div class="main">
+    <main class="wrap" id="isi">
+<style>.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; list-style: none; margin: 0 0 var(--s6); padding: var(--s4) var(--s5); }
+.steps li { display: flex; align-items: center; gap: var(--s3); position: relative; padding-right: var(--s4); }
+.steps li:not(:last-child)::after { content: ""; flex: 1; height: 2px; background: var(--c-border-divider); margin-left: var(--s2); }
+.steps li.done:not(:last-child)::after { background: var(--c-primary); }
+.steps .dot { width: 28px; height: 28px; border-radius: var(--r-full); display: grid; place-items: center; font-weight: 700; font-size: 13px; flex: none; border: 2px solid var(--c-border-control); color: var(--c-text-secondary); background: #fff; }
+.steps .done .dot { background: var(--c-mint); border-color: var(--c-mint); color: var(--c-primary-strong); }
+.steps .now .dot { background: var(--c-primary); border-color: var(--c-primary); color: #fff; }
+.steps .tx { line-height: 18px; white-space: nowrap; }
+.steps .tx b { display: block; font-size: 14px; line-height: 20px; font-weight: 600; }
+.steps .now .tx b { color: var(--c-primary-strong); }
+.steps .tx span { font-size: 13px; color: var(--c-text-secondary); }
+
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--s6); align-items: start; }
+.sec { padding: var(--s6); }
+.sec + .sec { border-top: 1px solid var(--c-border-divider); }
+.sec h2 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; }
+.sec .lead { margin: var(--s1) 0 var(--s4); color: var(--c-text-secondary); }
+.sec .hrow { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
+
+.groups { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
+.g { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s3) var(--s4); border: 1px solid var(--c-border-control); border-radius: var(--r-lg); background: #fff; }
+.g.on { border: 2px solid var(--c-primary); padding: 11px 15px; }
+.g .ck { margin-top: 1px; }
+.g .gn { font-weight: 600; line-height: 20px; }
+.g .gm { font-size: 13px; line-height: 18px; color: var(--c-text-secondary); margin-top: 2px; }
+.g .cnt { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+
+.tally { display: flex; align-items: center; gap: var(--s6); padding: var(--s4); border-radius: var(--r-lg); background: var(--c-bg-app); border: 1px solid var(--c-border-divider); margin-bottom: var(--s4); }
+.tally .big { font-size: 28px; line-height: 36px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tally .big small { font-size: 14px; font-weight: 400; color: var(--c-text-secondary); margin-left: var(--s1); }
+.meter { flex: 1; }
+.meter .bar { position: relative; height: 8px; border-radius: var(--r-full); background: var(--c-bg-neutral); margin: var(--s2) 0 6px; }
+.meter .zone { position: absolute; top: 0; bottom: 0; left: 16.6%; right: 16.6%; background: var(--c-mint); border-radius: var(--r-full); }
+.meter .fill { position: absolute; top: 0; bottom: 0; left: 0; width: 28.3%; background: var(--c-primary); border-radius: var(--r-full); }
+.meter .lbls { display: flex; justify-content: space-between; font-size: 12px; line-height: 16px; color: var(--c-text-secondary); font-variant-numeric: tabular-nums; }
+.meter .lbls span:nth-child(1) { margin-left: 14%; }
+.meter .lbls span:nth-child(2) { margin-right: 14%; }
+
+.box { border: 1px solid var(--c-border-divider); border-radius: var(--r-lg); overflow: hidden; }
+.box .toolbar { padding: var(--s3); border-bottom: 1px solid var(--c-border-divider); }
+.box .search { min-width: 260px; height: 36px; }
+.box .dt td { height: 48px; padding-top: var(--s2); padding-bottom: var(--s2); }
+.more { padding: var(--s3) var(--s4); border-top: 1px solid var(--c-border-divider); display: flex; justify-content: space-between; align-items: center; color: var(--c-text-secondary); }
+
+.actions { display: flex; align-items: center; gap: var(--s3); padding: var(--s4) var(--s6); border-top: 1px solid var(--c-border-divider); background: var(--c-bg-surface); border-radius: 0 0 var(--r-xl) var(--r-xl); }
+
+.sum { padding: var(--s5); position: sticky; top: var(--s6); }
+.sum h2 { margin: 0 0 var(--s4); font-size: 16px; line-height: 24px; font-weight: 600; }
+.sum dl { margin: 0; display: grid; gap: var(--s4); }
+.sum dt { font-size: 13px; line-height: 18px; color: var(--c-text-secondary); display: flex; justify-content: space-between; }
+.sum dd { margin: 2px 0 0; font-weight: 500; }
+.sum .hr { height: 1px; background: var(--c-border-divider); margin: var(--s4) 0; }
+.sum .ok { display: flex; align-items: center; gap: var(--s2); color: var(--c-success); font-weight: 600; }
+.sum p { margin: 0; font-size: 13px; line-height: 18px; color: var(--c-text-secondary); }
+</style>
+      <div class="ph">
+        <div><h1>Buat pesanan</h1>
+          <p>Pilih kelompok karyawan yang akan ikut. Peserta yang ada di lebih dari satu kelompok dihitung sekali.</p></div>
+        <div class="acts"><a class="btn btn-text" href="#">Batalkan</a></div>
+      </div>
+
+      <ol class="steps panel" aria-label="Langkah pesanan">
+        <li class="done"><span class="dot" aria-hidden="true">✓</span><span class="tx"><b>Paket</b><span>MCU Dasar Karyawan</span></span><span class="sr-only">(selesai)</span></li>
+        <li class="done"><span class="dot" aria-hidden="true">✓</span><span class="tx"><b>Lokasi</b><span>Di kantor perusahaan</span></span><span class="sr-only">(selesai)</span></li>
+        <li class="now" aria-current="step"><span class="dot">3</span><span class="tx"><b>Peserta</b><span>Pilih kelompok</span></span></li>
+        <li><span class="dot">4</span><span class="tx"><b>Ringkasan</b><span>Harga dan konfirmasi</span></span></li>
+      </ol>
+
+      <div class="cols">
+        <section class="panel" aria-labelledby="judul-peserta">
+          <div class="sec">
+            <div class="hrow"><div><h2 id="judul-peserta">Kelompok peserta</h2>
+              <p class="lead">Centang satu atau beberapa kelompok. Daftar di bawah langsung diperbarui.</p></div>
+              <a class="btn btn-text" href="#">Kelola kelompok</a></div>
+            <div class="groups" role="group" aria-label="Kelompok peserta">
+              <div class="g on"><span class="ck on" aria-hidden="true"></span><div><div class="gn">Keuangan dan Akuntansi</div><div class="gm">Kantor pusat · diperbarui 2 Des 2026</div></div><span class="cnt">12</span></div>
+              <div class="g on"><span class="ck on" aria-hidden="true"></span><div><div class="gn">Karyawan baru Okt–Nov 2026</div><div class="gm">Semua lokasi · diperbarui 30 Nov 2026</div></div><span class="cnt">6</span></div>
+              <div class="g"><span class="ck" aria-hidden="true"></span><div><div class="gn">Operasional</div><div class="gm">Kantor pusat · diperbarui 25 Nov 2026</div></div><span class="cnt">18</span></div>
+              <div class="g"><span class="ck" aria-hidden="true"></span><div><div class="gn">Gudang Cikarang</div><div class="gm">Cikarang, Bekasi · diperbarui 20 Nov 2026</div></div><span class="cnt">24</span></div>
+              <div class="g"><span class="ck" aria-hidden="true"></span><div><div class="gn">Manajemen</div><div class="gm">Kantor pusat · diperbarui 12 Nov 2026</div></div><span class="cnt">9</span></div>
+              <div class="g"><span class="ck" aria-hidden="true"></span><div><div class="gn">Sales Area Jabodetabek</div><div class="gm">Lapangan · diperbarui 5 Nov 2026</div></div><span class="cnt">15</span></div>
+            </div>
+          </div>
+
+          <div class="sec">
+            <div class="tally" role="status">
+              <div><div class="sm muted">Peserta terpilih</div><div class="big">17<small>orang</small></div></div>
+              <div class="meter" aria-hidden="true"><div class="sm muted">Batas paket MCU Dasar Karyawan</div>
+                <div class="bar"><span class="zone"></span><span class="fill"></span></div>
+                <div class="lbls"><span>min. 10</span><span>maks. 50</span></div></div>
+              <span class="badge b-success">✓ Sesuai batas paket</span>
+            </div>
+
+            <div class="box">
+              <div class="toolbar"><strong>Pratinjau peserta</strong><span class="muted sm">dari 2 kelompok · 1 peserta ada di dua kelompok</span><span class="grow"></span>
+                <label class="search"><svg class="i"><use href="#i-search"/></svg><span>Cari nama</span></label></div>
+              <table class="dt">
+                <caption class="sr-only">Gabungan peserta dari kelompok terpilih</caption>
+                <thead><tr><th scope="col">Nama</th><th scope="col">Email</th><th scope="col">Nomor HP</th><th scope="col">Kelompok</th></tr></thead>
+                <tbody>
+                  <tr><td class="ttl">Agus Setiawan</td><td>agus.s***@contoh.co.id</td><td class="num">0812****4410</td><td><span class="chip">Keuangan dan Akuntansi</span></td></tr>
+                  <tr><td class="ttl">Budi Santoso</td><td>budi.s***@contoh.co.id</td><td class="num">0812****7788</td><td><span class="chip">Keuangan dan Akuntansi</span> <span class="chip">Karyawan baru</span></td></tr>
+                  <tr><td class="ttl">Dewi Lestari</td><td>dewi.l***@contoh.co.id</td><td class="num">0813****2051</td><td><span class="chip">Keuangan dan Akuntansi</span></td></tr>
+                  <tr><td class="ttl">Fajar Nugroho</td><td>fajar.n***@contoh.co.id</td><td class="muted">—</td><td><span class="chip">Keuangan dan Akuntansi</span></td></tr>
+                  <tr><td class="ttl">Intan Permata</td><td>intan.p***@contoh.co.id</td><td class="num">0857****9134</td><td><span class="chip">Karyawan baru</span></td></tr>
+                  <tr><td class="ttl">Maya Sari</td><td>maya.s***@contoh.co.id</td><td class="num">0821****6672</td><td><span class="chip">Keuangan dan Akuntansi</span></td></tr>
+                  <tr><td class="ttl">Nur Aisyah</td><td class="muted">—</td><td class="num">0811****3209</td><td><span class="chip">Karyawan baru</span></td></tr>
+                </tbody>
+              </table>
+              <div class="more"><span>Menampilkan 7 dari <b class="num">17</b> peserta</span><a href="#">Tampilkan semua</a></div>
+            </div>
+          </div>
+
+          <div class="actions">
+            <a class="btn btn-secondary" href="#"><svg class="i"><use href="#i-left"/></svg>Kembali</a>
+            <span class="grow"></span>
+            <span class="muted sm">Langkah 3 dari 4</span>
+            <a class="btn btn-primary" href="#">Lanjut ke ringkasan<svg class="i"><use href="#i-right"/></svg></a>
+          </div>
+        </section>
+
+        <aside class="panel sum" aria-labelledby="judul-ringkas">
+          <h2 id="judul-ringkas">Ringkasan pesanan</h2>
+          <dl>
+            <div><dt>Paket <a href="#">Ubah</a></dt><dd>MCU Dasar Karyawan</dd></div>
+            <div><dt>Rekanan pelaksana</dt><dd>Klinik Pratama Contoh Sudirman</dd></div>
+            <div><dt>Lokasi <a href="#">Ubah</a></dt><dd>Di kantor perusahaan<br><span class="sm muted">Jl. Contoh Raya No. 12, Jakarta Selatan</span></dd></div>
+            <div><dt>Batas peserta paket</dt><dd class="num">10–50 orang</dd></div>
+          </dl>
+          <div class="hr"></div>
+          <dl><div><dt>Peserta terpilih</dt><dd class="ok"><svg class="i"><use href="#i-check"/></svg><span class="num">17 orang</span></dd></div></dl>
+          <div class="hr"></div>
+          <p>Harga dan pajak dihitung di langkah Ringkasan. Invoice terbit setelah Anda mengonfirmasi pesanan.</p>
+        </aside>
+      </div>
+
+      <p class="note">Mockup arah desain · data contoh sintetis, bukan data nyata · format nomor pesanan/invoice belum ditetapkan</p>
+    </main>
+  </div>
+</div>
+</body></html>
