@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Skeleton } from "@rs/ui";
+import { Alert, Button, ChevronCell, ChevronHeader, ClickableRow, DataTable, EmptyState, PageHeader, Skeleton, StatusBadge, TwoLineCell } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -56,10 +56,8 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
   if (adalahGalatAkses(galat)) return <GalatAkses galat={galat} {...(arahkan === undefined ? {} : { arahkan })} />;
 
   return (
-    <>
-      <div className="kp-baris">
-        <h1>Tagihan</h1>
-      </div>
+    <section aria-labelledby="judul-tagihan" className="kp-halaman">
+      <PageHeader title="Tagihan" titleId="judul-tagihan" description="Invoice perusahaan dan status pembayarannya." />
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar invoice tidak dapat dimuat">
           {galat.pesan}
@@ -67,49 +65,69 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
       )}
       {butir === null && galat === null ? <Skeleton lines={4} /> : null}
       {butir !== null && butir.length === 0 ? (
-        <section aria-labelledby="judul-tagihan-kosong" className="kp-bagian">
-          <h2 id="judul-tagihan-kosong">Belum ada invoice</h2>
-          <p>Invoice terbit saat Anda mengonfirmasi pesanan dan akan tampil di sini beserta statusnya.</p>
-        </section>
+        <div className="kp-panel">
+          <EmptyState
+            title="Belum ada invoice"
+            titleId="judul-tagihan-kosong"
+            icon="request_quote"
+            description="Invoice terbit saat Anda mengonfirmasi pesanan dan akan tampil di sini beserta statusnya."
+            action={
+              <Link className="rs-btn rs-btn--secondary" href="/pesanan" prefetch={false}>
+                Lihat pesanan
+              </Link>
+            }
+          />
+        </div>
       ) : null}
       {butir !== null && butir.length > 0 ? (
-        <div className="kp-tabel-bungkus">
-          <table className="kp-tabel">
-            <caption>Invoice perusahaan Anda, terbaru di atas</caption>
-            <thead>
-              <tr>
-                <th scope="col">Nomor invoice</th>
-                <th scope="col">Paket</th>
-                <th scope="col">Tanggal terbit</th>
-                <th scope="col">Jatuh tempo</th>
-                <th scope="col">Total</th>
-                <th scope="col">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {butir.map((i) => {
-                const s = labelStatusInvoice(i.status);
-                return (
-                  <tr key={i.b2b_invoice_id}>
-                    <td>
-                      <Link href={ruteInvoice(i.b2b_invoice_id)}>{i.invoice_number}</Link>
-                      {i.replaces_invoice_number === null || i.replaces_invoice_number === undefined ? null : (
-                        <span className="kp-kecil"> (pengganti {i.replaces_invoice_number})</span>
-                      )}
-                    </td>
-                    <td>{i.service_name}</td>
-                    <td>{formatTanggal(i.issue_date)}</td>
-                    <td>{formatTanggal(i.due_date)}</td>
-                    <td>{formatRupiah(i.total_idr)}</td>
-                    <td>
-                      <Badge tone={s.tone}>{s.label}</Badge>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <DataTable caption="Invoice perusahaan Anda, terbaru di atas">
+          <thead>
+            <tr>
+              <th scope="col">Nomor invoice</th>
+              <th scope="col">Paket</th>
+              <th scope="col">Tanggal terbit</th>
+              <th scope="col">Jatuh tempo</th>
+              <th scope="col" className="rs-dt__num">
+                Total
+              </th>
+              <th scope="col" className="kp-kol-status">
+                Status
+              </th>
+              <ChevronHeader />
+            </tr>
+          </thead>
+          <tbody>
+            {butir.map((i) => {
+              const s = labelStatusInvoice(i.status);
+              return (
+                <ClickableRow key={i.b2b_invoice_id}>
+                  <td>
+                    <TwoLineCell
+                      primary={
+                        <Link className="kp-tautan-tabel" href={ruteInvoice(i.b2b_invoice_id)} prefetch={false} data-row-link="">
+                          {i.invoice_number}
+                        </Link>
+                      }
+                      secondary={
+                        i.replaces_invoice_number === null || i.replaces_invoice_number === undefined
+                          ? undefined
+                          : `Pengganti ${i.replaces_invoice_number}`
+                      }
+                    />
+                  </td>
+                  <td>{i.service_name}</td>
+                  <td>{formatTanggal(i.issue_date)}</td>
+                  <td>{formatTanggal(i.due_date)}</td>
+                  <td className="rs-dt__num">{formatRupiah(i.total_idr)}</td>
+                  <td>
+                    <StatusBadge tone={s.tone} label={s.label} />
+                  </td>
+                  <ChevronCell />
+                </ClickableRow>
+              );
+            })}
+          </tbody>
+        </DataTable>
       ) : null}
       {galatLanjut === null ? null : (
         <Alert variant="danger" title="Invoice berikutnya tidak dapat dimuat">
@@ -123,6 +141,6 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
           </Button>
         </p>
       )}
-    </>
+    </section>
   );
 }

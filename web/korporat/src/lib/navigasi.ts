@@ -1,3 +1,5 @@
+import type { IconName } from "@rs/ui";
+
 /**
  * Menu member area HR (CR-039, keputusan user Q32 dan 5 menu "Ya", 2026-11-27): Beranda, Pesanan, Peserta,
  * Tagihan, Tim HR, dengan nama sehari-hari. Menu hanya kemudahan tampilan: otorisasi dan isolasi data
@@ -11,19 +13,67 @@ export interface ItemMenu {
   readonly href?: string;
   /** Rute lain yang masih bagian dari item ini (menandai menu aktif); `href` sendiri sudah termasuk. */
   readonly cakup?: readonly string[];
+  /** Ikon dekoratif di depan label (audit desain korporat #3); label teks tetap satu-satunya nama. */
+  readonly ikon: IconName;
 }
 
 export const MENU: readonly ItemMenu[] = [
   // Status verifikasi (/verifikasi) dicapai dari Beranda, jadi Beranda tetap menu aktif di sana.
-  { label: "Beranda", href: "/", cakup: ["/verifikasi"] },
-  // Daftar dan detail pesanan (KR-25/KR-26, CR-047 Paket 2); /pesanan/{id} ikut aktif lewat awalan rute.
-  { label: "Pesanan", href: "/pesanan" },
-  { label: "Peserta" },
+  { label: "Beranda", href: "/", cakup: ["/verifikasi"], ikon: "home" },
+  // Daftar dan detail pesanan (KR-25/KR-26, CR-047 Paket 2); /pesanan/{id} ikut aktif lewat awalan rute. Katalog dicapai
+  // dari "Buat pesanan" di kepala daftar pesanan (audit desain korporat #6), jadi Pesanan tetap menu aktif di sana.
+  { label: "Pesanan", href: "/pesanan", cakup: ["/katalog"], ikon: "receipt_long" },
+  { label: "Peserta", ikon: "group" },
   // Daftar dan detail invoice (KR-27/KR-28, CR-047 Paket 5b); /tagihan/{id} ikut aktif lewat awalan rute.
-  { label: "Tagihan", href: "/tagihan" },
+  { label: "Tagihan", href: "/tagihan", ikon: "request_quote" },
   // Rute tetap /kelola-hr; hanya label dan judul yang berganti dari "Kelola HR".
-  { label: "Tim HR", href: "/kelola-hr" },
+  { label: "Tim HR", href: "/kelola-hr", ikon: "supervisor_account" },
 ];
 
 /** Teks pengganti tautan pada item yang belum ada. */
 export const LABEL_SEGERA_HADIR = "segera hadir";
+
+/** Satu butir jejak halaman (breadcrumb). Butir terakhir = halaman sekarang (tanpa `href`). */
+export interface ButirJejak {
+  readonly label: string;
+  readonly href?: string;
+}
+
+const BERANDA: ButirJejak = { label: "Beranda", href: "/" };
+const PESANAN: ButirJejak = { label: "Pesanan", href: "/pesanan" };
+const KATALOG: ButirJejak = { label: "Katalog layanan", href: "/katalog" };
+const TAGIHAN: ButirJejak = { label: "Tagihan", href: "/tagihan" };
+const TIM_HR: ButirJejak = { label: "Tim HR", href: "/kelola-hr" };
+
+const sekarang = (label: string): ButirJejak => ({ label });
+
+/**
+ * Jejak halaman di kepala (mockup yang disetujui user, 2026-12-07). Label sama dengan judul dokumen tiap halaman
+ * (`metadata.title`) dan nama menu; struktur mengikuti menu aktif (`cakup`). Jalur tak dikenal = jejak kosong (tidak
+ * menebak). Segmen ID di URL tidak pernah ditampilkan.
+ */
+export function jejakHalaman(jalur: string): readonly ButirJejak[] {
+  const s = jalur.split("/").filter((b) => b.length > 0);
+  const [a, b, c] = s;
+  if (s.length === 0) return [sekarang("Beranda")];
+  if (a === "verifikasi" && s.length === 1) return [BERANDA, sekarang("Status verifikasi")];
+  if (a === "katalog" && s.length === 1) return [PESANAN, sekarang("Katalog layanan")];
+  if (a === "pesanan") {
+    if (s.length === 1) return [sekarang("Pesanan")];
+    if (b === "baru" && s.length === 2) return [PESANAN, KATALOG, sekarang("Pesan paket")];
+    if (s.length === 2) return [PESANAN, sekarang("Detail pesanan")];
+    if (c === "dibuat" && s.length === 3) return [PESANAN, sekarang("Pesanan dibuat")];
+    return [];
+  }
+  if (a === "tagihan") {
+    if (s.length === 1) return [sekarang("Tagihan")];
+    if (s.length === 2) return [TAGIHAN, sekarang("Detail invoice")];
+    return [];
+  }
+  if (a === "kelola-hr") {
+    if (s.length === 1) return [sekarang("Tim HR")];
+    if (b === "pemulihan-akses" && s.length === 2) return [TIM_HR, sekarang("Permintaan pemulihan rekan")];
+    return [];
+  }
+  return [];
+}

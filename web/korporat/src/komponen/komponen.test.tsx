@@ -6,7 +6,7 @@ import MasukGagal from "../app/(publik)/masuk-gagal/page.tsx";
 import Galat from "../app/error.tsx";
 import GalatGlobal from "../app/global-error.tsx";
 import { DataTidakDitemukan } from "./DataTidakDitemukan.tsx";
-import { KerangkaKorporat } from "./KerangkaKorporat.tsx";
+import { CATATAN_PRIVASI, KerangkaKorporat, inisial } from "./KerangkaKorporat.tsx";
 
 const jalur = vi.hoisted(() => ({ nilai: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => jalur.nilai }));
@@ -71,8 +71,10 @@ describe("KerangkaKorporat", () => {
         <p>isi</p>
       </KerangkaKorporat>,
     );
-    expect(screen.getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBeNull();
+    // Jejak halaman di kepala juga memuat tautan "Beranda", jadi pemeriksaan menu dibatasi ke navigasi Menu.
+    const menu = () => screen.getByRole("navigation", { name: "Menu" });
+    expect(within(menu()).getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBe("page");
+    expect(within(menu()).getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBeNull();
     unmount();
     jalur.nilai = "/kelola-hr";
     render(
@@ -80,8 +82,8 @@ describe("KerangkaKorporat", () => {
         <p>isi</p>
       </KerangkaKorporat>,
     );
-    expect(screen.getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBeNull();
+    expect(within(menu()).getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBe("page");
+    expect(within(menu()).getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBeNull();
   });
 
   test("Pesanan aktif di daftar dan detail pesanan (/pesanan/{id}), Beranda tidak", () => {
@@ -91,9 +93,110 @@ describe("KerangkaKorporat", () => {
         <p>isi</p>
       </KerangkaKorporat>,
     );
-    expect(screen.getByRole("link", { name: "Pesanan" }).getAttribute("href")).toBe("/pesanan");
-    expect(screen.getByRole("link", { name: "Pesanan" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBeNull();
+    const menu = screen.getByRole("navigation", { name: "Menu" });
+    expect(within(menu).getByRole("link", { name: "Pesanan" }).getAttribute("href")).toBe("/pesanan");
+    expect(within(menu).getByRole("link", { name: "Pesanan" }).getAttribute("aria-current")).toBe("page");
+    expect(within(menu).getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  test("audit desain #6: Pesanan tetap menu aktif di Katalog (dicapai dari 'Buat pesanan')", () => {
+    jalur.nilai = "/katalog";
+    render(
+      <KerangkaKorporat csrfToken="t">
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    const menu = screen.getByRole("navigation", { name: "Menu" });
+    expect(within(menu).getByRole("link", { name: "Pesanan" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  test("kepala: blok merek (logo dekoratif + teks) menaut ke Beranda; Keluar tombol teks; jejak halaman berlabel", () => {
+    jalur.nilai = "/pesanan/0193a5e6-7f00-7abc-8def-0123456789ab";
+    render(
+      <KerangkaKorporat csrfToken="t">
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    const kepala = screen.getByRole("banner");
+    const merek = within(kepala).getByRole("link", { name: "Ruang Sehat Member Area HR, ke Beranda" });
+    expect(merek.getAttribute("href")).toBe("/");
+    expect(merek.textContent).toBe("Ruang SehatMember Area HR");
+    const logo = merek.querySelector("svg");
+    expect(logo?.getAttribute("aria-hidden")).toBe("true");
+    expect(logo?.querySelectorAll("path")).toHaveLength(3);
+    expect(within(kepala).getByRole("button", { name: "Keluar" }).className).toContain("rs-btn--text");
+    const jejak = within(kepala).getByRole("navigation", { name: "Lokasi halaman" });
+    expect(within(jejak).getByRole("link", { name: "Pesanan" }).getAttribute("href")).toBe("/pesanan");
+    expect(within(jejak).getByText("Detail pesanan").getAttribute("aria-current")).toBe("page");
+    // ID di URL tidak pernah tampil di jejak.
+    expect(jejak.textContent).not.toContain("0193a5e6");
+  });
+
+  test("identitas HR dan kartu perusahaan tidak dikarang: tanpa data tidak tampil; dengan data tampil", () => {
+    const { container, unmount } = render(
+      <KerangkaKorporat csrfToken="t">
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    expect(container.querySelector(".kp-pengguna")).toBeNull();
+    expect(container.querySelector(".kp-perusahaan")).toBeNull();
+    unmount();
+    render(
+      <KerangkaKorporat
+        csrfToken="t"
+        identitas={{ nama: "Rina Kartika", email: "rina.k***@contoh.co.id" }}
+        perusahaan={{ nama: "PT Contoh Sintetis", status: { label: "Aktif", tone: "success" } }}
+      >
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    expect(screen.getByText("Rina Kartika")).toBeDefined();
+    expect(screen.getByText("RK").getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByText("rina.k***@contoh.co.id")).toBeDefined();
+    expect(screen.getByText("PT Contoh Sintetis")).toBeDefined();
+    expect(screen.getByText("Aktif", { selector: ".rs-badge span" })).toBeDefined();
+  });
+
+  test("watermark logo: satu, dekoratif, di luar main, tanpa elemen fokus", () => {
+    const { container } = render(
+      <KerangkaKorporat csrfToken="t">
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    const wm = container.querySelectorAll("[data-watermark]");
+    expect(wm).toHaveLength(1);
+    expect(wm[0]?.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByRole("main").contains(wm[0] ?? null)).toBe(false);
+    expect(wm[0]?.querySelectorAll("a, button, input, [tabindex]")).toHaveLength(0);
+  });
+
+  test("kaki sidebar: catatan privasi hasil peserta (mockup, ADR-027/BR-143), di luar main dan di luar navigasi", () => {
+    render(
+      <KerangkaKorporat csrfToken="t">
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    expect(CATATAN_PRIVASI).toBe("Hasil pemeriksaan karyawan tidak pernah tampil di member area.");
+    const catatan = screen.getByText(CATATAN_PRIVASI);
+    expect(screen.getByRole("main").contains(catatan)).toBe(false);
+    expect(screen.getByRole("navigation", { name: "Menu" }).contains(catatan)).toBe(false);
+    expect(catatan.closest(".kp-side__catatan")?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  test("isi berada dalam satu kontainer .kp-isi di dalam main", () => {
+    render(
+      <KerangkaKorporat csrfToken="t">
+        <p>isi-uji</p>
+      </KerangkaKorporat>,
+    );
+    expect(screen.getByText("isi-uji").closest(".kp-isi")?.parentElement).toBe(screen.getByRole("main"));
+  });
+});
+
+describe("inisial", () => {
+  test("dua kata pertama, huruf besar; satu kata satu huruf", () => {
+    expect(inisial("rina kartika sari")).toBe("RK");
+    expect(inisial("  Budi ")).toBe("B");
   });
 });
 

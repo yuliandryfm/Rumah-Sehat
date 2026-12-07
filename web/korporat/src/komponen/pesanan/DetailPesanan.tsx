@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Skeleton } from "@rs/ui";
+import { Alert, Badge, DataTable, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -49,16 +49,17 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
   if (adalahGalatAkses(galat)) return <GalatAkses galat={galat} {...(arahkan === undefined ? {} : { arahkan })} />;
 
   const kembali = (
-    <p>
-      <Link href="/pesanan">Kembali ke daftar pesanan</Link>
+    <p className="kp-tautan-kembali">
+      <Link href="/pesanan" prefetch={false}>
+        Kembali ke daftar pesanan
+      </Link>
     </p>
   );
 
   if (galat?.status === 404) {
     return (
-      <section aria-labelledby="judul-tidak-ditemukan" className="kp-bagian">
-        <h1 id="judul-tidak-ditemukan">Data tidak ditemukan</h1>
-        <p>Halaman atau data ini tidak tersedia untuk akun Anda.</p>
+      <section aria-labelledby="judul-tidak-ditemukan" className="kp-halaman">
+        <PageHeader title="Data tidak ditemukan" titleId="judul-tidak-ditemukan" description="Halaman atau data ini tidak tersedia untuk akun Anda." />
         {kembali}
       </section>
     );
@@ -66,8 +67,8 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
 
   if (data === null) {
     return (
-      <section aria-labelledby="judul-detail-pesanan" className="kp-bagian kp-lebar">
-        <h1 id="judul-detail-pesanan">Detail pesanan</h1>
+      <section aria-labelledby="judul-detail-pesanan" className="kp-halaman">
+        <PageHeader title="Detail pesanan" titleId="judul-detail-pesanan" />
         {galat === null ? (
           <Skeleton lines={4} />
         ) : (
@@ -80,100 +81,115 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
 
   const status = labelStatusPesanan(data.status);
   return (
-    <section aria-labelledby="judul-detail-pesanan" className="kp-bagian kp-lebar">
-      <h1 id="judul-detail-pesanan">{data.service_name}</h1>
-      <p className="kp-baris-status">
-        <span>Status pesanan:</span>
-        <Badge tone={status.tone}>{status.label}</Badge>
-      </p>
-      <h2>Ringkasan</h2>
-      <dl className="kp-profil">
-        <dt>Paket</dt>
-        <dd>{data.service_name}</dd>
-        <dt>Rekanan</dt>
-        <dd>{data.partner_name}</dd>
-        <dt>Lokasi</dt>
-        <dd>{labelLokasi(data.location_kind)}</dd>
-        {data.location_kind === "onsite" && data.onsite_address !== null && data.onsite_address !== undefined ? (
-          <>
-            <dt>Alamat pelaksanaan</dt>
-            <dd>{data.onsite_address}</dd>
-          </>
-        ) : null}
-        <dt>Jumlah peserta</dt>
-        <dd>{teksJumlahPeserta(data.participant_count)}</dd>
-        <dt>Dipesan</dt>
-        <dd>{formatWib(data.created_at)}</dd>
-      </dl>
-      {data.price === null || data.price === undefined ? null : (
-        <>
-          <h2>Rincian harga</h2>
-          <table className="kp-tabel">
-            <caption>Harga terkunci saat konfirmasi ({formatWib(data.price.priced_at)})</caption>
-            <tbody>
-              <tr>
-                <th scope="row">Harga per peserta</th>
-                <td>{formatRupiah(data.price.unit_price_idr)}</td>
-              </tr>
-              <tr>
-                <th scope="row">Jumlah ditagih</th>
-                <td>{teksJumlahPeserta(data.price.billed_participants)}</td>
-              </tr>
-              <tr>
-                <th scope="row">Subtotal</th>
-                <td>{formatRupiah(data.price.subtotal_idr)}</td>
-              </tr>
-              <tr>
-                <th scope="row">{labelBarisPajak(data.price.tax_treatment, data.price.tax_rate_bp)}</th>
-                <td>{formatRupiah(data.price.tax_idr)}</td>
-              </tr>
-              <tr>
-                <th scope="row">Total</th>
-                <td>
-                  <strong>{formatRupiah(data.price.total_idr)}</strong>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </>
-      )}
-      {data.invoice === null || data.invoice === undefined ? null : (
-        <>
-          <h2>Invoice</h2>
-          <dl className="kp-profil">
-            <dt>Nomor invoice</dt>
-            <dd>{data.invoice.invoice_number}</dd>
-            <dt>Status invoice</dt>
-            <dd>
-              <Badge tone={labelStatusInvoice(data.invoice.status).tone}>
-                {labelStatusInvoice(data.invoice.status).label}
-              </Badge>
-            </dd>
-            <dt>Tanggal terbit</dt>
-            <dd>{formatTanggal(data.invoice.issue_date)}</dd>
-            <dt>Jatuh tempo</dt>
-            <dd>{formatTanggal(data.invoice.due_date)}</dd>
-            <dt>Total tagihan</dt>
-            <dd>{formatRupiah(data.invoice.total_idr)}</dd>
-          </dl>
-          <p>
-            <Link href={ruteInvoice(data.invoice.b2b_invoice_id)}>Lihat invoice</Link>
+    <section aria-labelledby="judul-detail-pesanan" className="kp-halaman">
+      <PageHeader
+        title={data.service_name}
+        titleId="judul-detail-pesanan"
+        badge={
+          <p className="kp-baris-status">
+            <span className="rs-sr-only">Status pesanan:</span>
+            <Badge tone={status.tone}>{status.label}</Badge>
           </p>
-        </>
-      )}
-      <h2>Riwayat status</h2>
-      <ol className="kp-linimasa" aria-label="Riwayat status pesanan">
-        {data.status_history.map((r, i) => {
-          const s = labelStatusPesanan(r.status);
-          const terakhir = i === data.status_history.length - 1;
-          return (
-            <li key={`${String(i)}-${r.status}`} {...(terakhir ? { "aria-current": "step" as const } : { "data-selesai": "true" })}>
-              {s.label} <span className="kp-kecil">({formatWib(r.changed_at)})</span>
-            </li>
-          );
-        })}
-      </ol>
-      {kembali}
+        }
+      />
+      <div className="kp-dua-kolom">
+        <div className="kp-kolom">
+          <section aria-labelledby="judul-ringkasan-pesanan" className="kp-panel">
+            <h2 id="judul-ringkasan-pesanan">Ringkasan</h2>
+            <dl className="kp-profil">
+              <dt>Paket</dt>
+              <dd>{data.service_name}</dd>
+              <dt>Rekanan</dt>
+              <dd>{data.partner_name}</dd>
+              <dt>Lokasi</dt>
+              <dd>{labelLokasi(data.location_kind)}</dd>
+              {data.location_kind === "onsite" && data.onsite_address !== null && data.onsite_address !== undefined ? (
+                <>
+                  <dt>Alamat pelaksanaan</dt>
+                  <dd>{data.onsite_address}</dd>
+                </>
+              ) : null}
+              <dt>Jumlah peserta</dt>
+              <dd>{teksJumlahPeserta(data.participant_count)}</dd>
+              <dt>Dipesan</dt>
+              <dd>{formatWib(data.created_at)}</dd>
+            </dl>
+          </section>
+          <section aria-labelledby="judul-riwayat-pesanan" className="kp-panel">
+            <h2 id="judul-riwayat-pesanan">Riwayat status</h2>
+            <ol className="kp-linimasa" aria-label="Riwayat status pesanan">
+              {data.status_history.map((r, i) => {
+                const s = labelStatusPesanan(r.status);
+                const terakhir = i === data.status_history.length - 1;
+                return (
+                  <li key={`${String(i)}-${r.status}`} {...(terakhir ? { "aria-current": "step" as const } : { "data-selesai": "true" })}>
+                    {s.label} <span className="kp-kecil">({formatWib(r.changed_at)})</span>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        </div>
+        {(data.price === null || data.price === undefined) && (data.invoice === null || data.invoice === undefined) ? null : (
+          <div className="kp-kolom">
+            {data.price === null || data.price === undefined ? null : (
+              <section aria-labelledby="judul-rincian-harga" className="kp-panel">
+                <h2 id="judul-rincian-harga">Rincian harga</h2>
+                <DataTable framed={false} className="kp-rincian" caption={`Harga terkunci saat konfirmasi (${formatWib(data.price.priced_at)})`} captionVisible>
+                  <tbody>
+                    <tr>
+                      <th scope="row">Harga per peserta</th>
+                      <td className="rs-dt__num">{formatRupiah(data.price.unit_price_idr)}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Jumlah ditagih</th>
+                      <td className="rs-dt__num">{teksJumlahPeserta(data.price.billed_participants)}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Subtotal</th>
+                      <td className="rs-dt__num">{formatRupiah(data.price.subtotal_idr)}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">{labelBarisPajak(data.price.tax_treatment, data.price.tax_rate_bp)}</th>
+                      <td className="rs-dt__num">{formatRupiah(data.price.tax_idr)}</td>
+                    </tr>
+                    <tr className="rs-dt__total">
+                      <th scope="row">Total</th>
+                      <td className="rs-dt__num">
+                        {formatRupiah(data.price.total_idr)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </DataTable>
+              </section>
+            )}
+            {data.invoice === null || data.invoice === undefined ? null : (
+              <section aria-labelledby="judul-invoice-pesanan" className="kp-panel">
+                <h2 id="judul-invoice-pesanan">Invoice</h2>
+                <dl className="kp-profil">
+                  <dt>Nomor invoice</dt>
+                  <dd>{data.invoice.invoice_number}</dd>
+                  <dt>Status invoice</dt>
+                  <dd>
+                    <Badge tone={labelStatusInvoice(data.invoice.status).tone}>{labelStatusInvoice(data.invoice.status).label}</Badge>
+                  </dd>
+                  <dt>Tanggal terbit</dt>
+                  <dd>{formatTanggal(data.invoice.issue_date)}</dd>
+                  <dt>Jatuh tempo</dt>
+                  <dd>{formatTanggal(data.invoice.due_date)}</dd>
+                  <dt>Total tagihan</dt>
+                  <dd>{formatRupiah(data.invoice.total_idr)}</dd>
+                </dl>
+                <p>
+                  <Link className="rs-btn rs-btn--secondary" href={ruteInvoice(data.invoice.b2b_invoice_id)} prefetch={false}>
+                    Lihat invoice
+                  </Link>
+                </p>
+              </section>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

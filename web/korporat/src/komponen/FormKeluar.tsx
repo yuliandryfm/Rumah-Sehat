@@ -17,7 +17,7 @@ export function FormKeluar({ csrfToken }: { csrfToken: string }) {
       }}
     >
       <input type="hidden" name="csrf_token" value={csrfToken} />
-      <Button type="submit" variant="secondary">
+      <Button type="submit" variant="text">
         Keluar
       </Button>
     </form>

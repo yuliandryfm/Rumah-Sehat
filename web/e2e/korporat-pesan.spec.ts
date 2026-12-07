@@ -41,6 +41,7 @@ const MARGIN_DEFAULT_BP = 500;
 const PESERTA = 4;
 const TEKS_SYARAT = "Saya menyetujui syarat dan ketentuan pemesanan layanan korporat Ruang Sehat.";
 const TOMBOL_KONFIRMASI = "Konfirmasi pesanan dan terbitkan invoice";
+const PESAN_WAJIB_SETUJU = "Centang persetujuan syarat pemesanan untuk melanjutkan konfirmasi.";
 /** Jatuh tempo bawaan invoice (hari kalender, KEPUTUSAN-1322; `CORPORATE_INVOICE_PAYMENT_TERM_DAYS` tidak diset). */
 const JANGKA_BAYAR_HARI = 14;
 const BULAN = [
@@ -148,7 +149,7 @@ test.beforeAll(async ({ browser }) => {
   // HR kedua perusahaan A (aktif): penerima email invoice adalah SEMUA HR aktif (KEPUTUSAN-1291).
   hrA2 = akunBaru(emailAcak("hr-p2"), passwordAcak());
   await halamanA.goto(`${E2E.korporat()}/kelola-hr`);
-  await halamanA.getByRole("button", { name: "Undang HR" }).click();
+  await halamanA.getByRole("button", { name: "Undang rekan HR" }).click();
   await halamanA.getByLabel("Email HR yang diundang").fill(hrA2.email);
   await halamanA.getByRole("button", { name: "Kirim undangan" }).click();
   await expect(halamanA.locator(".rs-alert__title", { hasText: "Undangan diproses" })).toBeVisible();
@@ -167,9 +168,9 @@ test.afterAll(async () => {
   for (const k of konteks) await k.close().catch(() => undefined);
 });
 
-/** Baris katalog dari nama layanan paket. */
+/** Kartu paket katalog (KartuPaket, gaya OTA) dari nama layanan paket. */
 function barisKatalog(p: Page, paket: PaketUji) {
-  return p.getByRole("row").filter({ hasText: paket.namaLayanan });
+  return p.getByRole("article").filter({ hasText: paket.namaLayanan });
 }
 
 test("PS-1: katalog menampilkan dua paket dengan harga hitungan server; margin default 5% = harga rekanan + pembulatan setengah ke atas (US-1905 AC1-AC2, KEPUTUSAN-1310/1311)", async () => {
@@ -189,15 +190,15 @@ test("PS-1: katalog menampilkan dua paket dengan harga hitungan server; margin d
   // Harga dan margin rekanan tidak pernah sampai ke layar (AB-13); hanya satu angka per peserta.
   await expect(d).not.toContainText(rupiah(HARGA_REKANAN));
   await expect(m).not.toContainText(rupiah(HARGA_REKANAN));
-  await expect(halamanA.getByRole("link", { name: `Pesan ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` })).toBeVisible();
+  await expect(halamanA.getByRole("link", { name: `Pilih paket ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` })).toBeVisible();
   // Perusahaan lain melihat katalog yang sama (katalog bukan data tenant).
   await halamanB.goto(`${E2E.korporat()}/katalog`);
   await expect(barisKatalog(halamanB, paketDefault)).toContainText(rupiah(hargaDefault));
 });
 
-test("PS-2: 'Pesan' membuka /pesanan/baru; jumlah peserta di atas maksimal ditolak dengan pesan 'melebihi maksimal', tanpa ringkasan dan tanpa pesanan (US-1906 AC1, TD-342)", async () => {
+test("PS-2: 'Pilih paket' membuka /pesanan/baru; jumlah peserta di atas maksimal ditolak dengan pesan 'melebihi maksimal', tanpa ringkasan dan tanpa pesanan (US-1906 AC1, TD-342)", async () => {
   await halamanA.goto(`${E2E.korporat()}/katalog`);
-  await halamanA.getByRole("link", { name: `Pesan ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` }).click();
+  await halamanA.getByRole("link", { name: `Pilih paket ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` }).click();
   await halamanA.waitForURL(/\/pesanan\/baru\?paket=/);
   await expect(halamanA.getByRole("heading", { level: 1, name: `Pesan ${paketDefault.namaLayanan}` })).toBeVisible();
   await halamanA.getByLabel("Jumlah peserta").fill(String(paketDefault.maks + 1));
@@ -209,7 +210,7 @@ test("PS-2: 'Pesan' membuka /pesanan/baru; jumlah peserta di atas maksimal ditol
   expect(daftar.teks).not.toContain(paketDefault.namaLayanan);
 });
 
-test("PS-3: lokasi on-site + jumlah peserta menghasilkan ringkasan dengan rincian harga dan baris 'Pajak PPN (10%)'; konfirmasi terkunci sampai syarat dicentang (US-1906 AC1, AC3)", async () => {
+test("PS-3: lokasi on-site + jumlah peserta menghasilkan ringkasan dengan rincian harga dan baris 'Pajak PPN (10%)'; konfirmasi tanpa centang syarat ditolak di layar dengan galat (US-1906 AC1, AC3, KEPUTUSAN-168, KEPUTUSAN-1440)", async () => {
   await halamanA.getByLabel("Jumlah peserta").fill(String(PESERTA));
   await halamanA.getByLabel(/Di kantor perusahaan/).check();
   await halamanA.getByLabel("Alamat pelaksanaan").fill("Jl. Kantor Sintetis No. 7, Jakarta");
@@ -224,13 +225,21 @@ test("PS-3: lokasi on-site + jumlah peserta menghasilkan ringkasan dengan rincia
   await expect(halamanA.getByRole("definition").filter({ hasText: "Jl. Kantor Sintetis No. 7, Jakarta" })).toBeVisible();
   // Margin dan harga rekanan bukan baris di ringkasan (AB-13).
   expect(await halamanA.locator("body").innerText()).not.toMatch(/margin/i);
+  // Tombol utama tidak dinonaktifkan untuk validasi (KEPUTUSAN-168, KEPUTUSAN-1440): tanpa centang, menekan konfirmasi
+  // menampilkan galat di kotak centang, memindah fokus ke sana, dan tidak membuat pesanan (URL tetap).
   const konfirmasi = halamanA.getByRole("button", { name: TOMBOL_KONFIRMASI });
-  await expect(konfirmasi).toBeDisabled();
-  await halamanA.getByLabel(TEKS_SYARAT).check();
+  const syarat = halamanA.getByLabel(TEKS_SYARAT);
   await expect(konfirmasi).toBeEnabled();
-  await halamanA.getByLabel(TEKS_SYARAT).uncheck();
-  await expect(konfirmasi).toBeDisabled();
-  await halamanA.getByLabel(TEKS_SYARAT).check();
+  const urlRingkasan = halamanA.url();
+  await konfirmasi.click();
+  await expect(halamanA.getByText(PESAN_WAJIB_SETUJU)).toBeVisible();
+  await expect(syarat).toBeFocused();
+  await expect(syarat).toHaveAttribute("aria-invalid", "true");
+  expect(halamanA.url()).toBe(urlRingkasan);
+  await expect(halamanA.getByRole("heading", { level: 1, name: "Ringkasan pesanan" })).toBeVisible();
+  await syarat.check();
+  await expect(halamanA.getByText(PESAN_WAJIB_SETUJU)).toHaveCount(0);
+  await expect(konfirmasi).toBeEnabled();
 });
 
 test("PS-4: konfirmasi menerbitkan pesanan berstatus Menunggu pembayaran dengan harga terkunci dan invoice IV-YYMMDD-XXXXXX berjatuh tempo 14 hari (WIB); daftar /pesanan memuatnya (US-1906 AC2, AC4, AB-81, KEPUTUSAN-1320/1322)", async () => {

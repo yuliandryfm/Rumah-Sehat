@@ -148,18 +148,25 @@ describe("DaftarPesanan", () => {
       />,
     );
     const tabel = await screen.findByRole("table", { name: "Pesanan perusahaan Anda, terbaru di atas" });
+    // Paket dan rekanan satu sel dua baris (mockup yang disetujui user 2026-12-07, audit desain korporat #8).
     expect(within(tabel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Paket",
-      "Rekanan",
+      "Paket dan rekanan",
       "Lokasi",
       "Jumlah peserta",
       "Status pesanan",
+      "Buka detail",
     ]);
     const baris = within(tabel).getAllByRole("row").slice(1);
     expect(baris.map((b) => within(b).getAllByRole("cell").map((c) => c.textContent))).toEqual([
-      ["Paket MCU dasar", "Klinik Sehat Sentosa", "Di rekanan", "25 orang", "!Menunggu pembayaran"],
-      ["Vaksin influenza", "Klinik Sehat Sentosa", "On-site (di kantor perusahaan)", "40 orang", "●Terjadwal"],
+      ["Paket MCU dasarKlinik Sehat Sentosa", "Di rekanan", "25 orang", "!Menunggu pembayaran", ""],
+      ["Vaksin influenzaKlinik Sehat Sentosa", "On-site (di kantor perusahaan)", "40 orang", "●Terjadwal", ""],
     ]);
+    // Seluruh baris dapat diklik ke detail (permintaan user 2026-12-07 02:06 UTC); tautan nama paket tetap jalur keyboard.
+    for (const b of baris) expect(b.className).toContain("rs-dt__baris-klik");
+    expect(within(tabel).getByRole("link", { name: "Paket MCU dasar" }).hasAttribute("data-row-link")).toBe(true);
+    expect(within(tabel).getAllByRole("link")).toHaveLength(2);
+    expect(within(tabel).getAllByText("Klinik Sehat Sentosa").map((e) => e.className)).toEqual(["rs-dt__sub", "rs-dt__sub"]);
+    expect(within(tabel).getByRole("columnheader", { name: "Jumlah peserta" }).className).toBe("rs-dt__num");
     expect(within(tabel).getByRole("link", { name: "Paket MCU dasar" }).getAttribute("href")).toBe(`/pesanan/${ID}`);
     expect(document.body.textContent).not.toMatch(/Rp|margin|harga/i);
     expect(screen.queryByRole("button", { name: "Muat lebih banyak" })).toBeNull();
@@ -253,7 +260,8 @@ describe("DetailPesanan", () => {
     ]);
     expect(langkah[1]?.getAttribute("aria-current")).toBe("step");
     expect(langkah[0]?.getAttribute("aria-current")).toBeNull();
-    expect(screen.getByRole("link", { name: "Kembali ke daftar pesanan" }).getAttribute("href")).toBe("/pesanan");
+    // Jalan kembali lewat jejak halaman di kepala (tinjauan visual 2026-12-07), bukan tautan "Kembali" kedua.
+    expect(screen.queryByRole("link", { name: "Kembali ke daftar pesanan" })).toBeNull();
     expect(document.body.textContent).not.toMatch(/Rp|margin|harga/i);
   });
   // trace: US-1906 AC2 (setiap pesanan terkonfirmasi punya invoice), US-1909, UP-80 (nama status invoice)

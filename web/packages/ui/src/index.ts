@@ -3,7 +3,18 @@ export { Badge, BADGE_SYMBOL, type BadgeProps, type BadgeTone } from "./Badge.ts
 export { Button, type ButtonProps, type ButtonVariant } from "./Button.tsx";
 export { Card, type CardProps, type CardTone } from "./Card.tsx";
 export { Checkbox, type CheckboxProps } from "./Checkbox.tsx";
+export { ATRIBUT_TAUTAN_BARIS, bolehTeruskanKlikBaris, ChevronCell, ChevronHeader, ClickableRow, type ClickableRowProps } from "./ClickableRow.tsx";
+export { DataTable, TwoLineCell, type DataTableProps, type TwoLineCellProps } from "./DataTable.tsx";
+export { Dialog, type DialogProps } from "./Dialog.tsx";
+export { EmptyState, type EmptyStateProps } from "./EmptyState.tsx";
+export { Icon, JALUR_IKON, type IconName, type IconProps } from "./Icon.tsx";
+export { BrandLogo, BrandWatermark, JALUR_LOGO, WARNA_LOGO, type BrandLogoProps } from "./Logo.tsx";
+export { PageHeader, type PageHeaderProps } from "./PageHeader.tsx";
+export { RadioCard, RadioCardGroup, type RadioCardGroupProps, type RadioCardProps } from "./RadioCard.tsx";
 export { Skeleton, type SkeletonProps } from "./Skeleton.tsx";
+export { StatTile, type StatTileProps } from "./StatTile.tsx";
 export { STATE_KOMPONEN, type KomponenName, type StateName } from "./states.ts";
+export { StatusBadge, type StatusBadgeProps } from "./StatusBadge.tsx";
+export { Stepper, statusLangkah, type StatusLangkah, type StepperProps } from "./Stepper.tsx";
 export { TextField, type TextFieldProps } from "./TextField.tsx";
 // Gaya: impor `@rs/ui/tokens.css` lalu `@rs/ui/ui.css` di aplikasi.

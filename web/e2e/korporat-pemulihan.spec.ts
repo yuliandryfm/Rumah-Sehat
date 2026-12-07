@@ -117,7 +117,7 @@ test.beforeAll(async ({ browser }) => {
   // Rekan HR diundang pemilik; keanggotaannya tercatat sebelum permintaan dibuat (syarat saksi J1, `[USER]` Q-06).
   rekan = akunBaru(emailAcak("hr-rekan"), passwordAcak());
   await p.goto(`${E2E.korporat()}/kelola-hr`);
-  await p.getByRole("button", { name: "Undang HR" }).click();
+  await p.getByRole("button", { name: "Undang rekan HR" }).click();
   await p.getByLabel("Email HR yang diundang").fill(rekan.email);
   await p.getByRole("button", { name: "Kirim undangan" }).click();
   await expect(p.locator(".rs-alert__title", { hasText: "Undangan diproses" })).toBeVisible();

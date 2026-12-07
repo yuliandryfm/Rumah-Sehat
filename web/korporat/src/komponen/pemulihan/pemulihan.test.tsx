@@ -629,8 +629,10 @@ describe("kerangka, Tim HR, rute, dan aksesibilitas", () => {
         <p>isi</p>
       </KerangkaKorporat>,
     );
-    expect(screen.getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("navigation", { name: "Menu" }).children).toHaveLength(5);
+    // Jejak halaman di kepala juga menaut ke Tim HR; menu aktif diperiksa di navigasi Menu.
+    const menu = screen.getByRole("navigation", { name: "Menu" });
+    expect(within(menu).getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBe("page");
+    expect(menu.children).toHaveLength(5);
   });
 
   test("Tim HR: tautan sekunder ke halaman rekan hanya bila ada permintaan (termasuk yang sudah Anda konfirmasi)", async () => {

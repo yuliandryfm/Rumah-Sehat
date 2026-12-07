@@ -79,4 +79,22 @@
   /* §7.2 A8: cincin fokus 2 px primary-strong dengan jarak 2 px putih; A9: tinggi kontrol web 40 px */
   --focus-ring: 0 0 0 2px var(--c-bg-surface), 0 0 0 4px var(--c-primary-strong);
   --control-height: 40px;
+
+  /* §8 kerangka web >= 1280 px: kepala 56 px + navigasi samping 240 px + isi; satu kontainer isi (audit desain korporat #4) */
+  --shell-header-height: 56px;
+  --shell-nav-width: 240px;
+  --content-max-width: 1200px;
+  --form-max-width: 720px;
+
+  /*
+   * Titik ganti tunggal untuk usulan desain yang BELUM disetujui (audit desain korporat G1-G3). Nilai sekarang = DG
+   * berlaku; peralihan kelak cukup mengubah baris ini (G2 juga wajib menambah pasangan kontras di scripts/kontras.mjs).
+   * Sengaja tidak berbentuk `--c-*: #hex` supaya tidak menjadi token warna dasar baru.
+   */
+  --f-heading: var(--f-sans); /* G1: Instrument Sans untuk judul (belum disetujui) */
+  --badge-success-bg: var(--c-mint); /* G2: latar badge sukses tersendiri (belum disetujui) */
+  --r-panel: var(--r-xl); /* G3: radius 12 untuk panel data (belum disetujui) */
+
+  /* Watermark logo member area (permintaan user 2026-12-07). Dibaca scripts/kontras.mjs (W1-W2): ubah = cek ulang. */
+  --watermark-opacity: 0.05;
 }

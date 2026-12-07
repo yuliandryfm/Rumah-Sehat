@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Skeleton } from "@rs/ui";
+import { Alert, Badge, Button, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -43,11 +43,12 @@ export function PesananDibuat({ csrfToken, id, klien, arahkan }: PesananDibuatPr
 
   if (galat?.status === 404) {
     return (
-      <section aria-labelledby="judul-tidak-ditemukan" className="kp-bagian">
-        <h1 id="judul-tidak-ditemukan">Data tidak ditemukan</h1>
-        <p>Halaman atau data ini tidak tersedia untuk akun Anda.</p>
-        <p>
-          <Link href="/pesanan">Kembali ke daftar pesanan</Link>
+      <section aria-labelledby="judul-tidak-ditemukan" className="kp-halaman">
+        <PageHeader title="Data tidak ditemukan" titleId="judul-tidak-ditemukan" description="Halaman atau data ini tidak tersedia untuk akun Anda." />
+        <p className="kp-tautan-kembali">
+          <Link href="/pesanan" prefetch={false}>
+            Kembali ke daftar pesanan
+          </Link>
         </p>
       </section>
     );
@@ -55,8 +56,8 @@ export function PesananDibuat({ csrfToken, id, klien, arahkan }: PesananDibuatPr
 
   if (data === null) {
     return (
-      <section aria-labelledby="judul-pesanan-dibuat" className="kp-bagian kp-lebar">
-        <h1 id="judul-pesanan-dibuat">{TEKS_PESANAN_DIBUAT.judul}</h1>
+      <section aria-labelledby="judul-pesanan-dibuat" className="kp-halaman">
+        <PageHeader title={TEKS_PESANAN_DIBUAT.judul} titleId="judul-pesanan-dibuat" />
         {galat === null ? (
           <Skeleton lines={4} />
         ) : (
@@ -64,8 +65,10 @@ export function PesananDibuat({ csrfToken, id, klien, arahkan }: PesananDibuatPr
             {galat.pesan}
           </Alert>
         )}
-        <p>
-          <Link href={rutePesanan(id)}>Lihat detail pesanan</Link>
+        <p className="kp-tautan-kembali">
+          <Link href={rutePesanan(id)} prefetch={false}>
+            Lihat detail pesanan
+          </Link>
         </p>
       </section>
     );
@@ -74,57 +77,63 @@ export function PesananDibuat({ csrfToken, id, klien, arahkan }: PesananDibuatPr
   const status = labelStatusPesanan(data.status);
   const invoice = data.invoice ?? null;
   return (
-    <section aria-labelledby="judul-pesanan-dibuat" className="kp-bagian kp-lebar">
-      <h1 id="judul-pesanan-dibuat">{TEKS_PESANAN_DIBUAT.judul}</h1>
+    <section aria-labelledby="judul-pesanan-dibuat" className="kp-halaman kp-form-kolom">
+      <PageHeader title={TEKS_PESANAN_DIBUAT.judul} titleId="judul-pesanan-dibuat" />
       <Alert variant="success" title="Konfirmasi berhasil">
         {TEKS_PESANAN_DIBUAT.pengantar}
       </Alert>
-      <dl className="kp-profil">
-        <dt>Paket</dt>
-        <dd>{data.service_name}</dd>
-        <dt>Status pesanan</dt>
-        <dd>
-          <Badge tone={status.tone}>{status.label}</Badge>
-        </dd>
-        {invoice === null ? null : (
-          <>
-            <dt>Nomor invoice</dt>
-            <dd>{invoice.invoice_number}</dd>
-            <dt>Status invoice</dt>
-            <dd>
-              <Badge tone={labelStatusInvoice(invoice.status).tone}>{labelStatusInvoice(invoice.status).label}</Badge>
-            </dd>
-            <dt>Jatuh tempo</dt>
-            <dd>{formatTanggal(invoice.due_date)}</dd>
-            <dt>Total tagihan</dt>
-            <dd>{formatRupiah(invoice.total_idr)}</dd>
-          </>
-        )}
-      </dl>
-      <h2>Langkah berikutnya</h2>
-      <ol>
-        {TEKS_PESANAN_DIBUAT.langkah.map((l) => (
-          <li key={l}>{l}</li>
-        ))}
-      </ol>
-      <p className="kp-baris-aksi">
-        {invoice === null ? null : (
-          <Link className="rs-btn rs-btn--primary" href={ruteInvoice(invoice.b2b_invoice_id)}>
-            Lihat invoice
+      <div className="kp-panel">
+        <dl className="kp-profil">
+          <dt>Paket</dt>
+          <dd>{data.service_name}</dd>
+          <dt>Status pesanan</dt>
+          <dd>
+            <Badge tone={status.tone}>{status.label}</Badge>
+          </dd>
+          {invoice === null ? null : (
+            <>
+              <dt>Nomor invoice</dt>
+              <dd>{invoice.invoice_number}</dd>
+              <dt>Status invoice</dt>
+              <dd>
+                <Badge tone={labelStatusInvoice(invoice.status).tone}>{labelStatusInvoice(invoice.status).label}</Badge>
+              </dd>
+              <dt>Jatuh tempo</dt>
+              <dd>{formatTanggal(invoice.due_date)}</dd>
+              <dt>Total tagihan</dt>
+              <dd>{formatRupiah(invoice.total_idr)}</dd>
+            </>
+          )}
+        </dl>
+      </div>
+      <section aria-labelledby="judul-langkah-berikutnya" className="kp-panel">
+        <h2 id="judul-langkah-berikutnya">Langkah berikutnya</h2>
+        <ol className="kp-linimasa">
+          {TEKS_PESANAN_DIBUAT.langkah.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ol>
+        <p className="kp-baris-aksi kp-kiri">
+          {invoice === null ? null : (
+            <Link className="rs-btn rs-btn--primary" href={ruteInvoice(invoice.b2b_invoice_id)} prefetch={false}>
+              Lihat invoice
+            </Link>
+          )}
+          <Button variant="secondary" disabled aria-describedby="unggah-peserta-segera">
+            Unggah peserta
+          </Button>
+          <span className="kp-kecil" id="unggah-peserta-segera">
+            ({LABEL_SEGERA_HADIR})
+          </span>
+          <Link className="rs-btn rs-btn--secondary" href="/katalog" prefetch={false}>
+            Pesan lagi
           </Link>
-        )}
-        <Button variant="secondary" disabled aria-describedby="unggah-peserta-segera">
-          Unggah peserta
-        </Button>
-        <span className="kp-kecil" id="unggah-peserta-segera">
-          ({LABEL_SEGERA_HADIR})
-        </span>
-        <Link className="rs-btn rs-btn--secondary" href="/katalog">
-          Pesan lagi
+        </p>
+      </section>
+      <p className="kp-tautan-kembali">
+        <Link href={rutePesanan(data.corporate_order_id)} prefetch={false}>
+          Lihat detail pesanan
         </Link>
-      </p>
-      <p>
-        <Link href={rutePesanan(data.corporate_order_id)}>Lihat detail pesanan</Link>
       </p>
     </section>
   );

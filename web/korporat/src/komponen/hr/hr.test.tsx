@@ -66,7 +66,7 @@ describe("KelolaHr", () => {
     expect(within(baris[2]).getByText("Menunggu aktivasi")).toBeDefined();
     expect(within(baris[3]).getByText("Nonaktif")).toBeDefined();
     expect(within(baris[3]).queryByRole("button")).toBeNull();
-    const undang = screen.getByRole("button", { name: "Undang HR" });
+    const undang = screen.getByRole("button", { name: "Undang rekan HR" });
     expect(undang.hasAttribute("disabled")).toBe(false);
     expect(document.body.textContent).not.toMatch(/Belum tersedia: undangan HR baru/);
   });
@@ -77,13 +77,37 @@ describe("KelolaHr", () => {
     const tombol = await screen.findByRole("button", { name: "Nonaktifkan Budi" });
     tombol.focus();
     fireEvent.click(tombol);
-    const grup = await screen.findByRole("group", { name: "Nonaktifkan Budi?" });
+    const grup = await screen.findByRole("alertdialog", { name: "Nonaktifkan Budi?" });
     await waitFor(() => { expect(document.activeElement).toBe(grup); });
     expect(within(grup).getByText(/tidak dapat masuk lagi/)).toBeDefined();
     fireEvent.click(within(grup).getByRole("button", { name: "Batal" }));
-    expect(screen.queryByRole("group")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(document.activeElement).toBe(tombol);
     expect(nonaktifkan).not.toHaveBeenCalled();
+  });
+
+  test("nonaktifkan (Dialog, audit desain #13): Escape membatalkan tanpa API; selama permintaan berjalan Escape diabaikan", async () => {
+    let selesai: (v: { ok: true; data: { corporate_member_id: string; status: "inactive"; identity_provider_synced: boolean } }) => void = () => undefined;
+    const nonaktifkan = vi.fn(
+      () => new Promise<{ ok: true; data: { corporate_member_id: string; status: "inactive"; identity_provider_synced: boolean } }>((r) => { selesai = r; }),
+    );
+    render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan })} />);
+    const tombol = await screen.findByRole("button", { name: "Nonaktifkan Budi" });
+    tombol.focus();
+    fireEvent.click(tombol);
+    fireEvent.keyDown(await screen.findByRole("alertdialog"), { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(tombol);
+    expect(nonaktifkan).not.toHaveBeenCalled();
+    fireEvent.click(tombol);
+    const dlg = await screen.findByRole("alertdialog", { name: "Nonaktifkan Budi?" });
+    expect(dlg.getAttribute("aria-modal")).toBe("true");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Nonaktifkan" }));
+    fireEvent.keyDown(dlg, { key: "Escape" });
+    expect(screen.getByRole("alertdialog")).toBe(dlg);
+    expect(nonaktifkan).toHaveBeenCalledTimes(1);
+    selesai({ ok: true, data: { corporate_member_id: ID_B, status: "inactive", identity_provider_synced: true } });
+    expect(await screen.findByText("Budi dinonaktifkan dan tidak dapat masuk lagi.")).toBeDefined();
   });
 
   test("nonaktifkan berhasil: memanggil API dengan ID anggota, memuat ulang daftar, mengumumkan hasil", async () => {
@@ -97,7 +121,7 @@ describe("KelolaHr", () => {
     );
     render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan, daftar })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
-    const grup = await screen.findByRole("group");
+    const grup = await screen.findByRole("alertdialog");
     fireEvent.click(within(grup).getByRole("button", { name: "Nonaktifkan" }));
     expect(await screen.findByText("Budi dinonaktifkan dan tidak dapat masuk lagi.")).toBeDefined();
     expect(nonaktifkan).toHaveBeenCalledWith(ID_B);
@@ -109,7 +133,7 @@ describe("KelolaHr", () => {
     const nonaktifkan = (id: string) => ok({ corporate_member_id: id, status: "inactive" as const, identity_provider_synced: false });
     render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Nonaktifkan" }));
     expect(await screen.findByText(/Akses sudah ditutup; sesi masuknya diakhiri menyusul/)).toBeDefined();
   });
 
@@ -117,12 +141,12 @@ describe("KelolaHr", () => {
     const nonaktifkan = () => gagal(409, RC.hrAktifTerakhir);
     render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Nonaktifkan" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Tidak dapat dinonaktifkan");
     expect(alert.textContent).toContain("HR aktif terakhir tidak dapat dinonaktifkan.");
     expect(screen.queryByText("Berhasil")).toBeNull();
-    expect(screen.queryByRole("group")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Nonaktifkan Budi" })).toBeDefined();
   });
 
@@ -133,7 +157,7 @@ describe("KelolaHr", () => {
     for (const [i, k] of kode.entries()) {
       render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(409, k), daftar })} />);
       fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
-      fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Nonaktifkan" }));
       expect((await screen.findByRole("alert")).textContent).toContain(pesan[i]);
       cleanup();
     }
@@ -144,7 +168,7 @@ describe("KelolaHr", () => {
   test("negatif: 404 (anggota perusahaan lain/tidak ada) → 'Data tidak ditemukan' tanpa membocorkan alasan", async () => {
     render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(404, RC.tidakDitemukan) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Nonaktifkan" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Data tidak ditemukan.");
     expect(document.body.textContent).not.toMatch(/perusahaan lain|bukan milik/i);
   });
@@ -152,7 +176,7 @@ describe("KelolaHr", () => {
   test("negatif: sesi dicabut atau akun dinonaktifkan HR lain saat aksi (401 2004) → layar akun nonaktif", async () => {
     render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(401, RC.akunNonaktif) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Nonaktifkan" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Akun nonaktif" })).toBeDefined();
     expect(screen.queryByRole("table")).toBeNull();
   });
@@ -160,7 +184,7 @@ describe("KelolaHr", () => {
   test("negatif: 403 2005 (CSRF/Origin ditolak BFF) saat aksi → pesan muat ulang, bukan layar perusahaan belum aktif", async () => {
     render(<KelolaHr csrfToken="t" klien={klien({ nonaktifkan: () => gagal(403, RC.csrfDitolak) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Nonaktifkan Budi" }));
-    fireEvent.click(within(await screen.findByRole("group")).getByRole("button", { name: "Nonaktifkan" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Nonaktifkan" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Permintaan tidak dapat diverifikasi");
     expect(screen.queryByRole("heading", { level: 1, name: "Menu ini belum dapat dipakai" })).toBeNull();
     expect(screen.getByRole("table")).toBeDefined();
@@ -187,7 +211,7 @@ describe("Undang HR (US-1904 AC2)", () => {
   });
 
   async function isiDanKirim(email: string) {
-    fireEvent.click(await screen.findByRole("button", { name: "Undang HR" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undang rekan HR" }));
     const kolom = await screen.findByLabelText("Email HR yang diundang");
     fireEvent.change(kolom, { target: { value: email } });
     fireEvent.click(screen.getByRole("button", { name: "Kirim undangan" }));
@@ -308,7 +332,7 @@ describe("Undang HR (US-1904 AC2)", () => {
     await isiDanKirim("bukan-email");
     fireEvent.click(screen.getByRole("button", { name: "Batal" }));
     expect(screen.queryByLabelText("Email HR yang diundang")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Undang HR" }));
+    fireEvent.click(screen.getByRole("button", { name: "Undang rekan HR" }));
     expect((await screen.findByLabelText<HTMLInputElement>("Email HR yang diundang")).value).toBe("");
     expect(undang).not.toHaveBeenCalled();
   });

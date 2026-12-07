@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Checkbox, Skeleton, TextField } from "@rs/ui";
+import { Alert, Button, Checkbox, DataTable, PageHeader, RadioCard, RadioCardGroup, Skeleton, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -36,6 +36,9 @@ export interface FormPesananProps {
   readonly arahkan?: (url: string) => void;
 }
 
+/** Galat kotak centang syarat bila konfirmasi ditekan tanpa centang (DG §5.3: menyebut cara memperbaiki). */
+export const PESAN_WAJIB_SETUJU = "Centang persetujuan syarat pemesanan untuk melanjutkan konfirmasi.";
+
 const arahkanBawaan = (url: string) => {
   window.location.assign(url);
 };
@@ -46,7 +49,8 @@ const arahkanBawaan = (url: string) => {
  * terpisah, total) dan konfirmasi. Semua angka dari server; margin bukan baris (AB-13). Tombol konfirmasi terkunci
  * "Memproses..." selama permintaan (KU-05); kiriman ulang memakai ringkasan yang sama sehingga server mengembalikan
  * pesanan yang sama. Harga atau ketersediaan berubah (`3123`): ringkasan terbaru dimuat dan wajib disetujui ulang
- * (US-1906 AC4). Kotak centang syarat pemesanan wajib dicentang sebelum tombol konfirmasi aktif; teksnya masih dummy
+ * (US-1906 AC4). Kotak centang syarat pemesanan wajib dicentang sebelum konfirmasi; tombol konfirmasi tetap aktif dan menekannya tanpa
+ * centang menampilkan galat di kotak centang tanpa mengirim apa pun (KEPUTUSAN-168, KEPUTUSAN-1440). Teks syarat masih dummy
  * (keputusan user B, KEPUTUSAN-1224) dan wajib diganti teks yang disetujui legal sebelum produksi (TD-381). Tombol
  * mengikuti brief "Konfirmasi pesanan dan terbitkan invoice"; pesanan baru diarahkan ke layar KR-24 (CR-047 Paket 5b,
  * TD-382), kiriman ulang yang mengembalikan pesanan yang sama ke detail pesanan.
@@ -67,7 +71,9 @@ export function FormPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, ar
   const [berubah, setBerubah] = useState(false);
   const [memuat, setMemuat] = useState(false);
   const [setuju, setSetuju] = useState(false);
+  const [galatSetuju, setGalatSetuju] = useState<string | null>(null);
   const judulRingkasan = useRef<HTMLHeadingElement>(null);
+  const kotakSetuju = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     void (async () => {
@@ -86,16 +92,21 @@ export function FormPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, ar
   }
 
   const keKatalog = (
-    <p>
-      <Link href="/katalog">Kembali ke katalog</Link>
+    <p className="kp-tautan-kembali">
+      <Link href="/katalog" prefetch={false}>
+        Kembali ke katalog
+      </Link>
     </p>
   );
 
   if (paket === null) {
     return (
-      <section aria-labelledby="judul-tidak-ditemukan" className="kp-bagian">
-        <h1 id="judul-tidak-ditemukan">Data tidak ditemukan</h1>
-        <p>Paket ini tidak tersedia untuk perusahaan Anda. Pilih paket dari katalog.</p>
+      <section aria-labelledby="judul-tidak-ditemukan" className="kp-halaman">
+        <PageHeader
+          title="Data tidak ditemukan"
+          titleId="judul-tidak-ditemukan"
+          description="Paket ini tidak tersedia untuk perusahaan Anda. Pilih paket dari katalog."
+        />
         {keKatalog}
       </section>
     );
@@ -103,8 +114,8 @@ export function FormPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, ar
 
   if (paket === undefined) {
     return (
-      <section aria-labelledby="judul-pesan" className="kp-bagian kp-lebar">
-        <h1 id="judul-pesan">Pesan paket</h1>
+      <section aria-labelledby="judul-pesan" className="kp-halaman">
+        <PageHeader title="Pesan paket" titleId="judul-pesan" />
         {galatMuat === null ? (
           <Skeleton lines={4} />
         ) : (
@@ -161,7 +172,14 @@ export function FormPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, ar
   };
 
   const konfirmasi = async () => {
-    if (memuat || ringkasan === null || isianTerkirim === null || !setuju) return;
+    if (memuat || ringkasan === null || isianTerkirim === null) return;
+    if (!setuju) {
+      // Tombol utama tidak dinonaktifkan untuk validasi (KEPUTUSAN-168, DG §4; KEPUTUSAN-1440): galat di kotak centang
+      // dan fokus pindah ke sana (DG §5.3). Tidak ada permintaan yang dikirim.
+      setGalatSetuju(PESAN_WAJIB_SETUJU);
+      kotakSetuju.current?.querySelector("input")?.focus();
+      return;
+    }
     setMemuat(true);
     const h = await api.konfirmasi(ringkasan, isianTerkirim);
     if (h.ok) {
@@ -189,167 +207,152 @@ export function FormPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, ar
   if (ringkasan !== null) {
     const r = ringkasan;
     return (
-      <section aria-labelledby="judul-ringkasan" className="kp-bagian kp-lebar">
-        <h1 id="judul-ringkasan" tabIndex={-1} ref={judulRingkasan}>
-          Ringkasan pesanan
-        </h1>
+      <section aria-labelledby="judul-ringkasan" className="kp-halaman">
+        <PageHeader title="Ringkasan pesanan" titleId="judul-ringkasan" titleRef={judulRingkasan} titleFocusable />
         {berubah ? (
           <Alert variant="warning" title="Harga atau ketersediaan paket berubah">
             Ringkasan di bawah memakai nilai terbaru. Tinjau lalu konfirmasi ulang bila sudah sesuai.
           </Alert>
         ) : null}
         {galat === null ? null : <Alert variant="danger" title="Pesanan belum dibuat">{galat.pesan}</Alert>}
-        <h2>Pesanan</h2>
-        <dl className="kp-profil">
-          <dt>Paket</dt>
-          <dd>{r.service_name}</dd>
-          <dt>Rekanan</dt>
-          <dd>{r.partner_name}</dd>
-          <dt>Lokasi</dt>
-          <dd>{labelLokasi(r.location_kind)}</dd>
-          {r.location_kind === "onsite" && r.onsite_address !== null && r.onsite_address !== undefined ? (
-            <>
-              <dt>Alamat pelaksanaan</dt>
-              <dd>{r.onsite_address}</dd>
-            </>
-          ) : null}
-          <dt>Jumlah peserta</dt>
-          <dd>{teksJumlahPeserta(r.participant_count)}</dd>
-        </dl>
-        <p>
-          <Button variant="text" onClick={ubah} disabled={memuat}>
-            Ubah pesanan
-          </Button>
-        </p>
-        <h2>Rincian harga</h2>
-        {r.billed_at_minimum ? (
-          <Alert variant="info" title="Ditagih sebanyak peserta minimum">
-            Jumlah peserta kurang dari minimum paket ({teksJumlahPeserta(r.min_participants)}), sehingga tagihan dihitung
-            untuk {teksJumlahPeserta(r.billed_participants)}.
-          </Alert>
-        ) : null}
-        <table className="kp-tabel">
-          <caption>Rincian harga pesanan</caption>
-          <tbody>
-            <tr>
-              <th scope="row">Harga per peserta</th>
-              <td>{formatRupiah(r.unit_price_idr)}</td>
-            </tr>
-            <tr>
-              <th scope="row">Jumlah ditagih</th>
-              <td>{teksJumlahPeserta(r.billed_participants)}</td>
-            </tr>
-            <tr>
-              <th scope="row">Subtotal</th>
-              <td>{formatRupiah(r.subtotal_idr)}</td>
-            </tr>
-            <tr>
-              <th scope="row">{labelBarisPajak(r.tax_treatment, r.tax_rate_bp)}</th>
-              <td>{formatRupiah(r.tax_idr)}</td>
-            </tr>
-            <tr>
-              <th scope="row">Total</th>
-              <td>
-                <strong>{formatRupiah(r.total_idr)}</strong>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <p className="kp-kecil">Harga dikunci saat Anda mengonfirmasi.</p>
-        <Checkbox
-          label={TEKS_SYARAT_PEMESANAN}
-          checked={setuju}
-          onChange={(e) => {
-            setSetuju(e.target.checked);
-          }}
-        />
-        {setuju ? null : (
-          <p className="kp-kecil" id="alasan-konfirmasi-terkunci">
-            Centang persetujuan syarat pemesanan untuk mengaktifkan tombol konfirmasi.
-          </p>
-        )}
-        <Button
-          onClick={() => void konfirmasi()}
-          loading={memuat}
-          disabled={!setuju}
-          {...(setuju ? {} : { "aria-describedby": "alasan-konfirmasi-terkunci" })}
-        >
-          Konfirmasi pesanan dan terbitkan invoice
-        </Button>
+        <div className="kp-dua-kolom">
+          <section aria-labelledby="judul-isi-pesanan" className="kp-panel">
+            <h2 id="judul-isi-pesanan">Pesanan</h2>
+            <dl className="kp-profil">
+              <dt>Paket</dt>
+              <dd>{r.service_name}</dd>
+              <dt>Rekanan</dt>
+              <dd>{r.partner_name}</dd>
+              <dt>Lokasi</dt>
+              <dd>{labelLokasi(r.location_kind)}</dd>
+              {r.location_kind === "onsite" && r.onsite_address !== null && r.onsite_address !== undefined ? (
+                <>
+                  <dt>Alamat pelaksanaan</dt>
+                  <dd>{r.onsite_address}</dd>
+                </>
+              ) : null}
+              <dt>Jumlah peserta</dt>
+              <dd>{teksJumlahPeserta(r.participant_count)}</dd>
+            </dl>
+            <p>
+              <Button variant="text" onClick={ubah} disabled={memuat}>
+                Ubah pesanan
+              </Button>
+            </p>
+          </section>
+          <section aria-labelledby="judul-rincian-harga" className="kp-panel">
+            <h2 id="judul-rincian-harga">Rincian harga</h2>
+            {r.billed_at_minimum ? (
+              <Alert variant="info" title="Ditagih sebanyak peserta minimum">
+                Jumlah peserta kurang dari minimum paket ({teksJumlahPeserta(r.min_participants)}), sehingga tagihan dihitung
+                untuk {teksJumlahPeserta(r.billed_participants)}.
+              </Alert>
+            ) : null}
+            <DataTable framed={false} className="kp-rincian" caption="Rincian harga pesanan">
+              <tbody>
+                <tr>
+                  <th scope="row">Harga per peserta</th>
+                  <td className="rs-dt__num">{formatRupiah(r.unit_price_idr)}</td>
+                </tr>
+                <tr>
+                  <th scope="row">Jumlah ditagih</th>
+                  <td className="rs-dt__num">{teksJumlahPeserta(r.billed_participants)}</td>
+                </tr>
+                <tr>
+                  <th scope="row">Subtotal</th>
+                  <td className="rs-dt__num">{formatRupiah(r.subtotal_idr)}</td>
+                </tr>
+                <tr>
+                  <th scope="row">{labelBarisPajak(r.tax_treatment, r.tax_rate_bp)}</th>
+                  <td className="rs-dt__num">{formatRupiah(r.tax_idr)}</td>
+                </tr>
+                <tr className="rs-dt__total">
+                  <th scope="row">Total</th>
+                  <td className="rs-dt__num">
+                    {formatRupiah(r.total_idr)}
+                  </td>
+                </tr>
+              </tbody>
+            </DataTable>
+            <p className="kp-catatan">Harga dikunci saat Anda mengonfirmasi.</p>
+            <div ref={kotakSetuju}>
+              <Checkbox
+                label={TEKS_SYARAT_PEMESANAN}
+                checked={setuju}
+                onChange={(e) => {
+                  setSetuju(e.target.checked);
+                  if (e.target.checked) setGalatSetuju(null);
+                }}
+                {...(galatSetuju === null ? {} : { error: galatSetuju })}
+              />
+            </div>
+            <p className="kp-baris-aksi kp-kiri">
+              <Button onClick={() => void konfirmasi()} loading={memuat}>
+                Konfirmasi pesanan dan terbitkan invoice
+              </Button>
+            </p>
+          </section>
+        </div>
       </section>
     );
   }
 
   return (
-    <section aria-labelledby="judul-pesan" className="kp-bagian kp-lebar">
-      <h1 id="judul-pesan">Pesan {paket.service_name}</h1>
+    <section aria-labelledby="judul-pesan" className="kp-halaman">
+      <PageHeader title={`Pesan ${paket.service_name}`} titleId="judul-pesan" />
       {galat === null ? null : <Alert variant="danger" title="Ringkasan tidak dapat dibuat">{galat.pesan}</Alert>}
-      <form noValidate onSubmit={(e) => void kirimIsian(e)}>
-        <fieldset>
-          <legend>Lokasi pelaksanaan</legend>
-          <p>
-            <label>
-              <input
-                type="radio"
+      <div className="kp-panel kp-form-kolom">
+        <form className="kp-form" noValidate onSubmit={(e) => void kirimIsian(e)}>
+          <RadioCardGroup legend="Lokasi pelaksanaan" {...(isianGalat["location_kind"] === undefined ? {} : { error: isianGalat["location_kind"] })}>
+            <RadioCard
+              name="lokasi"
+              value="partner_site"
+              title={`Di klinik/lab rekanan: ${paket.partner_name}, ${paket.partner_city}, ${paket.partner_province}`}
+              checked={lokasi === "partner_site"}
+              onChange={() => {
+                setLokasi("partner_site");
+              }}
+            />
+            {paket.onsite_available ? (
+              <RadioCard
                 name="lokasi"
-                value="partner_site"
-                checked={lokasi === "partner_site"}
+                value="onsite"
+                title="Di kantor perusahaan (on-site)"
+                checked={lokasi === "onsite"}
                 onChange={() => {
-                  setLokasi("partner_site");
+                  setLokasi("onsite");
                 }}
-              />{" "}
-              Di klinik/lab rekanan: {paket.partner_name}, {paket.partner_city}, {paket.partner_province}
-            </label>
-          </p>
-          {paket.onsite_available ? (
-            <p>
-              <label>
-                <input
-                  type="radio"
-                  name="lokasi"
-                  value="onsite"
-                  checked={lokasi === "onsite"}
-                  onChange={() => {
-                    setLokasi("onsite");
-                  }}
-                />{" "}
-                Di kantor perusahaan (on-site)
-              </label>
-            </p>
+              />
+            ) : null}
+          </RadioCardGroup>
+          {lokasi === "onsite" ? (
+            <TextField
+              label="Alamat pelaksanaan"
+              hint="Alamat kantor tempat pemeriksaan dilaksanakan."
+              value={alamat}
+              maxLength={PANJANG_ALAMAT_MAKS}
+              autoComplete="street-address"
+              onChange={(e) => {
+                setAlamat(e.target.value);
+              }}
+              {...(isianGalat["onsite_address"] === undefined ? {} : { error: isianGalat["onsite_address"] })}
+            />
           ) : null}
-          {isianGalat["location_kind"] === undefined ? null : (
-            <p className="rs-field__error" role="alert">
-              {isianGalat["location_kind"]}
-            </p>
-          )}
-        </fieldset>
-        {lokasi === "onsite" ? (
           <TextField
-            label="Alamat pelaksanaan"
-            hint="Alamat kantor tempat pemeriksaan dilaksanakan."
-            value={alamat}
-            maxLength={PANJANG_ALAMAT_MAKS}
-            autoComplete="street-address"
+            label="Jumlah peserta"
+            hint={`Kapasitas paket: ${teksPeserta(paket)}. Kurang dari minimum tetap ditagih sebanyak peserta minimum.`}
+            inputMode="numeric"
+            value={jumlah}
             onChange={(e) => {
-              setAlamat(e.target.value);
+              setJumlah(e.target.value);
             }}
-            {...(isianGalat["onsite_address"] === undefined ? {} : { error: isianGalat["onsite_address"] })}
+            {...(isianGalat["participant_count"] === undefined ? {} : { error: isianGalat["participant_count"] })}
           />
-        ) : null}
-        <TextField
-          label="Jumlah peserta"
-          hint={`Kapasitas paket: ${teksPeserta(paket)}. Kurang dari minimum tetap ditagih sebanyak peserta minimum.`}
-          inputMode="numeric"
-          value={jumlah}
-          onChange={(e) => {
-            setJumlah(e.target.value);
-          }}
-          {...(isianGalat["participant_count"] === undefined ? {} : { error: isianGalat["participant_count"] })}
-        />
-        <Button type="submit" loading={memuat}>
-          Lihat ringkasan
-        </Button>
-      </form>
+          <Button type="submit" loading={memuat}>
+            Lihat ringkasan
+          </Button>
+        </form>
+      </div>
       {keKatalog}
     </section>
   );

@@ -98,7 +98,7 @@ test.afterAll(async () => {
 
 test("TG-1: konfirmasi pesanan membuka layar KR-24 dengan status, nomor invoice, langkah berikutnya, dan tombol Lihat invoice / Unggah peserta / Pesan lagi (US-1906 AC2, TD-382)", async () => {
   await halamanA.goto(`${E2E.korporat()}/katalog`);
-  await halamanA.getByRole("link", { name: `Pesan ${paket.namaLayanan} di ${paket.namaRekanan}` }).click();
+  await halamanA.getByRole("link", { name: `Pilih paket ${paket.namaLayanan} di ${paket.namaRekanan}` }).click();
   await halamanA.waitForURL(/\/pesanan\/baru\?paket=/);
   await halamanA.getByLabel("Jumlah peserta").fill(String(PESERTA));
   await halamanA.getByRole("button", { name: "Lihat ringkasan" }).click();
@@ -225,7 +225,7 @@ test("TG-6: Keuangan membatalkan invoice dan menerbitkan pengganti dengan alasan
 
   await halamanA.goto(`${E2E.korporat()}/tagihan`);
   const barisPengganti = halamanA.getByRole("row").filter({ hasText: nomorPengganti });
-  await expect(barisPengganti).toContainText(`(pengganti ${nomorInvoice})`);
+  await expect(barisPengganti).toContainText(`Pengganti ${nomorInvoice}`);
   await expect(barisPengganti).toContainText("Terbit");
   await expect(barisPengganti).toContainText("Rp48.448");
   const barisAsli = halamanA.getByRole("row").filter({ hasText: nomorInvoice }).filter({ hasNotText: nomorPengganti });

@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Skeleton } from "@rs/ui";
+import { Alert, Badge, Button, DataTable, Icon, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -73,16 +73,17 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan }: De
   if (adalahGalatAkses(galat)) return <GalatAkses galat={galat} {...(arahkan === undefined ? {} : { arahkan })} />;
 
   const kembali = (
-    <p>
-      <Link href="/tagihan">Kembali ke daftar tagihan</Link>
+    <p className="kp-tautan-kembali">
+      <Link href="/tagihan" prefetch={false}>
+        Kembali ke daftar tagihan
+      </Link>
     </p>
   );
 
   if (galat?.status === 404) {
     return (
-      <section aria-labelledby="judul-tidak-ditemukan" className="kp-bagian">
-        <h1 id="judul-tidak-ditemukan">Data tidak ditemukan</h1>
-        <p>Halaman atau data ini tidak tersedia untuk akun Anda.</p>
+      <section aria-labelledby="judul-tidak-ditemukan" className="kp-halaman">
+        <PageHeader title="Data tidak ditemukan" titleId="judul-tidak-ditemukan" description="Halaman atau data ini tidak tersedia untuk akun Anda." />
         {kembali}
       </section>
     );
@@ -90,8 +91,8 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan }: De
 
   if (data === null) {
     return (
-      <section aria-labelledby="judul-detail-invoice" className="kp-bagian kp-lebar">
-        <h1 id="judul-detail-invoice">Detail invoice</h1>
+      <section aria-labelledby="judul-detail-invoice" className="kp-halaman">
+        <PageHeader title="Detail invoice" titleId="judul-detail-invoice" />
         {galat === null ? (
           <Skeleton lines={4} />
         ) : (
@@ -106,17 +107,23 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan }: De
 
   const status = labelStatusInvoice(data.status);
   return (
-    <section aria-labelledby="judul-detail-invoice" className="kp-bagian kp-lebar">
-      <div className="kp-baris">
-        <h1 id="judul-detail-invoice">Invoice {data.invoice_number}</h1>
-        <Button variant="primary" onClick={() => void unduh()} loading={mengunduh} loadingLabel="Menyiapkan berkas...">
-          Unduh invoice (PDF)
-        </Button>
-      </div>
-      <p className="kp-baris-status">
-        <span>Status invoice:</span>
-        <Badge tone={status.tone}>{status.label}</Badge>
-      </p>
+    <section aria-labelledby="judul-detail-invoice" className="kp-halaman">
+      <PageHeader
+        title={`Invoice ${data.invoice_number}`}
+        titleId="judul-detail-invoice"
+        badge={
+          <p className="kp-baris-status">
+            <span className="rs-sr-only">Status invoice:</span>
+            <Badge tone={status.tone}>{status.label}</Badge>
+          </p>
+        }
+        actions={
+          <Button variant="primary" onClick={() => void unduh()} loading={mengunduh} loadingLabel="Menyiapkan berkas...">
+            <Icon name="download" />
+            Unduh invoice (PDF)
+          </Button>
+        }
+      />
       {galatUnduh === null ? null : (
         <Alert variant="danger" title="Invoice tidak dapat diunduh">
           {galatUnduh.pesan}
@@ -127,87 +134,100 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan }: De
           Invoice ini digantikan oleh <Link href={ruteInvoice(data.replaced_by.b2b_invoice_id)}>{data.replaced_by.invoice_number}</Link>.
         </Alert>
       ) : null}
-      <dl className="kp-profil">
-        <dt>Nomor invoice</dt>
-        <dd>{data.invoice_number}</dd>
-        <dt>Tanggal terbit</dt>
-        <dd>{formatTanggal(data.issue_date)}</dd>
-        <dt>Jatuh tempo</dt>
-        <dd>
-          {formatTanggal(data.due_date)} ({String(data.payment_term_days)} hari kalender)
-        </dd>
-        {data.replaces === null || data.replaces === undefined ? null : (
-          <>
-            <dt>Menggantikan invoice</dt>
-            <dd>
-              <Link href={ruteInvoice(data.replaces.b2b_invoice_id)}>{data.replaces.invoice_number}</Link>
-            </dd>
-          </>
-        )}
-        <dt>Pesanan</dt>
-        <dd>
-          <Link href={rutePesanan(data.corporate_order_id)}>Lihat pesanan</Link>
-        </dd>
-        <dt>Diterbitkan</dt>
-        <dd>{formatWib(data.issued_at)}</dd>
-      </dl>
-      <h2>Ditagihkan kepada</h2>
-      <dl className="kp-profil">
-        <dt>Nama perusahaan</dt>
-        <dd>{data.company.legal_name}</dd>
-        <dt>NPWP</dt>
-        <dd>{data.company.npwp}</dd>
-        <dt>Alamat kantor</dt>
-        <dd>{data.company.office_address}</dd>
-      </dl>
-      <h2>Rincian tagihan</h2>
-      <div className="kp-tabel-bungkus">
-        <table className="kp-tabel">
-          <caption>Baris invoice (paket, jumlah, dan harga)</caption>
-          <thead>
-            <tr>
-              <th scope="col">Paket</th>
-              <th scope="col">Jumlah</th>
-              <th scope="col">Harga per peserta</th>
-              <th scope="col">Jumlah harga</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.lines.map((b) => (
-              <tr key={b.line_no}>
-                <td>{b.description}</td>
-                <td>{String(b.quantity)}</td>
-                <td>{formatRupiah(b.unit_price_idr)}</td>
-                <td>{formatRupiah(b.amount_idr)}</td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr>
-              <th scope="row" colSpan={3}>
-                Subtotal
-              </th>
-              <td>{formatRupiah(data.subtotal_idr)}</td>
-            </tr>
-            <tr>
-              <th scope="row" colSpan={3}>
-                {labelBarisPajak(data.tax_treatment, data.tax_rate_bp)}
-              </th>
-              <td>{formatRupiah(data.tax_idr)}</td>
-            </tr>
-            <tr>
-              <th scope="row" colSpan={3}>
-                Total
-              </th>
-              <td>
-                <strong>{formatRupiah(data.total_idr)}</strong>
-              </td>
-            </tr>
-          </tfoot>
-        </table>
+      <div className="kp-dua-kolom">
+        <div className="kp-kolom">
+          <section aria-labelledby="judul-rincian-invoice" className="kp-panel">
+            <h2 id="judul-rincian-invoice">Rincian invoice</h2>
+            <dl className="kp-profil">
+              <dt>Nomor invoice</dt>
+              <dd>{data.invoice_number}</dd>
+              <dt>Tanggal terbit</dt>
+              <dd>{formatTanggal(data.issue_date)}</dd>
+              <dt>Jatuh tempo</dt>
+              <dd>
+                {formatTanggal(data.due_date)} ({String(data.payment_term_days)} hari kalender)
+              </dd>
+              {data.replaces === null || data.replaces === undefined ? null : (
+                <>
+                  <dt>Menggantikan invoice</dt>
+                  <dd>
+                    <Link href={ruteInvoice(data.replaces.b2b_invoice_id)}>{data.replaces.invoice_number}</Link>
+                  </dd>
+                </>
+              )}
+              <dt>Pesanan</dt>
+              <dd>
+                <Link href={rutePesanan(data.corporate_order_id)}>Lihat pesanan</Link>
+              </dd>
+              <dt>Diterbitkan</dt>
+              <dd>{formatWib(data.issued_at)}</dd>
+            </dl>
+          </section>
+          <section aria-labelledby="judul-rincian-tagihan" className="kp-panel">
+            <h2 id="judul-rincian-tagihan">Rincian tagihan</h2>
+            <DataTable framed={false} caption="Baris invoice (paket, jumlah, dan harga)">
+              <thead>
+                <tr>
+                  <th scope="col">Paket</th>
+                  <th scope="col" className="rs-dt__num">
+                    Jumlah
+                  </th>
+                  <th scope="col" className="rs-dt__num">
+                    Harga per peserta
+                  </th>
+                  <th scope="col" className="rs-dt__num">
+                    Jumlah harga
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.lines.map((b) => (
+                  <tr key={b.line_no}>
+                    <td>{b.description}</td>
+                    <td className="rs-dt__num">{String(b.quantity)}</td>
+                    <td className="rs-dt__num">{formatRupiah(b.unit_price_idr)}</td>
+                    <td className="rs-dt__num">{formatRupiah(b.amount_idr)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row" colSpan={3}>
+                    Subtotal
+                  </th>
+                  <td className="rs-dt__num">{formatRupiah(data.subtotal_idr)}</td>
+                </tr>
+                <tr>
+                  <th scope="row" colSpan={3}>
+                    {labelBarisPajak(data.tax_treatment, data.tax_rate_bp)}
+                  </th>
+                  <td className="rs-dt__num">{formatRupiah(data.tax_idr)}</td>
+                </tr>
+                <tr className="rs-dt__total">
+                  <th scope="row" colSpan={3}>
+                    Total
+                  </th>
+                  <td className="rs-dt__num">{formatRupiah(data.total_idr)}</td>
+                </tr>
+              </tfoot>
+            </DataTable>
+          </section>
+        </div>
+        <div className="kp-kolom">
+          <section aria-labelledby="judul-ditagihkan" className="kp-panel">
+            <h2 id="judul-ditagihkan">Ditagihkan kepada</h2>
+            <dl className="kp-profil">
+              <dt>Nama perusahaan</dt>
+              <dd>{data.company.legal_name}</dd>
+              <dt>NPWP</dt>
+              <dd>{data.company.npwp}</dd>
+              <dt>Alamat kantor</dt>
+              <dd>{data.company.office_address}</dd>
+            </dl>
+          </section>
+          <RekeningTujuan rekening={data.bank_account} />
+        </div>
       </div>
-      <RekeningTujuan rekening={data.bank_account} />
-      {kembali}
     </section>
   );
 }

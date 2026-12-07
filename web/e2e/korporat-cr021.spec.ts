@@ -261,7 +261,7 @@ test("E2E-5: HR A mengundang HR kedua; HR kedua menonaktifkan HR pertama dan ses
   await masuk(hr1, E2E.korporat(), perusahaanA.hr);
   await hr1.goto(`${E2E.korporat()}/kelola-hr`);
   hrKeduaA = akunBaru(emailAcak("hr-a2"), passwordAcak());
-  await hr1.getByRole("button", { name: "Undang HR" }).click();
+  await hr1.getByRole("button", { name: "Undang rekan HR" }).click();
   await hr1.getByLabel("Email HR yang diundang").fill(hrKeduaA.email);
   await hr1.getByRole("button", { name: "Kirim undangan" }).click();
   await expect(hr1.locator(".rs-alert__title", { hasText: "Undangan diproses" })).toBeVisible();
@@ -275,7 +275,7 @@ test("E2E-5: HR A mengundang HR kedua; HR kedua menonaktifkan HR pertama dan ses
   await expect(tabel.getByRole("row", { name: new RegExp(hrKeduaA.email) })).toContainText("(Anda)");
 
   await hr2.getByRole("button", { name: `Nonaktifkan ${perusahaanA.data.namaHr}` }).click();
-  await hr2.getByRole("group", { name: /^Nonaktifkan / }).getByRole("button", { name: "Nonaktifkan" }).click();
+  await hr2.getByRole("alertdialog", { name: /^Nonaktifkan / }).getByRole("button", { name: "Nonaktifkan" }).click();
   await expect(hr2.locator(".rs-alert__title", { hasText: "Berhasil" })).toBeVisible();
 
   // Sesi HR pertama ditolak pada permintaan berikutnya (401, akun nonaktif) dan BFF mengakhiri sesinya.

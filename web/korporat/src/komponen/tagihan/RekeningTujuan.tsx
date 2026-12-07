@@ -14,7 +14,7 @@ export interface RekeningTujuanProps {
  */
 export function RekeningTujuan({ rekening, lengkap = TAMPILKAN_REKENING_LENGKAP }: RekeningTujuanProps) {
   return (
-    <section aria-labelledby="judul-rekening-tujuan">
+    <section aria-labelledby="judul-rekening-tujuan" className="kp-panel">
       <h2 id="judul-rekening-tujuan">Rekening tujuan</h2>
       {lengkap ? (
         <dl className="kp-profil">

@@ -1,6 +1,7 @@
 // Skrip kontras token tanpa dependensi (docs/06-design-guideline.md §3.2 dan §7.4, KEPUTUSAN-176).
 // Membaca src/tokens.css, menghitung ulang pasangan K1–K13 dan N1–N4 dengan rumus WCAG 2.2
-// (relative luminance, §3.2), dan gagal (kode keluar 1) bila ada yang di bawah syarat.
+// (relative luminance, §3.2), ditambah W1-W2 (teks dan batas di atas campuran watermark logo member area), dan
+// gagal (kode keluar 1) bila ada yang di bawah syarat.
 // K4 (primary sebagai teks di atas mint, 4,24:1) sengaja gagal untuk teks: ia dicatat sebagai
 // larangan dan skrip memastikan nilainya memang di bawah 4,5, supaya aturan "teks di atas mint
 // memakai primary-strong" tidak diam-diam kehilangan dasarnya bila token berubah.
@@ -95,6 +96,58 @@ export function periksaKontras(css, pasangan = PASANGAN) {
   return hasil;
 }
 
+/**
+ * Watermark logo member area (permintaan user 2026-12-07): siluet `primary` dengan opasitas `--watermark-opacity` di
+ * atas latar halaman. Teks yang langsung berada di atas latar itu harus tetap memenuhi syarat terhadap warna
+ * campurannya (alpha compositing sRGB, sama dengan peramban). Panel, kartu, kepala, dan navigasi berlatar opak.
+ * W1: teks (>= 4,5); W2: batas kontrol dan cincin fokus (>= 3).
+ */
+export const PASANGAN_WATERMARK = [
+  { id: "W1", fg: ["text-primary", "text-secondary", "primary-strong", "danger", "success"], bg: ["bg-app", "bg-surface"], jenis: "teks" },
+  { id: "W2", fg: ["border-control", "primary-strong"], bg: ["bg-app", "bg-surface"], jenis: "non-teks" },
+];
+
+/** Ambil `--watermark-opacity: <angka>;` (0 < nilai <= 1). Tidak ada atau tidak sah = galat (bukan dianggap 0). */
+export function bacaOpasitasWatermark(css) {
+  const tanpaKomentar = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const m = /--watermark-opacity\s*:\s*([0-9]*\.?[0-9]+)\s*;/.exec(tanpaKomentar);
+  const nilai = m?.[1] === undefined ? Number.NaN : Number(m[1]);
+  if (!(nilai > 0 && nilai <= 1)) throw new Error("token --watermark-opacity tidak ada atau tidak sah");
+  return nilai;
+}
+
+/** Campuran `atas` dengan opasitas `alfa` di atas `bawah` (keduanya "#rrggbb"), dibulatkan per kanal 8 bit. */
+export function campur(atas, bawah, alfa) {
+  const kanal = (hex, i) => Number.parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  const hasil = [0, 1, 2].map((i) => Math.round(kanal(atas, i) * alfa + kanal(bawah, i) * (1 - alfa)));
+  return `#${hasil.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Periksa pasangan teks/non-teks di atas campuran watermark (`primary` x opasitas) dengan latar halaman. */
+export function periksaWatermark(css, pasangan = PASANGAN_WATERMARK) {
+  const warna = bacaWarna(css);
+  const alfa = bacaOpasitasWatermark(css);
+  const tanda = warna.get("primary");
+  const hasil = [];
+  for (const p of pasangan) {
+    const syarat = p.jenis === "non-teks" ? SYARAT_NON_TEKS : SYARAT_TEKS;
+    for (const bg of p.bg) {
+      for (const fg of p.fg) {
+        const fgHex = warna.get(fg);
+        const bgHex = warna.get(bg);
+        const label = `watermark/${bg}`;
+        if (fgHex === undefined || bgHex === undefined || tanda === undefined) {
+          hasil.push({ id: p.id, fg, bg: label, rasio: Number.NaN, syarat, jenis: p.jenis, lulus: false, catatan: "token tidak ada" });
+          continue;
+        }
+        const rasio = rasioKontras(fgHex, campur(tanda, bgHex, alfa));
+        hasil.push({ id: p.id, fg, bg: label, rasio, syarat, jenis: p.jenis, lulus: rasio >= syarat, catatan: "" });
+      }
+    }
+  }
+  return hasil;
+}
+
 function cetak(hasil) {
   for (const h of hasil) {
     const rasio = Number.isNaN(h.rasio) ? "?" : h.rasio.toFixed(2);
@@ -105,7 +158,7 @@ function cetak(hasil) {
 
 function utama() {
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "tokens.css"), "utf8");
-  const hasil = periksaKontras(css);
+  const hasil = [...periksaKontras(css), ...periksaWatermark(css)];
   cetak(hasil);
   const gagal = hasil.filter((h) => !h.lulus).length;
   console.log(`kontras: ${hasil.length - gagal} lulus, ${gagal} gagal dari ${hasil.length} pasangan`);

@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Skeleton } from "@rs/ui";
+import { Alert, Button, ChevronCell, ChevronHeader, ClickableRow, DataTable, EmptyState, Icon, PageHeader, Skeleton, StatusBadge, TwoLineCell } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
@@ -55,59 +55,81 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
   if (adalahGalatAkses(galat)) return <GalatAkses galat={galat} {...(arahkan === undefined ? {} : { arahkan })} />;
 
   return (
-    <>
-      <div className="kp-baris">
-        <h1>Pesanan</h1>
-        <Link className="rs-btn rs-btn--primary" href="/katalog">
-          Buat pesanan
-        </Link>
-      </div>
+    <section aria-labelledby="judul-pesanan" className="kp-halaman">
+      <PageHeader
+        title="Pesanan"
+        titleId="judul-pesanan"
+        description="Pantau pesanan layanan kesehatan untuk karyawan, mulai dari pembayaran sampai pelaksanaan."
+        actions={
+          <Link className="rs-btn rs-btn--primary" href="/katalog" prefetch={false}>
+            <Icon name="add" />
+            Buat pesanan
+          </Link>
+        }
+      />
       {galat === null ? null : <Alert variant="danger" title="Daftar pesanan tidak dapat dimuat">{galat.pesan}</Alert>}
       {butir === null && galat === null ? <Skeleton lines={4} /> : null}
       {butir !== null && butir.length === 0 ? (
-        <section aria-labelledby="judul-pesanan-kosong" className="kp-bagian">
-          <h2 id="judul-pesanan-kosong">Belum ada pesanan</h2>
-          <p>Pesanan layanan untuk karyawan Anda akan tampil di sini beserta statusnya.</p>
-          <p>
-            <Link href="/katalog">
-              Lihat katalog
-            </Link>
-          </p>
-        </section>
+        <div className="kp-panel">
+          <EmptyState
+            title="Belum ada pesanan"
+            titleId="judul-pesanan-kosong"
+            icon="receipt_long"
+            description="Pesanan layanan untuk karyawan Anda akan tampil di sini beserta statusnya."
+            action={
+              <Link className="rs-btn rs-btn--secondary" href="/katalog" prefetch={false}>
+                Lihat katalog
+              </Link>
+            }
+          />
+        </div>
       ) : null}
       {butir !== null && butir.length > 0 ? (
-        <div className="kp-tabel-bungkus">
-          <table className="kp-tabel">
-            <caption>Pesanan perusahaan Anda, terbaru di atas</caption>
-            <thead>
-              <tr>
-                <th scope="col">Paket</th>
-                <th scope="col">Rekanan</th>
-                <th scope="col">Lokasi</th>
-                <th scope="col">Jumlah peserta</th>
-                <th scope="col">Status pesanan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {butir.map((p) => {
-                const s = labelStatusPesanan(p.status);
-                return (
-                  <tr key={p.corporate_order_id}>
-                    <td>
-                      <Link href={rutePesanan(p.corporate_order_id)}>{p.service_name}</Link>
-                    </td>
-                    <td>{p.partner_name}</td>
-                    <td>{labelLokasi(p.location_kind)}</td>
-                    <td>{teksJumlahPeserta(p.participant_count)}</td>
-                    <td>
-                      <Badge tone={s.tone}>{s.label}</Badge>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <DataTable caption="Pesanan perusahaan Anda, terbaru di atas">
+          <thead>
+            <tr>
+              <th scope="col">Paket dan rekanan</th>
+              <th scope="col">Lokasi</th>
+              <th scope="col" className="rs-dt__num">
+                Jumlah peserta
+              </th>
+              <th scope="col" className="kp-kol-status">
+                Status pesanan
+              </th>
+              <ChevronHeader />
+            </tr>
+          </thead>
+          <tbody>
+            {butir.map((p) => {
+              const s = labelStatusPesanan(p.status);
+              return (
+                <ClickableRow key={p.corporate_order_id}>
+                  <td>
+                    <TwoLineCell
+                      primary={
+                        <Link className="kp-tautan-tabel" href={rutePesanan(p.corporate_order_id)} prefetch={false} data-row-link="">
+                          {p.service_name}
+                        </Link>
+                      }
+                      secondary={p.partner_name}
+                    />
+                  </td>
+                  <td>
+                    <span className="kp-sel-ikon">
+                      <Icon name={p.location_kind === "onsite" ? "domain" : "location_on"} size={16} />
+                      <span>{labelLokasi(p.location_kind)}</span>
+                    </span>
+                  </td>
+                  <td className="rs-dt__num">{teksJumlahPeserta(p.participant_count)}</td>
+                  <td>
+                    <StatusBadge tone={s.tone} label={s.label} />
+                  </td>
+                  <ChevronCell />
+                </ClickableRow>
+              );
+            })}
+          </tbody>
+        </DataTable>
       ) : null}
       {galatLanjut === null ? null : (
         <Alert variant="danger" title="Pesanan berikutnya tidak dapat dimuat">{galatLanjut.pesan}</Alert>
@@ -119,6 +141,6 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
           </Button>
         </p>
       )}
-    </>
+    </section>
   );
 }

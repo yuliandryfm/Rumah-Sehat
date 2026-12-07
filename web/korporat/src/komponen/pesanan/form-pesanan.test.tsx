@@ -15,7 +15,7 @@ import {
 } from "../../lib/pesanan/klien.ts";
 import { TEKS_SYARAT_PEMESANAN, labelBarisPajak, ruteBuatPesanan, teksTarif } from "../../lib/pesanan/model.ts";
 import { DetailPesanan as Detail } from "./DetailPesanan.tsx";
-import { FormPesanan } from "./FormPesanan.tsx";
+import { FormPesanan, PESAN_WAJIB_SETUJU } from "./FormPesanan.tsx";
 
 beforeAll(() => {
   document.documentElement.lang = "id";
@@ -249,13 +249,19 @@ describe("FormPesanan", () => {
     await isiJumlah("8");
     fireEvent.click(await screen.findByRole("button", { name: "Lihat ringkasan" }));
     const tombol = await screen.findByRole("button", { name: "Konfirmasi pesanan dan terbitkan invoice" });
-    // Terkunci sampai syarat dicentang (KEPUTUSAN-1224): klik tidak mengirim apa pun.
-    expect((tombol as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByRole("checkbox", { name: TEKS_SYARAT_PEMESANAN })).toHaveProperty("checked", false);
+    // Syarat wajib dicentang (KEPUTUSAN-1224), tetapi tombol utama tidak dinonaktifkan untuk validasi (KEPUTUSAN-168,
+    // KEPUTUSAN-1440): klik tanpa centang tidak mengirim apa pun, galat tampil di kotak centang, dan fokus pindah ke sana.
+    expect((tombol as HTMLButtonElement).disabled).toBe(false);
+    const kotak = screen.getByRole("checkbox", { name: TEKS_SYARAT_PEMESANAN });
+    expect(kotak).toHaveProperty("checked", false);
     fireEvent.click(tombol);
     expect(konfirmasi).not.toHaveBeenCalled();
+    expect(kotak.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(kotak.getAttribute("aria-describedby") ?? "")?.textContent).toContain(PESAN_WAJIB_SETUJU);
+    expect(document.activeElement).toBe(kotak);
     await setujuiSyarat();
-    expect((tombol as HTMLButtonElement).disabled).toBe(false);
+    expect(kotak.hasAttribute("aria-invalid")).toBe(false);
+    expect(screen.queryByText(PESAN_WAJIB_SETUJU)).toBeNull();
     fireEvent.click(tombol);
     fireEvent.click(tombol);
     expect(konfirmasi).toHaveBeenCalledTimes(1);

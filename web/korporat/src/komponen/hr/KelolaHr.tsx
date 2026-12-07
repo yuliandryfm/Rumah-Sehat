@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Skeleton, TextField } from "@rs/ui";
+import { Alert, Button, DataTable, Dialog, Icon, PageHeader, Skeleton, StatusBadge, TextField } from "@rs/ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import {
   KODE_SUDAH_NONAKTIF,
@@ -33,8 +33,8 @@ export interface KelolaHrProps {
  * Kelola HR (wireframe K01 layar 10, US-1904 AC2/AC3/AC5): daftar anggota HR perusahaan pemanggil dan
  * penonaktifan dengan konfirmasi dampak. Penolakan invarian server (HR aktif terakhir 3105, diri sendiri
  * 3101) ditampilkan apa adanya sebagai galat, bukan dicegah diam-diam di klien: server yang memutuskan.
- * Konfirmasi memakai panel sebaris (bukan dialog modal): fokus pindah ke panel dan kembali ke tombol pemicu
- * saat dibatalkan. "Undang HR" (AC2) membuka formulir email sebaris; jawaban 202 server seragam untuk email baru
+ * Konfirmasi memakai Dialog (`alertdialog`, audit desain korporat #13): fokus pindah ke dialog dan kembali ke tombol
+ * pemicu saat dibatalkan; Escape membatalkan kecuali saat permintaan berjalan. "Undang rekan HR" (AC2) membuka formulir email sebaris; jawaban 202 server seragam untuk email baru
  * dan email terpakai, dan UI menampilkan satu pesan tetap tanpa menyebut email (anti-enumerasi, KEPUTUSAN-306).
  */
 export function KelolaHr({ csrfToken, klien, klienPemulihan, arahkan }: KelolaHrProps) {
@@ -51,7 +51,6 @@ export function KelolaHr({ csrfToken, klien, klienPemulihan, arahkan }: KelolaHr
   const [galatUndang, setGalatUndang] = useState<Gagal | null>(null);
   const [undangSibuk, setUndangSibuk] = useState(false);
   const [infoUndang, setInfoUndang] = useState(false);
-  const panel = useRef<HTMLDivElement>(null);
   const pemicu = useRef<HTMLElement | null>(null);
 
   const muat = useCallback(async () => {
@@ -67,10 +66,6 @@ export function KelolaHr({ csrfToken, klien, klienPemulihan, arahkan }: KelolaHr
   useEffect(() => {
     void muat();
   }, [muat]);
-
-  useEffect(() => {
-    if (target !== null) panel.current?.focus();
-  }, [target]);
 
   if (adalahGalatAkses(galat)) return <GalatAkses galat={galat} {...(arahkan === undefined ? {} : { arahkan })} />;
   // 401 saat aksi (sesi dicabut atau akun nonaktif di tengah jalan) sama dengan saat memuat.
@@ -147,18 +142,23 @@ export function KelolaHr({ csrfToken, klien, klienPemulihan, arahkan }: KelolaHr
   };
 
   return (
-    <>
-      <div className="kp-baris">
-        <h1>Tim HR</h1>
-        <Button variant="primary" onClick={bukaUndang} disabled={formUndang} aria-expanded={formUndang}>
-          Undang HR
-        </Button>
-      </div>
+    <section aria-labelledby="judul-tim-hr" className="kp-halaman">
+      <PageHeader
+        title="Tim HR"
+        titleId="judul-tim-hr"
+        description="Anggota HR perusahaan. Semua HR berperan sama."
+        actions={
+          <Button variant="primary" onClick={bukaUndang} disabled={formUndang} aria-expanded={formUndang}>
+            <Icon name="add" />
+            Undang rekan HR
+          </Button>
+        }
+      />
       <TautanPemulihan csrfToken={csrfToken} {...(klienPemulihan === undefined ? {} : { klien: klienPemulihan })} />
 
       {formUndang ? (
         <form className="kp-konfirmasi" aria-labelledby="judul-undang" noValidate onSubmit={(e) => void kirimUndang(e)}>
-          <h2 id="judul-undang">Undang HR</h2>
+          <h2 id="judul-undang">Undang rekan HR</h2>
           <TextField
             label="Email HR yang diundang"
             type="email"
@@ -206,71 +206,85 @@ export function KelolaHr({ csrfToken, klien, klienPemulihan, arahkan }: KelolaHr
 
       {anggota === null && galat === null ? <Skeleton lines={4} /> : null}
       {anggota === null ? null : (
-        <div className="kp-tabel-bungkus">
-          <table className="kp-tabel">
-            <caption>Anggota HR perusahaan. Semua HR berperan sama.</caption>
-            <thead>
-              <tr>
-                <th scope="col">Nama</th>
-                <th scope="col">Email</th>
-                <th scope="col">Status</th>
-                <th scope="col">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {anggota.map((a) => {
-                const st = LABEL_STATUS[a.status];
-                return (
-                  <tr key={a.corporate_member_id}>
-                    <td>
+        <DataTable caption="Anggota HR perusahaan">
+          <thead>
+            <tr>
+              <th scope="col">Nama</th>
+              <th scope="col">Email</th>
+              <th scope="col">Status</th>
+              <th scope="col">Aksi</th>
+            </tr>
+          </thead>
+          <tbody>
+            {anggota.map((a) => {
+              const st = LABEL_STATUS[a.status];
+              return (
+                <tr key={a.corporate_member_id}>
+                  <td>
+                    <span className="rs-dt__utama">
                       {namaTampil(a)}
                       {a.is_self ? " (Anda)" : ""}
-                    </td>
-                    <td>{a.email}</td>
-                    <td>
-                      <Badge tone={st.tone}>{st.label}</Badge>
-                    </td>
-                    <td>
-                      {dapatDinonaktifkan(a) ? (
-                        <Button
-                          variant="secondary"
-                          aria-label={`Nonaktifkan ${namaTampil(a)}`}
-                          onClick={(e) => {
-                            mulaiNonaktif(a, e.currentTarget);
-                          }}
-                        >
-                          Nonaktifkan
-                        </Button>
-                      ) : (
-                        <span className="kp-kecil">
-                          {a.is_self ? "Tidak dapat menonaktifkan akun sendiri" : "-"}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </span>
+                  </td>
+                  <td>{a.email}</td>
+                  <td>
+                    <StatusBadge tone={st.tone} label={st.label} />
+                  </td>
+                  <td>
+                    {dapatDinonaktifkan(a) ? (
+                      <Button
+                        variant="text"
+                        aria-label={`Nonaktifkan ${namaTampil(a)}`}
+                        onClick={(e) => {
+                          mulaiNonaktif(a, e.currentTarget);
+                        }}
+                      >
+                        Nonaktifkan
+                      </Button>
+                    ) : (
+                      <SelTanpaAksi alasan={a.is_self ? "Tidak dapat menonaktifkan akun sendiri" : "Tidak ada aksi"} />
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </DataTable>
       )}
 
-      {target === null ? null : (
-        <div ref={panel} tabIndex={-1} role="group" aria-labelledby="judul-konfirmasi" className="kp-konfirmasi">
-          <h2 id="judul-konfirmasi">Nonaktifkan {namaTampil(target)}?</h2>
-          <Alert variant="warning" title="Dampak penonaktifan">
-            {namaTampil(target)} tidak dapat masuk lagi dan sesi yang terbuka diakhiri pada permintaan berikutnya.
-          </Alert>
-          <div className="kp-baris-aksi">
+      <Dialog
+        open={target !== null}
+        role="alertdialog"
+        title={target === null ? "" : `Nonaktifkan ${namaTampil(target)}?`}
+        dismissible={!sibuk}
+        onClose={batal}
+        actions={
+          <>
             <Button variant="secondary" onClick={batal} disabled={sibuk}>
               Batal
             </Button>
             <Button variant="destructive" loading={sibuk} loadingLabel="Menonaktifkan..." onClick={() => void nonaktifkan()}>
               Nonaktifkan
             </Button>
-          </div>
-        </div>
-      )}
-    </>
+          </>
+        }
+      >
+        {target === null ? null : (
+          <Alert variant="warning" title="Dampak penonaktifan">
+            {namaTampil(target)} tidak dapat masuk lagi dan sesi yang terbuka diakhiri pada permintaan berikutnya.
+          </Alert>
+        )}
+      </Dialog>
+    </section>
+  );
+}
+
+/** Sel Aksi tanpa tombol: tanda pisah visual, alasannya tetap terbaca pembaca layar dan sebagai tooltip. */
+function SelTanpaAksi({ alasan }: { alasan: string }) {
+  return (
+    <span className="kp-catatan" title={alasan}>
+      <span aria-hidden="true">—</span>
+      <span className="rs-sr-only">{alasan}</span>
+    </span>
   );
 }

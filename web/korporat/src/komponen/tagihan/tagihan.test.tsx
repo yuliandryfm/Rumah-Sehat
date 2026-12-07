@@ -211,7 +211,12 @@ describe("DaftarTagihan", () => {
     expect(pertama?.textContent).toContain("20 Desember 2026");
     expect(pertama?.textContent).toContain("Rp3.052.500");
     expect(within(tabel).getByRole("link", { name: NOMOR }).getAttribute("href")).toBe(`/tagihan/${ID}`);
-    expect(baris[2]?.textContent).toContain(`(pengganti ${NOMOR})`);
+    expect(baris[2]?.textContent).toContain(`Pengganti ${NOMOR}`);
+    expect(baris[2]?.textContent).not.toContain("(pengganti");
+    expect(within(tabel).getByRole("link", { name: NOMOR }).hasAttribute("data-row-link")).toBe(true);
+    expect(pertama?.className).toContain("rs-dt__baris-klik");
+    expect(within(tabel).getByRole("columnheader", { name: "Buka detail" })).toBeDefined();
+    expect(screen.getByText("Invoice perusahaan dan status pembayarannya.")).toBeDefined();
     expect(baris[2]?.textContent).toContain("Terbit");
     expect(await pelanggaranA11y(container)).toEqual([]);
   });

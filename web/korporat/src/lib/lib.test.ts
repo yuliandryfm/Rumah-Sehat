@@ -4,7 +4,7 @@ import { idKorelasi, kodeReferensi } from "./korelasi.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MENU } from "./navigasi.ts";
+import { MENU, jejakHalaman } from "./navigasi.ts";
 
 describe("CSP dan header keamanan", () => {
   test("CSP bernonce: tanpa unsafe-*, tanpa host pihak ketiga, tanpa sematan", () => {
@@ -89,3 +89,34 @@ describe("header respons dinamis", () => {
   });
 });
 
+
+describe("jejak halaman (kepala member area, mockup 2026-12-07)", () => {
+  const label = (j: string) => jejakHalaman(j).map((b) => (b.href === undefined ? b.label : `${b.label}>${b.href}`));
+  test("halaman menu dan turunannya; butir terakhir tanpa tautan", () => {
+    expect(label("/")).toEqual(["Beranda"]);
+    expect(label("/verifikasi")).toEqual(["Beranda>/", "Status verifikasi"]);
+    expect(label("/pesanan")).toEqual(["Pesanan"]);
+    expect(label("/katalog")).toEqual(["Pesanan>/pesanan", "Katalog layanan"]);
+    expect(label("/pesanan/baru")).toEqual(["Pesanan>/pesanan", "Katalog layanan>/katalog", "Pesan paket"]);
+    expect(label("/pesanan/0193a5e6-7f00-7abc-8def-0123456789ab")).toEqual(["Pesanan>/pesanan", "Detail pesanan"]);
+    expect(label("/pesanan/0193a5e6-7f00-7abc-8def-0123456789ab/dibuat")).toEqual(["Pesanan>/pesanan", "Pesanan dibuat"]);
+    expect(label("/tagihan")).toEqual(["Tagihan"]);
+    expect(label("/tagihan/IV-261206-7K3M9Q")).toEqual(["Tagihan>/tagihan", "Detail invoice"]);
+    expect(label("/kelola-hr")).toEqual(["Tim HR"]);
+    expect(label("/kelola-hr/pemulihan-akses")).toEqual(["Tim HR>/kelola-hr", "Permintaan pemulihan rekan"]);
+  });
+
+  test("negatif: jalur tak dikenal atau terlalu dalam → kosong (tidak menebak); ID tidak pernah menjadi label", () => {
+    for (const j of ["/peserta", "/pesanan/a/b/c", "/tagihan/a/b", "/kelola-hr/lain", "/verifikasi/x", "/katalog/x"]) {
+      expect(jejakHalaman(j), j).toEqual([]);
+    }
+    expect(jejakHalaman("/pesanan/rahasia-123").some((b) => b.label.includes("rahasia"))).toBe(false);
+  });
+
+  test("setiap tautan jejak menuju rute menu atau katalog yang ada", () => {
+    const rute = new Set(["/", "/pesanan", "/katalog", "/tagihan", "/kelola-hr"]);
+    for (const j of ["/verifikasi", "/katalog", "/pesanan/baru", "/pesanan/x", "/pesanan/x/dibuat", "/tagihan/x", "/kelola-hr/pemulihan-akses"]) {
+      for (const b of jejakHalaman(j)) if (b.href !== undefined) expect(rute.has(b.href), `${j} ${b.href}`).toBe(true);
+    }
+  });
+});
