@@ -20,7 +20,8 @@ SELECT pg_temp.uji_nol('A32 komentar kelas dan alias, modul korporat',
                        ('corporate_access_recovery_proof_view', 'class:T module:korporat alias:car_proof_view'),
                        ('corporate_access_recovery_approval', 'class:T module:korporat alias:car_approval'),
                        ('corporate_access_recovery_cancel_token', 'class:O module:korporat alias:car_cancel_token'),
-                       ('corporate_access_recovery_execution', 'class:T module:korporat alias:car_execution')) v(t, k)
+                       ('corporate_access_recovery_execution', 'class:T module:korporat alias:car_execution'),
+                       ('corporate_access_recovery_notice_delivery', 'class:O module:korporat alias:car_notice_delivery')) v(t, k)
          WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k));
 SELECT pg_temp.uji_nol('A32 hak tabel persis: T dan R rs_app S,I; P rs_app S,I; O rs_app S,I,D; UPDATE P dan O hanya per kolom (KEPUTUSAN-913, -932); tanpa PUBLIC, relay, rotasi kunci',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(a.k, '<kosong>'))
@@ -32,7 +33,8 @@ SELECT pg_temp.uji_nol('A32 hak tabel persis: T dan R rs_app S,I; P rs_app S,I; 
                        ('corporate_access_recovery_proof_view', 'rs_app:INSERT,rs_app:SELECT'),
                        ('corporate_access_recovery_approval', 'rs_app:INSERT,rs_app:SELECT'),
                        ('corporate_access_recovery_cancel_token', 'rs_app:DELETE,rs_app:INSERT,rs_app:SELECT'),
-                       ('corporate_access_recovery_execution', 'rs_app:INSERT,rs_app:SELECT')) v(t, harap)
+                       ('corporate_access_recovery_execution', 'rs_app:INSERT,rs_app:SELECT'),
+                       ('corporate_access_recovery_notice_delivery', 'rs_app:DELETE,rs_app:INSERT,rs_app:SELECT')) v(t, harap)
           LEFT JOIN LATERAL (
             SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
                               ',' ORDER BY CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type) AS k
@@ -50,7 +52,8 @@ SELECT pg_temp.uji_nol('A32 hak per kolom persis: pekerja privasi S permintaan (
           FULL JOIN (VALUES ('app.corporate_access_recovery_request SELECT rs_privacy_worker: created_at,data_key_id,hr_account_id,id'),
                             ('app.corporate_access_recovery_request_status_event SELECT rs_privacy_worker: id,note_data_key_id'),
                             ('app.corporate_access_recovery_request_state UPDATE rs_app: approval_id,status,updated_at,verification_id,verification_outcome,version'),
-                            ('app.corporate_access_recovery_cancel_token UPDATE rs_app: used_at')) h(k) ON h.k = a.k
+                            ('app.corporate_access_recovery_cancel_token UPDATE rs_app: used_at'),
+                            ('app.corporate_access_recovery_notice_delivery UPDATE rs_app: sent_at')) h(k) ON h.k = a.k
          WHERE a.k IS NULL OR h.k IS NULL));
 SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T dan R, jam server pada persetujuan; P hanya lantai masa tunggu eksekusi (A32-T13b, KEPUTUSAN-942); O token tanpa trigger, O flag jam server (KEPUTUSAN-968)',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(g.k, '<kosong>'))
@@ -63,7 +66,8 @@ SELECT pg_temp.uji_nol('A32 trigger penolak UPDATE/DELETE dan TRUNCATE pada T da
                        ('corporate_access_recovery_request_state', 'tg_car_state_execute_waiting'),
                        ('corporate_access_recovery_cancel_token', NULL),
                        ('corporate_access_recovery_flag_state', 'tg_car_flag_state_server_time'),
-                       ('corporate_access_recovery_execution', 'tg_car_execution_reject_truncate,tg_car_execution_reject_ud,tg_car_execution_server_time')) v(t, harap)
+                       ('corporate_access_recovery_execution', 'tg_car_execution_reject_truncate,tg_car_execution_reject_ud,tg_car_execution_server_time'),
+                       ('corporate_access_recovery_notice_delivery', NULL)) v(t, harap)
           LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
                               WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) g ON true
          WHERE g.k IS DISTINCT FROM v.harap));
@@ -1246,6 +1250,76 @@ SELECT pg_temp.uji_nol('A32 flag mati: enabled_at NULL meski pemanggil mengisiny
   ARRAY(SELECT 'enabled_at tidak NULL' FROM app.corporate_access_recovery_flag_state WHERE enabled OR enabled_at IS NOT NULL));
 SELECT pg_temp.uji_tolak('A32 NEG pekerja privasi membaca flag', 'rs_privacy_worker_login',
   $q$SELECT id FROM app.corporate_access_recovery_flag_state$q$, '42501', 'permission denied for table corporate_access_recovery_flag_state');
+-- A32-T14 B8a (rancangan §2.3, §4.3; KEPUTUSAN-994, -1025): pengiriman pemberitahuan per penerima. Permintaan a3251
+-- (HR a3201) dan a3252 (HR a3204) dari fixture di atas.
+SELECT pg_temp.uji_nol('A32-T14 kolom pengiriman pemberitahuan persis: id, created_at now(), request_id, kind, recipient_account_id, sent_at NULL',
+  ARRAY(SELECT coalesce(a.k, '<tidak ada> ' || h.k) || ' / ' || coalesce(h.k, '<tidak diharapkan>')
+          FROM (SELECT format('%s %s %s default=%s', att.attname, format_type(att.atttypid, att.atttypmod),
+                              CASE WHEN att.attnotnull THEN 'NOT NULL' ELSE 'NULL' END,
+                              coalesce(pg_get_expr(d.adbin, d.adrelid), '-')) AS k
+                  FROM pg_attribute att
+                  LEFT JOIN pg_attrdef d ON d.adrelid = att.attrelid AND d.adnum = att.attnum
+                 WHERE att.attrelid = 'app.corporate_access_recovery_notice_delivery'::regclass AND att.attnum > 0
+                   AND NOT att.attisdropped) a
+          FULL JOIN (VALUES ('id uuid NOT NULL default=-'),
+                            ('created_at timestamp with time zone NOT NULL default=now()'),
+                            ('request_id uuid NOT NULL default=-'),
+                            ('kind text NOT NULL default=-'),
+                            ('recipient_account_id uuid NOT NULL default=-'),
+                            ('sent_at timestamp with time zone NULL default=-')) h(k) ON h.k = a.k
+         WHERE a.k IS NULL OR h.k IS NULL));
+SELECT pg_temp.uji_nol('A32-T14 index pengiriman pemberitahuan persis: pk, uq (request_id, kind, recipient_account_id), ix recipient_account_id',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_access_recovery_notice_delivery', ARRAY[
+    'CREATE UNIQUE INDEX pk_corporate_access_recovery_notice_delivery ON app.corporate_access_recovery_notice_delivery USING btree (id)',
+    'CREATE UNIQUE INDEX uq_car_notice_delivery_request_id_kind_recipient_account_id ON app.corporate_access_recovery_notice_delivery USING btree (request_id, kind, recipient_account_id)',
+    'CREATE INDEX ix_car_notice_delivery_recipient_account_id ON app.corporate_access_recovery_notice_delivery USING btree (recipient_account_id)'])));
+SELECT pg_temp.uji_nol('A32-T14 FK dan CHECK pengiriman pemberitahuan persis',
+  ARRAY(SELECT coalesce(a.k, '<tidak ada> ' || h.k) || ' / ' || coalesce(h.k, '<tidak diharapkan>')
+          FROM (SELECT conname || ' ' || pg_get_constraintdef(oid) AS k FROM pg_constraint
+                 WHERE conrelid = 'app.corporate_access_recovery_notice_delivery'::regclass AND contype IN ('f', 'c')) a
+          FULL JOIN (VALUES ('fk_car_notice_delivery_request_id FOREIGN KEY (request_id) REFERENCES app.corporate_access_recovery_request(id)'),
+                            ('fk_car_notice_delivery_recipient_account_id FOREIGN KEY (recipient_account_id) REFERENCES app.account(id)'),
+                            ('ck_car_notice_delivery_kind CHECK ((kind = ANY (ARRAY[''request_created''::text, ''request_approved''::text, ''request_executed''::text, ''request_rejected''::text, ''request_cancelled''::text, ''request_expired''::text])))'),
+                            ('ck_car_notice_delivery_sent_at CHECK (((sent_at IS NULL) OR (sent_at >= created_at)))')) h(k) ON h.k = a.k
+         WHERE a.k IS NULL OR h.k IS NULL));
+SELECT pg_temp.uji_boleh('A32-T14 rs_worker mencatat penerima pemilik request_created a3251 (belum terkirim)', 'rs_worker',
+  $q$INSERT INTO app.corporate_access_recovery_notice_delivery (id, request_id, kind, recipient_account_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3401', '00000000-0000-7000-8000-0000000a3251', 'request_created', '00000000-0000-7000-8000-0000000a3201')$q$, 1);
+SELECT pg_temp.uji_boleh('A32-T14 penerima yang sama untuk jenis yang sama: ON CONFLICT DO NOTHING (nol baris)', 'rs_worker',
+  $q$INSERT INTO app.corporate_access_recovery_notice_delivery (id, request_id, kind, recipient_account_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3402', '00000000-0000-7000-8000-0000000a3251', 'request_created', '00000000-0000-7000-8000-0000000a3201')
+       ON CONFLICT (request_id, kind, recipient_account_id) DO NOTHING$q$, 0);
+SELECT pg_temp.uji_tolak('A32-T14 NEG penerima ganda per jenis per permintaan (23505)', 'rs_worker',
+  $q$INSERT INTO app.corporate_access_recovery_notice_delivery (id, request_id, kind, recipient_account_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3402', '00000000-0000-7000-8000-0000000a3251', 'request_created', '00000000-0000-7000-8000-0000000a3201')$q$,
+  '23505', 'uq_car_notice_delivery_request_id_kind_recipient_account_id');
+SELECT pg_temp.uji_tolak('A32-T14 NEG jenis pemberitahuan di luar daftar tertutup (23514)', 'rs_worker',
+  $q$INSERT INTO app.corporate_access_recovery_notice_delivery (id, request_id, kind, recipient_account_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3402', '00000000-0000-7000-8000-0000000a3251', 'request_closed_abuse', '00000000-0000-7000-8000-0000000a3201')$q$,
+  '23514', 'ck_car_notice_delivery_kind');
+SELECT pg_temp.uji_tolak('A32-T14 NEG permintaan tidak ada (23503)', 'rs_worker',
+  $q$INSERT INTO app.corporate_access_recovery_notice_delivery (id, request_id, kind, recipient_account_id)
+       VALUES ('00000000-0000-7000-8000-0000000a3402', '00000000-0000-7000-8000-0000000a32ff', 'request_created', '00000000-0000-7000-8000-0000000a3201')$q$,
+  '23503', 'fk_car_notice_delivery_request_id');
+SELECT pg_temp.uji_tolak('A32-T14 NEG terkirim sebelum dicatat (23514)', 'rs_worker',
+  $q$INSERT INTO app.corporate_access_recovery_notice_delivery (id, created_at, request_id, kind, recipient_account_id, sent_at)
+       VALUES ('00000000-0000-7000-8000-0000000a3402', now(), '00000000-0000-7000-8000-0000000a3251', 'request_approved', '00000000-0000-7000-8000-0000000a3201', now() - interval '1 second')$q$,
+  '23514', 'ck_car_notice_delivery_sent_at');
+SELECT pg_temp.uji_boleh('A32-T14 rs_worker menandai terkirim (UPDATE sent_at)', 'rs_worker',
+  $q$UPDATE app.corporate_access_recovery_notice_delivery SET sent_at = now()
+       WHERE id = '00000000-0000-7000-8000-0000000a3401' AND sent_at IS NULL RETURNING id$q$, 1);
+SELECT pg_temp.uji_tolak('A32-T14 NEG rs_app mengganti penerima (hanya sent_at yang boleh diubah)', 'rs_worker',
+  $q$UPDATE app.corporate_access_recovery_notice_delivery SET recipient_account_id = '00000000-0000-7000-8000-0000000a3204'
+       WHERE id = '00000000-0000-7000-8000-0000000a3401'$q$,
+  '42501', 'permission denied for table corporate_access_recovery_notice_delivery');
+SELECT pg_temp.uji_tolak('A32-T14 NEG rs_app mengganti jenis', 'rs_worker',
+  $q$UPDATE app.corporate_access_recovery_notice_delivery SET kind = 'request_approved'
+       WHERE id = '00000000-0000-7000-8000-0000000a3401'$q$,
+  '42501', 'permission denied for table corporate_access_recovery_notice_delivery');
+SELECT pg_temp.uji_tolak('A32-T14 NEG pekerja privasi membaca pengiriman pemberitahuan', 'rs_privacy_worker_login',
+  $q$SELECT id FROM app.corporate_access_recovery_notice_delivery$q$, '42501', 'permission denied for table corporate_access_recovery_notice_delivery');
+SELECT pg_temp.uji_boleh('A32-T14 rs_worker menghapus baris pengiriman (retensi TD-241)', 'rs_worker',
+  $q$DELETE FROM app.corporate_access_recovery_notice_delivery WHERE id = '00000000-0000-7000-8000-0000000a3401' RETURNING id$q$, 1);
 -- Review DBA 07774a0 butir 4a (KEPUTUSAN-966, -984): permintaan lama tanpa recorded_at (sebelum migrasi
 -- 20261205400000) tidak dapat menjadi dasar konfirmasi saksi (NULL gagal-tertutup). Baris seperti itu tidak dapat
 -- dibuat lagi: CHECK NOT VALID tetap berlaku untuk baris baru, jadi fixture pemilik melepas CHECK, menonaktifkan

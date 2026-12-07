@@ -278,6 +278,68 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Konfirmasi rekan HR masih ditunggu",
     );
+    /// Pesanan korporat: jumlah peserta melebihi maksimal paket (user Q2 = A, KEPUTUSAN-1143; TD-342). Aturan dapat
+    /// dilonggarkan kelak atas keputusan user.
+    pub const CORPORATE_ORDER_ABOVE_MAXIMUM: ResponseCode = ResponseCode::new(
+        "3121",
+        StatusCode::CONFLICT,
+        "Jumlah peserta melebihi maksimal paket. Hubungi kami untuk pesanan dengan peserta lebih banyak",
+    );
+    /// Pesanan korporat: tarif PPN belum diatur Keuangan, pesanan ditolak, juga untuk layanan bebas PPN
+    /// (KEPUTUSAN-673 butir 5, KEPUTUSAN-1142; TD-342).
+    pub const CORPORATE_ORDER_TAX_RATE_NOT_SET: ResponseCode = ResponseCode::new(
+        "3122",
+        StatusCode::CONFLICT,
+        "Pesanan belum dapat dibuat karena tarif pajak belum diatur. Hubungi kami",
+    );
+    /// Pesanan korporat: harga, tarif pajak, atau ketersediaan berubah antara ringkasan dan konfirmasi; HR meninjau
+    /// ringkasan terbaru lalu menyetujui ulang (US-1906 AC4, pola AB-15; KEPUTUSAN-1221).
+    pub const CORPORATE_ORDER_QUOTE_CHANGED: ResponseCode = ResponseCode::new(
+        "3123",
+        StatusCode::CONFLICT,
+        "Harga atau ketersediaan paket berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang",
+    );
+    /// Penagihan korporat belum aktif (rekening tujuan invoice belum dikonfigurasi, PT-59): konfirmasi pesanan dan
+    /// invoice pengganti ditolak tanpa efek, karena setiap pesanan terkonfirmasi wajib punya invoice (US-1906 AC2;
+    /// CR-047 Paket 5a, KEPUTUSAN-1321).
+    pub const CORPORATE_BILLING_INACTIVE: ResponseCode = ResponseCode::new(
+        "3124",
+        StatusCode::CONFLICT,
+        "Penagihan korporat belum aktif sehingga pesanan belum dapat dikonfirmasi. Hubungi kami",
+    );
+    /// Invoice pengganti untuk perusahaan yang sudah dihapus lunak ditolak tanpa efek: invoice lama tidak dibatalkan
+    /// dan tetap berlaku (CR-047 Paket 5b, TD-443; keputusan orkestrator Q3 = A, KEPUTUSAN-1373).
+    pub const CORPORATE_INVOICE_COMPANY_DELETED: ResponseCode = ResponseCode::new(
+        "3125",
+        StatusCode::CONFLICT,
+        "Perusahaan sudah dihapus sehingga invoice tidak dapat diganti. Invoice lama tetap berlaku",
+    );
+    /// Peserta perusahaan: email, nomor HP, atau nomor induk karyawan sudah dipakai peserta aktif lain di perusahaan
+    /// yang sama; `errors` per field (kode `duplicate`) tanpa isi peserta lain (CR-051 US-1918 AC5, KEPUTUSAN-1420).
+    pub const CORPORATE_PARTICIPANT_DUPLICATE: ResponseCode = ResponseCode::new(
+        "3126",
+        StatusCode::CONFLICT,
+        "Data peserta sama dengan peserta lain di perusahaan Anda",
+    );
+    /// Peserta perusahaan sudah diubah sejak dibuka (versi berbeda; CR-051 US-1918 AC9, KEPUTUSAN-1426, KEPUTUSAN-1450).
+    pub const CORPORATE_PARTICIPANT_VERSION_CONFLICT: ResponseCode = ResponseCode::new(
+        "3127",
+        StatusCode::CONFLICT,
+        "Data peserta sudah diubah. Muat ulang lalu ulangi",
+    );
+    /// Grup peserta: nama sama (tanpa beda huruf besar/kecil) dengan grup lain yang belum dihapus di perusahaan yang
+    /// sama; `errors` field `name` kode `duplicate` (CR-051 US-1919 AC3, KEPUTUSAN-1424).
+    pub const CORPORATE_PARTICIPANT_GROUP_NAME_DUPLICATE: ResponseCode = ResponseCode::new(
+        "3128",
+        StatusCode::CONFLICT,
+        "Nama grup sudah dipakai grup lain di perusahaan Anda",
+    );
+    /// Grup peserta sudah diubah sejak dibuka (versi berbeda; CR-051 US-1919 AC4, KEPUTUSAN-1504).
+    pub const CORPORATE_PARTICIPANT_GROUP_VERSION_CONFLICT: ResponseCode = ResponseCode::new(
+        "3129",
+        StatusCode::CONFLICT,
+        "Grup sudah diubah. Muat ulang lalu ulangi",
+    );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
         StatusCode::CONFLICT,
@@ -357,7 +419,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 31] = [
+    pub const MODULE: [ResponseCode; 40] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -378,6 +440,15 @@ pub mod codes {
         RECOVERY_OFFICE_PHONE_CHANGED,
         RECOVERY_NOT_REGISTRANT,
         RECOVERY_PEER_CONFIRMATION_PENDING,
+        CORPORATE_ORDER_ABOVE_MAXIMUM,
+        CORPORATE_ORDER_TAX_RATE_NOT_SET,
+        CORPORATE_ORDER_QUOTE_CHANGED,
+        CORPORATE_BILLING_INACTIVE,
+        CORPORATE_INVOICE_COMPANY_DELETED,
+        CORPORATE_PARTICIPANT_DUPLICATE,
+        CORPORATE_PARTICIPANT_VERSION_CONFLICT,
+        CORPORATE_PARTICIPANT_GROUP_NAME_DUPLICATE,
+        CORPORATE_PARTICIPANT_GROUP_VERSION_CONFLICT,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,

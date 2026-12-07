@@ -1,0 +1,144 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_participant\n           SET full_name = $5, email = $6, phone = $7, birth_date = $8, employee_number = $9,\n               version = version + 1, updated_at = now(), updated_by = $4\n           WHERE id = $1 AND corporate_client_id = $2 AND deleted_at IS NULL AND version = $3\n           RETURNING id, full_name, email, phone, birth_date, employee_number, nik_last4, version, created_at,\n                     updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "phone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "phone"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "birth_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "birth_date"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "employee_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "employee_number"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "nik_last4",
+        "type_info": "Bpchar",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "nik_last4"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Date",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e2e5008dc312270dd24e8e33d59f528de434d57c3c8f07d74004e7b0144f9d04"
+}

@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.from_status, e.reason_code, e.actor_type, a.idp_subject FROM app.b2b_invoice_status_event e JOIN app.account a ON a.id = e.actor_account_id WHERE e.b2b_invoice_id = $1 AND e.version = 2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "from_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_status_event",
+            "name": "from_status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_status_event",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "actor_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_status_event",
+            "name": "actor_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "idp_subject",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "idp_subject"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "845afceed7019778b2aacfa808c50d8ddb89d8459535f15a5bcb8281fae9fc12"
+}

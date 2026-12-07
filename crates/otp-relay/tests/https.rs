@@ -143,7 +143,8 @@ async fn https_contract_and_logs_without_secrets() {
         &format!(r#","x":"{}""#, "a".repeat(MAX_BODY_BYTES)),
     );
     for bad in [
-        body("pasien", ""),
+        // B48-T2: realm yang belum beralih (admin, TD-450) tetap 422.
+        body("admin", ""),
         body("korporat", r#","code":"ABCDEF""#),
         ok.replace("login", "lain"),
         "{".to_string(),

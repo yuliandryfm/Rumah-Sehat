@@ -1851,6 +1851,9 @@ HR memakai member area web (`web/korporat`, realm Keycloak `korporat`, ADR-027).
 | US-1915 | Hasil lengkap untuk peserta | BR-143 | Must |
 | US-1916 | Pengelolaan perusahaan di backoffice | BR-136, BR-060 | Must |
 | US-1917 | Penerusan pesanan korporat ke rekanan pelaksana | BR-134, BR-070 | Must |
+| US-1918 | Kelola peserta perusahaan (CR-051) | BR-139, BR-145 | Must |
+| US-1919 | Kelola grup peserta (CR-051) | BR-139, BR-145 | Must |
+| US-1920 | Batalkan pesanan sebelum dibayar (CR-051) | BR-135, BR-141, BR-142 | Must |
 
 #### US-1901 Pendaftaran perusahaan mandiri (T1)
 
@@ -1914,34 +1917,41 @@ Rujukan: BR-133, BR-137, BR-138, AB-80 · Audit: tidak ada aksi sensitif
 
 #### US-1906 Pesan layanan korporat (T1, harga)
 
-Sebagai HR, saya ingin memesan paket dengan lokasi dan jumlah peserta, agar layanan dapat dijadwalkan.
-Rujukan: BR-135, BR-137, BR-142, AB-81 · Audit: E-09
+Sebagai HR, saya ingin memesan paket lewat langkah-langkah berurutan dengan memilih lokasi dan grup peserta, agar pesanan mudah dibuat dan pesertanya tidak salah (CR-051).
+Rujukan: BR-135, BR-137, BR-142, AB-81, US-1918, US-1919, CR-051 `[USER]` (`docs/cr/CR-051-peserta-grup-wizard.md`) · Audit: E-09
 
-- AC1. Given HR memilih paket, lokasi (on-site dengan alamat kantor, atau di rekanan), dan jumlah peserta, When membuka ringkasan, Then rincian tampil: harga per satuan, jumlah, pajak sebagai baris terpisah (AB-10a), dan total.
-- AC2. Given HR mengonfirmasi, When disimpan, Then harga, margin, dan tarif pajak dikunci (AB-81), pesanan berstatus "Menunggu pembayaran", dan invoice terbit (US-1909). Status pesanan: Menunggu pembayaran, Lunas–menunggu jadwal, Terjadwal, Selesai, Dibatalkan `[UP-80]`; transisi lengkap setelah PT-63.
+- AC1. (CR-051) Given HR memilih paket, lokasi (on-site dengan alamat kantor, atau di rekanan), dan satu grup peserta atau lebih, When membuka ringkasan, Then rincian tampil: harga per satuan, jumlah peserta, pajak sebagai baris terpisah (AB-10a), dan total. Jumlah peserta = jumlah orang unik dari gabungan anggota aktif grup terpilih, dihitung server; orang yang ada di dua grup dihitung sekali `[USER]` (Q2 = A, KEPUTUSAN-1413). Jumlah di bawah minimal paket tetap diterima dan ditagih sebesar minimal dengan peringatan (KEPUTUSAN-737); di atas maksimal ditolak `3121` (KEPUTUSAN-576, KEPUTUSAN-1143).
+- AC1a. (CR-051) Given HR menekan "Buat pesanan", When wizard terbuka, Then pesanan dibuat dalam empat langkah (1 Paket, 2 Lokasi, 3 Peserta, 4 Ringkasan dan konfirmasi) dengan penanda langkah, tombol Kembali dan Lanjut di setiap langkah, dan isian tetap saat kembali ke langkah sebelumnya. Given HR menekan tombol pesan di katalog, When wizard terbuka, Then wizard mulai di langkah 2 dengan paket itu terpilih `[USER]` (KEPUTUSAN-1417).
+- AC1b. (CR-051) Given HR memilih grup di langkah Peserta, When menekan Lanjut, Then pratinjau daftar gabungan tampil sebelum ringkasan: nama, kontak tersamar sebagian, grup asal, dan total peserta; total ditandai bila di bawah minimal atau di atas maksimal paket `[USER]` (KEPUTUSAN-1414, KEPUTUSAN-1422).
+- AC1c. (CR-051, negatif) Given grup milik perusahaan lain, When dipakai di pratinjau, ringkasan, atau konfirmasi, Then seluruh permintaan dijawab 404 tanpa efek (US-1904 AC3). Given grup sudah dihapus, When dipakai, Then dijawab 404 dan HR diminta memilih ulang (KU-04). Given grup tanpa anggota aktif, When langkah Peserta tampil, Then grup itu tidak dapat dipilih; gabungan nol peserta ditolak (KEPUTUSAN-1424).
+- AC1e. (CR-051) Given HR memilih "Semua peserta" di langkah Peserta, When menekan Lanjut, Then peserta pesanan = semua peserta aktif perusahaan (belum dihapus), tanpa duplikat, dihitung server, dengan pratinjau AC1b dan pemeriksaan minimal/maksimal AC1 yang sama; himpunan dihitung ulang saat konfirmasi (AC4). Pilihan ini tidak tersedia bila perusahaan belum punya peserta aktif `[USER]` (Q51-3 = B, KEPUTUSAN-1438).
+- AC1d. (CR-051, negatif) Given klien mengirim jumlah peserta, When ringkasan atau konfirmasi diminta, Then permintaan ditolak sebagai isian tidak dikenal tanpa efek; jumlah peserta hanya dihitung server (KEPUTUSAN-1423).
+- AC2. (CR-051) Given HR mengonfirmasi, When disimpan, Then harga, margin, dan tarif pajak dikunci (AB-81), pesanan berstatus "Menunggu pembayaran", invoice terbit (US-1909), dan daftar peserta serta nama grup terpilih dibekukan sebagai snapshot di transaksi yang sama. Perubahan grup atau data peserta sesudahnya tidak mengubah pesanan terkonfirmasi maupun invoice-nya `[USER]` (Q3 = A, KEPUTUSAN-1415). Status pesanan: Menunggu pembayaran, Lunas–menunggu jadwal, Terjadwal, Selesai, Dibatalkan `[UP-80]`; transisi lengkap setelah PT-63.
 - AC3. (negatif) Given konfirmasi terkirim dua kali, When diterima server, Then hanya satu pesanan dan satu invoice dibuat (KU-05).
-- AC4. (negatif) Given harga atau ketersediaan berubah antara ringkasan dan konfirmasi, When HR mengonfirmasi, Then nilai terbaru ditampilkan dan harus disetujui ulang (pola AB-15).
+- AC4. (CR-051, negatif) Given harga atau ketersediaan berubah antara ringkasan dan konfirmasi, When HR mengonfirmasi, Then nilai terbaru ditampilkan dan harus disetujui ulang (pola AB-15). Given anggota grup terpilih berubah antara pratinjau atau ringkasan dan konfirmasi, When HR mengonfirmasi, Then konfirmasi ditolak tanpa efek, pratinjau terbaru ditampilkan, dan HR harus menyetujui ulang (KEPUTUSAN-1423).
 - AC5. Given alamat on-site di luar area layanan rekanan, When dipilih, Then perilakunya `[TIDAK DIKETAHUI]` (PT-74).
-- AC6. Penetapan tanggal, perubahan jumlah peserta setelah invoice, dan pembatalan oleh perusahaan `[TIDAK DIKETAHUI]` (PT-63).
+- AC6. (CR-051) Given pesanan sudah dikonfirmasi, When HR ingin mengganti peserta atau mengubah jumlah peserta, Then tidak tersedia di rilis ini; perubahan lewat pembatalan pesanan + pesanan pengganti `[USER]` (Q4 = B, KEPUTUSAN-1416). HR dapat membatalkan sendiri selama pesanan "Menunggu pembayaran" (US-1920, `[USER]` Q51-1 = A, KEPUTUSAN-1430); setelah dibayar tidak ada pembatalan di rilis ini. Penetapan tanggal tetap `[TIDAK DIKETAHUI]` (PT-63).
 
 #### US-1907 Unggah daftar peserta (T1, data karyawan)
 
-Sebagai HR, saya ingin mengunggah daftar peserta dari Excel/CSV, agar tidak mengetik peserta satu per satu.
-Rujukan: BR-139, BR-145, NFR-SEC-08, ADR-028 butir 6 `[UP-82]` · Audit: E-18
+Sebagai HR, saya ingin mengunggah daftar peserta dari Excel/CSV ke daftar peserta perusahaan, opsional langsung ke satu grup, agar tidak mengetik peserta satu per satu (CR-051).
+Rujukan: BR-139, BR-145, NFR-SEC-08, ADR-028 butir 6, US-1918, US-1919, CR-051 `[UP-82]` · Audit: E-18
 
-- AC1. Given HR membuka pesanan miliknya, When mengunggah berkas CSV atau XLSX berkolom nama, email dan/atau nomor HP, tanggal lahir, serta NIK hanya bila paket menandai NIK wajib, Then pratinjau validasi per baris tampil sebelum ada data yang tersimpan.
-- AC2. Given pratinjau, When HR mengonfirmasi, Then hanya baris valid yang diimpor; jumlah baris valid, galat, dan ganda tercatat (E-18) tanpa isi baris.
+- AC1. (CR-051) Given HR membuka menu Peserta (bukan pesanan), When mengunggah berkas CSV atau XLSX berkolom nama, email dan/atau nomor HP, tanggal lahir, nomor induk karyawan (opsional, `[USER]` Q5 = A, KEPUTUSAN-1418), serta NIK hanya sesuai US-1918 AC6, dan opsional memilih satu grup tujuan, Then pratinjau validasi per baris tampil sebelum ada data yang tersimpan.
+- AC2. (CR-051) Given pratinjau, When HR mengonfirmasi, Then hanya baris valid yang diimpor ke daftar peserta perusahaan, dan bila grup tujuan dipilih, peserta baru menjadi anggota grup itu di transaksi yang sama; jumlah baris valid, galat, dan ganda serta ID grup tujuan tercatat (E-18) tanpa isi baris.
 - AC3. (negatif, berkas rusak) Given berkas bukan CSV/XLSX asli, rusak, terkunci password, melebihi PB-23, atau header tidak dikenali, When diunggah, Then seluruh berkas ditolak dan tidak ada baris tersimpan.
 - AC4. (negatif, baris rusak) Given field wajib kosong, email atau nomor HP tidak valid, tanggal lahir tidak valid atau di masa depan, atau NIK bukan 16 digit padahal wajib, When divalidasi, Then baris ditandai galat per field dan tidak diimpor.
-- AC5. (negatif, ganda) Given dua baris dalam satu berkas, atau satu baris dan peserta yang sudah terdaftar di pesanan yang sama, punya email, nomor HP, atau NIK (blind index) yang sama, When divalidasi, Then baris kedua ditandai ganda dan tidak diimpor dua kali.
+- AC5. (CR-051, negatif, ganda) Given dua baris dalam satu berkas, atau satu baris dan peserta perusahaan yang sama yang belum dihapus, punya email, nomor HP, nomor induk karyawan, atau NIK (blind index) yang sama, When divalidasi, Then baris kedua dalam berkas ditandai ganda dan tidak diimpor dua kali; baris yang cocok dengan peserta tersimpan tidak membuat peserta baru, dan bila grup tujuan dipilih, peserta tersimpan itu dimasukkan ke grup tujuan saat impor dikonfirmasi; data tersimpan tidak ditimpa dan perbedaan data ditandai di pratinjau `[USER]` (Q51-2 = A, KEPUTUSAN-1431). Baris yang pengenalnya menunjuk dua peserta berbeda ditandai galat (KEPUTUSAN-1433).
 - AC6. (negatif) Given sel diawali karakter rumus (`=`, `+`, `-`, `@`, tab, CR, LF, termasuk varian lebar penuh), When disimpan dan diekspor, Then diperlakukan sebagai teks dan dinetralkan di semua ekspor `[SRC-407]`. Khusus nama peserta: spasi, tab, CR, dan LF di awal atau akhir dipangkas dulu dan karakter kontrol di tengah menolak baris `[KEPUTUSAN-774]`; sesudah itu berlaku aturan nama US-105 AC1, sehingga awalan `=`, `+`, `@` menolak baris; dari karakter rumus, hanya tanda hubung yang masih dapat mengawali nama `[KEPUTUSAN-775]`.
 - AC7. Given impor selesai, dibatalkan, atau kedaluwarsa, When dicek, Then berkas asli dan baris pratinjau terhapus; log tidak memuat isi baris.
-- AC8. (negatif, isolasi) Given HR perusahaan lain, When membuka batch atau pratinjau, Then 404.
-- AC9. Given jumlah peserta valid berbeda dari jumlah di pesanan, When dikonfirmasi, Then perilakunya `[TIDAK DIKETAHUI]` (PT-63).
+- AC8. (CR-051, negatif, isolasi) Given HR perusahaan lain, When membuka batch atau pratinjau, atau memilih grup tujuan milik perusahaan lain, Then 404.
+- AC9. (CR-051) Given impor peserta, When dikonfirmasi, Then jumlah peserta tidak dibandingkan dengan pesanan mana pun; jumlah peserta pesanan dihitung dari grup di wizard (US-1906 AC1). Ketergantungan AC ini pada PT-63 gugur.
 - AC10. Given kolom di luar skema, When diproses, Then dibuang saat pratinjau, tidak pernah disimpan, dan HR diberi tahu (Pasal 16 ayat (2) huruf a `[SRC-440]`).
 - AC11. (negatif) Given XLSX bermakro, wadah OLE, DTD atau entitas eksternal, atau melebihi batas setelah dekompresi, jumlah entri, atau rasio kompresi, When diproses, Then ditolak sebelum diurai penuh; penguraian di worker berbatas waktu dan memori `[SRC-405]` `[SRC-406]` `[SRC-409]`.
 - AC12. Given baris ditolak, When pesan galat tampil, Then menyebut nomor baris, field, dan kode alasan tanpa menggemakan isi sel.
 - AC13. Given tanggal lahir peserta di bawah batas usia anak, When divalidasi, Then perlakuannya `[TIDAK DIKETAHUI]` (PT-77, L-08).
+- AC14. (CR-051) Given HR memilih grup tujuan, When berkas diunggah, Then grup diperiksa milik perusahaan dari sesi dan belum dihapus sebelum berkas diproses; grup perusahaan lain atau terhapus dijawab 404 tanpa ada berkas atau baris yang tersimpan (KU-03, KU-04).
+- AC15. (CR-051) Given kolom nomor induk karyawan terisi, When divalidasi, Then nilai yang melanggar KEPUTUSAN-1429 menandai baris galat per field, dan nilai yang sama dengan baris lain di berkas atau dengan peserta perusahaan ditandai ganda (AC5).
 
 #### US-1908 Undangan peserta dan penautan akun pasien (T1, data karyawan)
 
@@ -1960,6 +1970,8 @@ Rujukan: BR-140, BR-145, AB-73, AB-85, ADR-028 butir 2 `[UP-83]` · Audit: E-18,
 - AC7. Given email gagal terkirim, When terjadi, Then dicoba ulang dan HR melihat status "gagal kirim".
 - AC8. (negatif) Given HR, When mencoba melihat data akun pasien peserta, Then tidak tersedia; HR hanya melihat data unggahannya dan status undangan.
 
+Catatan CR-051 (tanpa perubahan AC): undangan dikirim ke daftar peserta beku pesanan (snapshot US-1906 AC2), memakai email di snapshot, dan "jumlah peserta pesanan" di AC1b adalah jumlah snapshot `[USER]` (Q3 = A, KEPUTUSAN-1415). Undangan untuk peserta yang sudah tertaut lewat pesanan sebelumnya dan koreksi email salah ketik di snapshot (Q51-4 CR-051, masih terbuka) diputuskan saat story ini dirinci. Pesanan yang dibatalkan (US-1920) tidak mendapat undangan.
+
 #### US-1909 Invoice B2B (T1, penagihan)
 
 Sebagai HR, saya ingin menerima invoice saat pesanan dikonfirmasi, agar perusahaan dapat membayar lewat transfer.
@@ -1972,6 +1984,8 @@ Rujukan: BR-141, BR-142, AB-81, AB-82, PB-25, ADR-029 (Diusulkan) · Audit: E-08
 - AC5. Given jatuh tempo lewat tanpa pelunasan, When dicek, Then invoice berstatus "Lewat jatuh tempo" `[UP-80]`; akibatnya bagi pesanan `[TIDAK DIKETAHUI]` (PT-63).
 - AC6. (negatif, kanal turunan) Given layanan tambahan yang muncul karena hasil seorang peserta (ada atau tidaknya PT-63), When invoice terbit, Then baris invoice tidak menyebut peserta dan tidak dapat dikaitkan ke peserta tanpa persetujuan aktif (AB-87).
 - AC7. Given rekening tujuan invoice, When ditampilkan, Then berasal dari konfigurasi yang perubahannya tercatat E-14 dan disetujui orang kedua (UP-84); email invoice tanpa lampiran dan mengarah ke member area.
+
+Catatan CR-051 (tanpa perubahan AC): selain koreksi oleh Keuangan (AC2), invoice juga dibatalkan **tanpa invoice pengganti** sebagai akibat pembatalan pesanan oleh HR (US-1920).
 
 #### US-1910 Pencatatan mutasi bank dan pelunasan (T1, uang)
 
@@ -2061,6 +2075,57 @@ Rujukan: BR-134, BR-070, ADR-014 · Audit: E-17
 - AC2. Given rekanan menolak atau tidak menerima sampai batas waktu, When terjadi, Then perilakunya `[TIDAK DIKETAHUI]` (PT-63).
 - AC3. (negatif) Given rekanan lain, When meminta data peserta pesanan itu, Then ditolak (ADR-014 butir 3).
 - AC4. Kehadiran (PT-64), ringkasan (PT-65), dan hasil (US-901) diterima kembali lewat kontrak yang sama. Penerimaan pesanan korporat oleh rekanan pengguna RME menunggu PT-74 (BR-126).
+
+#### US-1918 Kelola peserta perusahaan (T1, data karyawan; CR-051)
+
+Sebagai HR perusahaan aktif, saya ingin mengelola daftar peserta perusahaan saya (melihat, menambah, mengubah, menghapus), agar data karyawan cukup diisi sekali dan dipakai berulang untuk pesanan.
+Rujukan: BR-139, BR-145, AB-86, ADR-003, ADR-013 butir 4, ADR-028 butir 1, 2, 4, 5, CR-051 `[USER]` Telegram 2026-12-06 23:34 UTC (KEPUTUSAN-1410) · Audit: E-18, E-16, E-05
+
+- AC1. Given perusahaan Aktif, When HR membuka menu Peserta, Then tampil peserta perusahaannya yang belum dihapus, urut nama, 20 per halaman (paling banyak 100) dengan halaman berikutnya, berisi nama, kontak tersamar, nomor induk karyawan bila ada, dan nama grupnya. Bila kosong, tampil "Belum ada peserta" dengan tombol "Tambah peserta" dan "Impor berkas" (KEPUTUSAN-1422, KEPUTUSAN-1424).
+- AC2. Given daftar peserta, When HR mencari teks (nama, email, nomor HP, atau nomor induk karyawan) dan/atau memfilter satu grup atau "Tanpa grup", Then hanya peserta perusahaannya yang cocok yang tampil. NIK tidak dapat dicari (KEPUTUSAN-1422).
+- AC3. Given HR mengisi nama, email dan/atau nomor HP, tanggal lahir, nomor induk karyawan (opsional, `[USER]` Q5 = A, KEPUTUSAN-1418), dan grup (opsional, boleh lebih dari satu, `[USER]` Q1 = A, KEPUTUSAN-1412), When menyimpan, Then peserta tersimpan di perusahaan dari sesi (AB-86), menjadi anggota grup terpilih, dan E-18 tercatat tanpa isi data (KEPUTUSAN-1421).
+- AC4. (negatif, validasi) Given nama melanggar aturan nama US-105 AC1a setelah pemangkasan tepi US-1907 AC6 (KEPUTUSAN-774, KEPUTUSAN-775); email atau nomor HP tidak valid (aturan US-1907 AC4, nomor HP US-105 AC1a); email dan nomor HP sama-sama kosong; tanggal lahir tidak sah, di masa depan, atau lebih dari 120 tahun lalu (US-105 AC1a); atau nomor induk karyawan melanggar KEPUTUSAN-1429, When menyimpan, Then ditolak per field (KU-01), isian yang benar tidak hilang, dan pesan tidak menggemakan isi. Perlakuan usia anak `[TIDAK DIKETAHUI]` (PT-77), sama dengan US-1907 AC13.
+- AC5. (negatif, ganda) Given email, nomor HP, nomor induk karyawan, atau NIK (blind index) sama dengan peserta lain yang belum dihapus di perusahaan yang sama, When menambah atau mengubah, Then ditolak per field (409) tanpa menyebut nama atau data peserta lain. Data yang sama di perusahaan lain tidak dianggap ganda (KEPUTUSAN-1420).
+- AC6. Given belum ada paket yang mewajibkan NIK (PT-66), When HR menambah atau mengubah peserta, Then isian NIK tidak tersedia dan NIK yang dikirim ditolak. Setelah PT-66 diputuskan, NIK disimpan terenkripsi, blind index, dan 4 digit terakhir (ADR-013 butir 4, ADR-028 butir 4), dan HR hanya melihat 4 digit terakhir (KEPUTUSAN-1428).
+- AC7. Given HR membuka detail peserta, When data tampil, Then E-05 tercatat sebelum data dikirim (ADR-028 butir 1), respons tidak disimpan di cache (`no-store`), dan tidak ada data akun pasien peserta (US-1908 AC8).
+- AC8. Given HR mengubah data peserta, When tersimpan, Then E-18 mencatat nama field yang berubah tanpa nilainya, dan pesanan terkonfirmasi beserta invoice-nya tidak berubah (snapshot US-1906 AC2, KEPUTUSAN-1415).
+- AC9. (negatif, konflik) Given dua HR mengubah peserta yang sama, When perubahan kedua disimpan berdasarkan versi lama, Then ditolak (409) dan HR diminta memuat ulang (KEPUTUSAN-1426).
+- AC10. Given HR menghapus peserta, When mengonfirmasi lewat dialog yang menyebut jumlah pesanan aktif yang memuat peserta itu dan bahwa pesanan itu tidak berubah, Then peserta dihapus lunak dengan alasan (ADR-003), keluar dari semua grup, tidak tampil dan tidak dapat dipilih lagi (KU-04), snapshot di pesanan terkonfirmasi tetap utuh, dan E-16 tercatat (KEPUTUSAN-1426).
+- AC11. (negatif, isolasi) Given HR perusahaan A, When membuka, mengubah, atau menghapus peserta perusahaan B dengan ID-nya, atau memfilter dengan grup perusahaan B, Then dijawab 404 tanpa membocorkan keberadaan data, dan percobaan tercatat gagal (KU-03, US-1904 AC3).
+- AC12. (negatif) Given perusahaan Menunggu verifikasi, Ditolak, atau Nonaktif, When HR memanggil endpoint peserta, Then ditolak seperti US-1905 AC4.
+- AC13. (negatif) Given permintaan tambah peserta yang sama terkirim dua kali, When diterima server, Then hanya satu peserta yang dibuat (KU-05).
+
+#### US-1919 Kelola grup peserta (T1, data karyawan; CR-051)
+
+Sebagai HR perusahaan aktif, saya ingin mengelompokkan peserta ke dalam grup (misalnya per divisi atau lokasi kerja), agar saat memesan cukup memilih grup.
+Rujukan: BR-139, BR-145, AB-86, ADR-003, CR-051 `[USER]` Telegram 2026-12-06 23:34 UTC (KEPUTUSAN-1410) · Audit: E-18, E-16
+
+- AC1. Given perusahaan Aktif, When HR membuka daftar grup, Then tampil grup perusahaannya yang belum dihapus dengan nama dan jumlah anggota aktif. Bila kosong, tampil "Belum ada grup" dengan tombol "Buat grup".
+- AC2. Given HR mengisi nama grup, When menyimpan, Then grup dibuat di perusahaan dari sesi dan E-18 tercatat.
+- AC3. (negatif) Given nama grup kosong, lebih dari 100 karakter setelah dipangkas, atau sama (tanpa membedakan huruf besar-kecil) dengan grup lain yang belum dihapus di perusahaannya, When menyimpan, Then ditolak per field (KU-01) (KEPUTUSAN-1424).
+- AC4. Given HR mengganti nama grup, When tersimpan, Then nama baru tampil, pesanan terkonfirmasi tetap menampilkan nama grup saat konfirmasi, dan E-18 tercatat.
+- AC5. Given HR menambahkan satu atau beberapa peserta ke grup (paling banyak 500 per kiriman), When tersimpan, Then mereka menjadi anggota; peserta yang sudah menjadi anggota tidak digandakan; peserta boleh menjadi anggota lebih dari satu grup `[USER]` (Q1 = A, KEPUTUSAN-1412); E-18 mencatat jumlah tanpa data peserta.
+- AC6. Given HR mengeluarkan peserta dari grup, When tersimpan, Then keanggotaannya berakhir, peserta tetap ada di daftar peserta dan di grup lain, pesanan terkonfirmasi tidak berubah, dan E-18 tercatat.
+- AC7. Given HR menghapus grup, When mengonfirmasi dengan alasan, Then grup dan keanggotaannya dihapus lunak (ADR-003), pesertanya tidak terhapus, grup tidak dapat dipilih di pesanan baru (KU-04), pesanan terkonfirmasi tidak berubah, dan E-16 tercatat (KEPUTUSAN-1426).
+- AC8. Given HR membuka detail grup, When anggota tampil, Then tampilan, halaman, dan pencarian mengikuti US-1918 AC1–AC2.
+- AC9. (negatif, isolasi) Given HR perusahaan A, When membuka, mengubah, atau menghapus grup perusahaan B, atau menambahkan peserta perusahaan B ke grupnya (atau peserta sendiri ke grup perusahaan B), Then seluruh permintaan dijawab 404 tanpa perubahan apa pun dan tercatat gagal (KU-03).
+- AC10. (negatif) Given peserta atau grup sudah dihapus, When dipakai di permintaan grup, Then dijawab 404 tanpa perubahan (KU-04).
+- AC11. (negatif) Given perusahaan Menunggu verifikasi, Ditolak, atau Nonaktif, When HR memanggil endpoint grup, Then ditolak seperti US-1905 AC4.
+
+#### US-1920 Batalkan pesanan sebelum dibayar (T1, penagihan; CR-051)
+
+Sebagai HR, saya ingin membatalkan sendiri pesanan yang belum dibayar lalu membuat pesanan pengganti, agar kesalahan paket, lokasi, atau peserta dapat dibetulkan tanpa menghubungi Layanan Pelanggan.
+Rujukan: BR-135, BR-141, BR-142, AB-81, ADR-004, ADR-029 (Diusulkan), US-1906 AC6, US-1909 AC2, CR-051 `[USER]` Telegram 2026-12-07 00:52 UTC Q51-1 = A (KEPUTUSAN-1430) · Audit: E-09, E-08
+
+- AC1. Given pesanan perusahaannya berstatus "Menunggu pembayaran" dan invoice berlakunya belum punya alokasi pembayaran, When HR menekan "Batalkan pesanan" lalu mengonfirmasi di dialog (dialog menyebut bahwa invoice ikut dibatalkan dan pesanan tidak dapat dikembalikan), Then dalam satu transaksi pesanan berstatus "Dibatalkan" dengan pelaku HR, invoice berlakunya berstatus "Dibatalkan" dengan kode alasan pembatalan pesanan tanpa invoice pengganti, snapshot peserta tetap utuh, dan E-09 (status pesanan) serta E-08 (pembatalan invoice) tercatat bertenant perusahaan (KEPUTUSAN-1434).
+- AC2. Given pesanan dibatalkan, When HR menekan "Buat pesanan pengganti", Then wizard (US-1906 AC1a) terbuka dengan paket, lokasi, dan pilihan grup dari pesanan lama sudah terisi dan dapat diubah; harga dihitung ulang dan pesanan pengganti adalah pesanan baru dengan invoice baru (KEPUTUSAN-1435).
+- AC3. (negatif, status) Given pesanan berstatus selain "Menunggu pembayaran" (Lunas–menunggu jadwal, Terjadwal, Selesai), When HR membatalkan, Then ditolak `409` `3005` tanpa efek, dan layar mengarahkan ke Layanan Pelanggan. Pembatalan setelah pembayaran dan refund tidak ada di rilis ini `[USER]` (Q51-1 = A; PT-63).
+- AC4. (negatif, sudah ada pembayaran) Given invoice pesanan sudah punya alokasi pembayaran (termasuk sebagian, US-1910 AC3) walaupun pesanan masih "Menunggu pembayaran", When HR membatalkan, Then ditolak tanpa efek (KEPUTUSAN-1434).
+- AC5. (negatif, kiriman ganda) Given permintaan batal terkirim dua kali, atau dikirim ulang setelah berhasil, When diterima server, Then hanya satu pembatalan pesanan dan satu pembatalan invoice yang terjadi; permintaan kedua dijawab dengan pesanan yang sama tanpa event audit baru (KU-05).
+- AC6. (negatif, rebutan) Given HR membatalkan bersamaan dengan Keuangan mencatat pelunasan atau membatalkan invoice dan menerbitkan pengganti, When keduanya diproses, Then hanya yang terkunci lebih dulu yang berhasil dan yang lain ditolak `409` `3005` tanpa efek. Bila invoice pengganti sudah terbit, pembatalan pesanan membatalkan invoice pengganti yang berlaku.
+- AC7. (negatif, isolasi) Given HR perusahaan A, When membatalkan pesanan perusahaan B dengan ID-nya, Then dijawab 404 tanpa efek dan percobaan tercatat gagal (KU-03, US-1904 AC3).
+- AC8. (negatif) Given perusahaan Menunggu verifikasi, Ditolak, Nonaktif, atau sudah dihapus, When HR membatalkan, Then ditolak tanpa efek (US-1905 AC4; pola `3125`).
+- AC9. Given pesanan dibatalkan, When HR membuka daftar atau detail pesanan dan invoice, Then status "Dibatalkan" tampil di keduanya, blok cara membayar tidak tampil, dan undangan peserta tidak dikirim untuk pesanan itu (catatan US-1908).
 
 ## 6. Kebutuhan non-fungsional (NFR)
 
@@ -2194,7 +2259,7 @@ Dasar: BR-080, BR-081, BR-107, ADR-005. Fitur halaman Audit Log ada di EP-15.
 | E-15 | Penambahan, perubahan, dan penghapusan anggota keluarga beserta pernyataan persetujuannya | | BR-104 |
 | E-16 | Soft delete dan pemulihan data master; penghapusan dan anonimisasi atas permintaan atau retensi | | ADR-003, BR-112 |
 | E-17 | Pengiriman data pribadi ke pihak luar: sistem rekanan, SATUSEHAT, payment gateway (jenis data dan tujuan, tanpa isi) | | BR-107 |
-| E-18 | Impor data peserta korporat dan pengiriman undangan (jumlah baris dan hasil, tanpa isi baris) (CR-021) | HR mengonfirmasi impor; undangan dikirim ulang | BR-107, BR-145 `[UP-86]` |
+| E-18 | Impor data peserta korporat dan pengiriman undangan (jumlah baris dan hasil, tanpa isi baris) (CR-021); penambahan dan perubahan data peserta serta grup peserta oleh HR (nama field yang berubah, tanpa nilai) (CR-051). Hapus peserta dan grup memakai E-16 | HR mengonfirmasi impor; undangan dikirim ulang; HR menambah atau mengubah peserta, membuat atau mengganti nama grup, menambah atau mengeluarkan anggota | BR-107, BR-145 `[UP-86]`; CR-051 (KEPUTUSAN-1421) |
 
 ### 7.2 Field per event
 
@@ -2520,7 +2585,7 @@ Rincian dan opsi di `docs/cr/CR-021-analisis.md` §13.1.
 | PT-60 | **Terjawab:** peserta memakai aplikasi pasien `[USER] C21-P4` (K-01 opsi a) | — | — | Selesai |
 | PT-61 | **Terjawab:** harga paket lewat integrasi `[USER] C21-P4` (K-04 opsi a) | — | — | Selesai |
 | PT-62 | Besaran margin korporat, satuan harga, peserta minimum | US-1905, US-1906 | CEO | Sebelum Fase 3 |
-| PT-63 | Penetapan jadwal, jenis hari jatuh tempo, syarat per perusahaan, lewat jatuh tempo, bayar sebagian/lebih, perubahan jumlah peserta, pembatalan dan refund, penolakan rekanan, perusahaan dinonaktifkan, waktu kirim undangan, layanan tambahan karena hasil | US-1906–US-1911, US-1916, US-1917 | User | Sebelum Fase 3 |
+| PT-63 | Penetapan jadwal, jenis hari jatuh tempo, syarat per perusahaan, lewat jatuh tempo, bayar sebagian/lebih, perubahan jumlah peserta, pembatalan dan refund, penolakan rekanan, perusahaan dinonaktifkan, waktu kirim undangan, layanan tambahan karena hasil. **Terjawab sebagian (CR-051):** penggantian peserta dan perubahan jumlah peserta setelah konfirmasi tidak tersedia di rilis ini, perubahan lewat pembatalan + pesanan pengganti `[USER]` Q4 = B (KEPUTUSAN-1416); HR membatalkan sendiri selama "Menunggu pembayaran", invoice ikut batal, tanpa pembatalan setelah pembayaran (refund) di rilis ini `[USER]` Q51-1 = A (KEPUTUSAN-1430, US-1920). Pembatalan setelah pembayaran dan refund tetap terbuka | US-1906–US-1911, US-1916, US-1917 | User | Sebelum Fase 3 |
 | PT-64 | Pencatat dan definisi kehadiran | US-1912, US-1915 | User | Sebelum Fase 3 |
 | PT-65 | Isi, cakupan, dan penetap ringkasan; konfirmasi tafsiran BR-144 | US-1913, US-1914 | User + konsultan medis | Sebelum Fase 3 |
 | PT-66 | Layanan yang mewajibkan NIK; perlu-tidaknya verifikasi KTP peserta (AB-01) | US-1905, US-1907, US-1915 | User + legal | Sebelum Fase 3 |

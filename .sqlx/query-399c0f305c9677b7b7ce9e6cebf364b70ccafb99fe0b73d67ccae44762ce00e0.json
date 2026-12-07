@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_participant_group\n           SET name = $5, version = version + 1, updated_at = now(), updated_by = $4\n           WHERE id = $1 AND corporate_client_id = $2 AND deleted_at IS NULL AND version = $3\n           RETURNING version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant_group",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "399c0f305c9677b7b7ce9e6cebf364b70ccafb99fe0b73d67ccae44762ce00e0"
+}

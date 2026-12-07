@@ -98,7 +98,7 @@ final class HttpRelayClient implements RelayClient {
     @Override
     public Response create(String idempotencyKey, Request r) {
         Map<String, String> body = new LinkedHashMap<>();
-        body.put("realm", OtpEngine.RELAY_REALM);
+        body.put("realm", r.realm());
         body.put("account_ref", r.accountRef());
         body.put("recipient", r.recipient());
         body.put("purpose", r.purpose().wire());

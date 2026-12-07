@@ -1,0 +1,436 @@
+"use client";
+
+import {
+  Alert,
+  Button,
+  ChevronCell,
+  ChevronHeader,
+  ClickableRow,
+  DataTable,
+  EmptyState,
+  Icon,
+  PageHeader,
+  Skeleton,
+  TwoLineCell,
+} from "@rs/ui";
+import Link from "next/link";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
+import { buatKlienGrup, type KlienGrup, type RujukanGrup } from "../../lib/grup/klien.ts";
+import { ruteGrup, ringkasGrup, RUTE_DAFTAR_GRUP } from "../../lib/grup/model.ts";
+import { TabPeserta } from "./TabPeserta.tsx";
+import { GRUP_TAMPIL_MAKS, useSemuaGrup } from "./useSemuaGrup.ts";
+import { buatKlienPeserta, type Gagal, type KlienPeserta, type RingkasanPeserta } from "../../lib/peserta/klien.ts";
+import { PANJANG_CARI_MAKS, RUTE_TAMBAH_PESERTA, rutePeserta, tampilNomorTersamar } from "../../lib/peserta/model.ts";
+
+export interface DaftarPesertaProps {
+  readonly csrfToken: string;
+  /** Tampilkan pemberitahuan "peserta dihapus" (datang dari detail setelah hapus). */
+  readonly dihapus?: boolean;
+  /** Jeda sebelum pencarian dikirim saat mengetik (ms). Enter mengirim seketika. */
+  readonly jedaCari?: number;
+  /** Hanya untuk test. */
+  readonly klien?: KlienPeserta;
+  readonly klienGrup?: KlienGrup;
+  readonly arahkan?: (url: string) => void;
+}
+
+/** Saringan grup: semua peserta, hanya yang tanpa grup, atau satu grup (CR-051 P3, `group_id` / `ungrouped`). */
+type Saring = { readonly jenis: "semua" } | { readonly jenis: "tanpa" } | { readonly jenis: "grup"; readonly id: string };
+const SEMUA: Saring = { jenis: "semua" };
+/** Jumlah grup di panel kiri; sisanya lewat tab Grup dan saringan. */
+const GRUP_DI_PANEL = 6;
+const NILAI_TANPA = "__tanpa__";
+
+const keQuery = (s: Saring) => (s.jenis === "grup" ? { grupId: s.id } : s.jenis === "tanpa" ? { tanpaGrup: true } : {});
+
+/** Jeda bawaan pencarian sambil mengetik: cukup untuk tidak meminta per huruf, tetap terasa langsung. */
+const JEDA_CARI_BAWAAN = 300;
+
+/** Nilai kosong: tanda pisah dengan teks "Tidak ada" untuk pembaca layar. */
+function TanpaNilai() {
+  return (
+    <>
+      <span aria-hidden="true">—</span>
+      <span className="rs-sr-only">Tidak ada</span>
+    </>
+  );
+}
+
+/** Sel kontak tersamar; kosong tampil tanda pisah redup. */
+function SelKontak({ nilai }: { nilai: string | null | undefined }) {
+  if (nilai === null || nilai === undefined || nilai === "") {
+    return (
+      <span className="kp-tanpa-nilai">
+        <TanpaNilai />
+      </span>
+    );
+  }
+  return <>{nilai}</>;
+}
+
+/** Kolom Grup: dua nama pertama sebagai butir, sisanya "+N" (CR-051 P3). */
+function SelGrup({ groups }: { readonly groups: readonly RujukanGrup[] }) {
+  if (groups.length === 0) {
+    return (
+      <span className="kp-tanpa-nilai">
+        <span aria-hidden="true">—</span>
+        <span className="rs-sr-only">Tidak ada grup</span>
+      </span>
+    );
+  }
+  const { nama, sisa } = ringkasGrup(groups);
+  return (
+    <ul className="kp-butir-daftar kp-butir-daftar--rapat" aria-label="Grup peserta">
+      {nama.map((n, i) => (
+        <li key={`${String(i)}-${n}`} className="kp-chip">
+          {n}
+        </li>
+      ))}
+      {sisa > 0 ? (
+        <li className="kp-chip">
+          <span aria-hidden="true">+{sisa}</span>
+          <span className="rs-sr-only">dan {sisa} grup lain</span>
+        </li>
+      ) : null}
+    </ul>
+  );
+}
+
+const ada = (s: string | null | undefined): s is string => s !== null && s !== undefined && s !== "";
+
+/**
+ * Daftar peserta perusahaan (CR-051 P2, US-1918 AC1-AC2; mockup menu Peserta yang disetujui user, KEPUTUSAN-1432):
+ * kepala "Peserta" dengan tombol utama "Tambah peserta", pencarian nama/email/nomor HP/nomor induk karyawan, tabel
+ * urut nama dengan kontak tersamar dari server (KEPUTUSAN-1422), dan "Muat lebih banyak" (paginasi kursor 20 per
+ * halaman). Seluruh baris dapat diklik ke detail (KEPUTUSAN-1447). Kolom Grup, panel Grup di kiri (disembunyikan di bawah 1200 px), dan saringan grup (`group_id` / `ungrouped`) dari P3;
+ * tombol "Impor berkas" menyusul bersama halamannya di P5 (TD-520). Data hanya di memori halaman. Perusahaan yang
+ * belum Aktif dijawab server 403 dan tampil sebagai layar akses (US-1918 AC12). Isolasi data perusahaan ditegakkan API
+ * Rust (ADR-028), bukan layar ini.
+ */
+export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI_BAWAAN, klien, klienGrup, arahkan }: DaftarPesertaProps) {
+  const api = useMemo(() => klien ?? buatKlienPeserta(csrfToken), [klien, csrfToken]);
+  const apiGrup = useMemo(() => klienGrup ?? buatKlienGrup(csrfToken), [klienGrup, csrfToken]);
+  const { grup: semuaGrup, gagal: gagalGrup, terpotong: grupTerpotong, muatUlang: muatUlangGrup } = useSemuaGrup(apiGrup);
+  const [saring, setSaring] = useState<Saring>(SEMUA);
+  const idCari = useId();
+  const idSaring = useId();
+  const [teks, setTeks] = useState("");
+  const [cari, setCari] = useState("");
+  const [butir, setButir] = useState<readonly RingkasanPeserta[] | null>(null);
+  const [lanjut, setLanjut] = useState<string | null>(null);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [galatLanjut, setGalatLanjut] = useState<Gagal | null>(null);
+  const [memuat, setMemuat] = useState(false);
+  // Nomor permintaan terakhir: jawaban pencarian lama yang tiba belakangan tidak menimpa hasil terbaru.
+  const urutan = useRef(0);
+
+  useEffect(() => {
+    const nomor = ++urutan.current;
+    setGalatLanjut(null);
+    void (async () => {
+      const h = await api.daftar({ ...(cari === "" ? {} : { q: cari }), ...keQuery(saring) });
+      if (nomor !== urutan.current) return;
+      if (h.ok) {
+        setGalat(null);
+        setButir(h.data.items);
+        setLanjut(h.data.hasMore ? h.data.nextCursor : null);
+      } else {
+        setGalat(h);
+        setButir(null);
+        setLanjut(null);
+      }
+    })();
+  }, [api, cari, saring]);
+
+  useEffect(() => {
+    const t = teks.trim();
+    if (t === cari) return undefined;
+    const pewaktu = setTimeout(() => {
+      setCari(t);
+    }, jedaCari);
+    return () => {
+      clearTimeout(pewaktu);
+    };
+  }, [teks, cari, jedaCari]);
+
+  const muatLagi = async (): Promise<void> => {
+    if (lanjut === null || memuat) return;
+    const nomor = urutan.current;
+    setMemuat(true);
+    setGalatLanjut(null);
+    const h = await api.daftar({ ...(cari === "" ? {} : { q: cari }), ...keQuery(saring), cursor: lanjut });
+    setMemuat(false);
+    if (nomor !== urutan.current) return;
+    if (h.ok) {
+      setButir((lama) => [...(lama ?? []), ...h.data.items]);
+      setLanjut(h.data.hasMore ? h.data.nextCursor : null);
+    } else if (adalahGalatAkses(h)) setGalat(h);
+    else setGalatLanjut(h);
+  };
+
+  if (adalahGalatAkses(galat)) return <GalatAkses galat={galat} {...(arahkan === undefined ? {} : { arahkan })} />;
+
+  const tombolTambah = (
+    <Link className="rs-btn rs-btn--primary" href={RUTE_TAMBAH_PESERTA} prefetch={false}>
+      <Icon name="add" />
+      Tambah peserta
+    </Link>
+  );
+
+  const grupTersedia = semuaGrup ?? [];
+  const namaSaring = saring.jenis === "grup" ? (grupTersedia.find((g) => g.corporate_participant_group_id === saring.id)?.name ?? "Grup") : "Tanpa grup";
+  const nilaiSaring = saring.jenis === "semua" ? "" : saring.jenis === "tanpa" ? NILAI_TANPA : saring.id;
+  const pilihSaring = (n: string) => {
+    setSaring(n === "" ? SEMUA : n === NILAI_TANPA ? { jenis: "tanpa" } : { jenis: "grup", id: n });
+  };
+  const saringGrup = (
+    <div className="kp-saring-grup">
+      <label htmlFor={idSaring} className="kp-saring-grup__label">
+        Grup:
+      </label>
+      <select id={idSaring} className="rs-field__input kp-saring-grup__pilih" value={nilaiSaring} onChange={(e) => { pilihSaring(e.target.value); }}>
+        <option value="">Semua grup</option>
+        <option value={NILAI_TANPA}>Tanpa grup</option>
+        {grupTersedia.map((g) => (
+          <option key={g.corporate_participant_group_id} value={g.corporate_participant_group_id}>
+            {g.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+  const chipSaring =
+    saring.jenis === "semua" ? null : (
+      <div className="kp-toolbar kp-toolbar--saring">
+        <span className="kp-chip-saring">
+          Grup: {namaSaring}
+          <button type="button" className="kp-chip-saring__hapus" aria-label="Hapus saringan grup" onClick={() => { setSaring(SEMUA); }}>
+            <Icon name="close" size={16} />
+          </button>
+        </span>
+        {saring.jenis === "grup" ? (
+          <Link href={ruteGrup(saring.id)} prefetch={false}>
+            Buka halaman grup
+          </Link>
+        ) : null}
+      </div>
+    );
+  const item = (label: string, aktif: boolean, klik: () => void, ikon: "group" | null, jumlah?: number) => (
+    <li key={label}>
+      <button type="button" className="kp-item-grup" onClick={klik} {...(aktif ? { "aria-current": "true" as const } : {})}>
+        {ikon === null ? null : <Icon name={ikon} />}
+        <span className="kp-item-grup__nama">{label}</span>
+        {jumlah === undefined ? null : <span className="kp-item-grup__jumlah">{jumlah}</span>}
+      </button>
+    </li>
+  );
+  const panelGrup = (
+    <nav className="kp-panel kp-panel-grup" aria-labelledby="judul-panel-grup">
+      <div className="kp-panel-grup__kepala">
+        <h2 id="judul-panel-grup">Grup</h2>
+        <Link className="rs-btn rs-btn--text" href={RUTE_DAFTAR_GRUP} prefetch={false}>
+          Kelola
+        </Link>
+      </div>
+      <ul>
+        {item("Semua peserta", saring.jenis === "semua", () => { setSaring(SEMUA); }, "group")}
+      </ul>
+      {gagalGrup === null ? null : (
+        <div className="kp-panel-grup__galat" role="alert">
+          <p>Daftar grup tidak dapat dimuat.</p>
+          <Button variant="text" onClick={muatUlangGrup}>
+            Coba lagi
+          </Button>
+        </div>
+      )}
+      {grupTersedia.length === 0 ? null : (
+        <ul>
+          {grupTersedia.slice(0, GRUP_DI_PANEL).map((g) =>
+            item(g.name, saring.jenis === "grup" && saring.id === g.corporate_participant_group_id, () => { setSaring({ jenis: "grup", id: g.corporate_participant_group_id }); }, null, g.member_count),
+          )}
+        </ul>
+      )}
+      {grupTerpotong ? <p className="kp-kecil kp-tanpa-nilai">Hanya {GRUP_TAMPIL_MAKS} grup pertama yang ditampilkan.</p> : null}
+      {grupTersedia.length > GRUP_DI_PANEL ? (
+        <Link className="rs-btn rs-btn--text" href={RUTE_DAFTAR_GRUP} prefetch={false}>
+          Lihat semua {grupTersedia.length} grup
+        </Link>
+      ) : null}
+      <ul>{item("Tanpa grup", saring.jenis === "tanpa", () => { setSaring({ jenis: "tanpa" }); }, null)}</ul>
+    </nav>
+  );
+
+  return (
+    <section aria-labelledby="judul-peserta" className="kp-halaman">
+      <PageHeader
+        title="Peserta"
+        titleId="judul-peserta"
+        description="Data karyawan yang dapat Anda ikutkan dalam pesanan. Hasil pemeriksaan peserta tidak pernah tampil di sini."
+        actions={tombolTambah}
+      />
+      <TabPeserta aktif="peserta" />
+      {dihapus ? (
+        <Alert variant="success" title="Peserta dihapus">
+          Peserta tidak tampil lagi di daftar dan tidak dapat dipilih untuk pesanan baru. Pesanan yang sudah dikonfirmasi tidak berubah.
+        </Alert>
+      ) : null}
+      <div className="kp-peserta-kolom">
+        {panelGrup}
+      <div className="kp-panel kp-panel--tabel">
+        <form
+          role="search"
+          aria-label="Cari peserta"
+          className="kp-toolbar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setCari(teks.trim());
+          }}
+        >
+          <div className="kp-cari">
+            <Icon name="search" className="kp-cari__ikon" />
+            <label htmlFor={idCari} className="rs-sr-only">
+              Cari peserta
+            </label>
+            <input
+              id={idCari}
+              type="search"
+              className="rs-field__input kp-cari__isian"
+              placeholder="Cari nama, email, nomor HP, atau nomor induk karyawan"
+              autoComplete="off"
+              maxLength={PANJANG_CARI_MAKS}
+              value={teks}
+              onChange={(e) => {
+                setTeks(e.target.value);
+              }}
+            />
+          </div>
+          {saringGrup}
+        </form>
+        {chipSaring}
+        {galat === null ? null : (
+          <div className="kp-panel__isi">
+            <Alert variant="danger" title="Daftar peserta tidak dapat dimuat">
+              {galat.pesan}
+            </Alert>
+          </div>
+        )}
+        {butir === null && galat === null ? (
+          <div className="kp-panel__isi">
+            <Skeleton lines={4} />
+          </div>
+        ) : null}
+        {butir !== null && butir.length === 0 && cari === "" && saring.jenis !== "semua" ? (
+          <EmptyState
+            title={saring.jenis === "tanpa" ? "Semua peserta sudah masuk grup" : "Grup ini belum punya anggota"}
+            titleId="judul-peserta-saring-kosong"
+            icon="group"
+            description={
+              saring.jenis === "tanpa"
+                ? "Tidak ada peserta yang belum punya grup."
+                : "Tambahkan peserta ke grup dari halaman grupnya."
+            }
+            action={
+              <Button variant="secondary" onClick={() => { setSaring(SEMUA); }}>
+                Tampilkan semua peserta
+              </Button>
+            }
+          />
+        ) : null}
+        {butir !== null && butir.length === 0 && cari === "" && saring.jenis === "semua" ? (
+          <EmptyState
+            title="Belum ada peserta"
+            titleId="judul-peserta-kosong"
+            icon="group"
+            description="Isi data karyawan sekali, lalu pakai berulang untuk pesanan layanan kesehatan."
+            action={
+              <Link className="rs-btn rs-btn--secondary" href={RUTE_TAMBAH_PESERTA} prefetch={false}>
+                Tambah peserta
+              </Link>
+            }
+          />
+        ) : null}
+        {butir !== null && butir.length === 0 && cari !== "" ? (
+          <EmptyState
+            title="Tidak ada peserta yang cocok"
+            titleId="judul-peserta-tidak-cocok"
+            icon="search"
+            description="Periksa ejaan, atau cari dengan email, nomor HP, atau nomor induk karyawan."
+            action={
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setTeks("");
+                  setCari("");
+                }}
+              >
+                Hapus pencarian
+              </Button>
+            }
+          />
+        ) : null}
+        {butir !== null && butir.length > 0 ? (
+          <DataTable framed={false} caption={cari === "" ? "Peserta perusahaan Anda, urut nama" : "Hasil pencarian peserta, urut nama"}>
+            <thead>
+              <tr>
+                <th scope="col">Nama</th>
+                <th scope="col">Email</th>
+                <th scope="col">Nomor HP</th>
+                <th scope="col">Grup</th>
+                <ChevronHeader />
+              </tr>
+            </thead>
+            <tbody>
+              {butir.map((p) => (
+                <ClickableRow key={p.corporate_participant_id}>
+                  <td>
+                    <TwoLineCell
+                      primary={
+                        <Link className="kp-tautan-nama" href={rutePeserta(p.corporate_participant_id)} prefetch={false} data-row-link="">
+                          {p.full_name}
+                        </Link>
+                      }
+                      secondary={
+                        // Baris kedua selalu ada supaya tinggi baris rata (tinjauan visual P2).
+                        ada(p.employee_number) ? (
+                          `No. induk ${p.employee_number}`
+                        ) : (
+                          <>
+                            No. induk <TanpaNilai />
+                          </>
+                        )
+                      }
+                    />
+                  </td>
+                  <td>
+                    <SelKontak nilai={p.email_masked} />
+                  </td>
+                  <td className="kp-angka">
+                    <SelKontak nilai={ada(p.phone_masked) ? tampilNomorTersamar(p.phone_masked) : null} />
+                  </td>
+                  <td>
+                    <SelGrup groups={p.groups} />
+                  </td>
+                  <ChevronCell />
+                </ClickableRow>
+              ))}
+            </tbody>
+          </DataTable>
+        ) : null}
+      </div>
+      </div>
+      {galatLanjut === null ? null : (
+        <Alert variant="danger" title="Peserta berikutnya tidak dapat dimuat">
+          {galatLanjut.pesan}
+        </Alert>
+      )}
+      {lanjut === null ? null : (
+        <p className="kp-baris-aksi">
+          <Button variant="secondary" onClick={() => void muatLagi()} loading={memuat} loadingLabel="Memuat...">
+            Muat lebih banyak
+          </Button>
+        </p>
+      )}
+    </section>
+  );
+}

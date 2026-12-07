@@ -65,10 +65,10 @@ pub use super::idp_service::{
     PendingAccount, PendingAccountRequest, record_intent, register_pending_account,
 };
 pub use super::idp_worker::{
-    IdpWorker, InvalidIdpWorkerConfig, LOG_RESET_LOST_UPDATE, LOG_WA_REENROLL_WRITES_UNAVAILABLE,
-    LOG_WA_RESET_DAILY_LIMIT, LOG_WA_RESET_SESSIONS_REMAINING, LOG_WA_RESET_WRITES_UNAVAILABLE,
-    PROVISIONING_FAILED_REASON, ResetWriteSettings, SESSIONS_REMAINING_ALERT_ATTEMPT,
-    idp_job_types, run_idp_worker,
+    IdpWorker, InvalidIdpWorkerConfig, LOG_RESET_LOST_UPDATE, LOG_WA_BUFFER_OPENER_MISSING,
+    LOG_WA_REENROLL_WRITES_UNAVAILABLE, LOG_WA_RESET_DAILY_LIMIT, LOG_WA_RESET_SESSIONS_REMAINING,
+    LOG_WA_RESET_WRITES_UNAVAILABLE, PHONE_PURGE_BATCH, PROVISIONING_FAILED_REASON,
+    ResetWriteSettings, SESSIONS_REMAINING_ALERT_ATTEMPT, idp_job_types, run_idp_worker,
 };
 pub use super::idp_worker_client::{
     BruteForceStatus, CreateOutcome, HTTP_SENDS_PER_ADMIN_CALL, IdpAdminCalls, IdpUserAdmin,
@@ -83,6 +83,10 @@ pub use super::jobs::{
 pub use super::keycloak::{
     ACTIVATION_ACTIONS, InvalidKeycloakAddress, KeycloakAddress, KeycloakClient, KeycloakError,
     RealmCredential,
+};
+pub use super::phone_pending::{
+    DEFAULT_PHONE_TRANSIT_KEY, PHONE_PENDING_TTL, PhoneCryptoError, PhoneFuture, PhoneOpener,
+    PhoneSealer, SealedPhone, TransitPhoneCrypto,
 };
 pub use super::service::{
     AccountDirectory, DEFAULT_ACCOUNT_CACHE_TTL_SECONDS, RecordedRevocation, RevocationReason,
@@ -132,6 +136,35 @@ pub async fn patient_notification_email(
     Ok(email
         .filter(|e| normalize_patient_email(e).as_deref() == Some(e.as_str()))
         .map(Sensitive::new))
+}
+
+/// Alamat email akun HR korporat `account_id` untuk email aplikasi korporat modul `notification` (CR-047 Paket 4,
+/// US-1909 AC7, KEPUTUSAN-1290); hanya baca. `None` bila akun tidak ada, bukan HR realm `korporat`, terhapus,
+/// dianonimkan, belum/tidak aktif (termasuk `pending_activation`), atau alamatnya bukan bentuk [`normalize_hr_email`]
+/// (gagal-tertutup). Keanggotaan dan status perusahaan diperiksa pemanggil lewat `corporate::api`. Sumbernya
+/// `app.account.email`, bukan email terikat Keycloak ([`bound_email`], khusus pemberitahuan pemulihan akses,
+/// KEPUTUSAN-1025): email ini hanya pemberitahuan tanpa tautan bertoken, isinya dibaca di member area.
+pub async fn corporate_hr_notification_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<Sensitive<String>>, RecipientLookupFailed> {
+    let email = super::idp_repo::active_corporate_hr_email(pool, account_id)
+        .await
+        .map_err(|_| RecipientLookupFailed)?;
+    Ok(email
+        .filter(|e| normalize_hr_email(e).as_deref() == Some(e.as_str()))
+        .map(Sensitive::new))
+}
+
+/// Dari `account_ids`, akun HR korporat yang aktif (syarat sama dengan [`corporate_hr_notification_email`] tanpa
+/// membaca alamat), urut ID; dipakai penjadwal email korporat di transaksi pemanggil.
+pub async fn active_corporate_hr_accounts(
+    conn: &mut sqlx::PgConnection,
+    account_ids: &[Uuid],
+) -> Result<Vec<Uuid>, RecipientLookupFailed> {
+    super::idp_repo::active_corporate_hr_ids(conn, account_ids)
+        .await
+        .map_err(|_| RecipientLookupFailed)
 }
 
 /// Akun HR korporat AKTIF dengan email ternormalisasi `email` untuk pengajuan pemulihan akses (A32-T13, ADR-032
@@ -338,6 +371,9 @@ pub enum BoundEmailError {
     Missing,
     /// Database atau Keycloak tidak tersedia/menjawab tidak sah (dicoba ulang pemanggil).
     Unavailable,
+    /// Anggaran panggilan Admin REST atau sisa sewa job habis (`KeycloakError::CallBudget`, review keamanan B3-B4
+    /// L-3): tanpa panggilan; pemanggil menunda job dan melanjutkan dengan anggaran baru (A32-T14 B8a).
+    CallBudget,
 }
 
 /// Alamat email akun `account_id` dibaca dari Keycloak lewat pengikatan KEPUTUSAN-986 (rancangan A32-T14 §4.1,
@@ -367,6 +403,7 @@ pub async fn bound_email(
         Ok(None) | Err(KeycloakError::NotFound) => return Err(BoundEmailError::Missing),
         // `idp_subject` yang tidak aman untuk path (review keamanan B3-B4 L-2) bukan pengikatan yang sah.
         Err(KeycloakError::UnsafeRequest) => return Err(BoundEmailError::NotBound),
+        Err(KeycloakError::CallBudget) => return Err(BoundEmailError::CallBudget),
         Err(_) => return Err(BoundEmailError::Unavailable),
     };
     // Fakta pengikatan dari representasi yang sama dengan sumber alamat (tanpa kredensial: tidak relevan di sini).
@@ -374,6 +411,72 @@ pub async fn bound_email(
         return Err(BoundEmailError::NotBound);
     }
     user.email().ok_or(BoundEmailError::Missing)
+}
+
+/// Future satu pembacaan alamat terikat.
+pub type BoundEmailFuture<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Sensitive<String>, BoundEmailError>> + Send + 'a>,
+>;
+
+/// Pembaca alamat email terikat untuk pemberitahuan pemulihan akses HR (rancangan A32-T14 §4.1, B8a; review keamanan
+/// S-6; KEPUTUSAN-1025). Modul `corporate` memakai trait ini tanpa memegang klien Admin REST worker IdP (ADR-030
+/// langkah 3, arch-check `idp-admin-client`); implementasi produksi [`KeycloakBoundEmails`] dirakit di subcommand
+/// `worker`. Satu [`BoundEmailScope`] per job: semua pembacaan satu job memakai satu anggaran panggilan dan sisa sewa
+/// job itu (`IdpUserAdmin::job`).
+pub trait BoundEmailReader: Send + Sync {
+    /// Lingkup pembacaan satu job; `lease_until` = akhir sewa job (`Lease::locked_until`).
+    fn for_job(&self, lease_until: Option<time::OffsetDateTime>) -> Box<dyn BoundEmailScope + '_>;
+}
+
+/// Pembacaan alamat dalam satu job (lihat [`BoundEmailReader`]).
+pub trait BoundEmailScope: Send + Sync {
+    /// Alamat email akun `account_id` dari Keycloak lewat pengikatan KEPUTUSAN-986 ([`bound_email`]).
+    fn email(&self, account_id: Uuid) -> BoundEmailFuture<'_>;
+}
+
+/// [`BoundEmailReader`] produksi: [`bound_email`] dengan klien worker IdP dan pool database `worker`.
+pub struct KeycloakBoundEmails {
+    pool: sqlx::PgPool,
+    admin: std::sync::Arc<IdpUserAdmin>,
+    clock: std::sync::Arc<dyn foundation::Clock>,
+}
+
+impl KeycloakBoundEmails {
+    /// Pembaca dengan klien Admin REST worker IdP yang sama dengan [`IdpWorker`].
+    pub fn new(
+        pool: sqlx::PgPool,
+        admin: std::sync::Arc<IdpUserAdmin>,
+        clock: std::sync::Arc<dyn foundation::Clock>,
+    ) -> Self {
+        Self { pool, admin, clock }
+    }
+}
+
+impl std::fmt::Debug for KeycloakBoundEmails {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeycloakBoundEmails")
+            .finish_non_exhaustive()
+    }
+}
+
+struct KeycloakBoundEmailScope<'a> {
+    pool: &'a sqlx::PgPool,
+    kc: IdpAdminCalls<'a>,
+}
+
+impl BoundEmailReader for KeycloakBoundEmails {
+    fn for_job(&self, lease_until: Option<time::OffsetDateTime>) -> Box<dyn BoundEmailScope + '_> {
+        Box::new(KeycloakBoundEmailScope {
+            pool: &self.pool,
+            kc: self.admin.job(self.clock.as_ref(), lease_until),
+        })
+    }
+}
+
+impl BoundEmailScope for KeycloakBoundEmailScope<'_> {
+    fn email(&self, account_id: Uuid) -> BoundEmailFuture<'_> {
+        Box::pin(bound_email(self.pool, &self.kc, account_id))
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 # Phase Plan: Ruang Sehat
 
-Tanggal: 2026-11-20
-Versi: 0.5 (CR-024, 2026-11-20: istilah "markup" diganti "margin", tanpa perubahan jadwal atau effort; riwayat di §14). Versi 0.4 (kerja 7 hari per minggu dan CR-022 `[USER]` 2026-11-19, progres Fase 1 per 2026-11-20; riwayat di §14). Versi 0.3: CR-021 skenario S3 `[USER] C21-P4`. Versi 0.2: tindak lanjut Checkpoint 2
+Tanggal: 2026-11-20; v0.6 2026-12-07
+Versi: **0.6 (CR-053, 2026-12-07: fase per aplikasi, pengerjaan per story utuh; menggantikan struktur Fase 1/2/3 untuk Tahap 8; bagian "v0.6 CR-053" di bawah dan riwayat di §14)**. Versi 0.5 (CR-024, 2026-11-20: istilah "markup" diganti "margin", tanpa perubahan jadwal atau effort; riwayat di §14). Versi 0.4 (kerja 7 hari per minggu dan CR-022 `[USER]` 2026-11-19, progres Fase 1 per 2026-11-20; riwayat di §14). Versi 0.3: CR-021 skenario S3 `[USER] C21-P4`. Versi 0.2: tindak lanjut Checkpoint 2
 Penyusun: Claude (persona Project Manager, dengan tinjauan Tech Lead atas urutan dan dependensi task), Mode Otomatis
 Pemilik dan pemutus: user (project manager, meneruskan ke CEO dan CTO) `[DOK: 00-project-brief.md]`
 Dasar: Business Case v1.0 `[DOK: 01-business-case.md]`, BRD v1.3 `[DOK: 02-brd.md]`, PRD v1.1 (+ revisi CR-013 di v1.2 draf; revisi AC Checkpoint 2 dikerjakan paralel) `[DOK: 03-prd.md]`, arsitektur v1.0 dan ADR-006–ADR-025 (ADR-011 direvisi untuk CR-018, dikerjakan paralel) `[DOK: 04-arsitektur.md]`, stack v1.0 `[DOK: 05-stack.md]`, coding standards `[DOK: coding-standards.md]`, design guideline v0.1 `[DOK: 06-design-guideline.md]`, backlog `[DOK: backlog.md]`, risk register `[DOK: 04-risk-register.md]`, klarifikasi AC Fase 1 v0.2 `[DOK: 07-klarifikasi-ac-fase-1.md]`, jawaban Checkpoint 2 `[DOK: checkpoint-2.md]`
@@ -23,6 +23,54 @@ Tingkat ketelitian: T2 Standar. Urutan, dependensi, dan definisi task modul krit
 - **CR-022** `[USER]` 2026-11-19 (`docs/backlog.md` CR-022): urutan Fase 1 = task baseline yang tetap di Fase 1 dulu, lalu F1-T81–F1-T111 (CR-021); go-live **boleh mundur** bila tidak muat (risiko diterima user); gerbang 2026-12-11 menetapkan **tanggal go-live baru** dari kecepatan terukur dan keputusan tambahan tenaga (PT-53), **bukan** memilih opsi pemotongan scope. Cakupan rilis tidak diperluas: baseline Opsi B + CR-021; CR-011 dan CR-015 tetap rilis berikutnya (tafsiran tercatat di `docs/backlog.md` CR-022, lihat kontradiksi di §6.8.6).
 - **Progres Fase 1 per 2026-11-20:** 73 dari 361 jam-task (20,2%), 22 dari 104 task selesai atau ter-merge; sisa 288 jam-task (§6.8.3).
 - **Kebutuhan baru (Opsi B + CR-021):** Fase 1 sisa ±13,1 jam-task per hari kalender (backend/web ±11,4; mobile ±1,7), Fase 2 ±27,9, Fase 3 ±51,2, Februari ±6,0. Effort total tidak berubah (±2.131). Kenaikan kapasitas riil bergantung pada jam kerja per minggu `[TIDAK DIKETAHUI]` (§6.8.2).
+
+---
+
+## v0.6 CR-053: fase per aplikasi (berlaku untuk Tahap 8 sejak 2026-12-07)
+
+**Dasar.** Permintaan user: "pembagian fase pada runbook ini perlu direvisi. per aplikasi mempunyai fase sendiri², dan pengerjaan tasknya per full story agar progresnya terlihat" `[USER]` Telegram 2026-12-07 03:04 UTC. Rincian lengkap, audit status per story, urutan, dan butir terbuka: `[DOK: cr/CR-053-fase-per-aplikasi.md]`.
+
+**Yang digantikan.** Untuk Tahap 8 mulai 2026-12-07, pembagian Fase 1/2/3/4 (§1, §4, §7, §8), gerbang re-plan 2026-12-11 (G-05, sebagai penentu opsi), penghitung task Fase 1, serta kriteria F1-T70/F1-T71 **digantikan** oleh fase per aplikasi di bagian ini. Isi §1–§14 tetap sebagai riwayat dan sebagai sumber isi task, estimasi, gerbang eksternal (§9), dan dependensi. Bila bertentangan, bagian ini yang berlaku.
+
+**Rilis 2027-03-01** `[KEPUTUSAN-1474]`–`[KEPUTUSAN-1476]`, `[KEPUTUSAN-1478]`: Situs, Web Korporat, Backoffice, Portal Rekanan, Aplikasi Pasien, dan Aplikasi Nakes (layar Nakes mulai Januari 2027 `[USER]`), dengan seluruh backend aplikasi mobile siap. Web RME menyusul kecuali rekanan pertama (PT-05) tidak punya sistem rekam medis sendiri. Antrean real-time, home visit, dan pembelian produk (Fase 4 lama) di luar rilis ini. Gerbang 2027-01-15 tetap untuk alur korporat ujung ke ujung dan Backoffice inti; bila laju 2026-12-11 di bawah ±20 jam-task per hari, B4 dan B5 pindah ke jadwal rilis aplikasi pasien (tetap sebelum 2027-03-01) `[KEPUTUSAN-1477]`.
+
+**Definisi Selesai per story** `[KEPUTUSAN-1492]`: backend di-merge dan direview, layar di aplikasi pemilik, E2E dari sisi pengguna, demo dibangun ulang, status backlog bercommit. Story tanpa layar: E2E = test integrasi terhadap komponen nyata. AC bertahap hanya untuk gerbang bisnis atau fase aplikasi lain `[KEPUTUSAN-179]`.
+
+**Fase per aplikasi dan status (audit 2026-12-07)** `[KEPUTUSAN-1490]` `[KEPUTUSAN-1491]`:
+
+| Jalur | Fase | Butir | Selesai | Status singkat |
+| --- | --- | --- | --- | --- |
+| S Situs + CMS | S1 Situs dan konten | 3 | 1 | US-1801 Selesai; US-1802, US-1101 Berjalan |
+| K Web Korporat | K1 Akun dan perusahaan (US-1901, US-1904, CR-054); K2 Pesan sampai tagihan (US-1905, US-1909, US-1918, US-1919, US-1906, US-1907, US-1920, Beranda dasbor KEPUTUSAN-1439); K3 Pelaksanaan dan hasil (US-1908 HR, US-1911, US-1912, US-1914) | 15 | 0 | Sedang: US-1918 (CR-051 P1) |
+| B Backoffice | B1 Akun admin dan verifikasi (US-201, US-208, US-103 admin, CR-052, US-1902, US-1903, US-1916); B2 Layanan pelanggan dan audit (US-1104, US-1502, US-1503); B3 Keuangan dan katalog korporat (US-1910, US-809, US-812, gambar paket KEPUTUSAN-1471); B4 Rekanan dan nakes (US-205, US-203, US-204, US-206, US-207, US-110 BO, US-1003 admin); B5 Keuangan lanjutan dan kepatuhan (US-807, US-808, US-810, US-811, US-1405, US-1603, US-1701) | 28 | 0 | Berikutnya US-1910 sesudah CR-051 |
+| P Aplikasi Pasien | P1 Pasien terverifikasi; P2 Konsultasi dan pembayaran; P3 Klinik/lab, peserta korporat, keluarga; P4 Hak subjek data | 38 | 0 | 9 berjalan sebatas backend |
+| N Aplikasi Nakes | N1 Akun dan pendaftaran; N2 Layanan konsultasi | 11 | 0 | Backend FD-D1 target 2026-12-31; layar mulai Januari 2027 |
+| R Portal Rekanan | R1 | 5 | 0 | Prasyarat EN-20, US-206 |
+| M Web RME (menyusul) | M1 Fondasi dan akun; M2 Layanan; M3 SATUSEHAT | 9 | 0 | Bersyarat PT-05 |
+| I Partner Integration API | I1 Kontrak dan aliran inti; I2 Korporat | 6 | 0 | US-1401, US-901 prasyarat K3/P3 |
+| F Fondasi (story tanpa layar) | US-1501, US-1504, US-803, US-1406, US-1606 | 5 | 1 | US-1504 Selesai |
+| **Total** | | **120** (rilis 1 Maret 111) | **2** | 32 Berjalan, 86 Belum |
+
+Fase Fondasi (enabler, tidak dihitung butir): FD-A fondasi inti, FD-M fondasi mobile, FD-B uang dan notifikasi, FD-C integrasi dan staging, **FD-D1 backend siap untuk layar Nakes (realm `nakes`, `nakes.json`, kontrak konsultasi; D-09; target 2026-12-31)** `[KEPUTUSAN-1497]`, FD-D2 kerangka portal (EN-20), FD-E konsultasi real-time dan observability, FD-G privasi, FD-F rilis.
+
+**Pemetaan dari fase lama** (rincian per task di CR-053 §5):
+
+| Fase lama | Fase baru |
+| --- | --- |
+| Fase 1 fondasi (EN-01–EN-14, UI-01–UI-03) | FD-A, FD-M |
+| Fase 1 MVP pasien terverifikasi (US-101, US-103–US-106) | P1; US-201, US-208 → B1; US-1501, US-1504 → F |
+| Fase 1 CR-021 (US-1801, US-1802, US-1101 / US-1901, US-1904 / US-1902, US-1903, US-1916) | S1 / K1 / B1 |
+| Fase 1 CR-047 (K2, K3, BO kelompok B/C, prasyarat P) dan CR-051 | K2, K3, B1–B5, FD-B, FD-C, FD-D1, FD-D2, I1, I2; bagian peserta → P3 |
+| Fase 2 (konsultasi, pembayaran, aplikasi nakes, staging, observability, US-110) | P2, N1, N2, B3–B5, R1 (US-301), FD-B, FD-C, FD-D1, FD-D2, FD-E |
+| Fase 3 (integrasi, RME, klinik/lab, portal, hak subjek data, KPI) | I1, M1–M3, P3, P4, R1, B2, B5, FD-C, FD-G |
+| Fase 4 (antrean, home visit, produk) | Di luar rilis 2027-03-01 `[KEPUTUSAN-1476]` |
+| Februari 2027 (EN-26, EN-27) | FD-F |
+| F1-T70 / F1-T71 | Dipecah ke B1 dan P1 `[KEPUTUSAN-1494]` / diganti penutupan per fase aplikasi `[KEPUTUSAN-1495]` |
+| Gerbang re-plan 2026-12-11 | Titik pantau laju 2026-12-11 `[KEPUTUSAN-1477]` |
+
+**Penutupan per fase aplikasi** `[KEPUTUSAN-1495]`: functional test QA, consistency review, laporan `docs/fase-<kode>-laporan.md`, dan persetujuan user dijalankan per fase aplikasi (mis. K2, B3). Perubahan berkas runbook untuk ini menunggu persetujuan user (CR-053 Q53-8).
+
+**Risiko jadwal yang paling ketat:** Aplikasi Nakes punya ±2 bulan (2027-01-01 – 2027-03-01; ±6 minggu sampai pengajuan toko 2027-02-12) untuk 11 butir termasuk chat dan video; konsultasi pasien bergantung padanya. Kapasitas mobile untuk dua aplikasi `[TIDAK DIKETAHUI]` (CR-053 Q53-6). Pemeriksaan go-live lengkap: CR-053 §6.5.
 
 ---
 
@@ -867,3 +915,4 @@ Rincian UP dan PT ada di `docs/07-catatan-phase-plan.md`.
 | 0.3 | 2026-11-19 | CR-021 skenario S3 `[USER] C21-P4`. (1) Fase 1: F1-T81–F1-T111 (31 task, 109 jam-task; situs, CMS US-1101 dari Fase 3, pendaftaran dan verifikasi perusahaan oleh Verifikator, akun HR); F1-T57, F1-T67, F1-T75–F1-T79 pindah ke Fase 2; F1-T80 didefinisikan ulang; F1-T71 bergantung juga pada F1-T110; total 104 task, 361 jam-task; jalur kritis tetap 65. (2) Fase 2: +25 pindahan + reset MFA HR (M 12) = 725 (45,3 per hari kerja). (3) Fase 3: −12 (US-1101) + K2 195 + K3 36 = 973 (64,9). (4) Opsi B ±2.131 (+340), Opsi A ±2.307; peringatan dependensi Opsi C/D atas K2/K3. (5) §6.7 baru; §1, §4, §7.1, §7.3, §7.4, §8.1, §8.2, §9 (G-24–G-27) diperbarui. KEPUTUSAN-260–263 |
 | 0.5 | 2026-11-20 | CR-024: istilah "markup" diganti "margin" di seluruh dokumen (hanya istilah; jadwal, task, dan effort tidak berubah). Task developer F1 yang memuat nama markup (tabel/kolom, kode, UI) mengikuti istilah margin; rumus tetap persentase dari harga rekanan (ADR-015) |
 | 0.4 | 2026-11-20 | Kerja 7 hari per minggu `[USER]` 2026-11-19 (mengubah C2-Q7) dan CR-022. (1) Hitungan memakai hari kalender: Fase 1 19 (sisa dari 2026-11-20: 22), Fase 2 26, Fase 3 19, Februari 12, mobile developer 75; §6.2a, §6.2 (tabel v0.4), §5, §4. (2) Kebutuhan baru Opsi B + CR-021: Fase 1 sisa 13,1 (backend/web 11,4; mobile 1,7), Fase 2 27,9, Fase 3 51,2, Februari 6,0 jam-task per hari kalender; effort ±2.131 tidak berubah; per minggu sebagai pembanding. (3) CR-022: urutan Fase 1 baseline dulu lalu F1-T81–F1-T111, F1-T71 terakhir; toleransi waktu 0 diubah (go-live boleh mundur); gerbang 2026-12-11 menetapkan tanggal go-live baru, bukan memilih opsi pemotongan scope; scope tetap Opsi B + CR-021 (§2, §3, §6.5, §6.6, §9 G-05, §10). (4) Progres per 2026-11-20: 73 dari 361 jam-task (20,2%), 22 dari 104 task; sisa 288 (§6.8.3, §7.3a). (5) F1-T19 bergantung pula pada F1-T18. (6) §6.8 baru, kontradiksi P-1–P-6. KEPUTUSAN-281–284 |
+| 0.6 | 2026-12-07 | CR-053 (`[USER]` Telegram 2026-12-07 03:04 UTC): fase per aplikasi (S, K, B, P, N, R, M, I + Fondasi) menggantikan Fase 1/2/3/4 untuk Tahap 8; pengerjaan per story utuh dengan definisi Selesai lima syarat; rilis 2027-03-01 = Situs, Web Korporat, Backoffice, Portal Rekanan, Aplikasi Pasien, Aplikasi Nakes (KEPUTUSAN-1474–1478); Web RME bersyarat; Fase 4 di luar rilis; FD-D1 backend Nakes target 2026-12-31; audit status 2/120 butir Selesai. Bagian "v0.6 CR-053" baru di awal dokumen; §1–§14 tetap sebagai riwayat. KEPUTUSAN-1490–1497 |

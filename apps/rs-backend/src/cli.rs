@@ -251,6 +251,11 @@ fn run_audit_relay(config: AuditRelayConfig) -> ExitCode {
 /// Batas waktu satu permintaan ke OpenBao saat memuat kredensial SES.
 const OPENBAO_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Batas waktu seluruh panggilan `encrypt` nomor WhatsApp di transaksi pendaftaran pasien (CR-048 B48-T5, catatan
+/// review 1): koneksi database dan kunci baris akun baru tertahan selama panggilan, jadi lebih ketat dari
+/// [`OPENBAO_TIMEOUT`]. Lewat batas = pendaftaran `503` dan transaksi dibatalkan.
+const PHONE_SEAL_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// `email-relay` (F1-T36, ADR-026): memuat sertifikat TLS relay dan kunci akses SES dari OpenBao KV saat start
 /// (rotasi kunci = restart proses), lalu melayani SMTP sampai SIGINT/SIGTERM. Galat start keluar dengan kode
 /// gagal tanpa mencetak nilai rahasia.
@@ -431,6 +436,10 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let idp_config = config.idp.clone();
     let notice = config.notice_email.clone();
     let notification = config.notice_email.clone();
+    let recovery_notice_email = config.notice_email.clone();
+    let recovery_cancel_url = config.corporate_recovery_cancel_url.clone();
+    let recovery_timings = config.corporate_recovery_timings;
+    let corporate_notification = config.notice_email.clone();
     let expiry = config.registration_expiry;
     let recovery_settings = crate::modules::corporate::api::RecoveryWorkerSettings::new(
         config.corporate_recovery_enabled,
@@ -468,13 +477,70 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         ));
         // Worker IdP (ADR-030): rahasia klien manage-users dibaca dari OpenBao KV di sini, gagal-tertutup.
         // Salinan Valkey pencabutan sesi `factor_reset` (rancangan A32-T14 §2.5 langkah 5, KEPUTUSAN-1194): direktori
-        // akun yang sama dengan pengambil event. Sakelar tulis reset TIDAK dipasang di sini sampai prasyarat email
-        // pemilik B8a ada (catatan review gate-1, KEPUTUSAN-1190).
-        let idp = match idp_worker(&idp_config, &directory_url, Arc::clone(&clock)).await {
-            Ok(w) => w.map(|w| w.with_revocations(Arc::clone(&directory))),
-            Err(stage) => {
-                tracing::error!(stage, "idp_worker_start_failed");
-                return false;
+        // akun yang sama dengan pengambil event. Sakelar tulis reset TIDAK dipasang di sini (catatan review gate-1,
+        // KEPUTUSAN-1190): prasyarat email pemilik sudah ditegakkan sejak A32-T14 B8a, tetapi pemasangan sakelar
+        // menunggu keputusan TD-371.
+        let (idp, idp_admin) =
+            match idp_worker(&idp_config, &directory_url, Arc::clone(&clock)).await {
+                Ok(Some((w, admin))) => (
+                    Some(w.with_revocations(Arc::clone(&directory))),
+                    Some(admin),
+                ),
+                Ok(None) => (None, None),
+                Err(stage) => {
+                    tracing::error!(stage, "idp_worker_start_failed");
+                    return false;
+                }
+            };
+        // Pemberitahuan email pemulihan akses HR (A32-T14 B8b, rancangan §4): alamat dibaca dari Keycloak lewat klien
+        // worker IdP yang sama (KEPUTUSAN-1025), email lewat SES email aplikasi. Mati (gagal-tertutup: job tetap antre
+        // dan eksekusi menunggu email pemilik) bila worker IdP, NOTICE_EMAIL_FROM, atau CORPORATE_RECOVERY_CANCEL_URL
+        // tidak dikonfigurasi. Gagal memuat kunci SES tidak menghentikan worker lain (dicoba lagi tiap 60 detik).
+        let recovery_notice_pool_url = directory_url.clone();
+        let recovery_notice_clock = Arc::clone(&clock);
+        let recovery_notice_loop = async move {
+            let (Some(admin), Some(email), Some(cancel_url)) =
+                (idp_admin, recovery_notice_email, recovery_cancel_url)
+            else {
+                tracing::warn!("corporate_recovery_notice_worker_disabled");
+                std::future::pending::<()>().await;
+                return;
+            };
+            let Ok(pool) = PgPoolOptions::new()
+                .max_connections(2)
+                .acquire_timeout(Duration::from_secs(5))
+                .connect_lazy(recovery_notice_pool_url.expose())
+            else {
+                tracing::error!("corporate_recovery_notice_database_url_invalid");
+                std::future::pending::<()>().await;
+                return;
+            };
+            let addresses: Arc<dyn crate::modules::identity::api::BoundEmailReader> =
+                Arc::new(crate::modules::identity::api::KeycloakBoundEmails::new(
+                    pool.clone(),
+                    admin,
+                    Arc::clone(&recovery_notice_clock),
+                ));
+            loop {
+                match recovery_notice_worker(
+                    &email,
+                    pool.clone(),
+                    Arc::clone(&addresses),
+                    recovery_timings,
+                    cancel_url.clone(),
+                    Arc::clone(&recovery_notice_clock),
+                )
+                .await
+                {
+                    Ok(jobs) => {
+                        crate::modules::corporate::api::run_recovery_notice_jobs(jobs).await;
+                        return;
+                    }
+                    Err(stage) => {
+                        tracing::error!(stage, "corporate_recovery_notice_start_failed_retrying");
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                    }
+                }
             }
         };
         // Email aplikasi "Anda sudah punya akun" (F1-T50, US-101 AC3): hanya bila NOTICE_EMAIL_FROM diisi. Gagal
@@ -531,6 +597,38 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 }
             }
         };
+        // Email HR korporat (CR-047 Paket 4, KEPUTUSAN-1292): mati bila NOTICE_EMAIL_FROM, NOTICE_CORPORATE_APP_LINK, atau
+        // NOTICE_SUPPORT_CONTACT tidak diisi (gagal-tertutup, job tetap antre). Antrean terpisah dari email pasien.
+        let corporate_pool_url = directory_url.clone();
+        let corporate_clock = Arc::clone(&clock);
+        let corporate_notification_loop = async move {
+            let Some((cfg, branding)) =
+                corporate_notification.and_then(|c| c.corporate_branding.clone().map(|b| (c, b)))
+            else {
+                tracing::warn!("notification_corporate_worker_disabled");
+                std::future::pending::<()>().await;
+                return;
+            };
+            loop {
+                let started = corporate_notification_worker(
+                    &cfg,
+                    branding.clone(),
+                    &corporate_pool_url,
+                    Arc::clone(&corporate_clock),
+                )
+                .await;
+                match started {
+                    Ok(jobs) => jobs.run(Duration::from_secs(2)).await,
+                    Err(stage) => {
+                        tracing::error!(
+                            stage,
+                            "notification_corporate_worker_start_failed_retrying"
+                        );
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                    }
+                }
+            }
+        };
         // Pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari (KEPUTUSAN-526). Penyapu per akun memakai
         // FOR UPDATE SKIP LOCKED, aman dijalankan semua instans worker.
         let expiry_loop = match PgPoolOptions::new()
@@ -573,8 +671,10 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = idp_loop => {}
             () = notice_loop => {}
             () = notification_loop => {}
+            () = corporate_notification_loop => {}
             () = expiry_loop => {}
             () = recovery_loop => {}
+            () = recovery_notice_loop => {}
             () = shutdown_signal() => {}
         }
         true
@@ -650,6 +750,36 @@ async fn notice_ses_client(
     .map_err(|_| "notice_ses_setup")
 }
 
+/// Merakit pekerja pemberitahuan pemulihan akses HR (A32-T14 B8b): kunci SES email aplikasi dari OpenBao saat start.
+/// Galat = tahap (tanpa nilai rahasia).
+async fn recovery_notice_worker(
+    cfg: &crate::config::NoticeEmailConfig,
+    pool: sqlx::PgPool,
+    addresses: Arc<dyn crate::modules::identity::api::BoundEmailReader>,
+    timings: crate::modules::corporate::api::RecoveryTimings,
+    cancel_url: crate::modules::corporate::api::CancelUrl,
+    clock: Arc<dyn Clock>,
+) -> Result<Arc<crate::modules::corporate::api::RecoveryNoticeJobs>, &'static str> {
+    use crate::modules::corporate::api::{
+        RecoveryNoticeJobs, RecoveryNoticeSettings, SesRecoveryNoticeMailer,
+    };
+    let mailer = SesRecoveryNoticeMailer::new(
+        notice_ses_client(cfg).await?,
+        cfg.from_address.clone(),
+        cfg.from_header(),
+        Arc::clone(&clock),
+    );
+    let jobs = RecoveryNoticeJobs::new(
+        pool,
+        Arc::new(mailer),
+        addresses,
+        clock,
+        RecoveryNoticeSettings::new(timings, cancel_url),
+    )
+    .map_err(|_| "corporate_recovery_notice_config")?;
+    Ok(Arc::new(jobs))
+}
+
 /// Merakit pekerja notifikasi pasien (US-1001 slice 2). Galat = tahap (tanpa nilai rahasia).
 async fn notification_worker(
     cfg: &crate::config::NoticeEmailConfig,
@@ -684,13 +814,55 @@ async fn notification_worker(
     ))
 }
 
-/// Merakit worker IdP (ADR-030) bila `IDP_WORKER_REALMS` diisi; `Ok(None)` = tidak dikonfigurasi. Galat = tahap
-/// (tanpa nilai rahasia).
+/// Merakit pekerja email HR korporat (CR-047 Paket 4). Galat = tahap (tanpa nilai rahasia).
+async fn corporate_notification_worker(
+    cfg: &crate::config::NoticeEmailConfig,
+    branding: email_template::Branding,
+    database_url: &Sensitive<String>,
+    clock: Arc<dyn Clock>,
+) -> Result<crate::modules::notification::api::CorporateNotificationJobs, &'static str> {
+    use crate::modules::notification::api::{
+        CorporateHrRecipientDirectory, CorporateNotificationJobs, SesMailSender,
+        corporate_worker_config,
+    };
+    let sender = SesMailSender::new(
+        notice_ses_client(cfg).await?,
+        cfg.from_address.clone(),
+        cfg.from_header(),
+        Arc::clone(&clock),
+    );
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_lazy(database_url.expose())
+        .map_err(|_| "notification_corporate_database_url")?;
+    let directory = CorporateHrRecipientDirectory::new(pool.clone());
+    let config = corporate_worker_config().map_err(|_| "notification_corporate_worker_config")?;
+    tracing::info!("notification_corporate_worker_starting");
+    Ok(CorporateNotificationJobs::new(
+        pool,
+        Arc::new(directory),
+        Arc::new(sender),
+        branding,
+        clock,
+        config,
+    ))
+}
+
+/// Merakit worker IdP (ADR-030) bila `IDP_WORKER_REALMS` diisi; `Ok(None)` = tidak dikonfigurasi. Klien Admin REST
+/// ikut dikembalikan untuk pembaca alamat pemberitahuan pemulihan (A32-T14 B8b, KEPUTUSAN-1025). Galat = tahap (tanpa
+/// nilai rahasia).
 async fn idp_worker(
     cfg: &crate::modules::identity::api::IdpWorkerConfig,
     database_url: &Sensitive<String>,
     clock: Arc<dyn Clock>,
-) -> Result<Option<crate::modules::identity::api::IdpWorker>, &'static str> {
+) -> Result<
+    Option<(
+        crate::modules::identity::api::IdpWorker,
+        Arc<crate::modules::identity::api::IdpUserAdmin>,
+    )>,
+    &'static str,
+> {
     use crate::modules::identity::api::{
         IdpUserAdmin, IdpWorker, idp_job_types, load_idp_credentials,
     };
@@ -702,8 +874,10 @@ async fn idp_worker(
         .await
         .map_err(|_| "idp_worker_credentials")?;
     let addr = cfg.keycloak_url.ok_or("idp_worker_keycloak_url")?;
-    let admin = IdpUserAdmin::new(addr, cfg.timeout(), credentials)
-        .map_err(|_| "idp_worker_keycloak_url")?;
+    let admin = Arc::new(
+        IdpUserAdmin::new(addr, cfg.timeout(), credentials)
+            .map_err(|_| "idp_worker_keycloak_url")?,
+    );
     let pool = PgPoolOptions::new()
         .max_connections(4)
         .connect_lazy(database_url.expose())
@@ -718,9 +892,33 @@ async fn idp_worker(
     )
     .map_err(|_| "idp_worker_config")?;
     let worker =
-        IdpWorker::new(pool, clock, Arc::new(admin), jobs).map_err(|_| "idp_worker_config")?;
+        IdpWorker::new(pool, clock, Arc::clone(&admin), jobs).map_err(|_| "idp_worker_config")?;
+    // CR-048 B48-T5 (KEPUTUSAN-1351): pembuka nomor penyangga pendaftaran pasien; token worker hanya `decrypt`
+    // kunci `idp-phone`. Dekripsi butuh ciphertext sungguhan, jadi tidak diperiksa saat start: hak yang salah
+    // terlihat sebagai job `idp_create_user` yang dicoba ulang (`phone_open`).
+    let worker = match cfg.secrets.as_ref() {
+        Some(s)
+            if cfg
+                .realms
+                .realms()
+                .contains(&crate::modules::identity::api::IdpRealm::Pasien) =>
+        {
+            let opener = crate::modules::identity::api::TransitPhoneCrypto::new(
+                &crypto::OpenBaoConfig {
+                    address: s.openbao_addr.clone(),
+                    token: s.openbao_token.clone(),
+                    timeout: cfg.timeout(),
+                },
+                s.phone_transit_mount.clone(),
+                s.phone_transit_key.clone(),
+            )
+            .map_err(|_| "idp_worker_phone_transit")?;
+            worker.with_phone_opener(Arc::new(opener))
+        }
+        _ => worker,
+    };
     tracing::info!(realms = cfg.realms.realms().len(), "idp_worker_starting");
-    Ok(Some(worker))
+    Ok(Some((worker, admin)))
 }
 
 /// `audit-verify`: verifikasi rantai harian (kunci 7001003) atau sekali (`AUDIT_VERIFY_ONCE`).
@@ -960,12 +1158,28 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         config.complaint_limits,
         config.complaint_partner_forwarding,
     ));
-    let state = state.with_patient_registration_guard(PatientRegistrationGuard::with_settings(
-        config.patient_rate,
-        Some(rate_valkey),
-        Some(email_quota),
-    ));
+    // CR-048 B48-T5 (KEPUTUSAN-1351): nomor WhatsApp pendaftaran dienkripsi Transit `idp-phone` (token api hanya
+    // `encrypt`); diperiksa saat start, gagal = start gagal (nomor wajib, pendaftaran tanpa penyangga tidak mungkin).
+    let phone_sealer = patient_phone_sealer(&config.identity_keys)
+        .await
+        .map_err(setup_failed)?;
+    let state = state.with_patient_registration_guard(
+        PatientRegistrationGuard::with_settings(
+            config.patient_rate,
+            Some(rate_valkey),
+            Some(email_quota),
+        )
+        .with_phone_sealer(phone_sealer),
+    );
     let state = state.with_admin_accounts(admin_accounts);
+    // CR-047 Paket 5a (KEPUTUSAN-1321): tanpa rekening tujuan penagihan korporat tidak aktif. Hanya status dan jangka
+    // yang dicatat, tidak pernah nilai rekening.
+    tracing::info!(
+        active = config.corporate_billing.account().is_some(),
+        payment_term_days = config.corporate_billing.payment_term_days(),
+        "corporate_billing_loaded"
+    );
+    let state = state.with_corporate_billing(config.corporate_billing.clone());
     let state = match audit_reader {
         Some(reader) => state.with_audit_log(reader),
         None => state,
@@ -1004,6 +1218,29 @@ async fn probe_transit<K: KeyEncryptionKey>(kek: &K) -> Result<(), ()> {
     } else {
         Err(())
     }
+}
+
+/// CR-048 B48-T5: enkripsi nomor WhatsApp pendaftaran pasien (OpenBao Transit, kunci turunan, context = ID niat).
+/// Galat dikembalikan sebagai nama bagian saja.
+async fn patient_phone_sealer(
+    keys: &crate::config::IdentityKeysConfig,
+) -> Result<Arc<dyn crate::modules::identity::api::PhoneSealer>, &'static str> {
+    let openbao = crypto::OpenBaoConfig {
+        address: keys.openbao_addr.clone(),
+        token: keys.openbao_token.clone(),
+        timeout: PHONE_SEAL_TIMEOUT,
+    };
+    let sealer = crate::modules::identity::api::TransitPhoneCrypto::new(
+        &openbao,
+        keys.transit_mount.clone(),
+        keys.phone_transit_key.clone(),
+    )
+    .map_err(|_| "openbao_phone_transit")?;
+    sealer
+        .probe_encrypt()
+        .await
+        .map_err(|_| "openbao_phone_transit_probe")?;
+    Ok(Arc::new(sealer))
 }
 
 /// F1-T61 (KEPUTUSAN-293): keyring DEK lewat OpenBao Transit dan kunci blind index NIK dari OpenBao KV,

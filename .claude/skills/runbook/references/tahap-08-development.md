@@ -1,4 +1,4 @@
-# Tahap 8: Development + Test (diulang per fase)
+# Tahap 8: Development + Test (diulang per fase aplikasi)
 
 Tujuan: membangun produk fase demi fase. Setiap fase ditutup dengan test hijau, review, dan functional test QA sebelum fase berikutnya dimulai.
 
@@ -47,18 +47,28 @@ Ikuti aturan kode di `anti-halu.md` bagian 5: tidak memanggil API yang belum dip
 
 Kalau menemukan pola baru yang belum ada standarnya: **berhenti**, usulkan ADR ke user, perbarui `CLAUDE.md` atau `docs/coding-standards.md`, baru lanjut.
 
-## Penutupan setiap fase
+## Fase per aplikasi dan story utuh
 
-1. **Functional test QA**: panggil subagent `qa-engineer` untuk menjalankan test case fase ini dari `docs/test-plan.md`. Bug masuk backlog dengan severity.
+Sejak 2026-12-07 (CR-053, KEPUTUSAN-1495, persetujuan user Q53-8) fase Tahap 8 adalah **fase per aplikasi** (misalnya K2 untuk Web Korporat, B3 untuk Backoffice; kode dan isinya di `docs/cr/CR-053-fase-per-aplikasi.md` dan `docs/07-phase-plan.md`), bukan Fase 1/2/3 global.
+
+- **Satuan kerja dan progres adalah story utuh.** Satu story dikerjakan sampai Selesai menurut definisi CR-053 §2.2 (backend + layar + E2E + demo + backlog) sebelum pindah ke story berikutnya. Kerja paralel hanya di dalam story yang sama.
+- **Laporan progres** memakai hitungan story Selesai per aplikasi (x/y untuk rilis yang berjalan), bukan hitungan task.
+- **Technical debt** bertarget "penutupan Fase 1" menjadi syarat penutupan fase aplikasi pemilik modulnya.
+
+## Penutupan setiap fase aplikasi
+
+1. **Functional test QA**: panggil subagent `qa-engineer` untuk menjalankan test case fase aplikasi ini dari `docs/test-plan.md`. Bug masuk backlog dengan severity.
 2. **Consistency review**: dengan Opus effort high, periksa drift pola, duplikasi logika, dan abstraksi yang tidak perlu di seluruh kode fase ini. Temuan masuk backlog sebagai tech debt.
-3. Tulis laporan singkat di `docs/fase-<n>-laporan.md`.
+3. Tulis laporan singkat di `docs/fase-<kode>-laporan.md` (misalnya `fase-K2-laporan.md`).
 
-## Gate fase
+## Gate fase aplikasi
 
-- [ ] Semua story fase memenuhi Definition of Done
+- [ ] Semua story fase Selesai (CR-053 §2.2; AC bertahap disebut eksplisit) dan memenuhi Definition of Done
 - [ ] CI hijau
 - [ ] Functional test QA lolos, tidak ada bug Critical/High terbuka
 - [ ] Consistency review selesai
 - [ ] User menyetujui fase ditutup
 
-Tahap 8 baru berstatus `selesai` setelah semua fase lulus gate.
+- [ ] Fact-checker penuh LULUS
+
+Tahap 8 baru berstatus `selesai` setelah semua fase aplikasi dalam rilis yang berjalan (rilis 2027-03-01) lulus gate. Tahap 9–13 dijalankan per rilis. Gerbang gabungan dan titik pantau laju mengikuti `docs/cr/CR-053-fase-per-aplikasi.md` §6 dan §7.1.

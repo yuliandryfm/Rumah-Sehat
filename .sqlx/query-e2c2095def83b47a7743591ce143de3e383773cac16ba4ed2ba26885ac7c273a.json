@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT email FROM app.account WHERE id = $1 AND idp_realm = 'korporat' AND account_type = 'corporate_admin' AND deleted_at IS NULL AND status = 'active' AND anonymized_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "email"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e2c2095def83b47a7743591ce143de3e383773cac16ba4ed2ba26885ac7c273a"
+}

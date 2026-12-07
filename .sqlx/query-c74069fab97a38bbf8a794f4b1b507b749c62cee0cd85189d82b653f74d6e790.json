@@ -1,0 +1,188 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT x.request_id, x.hr_account_id, x.approval_id, x.created_at AS executed_at,\n                  s.status, s.approval_id AS \"state_approval_id?\", r.corporate_client_id,\n                  r.created_by AS request_created_by, a.created_at AS approval_created_at, a.approved_by,\n                  v.verified_by, p.hr_account_id AS \"peer_account_id?\",\n                  EXISTS (SELECT 1 FROM app.corporate_member m\n                           WHERE m.id = r.corporate_member_id AND m.account_id = r.hr_account_id\n                             AND m.corporate_client_id = r.corporate_client_id AND m.deleted_at IS NULL) AS \"member_active!\",\n                  (SELECT c.status FROM app.corporate_client c\n                    WHERE c.id = r.corporate_client_id AND c.deleted_at IS NULL) AS \"client_status?\",\n                  (SELECT count(DISTINCT d.kind) = 2 FROM app.corporate_access_recovery_notice_delivery d\n                    WHERE d.request_id = x.request_id AND d.recipient_account_id = x.hr_account_id\n                      AND d.kind IN ('request_created', 'request_approved') AND d.sent_at IS NOT NULL) AS \"owner_notices_sent!\",\n                  now() AS \"db_now!\"\n             FROM app.corporate_access_recovery_execution x\n             JOIN app.corporate_access_recovery_request r ON r.id = x.request_id AND r.hr_account_id = x.hr_account_id\n             JOIN app.corporate_access_recovery_request_state s ON s.request_id = x.request_id\n             JOIN app.corporate_access_recovery_approval a ON a.id = x.approval_id AND a.request_id = x.request_id\n             JOIN app.corporate_access_recovery_verification v ON v.id = a.verification_id AND v.request_id = x.request_id\n             LEFT JOIN app.corporate_access_recovery_peer_response p ON p.id = v.peer_response_id AND p.request_id = x.request_id\n            WHERE x.intent_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "request_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_execution",
+            "name": "request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "hr_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_execution",
+            "name": "hr_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "approval_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_execution",
+            "name": "approval_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "executed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_execution",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "state_approval_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request_state",
+            "name": "approval_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "request_created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_request",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "approval_created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_approval",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "approved_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_approval",
+            "name": "approved_by"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "verified_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_verification",
+            "name": "verified_by"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "peer_account_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_access_recovery_peer_response",
+            "name": "hr_account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "member_active!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "client_status?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "owner_notices_sent!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "db_now!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c74069fab97a38bbf8a794f4b1b507b749c62cee0cd85189d82b653f74d6e790"
+}

@@ -109,4 +109,4 @@ Template dokumen (Project Brief, ADR, User Story, Change Request) ada di [templa
 
 ## Catatan untuk Tahap 8
 
-Tahap 8 diulang untuk setiap fase di `docs/07-phase-plan.md`. Catat fase yang sedang berjalan di kolom Catatan `docs/STATUS.md` (misalnya "Fase 2 dari 4"). Tahap 8 baru `selesai` setelah semua fase lulus gate fase.
+Tahap 8 diulang untuk setiap **fase aplikasi** di `docs/07-phase-plan.md` dan `docs/cr/CR-053-fase-per-aplikasi.md` (sejak 2026-12-07, KEPUTUSAN-1495; menggantikan Fase 1/2/3 global). Kerja dan progres dihitung per story utuh. Catat status per aplikasi (story Selesai x/y dan story yang sedang dikerjakan) di kolom Catatan `docs/STATUS.md`. Tahap 8 baru `selesai` setelah semua fase aplikasi dalam rilis yang berjalan lulus gate fase.

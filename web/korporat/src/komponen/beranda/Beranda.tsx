@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card, Skeleton } from "@rs/ui";
+import { Alert, Badge, Button, Card, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isiBeranda } from "../../lib/beranda/model.ts";
@@ -57,8 +57,8 @@ export function Beranda({ csrfToken, klien, arahkan }: BerandaProps) {
 
   const isi = muatan === null ? null : isiBeranda(muatan);
   return (
-    <section aria-labelledby="judul-beranda" className="kp-bagian">
-      <h1 id="judul-beranda">Beranda</h1>
+    <section aria-labelledby="judul-beranda" className="kp-halaman">
+      <PageHeader title="Beranda" titleId="judul-beranda" />
       {galat === null ? null : (
         <Alert variant="danger" title="Beranda belum bisa dimuat">
           <p>{pesanGalat(galat)}</p>
@@ -69,7 +69,7 @@ export function Beranda({ csrfToken, klien, arahkan }: BerandaProps) {
       )}
       {muatan === null && galat === null ? <Skeleton lines={3} /> : null}
       {isi === null ? null : (
-        <Card>
+        <Card className="kp-beranda-kartu">
           <div className="kp-beranda" data-status={isi.kunci}>
             <p className="kp-baris-status">
               <span className="kp-kecil">Status perusahaan</span>

@@ -206,7 +206,211 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/orders/{corporate_order_id}",
         probe: Probe::Hr { body: None },
     },
+    // CR-047 Paket 3: ringkasan dan konfirmasi pesanan. Tanpa parameter path; perusahaan selalu dari keanggotaan
+    // pemanggil dan ID yang diselipkan harness ditolak (`deny_unknown_fields`, 422). Isi harness sengaja bernilai
+    // tidak sah (jumlah peserta 0, `422`) sehingga pembanding positif membuktikan sesi HR lolos middleware tanpa
+    // bergantung pada deret tarif PPN bersama; skenario lintas perusahaan (`quote_id` perusahaan lain `3006`,
+    // pesanan perusahaan lain `404`) ada di `corporate_order_confirm.rs`.
+    Case {
+        method: "POST",
+        path: "/v1/corporate/order-quotes",
+        probe: Probe::Hr {
+            body: Some(order_quote_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/orders",
+        probe: Probe::Hr {
+            body: Some(order_confirm_body),
+        },
+    },
+    // CR-047 Paket 5b: invoice B2B HR (US-1909 AC4). Daftar tanpa ID (`corporate_client_id` yang diselipkan harness di
+    // query ditolak `deny_unknown_fields`, 422); detail dan unduhan PDF dengan `{b2b_invoice_id}` milik kedua perusahaan
+    // fixture (invoice perusahaan lain `404` `3001`, tanpa berkas). Pencarian dengan nomor invoice dan pemeriksaan E-12
+    // di `corporate_order_confirm.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/invoices",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/invoices/{b2b_invoice_id}",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/invoices/{b2b_invoice_id}/document",
+        probe: Probe::Hr { body: None },
+    },
+    // CR-051 P1: peserta perusahaan (US-1918 AC11). Daftar dan tambah tanpa ID (`corporate_client_id` yang diselipkan
+    // harness ditolak `deny_unknown_fields`, 422); detail, ubah, dan hapus dengan `{corporate_participant_id}` milik
+    // kedua perusahaan fixture (peserta perusahaan lain `404` `3001`; kepemilikan diperiksa sebelum badan dibaca).
+    // Pembanding positif berjalan berurutan: ubah dengan versi 1 fixture, lalu hapus di kasus terakhir. Skenario
+    // tambahan (grup perusahaan lain, ID tambah milik perusahaan lain `3006`, audit) di `corporate_participants.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/participants",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participants",
+        probe: Probe::Hr {
+            body: Some(participant_create_body),
+        },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/participants/{corporate_participant_id}",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "PUT",
+        path: "/v1/corporate/participants/{corporate_participant_id}",
+        probe: Probe::Hr {
+            body: Some(participant_update_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participants/{corporate_participant_id}/delete",
+        probe: Probe::Hr {
+            body: Some(participant_delete_body),
+        },
+    },
+    // CR-051 P3: grup peserta (US-1919 AC9). Daftar dan buat tanpa ID (isian ID perusahaan yang diselipkan ditolak
+    // `deny_unknown_fields`, 422); rute ber-ID dengan `{corporate_participant_group_id}` milik kedua perusahaan fixture
+    // (grup perusahaan lain `404` `3001`, kepemilikan diperiksa sebelum badan dibaca). Isi tambah/keluarkan anggota
+    // memuat peserta fixture grup milik pemanggil: percobaan A = grup B dengan peserta A. Pembanding positif berurutan:
+    // ganti nama dengan versi 1 fixture, anggota, lalu hapus grup di kasus terakhir. Peserta lintas perusahaan di grup
+    // sendiri dan grup lintas perusahaan di saringan/tambah peserta ada di `corporate_participant_groups.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/participant-groups",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participant-groups",
+        probe: Probe::Hr {
+            body: Some(group_create_body),
+        },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "PUT",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}",
+        probe: Probe::Hr {
+            body: Some(group_rename_body),
+        },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}/members",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}/members",
+        probe: Probe::Hr {
+            body: Some(group_members_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}/members/remove",
+        probe: Probe::Hr {
+            body: Some(group_members_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}/delete",
+        probe: Probe::Hr {
+            body: Some(participant_delete_body),
+        },
+    },
 ];
+
+/// Isi buat grup yang sah, ID dan nama unik per panggilan.
+fn group_create_body(_t: &Tenant) -> Value {
+    let id = new_id();
+    json!({
+        "corporate_participant_group_id": id.to_string(),
+        "name": format!("Grup Harness {}", id.simple()),
+    })
+}
+
+/// Isi ganti nama grup fixture (versi 1) yang sah.
+fn group_rename_body(_t: &Tenant) -> Value {
+    json!({ "version": 1, "name": "Grup Fixture Diubah" })
+}
+
+/// Isi tambah/keluarkan anggota: peserta fixture grup milik tenant pemanggil.
+fn group_members_body(t: &Tenant) -> Value {
+    let p = t
+        .ids
+        .get(GROUP_PARTICIPANT_KEY)
+        .map(Uuid::to_string)
+        .unwrap_or_default();
+    json!({ "corporate_participant_ids": [p] })
+}
+
+/// Kunci [`Tenant::ids`] peserta fixture khusus anggota grup (bukan parameter path; terpisah dari
+/// `{corporate_participant_id}` yang dihapus kasus hapus peserta).
+const GROUP_PARTICIPANT_KEY: &str = "group_member_participant_id";
+
+/// Isi tambah peserta yang sah, ID dan email sintetis unik per panggilan.
+fn participant_create_body(_t: &Tenant) -> Value {
+    let id = new_id();
+    json!({
+        "corporate_participant_id": id.to_string(),
+        "full_name": "Peserta Harness",
+        "email": format!("peserta-{}@example.com", id.simple()),
+        "birth_date": "1990-01-01",
+    })
+}
+
+/// Isi ubah peserta fixture (versi 1) yang sah.
+fn participant_update_body(_t: &Tenant) -> Value {
+    json!({
+        "version": 1,
+        "full_name": "Peserta Fixture Diubah",
+        "phone": "081200000001",
+        "birth_date": "1991-02-03",
+    })
+}
+
+/// Isi hapus peserta yang sah.
+fn participant_delete_body(_t: &Tenant) -> Value {
+    json!({ "delete_reason": "Uji harness isolasi" })
+}
+
+/// Isi ringkasan pesanan dengan jumlah peserta tidak sah (422 sebelum harga dihitung).
+fn order_quote_body(_t: &Tenant) -> Value {
+    json!({
+        "catalog_item_id": new_id().to_string(),
+        "location_kind": "partner_site",
+        "participant_count": 0,
+    })
+}
+
+/// Isi konfirmasi pesanan dengan jumlah peserta tidak sah (422 sebelum harga dihitung, tanpa pesanan).
+fn order_confirm_body(_t: &Tenant) -> Value {
+    json!({
+        "quote_id": new_id().to_string(),
+        "quote_version": "0".repeat(64),
+        "catalog_item_id": new_id().to_string(),
+        "location_kind": "partner_site",
+        "participant_count": 0,
+    })
+}
 
 /// Isi jawaban rekan yang sah (konfirmasi: tidak mengubah status permintaan).
 fn peer_response_body(_t: &Tenant) -> Value {
@@ -394,9 +598,21 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
     let mut ids = HashMap::from([("corporate_member_id", member_id)]);
     if status == "active" {
         ids.insert("request_id", seed_recovery_request(pool, client_id).await);
+        let order = seed_order(pool, client_id, account_id).await;
+        ids.insert("corporate_order_id", order);
         ids.insert(
-            "corporate_order_id",
-            seed_order(pool, client_id, account_id).await,
+            "b2b_invoice_id",
+            seed_invoice(pool, client_id, account_id, order).await,
+        );
+        ids.insert(
+            "corporate_participant_id",
+            seed_participant(pool, client_id, account_id).await,
+        );
+        let member = seed_participant(pool, client_id, account_id).await;
+        ids.insert(GROUP_PARTICIPANT_KEY, member);
+        ids.insert(
+            "corporate_participant_group_id",
+            seed_group(pool, client_id, account_id, member).await,
         );
     }
     if status == "pending_verification" {
@@ -433,6 +649,54 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
         npwp,
         ids,
     }
+}
+
+/// CR-051 P1: satu peserta perusahaan (versi 1) untuk `{corporate_participant_id}`. Data sintetis.
+async fn seed_participant(pool: &PgPool, client_id: Uuid, account_id: Uuid) -> Uuid {
+    let id = new_id();
+    sqlx::query!(
+        "INSERT INTO app.corporate_participant \
+           (id, created_by, updated_by, corporate_client_id, full_name, email, birth_date) \
+         VALUES ($1, $2, $2, $3, 'Peserta Fixture', $4, DATE '1990-01-01')",
+        id,
+        account_id,
+        client_id,
+        format!("fixture-{}@example.com", id.simple()),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// CR-051 P3: satu grup (versi 1) untuk `{corporate_participant_group_id}` dengan `member` sebagai anggota. Data sintetis.
+async fn seed_group(pool: &PgPool, client_id: Uuid, account_id: Uuid, member: Uuid) -> Uuid {
+    let id = new_id();
+    sqlx::query!(
+        "INSERT INTO app.corporate_participant_group (id, created_by, updated_by, corporate_client_id, name) \
+         VALUES ($1, $2, $2, $3, $4)",
+        id,
+        account_id,
+        client_id,
+        format!("Grup Fixture {}", id.simple()),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_participant_group_member \
+           (id, created_by, updated_by, corporate_client_id, corporate_participant_group_id, corporate_participant_id) \
+         VALUES ($1, $2, $2, $3, $4, $5)",
+        new_id(),
+        account_id,
+        client_id,
+        id,
+        member,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    id
 }
 
 /// A32-T13b: HR kedua perusahaan dengan permintaan pemulihan terbuka (`{request_id}`), supaya HR utama perusahaan
@@ -557,6 +821,116 @@ async fn seed_order(pool: &PgPool, client_id: Uuid, hr_account: Uuid) -> Uuid {
     .await
     .unwrap();
     id
+}
+
+/// Invoice B2B Terbit sintetis (CR-047 Paket 5b) untuk pesanan `order`: harga terkunci 10 peserta x Rp110.000 (harga
+/// rekanan Rp100.000 + margin 10%), PPN 11%, dengan salinan data perusahaan. Baris harga, margin, dan tarif rujukan
+/// dihapus lunak supaya tidak tampil di katalog dan tidak menjadi tarif berlaku bersama (TD-380); FK tetap sah.
+async fn seed_invoice(pool: &PgPool, client_id: Uuid, hr_account: Uuid, order: Uuid) -> Uuid {
+    let (price, margin, rate, invoice) = (new_id(), new_id(), new_id(), new_id());
+    sqlx::query!(
+        "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, \
+                                                max_participants, effective_from, deleted_at, delete_reason) \
+         SELECT $1, o.partner_service_offer_id, 100000, 1, 100, now(), now(), 'fixture isolasi' \
+         FROM app.corporate_order o WHERE o.id = $2",
+        price,
+        order,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from, deleted_at, delete_reason) \
+         SELECT $1, o.partner_id, 'percent', 1000, now(), now(), 'fixture isolasi' \
+         FROM app.corporate_order o WHERE o.id = $2",
+        margin,
+        order,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from, deleted_at, delete_reason) \
+         VALUES ($1, 'ppn', 1100, now(), now(), 'fixture isolasi')",
+        rate,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_order_price_lock \
+             (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, service_name, \
+              partner_name, partner_service_price_id, partner_unit_price_idr, margin_rule_id, margin_type, \
+              margin_percent_bp, unit_margin_idr, unit_price_idr, min_participants, max_participants, \
+              billed_participants, subtotal_idr, tax_treatment, tax_rate_id, tax_rate_bp, tax_base_idr, tax_idr, \
+              partner_tax_idr, platform_tax_idr, total_idr) \
+         SELECT $1, $2, o.id, $3, now(), o.partner_service_offer_id, o.partner_id, 'Paket Lab Isolasi', \
+                'Klinik Isolasi', $4, 100000, $5, 'percent', 1000, 10000, 110000, 1, 100, 10, 1100000, 'taxable', \
+                $6, 1100, 1100000, 121000, 110000, 11000, 1221000 \
+         FROM app.corporate_order o WHERE o.id = $7",
+        new_id(),
+        hr_account,
+        new_id(),
+        price,
+        margin,
+        rate,
+        order,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.b2b_invoice \
+             (id, created_by, invoice_number, corporate_client_id, corporate_order_id, issued_at, issue_date, \
+              payment_term_days, due_date, company_legal_name, company_npwp, company_office_address, bank_name, \
+              bank_account_holder, bank_account_number, subtotal_idr, tax_treatment, tax_rate_bp, tax_idr, total_idr) \
+         SELECT $1, $2, 'IV-' || to_char(d.day, 'YYMMDD') || '-' || $3, c.id, $4, now(), d.day, 14, d.day + 14, \
+                c.legal_name, c.npwp, c.office_address, 'Bank Contoh Isolasi', 'PT Ruang Sehat Isolasi', '0000054321', \
+                1100000, 'taxable', 1100, 121000, 1221000 \
+         FROM app.corporate_client c, (SELECT (now() AT TIME ZONE 'Asia/Jakarta')::date AS day) d \
+         WHERE c.id = $5",
+        invoice,
+        hr_account,
+        random_hex(3).to_uppercase(),
+        order,
+        client_id,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.b2b_invoice_line (id, created_by, b2b_invoice_id, line_no, description, quantity, \
+                                           unit_price_idr, amount_idr) \
+         VALUES ($1, $2, $3, 1, 'Paket Lab Isolasi', 10, 110000, 1100000)",
+        new_id(),
+        hr_account,
+        invoice,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.b2b_invoice_status_event \
+             (id, b2b_invoice_id, version, to_status, actor_type, actor_account_id, correlation_id) \
+         VALUES ($1, $2, 1, 'issued', 'corporate_admin', $3, $4)",
+        new_id(),
+        invoice,
+        hr_account,
+        new_id(),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.b2b_invoice_state (b2b_invoice_id, status, version, corporate_client_id) \
+         VALUES ($1, 'issued', 1, $2)",
+        invoice,
+        client_id,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    invoice
 }
 
 // ===== mesin harness =====

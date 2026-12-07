@@ -207,11 +207,12 @@ openbao_api_mulai() { # mengisi ST_BAO, ST_BAO_ADDR, dan ST_BAO_TOKEN (diekspor 
     sleep 1
     i=$((i + 1))
   done
-  # Kunci blind index versi 1 (32 byte acak, base64; bentuk KV crate crypto) dan kunci Transit rs-dek-kek
-  # (aes256-gcm96, skema fisik §7.3), semuanya sintetis sekali pakai.
+  # Kunci blind index versi 1 (32 byte acak, base64; bentuk KV crate crypto), kunci Transit rs-dek-kek
+  # (aes256-gcm96, skema fisik §7.3), dan kunci Transit turunan idp-phone (CR-048 B48-T5, KEPUTUSAN-1351; api
+  # memeriksanya saat start), semuanya sintetis sekali pakai.
   if [ -z "$siap" ] || ! BAO_TOKEN="$ST_BAO_TOKEN" ST_BIDX_KEY="$(head -c 32 /dev/urandom | base64 | tr -d '\n')" \
     docker exec -e BAO_ADDR=http://127.0.0.1:8200 -e BAO_TOKEN -e ST_BIDX_KEY "$ST_BAO" sh -c \
-      'bao secrets enable transit && bao write -f transit/keys/rs-dek-kek type=aes256-gcm96 && bao kv put secret/ruang-sehat/blind-index/nik 1="$ST_BIDX_KEY"' \
+      'bao secrets enable transit && bao write -f transit/keys/rs-dek-kek type=aes256-gcm96 && bao write -f transit/keys/idp-phone type=aes256-gcm96 derived=true && bao kv put secret/ruang-sehat/blind-index/nik 1="$ST_BIDX_KEY"' \
     >/dev/null; then
     echo "OpenBao dev efemeral tidak siap atau kunci sintetis tidak tertulis" >&2
     docker logs --tail 20 "$ST_BAO" >&2 || true

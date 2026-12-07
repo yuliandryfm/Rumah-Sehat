@@ -29,14 +29,15 @@ use foundation::{Clock, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::identity::api::{
-    EmailQuota, ExpirySettings, PatientRegistrationGuard, RateLimitSettings,
-    sweep_if_reader_healthy, sweep_once,
+    EmailQuota, ExpirySettings, PatientRegistrationGuard, PhoneCryptoError, PhoneFuture,
+    PhoneSealer, RateLimitSettings, SealedPhone, sweep_if_reader_healthy, sweep_once,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use valkey_support::ValkeyContainer;
 
@@ -67,10 +68,54 @@ fn random_hex(n: usize) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// Nomor WhatsApp sintetis formulir (bentuk masukan pengguna) dan bentuk simpannya.
+const PHONE_INPUT: &str = "0812-0000-4321";
+const PHONE_DIGITS: &str = "81200004321";
+
+/// Tiruan enkripsi Transit (CR-048 B48-T5): ciphertext berbentuk `vault:v1:` tanpa nomor terbuka; menghitung
+/// panggilan supaya test dapat memastikan validasi terjadi sebelum OpenBao dipanggil. `fail` = OpenBao tidak tersedia.
+#[derive(Debug, Default)]
+struct FakeSealer {
+    calls: AtomicUsize,
+    fail: bool,
+}
+
+impl PhoneSealer for FakeSealer {
+    fn seal<'a>(
+        &'a self,
+        phone: &'a phone_id::LoginPhone,
+        intent: Uuid,
+    ) -> PhoneFuture<'a, SealedPhone> {
+        Box::pin(async move {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail {
+                return Err(PhoneCryptoError::Unavailable);
+            }
+            // Bukti sederhana keterikatan ke niat tanpa memuat nomor: panjang nomor + ID niat.
+            Ok(SealedPhone {
+                ciphertext: foundation::Sensitive::new(format!(
+                    "vault:v1:uji-{}-{}",
+                    phone.expose().len(),
+                    intent.simple()
+                )),
+                key_version: 1,
+            })
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sealer {
+    Working,
+    Failing,
+    Missing,
+}
+
 struct Options {
     min_response: Duration,
     rate_budget: u32,
     valkey: Option<Arc<ValkeyContainer>>,
+    sealer: Sealer,
 }
 
 impl Options {
@@ -79,6 +124,7 @@ impl Options {
             min_response: Duration::ZERO,
             rate_budget: 10_000,
             valkey: None,
+            sealer: Sealer::Working,
         }
     }
 
@@ -93,6 +139,7 @@ struct World {
     app: PgPool,
     relay: PgPool,
     _valkey: Option<Arc<ValkeyContainer>>,
+    sealer: Arc<FakeSealer>,
 }
 
 async fn world(o: Options) -> World {
@@ -117,7 +164,14 @@ async fn world(o: Options) -> World {
         global: 1_000_000,
         window: Duration::from_secs(3600),
     };
+    let sealer = Arc::new(FakeSealer {
+        calls: AtomicUsize::new(0),
+        fail: o.sealer == Sealer::Failing,
+    });
     let mut guard = PatientRegistrationGuard::with_settings(settings, None, Some(quota));
+    if o.sealer != Sealer::Missing {
+        guard = guard.with_phone_sealer(Arc::clone(&sealer) as Arc<dyn PhoneSealer>);
+    }
     guard.min_response = o.min_response;
     let state = AppState::new(
         common::TYPE_BASE,
@@ -142,6 +196,7 @@ async fn world(o: Options) -> World {
         app,
         relay,
         _valkey: o.valkey,
+        sealer,
     }
 }
 
@@ -170,6 +225,7 @@ impl Form {
             "full_name": self.full_name,
             "birth_date": self.birth_date,
             "sex": "female",
+            "whatsapp_phone": PHONE_INPUT,
             "consent_text_version_id": SEED_VERSION,
             "accepted_consent_item_ids": [SEED_ITEM],
         })
@@ -267,6 +323,25 @@ impl World {
             jobs: r.jobs,
             consents: r.consents,
         }
+    }
+
+    /// Baris penyangga nomor (CR-048 B48-T5) milik akun dengan email itu: (ID niat, ciphertext, versi kunci, umur).
+    async fn phone_rows(&self, email: &str) -> Vec<(Uuid, String, i32, i64)> {
+        sqlx::query!(
+            r#"SELECT b.intent_id AS "intent!", b.ciphertext AS "ct!", b.key_version AS "v!",
+                      extract(epoch FROM (b.expires_at - b.created_at))::bigint AS "ttl!"
+                 FROM app.idp_phone_pending b
+                 JOIN app.idp_provisioning_intent i ON i.id = b.intent_id
+                 JOIN app.account a ON a.id = i.account_id
+                WHERE a.idp_realm = 'pasien' AND lower(a.email) = lower($1)"#,
+            email
+        )
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.intent, r.ct, r.v, r.ttl))
+        .collect()
     }
 
     async fn account_of(&self, email: &str) -> Option<Uuid> {
@@ -485,13 +560,30 @@ async fn registration_creates_pending_account_owner_recipient_consent_intent_and
         json!({ "intent_id": intents[0].id.hyphenated().to_string() })
     );
 
+    // CR-048 B48-T5: nomor WhatsApp hanya di penyangga, terenkripsi dan terikat ke niat create_user, umur 48 jam;
+    // tidak di muatan job.
+    let phones = w.phone_rows(&f.email).await;
+    assert_eq!(phones.len(), 1);
+    let (intent, ct, version, ttl) = &phones[0];
+    assert_eq!(*intent, intents[0].id);
+    assert_eq!(*version, 1);
+    assert_eq!(*ttl, 48 * 3600);
+    assert_eq!(
+        ct,
+        &format!("vault:v1:uji-14-{}", intents[0].id.simple()),
+        "dienkripsi dari bentuk +62 (14 karakter) dengan context ID niat"
+    );
+    assert!(!ct.contains(PHONE_DIGITS));
+    assert!(!jobs[0].to_string().contains(PHONE_DIGITS));
+    assert_eq!(w.sealer.calls.load(Ordering::SeqCst), 1);
+
     // Audit: E-04 (akun terdaftar) dan E-13 (persetujuan) lengkap, tanpa email, nama, atau tanggal lahir.
     let events = w.events_by_correlation(&cid).await;
     audit_support::assert_corporate_events_clean(
         &events,
         &["e_04", "e_13"],
         None,
-        &[&f.email, &f.full_name, &f.birth_date, "Siti"],
+        &[&f.email, &f.full_name, &f.birth_date, "Siti", PHONE_DIGITS],
     );
     let codes: Vec<&str> = events
         .iter()
@@ -783,6 +875,120 @@ async fn invalid_fields_are_reported_per_field_before_anything_is_written() {
     let mut b = f.body();
     b["birth_date"] = json!("2020-01-01");
     assert_eq!(w.register(&b).await.status, 422);
+}
+
+// trace: CR-048 B48-T5, ADR-032 butir 6, [USER] Telegram 2026-12-06 12:58 UTC (nomor wajib saat daftar)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn whatsapp_phone_is_required_and_validated_before_anything_is_written() {
+    let w = world(Options::quick()).await;
+    let f = Form::new();
+    let zero = Counts {
+        accounts: 0,
+        patients: 0,
+        recipients: 0,
+        intents: 0,
+        jobs: 0,
+        consents: 0,
+    };
+    // NEGATIF: isian tidak ada = 422 (badan tidak sesuai skema), nol efek.
+    let mut b = f.body();
+    b.as_object_mut().unwrap().remove("whatsapp_phone");
+    let r = w.register(&b).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    // NEGATIF: null juga ditolak.
+    let mut b = f.body();
+    b["whatsapp_phone"] = Value::Null;
+    assert_eq!(w.register(&b).await.status, 422);
+    // NEGATIF: nomor tidak valid (kosong, terlalu pendek, negara lain, huruf, 0 sesudah 62, terlalu panjang)
+    // = 422 dengan galat per field `whatsapp_phone`, tanpa menggemakan masukan.
+    for bad in [
+        "",
+        "   ",
+        "0812",
+        "+6581234567",
+        "08ab12345678",
+        "+620812345678",
+        "0812345678901234",
+    ] {
+        let mut b = f.body();
+        b["whatsapp_phone"] = json!(bad);
+        let r = w.register(&b).await;
+        assert_eq!(r.status, 422, "{bad:?}: {}", r.body);
+        assert_eq!(
+            field_names(&r),
+            vec!["whatsapp_phone".to_string()],
+            "{bad:?}"
+        );
+        assert_eq!(
+            r.json()["metadata"]["errors"][0]["code"],
+            "invalid_format",
+            "{bad:?}"
+        );
+        if bad.trim().len() >= 4 {
+            assert!(!r.body.contains(bad), "{bad:?}");
+        }
+    }
+    // Galat nomor dilaporkan bersama galat field lain (validasi lengkap sebelum menulis).
+    let mut b = f.body();
+    b["whatsapp_phone"] = json!("12");
+    b["full_name"] = json!("   ");
+    let r = w.register(&b).await;
+    assert_eq!(r.status, 422);
+    assert_eq!(
+        field_names(&r),
+        vec!["full_name".to_string(), "whatsapp_phone".to_string()]
+    );
+    assert_eq!(w.counts(&f.email).await, zero);
+    assert!(w.phone_rows(&f.email).await.is_empty());
+    assert_eq!(
+        w.sealer.calls.load(Ordering::SeqCst),
+        0,
+        "OpenBao tidak dipanggil untuk masukan tidak valid"
+    );
+    // Bentuk lain nomor yang sama diterima (spasi, +62, 62).
+    for (i, ok) in ["+62 812 0000 4321", "62812-0000-4321", "(0812) 0000.4321"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut g = Form::new();
+        g.email = format!("pasien-nomor-{i}-{}@example.com", random_hex(4));
+        let mut b = g.body();
+        b["whatsapp_phone"] = json!(ok);
+        let r = w.register(&b).await;
+        assert_eq!(r.status, 202, "{ok:?}: {}", r.body);
+        assert_eq!(w.phone_rows(&g.email).await.len(), 1, "{ok:?}");
+    }
+}
+
+// trace: CR-048 B48-T5, KEPUTUSAN-1351 (gagal-tertutup: nomor tidak pernah disimpan terbuka)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_a_working_phone_sealer_registration_is_503_and_rolled_back() {
+    for mode in [Sealer::Missing, Sealer::Failing] {
+        let w = world(Options {
+            sealer: mode,
+            ..Options::quick()
+        })
+        .await;
+        let f = Form::new();
+        let r = w.register(&f.body()).await;
+        assert_eq!(r.status, 503, "{}", r.body);
+        assert!(!r.body.contains(PHONE_DIGITS));
+        // NEGATIF: transaksi pendaftaran dibatalkan seluruhnya (akun, pasien, persetujuan, niat, job, penyangga).
+        assert_eq!(
+            w.counts(&f.email).await,
+            Counts {
+                accounts: 0,
+                patients: 0,
+                recipients: 0,
+                intents: 0,
+                jobs: 0,
+                consents: 0
+            }
+        );
+        assert!(w.phone_rows(&f.email).await.is_empty());
+        let expected_calls = usize::from(mode == Sealer::Failing);
+        assert_eq!(w.sealer.calls.load(Ordering::SeqCst), expected_calls);
+    }
 }
 
 // trace: US-101 AC3 (batas laju per alamat IP), AC2b (1006)

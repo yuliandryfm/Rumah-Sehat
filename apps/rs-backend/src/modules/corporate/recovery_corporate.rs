@@ -28,7 +28,7 @@ use super::recovery_reauth::require_recent_authentication;
 use super::recovery_repo::{self as repo, EventDetails, Evidence, RepoError};
 use super::recovery_service::{
     REQUEST_CANCELLED_ACTION, REQUEST_POLICY, RecoveryError, audit_code, cancel_execute_job,
-    enqueue_cancel_notice, enqueue_notice, repo_error, transition, transition_error,
+    enqueue_cancel_notice, enqueue_kind_notice, repo_error, transition, transition_error,
 };
 use crate::modules::identity::api::{RecoveryAccount, recovery_accounts};
 use audit::{
@@ -391,7 +391,14 @@ pub(super) async fn respond_as_peer(
                 .await
                 .map_err(transition_error)?;
                 cancel_execute_job(conn, request_id, now).await?;
-                enqueue_notice(conn, "peer_rejected", request_id, now).await?;
+                // `kind` daftar tertutup (rancangan A32-T14 §4.1, §4.3 butir 1): penolakan rekan adalah transisi ke
+                // `rejected` atau `cancelled`, jadi pemberitahuannya `request_rejected`/`request_cancelled` tanpa kunci
+                // dedupe `request_created` (A32-T14 B8a).
+                if to == RecoveryStatus::Cancelled {
+                    enqueue_cancel_notice(conn, request_id, now).await?;
+                } else {
+                    enqueue_kind_notice(conn, "request_rejected", request_id, now).await?;
+                }
                 event = event
                     .change(FieldChange::new(
                         "status",

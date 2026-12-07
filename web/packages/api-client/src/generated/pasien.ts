@@ -282,12 +282,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Pendaftaran pasien dengan email, nama, tanggal lahir, dan jenis kelamin (US-101 AC1–AC4, US-104 AC2, AC5).
+         * Pendaftaran pasien dengan email, nama, tanggal lahir, jenis kelamin, dan nomor WhatsApp (US-101 AC1–AC4, US-104
+         *     AC2, AC5; nomor wajib sejak CR-048 B48-T5).
          *     Password tidak diminta: diatur pasien lewat tautan aktivasi di email (KEPUTUSAN-303). Respons sukses sama untuk
          *     email baru dan email yang sudah terdaftar, dan ditahan sampai 900 ms sejak permintaan diterima (UP-73).
          * @description **Perubahan yang melanggar kompatibilitas klien (KEPUTUSAN-498, CR-019):** field `password` dihapus dan
          *     ditolak (422); `full_name`, `birth_date`, dan `sex` wajib. Klien mobile yang masih mengirim `password` harus
-         *     diperbarui.
+         *     diperbarui. **CR-048 B48-T5:** `whatsapp_phone` wajib; badan tanpa isian ini ditolak 422.
          */
         post: operations["registration_create"];
         delete?: never;
@@ -723,6 +724,14 @@ export interface components {
             full_name: string;
             /** @description Jenis kelamin. */
             sex: components["schemas"]["SexDto"];
+            /**
+             * @description Nomor WhatsApp untuk kode masuk, wajib (CR-048 B48-T5; KEPUTUSAN-662, KEPUTUSAN-751). Hanya nomor Indonesia:
+             *     awalan `+62`, `62`, atau `0`; spasi, `-`, `.`, `(`, `)` boleh; 8-13 digit sesudah kode negara; tanpa `0` sesudah
+             *     `62` (ADR-032 butir 6). Belum terverifikasi: dibuktikan dengan kode WhatsApp di tautan aktivasi email. Juga
+             *     menjadi nomor HP profil (KEPUTUSAN-752, task terpisah).
+             * @example 0812 3456 7890
+             */
+            whatsapp_phone: string;
         };
         /** @description Hasil balasan pasien. */
         ReplyDto: {

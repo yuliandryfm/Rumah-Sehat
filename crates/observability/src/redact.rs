@@ -30,6 +30,8 @@ pub const REDACTED: &str = "[REDACTED]";
 
 /// Token (hasil pemecahan nama field per `_`, `-`, spasi, dan camelCase) yang sendirian sudah sensitif.
 const SENSITIVE_TOKENS: &[&str] = &[
+    // Ciphertext data pribadi (CR-048 B48-T5, `idp_phone_pending.ciphertext`): tidak pernah ke log.
+    "ciphertext",
     "pin",
     "otp",
     "totp",

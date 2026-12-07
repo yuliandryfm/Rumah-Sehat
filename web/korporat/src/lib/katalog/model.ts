@@ -36,3 +36,8 @@ export function teksLokasi(b: ButirKatalog): string {
 export function teksPeserta(b: ButirKatalog): string {
   return `peserta ${String(b.min_participants)}–${String(b.max_participants)} orang`;
 }
+
+/** Kapasitas paket ringkas untuk chip kartu katalog, misalnya `10–50 peserta`. */
+export function teksKapasitas(b: ButirKatalog): string {
+  return `${String(b.min_participants)}–${String(b.max_participants)} peserta`;
+}

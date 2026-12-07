@@ -138,16 +138,19 @@ def jalankan(langkah, admin):
     return kode, keluar.getvalue() + galat.getvalue()
 
 
-def tertutup(korporat_enabled=False):
-    """Keadaan sesudah keycloak-config-cli: realm korporat tertutup (dari berkas), realm lain terbuka."""
-    return AdminTiruan(enabled={"korporat": korporat_enabled})
+def tertutup(korporat_enabled=False, pasien_enabled=False):
+    """Keadaan sesudah keycloak-config-cli: realm korporat dan pasien tertutup (dari berkas), realm lain terbuka."""
+    return AdminTiruan(enabled={"korporat": korporat_enabled, "pasien": pasien_enabled})
 
 
 class BerkasRealm(unittest.TestCase):
     def test_korporat_tertutup_di_berkas_realm_lain_terbuka(self):
-        # F2: keycloak-config-cli menerapkan `enabled` dari berkas sebelum alur; korporat harus tertutup selama impor.
+        # F2: keycloak-config-cli menerapkan `enabled` dari berkas sebelum alur; realm kode WhatsApp harus tertutup selama
+        # impor. CR-048 B48-T3 (KEPUTUSAN-1344): pasien ikut; admin tetap TOTP dan dibuka berkasnya (TD-450).
         self.assertIs(g.realm_json("korporat").get("enabled"), False)
-        self.assertEqual(g.REALM_DIBUKA_PASCA, ("korporat",))
+        self.assertIs(g.realm_json("pasien").get("enabled"), False)
+        self.assertEqual(g.REALM_DIBUKA_PASCA, ("korporat", "pasien"))
+        self.assertNotIn("admin", g.REALM_DIBUKA_PASCA)
         for nama in g.nama_realm():
             if nama not in g.REALM_DIBUKA_PASCA:
                 self.assertIs(g.realm_json(nama).get("enabled"), True, nama)
@@ -183,9 +186,11 @@ class PraImpor(unittest.TestCase):
         kode, _ = jalankan("pra-impor", a)
         self.assertEqual(kode, 0)
         self.assertEqual(a.put_enabled("korporat"), [False])
+        self.assertEqual(a.put_enabled("pasien"), [False])
         self.assertIs(a.realm["korporat"]["enabled"], False)
+        self.assertIs(a.realm["pasien"]["enabled"], False)
         self.assertIs(a.realm["admin"]["enabled"], True)
-        self.assertIs(a.realm["pasien"]["enabled"], True)
+        self.assertEqual(a.put_enabled("admin"), [])
 
     def test_realm_belum_ada_lulus_tanpa_put(self):
         a = AdminTiruan()
@@ -205,16 +210,18 @@ class PraImpor(unittest.TestCase):
         self.assertEqual(jalankan("pra-impor", a)[0], 1)
 
     def test_berkas_korporat_terbuka_ditolak_sebelum_memanggil_keycloak(self):
-        a = AdminTiruan()
-        asli = g.realm_json
-        try:
-            g.realm_json = lambda n: dict(asli(n), enabled=True) if n == "korporat" else asli(n)
-            kode, log = jalankan("pra-impor", a)
-        finally:
-            g.realm_json = asli
-        self.assertEqual(kode, 1)
-        self.assertIn('"enabled": false', log)
-        self.assertEqual(a.panggilan, [])
+        for realm in ("korporat", "pasien"):
+            a = AdminTiruan()
+            asli = g.realm_json
+            try:
+                g.realm_json = lambda n, r=realm: dict(asli(n), enabled=True) if n == r else asli(n)
+                kode, log = jalankan("pra-impor", a)
+            finally:
+                g.realm_json = asli
+            self.assertEqual(kode, 1, realm)
+            self.assertIn('"enabled": false', log)
+            self.assertIn(realm, log)
+            self.assertEqual(a.panggilan, [], realm)
 
     def test_pengecualian_tetap_menutup(self):
         a = AdminTiruan()
@@ -226,15 +233,36 @@ class PraImpor(unittest.TestCase):
 
 class PascaImpor(unittest.TestCase):
     def test_sama_membuka_korporat_saja_lalu_membaca_kembali(self):
+        # Nama lama dipertahankan: kini realm kode WhatsApp (korporat dan pasien) yang dibuka; admin tidak disentuh.
         a = tertutup()
         kode, log = jalankan("pasca-impor", a)
         self.assertEqual(kode, 0, log)
-        self.assertEqual(a.put_enabled("korporat"), [True])
-        self.assertIs(a.realm["korporat"]["enabled"], True)
-        self.assertEqual(a.put_enabled("admin") + a.put_enabled("pasien"), [])
-        i_put = max(i for i, (m, p, _) in enumerate(a.panggilan) if m == "PUT")
-        self.assertIn(("GET", "realms/korporat", None), a.panggilan[i_put + 1:], "pembukaan dibaca kembali")
+        for realm in ("korporat", "pasien"):
+            self.assertEqual(a.put_enabled(realm), [True], realm)
+            self.assertIs(a.realm[realm]["enabled"], True, realm)
+            i_put = max(i for i, (m, p, _) in enumerate(a.panggilan) if m == "PUT" and p == f"realms/{realm}")
+            self.assertIn(("GET", f"realms/{realm}", None), a.panggilan[i_put + 1:], f"pembukaan {realm} dibaca kembali")
+        self.assertEqual(a.put_enabled("admin"), [])
         self.assertIn("DIBUKA", log)
+
+    def test_pasien_pohon_beda_menutup_pasien_korporat_tetap_dibuka(self):
+        # CR-048 B48-T3: subalur faktor kedua pasien masih DISABLED = password saja; pasien ditutup, korporat dibuka.
+        a = tertutup()
+        alur = a.realm["pasien"]["alur"]["rs-browser-mfa"]
+        next(e for e in alur if e.get("displayName") == "rs-wa-second-factor")["requirement"] = "DISABLED"
+        kode, log = jalankan("pasca-impor", a)
+        self.assertEqual(kode, 1)
+        self.assertEqual(a.put_enabled("pasien"), [False])
+        self.assertIs(a.realm["pasien"]["enabled"], False)
+        self.assertIs(a.realm["korporat"]["enabled"], True)
+        self.assertIn("GAGAL pasca-impor [pasien]", log)
+
+    def test_pasien_tiba_terbuka_ditutup(self):
+        a = tertutup(pasien_enabled=True)
+        kode, log = jalankan("pasca-impor", a)
+        self.assertEqual(kode, 1)
+        self.assertIs(a.realm["pasien"]["enabled"], False)
+        self.assertIn("tiba TERBUKA", log)
 
     def test_pohon_beda_menutup_lalu_gagal(self):
         # F1: subalur pembungkus dibuat tetapi masih DISABLED (addExecutionFlow), PUT REQUIRED belum terjadi.

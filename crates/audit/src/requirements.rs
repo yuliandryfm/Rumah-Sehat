@@ -182,6 +182,11 @@ fn corporate_access_recovery_exempt(code: EventCode, p: &Map<String, Json>) -> b
         && is_uuid(p.get("tenant_id"))
 }
 
+/// Jenis objek peserta perusahaan (CR-051 US-1918, DD A20 `corporate_participant`). ID objek = ID peserta. Sejak
+/// CR-051 P3 (TD-510) event peserta membawa subjek `corporate_participant` (ADR-028 butir 7, DD B3), sehingga
+/// pengecualian sementara E-05 tanpa subjek (KEPUTUSAN-1451) dicabut: E-05 atas peserta wajib subjek seperti event lain.
+pub const CORPORATE_PARTICIPANT_OBJECT_TYPE: &str = "corporate_participant";
+
 /// Daftar field berubah wajib untuk kode ini (lihat dokumentasi modul).
 fn changes_required(code: EventCode, success: bool) -> bool {
     success
@@ -326,7 +331,7 @@ pub fn check_payload(payload: &Json) -> Vec<Violation> {
                 is_uuid(s.get("subject_id"))
                     && matches!(
                         s.get("subject_kind").and_then(Json::as_str),
-                        Some("care_recipient" | "rme_patient")
+                        Some("care_recipient" | "rme_patient" | "corporate_participant")
                     )
             }) => {}
         _ => push("subjects", "shape", InvalidValue),
@@ -797,6 +802,40 @@ mod tests {
                 rules(&with(p, "tenant_id", tenant.clone())),
                 [("subjects", "required_for_event_code")],
                 "{other}"
+            );
+        }
+        // CR-051 P3 (TD-510): pengecualian sementara KEPUTUSAN-1451 dicabut. E-05 detail peserta perusahaan tanpa subjek
+        // ditolak, juga dengan tenant UUID; dengan subjek `corporate_participant` lolos.
+        let participant = with(
+            e05.clone(),
+            "object_type",
+            json!(CORPORATE_PARTICIPANT_OBJECT_TYPE),
+        );
+        assert_eq!(
+            rules(&with(participant.clone(), "tenant_id", tenant.clone())),
+            [("subjects", "required_for_event_code")]
+        );
+        assert_eq!(
+            rules(&participant),
+            [("subjects", "required_for_event_code")]
+        );
+        assert_eq!(
+            rules(&with(
+                with(participant.clone(), "tenant_id", tenant.clone()),
+                "subjects",
+                json!([{"subject_id": "0190f5c2-7c1a-7000-8000-000000000009", "subject_kind": "corporate_participant"}])
+            )),
+            []
+        );
+        for code in ["e_06", "e_07", "e_13", "e_15", "e_17"] {
+            assert!(
+                rules(&with(
+                    with(participant.clone(), "tenant_id", tenant.clone()),
+                    "event_code",
+                    json!(code)
+                ))
+                .contains(&("subjects", "required_for_event_code")),
+                "{code}"
             );
         }
         // KEPUTUSAN-322: E-13 persetujuan HR hanya dikecualikan dengan tenant terisi dan jenis objek yang tepat.

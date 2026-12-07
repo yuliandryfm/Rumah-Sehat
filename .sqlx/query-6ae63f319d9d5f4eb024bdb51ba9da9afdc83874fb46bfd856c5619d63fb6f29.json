@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.status AS \"status?\", s.version AS \"version?\"\n               FROM app.b2b_invoice i\n               LEFT JOIN app.b2b_invoice_state s\n                 ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id\n               WHERE i.id = $1 AND i.corporate_client_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_state",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "6ae63f319d9d5f4eb024bdb51ba9da9afdc83874fb46bfd856c5619d63fb6f29"
+}

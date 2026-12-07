@@ -329,6 +329,9 @@ fn only_file_endpoints_are_exempt_from_the_success_envelope() {
         files,
         BTreeSet::from([
             "GET /backoffice/v1/audit-export".to_string(),
+            // CR-047 Paket 5b (US-1909 AC3): PDF invoice B2B HR. Persetujuan [USER] terminal 2026-12-06 "setuju endpoint
+            // unduh invoice PDF dikecualikan dari amplop JSON" (diteruskan orkestrator), KEPUTUSAN-1376.
+            "GET /v1/corporate/invoices/{b2b_invoice_id}/document".to_string(),
             "GET /v1/public/content/images/{image_id}".to_string(),
         ])
     );

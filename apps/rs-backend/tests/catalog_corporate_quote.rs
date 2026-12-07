@@ -33,7 +33,7 @@ use foundation::{SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::catalog::api::{
-    self, CorporateQuoteError, PpnSplit, QuoteRejection, TaxTreatment,
+    self, CorporateQuoteError, MarginSource, PpnSplit, QuoteRejection, TaxTreatment,
 };
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
@@ -243,7 +243,104 @@ async fn isolated_tx(owner: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgre
         .execute(&mut *tx)
         .await
         .unwrap();
+    // Deret margin default (KEPUTUSAN-1310) juga satu deret bersama, berisi nilai awal migrasi: aturan kunci
+    // sama dengan tarif. Dikosongkan supaya skenario memasang default miliknya sendiri; ROLLBACK memulihkan nilai awal.
+    sqlx::query!("LOCK TABLE app.default_margin IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query!("DELETE FROM app.default_margin")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     tx
+}
+
+/// Margin default berlaku `offset_secs` detik dari `now()` (hanya di [`isolated_tx`]).
+async fn insert_default_margin(conn: &mut PgConnection, percent_bp: i32, offset_secs: i64) -> Uuid {
+    let id = new_id();
+    sqlx::query!(
+        "INSERT INTO app.default_margin (id, percent_bp, effective_from) \
+         VALUES ($1, $2, now() + ($3::bigint * interval '1 second'))",
+        id,
+        percent_bp,
+        offset_secs,
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    id
+}
+
+/// Paket korporat bertanda kena PPN tanpa `margin_rule`. Mengembalikan (rekanan, pilihan layanan).
+async fn package_without_rule(conn: &mut PgConnection, partner_price: i64) -> (Uuid, Uuid) {
+    let partner = insert_partner(conn, "active").await;
+    let st = insert_service_type(conn, Some("mass_mcu"), Some("taxable")).await;
+    let offer = insert_offer(conn, partner, st).await;
+    insert_price(conn, offer, partner_price, 1, 50, 0).await;
+    (partner, offer)
+}
+
+// trace: KEPUTUSAN-1310, KEPUTUSAN-1311 (`[USER]` 2026-12-06 margin default 5% hanya tanpa margin_rule
+// berlaku; aturan berlaku menang termasuk 0%), AB-11a (persen dibulatkan per peserta setengah ke atas), KEPUTUSAN-552
+// (tanpa margin sama sekali gagal-tertutup), TD-123 R-4 (deret mendatang tidak dipakai)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn default_margin_applies_only_without_an_effective_rule() {
+    let owner = pool("RS_TEST_DB_OWNER_URL").await;
+    let mut tx = isolated_tx(&owner).await;
+    insert_tax_rate(&mut tx, 1_000, 0).await;
+    let (partner, offer) = package_without_rule(&mut tx, 10_010).await;
+
+    // Tanpa margin_rule dan tanpa default berlaku (hanya default mendatang): tidak tersedia, gagal-tertutup.
+    insert_default_margin(&mut tx, 700, 3_600).await;
+    let r = api::corporate_quote(&mut tx, offer, 4).await;
+    assert!(matches!(r, Err(CorporateQuoteError::NotAvailable)), "{r:?}");
+
+    // Default berlaku 5%: 10.010 × 5% = 500,5 -> 501 per peserta (AB-11a); default mendatang 7% belum dipakai.
+    let default = insert_default_margin(&mut tx, 500, 0).await;
+    let q = api::corporate_quote(&mut tx, offer, 4).await.unwrap();
+    assert_eq!(q.margin_source, MarginSource::Default(default));
+    assert_eq!(q.margin, api::MarginTerms::PercentBp(500));
+    assert_eq!(
+        (q.partner_unit_price_idr, q.unit_price_idr, q.subtotal_idr),
+        (10_010, 10_511, 42_044)
+    );
+    // PPN 10%: 4.204,4 -> 4.204; mitra 40.040 × 10% = 4.004; Ruang Sehat 200.
+    assert_eq!(
+        q.ppn,
+        PpnSplit {
+            tax_idr: 4_204,
+            partner_tax_idr: 4_004,
+            platform_tax_idr: 200
+        }
+    );
+    assert_eq!(q.total_idr, 46_248);
+
+    // margin_rule mendatang belum berlaku: tetap default.
+    insert_margin(&mut tx, partner, Some(2_000), None, 3_600).await;
+    let q = api::corporate_quote(&mut tx, offer, 4).await.unwrap();
+    assert_eq!(q.margin_source, MarginSource::Default(default));
+
+    // margin_rule berlaku 0% (nilai sah, US-809 AC3): aturan menang, default tidak dipakai.
+    let zero = insert_margin(&mut tx, partner, Some(0), None, 0).await;
+    let q = api::corporate_quote(&mut tx, offer, 4).await.unwrap();
+    assert_eq!(q.margin_source, MarginSource::Rule(zero));
+    assert_eq!(q.margin, api::MarginTerms::PercentBp(0));
+    assert_eq!(q.unit_price_idr, 10_010);
+
+    // Rekanan lain dengan margin_rule nominal berlaku: aturan menang.
+    let (p2, o2) = package_without_rule(&mut tx, 10_010).await;
+    let fixed = insert_margin(&mut tx, p2, None, Some(3), 0).await;
+    let q = api::corporate_quote(&mut tx, o2, 4).await.unwrap();
+    assert_eq!(
+        (q.margin_source, q.margin, q.unit_price_idr),
+        (
+            MarginSource::Rule(fixed),
+            api::MarginTerms::FixedIdr(3),
+            10_013
+        )
+    );
+    tx.rollback().await.unwrap();
 }
 
 fn rejected(r: Result<api::CorporateQuote, CorporateQuoteError>) -> QuoteRejection {
@@ -302,10 +399,10 @@ async fn quote_prices_per_participant_from_one_snapshot_at_database_time() {
             q.service_type_id,
             q.partner_id,
             q.partner_service_price_id,
-            q.margin_rule_id,
+            q.margin_source,
             q.tax_rate_id
         ),
-        (offer, st, partner, price, margin, rate)
+        (offer, st, partner, price, MarginSource::Rule(margin), rate)
     );
     assert_eq!(
         (q.tax_treatment, q.tax_rate_bp),
@@ -451,7 +548,7 @@ async fn quote_is_refused_without_tax_mark_or_rate_and_exempt_has_no_ppn() {
     tx.rollback().await.unwrap();
 }
 
-// trace: KEPUTUSAN-552 (syarat tampil = syarat dapat diringkas), US-809 AC3 (tanpa margin gagal-tertutup), KU-04;
+// trace: KEPUTUSAN-552 (syarat tampil = syarat dapat diringkas), KEPUTUSAN-1310 (tanpa margin_rule maupun default gagal-tertutup), KU-04;
 // hak role runtime rs_api atas query ringkasan
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn items_outside_the_catalogue_cannot_be_quoted_by_the_runtime_role() {
@@ -464,12 +561,9 @@ async fn items_outside_the_catalogue_cannot_be_quoted_by_the_runtime_role() {
     let st_a = insert_service_type(&mut c, Some("mass_mcu"), Some("taxable")).await;
     let o_inactive = insert_offer(&mut c, inactive, st_a).await;
     insert_price(&mut c, o_inactive, 1_000, 1, 10, 0).await;
-    // Tanpa margin berlaku (hanya margin mendatang).
-    let no_margin = insert_partner(&mut c, "active").await;
-    insert_margin(&mut c, no_margin, Some(1_000), None, 3_600).await;
-    let st_b = insert_service_type(&mut c, Some("mass_mcu"), Some("taxable")).await;
-    let o_no_margin = insert_offer(&mut c, no_margin, st_b).await;
-    insert_price(&mut c, o_no_margin, 1_000, 1, 10, 0).await;
+    // Tanpa margin_rule maupun margin default berlaku: diuji di
+    // `default_margin_applies_only_without_an_effective_rule` (deret default bersama berisi nilai awal
+    // migrasi, KEPUTUSAN-1310, sehingga tidak dapat dikosongkan lewat rs_api).
     // Tanpa harga berlaku (hanya harga mendatang).
     let p = insert_partner(&mut c, "active").await;
     insert_margin(&mut c, p, Some(1_000), None, 0).await;
@@ -495,7 +589,6 @@ async fn items_outside_the_catalogue_cannot_be_quoted_by_the_runtime_role() {
     for (offer, label) in [
         (unknown, "tidak ada"),
         (o_inactive, "rekanan tidak aktif"),
-        (o_no_margin, "tanpa margin berlaku"),
         (o_no_price, "tanpa harga berlaku"),
         (o_not_package, "bukan paket korporat"),
         (o_deleted, "pilihan layanan terhapus"),

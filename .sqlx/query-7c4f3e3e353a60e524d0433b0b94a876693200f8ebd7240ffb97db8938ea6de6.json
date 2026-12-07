@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT confrelid::regclass::text AS \"t!\" FROM pg_constraint\n           WHERE contype = 'f' AND conrelid IN ('app.b2b_invoice'::regclass, 'app.b2b_invoice_line'::regclass,\n                                                 'app.b2b_invoice_status_event'::regclass,\n                                                 'app.b2b_invoice_state'::regclass)\n           ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "t!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7c4f3e3e353a60e524d0433b0b94a876693200f8ebd7240ffb97db8938ea6de6"
+}

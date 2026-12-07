@@ -1,0 +1,14 @@
+[package]
+name = "pdf-text"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Penulis PDF 1.4 teks saja (CR-047 Paket 5b, US-1909 AC3; KEPUTUSAN-1370): font standar Helvetica dan
+# Helvetica-Bold berpengodean WinAnsi tanpa font tertanam, garis, beberapa halaman A4. Tanpa dependensi (pola
+# crates/csv-safe); keputusan orkestrator Q1 = B 2026-12-06 (tanpa dependensi baru).
+[dependencies]
+
+# Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
+[lints]
+workspace = true

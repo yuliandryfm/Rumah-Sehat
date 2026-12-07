@@ -3,7 +3,10 @@
 #
 # Modul kritis T1 (autentikasi realm korporat, isolasi tenant, audit). Dasar: docs/07-phase-plan.md F1-T110,
 # docs/fase-1-qa-cr021.md §5 (E2E-1 s.d. E2E-8), KEPUTUSAN-816 s.d. KEPUTUSAN-821; bagian 2 (kode WhatsApp, penjaga
-# penerapan realm, email aktivasi): KEPUTUSAN-970 s.d. KEPUTUSAN-973.
+# penerapan realm, email aktivasi): KEPUTUSAN-970 s.d. KEPUTUSAN-973; pemulihan akses HR web (A32-T15 P10/P11,
+# web/e2e/korporat-pemulihan.spec.ts): KEPUTUSAN-1260 s.d. KEPUTUSAN-1263. Pasien dengan kode WhatsApp (CR-048 P2,
+# web/e2e/pasien-wa.spec.ts): daftar lewat API dengan nomor, aktivasi, login PKCE klien `rs-pasien-mobile`, profil,
+# logout, token ditolak, audit; worker IdP juga melayani realm `pasien` dan membuka penyangga nomor (KEPUTUSAN-1353).
 #
 # Pakai (dari akar repo; butuh docker, cargo, pnpm, python3, psql, openssl, curl, node, flock):
 #   bash scripts/e2e-korporat.sh [argumen playwright...]
@@ -25,7 +28,10 @@
 #     realm korporat, TD-200/TD-189; kode tetap acak per run, tidak dicetak; pola keycloak-check.sh ephemeral);
 #   - proses rs-backend `api`, `worker` (worker IdP + pengambil event Keycloak), `audit-relay` di host;
 #   - server standalone Next.js `web/korporat`, `web/backoffice`, `web/situs` di host (build produksi); host korporat
-#     di belakang Caddy dengan snippet rute pendaftaran publik production;
+#     di belakang Caddy dengan snippet rute pendaftaran publik dan rute pemulihan akses publik production;
+#   - flag CORPORATE_RECOVERY_ENABLED=true HANYA untuk proses `api` (pengajuan dan alur petugas pemulihan akses HR);
+#     `worker` tetap bawaan mati, jadi tidak ada eksekusi, email pemulihan, atau job IdP pemulihan (milik A32-T14/T16);
+#     tautan "Tidak dapat masuk?" tema Keycloak korporat diisi lewat RS_KC_KORPORAT_BANTUAN_AKSES_URL (P11);
 #   - peramban Chromium dari image resmi Playwright yang sama versinya dengan @playwright/test (KEPUTUSAN-819);
 #     test berjalan di host dan tersambung lewat `connectOptions`.
 # Sesudah Playwright: rantai audit diverifikasi `rs-backend audit-verify` sekali jalan (E2E-8).
@@ -207,7 +213,7 @@ export KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN KC_SPI_AUTHENTICATOR__R
 export KC_ADMIN_PASSWORD BAO_TOKEN VALKEY_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY KC_DB_PASSWORD SES_P12_PASSWORD
 
 export RS_KC_SMTP_HOST="email-relay" RS_KC_SMTP_PORT="2525" RS_KC_SMTP_FROM="noreply@uji.invalid"
-export RS_KC_PASIEN_MOBILE_REDIRECT_URI="com.example.ruangsehat.pasien:/oauth2redirect"
+export RS_KC_PASIEN_MOBILE_REDIRECT_URI="id.ruangsehat.pasien.dev:/oauth2redirect"
 export RS_KC_BACKOFFICE_BFF_REDIRECT_URI="$BACKOFFICE_ORIGIN/auth/callback"
 export RS_KC_PORTAL_BFF_REDIRECT_URI="http://127.0.0.1:1/auth/callback"
 export RS_KC_KORPORAT_BFF_REDIRECT_URI="$KORPORAT_ORIGIN/auth/callback"
@@ -285,25 +291,28 @@ export SES_TIRUAN_KEY_ID="AKIAIOSFODNN7EXAMPLE" SES_TIRUAN_SECRET="wJalrXUtnFEMI
 BIDX="$(head -c 32 /dev/urandom | base64 | tr -d '\n')" SK_KORPORAT="$(acak_b64url32)" SK_BACKOFFICE="$(acak_b64url32)" \
   docker exec -i -e BAO_ADDR=http://127.0.0.1:8200 -e BAO_TOKEN -e BIDX -e SK_KORPORAT -e SK_BACKOFFICE \
   -e RS_KC_KORPORAT_BFF_SECRET -e RS_KC_BACKOFFICE_BFF_SECRET -e RS_KC_IDP_WORKER_KORPORAT_SECRET -e VALKEY_PASSWORD \
-  -e SES_TIRUAN_KEY_ID -e SES_TIRUAN_SECRET \
+  -e RS_KC_IDP_WORKER_PASIEN_SECRET -e SES_TIRUAN_KEY_ID -e SES_TIRUAN_SECRET \
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY \
   "$BAO" sh -euc '
     # Nilai rahasia hanya lewat variabel lingkungan (-e NAMA) dan berkas sementara di kontainer (`kunci=@berkas`),
     # tidak pernah di argumen proses docker atau bao (review F1-T110 L3/F-1, KEPUTUSAN-976).
     d=$(mktemp -d)
     for v in BIDX SK_KORPORAT SK_BACKOFFICE RS_KC_KORPORAT_BFF_SECRET RS_KC_BACKOFFICE_BFF_SECRET \
-      RS_KC_IDP_WORKER_KORPORAT_SECRET VALKEY_PASSWORD SES_TIRUAN_KEY_ID SES_TIRUAN_SECRET \
+      RS_KC_IDP_WORKER_KORPORAT_SECRET RS_KC_IDP_WORKER_PASIEN_SECRET VALKEY_PASSWORD SES_TIRUAN_KEY_ID SES_TIRUAN_SECRET \
       KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY; do
       eval "printf %s \"\$$v\"" >"$d/$v"
     done
     bao secrets enable transit >/dev/null
     bao write -f transit/keys/rs-dek-kek type=aes256-gcm96 >/dev/null
+    # CR-048 B48-T5 (KEPUTUSAN-1351): kunci turunan penyangga nomor WhatsApp pendaftaran pasien.
+    bao write -f transit/keys/idp-phone type=aes256-gcm96 derived=true >/dev/null
     bao kv put secret/ruang-sehat/blind-index/nik 1=@"$d/BIDX" >/dev/null
     bao kv put secret/rs/bff/korporat oidc_client_secret=@"$d/RS_KC_KORPORAT_BFF_SECRET" \
       valkey_password=@"$d/VALKEY_PASSWORD" session_key=@"$d/SK_KORPORAT" session_key_id=e2e-1 >/dev/null
     bao kv put secret/rs/bff/backoffice oidc_client_secret=@"$d/RS_KC_BACKOFFICE_BFF_SECRET" \
       valkey_password=@"$d/VALKEY_PASSWORD" session_key=@"$d/SK_BACKOFFICE" session_key_id=e2e-1 >/dev/null
     bao kv put secret/ruang-sehat/idp-worker/korporat client_secret=@"$d/RS_KC_IDP_WORKER_KORPORAT_SECRET" >/dev/null
+    bao kv put secret/ruang-sehat/idp-worker/pasien client_secret=@"$d/RS_KC_IDP_WORKER_PASIEN_SECRET" >/dev/null
     bao kv put secret/ruang-sehat/ses/email-relay access_key_id=@"$d/SES_TIRUAN_KEY_ID" \
       secret_access_key=@"$d/SES_TIRUAN_SECRET" >/dev/null
     bao kv put secret/ruang-sehat/otp-relay bearer=@"$d/KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN" \
@@ -372,6 +381,7 @@ KC_BOOTSTRAP_ADMIN_USERNAME="$KC_ADMIN_USER" KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_AD
   -e KC_DB_URL=jdbc:postgresql://127.0.0.1:5432/keycloak -e KC_DB_USERNAME=keycloak -e KC_DB_PASSWORD \
   -e KC_TRUSTSTORE_PATHS=/opt/keycloak/conf/truststores \
   -e RS_KC_KORPORAT_DAFTAR_URL="$KORPORAT_ORIGIN/daftar" \
+  -e RS_KC_KORPORAT_BANTUAN_AKSES_URL="$KORPORAT_ORIGIN/bantuan-akses" \
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__DEPLOY_ENV=local \
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_URL="https://otp-relay:$OTP_RELAY_PORT/otp/v1/challenges" \
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_CA_FILE=/opt/keycloak/conf/truststores/rs-e2e-ca.pem \
@@ -480,6 +490,14 @@ proses_api() {
     OBJECT_STORAGE_ENDPOINT="$S3_URL" OBJECT_STORAGE_REGION=us-east-1 OBJECT_STORAGE_ADDRESSING=path \
     OBJECT_STORAGE_ACCESS_KEY_ID="$S3_ACCESS_KEY" OBJECT_STORAGE_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
     OBJECT_STORAGE_BUCKET_PREFIX="$BUCKET_PREFIX"
+  # Pemulihan akses HR (A32-T15 P10, KEPUTUSAN-1260): pengajuan publik dan alur petugas hidup hanya di proses ini.
+  # Bukan production (DEPLOY_ENV=local; config menolak flag ini di production, TD-242). Worker tidak diberi flag.
+  export CORPORATE_RECOVERY_ENABLED=true
+  # Rekening penagihan DUMMY untuk invoice pesanan korporat (CR-047 Paket 5a, KEPUTUSAN-1321, E2E pesan KEPUTUSAN-1360):
+  # nomor semua nol dibolehkan di luar production dan bukan rekening sungguhan. Tanpa ketiganya konfirmasi pesanan
+  # ditolak 3124. Jangka jatuh tempo memakai bawaan 14 hari kalender (KEPUTUSAN-1322).
+  export CORPORATE_BILLING_BANK_NAME="Bank Uji Sintetis" CORPORATE_BILLING_ACCOUNT_HOLDER="PT Uji Sintetis Ruang Sehat" \
+    CORPORATE_BILLING_ACCOUNT_NUMBER="0000000000"
   exec "$BIN" api
 }
 proses_worker() {
@@ -490,7 +508,8 @@ proses_worker() {
     KEYCLOAK_EVENT_SECRET_PASIEN="$RS_KC_EVENT_READER_PASIEN_SECRET" \
     KEYCLOAK_EVENT_SECRET_ADMIN="$RS_KC_EVENT_READER_ADMIN_SECRET" \
     KEYCLOAK_EVENT_SECRET_KORPORAT="$RS_KC_EVENT_READER_KORPORAT_SECRET" \
-    IDP_WORKER_REALMS=korporat IDP_WORKER_KV_PATH_KORPORAT=ruang-sehat/idp-worker/korporat IDP_WORKER_POLL_MS=500
+    IDP_WORKER_REALMS=korporat,pasien IDP_WORKER_KV_PATH_KORPORAT=ruang-sehat/idp-worker/korporat \
+    IDP_WORKER_KV_PATH_PASIEN=ruang-sehat/idp-worker/pasien IDP_WORKER_POLL_MS=500
   exec "$BIN" worker
 }
 proses_audit_relay() {
@@ -533,7 +552,8 @@ mulai_next backoffice "$BACKOFFICE_PORT" $(bff_env backoffice "$BACKOFFICE_ORIGI
 # Situs produksi hanya merender tautan member area berskema https (tautan-korporat.ts, fail-closed); alamat https
 # sintetis ini hanya diperiksa bentuk tautannya, formulir korporat dibuka langsung di origin uji.
 mulai_next situs "$SITUS_PORT" SITUS_API_BASE_URL="$API_ORIGIN" SITUS_KORPORAT_URL="https://korporat.uji.invalid"
-# Host korporat lewat Caddy: rute pendaftaran publik ke API, selebihnya ke Next.js (sama dengan production).
+# Host korporat lewat Caddy: rute pendaftaran publik dan dua rute POST pemulihan akses publik ke API, selebihnya ke
+# Next.js (sama dengan production; pola impor di komentar infra/caddy/snippets/korporat-pemulihan-publik.caddy).
 cat >"$KERJA/Caddyfile" <<CADDY
 {
 	admin off
@@ -541,9 +561,11 @@ cat >"$KERJA/Caddyfile" <<CADDY
 	persist_config off
 }
 import /etc/caddy/snippets/korporat-pendaftaran-publik.caddy
+import /etc/caddy/snippets/korporat-pemulihan-publik.caddy
 http://127.0.0.1:$KORPORAT_PORT {
 	bind 127.0.0.1
 	import korporat_pendaftaran_publik 127.0.0.1:$API_PORT
+	import korporat_pemulihan_publik 127.0.0.1:$API_PORT
 	handle {
 		reverse_proxy 127.0.0.1:$KORPORAT_NEXT_PORT
 	}
@@ -576,7 +598,7 @@ E2E_STATUS=0
 (
   cd web
   export E2E_PW_WS="ws://127.0.0.1:$PW_PORT/" E2E_KORPORAT="$KORPORAT_ORIGIN" E2E_BACKOFFICE="$BACKOFFICE_ORIGIN" \
-    E2E_SITUS="$SITUS_ORIGIN" E2E_API="$API_ORIGIN" E2E_KEYCLOAK="$KC_URL" E2E_MAIL_DIR="$KERJA/mail" E2E_OTP_CODE="$OTP_STATIC_CODE" \
+    E2E_SITUS="$SITUS_ORIGIN" E2E_API="$API_ORIGIN" E2E_KEYCLOAK="$KC_URL" E2E_PASIEN_REDIRECT="$RS_KC_PASIEN_MOBILE_REDIRECT_URI" E2E_MAIL_DIR="$KERJA/mail" E2E_OTP_CODE="$OTP_STATIC_CODE" \
     E2E_KERJA="$KERJA" E2E_SITUS_KORPORAT_URL="https://korporat.uji.invalid" E2E_KC_ADMIN_USER="$KC_ADMIN_USER" E2E_KC_ADMIN_PASSWORD="$KC_ADMIN_PASSWORD" \
     E2E_DB_SU_URL="$SU_APP_URL" E2E_DB_RELAY_URL="$RS_TEST_DB_RELAY_URL" E2E_DB_AUDIT_URL="$RS_TEST_DB_AUDIT_VERIFIER_URL"
   exec node node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts "$@"

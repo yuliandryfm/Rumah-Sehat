@@ -57,6 +57,7 @@ mod idp_worker_client;
 mod jobs;
 mod keycloak;
 mod notice;
+mod phone_pending;
 mod policy;
 mod quota;
 mod rate;

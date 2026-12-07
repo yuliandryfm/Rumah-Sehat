@@ -25,7 +25,7 @@ observability = { path = "../observability" }
 [dev-dependencies]
 # Test integrasi: tiruan SES (JSON, base64) dan penangkap log (observability MemorySink).
 base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
-serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 time = { version = "=0.3.55", default-features = false, features = ["std", "macros"] }
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "net", "time", "io-util", "sync", "test-util"] }
 

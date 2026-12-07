@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM app.corporate_order o\n                LEFT JOIN app.corporate_order_state s ON s.corporate_order_id = o.id\n                LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id\n               WHERE o.corporate_client_id = $1 AND (s.corporate_order_id IS NULL OR l.id IS NULL)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "27f5e0120304e8c0d7f16f3ad5b5e442829892cfdef9c439079a9b8e79a13419"
+}

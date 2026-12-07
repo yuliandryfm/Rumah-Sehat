@@ -8,6 +8,7 @@ use crate::modules::catalog;
 use crate::modules::content_support;
 use crate::modules::content_support::api::ComplaintServices;
 use crate::modules::corporate;
+use crate::modules::corporate::api::CorporateBilling;
 use crate::modules::corporate::api::CorporateDirectory;
 use crate::modules::corporate::api::CorporateRecoveryServices;
 use crate::modules::identity;
@@ -103,6 +104,7 @@ pub struct AppState {
     audit_log: Option<Arc<AuditLogReader>>,
     admin_accounts: Option<Arc<AdminAccounts>>,
     corporate_recovery: Option<Arc<CorporateRecoveryServices>>,
+    corporate_billing: Arc<CorporateBilling>,
 }
 
 /// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
@@ -134,6 +136,7 @@ impl AppState {
             audit_log: None,
             admin_accounts: None,
             corporate_recovery: None,
+            corporate_billing: Arc::new(CorporateBilling::inactive()),
         }
     }
 
@@ -141,6 +144,14 @@ impl AppState {
     #[must_use]
     pub fn with_corporate_recovery(mut self, services: CorporateRecoveryServices) -> Self {
         self.corporate_recovery = Some(Arc::new(services));
+        self
+    }
+
+    /// Memasang konfigurasi penagihan korporat (CR-047 Paket 5a): rekening tujuan invoice dan jangka jatuh tempo. Tanpa
+    /// pemasangan penagihan tidak aktif: konfirmasi pesanan korporat menjawab `409` `3124` tanpa efek (KEPUTUSAN-1321).
+    #[must_use]
+    pub fn with_corporate_billing(mut self, billing: CorporateBilling) -> Self {
+        self.corporate_billing = Arc::new(billing);
         self
     }
 
@@ -224,6 +235,15 @@ impl AppState {
 
     pub(crate) fn clock(&self) -> &dyn Clock {
         self.services.clock.as_ref()
+    }
+
+    /// Jam server yang dapat dipindahkan ke future transaksi beraudit (`audit::in_audited_tx` menuntut nilai milik).
+    pub(crate) fn shared_clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.services.clock)
+    }
+
+    pub(crate) fn corporate_billing(&self) -> &CorporateBilling {
+        &self.corporate_billing
     }
 
     pub(crate) fn files(&self) -> &FileStorage {
@@ -437,7 +457,9 @@ mod tests {
         // + 1 profil sesi admin (TD-89(a): GET /backoffice/v1/me)
         // + 10 pemulihan akses HR (A32-T13b: antrean, catat, detail, ambil, verifikasi, bukti, setujui, tolak, tutup, batal)
         // + 1 tanda PPN jenis layanan khusus Keuangan (CR-047 Paket 1, KEPUTUSAN-1141)
-        assert_eq!(entries.len(), 56);
+        // + 1 pembatalan + invoice pengganti khusus Keuangan (CR-047 Paket 5a, KEPUTUSAN-1327)
+        // + 1 daftar invoice korporat khusus Keuangan (CR-047 Paket 5b, KEPUTUSAN-1377)
+        assert_eq!(entries.len(), 58);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -521,6 +543,21 @@ mod tests {
                     Policy::rs_admin(&[Verifier])
                 };
                 assert_eq!(policy, &expected, "{method} {path}");
+                continue;
+            }
+            if path.starts_with("/backoffice/v1/corporate-invoices") {
+                // trace: US-1909 AC2, KEPUTUSAN-1327 ([USER] 2026-12-06: pembatalan + pengganti hanya Keuangan);
+                // daftar (GET persis di jalur koleksi) juga hanya Keuangan (CR-047 Paket 5b, KEPUTUSAN-1377)
+                if method == "GET" {
+                    assert_eq!(path, "/backoffice/v1/corporate-invoices", "{path}");
+                } else {
+                    assert_eq!(method, "POST", "{path}");
+                }
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::Finance]),
+                    "{path}"
+                );
                 continue;
             }
             if path.starts_with("/backoffice/v1/admin-accounts") {
@@ -624,7 +661,11 @@ mod tests {
     fn every_corporate_route_requires_corporate_hr_under_v1_corporate() {
         let router = corporate_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 15); // + 3 rute pemulihan akses HR (A32-T13b), + 2 rute pesanan (CR-047 Paket 2)
+        // + 3 rute pemulihan akses HR (A32-T13b), + 2 rute pesanan (CR-047 Paket 2), + ringkasan dan konfirmasi
+        // pesanan (CR-047 Paket 3), + 3 rute invoice HR: daftar, detail, unduh PDF
+        // (CR-047 Paket 5b, KEPUTUSAN-1372), + 5 rute peserta perusahaan (CR-051 US-1918), + 8 rute grup peserta:
+        // daftar, buat, detail, ganti nama, hapus, daftar/tambah/keluarkan anggota (CR-051 P3, US-1919)
+        assert_eq!(entries.len(), 33);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -632,7 +673,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 15);
+        assert_eq!(corporate_endpoints().len(), 33);
     }
 
     #[test]

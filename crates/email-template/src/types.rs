@@ -183,26 +183,42 @@ impl fmt::Debug for Recipient {
     }
 }
 
-/// Satu notifikasi: judul dan kalimat adalah konstanta katalog, bukan teks bebas (AB-73).
+/// Label tombol email pasien (tujuan: `Branding::app_link` pekerja email pasien).
+pub(crate) const PATIENT_BUTTON_LABEL: &str = "Buka aplikasi Ruang Sehat";
+
+/// Satu notifikasi: judul, kalimat, dan label tombol adalah konstanta katalog, bukan teks bebas (AB-73).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
     pub(crate) subject: &'static str,
     pub(crate) title: &'static str,
     pub(crate) sentence: &'static str,
+    pub(crate) button: &'static str,
     pub(crate) reference: Option<Reference>,
 }
 
 impl Notification {
-    /// Notifikasi dari konstanta katalog. Hanya dapat dibentuk di crate ini (konstruktor katalog).
+    /// Notifikasi pasien dari konstanta katalog (tombol "Buka aplikasi Ruang Sehat"). Hanya dapat dibentuk di crate
+    /// ini (konstruktor katalog).
     pub(crate) const fn from_catalog(
         subject: &'static str,
         title: &'static str,
         sentence: &'static str,
     ) -> Self {
+        Self::with_button(subject, title, sentence, PATIENT_BUTTON_LABEL)
+    }
+
+    /// Notifikasi dari konstanta katalog dengan label tombol sendiri (email HR korporat ke member area web).
+    pub(crate) const fn with_button(
+        subject: &'static str,
+        title: &'static str,
+        sentence: &'static str,
+        button: &'static str,
+    ) -> Self {
         Self {
             subject,
             title,
             sentence,
+            button,
             reference: None,
         }
     }
@@ -217,5 +233,11 @@ impl Notification {
     /// Subjek email (konstanta).
     pub fn subject(&self) -> &'static str {
         self.subject
+    }
+
+    /// Label tombol tautan (konstanta). Tujuan tautan = `Branding::app_link` milik pekerja yang merender, sehingga
+    /// email pasien dan email HR korporat memakai `Branding` masing-masing.
+    pub fn button_label(&self) -> &'static str {
+        self.button
     }
 }

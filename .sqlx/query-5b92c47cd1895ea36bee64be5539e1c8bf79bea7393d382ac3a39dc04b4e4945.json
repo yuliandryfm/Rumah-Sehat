@@ -1,0 +1,203 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.quote_id, l.partner_unit_price_idr, l.margin_type, l.margin_percent_bp, l.unit_margin_idr,\n                  l.billed_participants, l.tax_rate_bp, l.tax_idr, l.partner_tax_idr, l.platform_tax_idr,\n                  l.total_idr, l.service_name, l.partner_name,\n                  s.status AS \"state_status\", s.version AS \"state_version\",\n                  (SELECT count(*) FROM app.corporate_order_status_event e\n                    WHERE e.corporate_order_id = l.corporate_order_id) AS \"events!\"\n             FROM app.corporate_order_price_lock l\n             JOIN app.corporate_order_state s ON s.corporate_order_id = l.corporate_order_id\n            WHERE l.corporate_order_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "quote_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "quote_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "partner_unit_price_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "partner_unit_price_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "margin_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "margin_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "margin_percent_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "margin_percent_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "unit_margin_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "unit_margin_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "billed_participants",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "billed_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "tax_rate_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "tax_rate_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "tax_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "tax_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "partner_tax_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "partner_tax_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "platform_tax_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "platform_tax_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "total_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "service_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "service_name"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "partner_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "partner_name"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "state_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "state_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_state",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "events!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "5b92c47cd1895ea36bee64be5539e1c8bf79bea7393d382ac3a39dc04b4e4945"
+}

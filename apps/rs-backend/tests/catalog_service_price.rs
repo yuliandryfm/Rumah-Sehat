@@ -6,7 +6,8 @@
 //! Negatif yang dicakup: master hanya dapat ditulis Super Admin (KEPUTUSAN-577), sub-peran tak berhak tidak dapat
 //! mengubah harga, perusahaan tidak Aktif ditolak (AC4),
 //! rekanan nonaktif, paket terhapus, dan paket tanpa tanda PPN tersembunyi (AC3, KU-04, KEPUTUSAN-1149),
-//! margin yang belum diputuskan menyembunyikan rekanan (US-809 AC3), harga dan margin tidak bocor ke HR (AB-13),
+//! rekanan tanpa margin_rule memakai margin default (KEPUTUSAN-1310, merevisi US-809 AC3), harga dan margin tidak
+//! bocor ke HR (AB-13),
 //! riwayat harga tidak dapat diubah di database, dan katalog tidak memuat data perusahaan lain (ADR-028).
 #![allow(
     clippy::unwrap_used,
@@ -706,13 +707,14 @@ async fn super_admin_selects_service_and_prices_with_history_and_audit() {
             .contains("price_idr")
     );
 
-    // Daftar rekanan dan layanan rekanan mencerminkan data; margin belum ada: tidak tampil ke korporat.
+    // Daftar rekanan dan layanan rekanan mencerminkan data; tanpa margin_rule rekanan memakai margin default berlaku
+    // (nilai awal migrasi, KEPUTUSAN-1310), jadi dianggap bermargin.
     let partners = w.admin_call(&super_admin, "GET", PARTNERS, None).await;
     let me = items(&partners)
         .into_iter()
         .find(|p| p["partner_id"] == partner.hyphenated().to_string())
         .unwrap();
-    assert_eq!(me["margin_configured"], false);
+    assert_eq!(me["margin_configured"], true);
     assert!(!partners.body.contains("percent"));
     let list = w
         .admin_call(
@@ -1808,9 +1810,12 @@ async fn deleted_packages_and_inactive_partners_are_hidden() {
     );
 }
 
-// trace: CR-047 §18.3 (besaran margin [TIDAK DIKETAHUI] gagal-tertutup), US-809 AC3, PT-62
+// trace: KEPUTUSAN-1310, KEPUTUSAN-1311 (`[USER]` 2026-12-06 margin default 5%, hanya bila tidak ada
+// margin_rule berlaku; margin_rule berlaku termasuk 0% menang), AB-11a (persen dibulatkan per peserta setengah ke atas),
+// PT-62; harga rekanan mendatang tetap tersembunyi (KEPUTUSAN-552). Deret default bersama berisi nilai awal migrasi
+// 500 bp; tidak ada test yang meng-commit baris default (catalog_corporate_quote.rs selalu ROLLBACK).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn partner_without_a_decided_margin_or_price_is_hidden_fail_closed() {
+async fn partner_without_margin_rule_uses_the_default_margin_and_an_effective_rule_wins() {
     let w = world().await;
     let client = insert_client(&w.app, "active", &format!("PT Margin {}", random_hex(3))).await;
     let hr = insert_hr(&w.app, client, "active").await;
@@ -1822,35 +1827,29 @@ async fn partner_without_a_decided_margin_or_price_is_hidden_fail_closed() {
     )
     .await;
 
-    // Tanpa margin sama sekali.
+    // Tanpa margin_rule sama sekali: default 5% (100.000 + 5.000).
     let no_margin =
         insert_partner(&w.app, &format!("Tanpa Margin {}", random_hex(3)), "active").await;
     let offer_nm = insert_offer(&w.app, no_margin, st).await;
     insert_price(&w.app, offer_nm, 100_000, 0).await;
-    // Margin baru berlaku mendatang.
+    // Pembulatan default per peserta: 10.010 × 5% = 500,5 -> 501 (tepat setengah ke atas, AB-11a).
+    let half = insert_partner(&w.app, &format!("Setengah {}", random_hex(3)), "active").await;
+    let offer_half = insert_offer(&w.app, half, st).await;
+    insert_price(&w.app, offer_half, 10_010, 0).await;
+    // margin_rule baru berlaku mendatang: belum berlaku, jadi default.
     let future_margin = insert_partner(
         &w.app,
         &format!("Margin Mendatang {}", random_hex(3)),
         "active",
     )
     .await;
-    insert_margin(&w.app, future_margin, Some(500), None, 3600).await;
+    insert_margin(&w.app, future_margin, Some(2_000), None, 3600).await;
     let offer_fm = insert_offer(&w.app, future_margin, st).await;
     insert_price(&w.app, offer_fm, 100_000, 0).await;
-    // Margin ada, tetapi harga rekanan baru berlaku mendatang.
-    let future_price = insert_partner(
-        &w.app,
-        &format!("Harga Mendatang {}", random_hex(3)),
-        "active",
-    )
-    .await;
-    insert_margin(&w.app, future_price, Some(500), None, 0).await;
-    let offer_fp = insert_offer(&w.app, future_price, st).await;
-    insert_price(&w.app, offer_fp, 100_000, 3600).await;
-    // Margin dibatalkan (hapus lunak baris yang dijadwalkan): tidak tampil.
+    // margin_rule mendatang dibatalkan (hapus lunak): default.
     let cancelled =
         insert_partner(&w.app, &format!("Margin Batal {}", random_hex(3)), "active").await;
-    let cancelled_rule = insert_margin(&w.app, cancelled, Some(500), None, 3600).await;
+    let cancelled_rule = insert_margin(&w.app, cancelled, Some(2_000), None, 3600).await;
     sqlx::query!(
         "UPDATE app.margin_rule SET deleted_at = now(), delete_reason = 'batal' WHERE id = $1",
         cancelled_rule
@@ -1860,27 +1859,47 @@ async fn partner_without_a_decided_margin_or_price_is_hidden_fail_closed() {
     .unwrap();
     let offer_ca = insert_offer(&w.app, cancelled, st).await;
     insert_price(&w.app, offer_ca, 100_000, 0).await;
-    // Pembanding positif: margin dan harga berlaku.
-    let fine = insert_partner(&w.app, &format!("Lengkap {}", random_hex(3)), "active").await;
-    insert_margin(&w.app, fine, Some(500), None, 0).await;
-    let offer_ok = insert_offer(&w.app, fine, st).await;
-    insert_price(&w.app, offer_ok, 100_000, 0).await;
+    // margin_rule berlaku 10%: aturan menang atas default.
+    let ruled = insert_partner(&w.app, &format!("Aturan {}", random_hex(3)), "active").await;
+    insert_margin(&w.app, ruled, Some(1_000), None, 0).await;
+    let offer_rule = insert_offer(&w.app, ruled, st).await;
+    insert_price(&w.app, offer_rule, 100_000, 0).await;
+    // margin_rule berlaku 0% (US-809 AC3 nilai 0 sah): aturan menang, default tidak dipakai.
+    let zero = insert_partner(&w.app, &format!("Nol {}", random_hex(3)), "active").await;
+    insert_margin(&w.app, zero, Some(0), None, 0).await;
+    let offer_zero = insert_offer(&w.app, zero, st).await;
+    insert_price(&w.app, offer_zero, 100_000, 0).await;
+    // margin_rule nominal berlaku: aturan menang.
+    let fixed = insert_partner(&w.app, &format!("Nominal {}", random_hex(3)), "active").await;
+    insert_margin(&w.app, fixed, None, Some(1), 0).await;
+    let offer_fixed = insert_offer(&w.app, fixed, st).await;
+    insert_price(&w.app, offer_fixed, 100_000, 0).await;
+    // Harga rekanan baru berlaku mendatang: tetap tersembunyi walau ada default.
+    let future_price = insert_partner(
+        &w.app,
+        &format!("Harga Mendatang {}", random_hex(3)),
+        "active",
+    )
+    .await;
+    let offer_fp = insert_offer(&w.app, future_price, st).await;
+    insert_price(&w.app, offer_fp, 100_000, 3600).await;
 
     let list = items(&w.catalog(&hr).await);
-    for (offer, label) in [
-        (offer_nm, "tanpa margin"),
-        (offer_fm, "margin mendatang"),
-        (offer_fp, "harga mendatang"),
-        (offer_ca, "margin dibatalkan"),
+    for (offer, price, label) in [
+        (offer_nm, 105_000, "tanpa margin_rule = default 5%"),
+        (offer_half, 10_511, "default dibulatkan setengah ke atas"),
+        (offer_fm, 105_000, "margin_rule mendatang = default"),
+        (offer_ca, 105_000, "margin_rule dibatalkan = default"),
+        (offer_rule, 110_000, "margin_rule 10% menang"),
+        (offer_zero, 100_000, "margin_rule 0% menang"),
+        (offer_fixed, 100_001, "margin_rule nominal menang"),
     ] {
-        assert!(
-            find_item(&list, offer).is_none(),
-            "{label} harus tersembunyi"
-        );
+        let item = find_item(&list, offer).unwrap_or_else(|| panic!("{label}: harus tampil"));
+        assert_eq!(item["unit_price_idr"], price, "{label}");
     }
-    assert_eq!(
-        find_item(&list, offer_ok).unwrap()["unit_price_idr"],
-        105_000
+    assert!(
+        find_item(&list, offer_fp).is_none(),
+        "harga mendatang harus tersembunyi"
     );
 }
 

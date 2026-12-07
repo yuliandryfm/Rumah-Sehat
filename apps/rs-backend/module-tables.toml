@@ -13,7 +13,7 @@ tables = [
   # ADR-030 langkah 1 (CR-026): niat penyediaan identitas worker IdP.
   "idp_provisioning_intent", "idp_provisioning_intent_status_event", "idp_provisioning_intent_state",
   # A32-T14 B5b (KEPUTUSAN-1191, TD-259): tiket penerimaan batas harian reset faktor WhatsApp lapis IdP.
-  "idp_wa_reset_admission",
+  "idp_wa_reset_admission", "idp_phone_pending",
 ]
 
 [modules.profile]
@@ -64,10 +64,23 @@ tables = [
   "corporate_access_recovery_cancel_token",
   "corporate_access_recovery_flag_state",
   "corporate_access_recovery_execution",
+  "corporate_access_recovery_notice_delivery",
   # Pesanan korporat (CR-047 Paket 2, submodul corporate/order, KEPUTUSAN-1161).
   "corporate_order",
   "corporate_order_status_event",
   "corporate_order_state",
+  # Harga terkunci pesanan korporat (CR-047 Paket 3, KEPUTUSAN-1145, -1220).
+  "corporate_order_price_lock",
+  # Invoice B2B (CR-047 Paket 5a, submodul corporate/billing, ADR-029 butir 1).
+  "b2b_invoice",
+  "b2b_invoice_line",
+  "b2b_invoice_status_event",
+  "b2b_invoice_state",
+  # Peserta perusahaan (CR-051 US-1918, submodul corporate/participant).
+  "corporate_participant",
+  # Grup peserta dan keanggotaannya (CR-051 P3, US-1919, submodul corporate/participant).
+  "corporate_participant_group",
+  "corporate_participant_group_member",
 ]
 
 # A5.1 partner, A6.1 margin_rule, A7.8-A7.10 service_type, partner_service_offer, partner_service_price (CR-047 C8,
@@ -75,6 +88,8 @@ tables = [
 # dependensi sesuai DD; pendaftaran rekanan (US-205) dan pengaturan margin (US-809) menulisnya lewat modul ini atau
 # memecah kepemilikan di task masing-masing.
 # A6.8 tax_rate (EN-24, CR-013, KEPUTUSAN-683): tarif pajak PB-21 dibaca mesin harga modul ini; endpoint tulis US-812 AC4.
+# A6.9 default_margin (KEPUTUSAN-1310): margin default semua kanal untuk rekanan tanpa margin_rule berlaku; endpoint tulis
+# Keuangan TD-430.
 [modules.catalog]
 tables = [
   "partner",
@@ -83,6 +98,7 @@ tables = [
   "partner_service_offer",
   "partner_service_price",
   "tax_rate",
+  "default_margin",
 ]
 
 # A12 notifikasi payment gateway (US-802 slice 1, CR-047): modul Pembayaran (kode modul 08). Tabel jurnal A13 TIDAK

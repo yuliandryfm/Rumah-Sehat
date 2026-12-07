@@ -25,17 +25,20 @@ use identity_support::TestKek;
 use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
 use observability::{EnvSource, LogLevel};
 use platform_jobs::{
-    Backoff, ClaimRequest, JobOutcome, LeaseOutcome, WorkerConfig, WorkerId, claim,
+    Backoff, ClaimRequest, EnqueueOutcome, JobOutcome, JobPayload, JobType, LeaseOutcome,
+    MaxAttempts, NewJob, WorkerConfig, WorkerId, claim, enqueue,
 };
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::corporate::api::{
-    CorporateRecoveryServices, DAILY_EXECUTION_LIMIT, RecoveryExecutionContext, RecoveryTimings,
-    RecoveryWorker, RecoveryWorkerSettings, issue_cancel_token, record_recovery_flag_state,
-    recovery_execution_context, recovery_round,
+    APPROVED_TOKEN_GRACE, CancelUrl, CorporateRecoveryServices, DAILY_EXECUTION_LIMIT,
+    NOTICE_LOG_FAILED, NOTICE_LOG_SENT, NOTICE_SUBJECT, NoticeMailError, NoticeMailFuture,
+    RecoveryExecutionContext, RecoveryNoticeJobs, RecoveryNoticeMailer, RecoveryNoticeMessage,
+    RecoveryNoticeSettings, RecoveryTimings, RecoveryWorker, RecoveryWorkerSettings,
+    issue_cancel_token, record_recovery_flag_state, recovery_execution_context, recovery_round,
 };
 use rs_backend::modules::identity::api::{
-    IdpRealm, IdpUserAdmin, IdpWorker, KeycloakAddress, RealmCredential, ResetWriteSettings,
-    idp_job_types, record_wa_reset_intent,
+    BoundEmailReader, IdpRealm, IdpUserAdmin, IdpWorker, KeycloakAddress, KeycloakBoundEmails,
+    RealmCredential, ResetWriteSettings, idp_job_types, record_wa_reset_intent,
 };
 use rs_backend::rate_limit::RateBudget;
 use serde_json::{Value, json};
@@ -1913,8 +1916,40 @@ async fn wa_reset_intents(w: &World, account: Uuid) -> i64 {
     .unwrap()
 }
 
-/// Permintaan J1 `approved` di perusahaan baru: (permintaan, perusahaan, pemilik, rekan).
+/// Permintaan J1 `approved` di perusahaan baru dengan email pemilik `request_created` dan `request_approved` tercatat
+/// terkirim (prasyarat eksekusi KEPUTUSAN-1025, A32-T14 B8a): (permintaan, perusahaan, pemilik, rekan).
 async fn approved_j1(w: &World) -> (Uuid, Uuid, Hr, Hr) {
+    let out = approved_j1_unnotified(w).await;
+    mark_owner_notices(
+        w,
+        out.0,
+        out.2.account_id,
+        &["request_created", "request_approved"],
+    )
+    .await;
+    out
+}
+
+/// Baris pengiriman pemberitahuan `kinds` untuk `recipient` yang sudah terkirim (fixture; handler mengisinya sesudah
+/// SES menerima email).
+async fn mark_owner_notices(w: &World, request: Uuid, recipient: Uuid, kinds: &[&str]) {
+    for kind in kinds {
+        sqlx::query(
+            "INSERT INTO app.corporate_access_recovery_notice_delivery (id, request_id, kind, recipient_account_id, sent_at) \
+             VALUES ($1, $2, $3, $4, now())",
+        )
+        .bind(new_id())
+        .bind(request)
+        .bind(*kind)
+        .bind(recipient)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    }
+}
+
+/// Seperti [`approved_j1`] tanpa email pemilik tercatat terkirim.
+async fn approved_j1_unnotified(w: &World) -> (Uuid, Uuid, Hr, Hr) {
     let client = w.client().await;
     let (owner, peer) = (w.hr(client).await, w.hr(client).await);
     let cs1 = w.staff(&["customer_service"]).await;
@@ -3089,6 +3124,8 @@ async fn reset_kc_any(
 struct ResetEnv {
     kc: Arc<ResetKc>,
     worker: IdpWorker,
+    /// Klien Admin REST yang sama dengan worker (pembaca alamat pemberitahuan B8a memakai klien ini).
+    admin: Arc<IdpUserAdmin>,
 }
 
 /// Lingkungan worker IdP dengan sakelar tulis mati (perakitan production sampai B8a, KEPUTUSAN-1190).
@@ -3130,13 +3167,19 @@ async fn reset_env_with(w: &World, writes: bool) -> ResetEnv {
         Backoff::new(time::Duration::seconds(1), time::Duration::seconds(5)).unwrap(),
     )
     .unwrap();
-    let mut worker = IdpWorker::new(w.app.clone(), Arc::new(SystemClock), admin, cfg).unwrap();
+    let mut worker = IdpWorker::new(
+        w.app.clone(),
+        Arc::new(SystemClock),
+        Arc::clone(&admin),
+        cfg,
+    )
+    .unwrap();
     if writes {
         worker = worker.with_reset_writes(ResetWriteSettings {
             logout_retry_delays: [std::time::Duration::from_millis(1); 3],
         });
     }
-    ResetEnv { kc, worker }
+    ResetEnv { kc, worker, admin }
 }
 
 /// Mengikat akun HR ke pengguna tiruan Keycloak seperti hasil `idp_create_user` (KEPUTUSAN-986): satu niat
@@ -4217,4 +4260,505 @@ async fn reenroll_job_refuses_without_a_settled_reset_and_sends_no_email() {
     assert_eq!(intent_history(&w, r).await, pending_only());
     assert_eq!(emails(&off), 0);
     assert_eq!(off.kc.writes(), 0);
+}
+
+// ------------------------------------------------------------ pemberitahuan pemulihan (A32-T14 B8a, B8b)
+
+/// Satu job pemberitahuan dijalankan pada satu waktu (job dipilih lewat `run_at` paling awal).
+static NOTICE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const CANCEL_BASE: &str = "https://korporat.example.test/bantuan-akses/batal";
+
+/// Tiruan SES: mencatat (alamat, teks) yang diserahkan; `fail_once` = alamat yang ditolak sementara satu kali.
+#[derive(Default)]
+struct FakeMailer {
+    sent: std::sync::Mutex<Vec<(String, String)>>,
+    fail_once: std::sync::Mutex<Option<String>>,
+}
+
+impl FakeMailer {
+    fn sent(&self) -> Vec<(String, String)> {
+        self.sent.lock().unwrap().clone()
+    }
+    fn to(&self, address: &str) -> Vec<String> {
+        self.sent()
+            .into_iter()
+            .filter(|(a, _)| a == address)
+            .map(|(_, t)| t)
+            .collect()
+    }
+}
+
+impl RecoveryNoticeMailer for FakeMailer {
+    fn send<'a>(
+        &'a self,
+        to: &'a foundation::Sensitive<String>,
+        message: &'a RecoveryNoticeMessage,
+    ) -> NoticeMailFuture<'a> {
+        Box::pin(async move {
+            {
+                let mut fail = self.fail_once.lock().unwrap();
+                if fail.as_deref() == Some(to.expose().as_str()) {
+                    *fail = None;
+                    return Err(NoticeMailError::Temporary);
+                }
+            }
+            assert_eq!(message.subject(), NOTICE_SUBJECT);
+            self.sent
+                .lock()
+                .unwrap()
+                .push((to.expose().clone(), message.text().to_owned()));
+            Ok(())
+        })
+    }
+}
+
+fn notice_jobs(w: &World, env: &ResetEnv, mailer: &Arc<FakeMailer>) -> RecoveryNoticeJobs {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let addresses: Arc<dyn BoundEmailReader> = Arc::new(KeycloakBoundEmails::new(
+        w.app.clone(),
+        Arc::clone(&env.admin),
+        Arc::clone(&clock),
+    ));
+    RecoveryNoticeJobs::new(
+        w.app.clone(),
+        Arc::clone(mailer) as Arc<dyn RecoveryNoticeMailer>,
+        addresses,
+        clock,
+        RecoveryNoticeSettings::new(
+            RecoveryTimings::MINIMUM,
+            CancelUrl::parse(CANCEL_BASE, false).unwrap(),
+        ),
+    )
+    .unwrap()
+}
+
+/// Job pemberitahuan terbaru permintaan untuk `kind`.
+async fn notice_job_id(w: &World, request: Uuid, kind: &str) -> Uuid {
+    sqlx::query_scalar(
+        "SELECT id FROM app.job WHERE job_type = 'corporate_recovery_notice' AND payload ->> 'request_id' = $1 \
+            AND payload ->> 'kind' = $2 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(request.hyphenated().to_string())
+    .bind(kind)
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
+/// Menjalankan job pemberitahuan `job` (apa pun statusnya, dibuat antre dan paling awal jatuh tempo).
+async fn run_notice_job(w: &World, jobs: &RecoveryNoticeJobs, job: Uuid) -> JobOutcome {
+    sqlx::query(
+        "UPDATE app.job SET status = 'queued', run_at = '2000-01-01T00:00:00Z', locked_by = NULL, \
+                locked_until = NULL, finished_at = NULL WHERE id = $1",
+    )
+    .bind(job)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let types = RecoveryNoticeJobs::job_types().unwrap();
+    let mut claimed = claim(
+        &w.app,
+        &ClaimRequest {
+            worker: &WorkerId::new("corporate_recovery_notice_worker").unwrap(),
+            job_types: &types,
+            limit: 1,
+            lease: time::Duration::seconds(300),
+        },
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let c = claimed.pop().expect("job pemberitahuan jatuh tempo");
+    assert_eq!(c.id().as_uuid(), job, "job yang dituju");
+    jobs.handle(c).await
+}
+
+/// Mengikat `account` ke pengguna tiruan Keycloak dengan alamat `email`.
+async fn bind_hr_email(w: &World, env: &ResetEnv, account: Uuid, email: &str) -> String {
+    let user = bind_hr(w, env, account).await;
+    env.kc.edit(&user, |u| u.email = email.to_owned());
+    user
+}
+
+/// Baris pengiriman: (jenis, penerima, terkirim).
+async fn deliveries(w: &World, request: Uuid) -> Vec<(String, Uuid, bool)> {
+    sqlx::query_as(
+        "SELECT kind, recipient_account_id, sent_at IS NOT NULL FROM app.corporate_access_recovery_notice_delivery \
+          WHERE request_id = $1 ORDER BY kind, recipient_account_id",
+    )
+    .bind(request)
+    .fetch_all(&w.app)
+    .await
+    .unwrap()
+}
+
+async fn cancel_tokens(w: &World, request: Uuid) -> Vec<time::OffsetDateTime> {
+    sqlx::query_scalar(
+        "SELECT expires_at FROM app.corporate_access_recovery_cancel_token WHERE request_id = $1 ORDER BY created_at",
+    )
+    .bind(request)
+    .fetch_all(&w.app)
+    .await
+    .unwrap()
+}
+
+fn token_in(text: &str) -> String {
+    let start = text.find("#t=").expect("tautan batal") + 3;
+    text[start..]
+        .split(char::is_whitespace)
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+fn outcome_code(o: &JobOutcome) -> String {
+    format!("{o:?}")
+}
+
+// trace: KEPUTUSAN-994 (dikoreksi, TD-263), KEPUTUSAN-1240, -1006, rancangan A32-T14 §4.1-§4.3, review keamanan S-6
+// (NEGATIF dan positif): penerima `request_created`/`request_approved` = pemilik + HR aktif lain perusahaan yang sama;
+// HR perusahaan lain dan HR `pending_activation` tidak menerima; alamat dari Keycloak terikat walau `account.email`
+// diubah; email pemilik memuat tautan fragmen dengan masa berlaku per jenis; HR lain tanpa tautan; token dan alamat
+// tidak di log; job yang dijalankan ulang tidak mengirim ulang
+// Merah dulu: cadangan/review/a32t14-p5-b8-notice-mutasi-merah.log (mutasi matriks)
+#[tokio::test]
+async fn notice_recipients_follow_the_matrix_and_addresses_come_from_keycloak() {
+    let _guard = NOTICE_LOCK.lock().await;
+    let w = world().await;
+    let env = reset_env(&w).await;
+    let (request, client, owner, peer) = approved_j1_unnotified(&w).await;
+    let pending = w.hr(client).await;
+    sqlx::query("UPDATE app.account SET status = 'pending_activation' WHERE id = $1")
+        .bind(pending.account_id)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    let other_client = w.client().await;
+    let outsider = w.hr(other_client).await;
+    let owner_kc = format!("pemilik-{}@example.test", random_hex(4));
+    let peer_kc = format!("rekan-{}@example.test", random_hex(4));
+    bind_hr_email(&w, &env, owner.account_id, &owner_kc).await;
+    bind_hr_email(&w, &env, peer.account_id, &peer_kc).await;
+    bind_hr_email(&w, &env, pending.account_id, "tertunda@example.test").await;
+    bind_hr_email(&w, &env, outsider.account_id, "luar@example.test").await;
+    // Alamat aplikasi pemilik dialihkan: pemberitahuan tetap ke alamat Keycloak (S-6).
+    sqlx::query("UPDATE app.account SET email = 'dialihkan@example.test' WHERE id = $1")
+        .bind(owner.account_id)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    let mailer = Arc::new(FakeMailer::default());
+    let jobs = notice_jobs(&w, &env, &mailer);
+
+    let created = notice_job_id(&w, request, "request_created").await;
+    let (out, lines) = with_logs(run_notice_job(&w, &jobs, created)).await;
+    assert_eq!(outcome_code(&out), "Succeeded");
+    let mut to: Vec<String> = mailer.sent().into_iter().map(|(a, _)| a).collect();
+    to.sort();
+    let mut expected = vec![owner_kc.clone(), peer_kc.clone()];
+    expected.sort();
+    assert_eq!(to, expected, "pemilik dan HR aktif lain saja");
+    let owner_text = mailer.to(&owner_kc).pop().unwrap();
+    assert!(
+        owner_text.contains(&format!("{CANCEL_BASE}#t=")),
+        "{owner_text}"
+    );
+    let peer_text = mailer.to(&peer_kc).pop().unwrap();
+    assert!(
+        !peer_text.contains("#t=") && !peer_text.contains("http"),
+        "{peer_text}"
+    );
+    let token = token_in(&owner_text);
+    assert!(token.len() >= 40, "token acak");
+    let logged = serde_json::to_string(&lines).unwrap();
+    for secret in [&token, &owner_kc, &peer_kc] {
+        assert!(!logged.contains(secret.as_str()), "rahasia di log");
+    }
+    let sent_logs = logs_named(&lines, NOTICE_LOG_SENT);
+    assert_eq!(sent_logs.len(), 1);
+    assert_eq!(sent_logs[0]["kind"], "request_created");
+    assert_eq!(sent_logs[0]["sent"], 2);
+    // Token `request_created` berlaku sampai request.created_at + kedaluwarsa (KEPUTUSAN-1240).
+    let request_created_at: time::OffsetDateTime = sqlx::query_scalar(
+        "SELECT created_at FROM app.corporate_access_recovery_request WHERE id = $1",
+    )
+    .bind(request)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let tokens = cancel_tokens(&w, request).await;
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(
+        tokens[0],
+        request_created_at + RecoveryTimings::MINIMUM.expiry
+    );
+
+    // Persetujuan: pemilik (tautan baru) dan HR aktif lain (tanpa tautan).
+    let approved = notice_job_id(&w, request, "request_approved").await;
+    let out = run_notice_job(&w, &jobs, approved).await;
+    assert_eq!(outcome_code(&out), "Succeeded");
+    assert_eq!(mailer.to(&owner_kc).len(), 2);
+    assert_eq!(mailer.to(&peer_kc).len(), 2);
+    let owner_approved = mailer.to(&owner_kc).pop().unwrap();
+    assert_ne!(token_in(&owner_approved), token, "token per jenis");
+    assert!(!mailer.to(&peer_kc).pop().unwrap().contains("#t="));
+    let approval_created_at: time::OffsetDateTime = sqlx::query_scalar(
+        "SELECT created_at FROM app.corporate_access_recovery_approval WHERE request_id = $1",
+    )
+    .bind(request)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let tokens = cancel_tokens(&w, request).await;
+    assert_eq!(tokens.len(), 2);
+    assert_eq!(
+        tokens[1],
+        approval_created_at + RecoveryTimings::MINIMUM.waiting + APPROVED_TOKEN_GRACE
+    );
+    let rows = deliveries(&w, request).await;
+    assert_eq!(rows.len(), 4, "dua jenis x dua penerima");
+    assert!(rows.iter().all(|d| d.2));
+
+    // Dijalankan ulang (at-least-once): tidak ada email atau token baru.
+    let out = run_notice_job(&w, &jobs, created).await;
+    assert_eq!(outcome_code(&out), "Succeeded");
+    assert_eq!(mailer.sent().len(), 4);
+    assert_eq!(cancel_tokens(&w, request).await.len(), 2);
+    assert!(mailer.to("dialihkan@example.test").is_empty());
+    assert!(mailer.to("tertunda@example.test").is_empty());
+    assert!(mailer.to("luar@example.test").is_empty());
+}
+
+// trace: rancangan A32-T14 §4.3 butir 1-2, H9, review keamanan S-6 (NEGATIF): `kind` di luar daftar tertutup (termasuk
+// `peer_rejected` lama), muatan dengan kunci tambahan, dan `kind` yang tidak sesuai riwayat status = job `failed` dengan
+// security log, tanpa email dan tanpa baris pengiriman
+// Merah dulu: cadangan/review/a32t14-p5-b8-notice-mutasi-merah.log (mutasi konsistensi kind)
+#[tokio::test]
+async fn notice_jobs_with_unknown_kind_extra_keys_or_a_mismatched_kind_fail_without_sending() {
+    let _guard = NOTICE_LOCK.lock().await;
+    let w = world().await;
+    let env = reset_env(&w).await;
+    let (request, _client, owner, peer) = approved_j1_unnotified(&w).await;
+    bind_hr_email(&w, &env, owner.account_id, "pemilik-neg@example.test").await;
+    bind_hr_email(&w, &env, peer.account_id, "rekan-neg@example.test").await;
+    let mailer = Arc::new(FakeMailer::default());
+    let jobs = notice_jobs(&w, &env, &mailer);
+    let base = |kind: &str| {
+        JobPayload::new()
+            .with_code("kind", kind)
+            .unwrap()
+            .with_id("request_id", request)
+            .unwrap()
+    };
+    let cases = [
+        ("unknown_kind", base("request_unknown"), "invalid_payload"),
+        (
+            "legacy_peer_rejected",
+            base("peer_rejected"),
+            "invalid_payload",
+        ),
+        (
+            "extra_key",
+            base("request_created").with_code("extra", "x").unwrap(),
+            "invalid_payload",
+        ),
+        (
+            "missing_request",
+            JobPayload::new()
+                .with_code("kind", "request_created")
+                .unwrap(),
+            "invalid_payload",
+        ),
+        // Permintaan `approved` belum pernah dieksekusi atau dibatalkan.
+        (
+            "executed_mismatch",
+            base("request_executed"),
+            "kind_state_mismatch",
+        ),
+        (
+            "cancelled_mismatch",
+            base("request_cancelled"),
+            "kind_state_mismatch",
+        ),
+        (
+            "unknown_request",
+            JobPayload::new()
+                .with_code("kind", "request_created")
+                .unwrap()
+                .with_id("request_id", new_id())
+                .unwrap(),
+            "kind_state_mismatch",
+        ),
+    ];
+    for (label, payload, reason) in cases {
+        let job = NewJob::new(
+            JobType::new("corporate_recovery_notice").unwrap(),
+            payload,
+            SystemClock.now(),
+            MaxAttempts::new(3).unwrap(),
+        );
+        let id = match enqueue(&w.app, &job).await.unwrap() {
+            EnqueueOutcome::Enqueued(id) => id.as_uuid(),
+            EnqueueOutcome::Duplicate => panic!("tanpa kunci dedupe"),
+        };
+        let (out, lines) = with_logs(run_notice_job(&w, &jobs, id)).await;
+        assert!(
+            matches!(&out, JobOutcome::Fail(c) if c.as_str() == reason),
+            "{label}: {out:?}"
+        );
+        let failed = logs_named(&lines, NOTICE_LOG_FAILED);
+        assert_eq!(failed.len(), 1, "{label}");
+        assert_eq!(failed[0]["reason"], reason, "{label}");
+        assert_eq!(failed[0]["security_relevant"], true, "{label}");
+    }
+    assert!(mailer.sent().is_empty());
+    assert!(deliveries(&w, request).await.is_empty());
+    assert!(cancel_tokens(&w, request).await.is_empty());
+}
+
+// trace: rancangan A32-T14 §4.1 "Sumber alamat", B8b, KEPUTUSAN-1025 (NEGATIF): pemilik tanpa pengikatan Keycloak atau
+// pengguna Keycloak tanpa email = dicoba ulang dan email pemilik tetap belum terkirim (eksekusi tertahan), HR lain tetap
+// dikirimi; SES menolak sementara = `Retry`, lalu percobaan ulang mengirim ke penerima yang tersisa saja
+#[tokio::test]
+async fn notice_retries_on_missing_owner_address_and_temporary_ses_failure_without_duplicates() {
+    let _guard = NOTICE_LOCK.lock().await;
+    let w = world().await;
+    let env = reset_env(&w).await;
+    let (request, _client, owner, peer) = approved_j1_unnotified(&w).await;
+    let peer_kc = format!("rekan-{}@example.test", random_hex(4));
+    bind_hr_email(&w, &env, peer.account_id, &peer_kc).await;
+    let mailer = Arc::new(FakeMailer::default());
+    let jobs = notice_jobs(&w, &env, &mailer);
+    let created = notice_job_id(&w, request, "request_created").await;
+    let retry_reason = |o: &JobOutcome| match o {
+        JobOutcome::Retry(c) => c.as_str().to_owned(),
+        other => panic!("bukan Retry: {other:?}"),
+    };
+
+    // Pemilik belum terikat (tanpa niat `create_user` sukses): tidak dikirim ke `account.email`.
+    let (out, lines) = with_logs(run_notice_job(&w, &jobs, created)).await;
+    assert_eq!(retry_reason(&out), "address_not_bound");
+    assert_eq!(mailer.to(&peer_kc).len(), 1);
+    assert!(mailer.to(&owner.email).is_empty(), "bukan alamat aplikasi");
+    let failed = logs_named(&lines, NOTICE_LOG_FAILED);
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0]["owner_unsent"], true);
+    assert!(cancel_tokens(&w, request).await.is_empty(), "tanpa token");
+    assert!(deliveries(&w, request).await.contains(&(
+        "request_created".to_owned(),
+        owner.account_id,
+        false
+    )));
+
+    // Terikat tetapi pengguna Keycloak tanpa email: tetap dicoba ulang.
+    let owner_user = bind_hr(&w, &env, owner.account_id).await;
+    env.kc.edit(&owner_user, |u| u.email = String::new());
+    let out = run_notice_job(&w, &jobs, created).await;
+    retry_reason(&out);
+    assert_eq!(mailer.sent().len(), 1, "HR lain tidak dikirim ulang");
+
+    // Alamat ada, SES menolak sementara satu kali: `Retry`; percobaan berikut mengirim sekali ke pemilik saja.
+    let owner_kc = format!("pemilik-{}@example.test", random_hex(4));
+    env.kc.edit(&owner_user, |u| u.email = owner_kc.clone());
+    *mailer.fail_once.lock().unwrap() = Some(owner_kc.clone());
+    let out = run_notice_job(&w, &jobs, created).await;
+    assert_eq!(retry_reason(&out), "mail_temporary");
+    assert!(mailer.to(&owner_kc).is_empty());
+    let out = run_notice_job(&w, &jobs, created).await;
+    assert_eq!(outcome_code(&out), "Succeeded");
+    assert_eq!(mailer.to(&owner_kc).len(), 1);
+    assert_eq!(mailer.to(&peer_kc).len(), 1, "tanpa duplikat");
+    assert!(deliveries(&w, request).await.iter().all(|d| d.2));
+}
+
+// trace: KEPUTUSAN-1025, rancangan A32-T14 §3.2, §4.1, B8a (NEGATIF lalu positif, satu kunci worker): eksekusi ditunda
+// (`owner_notice_unsent`, tanpa transisi dan tanpa niat reset) selama email pemilik `request_created` atau
+// `request_approved` belum tercatat terkirim, termasuk bila hanya HR lain yang sudah terkirim; konteks reset lapis IdP
+// juga menolak tanpa prasyarat itu; email `request_executed` ke pemilik dan HR lain tanpa tautan atau token baru
+// Merah dulu: cadangan/review/a32t14-p5-b8a-prasyarat-merah.log (prasyarat memerahkan 13 test eksekusi lama)
+#[tokio::test]
+async fn execution_waits_for_the_owner_notices_and_the_executed_notice_carries_no_link() {
+    let _guard = WORKER_LOCK.lock().await;
+    let _notice = NOTICE_LOCK.lock().await;
+    let w = world().await;
+    let owner_db = owner_pool().await;
+    flag_on_since(&w, &owner_db, 48).await;
+    clear_daily_window(&owner_db).await;
+    let (request, _client, owner, peer) = approved_j1_unnotified(&w).await;
+    backdate_approval(&owner_db, request, 25).await;
+    let skipped = |lines: &[Value]| {
+        lines
+            .iter()
+            .filter(|l| {
+                l["message"] == "corporate_recovery_execute_skipped"
+                    && l["request_id"] == request.hyphenated().to_string()
+            })
+            .map(|l| l["reason"].clone())
+            .collect::<Vec<_>>()
+    };
+
+    // Tanpa email pemilik sama sekali.
+    make_due(&w, request).await;
+    let (_, lines) = with_logs(recovery_round(&w.app, &SystemClock, &worker_settings(true))).await;
+    assert_eq!(skipped(&lines), vec![json!("owner_notice_unsent")]);
+    assert_eq!(w.status(request).await, "approved");
+    assert_eq!(execute_job(&w, request).await.0, "queued");
+    assert_eq!(wa_reset_intents(&w, owner.account_id).await, 0);
+
+    // Hanya `request_created` pemilik, dan kedua jenis untuk HR lain: tetap ditunda.
+    mark_owner_notices(&w, request, owner.account_id, &["request_created"]).await;
+    mark_owner_notices(
+        &w,
+        request,
+        peer.account_id,
+        &["request_created", "request_approved"],
+    )
+    .await;
+    make_due(&w, request).await;
+    let (_, lines) = with_logs(recovery_round(&w.app, &SystemClock, &worker_settings(true))).await;
+    assert_eq!(skipped(&lines), vec![json!("owner_notice_unsent")]);
+    assert_eq!(w.status(request).await, "approved");
+    assert_eq!(wa_reset_intents(&w, owner.account_id).await, 0);
+
+    // Lengkap: dieksekusi.
+    mark_owner_notices(&w, request, owner.account_id, &["request_approved"]).await;
+    make_due(&w, request).await;
+    let (_, lines) = with_logs(recovery_round(&w.app, &SystemClock, &worker_settings(true))).await;
+    assert!(skipped(&lines).is_empty());
+    assert_eq!(w.status(request).await, "executed");
+    let intent = reset_intent(&w, owner.account_id).await;
+    assert!(execution_context(&w, intent).await.is_some());
+
+    // Konteks reset lapis IdP mensyaratkan hal yang sama (pertahanan berlapis): baris pemilik dihapus = ditolak.
+    sqlx::query(
+        "DELETE FROM app.corporate_access_recovery_notice_delivery WHERE request_id = $1 \
+            AND recipient_account_id = $2 AND kind = 'request_approved'",
+    )
+    .bind(request)
+    .bind(owner.account_id)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    assert!(execution_context(&w, intent).await.is_none());
+    mark_owner_notices(&w, request, owner.account_id, &["request_approved"]).await;
+    assert!(execution_context(&w, intent).await.is_some());
+
+    // Email `request_executed`: pemilik dan HR lain, tanpa tautan; tidak ada token batal untuk jenis ini.
+    let env = reset_env(&w).await;
+    let owner_kc = format!("pemilik-{}@example.test", random_hex(4));
+    let peer_kc = format!("rekan-{}@example.test", random_hex(4));
+    bind_hr_email(&w, &env, owner.account_id, &owner_kc).await;
+    bind_hr_email(&w, &env, peer.account_id, &peer_kc).await;
+    let mailer = Arc::new(FakeMailer::default());
+    let jobs = notice_jobs(&w, &env, &mailer);
+    let executed = notice_job_id(&w, request, "request_executed").await;
+    let out = run_notice_job(&w, &jobs, executed).await;
+    assert_eq!(outcome_code(&out), "Succeeded");
+    for address in [&owner_kc, &peer_kc] {
+        let texts = mailer.to(address);
+        assert_eq!(texts.len(), 1, "satu email");
+        assert!(!texts[0].contains("#t=") && !texts[0].contains("http"));
+    }
+    assert!(cancel_tokens(&w, request).await.is_empty(), "tanpa token");
 }

@@ -1,7 +1,10 @@
 -- db/test/tabel-app-a20.sql: test tabel A20 layanan korporat K1 (F1-T98, F1-T99) di database ruang_sehat:
 -- corporate_client (M), corporate_client_document (M), corporate_verification_decision (T), corporate_member (M),
 -- dan perluasan A1.1 account (corporate_admin, realm korporat). Bagian 4 (CR-047 Paket 2): corporate_order (T),
--- corporate_order_status_event (R), corporate_order_state (P).
+-- corporate_order_status_event (R), corporate_order_state (P). Bagian 5 (CR-047 Paket 3): corporate_order_price_lock (T).
+-- Bagian 6 (CR-047 Paket 5a): b2b_invoice (T), b2b_invoice_line (T), b2b_invoice_status_event (R), b2b_invoice_state (P).
+-- Bagian 7 (CR-051 P1): corporate_participant (M). Bagian 8 (CR-051 P3): corporate_participant_group (M),
+-- corporate_participant_group_member (M).
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik (T-06/T-07/T-08) di
 -- db/test/kelas-app.sql bagian A, T-01/T-20 generik di db/test/katalog.sql. Berkas ini memeriksa struktur khusus
 -- (komentar kelas, kolom, hak tabel persis, index, FK, CHECK, trigger) dan perilaku dengan role sungguhan
@@ -836,14 +839,770 @@ SELECT pg_temp.uji_boleh('A20 pekerja privasi membaca id dan note_data_key_id ri
   'SELECT id, note_data_key_id FROM app.corporate_order_status_event');
 SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca proyeksi pesanan', 'rs_audit_relay_login',
   'SELECT corporate_order_id FROM app.corporate_order_state', '42501', 'permission denied for table corporate_order_state');
+-- 5. CR-047 Paket 3 (migrasi 20261206700000): perilaku corporate_order_price_lock (T). Baris dasar pg_temp.a20_lock
+-- konsisten (harga rekanan 100.000, margin 10% = 10.000, 25 peserta dari minimal 10, PPN 11% sintetis); setiap NEG
+-- mengubah satu kolom sehingga CHECK/FK yang disebut yang menolak.
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) VALUES
+  ('00000000-0000-7000-8000-0000000a2281', '00000000-0000-7000-8000-0000000a2241', 100000, 10, 50, now());
+INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available) VALUES
+  ('00000000-0000-7000-8000-0000000a2242', '00000000-0000-7000-8000-0000000a2222', '00000000-0000-7000-8000-0000000a2231', false);
+INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from) VALUES
+  ('00000000-0000-7000-8000-0000000a2282', '00000000-0000-7000-8000-0000000a2242', 100000, 10, 50, now());
+INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from) VALUES
+  ('00000000-0000-7000-8000-0000000a2283', '00000000-0000-7000-8000-0000000a2221', 'percent', 1000, now()),
+  ('00000000-0000-7000-8000-0000000a2284', '00000000-0000-7000-8000-0000000a2222', 'percent', 1000, now());
+INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from) VALUES
+  ('00000000-0000-7000-8000-0000000a2285', 'ppn', 1100, now());
+RESET ROLE;
+
+CREATE FUNCTION pg_temp.a20_lock(p_ubah jsonb) RETURNS app.corporate_order_price_lock
+LANGUAGE sql AS $f$
+  SELECT jsonb_populate_record(NULL::app.corporate_order_price_lock, jsonb_build_object(
+    'id', '00000000-0000-7000-8000-0000000a2291', 'created_at', now(), 'created_by', '00000000-0000-7000-8000-0000000a2201',
+    'corporate_order_id', '00000000-0000-7000-8000-0000000a2261', 'quote_id', '00000000-0000-7000-8000-0000000a2292',
+    'priced_at', now(), 'partner_service_offer_id', '00000000-0000-7000-8000-0000000a2241',
+    'partner_id', '00000000-0000-7000-8000-0000000a2221', 'service_name', 'MCU pesanan uji', 'partner_name', 'Klinik Pesanan',
+    'partner_service_price_id', '00000000-0000-7000-8000-0000000a2281', 'partner_unit_price_idr', 100000,
+    'margin_rule_id', '00000000-0000-7000-8000-0000000a2283', 'margin_type', 'percent', 'margin_percent_bp', 1000,
+    'margin_fixed_idr', NULL, 'unit_margin_idr', 10000, 'unit_price_idr', 110000, 'min_participants', 10,
+    'max_participants', 50, 'billed_participants', 25, 'subtotal_idr', 2750000, 'tax_treatment', 'taxable',
+    'tax_rate_id', '00000000-0000-7000-8000-0000000a2285', 'tax_rate_bp', 1100, 'tax_base_idr', 2750000,
+    'tax_idr', 302500, 'partner_tax_idr', 275000, 'platform_tax_idr', 27500, 'total_idr', 3052500) || p_ubah)
+$f$;
+
+SELECT pg_temp.uji_tolak(format('A20 NEG harga terkunci: %s', v.label), 'rs_api',
+         format('INSERT INTO app.corporate_order_price_lock SELECT (pg_temp.a20_lock(%L::jsonb)).*', v.ubah), v.state, v.pola)
+  FROM (VALUES
+    ('pesanan dengan pilihan layanan lain (FK komposit pesanan)', '{"partner_service_offer_id": "00000000-0000-7000-8000-0000000a2242", "partner_id": "00000000-0000-7000-8000-0000000a2222", "partner_service_price_id": "00000000-0000-7000-8000-0000000a2282", "margin_rule_id": "00000000-0000-7000-8000-0000000a2284"}',
+     '23503', 'fk_co_price_lock_corporate_order_id_partner_service_offer_id'),
+    ('rekanan yang bukan pemilik pilihan layanan', '{"partner_id": "00000000-0000-7000-8000-0000000a2222", "margin_rule_id": "00000000-0000-7000-8000-0000000a2284"}',
+     '23503', 'fk_co_price_lock_partner_service_offer_id_partner_id'),
+    ('baris harga milik pilihan layanan lain', '{"partner_service_price_id": "00000000-0000-7000-8000-0000000a2282"}',
+     '23503', 'fk_co_price_lock_partner_service_price_offer'),
+    ('margin milik rekanan lain', '{"margin_rule_id": "00000000-0000-7000-8000-0000000a2284"}',
+     '23503', 'fk_co_price_lock_margin_rule_id_partner_id'),
+    ('tarif yang tidak ada', '{"tax_rate_id": "00000000-0000-7000-8000-0000000a22ff"}', '23503', 'fk_co_price_lock_tax_rate_id'),
+    ('nama paket kosong', '{"service_name": "  "}', '23514', 'ck_co_price_lock_service_name'),
+    ('nama rekanan lebih dari 200 karakter', format('{"partner_name": "%s"}', repeat('x', 201)), '23514', 'ck_co_price_lock_partner_name'),
+    ('margin persen dengan nominal', '{"margin_fixed_idr": 5}', '23514', 'ck_co_price_lock_margin_type_value'),
+    ('jenis margin di luar daftar', '{"margin_type": "tiered"}', '23514', 'ck_co_price_lock_margin_type_value'),
+    ('margin per peserta tidak sesuai aturan', '{"unit_margin_idr": 10001, "unit_price_idr": 110001, "subtotal_idr": 2750025, "tax_base_idr": 2750025, "tax_idr": 302503, "platform_tax_idr": 27503, "total_idr": 3052528}',
+     '23514', 'ck_co_price_lock_unit_margin'),
+    ('harga per peserta bukan harga rekanan + margin', '{"unit_price_idr": 110001, "subtotal_idr": 2750025, "tax_base_idr": 2750025, "tax_idr": 302503, "platform_tax_idr": 27503, "total_idr": 3052528}', '23514', 'ck_co_price_lock_unit_price'),
+    ('harga rekanan negatif', '{"partner_unit_price_idr": -1, "margin_percent_bp": 0, "unit_margin_idr": 0, "unit_price_idr": -1, "subtotal_idr": -25, "tax_base_idr": -25, "tax_rate_bp": 0, "tax_idr": 0, "partner_tax_idr": 0, "platform_tax_idr": 0, "total_idr": -25}', '23514', 'ck_co_price_lock_partner_unit_price'),
+    ('jumlah ditagih di bawah minimal', '{"billed_participants": 9}', '23514', 'ck_co_price_lock_participants'),
+    ('jumlah ditagih di atas maksimal', '{"billed_participants": 51}', '23514', 'ck_co_price_lock_participants'),
+    ('subtotal bukan harga × jumlah ditagih', '{"subtotal_idr": 2750001}', '23514', 'ck_co_price_lock_subtotal'),
+    ('perlakuan pajak di luar daftar', '{"tax_treatment": "zero", "tax_base_idr": 0, "tax_idr": 0, "partner_tax_idr": 0, "platform_tax_idr": 0, "total_idr": 2750000}', '23514', 'ck_co_price_lock_tax_treatment'),
+    ('tarif di atas 100%', '{"tax_rate_bp": 10001, "tax_idr": 2750275, "partner_tax_idr": 2500250, "platform_tax_idr": 250025, "total_idr": 5500275}', '23514', 'ck_co_price_lock_tax_rate_bp'),
+    ('bebas PPN dengan dasar pajak', '{"tax_treatment": "exempt", "partner_tax_idr": 0, "platform_tax_idr": 302500}', '23514', 'ck_co_price_lock_tax_base'),
+    ('PPN tidak dibulatkan dari dasar × tarif', '{"tax_idr": 302501, "platform_tax_idr": 27501, "total_idr": 3052501}', '23514', 'ck_co_price_lock_tax'),
+    ('bagian PPN mitra tidak dari harga rekanan', '{"partner_tax_idr": 275001, "platform_tax_idr": 27499}', '23514', 'ck_co_price_lock_partner_tax'),
+    ('pembagian PPN tidak menjumlah', '{"platform_tax_idr": 27499}', '23514', 'ck_co_price_lock_tax_split'),
+    ('total bukan subtotal + PPN', '{"total_idr": 3052499}', '23514', 'ck_co_price_lock_total'),
+    -- Sumber margin (migrasi 20261206800000, KEPUTUSAN-1312): tepat satu dari margin_rule_id dan default_margin_id.
+    ('sumber margin ganda (aturan dan default)', '{"default_margin_id": "01a24ad3-e3d0-7a62-abeb-71b5790968a8", "margin_percent_bp": 500, "unit_margin_idr": 5000, "unit_price_idr": 105000, "subtotal_idr": 2625000, "tax_base_idr": 2625000, "tax_idr": 288750, "platform_tax_idr": 13750, "total_idr": 2913750}',
+     '23514', 'ck_co_price_lock_margin_source'),
+    ('tanpa sumber margin', '{"margin_rule_id": null}', '23514', 'ck_co_price_lock_margin_source'),
+    ('default dengan margin nominal', '{"margin_rule_id": null, "default_margin_id": "01a24ad3-e3d0-7a62-abeb-71b5790968a8", "margin_type": "fixed", "margin_percent_bp": null, "margin_fixed_idr": 10000}',
+     '23514', 'ck_co_price_lock_margin_source'),
+    ('nilai default yang disalin berbeda dari baris sumber (FK komposit)', '{"margin_rule_id": null, "default_margin_id": "01a24ad3-e3d0-7a62-abeb-71b5790968a8"}',
+     '23503', 'fk_co_price_lock_default_margin_id_percent_bp'),
+    ('default yang tidak ada', '{"margin_rule_id": null, "default_margin_id": "00000000-0000-7000-8000-0000000a22fe", "margin_percent_bp": 500, "unit_margin_idr": 5000, "unit_price_idr": 105000, "subtotal_idr": 2625000, "tax_base_idr": 2625000, "tax_idr": 288750, "platform_tax_idr": 13750, "total_idr": 2913750}',
+     '23503', 'fk_co_price_lock_default_margin_id_percent_bp')
+  ) v(label, ubah, state, pola);
+-- Harga terkunci bersumber margin default (nilai awal migrasi 500 bp): harga rekanan 100.000 + 5.000, 25 peserta,
+-- PPN 11% sintetis (KEPUTUSAN-1310, KEPUTUSAN-1312). Dibatalkan di akhir lewat SAVEPOINT supaya pesanan uji tetap
+-- tersedia untuk test berikutnya.
+SAVEPOINT a20_default;
+SELECT pg_temp.uji_boleh('A20 rs_api mengunci harga bersumber margin default (tanpa margin_rule)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_price_lock SELECT (pg_temp.a20_lock('{"margin_rule_id": null, "default_margin_id": "01a24ad3-e3d0-7a62-abeb-71b5790968a8", "margin_percent_bp": 500, "unit_margin_idr": 5000, "unit_price_idr": 105000, "subtotal_idr": 2625000, "tax_base_idr": 2625000, "tax_idr": 288750, "platform_tax_idr": 13750, "total_idr": 2913750}'::jsonb)).*$q$, 1);
+ROLLBACK TO SAVEPOINT a20_default;
+SELECT pg_temp.uji_boleh('A20 rs_api mengunci harga pesanan (baris konsisten)', 'rs_api',
+  'INSERT INTO app.corporate_order_price_lock SELECT (pg_temp.a20_lock(''{}''::jsonb)).*', 1);
+SELECT pg_temp.uji_tolak('A20 NEG harga terkunci kedua untuk pesanan yang sama', 'rs_api',
+  $q$INSERT INTO app.corporate_order_price_lock SELECT (pg_temp.a20_lock('{"id": "00000000-0000-7000-8000-0000000a2295", "quote_id": "00000000-0000-7000-8000-0000000a2296"}'::jsonb)).*$q$,
+  '23505', 'uq_co_price_lock_corporate_order_id');
+SELECT pg_temp.uji_tolak('A20 NEG quote_id dipakai pesanan lain (KU-05)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_price_lock SELECT (pg_temp.a20_lock('{"id": "00000000-0000-7000-8000-0000000a2295", "corporate_order_id": "00000000-0000-7000-8000-0000000a2262", "billed_participants": 10, "subtotal_idr": 1100000, "tax_base_idr": 1100000, "tax_idr": 121000, "partner_tax_idr": 110000, "platform_tax_idr": 11000, "total_idr": 1221000}'::jsonb)).*$q$,
+  '23505', 'uq_co_price_lock_quote_id');
+SELECT pg_temp.uji_boleh('A20 rs_api mengunci harga bebas PPN (dasar dan PPN nol, tarif tetap dicatat)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_price_lock SELECT (pg_temp.a20_lock('{"id": "00000000-0000-7000-8000-0000000a2293", "quote_id": "00000000-0000-7000-8000-0000000a2294", "corporate_order_id": "00000000-0000-7000-8000-0000000a2262", "billed_participants": 10, "subtotal_idr": 1100000, "tax_treatment": "exempt", "tax_base_idr": 0, "tax_idr": 0, "partner_tax_idr": 0, "platform_tax_idr": 0, "total_idr": 1100000}'::jsonb)).*$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE harga terkunci (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_order_price_lock SET total_idr = 1', '42501', 'permission denied for table corporate_order_price_lock');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE harga terkunci (Transaksi, ADR-004)', 'rs_api',
+  'DELETE FROM app.corporate_order_price_lock', '42501', 'permission denied for table corporate_order_price_lock');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik UPDATE harga terkunci ditolak trigger', 'rs_migration',
+  'UPDATE app.corporate_order_price_lock SET created_by = NULL', '42501', '^immutable_violation: UPDATE on app\.corporate_order_price_lock rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik TRUNCATE harga terkunci ditolak trigger', 'rs_migration',
+  'TRUNCATE app.corporate_order_price_lock CASCADE', '42501', '^immutable_violation: TRUNCATE on app\.(corporate_order_price_lock|b2b_invoice(_line|_status_event|_state)?) rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca harga terkunci', 'rs_privacy_worker_login',
+  'SELECT id FROM app.corporate_order_price_lock', '42501', 'permission denied for table corporate_order_price_lock');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca harga terkunci', 'rs_audit_relay_login',
+  'SELECT id FROM app.corporate_order_price_lock', '42501', 'permission denied for table corporate_order_price_lock');
+
+-- 6. CR-047 Paket 5a (migrasi 20261206810000): perilaku b2b_invoice (T), b2b_invoice_line (T), b2b_invoice_status_event
+-- (R), b2b_invoice_state (P). Baris dasar pg_temp.a20_inv = invoice pesanan a2261 dengan nominal harga terkunci a2291
+-- (subtotal 2.750.000, PPN 11% sintetis 302.500, total 3.052.500). BEFORE trigger berjalan sebelum CHECK, jadi NEG
+-- CHECK hanya mengubah kolom selain nominal.
+CREATE FUNCTION pg_temp.a20_inv(p_ubah jsonb) RETURNS app.b2b_invoice
+LANGUAGE sql AS $f$
+  SELECT jsonb_populate_record(NULL::app.b2b_invoice, jsonb_build_object(
+    'id', '00000000-0000-7000-8000-0000000a22a1', 'created_at', now(), 'created_by', '00000000-0000-7000-8000-0000000a2201',
+    'invoice_number', 'IV-261206-7K3QXP', 'corporate_client_id', '00000000-0000-7000-8000-0000000a2211',
+    'corporate_order_id', '00000000-0000-7000-8000-0000000a2261', 'replaces_invoice_id', NULL, 'issued_at', now(),
+    'issue_date', '2026-12-06', 'payment_term_days', 14, 'due_date', '2026-12-20',
+    'company_legal_name', 'PT Pesanan Sintetis A', 'company_npwp', '9900000000000201', 'company_office_address', 'Jl. Uji Pesanan 1',
+    'bank_name', 'Bank Uji', 'bank_account_holder', 'PT Uji', 'bank_account_number', '0000012345',
+    'subtotal_idr', 2750000, 'tax_treatment', 'taxable', 'tax_rate_bp', 1100, 'tax_idr', 302500, 'total_idr', 3052500) || p_ubah)
+$f$;
+
+SELECT pg_temp.uji_tolak(format('A20 NEG invoice: %s', v.label), 'rs_api',
+         format('INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv(%L::jsonb)).*', v.ubah), v.state, v.pola)
+  FROM (VALUES
+    ('total berbeda dari harga terkunci', '{"tax_idr": 302501, "total_idr": 3052501}', '23514', 'ck_b2b_invoice_amounts_match_price_lock'),
+    ('perlakuan PPN berbeda dari harga terkunci', '{"tax_treatment": "exempt"}', '23514', 'ck_b2b_invoice_amounts_match_price_lock'),
+    ('tarif berbeda dari harga terkunci', '{"tax_rate_bp": 1200}', '23514', 'ck_b2b_invoice_amounts_match_price_lock'),
+    ('pesanan milik perusahaan lain (FK komposit tenant)', '{"corporate_client_id": "00000000-0000-7000-8000-0000000a2212"}',
+     '23503', 'fk_b2b_invoice_corporate_order_id_corporate_client_id'),
+    ('nomor dengan huruf I (alfabet KEPUTUSAN-107)', '{"invoice_number": "IV-261206-7K3QXI"}', '23514', 'ck_b2b_invoice_invoice_number'),
+    ('nomor tanpa awalan IV', '{"invoice_number": "RS-261206-7K3QXP"}', '23514', 'ck_b2b_invoice_invoice_number'),
+    ('tanggal nomor bukan tanggal terbit', '{"invoice_number": "IV-261207-7K3QXP"}', '23514', 'ck_b2b_invoice_invoice_number_date'),
+    ('jatuh tempo bukan terbit + jangka', '{"due_date": "2026-12-21"}', '23514', 'ck_b2b_invoice_due_date'),
+    ('jangka 0 hari', '{"payment_term_days": 0, "due_date": "2026-12-06"}', '23514', 'ck_b2b_invoice_payment_term_days'),
+    ('jangka lebih dari 365 hari', '{"payment_term_days": 366, "due_date": "2027-12-07"}', '23514', 'ck_b2b_invoice_payment_term_days'),
+    ('NPWP salinan kosong', '{"company_npwp": " "}', '23514', 'ck_b2b_invoice_company_npwp'),
+    ('nama perusahaan lebih dari 200 karakter', format('{"company_legal_name": "%s"}', repeat('x', 201)), '23514', 'ck_b2b_invoice_company_legal_name'),
+    ('nomor rekening bukan digit', '{"bank_account_number": "0000-012345"}', '23514', 'ck_b2b_invoice_bank_account_number'),
+    ('nama bank kosong', '{"bank_name": ""}', '23514', 'ck_b2b_invoice_bank_name'),
+    ('pengganti atas dirinya sendiri', '{"replaces_invoice_id": "00000000-0000-7000-8000-0000000a22a1"}', '23514', 'ck_b2b_invoice_replaces_cancelled')
+  ) v(label, ubah, state, pola);
+SELECT pg_temp.uji_boleh('A20 rs_api menerbitkan invoice asli dari harga terkunci', 'rs_api',
+  'INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv(''{}''::jsonb)).*', 1);
+SELECT pg_temp.uji_tolak('A20 NEG invoice asli kedua untuk pesanan yang sama', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv('{"id": "00000000-0000-7000-8000-0000000a22a2", "invoice_number": "IV-261206-7K3QXR"}'::jsonb)).*$q$,
+  '23505', 'uqp_b2b_invoice_corporate_order_id_original');
+SELECT pg_temp.uji_tolak('A20 NEG nomor invoice dipakai invoice lain', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv('{"id": "00000000-0000-7000-8000-0000000a22a2", "corporate_client_id": "00000000-0000-7000-8000-0000000a2212", "corporate_order_id": "00000000-0000-7000-8000-0000000a2262", "subtotal_idr": 1100000, "tax_treatment": "exempt", "tax_idr": 0, "total_idr": 1100000}'::jsonb)).*$q$,
+  '23505', 'uq_b2b_invoice_invoice_number');
+
+-- Baris invoice (AB-87: tanpa peserta).
+SELECT pg_temp.uji_tolak('A20 NEG baris invoice: jumlah bukan harga × kuantitas', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_line (id, b2b_invoice_id, line_no, description, quantity, unit_price_idr, amount_idr)
+     VALUES ('00000000-0000-7000-8000-0000000a22b1', '00000000-0000-7000-8000-0000000a22a1', 1, 'MCU pesanan uji', 25, 110000, 2750001)$q$,
+  '23514', 'ck_b2b_inv_line_amount');
+SELECT pg_temp.uji_tolak('A20 NEG baris invoice: uraian kosong', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_line (id, b2b_invoice_id, line_no, description, quantity, unit_price_idr, amount_idr)
+     VALUES ('00000000-0000-7000-8000-0000000a22b1', '00000000-0000-7000-8000-0000000a22a1', 1, ' ', 25, 110000, 2750000)$q$,
+  '23514', 'ck_b2b_inv_line_description');
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat baris invoice', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_line (id, b2b_invoice_id, line_no, description, quantity, unit_price_idr, amount_idr)
+     VALUES ('00000000-0000-7000-8000-0000000a22b1', '00000000-0000-7000-8000-0000000a22a1', 1, 'MCU pesanan uji', 25, 110000, 2750000)$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG baris invoice dengan nomor baris sama', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_line (id, b2b_invoice_id, line_no, description, quantity, unit_price_idr, amount_idr)
+     VALUES ('00000000-0000-7000-8000-0000000a22b2', '00000000-0000-7000-8000-0000000a22a1', 1, 'MCU pesanan uji', 25, 110000, 2750000)$q$,
+  '23505', 'uq_b2b_inv_line_b2b_invoice_id_line_no');
+
+-- Status: Terbit v1, pengganti sebelum dibatalkan ditolak, Dibatalkan v2 wajib alasan, lalu final.
+SELECT pg_temp.uji_tolak('A20 NEG status invoice versi 1 selain Terbit', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, to_status, actor_type, actor_account_id, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22c2', '00000000-0000-7000-8000-0000000a22a1', 1, 'paid', 'corporate_admin',
+             '00000000-0000-7000-8000-0000000a2201', '00000000-0000-7000-8000-0000000a22c1')$q$,
+  '23514', 'ck_b2b_inv_status_event_version_initial');
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat invoice Terbit v1 dan proyeksinya', 'rs_api',
+  $q$WITH e AS (INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, to_status, actor_type, actor_account_id, correlation_id)
+                VALUES ('00000000-0000-7000-8000-0000000a22c2', '00000000-0000-7000-8000-0000000a22a1', 1, 'issued', 'corporate_admin',
+                        '00000000-0000-7000-8000-0000000a2201', '00000000-0000-7000-8000-0000000a22c1') RETURNING b2b_invoice_id)
+     INSERT INTO app.b2b_invoice_state (b2b_invoice_id, status, version, corporate_client_id)
+     SELECT b2b_invoice_id, 'issued', 1, '00000000-0000-7000-8000-0000000a2211' FROM e$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG pengganti atas invoice yang belum Dibatalkan', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv('{"id": "00000000-0000-7000-8000-0000000a22a3", "invoice_number": "IV-261206-7K3QXS", "replaces_invoice_id": "00000000-0000-7000-8000-0000000a22a1"}'::jsonb)).*$q$,
+  '23514', 'ck_b2b_invoice_replaces_cancelled');
+SELECT pg_temp.uji_tolak('A20 NEG pembatalan tanpa kode alasan', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22c3', '00000000-0000-7000-8000-0000000a22a1', 2, 'issued', 'cancelled', 'rs_admin',
+             '00000000-0000-7000-8000-0000000a2202', '00000000-0000-7000-8000-0000000a22c1')$q$,
+  '23514', 'ck_b2b_inv_status_event_reason_code');
+SELECT pg_temp.uji_tolak('A20 NEG pelaku manusia tanpa akun', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, from_status, to_status, reason_code, actor_type, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22c3', '00000000-0000-7000-8000-0000000a22a1', 2, 'issued', 'cancelled', 'other', 'rs_admin',
+             '00000000-0000-7000-8000-0000000a22c1')$q$,
+  '23514', 'ck_b2b_inv_status_event_actor_account');
+SELECT pg_temp.uji_tolak('A20 NEG proyeksi invoice lahir di versi 2', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_state (b2b_invoice_id, status, version, corporate_client_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22a1', 'issued', 2, '00000000-0000-7000-8000-0000000a2211')$q$,
+  '23514', 'ck_b2b_inv_state_forward_only');
+SELECT pg_temp.uji_boleh('A20 rs_api membatalkan invoice (v2, kode alasan) dan memajukan proyeksi', 'rs_api',
+  $q$WITH e AS (INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, from_status, to_status, reason_code, actor_type, actor_account_id, correlation_id)
+                VALUES ('00000000-0000-7000-8000-0000000a22c3', '00000000-0000-7000-8000-0000000a22a1', 2, 'issued', 'cancelled', 'company_data_correction',
+                        'rs_admin', '00000000-0000-7000-8000-0000000a2202', '00000000-0000-7000-8000-0000000a22c1') RETURNING b2b_invoice_id)
+     UPDATE app.b2b_invoice_state s SET status = 'cancelled', version = 2 FROM e WHERE s.b2b_invoice_id = e.b2b_invoice_id AND s.version = 1$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG status sesudah Dibatalkan (final)', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, from_status, to_status, actor_type, correlation_id)
+     VALUES ('00000000-0000-7000-8000-0000000a22c4', '00000000-0000-7000-8000-0000000a22a1', 3, 'cancelled', 'paid', 'system',
+             '00000000-0000-7000-8000-0000000a22c1')$q$,
+  '23514', 'ck_b2b_inv_status_event_version_chain');
+SELECT pg_temp.uji_tolak('A20 NEG proyeksi invoice mundur ke versi 1', 'rs_api',
+  $q$UPDATE app.b2b_invoice_state SET status = 'issued', version = 1 WHERE b2b_invoice_id = '00000000-0000-7000-8000-0000000a22a1'$q$,
+  '23514', 'ck_b2b_inv_state_forward_only');
+SELECT pg_temp.uji_tolak('A20 NEG pengganti untuk pesanan lain (FK komposit invoice lama)', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv('{"id": "00000000-0000-7000-8000-0000000a22a3", "invoice_number": "IV-261206-7K3QXS", "replaces_invoice_id": "00000000-0000-7000-8000-0000000a22a1", "corporate_client_id": "00000000-0000-7000-8000-0000000a2212", "corporate_order_id": "00000000-0000-7000-8000-0000000a2262", "subtotal_idr": 1100000, "tax_treatment": "exempt", "tax_idr": 0, "total_idr": 1100000}'::jsonb)).*$q$,
+  '23503', 'fk_b2b_invoice_replaces_invoice_id');
+SELECT pg_temp.uji_boleh('A20 rs_api menerbitkan invoice pengganti atas invoice Dibatalkan (US-1909 AC2)', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv('{"id": "00000000-0000-7000-8000-0000000a22a3", "invoice_number": "IV-261206-7K3QXS", "replaces_invoice_id": "00000000-0000-7000-8000-0000000a22a1", "created_by": "00000000-0000-7000-8000-0000000a2202"}'::jsonb)).*$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG pengganti kedua atas invoice yang sama', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv('{"id": "00000000-0000-7000-8000-0000000a22a4", "invoice_number": "IV-261206-7K3QXT", "replaces_invoice_id": "00000000-0000-7000-8000-0000000a22a1"}'::jsonb)).*$q$,
+  '23505', 'uq_b2b_invoice_replaces_invoice_id');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE invoice (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.b2b_invoice SET total_idr = 1', '42501', 'permission denied for table b2b_invoice');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE baris invoice (Transaksi, ADR-004)', 'rs_api',
+  'DELETE FROM app.b2b_invoice_line', '42501', 'permission denied for table b2b_invoice_line');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE riwayat status invoice', 'rs_api',
+  'DELETE FROM app.b2b_invoice_status_event', '42501', 'permission denied for table b2b_invoice_status_event');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE proyeksi invoice (ADR-008)', 'rs_api',
+  'DELETE FROM app.b2b_invoice_state', '42501', 'permission denied for table b2b_invoice_state');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik UPDATE invoice ditolak trigger', 'rs_migration',
+  'UPDATE app.b2b_invoice SET created_by = NULL', '42501', '^immutable_violation: UPDATE on app\.b2b_invoice rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik TRUNCATE baris invoice ditolak trigger', 'rs_migration',
+  'TRUNCATE app.b2b_invoice_line', '42501', 'immutable_violation: TRUNCATE on app\.b2b_invoice_line');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca invoice', 'rs_privacy_worker_login',
+  'SELECT id FROM app.b2b_invoice', '42501', 'permission denied for table b2b_invoice');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca invoice', 'rs_audit_relay_login',
+  'SELECT id FROM app.b2b_invoice', '42501', 'permission denied for table b2b_invoice');
 ROLLBACK;
 
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM app.corporate_order) OR EXISTS (SELECT 1 FROM app.corporate_order_status_event)
-     OR EXISTS (SELECT 1 FROM app.corporate_order_state) OR EXISTS (SELECT 1 FROM app.corporate_client)
+  IF EXISTS (SELECT 1 FROM app.b2b_invoice) OR EXISTS (SELECT 1 FROM app.b2b_invoice_line)
+     OR EXISTS (SELECT 1 FROM app.b2b_invoice_status_event) OR EXISTS (SELECT 1 FROM app.b2b_invoice_state)
+     OR EXISTS (SELECT 1 FROM app.corporate_order) OR EXISTS (SELECT 1 FROM app.corporate_order_status_event)
+     OR EXISTS (SELECT 1 FROM app.corporate_order_state) OR EXISTS (SELECT 1 FROM app.corporate_order_price_lock)
+     OR EXISTS (SELECT 1 FROM app.tax_rate) OR EXISTS (SELECT 1 FROM app.margin_rule)
+     OR EXISTS (SELECT 1 FROM app.partner_service_price) OR EXISTS (SELECT 1 FROM app.corporate_client)
      OR EXISTS (SELECT 1 FROM app.partner) OR EXISTS (SELECT 1 FROM app.account) THEN
-    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-047 Paket 2: data uji tersisa';
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-047 Paket 2-5a: data uji tersisa';
   END IF;
-  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-047 Paket 2: tidak ada data uji tersisa (ROLLBACK)';
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-047 Paket 2-5a: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
+
+-- 5. CR-047 Paket 3 (migrasi 20261206700000): struktur corporate_order_price_lock (T), harga terkunci pesanan
+-- korporat (AB-81, KEPUTUSAN-1145; DD A20). Perilaku diuji di blok transaksi di atas.
+SELECT pg_temp.uji_nol('A20 harga terkunci: komentar kelas T modul korporat dengan alias',
+  ARRAY(SELECT format('corporate_order_price_lock: %s', coalesce(obj_description('app.corporate_order_price_lock'::regclass, 'pg_class'), '<tidak ada>'))
+         WHERE obj_description('app.corporate_order_price_lock'::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:korporat alias:co_price_lock'));
+SELECT pg_temp.uji_nol('A20 harga terkunci: kolom persis (STD-T + salinan harga, margin, kapasitas, pajak)',
+  ARRAY(SELECT format('corporate_order_price_lock: %s', coalesce(s.x, '<kosong>'))
+          FROM (SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                                  ',' ORDER BY attnum) AS x
+                  FROM pg_attribute WHERE attrelid = 'app.corporate_order_price_lock'::regclass AND attnum > 0 AND NOT attisdropped) s
+         WHERE s.x IS DISTINCT FROM
+           'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,corporate_order_id:uuid:nn,quote_id:uuid:nn,'
+           || 'priced_at:timestamp with time zone:nn,partner_service_offer_id:uuid:nn,partner_id:uuid:nn,service_name:text:nn,'
+           || 'partner_name:text:nn,partner_service_price_id:uuid:nn,partner_unit_price_idr:bigint:nn,margin_rule_id:uuid:n,'
+           || 'margin_type:text:nn,margin_percent_bp:integer:n,margin_fixed_idr:bigint:n,unit_margin_idr:bigint:nn,'
+           || 'unit_price_idr:bigint:nn,min_participants:integer:nn,max_participants:integer:nn,billed_participants:integer:nn,'
+           || 'subtotal_idr:bigint:nn,tax_treatment:text:nn,tax_rate_id:uuid:nn,tax_rate_bp:integer:nn,tax_base_idr:bigint:nn,'
+           || 'tax_idr:bigint:nn,partner_tax_idr:bigint:nn,platform_tax_idr:bigint:nn,total_idr:bigint:nn,default_margin_id:uuid:n'));
+SELECT pg_temp.uji_nol('A20 harga terkunci: hak persis rs_app SELECT, INSERT; tanpa hak kolom, pekerja privasi, relay, PUBLIC',
+  ARRAY(SELECT format('tabel: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                  ',' ORDER BY 1) AS k
+                  FROM pg_class c, aclexplode(c.relacl) x
+                 WHERE c.oid = 'app.corporate_order_price_lock'::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('hak per kolom %s.%s', attrelid::regclass, attname) FROM pg_attribute
+         WHERE attrelid = 'app.corporate_order_price_lock'::regclass AND attnum > 0 AND attacl IS NOT NULL));
+SELECT pg_temp.uji_nol('A20 harga terkunci: index persis (pk, satu per pesanan, quote_id unik) dan UQ sasaran FK komposit di master',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_order_price_lock', ARRAY[
+    'CREATE UNIQUE INDEX pk_corporate_order_price_lock ON app.corporate_order_price_lock USING btree (id)',
+    'CREATE UNIQUE INDEX uq_co_price_lock_corporate_order_id ON app.corporate_order_price_lock USING btree (corporate_order_id)',
+    'CREATE UNIQUE INDEX uq_co_price_lock_quote_id ON app.corporate_order_price_lock USING btree (quote_id)'])
+        UNION ALL
+        SELECT format('%s.%s: %s', v.t, v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>'))
+          FROM (VALUES ('partner_service_price', 'uq_partner_service_price_id_partner_service_offer_id', 'UNIQUE (id, partner_service_offer_id)'),
+                       ('margin_rule', 'uq_margin_rule_id_partner_id', 'UNIQUE (id, partner_id)')) v(t, n, def)
+          LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = to_regclass('app.' || v.t)
+         WHERE pg_get_constraintdef(k.oid) IS DISTINCT FROM v.def));
+SELECT pg_temp.uji_nol('A20 harga terkunci: FK persis tanpa CASCADE (pesanan + pilihan layanan, rekanan, harga, margin, tarif komposit)',
+  ARRAY(SELECT x FROM (VALUES
+      ('fk_co_price_lock_created_by', 'FOREIGN KEY (created_by) REFERENCES app.account(id)'),
+      ('fk_co_price_lock_corporate_order_id_partner_service_offer_id',
+       'FOREIGN KEY (corporate_order_id, partner_service_offer_id) REFERENCES app.corporate_order(id, partner_service_offer_id)'),
+      ('fk_co_price_lock_partner_service_offer_id_partner_id',
+       'FOREIGN KEY (partner_service_offer_id, partner_id) REFERENCES app.partner_service_offer(id, partner_id)'),
+      ('fk_co_price_lock_partner_service_price_offer',
+       'FOREIGN KEY (partner_service_price_id, partner_service_offer_id) REFERENCES app.partner_service_price(id, partner_service_offer_id)'),
+      ('fk_co_price_lock_margin_rule_id_partner_id', 'FOREIGN KEY (margin_rule_id, partner_id) REFERENCES app.margin_rule(id, partner_id)'),
+      ('fk_co_price_lock_tax_rate_id', 'FOREIGN KEY (tax_rate_id) REFERENCES app.tax_rate(id)'),
+      ('fk_co_price_lock_default_margin_id_percent_bp',
+       'FOREIGN KEY (default_margin_id, margin_percent_bp) REFERENCES app.default_margin(id, percent_bp)')
+      ) v(n, def),
+        LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
+                   FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = 'app.corporate_order_price_lock'::regclass) z
+         WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)
+        UNION ALL
+        SELECT format('jumlah FK: %s', count(*)) FROM pg_constraint
+         WHERE conrelid = 'app.corporate_order_price_lock'::regclass AND contype = 'f'
+        HAVING count(*) <> 7));
+SELECT pg_temp.uji_nol('A20 harga terkunci: CHECK lengkap (nama, margin, harga, kapasitas, subtotal, pajak, total)',
+  ARRAY(SELECT format('CHECK %s: %s', v.n, CASE WHEN k.oid IS NULL THEN '<tidak ada>' ELSE 'ada' END)
+          FROM (VALUES ('ck_co_price_lock_service_name'), ('ck_co_price_lock_partner_name'), ('ck_co_price_lock_margin_type_value'),
+                       ('ck_co_price_lock_partner_unit_price'), ('ck_co_price_lock_unit_margin'), ('ck_co_price_lock_unit_price'),
+                       ('ck_co_price_lock_participants'), ('ck_co_price_lock_subtotal'), ('ck_co_price_lock_tax_treatment'),
+                       ('ck_co_price_lock_tax_rate_bp'), ('ck_co_price_lock_tax_base'), ('ck_co_price_lock_tax'),
+                       ('ck_co_price_lock_partner_tax'), ('ck_co_price_lock_tax_split'), ('ck_co_price_lock_total'),
+                       ('ck_co_price_lock_margin_source')) v(n)
+          LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = 'app.corporate_order_price_lock'::regclass AND k.contype = 'c'
+         WHERE k.oid IS NULL
+        UNION ALL
+        SELECT format('jumlah CHECK: %s', count(*)) FROM pg_constraint
+         WHERE conrelid = 'app.corporate_order_price_lock'::regclass AND contype = 'c'
+        HAVING count(*) <> 16));
+SELECT pg_temp.uji_nol('A20 harga terkunci: trigger penolak UPDATE/DELETE dan TRUNCATE (Transaksi)',
+  ARRAY(SELECT format('trigger: %s', coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '<kosong>'))
+          FROM pg_trigger WHERE tgrelid = 'app.corporate_order_price_lock'::regclass AND NOT tgisinternal
+        HAVING string_agg(tgname::text, ',' ORDER BY tgname) IS DISTINCT FROM 'tg_co_price_lock_reject_truncate,tg_co_price_lock_reject_ud'));
+
+-- 6. CR-047 Paket 5a (migrasi 20261206810000): struktur invoice B2B (DD A20, ADR-029 butir 1). Perilaku diuji di blok
+-- transaksi bagian 4-5 di atas.
+SELECT pg_temp.uji_nol('A20 invoice: komentar kelas T/T/R/P modul korporat dengan alias',
+  ARRAY(SELECT format('%s: %s', t, coalesce(obj_description(to_regclass('app.' || t), 'pg_class'), '<tidak ada>'))
+          FROM (VALUES ('b2b_invoice', 'class:T module:korporat'),
+                       ('b2b_invoice_line', 'class:T module:korporat alias:b2b_inv_line'),
+                       ('b2b_invoice_status_event', 'class:R module:korporat alias:b2b_inv_status_event'),
+                       ('b2b_invoice_state', 'class:P module:korporat alias:b2b_inv_state')) v(t, k)
+         WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k));
+SELECT pg_temp.uji_nol('A20 invoice: kolom persis (STD-T, STD-R tanpa catatan, STD-P + kolom invoice)',
+  ARRAY(SELECT format('%s: %s', v.t, coalesce(s.x, '<kosong>'))
+          FROM (VALUES
+            ('b2b_invoice',
+             'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,invoice_number:text:nn,corporate_client_id:uuid:nn,'
+             || 'corporate_order_id:uuid:nn,replaces_invoice_id:uuid:n,issued_at:timestamp with time zone:nn,issue_date:date:nn,'
+             || 'payment_term_days:integer:nn,due_date:date:nn,company_legal_name:text:nn,company_npwp:text:nn,'
+             || 'company_office_address:text:nn,bank_name:text:nn,bank_account_holder:text:nn,bank_account_number:text:nn,'
+             || 'subtotal_idr:bigint:nn,tax_treatment:text:nn,tax_rate_bp:integer:nn,tax_idr:bigint:nn,total_idr:bigint:nn'),
+            ('b2b_invoice_line',
+             'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,b2b_invoice_id:uuid:nn,line_no:integer:nn,'
+             || 'description:text:nn,quantity:integer:nn,unit_price_idr:bigint:nn,amount_idr:bigint:nn'),
+            ('b2b_invoice_status_event',
+             'id:uuid:nn,b2b_invoice_id:uuid:nn,version:integer:nn,from_status:text:n,to_status:text:nn,reason_code:text:n,'
+             || 'actor_type:text:nn,actor_account_id:uuid:n,correlation_id:uuid:nn,created_at:timestamp with time zone:nn'),
+            ('b2b_invoice_state',
+             'b2b_invoice_id:uuid:nn,status:text:nn,version:integer:nn,corporate_client_id:uuid:nn,updated_at:timestamp with time zone:nn')
+            ) v(t, harap)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                              ',' ORDER BY attnum) AS x
+              FROM pg_attribute WHERE attrelid = to_regclass('app.' || v.t) AND attnum > 0 AND NOT attisdropped) s ON true
+         WHERE s.x IS DISTINCT FROM v.harap));
+SELECT pg_temp.uji_nol('A20 invoice: hak persis (T/R rs_app S, I; P rs_app S, I, U); tanpa hak kolom, pekerja privasi, relay, PUBLIC',
+  ARRAY(SELECT format('%s: %s', v.t, coalesce(a.k, '<kosong>'))
+          FROM (VALUES
+            ('b2b_invoice', 'rs_app:INSERT,rs_app:SELECT'),
+            ('b2b_invoice_line', 'rs_app:INSERT,rs_app:SELECT'),
+            ('b2b_invoice_status_event', 'rs_app:INSERT,rs_app:SELECT'),
+            ('b2b_invoice_state', 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE')) v(t, harap)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                              ',' ORDER BY 1) AS k
+              FROM pg_class c, aclexplode(c.relacl) x
+             WHERE c.oid = to_regclass('app.' || v.t) AND x.grantee <> c.relowner) a ON true
+         WHERE a.k IS DISTINCT FROM v.harap
+        UNION ALL
+        SELECT format('hak per kolom %s.%s', attrelid::regclass, attname) FROM pg_attribute
+         WHERE attrelid IN ('app.b2b_invoice'::regclass, 'app.b2b_invoice_line'::regclass,
+                            'app.b2b_invoice_status_event'::regclass, 'app.b2b_invoice_state'::regclass)
+           AND attnum > 0 AND attacl IS NOT NULL));
+SELECT pg_temp.uji_nol('A20 invoice: index persis (nomor unik, satu asli per pesanan, satu pengganti per invoice, sasaran FK komposit)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.b2b_invoice', ARRAY[
+    'CREATE INDEX ix_b2b_invoice_corporate_client_id_issued_at_id ON app.b2b_invoice USING btree (corporate_client_id, issued_at DESC, id DESC)',
+    'CREATE INDEX ix_b2b_invoice_corporate_order_id_corporate_client_id ON app.b2b_invoice USING btree (corporate_order_id, corporate_client_id)',
+    'CREATE UNIQUE INDEX pk_b2b_invoice ON app.b2b_invoice USING btree (id)',
+    'CREATE UNIQUE INDEX uq_b2b_invoice_id_corporate_client_id ON app.b2b_invoice USING btree (id, corporate_client_id)',
+    'CREATE UNIQUE INDEX uq_b2b_invoice_id_corporate_order_id_corporate_client_id ON app.b2b_invoice USING btree (id, corporate_order_id, corporate_client_id)',
+    'CREATE UNIQUE INDEX uq_b2b_invoice_invoice_number ON app.b2b_invoice USING btree (invoice_number)',
+    'CREATE UNIQUE INDEX uq_b2b_invoice_replaces_invoice_id ON app.b2b_invoice USING btree (replaces_invoice_id)',
+    'CREATE UNIQUE INDEX uqp_b2b_invoice_corporate_order_id_original ON app.b2b_invoice USING btree (corporate_order_id) WHERE (replaces_invoice_id IS NULL)'])
+        UNION ALL
+        SELECT pg_temp.uji_indeks('app.b2b_invoice_line', ARRAY[
+    'CREATE UNIQUE INDEX pk_b2b_invoice_line ON app.b2b_invoice_line USING btree (id)',
+    'CREATE UNIQUE INDEX uq_b2b_inv_line_b2b_invoice_id_line_no ON app.b2b_invoice_line USING btree (b2b_invoice_id, line_no)'])
+        UNION ALL
+        SELECT pg_temp.uji_indeks('app.b2b_invoice_status_event', ARRAY[
+    'CREATE UNIQUE INDEX pk_b2b_invoice_status_event ON app.b2b_invoice_status_event USING btree (id)',
+    'CREATE UNIQUE INDEX uq_b2b_inv_status_event_b2b_invoice_id_version ON app.b2b_invoice_status_event USING btree (b2b_invoice_id, version)',
+    'CREATE UNIQUE INDEX uq_b2b_inv_status_event_b2b_invoice_id_version_to_status ON app.b2b_invoice_status_event USING btree (b2b_invoice_id, version, to_status)'])
+        UNION ALL
+        SELECT pg_temp.uji_indeks('app.b2b_invoice_state', ARRAY[
+    'CREATE UNIQUE INDEX pk_b2b_invoice_state ON app.b2b_invoice_state USING btree (b2b_invoice_id)'])));
+SELECT pg_temp.uji_nol('A20 invoice: FK persis tanpa CASCADE (pesanan + tenant, harga terkunci, pengganti komposit, proyeksi)',
+  ARRAY(SELECT x FROM (VALUES
+      ('b2b_invoice', 'fk_b2b_invoice_created_by', 'FOREIGN KEY (created_by) REFERENCES app.account(id)'),
+      ('b2b_invoice', 'fk_b2b_invoice_corporate_order_id_corporate_client_id',
+       'FOREIGN KEY (corporate_order_id, corporate_client_id) REFERENCES app.corporate_order(id, corporate_client_id)'),
+      ('b2b_invoice', 'fk_b2b_invoice_corporate_order_id_price_lock',
+       'FOREIGN KEY (corporate_order_id) REFERENCES app.corporate_order_price_lock(corporate_order_id)'),
+      ('b2b_invoice', 'fk_b2b_invoice_replaces_invoice_id',
+       'FOREIGN KEY (replaces_invoice_id, corporate_order_id, corporate_client_id) REFERENCES app.b2b_invoice(id, corporate_order_id, corporate_client_id)'),
+      ('b2b_invoice_line', 'fk_b2b_inv_line_created_by', 'FOREIGN KEY (created_by) REFERENCES app.account(id)'),
+      ('b2b_invoice_line', 'fk_b2b_inv_line_b2b_invoice_id', 'FOREIGN KEY (b2b_invoice_id) REFERENCES app.b2b_invoice(id)'),
+      ('b2b_invoice_status_event', 'fk_b2b_inv_status_event_b2b_invoice_id', 'FOREIGN KEY (b2b_invoice_id) REFERENCES app.b2b_invoice(id)'),
+      ('b2b_invoice_status_event', 'fk_b2b_inv_status_event_actor_account_id', 'FOREIGN KEY (actor_account_id) REFERENCES app.account(id)'),
+      ('b2b_invoice_state', 'fk_b2b_inv_state_b2b_invoice_id_corporate_client_id',
+       'FOREIGN KEY (b2b_invoice_id, corporate_client_id) REFERENCES app.b2b_invoice(id, corporate_client_id)'),
+      ('b2b_invoice_state', 'fk_b2b_inv_state_b2b_invoice_id_version_status',
+       'FOREIGN KEY (b2b_invoice_id, version, status) REFERENCES app.b2b_invoice_status_event(b2b_invoice_id, version, to_status)')
+      ) v(t, n, def),
+        LATERAL (SELECT format('%s.%s: %s', v.t, v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
+                   FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = to_regclass('app.' || v.t)) z
+         WHERE x IS DISTINCT FROM format('%s.%s: %s', v.t, v.n, v.def)
+        UNION ALL
+        SELECT format('jumlah FK %s: %s', conrelid::regclass, count(*)) FROM pg_constraint
+         WHERE conrelid IN ('app.b2b_invoice'::regclass, 'app.b2b_invoice_line'::regclass,
+                            'app.b2b_invoice_status_event'::regclass, 'app.b2b_invoice_state'::regclass) AND contype = 'f'
+         GROUP BY conrelid
+        HAVING count(*) <> CASE WHEN conrelid = 'app.b2b_invoice'::regclass THEN 4 ELSE 2 END));
+SELECT pg_temp.uji_nol('A20 invoice: trigger persis (penolak T/R, sumber nominal, rantai versi, proyeksi maju saja)',
+  ARRAY(SELECT format('%s: %s', v.t, coalesce(s.x, '<kosong>'))
+          FROM (VALUES
+            ('b2b_invoice', 'tg_b2b_invoice_from_price_lock,tg_b2b_invoice_reject_truncate,tg_b2b_invoice_reject_ud'),
+            ('b2b_invoice_line', 'tg_b2b_inv_line_reject_truncate,tg_b2b_inv_line_reject_ud'),
+            ('b2b_invoice_status_event', 'tg_b2b_inv_status_event_reject_truncate,tg_b2b_inv_status_event_reject_ud,tg_b2b_inv_status_event_version_chain'),
+            ('b2b_invoice_state', 'tg_b2b_inv_state_forward_only')) v(t, harap)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+             WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) s ON true
+         WHERE s.x IS DISTINCT FROM v.harap));
+
+-- 7. CR-051 P1 (migrasi 20261207100000, US-1918; KEPUTUSAN-1419, -1420, -1426, -1428, -1429, -1450): corporate_participant
+-- (M), daftar peserta per perusahaan. Struktur, lalu perilaku dengan role sungguhan di satu transaksi yang di-ROLLBACK.
+SELECT pg_temp.uji_nol('A20 peserta: komentar kelas M modul korporat dengan alias, kolom Anonimkan persis',
+  ARRAY(SELECT x FROM (
+          SELECT format('komentar: %s', coalesce(obj_description('app.corporate_participant'::regclass, 'pg_class'), '<tidak ada>')) AS x
+           WHERE obj_description('app.corporate_participant'::regclass, 'pg_class')
+                 IS DISTINCT FROM 'class:M module:korporat alias:corp_participant'
+          UNION ALL
+          SELECT format('anonymize: %s', coalesce(string_agg(attname, ',' ORDER BY attnum), '<kosong>'))
+            FROM pg_attribute
+           WHERE attrelid = 'app.corporate_participant'::regclass AND attnum > 0 AND NOT attisdropped
+                 AND col_description(attrelid, attnum) = 'anonymize'
+          HAVING coalesce(string_agg(attname, ',' ORDER BY attnum), '')
+                 <> 'full_name,email,phone,birth_date,employee_number,nik_bidx,nik_last4') q));
+SELECT pg_temp.uji_nol('A20 peserta: kolom persis (STD-M + kolom A20 + employee_number + version)',
+  ARRAY(SELECT coalesce(s.x, '<kosong>') FROM (
+          SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                            ',' ORDER BY attnum) AS x
+            FROM pg_attribute WHERE attrelid = 'app.corporate_participant'::regclass AND attnum > 0 AND NOT attisdropped) s
+         WHERE s.x IS DISTINCT FROM
+           'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,updated_at:timestamp with time zone:nn,'
+           || 'updated_by:uuid:n,deleted_at:timestamp with time zone:n,deleted_by:uuid:n,delete_reason:text:n,'
+           || 'corporate_client_id:uuid:nn,full_name:text:nn,email:text:n,phone:text:n,birth_date:date:nn,'
+           || 'employee_number:text:n,nik_enc:bytea:n,nik_data_key_id:uuid:n,nik_bidx:bytea:n,nik_bidx_key_version:smallint:n,'
+           || 'nik_last4:character(4):n,version:integer:nn,anonymized_at:timestamp with time zone:n'));
+SELECT pg_temp.uji_nol('A20 peserta: hak tabel persis (rs_app S,I,U; pekerja privasi S) dan hak kolom pekerja privasi hanya kolom Anonimkan + jejak',
+  ARRAY(SELECT x FROM (
+          SELECT format('tabel: %s', coalesce(string_agg(CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END
+                                                         || ':' || a.privilege_type, ',' ORDER BY 1), '<kosong>')) AS x
+            FROM pg_class c, aclexplode(c.relacl) a
+           WHERE c.oid = 'app.corporate_participant'::regclass AND a.grantee <> c.relowner
+          HAVING coalesce(string_agg(CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END
+                                     || ':' || a.privilege_type, ',' ORDER BY 1), '')
+                 <> 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE,rs_privacy_worker:SELECT'
+          UNION ALL
+          SELECT format('kolom: %s', coalesce(string_agg(att.attname || ':' || pg_get_userbyid(a.grantee) || ':' || a.privilege_type,
+                                                         ',' ORDER BY att.attnum), '<kosong>'))
+            FROM pg_attribute att, aclexplode(att.attacl) a
+           WHERE att.attrelid = 'app.corporate_participant'::regclass AND att.attnum > 0
+          HAVING coalesce(string_agg(att.attname || ':' || pg_get_userbyid(a.grantee) || ':' || a.privilege_type,
+                                     ',' ORDER BY att.attnum), '')
+                 <> 'updated_at:rs_privacy_worker:UPDATE,updated_by:rs_privacy_worker:UPDATE,full_name:rs_privacy_worker:UPDATE,'
+                    || 'email:rs_privacy_worker:UPDATE,phone:rs_privacy_worker:UPDATE,birth_date:rs_privacy_worker:UPDATE,'
+                    || 'employee_number:rs_privacy_worker:UPDATE,nik_bidx:rs_privacy_worker:UPDATE,'
+                    || 'nik_last4:rs_privacy_worker:UPDATE,anonymized_at:rs_privacy_worker:UPDATE') q));
+SELECT pg_temp.uji_nol('A20 peserta: index persis (pk, uq sasaran FK komposit, daftar urut nama, FK, unik parsial per perusahaan)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_participant', ARRAY[
+    'CREATE INDEX ix_corporate_participant_corporate_client_id ON app.corporate_participant USING btree (corporate_client_id)',
+    'CREATE INDEX ix_corporate_participant_corporate_client_id_full_name ON app.corporate_participant USING btree (corporate_client_id, lower(full_name), id) WHERE (deleted_at IS NULL)',
+    'CREATE UNIQUE INDEX pk_corporate_participant ON app.corporate_participant USING btree (id)',
+    'CREATE UNIQUE INDEX uq_corporate_participant_id_corporate_client_id ON app.corporate_participant USING btree (id, corporate_client_id)',
+    'CREATE UNIQUE INDEX uqp_corp_participant_corporate_client_id_employee_number ON app.corporate_participant USING btree (corporate_client_id, lower(employee_number)) WHERE ((deleted_at IS NULL) AND (employee_number IS NOT NULL))',
+    'CREATE UNIQUE INDEX uqp_corporate_participant_corporate_client_id_email ON app.corporate_participant USING btree (corporate_client_id, email) WHERE ((deleted_at IS NULL) AND (email IS NOT NULL))',
+    'CREATE UNIQUE INDEX uqp_corporate_participant_corporate_client_id_nik_bidx ON app.corporate_participant USING btree (corporate_client_id, nik_bidx) WHERE ((deleted_at IS NULL) AND (nik_bidx IS NOT NULL))',
+    'CREATE UNIQUE INDEX uqp_corporate_participant_corporate_client_id_phone ON app.corporate_participant USING btree (corporate_client_id, phone) WHERE ((deleted_at IS NULL) AND (phone IS NOT NULL))'])));
+SELECT pg_temp.uji_nol('A20 peserta: 5 FK tanpa CASCADE, trigger identitas persis',
+  ARRAY(SELECT x FROM (
+          SELECT format('FK: %s', count(*)) AS x FROM pg_constraint
+           WHERE conrelid = 'app.corporate_participant'::regclass AND contype = 'f'
+          HAVING count(*) <> 5 OR bool_or(confdeltype <> 'a' OR confupdtype <> 'a')
+          UNION ALL
+          SELECT format('trigger: %s', coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '<kosong>'))
+            FROM pg_trigger WHERE tgrelid = 'app.corporate_participant'::regclass AND NOT tgisinternal
+          HAVING coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '') <> 'tg_corporate_participant_identity_immutable') q));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a2701', 'corporate_admin', 'korporat', 'sub-a20-part', 'a20-part@contoh.invalid', 'active', now());
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin)
+  VALUES ('00000000-0000-7000-8000-0000000a2702', 'PT Peserta Sintetis A', '9900000000701', '9900000000000701', 'Jl. Uji A', '0210000701', 'active', 'self_registered'),
+         ('00000000-0000-7000-8000-0000000a2703', 'PT Peserta Sintetis B', '9900000000702', '9900000000000702', 'Jl. Uji B', '0210000702', 'active', 'self_registered');
+RESET ROLE;
+SELECT pg_temp.uji_boleh('A20 rs_api menambah peserta (versi 1 bawaan)', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, created_by, updated_by, corporate_client_id, full_name, email, phone, birth_date, employee_number) VALUES (''00000000-0000-7000-8000-0000000a2711'', ''00000000-0000-7000-8000-0000000a2701'', ''00000000-0000-7000-8000-0000000a2701'', ''00000000-0000-7000-8000-0000000a2702'', ''Peserta Satu'', ''satu@contoh.invalid'', ''+6281200000701'', DATE ''1990-01-01'', ''KRY-1'')', 1);
+SELECT pg_temp.uji_nol('A20 peserta: versi bawaan 1',
+  ARRAY(SELECT format('versi %s', version) FROM app.corporate_participant WHERE id = '00000000-0000-7000-8000-0000000a2711' AND version <> 1));
+SELECT pg_temp.uji_boleh('A20 perusahaan lain boleh memakai email, nomor HP, dan nomor induk yang sama (KEPUTUSAN-1420)', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, phone, birth_date, employee_number) VALUES (''00000000-0000-7000-8000-0000000a2712'', ''00000000-0000-7000-8000-0000000a2703'', ''Peserta Satu'', ''satu@contoh.invalid'', ''+6281200000701'', DATE ''1990-01-01'', ''KRY-1'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG email sama di perusahaan yang sama', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2713'', ''00000000-0000-7000-8000-0000000a2702'', ''Peserta Dua'', ''satu@contoh.invalid'', DATE ''1990-01-01'')',
+  '23505', 'uqp_corporate_participant_corporate_client_id_email');
+SELECT pg_temp.uji_tolak('A20 NEG nomor HP sama di perusahaan yang sama', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, phone, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2713'', ''00000000-0000-7000-8000-0000000a2702'', ''Peserta Dua'', ''+6281200000701'', DATE ''1990-01-01'')',
+  '23505', 'uqp_corporate_participant_corporate_client_id_phone');
+SELECT pg_temp.uji_tolak('A20 NEG nomor induk sama tanpa beda huruf di perusahaan yang sama', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date, employee_number) VALUES (''00000000-0000-7000-8000-0000000a2713'', ''00000000-0000-7000-8000-0000000a2702'', ''Peserta Dua'', ''dua@contoh.invalid'', DATE ''1990-01-01'', ''kry-1'')',
+  '23505', 'uqp_corp_participant_corporate_client_id_employee_number');
+SELECT pg_temp.uji_tolak('A20 NEG tanpa email dan nomor HP', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2713'', ''00000000-0000-7000-8000-0000000a2702'', ''Peserta Dua'', DATE ''1990-01-01'')',
+  '23514', 'ck_corporate_participant_contact');
+SELECT pg_temp.uji_tolak('A20 NEG email bukan huruf kecil', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2713'', ''00000000-0000-7000-8000-0000000a2702'', ''Peserta Dua'', ''Dua@contoh.invalid'', DATE ''1990-01-01'')',
+  '23514', 'ck_corporate_participant_email');
+SELECT pg_temp.uji_tolak('A20 NEG nomor HP bukan bentuk +62', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, phone, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2713'', ''00000000-0000-7000-8000-0000000a2702'', ''Peserta Dua'', ''081200000799'', DATE ''1990-01-01'')',
+  '23514', 'ck_corporate_participant_phone');
+SELECT pg_temp.uji_tolak('A20 NEG nama berspasi tepi', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2713'', ''00000000-0000-7000-8000-0000000a2702'', '' Dua'', ''dua@contoh.invalid'', DATE ''1990-01-01'')',
+  '23514', 'ck_corporate_participant_full_name');
+SELECT pg_temp.uji_tolak('A20 NEG nomor induk berspasi (KEPUTUSAN-1429)', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date, employee_number) VALUES (''00000000-0000-7000-8000-0000000a2713'', ''00000000-0000-7000-8000-0000000a2702'', ''Dua'', ''dua@contoh.invalid'', DATE ''1990-01-01'', ''KRY 2'')',
+  '23514', 'ck_corporate_participant_employee_number');
+SELECT pg_temp.uji_tolak('A20 NEG NIK nonaktif sampai PT-66 (KEPUTUSAN-1428)', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date, nik_last4) VALUES (''00000000-0000-7000-8000-0000000a2713'', ''00000000-0000-7000-8000-0000000a2702'', ''Dua'', ''dua@contoh.invalid'', DATE ''1990-01-01'', ''0001'')',
+  '23514', 'ck_corporate_participant_nik_disabled');
+SELECT pg_temp.uji_tolak('A20 NEG versi 0', 'rs_api',
+  'UPDATE app.corporate_participant SET version = 0 WHERE id = ''00000000-0000-7000-8000-0000000a2711''',
+  '23514', 'ck_corporate_participant_version');
+SELECT pg_temp.uji_tolak('A20 NEG peserta dipindah ke perusahaan lain (trigger identitas)', 'rs_api',
+  'UPDATE app.corporate_participant SET corporate_client_id = ''00000000-0000-7000-8000-0000000a2703'' WHERE id = ''00000000-0000-7000-8000-0000000a2711''',
+  '42501', '^immutable_violation: corporate_participant id=.* identity column not updatable$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik mengubah created_by (trigger untuk semua role)', 'rs_migration',
+  'UPDATE app.corporate_participant SET created_by = NULL WHERE id = ''00000000-0000-7000-8000-0000000a2711''',
+  '42501', '^immutable_violation: corporate_participant');
+SELECT pg_temp.uji_tolak('A20 NEG hapus lunak tanpa alasan', 'rs_api',
+  'UPDATE app.corporate_participant SET deleted_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a2711''',
+  '23514', 'ck_corporate_participant_soft_delete');
+SELECT pg_temp.uji_boleh('A20 rs_api menghapus lunak peserta dengan alasan', 'rs_api',
+  'UPDATE app.corporate_participant SET deleted_at = now(), deleted_by = ''00000000-0000-7000-8000-0000000a2701'', delete_reason = ''Resign'', version = version + 1 WHERE id = ''00000000-0000-7000-8000-0000000a2711''', 1);
+SELECT pg_temp.uji_boleh('A20 data peserta terhapus dapat dipakai peserta baru (unik parsial)', 'rs_api',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, phone, birth_date, employee_number) VALUES (''00000000-0000-7000-8000-0000000a2714'', ''00000000-0000-7000-8000-0000000a2702'', ''Peserta Satu'', ''satu@contoh.invalid'', ''+6281200000701'', DATE ''1990-01-01'', ''KRY-1'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG hapus lunak dibalik (tanpa pemulihan, KEPUTUSAN-1426)', 'rs_api',
+  'UPDATE app.corporate_participant SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = ''00000000-0000-7000-8000-0000000a2711''',
+  '42501', '^immutable_violation: corporate_participant id=.* soft delete cannot be reversed$');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE peserta (ADR-003)', 'rs_api',
+  'DELETE FROM app.corporate_participant', '42501', 'permission denied for table corporate_participant');
+SELECT pg_temp.uji_boleh('A20 pekerja privasi menganonimkan kolom Anonimkan', 'rs_privacy_worker_login',
+  'UPDATE app.corporate_participant SET full_name = ''Anonim'', email = NULL, phone = NULL, employee_number = NULL, anonymized_at = now(), updated_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a2711''', 1);
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi mengubah kolom di luar Anonimkan', 'rs_privacy_worker_login',
+  'UPDATE app.corporate_participant SET corporate_client_id = corporate_client_id', '42501', 'permission denied for table corporate_participant');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi INSERT', 'rs_privacy_worker_login',
+  'INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2715'', ''00000000-0000-7000-8000-0000000a2702'', ''X'', ''x@contoh.invalid'', DATE ''1990-01-01'')',
+  '42501', 'permission denied for table corporate_participant');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca peserta', 'rs_audit_relay_login',
+  'SELECT id FROM app.corporate_participant', '42501', 'permission denied for table corporate_participant');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_participant) OR EXISTS (SELECT 1 FROM app.corporate_client)
+     OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-051: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-051: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
+
+-- 8. CR-051 P3 (migrasi 20261207300000, US-1919; KEPUTUSAN-1412, -1419, -1424, -1426, -1500): corporate_participant_group
+-- (M) dan corporate_participant_group_member (M), keanggotaan dengan FK komposit tenant (CR-051 §6.1). Struktur, lalu
+-- perilaku dengan role sungguhan di satu transaksi yang di-ROLLBACK.
+SELECT pg_temp.uji_nol('A20 grup: komentar kelas M modul korporat, tanpa kolom Anonimkan',
+  ARRAY(SELECT x FROM (
+          SELECT format('komentar %s: %s', v.t, coalesce(obj_description(to_regclass('app.' || v.t), 'pg_class'), '<tidak ada>')) AS x
+            FROM (VALUES ('corporate_participant_group', 'class:M module:korporat'),
+                         ('corporate_participant_group_member', 'class:M module:korporat alias:corp_pgroup_member')) v(t, harap)
+           WHERE obj_description(to_regclass('app.' || v.t), 'pg_class') IS DISTINCT FROM v.harap
+          UNION ALL
+          SELECT format('anonymize: %s.%s', attrelid::regclass, attname) FROM pg_attribute
+           WHERE attrelid IN ('app.corporate_participant_group'::regclass, 'app.corporate_participant_group_member'::regclass) AND attnum > 0 AND NOT attisdropped
+                 AND col_description(attrelid, attnum) = 'anonymize') q));
+SELECT pg_temp.uji_nol('A20 grup: kolom persis (STD-M + tenant + nama + versi; keanggotaan STD-M + tenant + grup + peserta)',
+  ARRAY(SELECT v.t || ': ' || coalesce(s.x, '<kosong>') FROM (VALUES
+          ('corporate_participant_group', 'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,'
+           || 'updated_at:timestamp with time zone:nn,updated_by:uuid:n,deleted_at:timestamp with time zone:n,deleted_by:uuid:n,'
+           || 'delete_reason:text:n,corporate_client_id:uuid:nn,name:text:nn,version:integer:nn'),
+          ('corporate_participant_group_member', 'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,'
+           || 'updated_at:timestamp with time zone:nn,updated_by:uuid:n,deleted_at:timestamp with time zone:n,deleted_by:uuid:n,'
+           || 'delete_reason:text:n,corporate_client_id:uuid:nn,corporate_participant_group_id:uuid:nn,'
+           || 'corporate_participant_id:uuid:nn')) v(t, harap)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                              ',' ORDER BY attnum) AS x
+              FROM pg_attribute WHERE attrelid = to_regclass('app.' || v.t) AND attnum > 0 AND NOT attisdropped) s ON true
+         WHERE s.x IS DISTINCT FROM v.harap));
+SELECT pg_temp.uji_nol('A20 grup: hak tabel persis (rs_app S,I,U; pekerja privasi S), tanpa hak kolom',
+  ARRAY(SELECT x FROM (
+          SELECT format('tabel %s: %s', v.t, coalesce(s.x, '<kosong>')) AS x
+            FROM (VALUES ('corporate_participant_group'), ('corporate_participant_group_member')) v(t)
+            LEFT JOIN LATERAL (
+              SELECT string_agg(CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END
+                                || ':' || a.privilege_type, ',' ORDER BY 1) AS x
+                FROM pg_class c, aclexplode(c.relacl) a
+               WHERE c.oid = to_regclass('app.' || v.t) AND a.grantee <> c.relowner) s ON true
+           WHERE s.x IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE,rs_privacy_worker:SELECT'
+          UNION ALL
+          SELECT format('kolom: %s.%s', att.attrelid::regclass, att.attname)
+            FROM pg_attribute att
+           WHERE att.attrelid IN ('app.corporate_participant_group'::regclass, 'app.corporate_participant_group_member'::regclass) AND att.attnum > 0 AND att.attacl IS NOT NULL) q));
+SELECT pg_temp.uji_nol('A20 grup: index persis (pk, uq sasaran FK komposit, nama unik parsial tanpa beda huruf, FK tenant)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_participant_group', ARRAY[
+    'CREATE INDEX ix_corporate_participant_group_corporate_client_id ON app.corporate_participant_group USING btree (corporate_client_id)',
+    'CREATE UNIQUE INDEX pk_corporate_participant_group ON app.corporate_participant_group USING btree (id)',
+    'CREATE UNIQUE INDEX uq_corporate_participant_group_id_corporate_client_id ON app.corporate_participant_group USING btree (id, corporate_client_id)',
+    'CREATE UNIQUE INDEX uqp_corporate_participant_group_corporate_client_id_name ON app.corporate_participant_group USING btree (corporate_client_id, lower(name)) WHERE (deleted_at IS NULL)'])));
+SELECT pg_temp.uji_nol('A20 keanggotaan grup: index persis (pk, satu keanggotaan aktif per pasangan, grup per peserta)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_participant_group_member', ARRAY[
+    'CREATE INDEX ix_corp_pgroup_member_corporate_participant_id ON app.corporate_participant_group_member USING btree (corporate_participant_id) WHERE (deleted_at IS NULL)',
+    'CREATE UNIQUE INDEX pk_corporate_participant_group_member ON app.corporate_participant_group_member USING btree (id)',
+    'CREATE UNIQUE INDEX uqp_corp_pgroup_member_group_id_participant_id ON app.corporate_participant_group_member USING btree (corporate_participant_group_id, corporate_participant_id) WHERE (deleted_at IS NULL)'])));
+SELECT pg_temp.uji_nol('A20 grup: FK persis tanpa CASCADE (keanggotaan: komposit grup/peserta + perusahaan), trigger identitas persis',
+  ARRAY(SELECT x FROM (
+          SELECT format('FK %s: %s', v.t, coalesce(s.x, '<kosong>')) AS x FROM (VALUES
+                   ('corporate_participant_group',
+                    'fk_corporate_participant_group_corporate_client_id:corporate_client(corporate_client_id),'
+                    || 'fk_corporate_participant_group_created_by:account(created_by),'
+                    || 'fk_corporate_participant_group_deleted_by:account(deleted_by),'
+                    || 'fk_corporate_participant_group_updated_by:account(updated_by)'),
+                   ('corporate_participant_group_member',
+                    'fk_corp_pgroup_member_group_id_client_id:corporate_participant_group(corporate_participant_group_id,corporate_client_id),'
+                    || 'fk_corp_pgroup_member_participant_id_client_id:corporate_participant(corporate_participant_id,corporate_client_id),'
+                    || 'fk_corporate_participant_group_member_created_by:account(created_by),'
+                    || 'fk_corporate_participant_group_member_deleted_by:account(deleted_by),'
+                    || 'fk_corporate_participant_group_member_updated_by:account(updated_by)')) v(t, harap)
+            LEFT JOIN LATERAL (
+              SELECT string_agg(c.conname || ':' || (SELECT relname FROM pg_class WHERE oid = c.confrelid) || '('
+                                || (SELECT string_agg(attname, ',' ORDER BY k.n) FROM unnest(c.conkey) WITH ORDINALITY k(a, n)
+                                      JOIN pg_attribute ON attrelid = c.conrelid AND attnum = k.a) || ')'
+                                || CASE WHEN c.confdeltype <> 'a' OR c.confupdtype <> 'a' THEN ':CASCADE?' ELSE '' END,
+                                ',' ORDER BY c.conname) AS x
+                FROM pg_constraint c WHERE c.conrelid = to_regclass('app.' || v.t) AND c.contype = 'f') s ON true
+           WHERE s.x IS DISTINCT FROM v.harap
+          UNION ALL
+          SELECT format('trigger %s: %s', v.t, coalesce(s.x, '<kosong>')) FROM (VALUES
+                   ('corporate_participant_group', 'tg_corporate_participant_group_identity_immutable'),
+                   ('corporate_participant_group_member', 'tg_corporate_participant_group_member_identity_immutable')) v(t, harap)
+            LEFT JOIN LATERAL (
+              SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+               WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) s ON true
+           WHERE s.x IS DISTINCT FROM v.harap) q));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a2b01', 'corporate_admin', 'korporat', 'sub-a20-group', 'a20-group@contoh.invalid', 'active', now());
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin)
+  VALUES ('00000000-0000-7000-8000-0000000a2b02', 'PT Grup Sintetis A', '9900000000801', '9900000000000801', 'Jl. Uji A', '0210000801', 'active', 'self_registered'),
+         ('00000000-0000-7000-8000-0000000a2b03', 'PT Grup Sintetis B', '9900000000802', '9900000000000802', 'Jl. Uji B', '0210000802', 'active', 'self_registered');
+INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date)
+  VALUES ('00000000-0000-7000-8000-0000000a2b11', '00000000-0000-7000-8000-0000000a2b02', 'Peserta A', 'a@contoh.invalid', DATE '1990-01-01'),
+         ('00000000-0000-7000-8000-0000000a2b12', '00000000-0000-7000-8000-0000000a2b03', 'Peserta B', 'b@contoh.invalid', DATE '1990-01-01');
+RESET ROLE;
+SELECT pg_temp.uji_boleh('A20 rs_api membuat grup (versi 1 bawaan)', 'rs_api',
+  'INSERT INTO app.corporate_participant_group (id, created_by, updated_by, corporate_client_id, name) VALUES (''00000000-0000-7000-8000-0000000a2b21'', ''00000000-0000-7000-8000-0000000a2b01'', ''00000000-0000-7000-8000-0000000a2b01'', ''00000000-0000-7000-8000-0000000a2b02'', ''Divisi IT'')', 1);
+SELECT pg_temp.uji_nol('A20 grup: versi bawaan 1',
+  ARRAY(SELECT format('versi %s', version) FROM app.corporate_participant_group WHERE id = '00000000-0000-7000-8000-0000000a2b21' AND version <> 1));
+SELECT pg_temp.uji_boleh('A20 perusahaan lain boleh memakai nama grup yang sama (KEPUTUSAN-1424)', 'rs_api',
+  'INSERT INTO app.corporate_participant_group (id, corporate_client_id, name) VALUES (''00000000-0000-7000-8000-0000000a2b22'', ''00000000-0000-7000-8000-0000000a2b03'', ''Divisi IT'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG nama grup sama tanpa beda huruf di perusahaan yang sama', 'rs_api',
+  'INSERT INTO app.corporate_participant_group (id, corporate_client_id, name) VALUES (''00000000-0000-7000-8000-0000000a2b23'', ''00000000-0000-7000-8000-0000000a2b02'', ''divisi it'')',
+  '23505', 'uqp_corporate_participant_group_corporate_client_id_name');
+SELECT pg_temp.uji_tolak('A20 NEG nama grup kosong', 'rs_api',
+  'INSERT INTO app.corporate_participant_group (id, corporate_client_id, name) VALUES (''00000000-0000-7000-8000-0000000a2b23'', ''00000000-0000-7000-8000-0000000a2b02'', '''')',
+  '23514', 'ck_corporate_participant_group_name');
+SELECT pg_temp.uji_tolak('A20 NEG nama grup 101 karakter', 'rs_api',
+  'INSERT INTO app.corporate_participant_group (id, corporate_client_id, name) VALUES (''00000000-0000-7000-8000-0000000a2b23'', ''00000000-0000-7000-8000-0000000a2b02'', repeat(''a'', 101))',
+  '23514', 'ck_corporate_participant_group_name');
+SELECT pg_temp.uji_tolak('A20 NEG nama grup berspasi tepi', 'rs_api',
+  'INSERT INTO app.corporate_participant_group (id, corporate_client_id, name) VALUES (''00000000-0000-7000-8000-0000000a2b23'', ''00000000-0000-7000-8000-0000000a2b02'', '' Divisi HR'')',
+  '23514', 'ck_corporate_participant_group_name');
+SELECT pg_temp.uji_tolak('A20 NEG nama grup berkarakter kontrol', 'rs_api',
+  'INSERT INTO app.corporate_participant_group (id, corporate_client_id, name) VALUES (''00000000-0000-7000-8000-0000000a2b23'', ''00000000-0000-7000-8000-0000000a2b02'', ''Divisi'' || chr(10) || ''HR'')',
+  '23514', 'ck_corporate_participant_group_name');
+SELECT pg_temp.uji_tolak('A20 NEG versi grup 0', 'rs_api',
+  'UPDATE app.corporate_participant_group SET version = 0 WHERE id = ''00000000-0000-7000-8000-0000000a2b21''',
+  '23514', 'ck_corporate_participant_group_version');
+SELECT pg_temp.uji_tolak('A20 NEG grup dipindah ke perusahaan lain (trigger identitas)', 'rs_api',
+  'UPDATE app.corporate_participant_group SET corporate_client_id = ''00000000-0000-7000-8000-0000000a2b03'' WHERE id = ''00000000-0000-7000-8000-0000000a2b21''',
+  '42501', '^immutable_violation: corporate_participant_group id=.* identity column not updatable$');
+SELECT pg_temp.uji_boleh('A20 rs_api memasukkan peserta perusahaan sendiri ke grup', 'rs_api',
+  'INSERT INTO app.corporate_participant_group_member (id, created_by, updated_by, corporate_client_id, corporate_participant_group_id, corporate_participant_id) VALUES (''00000000-0000-7000-8000-0000000a2b31'', ''00000000-0000-7000-8000-0000000a2b01'', ''00000000-0000-7000-8000-0000000a2b01'', ''00000000-0000-7000-8000-0000000a2b02'', ''00000000-0000-7000-8000-0000000a2b21'', ''00000000-0000-7000-8000-0000000a2b11'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG keanggotaan ganda aktif untuk pasangan yang sama', 'rs_api',
+  'INSERT INTO app.corporate_participant_group_member (id, corporate_client_id, corporate_participant_group_id, corporate_participant_id) VALUES (''00000000-0000-7000-8000-0000000a2b32'', ''00000000-0000-7000-8000-0000000a2b02'', ''00000000-0000-7000-8000-0000000a2b21'', ''00000000-0000-7000-8000-0000000a2b11'')',
+  '23505', 'uqp_corp_pgroup_member_group_id_participant_id');
+SELECT pg_temp.uji_tolak('A20 NEG peserta perusahaan lain ke grup perusahaan sendiri (FK komposit tenant)', 'rs_api',
+  'INSERT INTO app.corporate_participant_group_member (id, corporate_client_id, corporate_participant_group_id, corporate_participant_id) VALUES (''00000000-0000-7000-8000-0000000a2b32'', ''00000000-0000-7000-8000-0000000a2b02'', ''00000000-0000-7000-8000-0000000a2b21'', ''00000000-0000-7000-8000-0000000a2b12'')',
+  '23503', 'fk_corp_pgroup_member_participant_id_client_id');
+SELECT pg_temp.uji_tolak('A20 NEG peserta sendiri ke grup perusahaan lain (FK komposit tenant)', 'rs_api',
+  'INSERT INTO app.corporate_participant_group_member (id, corporate_client_id, corporate_participant_group_id, corporate_participant_id) VALUES (''00000000-0000-7000-8000-0000000a2b32'', ''00000000-0000-7000-8000-0000000a2b02'', ''00000000-0000-7000-8000-0000000a2b22'', ''00000000-0000-7000-8000-0000000a2b11'')',
+  '23503', 'fk_corp_pgroup_member_group_id_client_id');
+SELECT pg_temp.uji_tolak('A20 NEG keanggotaan dipindah ke peserta lain (trigger identitas)', 'rs_api',
+  'UPDATE app.corporate_participant_group_member SET corporate_participant_id = ''00000000-0000-7000-8000-0000000a2b12'', corporate_client_id = ''00000000-0000-7000-8000-0000000a2b03'', corporate_participant_group_id = ''00000000-0000-7000-8000-0000000a2b22'' WHERE id = ''00000000-0000-7000-8000-0000000a2b31''',
+  '42501', '^immutable_violation: corporate_participant_group_member id=.* identity column not updatable$');
+SELECT pg_temp.uji_tolak('A20 NEG keanggotaan berakhir dengan alasan di luar kode tertutup (KEPUTUSAN-1500)', 'rs_api',
+  'UPDATE app.corporate_participant_group_member SET deleted_at = now(), delete_reason = ''Bosan'' WHERE id = ''00000000-0000-7000-8000-0000000a2b31''',
+  '23514', 'ck_corporate_participant_group_member_delete_reason');
+SELECT pg_temp.uji_tolak('A20 NEG keanggotaan berakhir tanpa alasan', 'rs_api',
+  'UPDATE app.corporate_participant_group_member SET deleted_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a2b31''',
+  '23514', 'ck_corporate_participant_group_member_soft_delete');
+SELECT pg_temp.uji_boleh('A20 rs_api mengeluarkan anggota dengan kode alasan', 'rs_api',
+  'UPDATE app.corporate_participant_group_member SET deleted_at = now(), deleted_by = ''00000000-0000-7000-8000-0000000a2b01'', delete_reason = ''removed_from_group'' WHERE id = ''00000000-0000-7000-8000-0000000a2b31''', 1);
+SELECT pg_temp.uji_tolak('A20 NEG keanggotaan berakhir dibalik', 'rs_api',
+  'UPDATE app.corporate_participant_group_member SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = ''00000000-0000-7000-8000-0000000a2b31''',
+  '42501', '^immutable_violation: corporate_participant_group_member id=.* soft delete cannot be reversed$');
+SELECT pg_temp.uji_boleh('A20 memasukkan lagi orang yang pernah dikeluarkan = baris baru (unik parsial)', 'rs_api',
+  'INSERT INTO app.corporate_participant_group_member (id, corporate_client_id, corporate_participant_group_id, corporate_participant_id) VALUES (''00000000-0000-7000-8000-0000000a2b33'', ''00000000-0000-7000-8000-0000000a2b02'', ''00000000-0000-7000-8000-0000000a2b21'', ''00000000-0000-7000-8000-0000000a2b11'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG hapus lunak grup tanpa alasan', 'rs_api',
+  'UPDATE app.corporate_participant_group SET deleted_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a2b21''',
+  '23514', 'ck_corporate_participant_group_soft_delete');
+SELECT pg_temp.uji_tolak('A20 NEG hapus lunak grup dengan alasan spasi', 'rs_api',
+  'UPDATE app.corporate_participant_group SET deleted_at = now(), delete_reason = ''  '' WHERE id = ''00000000-0000-7000-8000-0000000a2b21''',
+  '23514', 'ck_corporate_participant_group_delete_reason_length');
+SELECT pg_temp.uji_boleh('A20 rs_api menghapus lunak grup dengan alasan', 'rs_api',
+  'UPDATE app.corporate_participant_group SET deleted_at = now(), deleted_by = ''00000000-0000-7000-8000-0000000a2b01'', delete_reason = ''Divisi digabung'', version = version + 1 WHERE id = ''00000000-0000-7000-8000-0000000a2b21''', 1);
+SELECT pg_temp.uji_boleh('A20 nama grup terhapus dapat dipakai grup baru (unik parsial)', 'rs_api',
+  'INSERT INTO app.corporate_participant_group (id, corporate_client_id, name) VALUES (''00000000-0000-7000-8000-0000000a2b24'', ''00000000-0000-7000-8000-0000000a2b02'', ''Divisi IT'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG hapus lunak grup dibalik', 'rs_api',
+  'UPDATE app.corporate_participant_group SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = ''00000000-0000-7000-8000-0000000a2b21''',
+  '42501', '^immutable_violation: corporate_participant_group id=.* soft delete cannot be reversed$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik mengubah created_by grup (trigger untuk semua role)', 'rs_migration',
+  'UPDATE app.corporate_participant_group SET created_by = NULL WHERE id = ''00000000-0000-7000-8000-0000000a2b21''',
+  '42501', '^immutable_violation: corporate_participant_group');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE grup (ADR-003)', 'rs_api',
+  'DELETE FROM app.corporate_participant_group', '42501', 'permission denied for table corporate_participant_group');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE keanggotaan (ADR-003)', 'rs_api',
+  'DELETE FROM app.corporate_participant_group_member', '42501', 'permission denied for table corporate_participant_group_member');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi mengubah grup', 'rs_privacy_worker_login',
+  'UPDATE app.corporate_participant_group SET name = name', '42501', 'permission denied for table corporate_participant_group');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca keanggotaan grup', 'rs_audit_relay_login',
+  'SELECT id FROM app.corporate_participant_group_member', '42501', 'permission denied for table corporate_participant_group_member');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_participant_group_member) OR EXISTS (SELECT 1 FROM app.corporate_participant_group)
+     OR EXISTS (SELECT 1 FROM app.corporate_participant) OR EXISTS (SELECT 1 FROM app.corporate_client)
+     OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-051 P3: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-051 P3: tidak ada data uji tersisa (ROLLBACK)';
 END $$;

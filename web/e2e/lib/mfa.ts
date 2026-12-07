@@ -34,7 +34,7 @@ export function akunBaru(email: string, password: string): Akun {
  * Nomor sintetis acak bentuk simpan +62812xxxxxxxx (pola `nomor_uji` keycloak_check.py): satu per akun agar batas per
  * nomor otp-relay tidak tercapai. Pengirim `static` tidak mengirim apa pun ke WhatsApp.
  */
-function nomorSintetis(): string {
+export function nomorSintetis(): string {
   let s = "+62812";
   for (let i = 0; i < 8; i++) s += String(randomInt(10));
   return s;
@@ -89,15 +89,23 @@ export async function isiKodeWa(page: Page): Promise<void> {
 
 /**
  * Satu langkah required action `rs-wa-enroll` (ADR-032 butir 6): isi nomor, isi kode, lalu terima tawaran kode
- * pemulihan (dibuat agar US-1904 AC7 dapat diuji). Langkah `password`/`confirm` (mode pemulihan atau nomor terisi)
- * tidak terjadi di aktivasi pertama; bila muncul, test gagal supaya penyimpangan alur terlihat.
+ * pemulihan (dibuat agar US-1904 AC7 dapat diuji). Langkah `confirm` (nomor terisi) hanya untuk akun yang nomornya
+ * diisi di formulir daftar (`akun.nomorWa` sudah ada, pasien CR-048 B48-T5): kode dikirim ke nomor itu. Langkah
+ * `password` (mode pemulihan) tidak terjadi di aktivasi pertama; bila muncul, test gagal supaya penyimpangan alur
+ * terlihat.
  */
 export async function langkahDaftarWa(page: Page, akun: Akun): Promise<void> {
   const form = page.locator("#kc-rs-wa-enroll-form");
   await expect(form).toBeVisible();
   const langkah = (await form.getAttribute("data-rs-wa-step")) ?? "";
   await jedaKirim();
-  if (langkah === "input") {
+  if (langkah === "confirm") {
+    // Nomor sudah terisi dari formulir daftar (pasien, CR-048 B48-T5: atribut `rs_wa_phone_pending`). Layar hanya
+    // menampilkan empat digit terakhir; nomor itu yang dikirimi kode, bukan nomor baru.
+    if (akun.nomorWa === null) throw new Error("langkah confirm tanpa nomor dari formulir daftar");
+    await expect(page.locator("#kc-rs-wa-bantuan")).toContainText(akun.nomorWa.slice(-4));
+    await page.locator("#kc-rs-wa-send").click();
+  } else if (langkah === "input") {
     akun.nomorWa = nomorSintetis();
     await page.locator('#kc-rs-wa-enroll-form input[name="phone"]').fill(akun.nomorWa);
     await page.locator("#kc-rs-wa-send").click();
@@ -184,4 +192,21 @@ export async function masukDenganKodePemulihan(page: Page, akun: Akun, kode: str
   await jedaKirim();
   await kirimFormulir(page, "kc-recovery-code-login-form");
   akun.kodePemulihan = akun.kodePemulihan.filter((k) => k !== kode);
+}
+
+/**
+ * Login ulang paksa `max_age=0` dengan sesi SSO Keycloak yang masih aktif (A32-T15 P10; KEPUTUSAN-910, KEPUTUSAN-1040;
+ * pola `kirim_password_ulang` keycloak_check.py): cookie SSO tidak cukup, halaman password realm `korporat` tampil
+ * (nama pengguna sudah ditetapkan Keycloak; isian email hanya diisi bila tetap dirender), lalu halaman kode WhatsApp.
+ * Gagal bila salah satu halaman tidak tampil.
+ */
+export async function masukUlang(page: Page, akun: Akun): Promise<void> {
+  await expect(page.locator("#kc-form-login #password")).toBeVisible();
+  const nama = page.locator("#kc-form-login #username");
+  if (await nama.isVisible()) await nama.fill(akun.email);
+  await page.locator("#kc-form-login #password").fill(akun.password);
+  await jedaKirim();
+  await page.locator("#kc-login").click();
+  await isiKodeWa(page);
+  await expect(page.locator("#kc-rs-wa-otp-form")).toBeHidden();
 }

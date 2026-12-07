@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { galat } from "../../lib/hr/klien.ts";
 import { buatKlienKatalog, type ButirKatalog, type KlienKatalog } from "../../lib/katalog/klien.ts";
 import { formatRupiah, kelompokkan, teksLokasi } from "../../lib/katalog/model.ts";
+import { IKON_JENIS_PAKET, KartuPaket, LABEL_CHIP_JENIS } from "./KartuPaket.tsx";
 import { KatalogKorporat } from "./KatalogKorporat.tsx";
 
 afterEach(cleanup);
@@ -79,15 +80,22 @@ describe("KatalogKorporat", () => {
         )}
       />,
     );
-    const mcu = await screen.findByRole("table", { name: "Medical check-up (MCU)" });
+    // Kartu paket gaya OTA per kelompok jenis (permintaan user 2026-12-07); kelompok = region berjudul h2.
+    const mcu = await screen.findByRole("region", { name: "Medical check-up (MCU)" });
     expect(within(mcu).getByText("Paket MCU dasar")).toBeTruthy();
     expect(within(mcu).getByText("Rp110.000")).toBeTruthy();
-    expect(within(mcu).getByText("peserta 10–50 orang")).toBeTruthy();
+    expect(within(mcu).getByText("10–50 peserta")).toBeTruthy();
     expect(within(mcu).getByText("Lab Uji, Jakarta Selatan, DKI Jakarta")).toBeTruthy();
-    const vaksin = screen.getByRole("table", { name: "Vaksinasi" });
+    expect(within(mcu).getByRole("heading", { level: 3, name: "Paket MCU dasar" })).toBeTruthy();
+    const pilih = within(mcu).getByRole("link", { name: "Pilih paket Paket MCU dasar di Lab Uji" });
+    expect(pilih.getAttribute("href")).toMatch(/^\/pesanan\/baru\?paket=/);
+    expect(pilih.textContent).toBe("Pilih paket");
+    const vaksin = screen.getByRole("region", { name: "Vaksinasi" });
     expect(within(vaksin).getByText("Rp57.500")).toBeTruthy();
-    expect(within(vaksin).getByText(/dapat juga di kantor perusahaan/)).toBeTruthy();
-    expect(screen.queryByRole("table", { name: "Pemeriksaan lab" })).toBeNull();
+    expect(vaksin.textContent).toContain("Dapat di kantor perusahaan");
+    expect(mcu.textContent).not.toContain("Dapat di kantor");
+    expect(screen.queryByRole("region", { name: "Pemeriksaan lab" })).toBeNull();
+    expect(screen.getAllByRole("article")).toHaveLength(2);
     expect(document.body.textContent).not.toMatch(/margin/i);
     expect(screen.getAllByText("Harga per peserta").length).toBeGreaterThan(0);
     expect(screen.queryByText("Harga per paket")).toBeNull();
@@ -117,5 +125,44 @@ describe("KatalogKorporat", () => {
     render(<KatalogKorporat csrfToken="c" klien={klien(() => Promise.resolve(galat(503, null)))} />);
     expect(await screen.findByText("Katalog tidak dapat dimuat")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
+  });
+});
+
+describe("KartuPaket", () => {
+  test("tanpa gambar: panel pengganti dengan ikon jenis paket (dekoratif); nama, rekanan, fakta, harga per peserta, aksi", () => {
+    const { container } = render(<KartuPaket butir={butir({ onsite_available: true })} aksi={<a href="/x">Pilih paket</a>} />);
+    const kartu = screen.getByRole("article", { name: "Paket MCU dasar" });
+    const media = container.querySelector(".kp-kartu-paket__media");
+    expect(media?.getAttribute("data-gambar")).toBe("pengganti");
+    expect(media?.querySelector("img")).toBeNull();
+    expect(media?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(within(kartu).getByText("Lab Uji, Jakarta Selatan, DKI Jakarta")).toBeTruthy();
+    const fakta = within(kartu).getByRole("list", { name: "Keterangan paket" });
+    expect(within(fakta).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["10–50 peserta"]);
+    // Chip gaya OTA di atas gambar: jenis paket (kiri atas) dan on-site (kiri bawah), terbaca lengkap oleh pembaca layar.
+    expect(media?.querySelector(".kp-kartu-paket__chip--jenis")?.textContent).toBe("Jenis paket: MCU");
+    expect(media?.querySelector(".kp-kartu-paket__chip--onsite")?.textContent).toBe("Dapat di kantor perusahaan");
+    expect(media?.querySelector(".kp-kartu-paket__pola")?.getAttribute("aria-hidden")).toBe("true");
+    expect(within(kartu).getByText("Harga per peserta")).toBeTruthy();
+    expect(within(kartu).getByText("Rp110.000")).toBeTruthy();
+    expect(within(kartu).getByRole("link", { name: "Pilih paket" })).toBeTruthy();
+    expect(kartu.textContent).not.toMatch(/margin|Harga per paket/i);
+  });
+
+  test("dengan imageUrl: gambar dekoratif (alt kosong) menggantikan ikon; tanpa on-site tidak ada fakta on-site", () => {
+    const { container } = render(<KartuPaket butir={butir()} imageUrl="/gambar/mcu.webp" headingLevel={2} aksi={<span>aksi</span>} />);
+    const img = container.querySelector(".kp-kartu-paket__media img");
+    expect(img?.getAttribute("src")).toBe("/gambar/mcu.webp");
+    expect(img?.getAttribute("alt")).toBe("");
+    expect(container.querySelector(".kp-kartu-paket__media svg")).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Paket MCU dasar" })).toBeTruthy();
+    expect(container.querySelector(".kp-kartu-paket__chip--onsite")).toBeNull();
+    expect(container.querySelector(".kp-kartu-paket__pola")).toBeNull();
+    expect(container.querySelector(".kp-kartu-paket__chip--jenis")?.textContent).toBe("Jenis paket: MCU");
+  });
+
+  test("setiap jenis paket punya ikon pengganti", () => {
+    expect(Object.keys(IKON_JENIS_PAKET).sort()).toEqual(["mass_lab", "mass_mcu", "mass_vaccination"]);
+    expect(Object.keys(LABEL_CHIP_JENIS).sort()).toEqual(["mass_lab", "mass_mcu", "mass_vaccination"]);
   });
 });

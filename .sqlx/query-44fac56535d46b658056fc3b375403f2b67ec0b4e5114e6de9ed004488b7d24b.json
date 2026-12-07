@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.b2b_invoice_state SET status = $3, version = $4, updated_at = now() WHERE b2b_invoice_id = $1 AND corporate_client_id = $2 AND version = $4 - 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "44fac56535d46b658056fc3b375403f2b67ec0b4e5114e6de9ed004488b7d24b"
+}

@@ -22,6 +22,7 @@ import {
   LABEL_DOKUMEN,
   aktivasiDariEmail,
   angka,
+  dataPerusahaan,
   daftarPerusahaan,
   isiLoginKeycloak,
   jeda,
@@ -32,6 +33,7 @@ import {
   type DataPerusahaan,
 } from "./lib/alur.ts";
 import { buatAdmin, emailAcak, idEksekusi, passwordAcak, sql } from "./lib/fixture.ts";
+import { bff, rc, statusSesi, tanpaKorelasi } from "./lib/bff.ts";
 import { E2E } from "./lib/lingkungan.ts";
 import { akunBaru, masukDenganKodePemulihan, type Akun } from "./lib/mfa.ts";
 import { RC } from "../packages/api-client/src/amplop.ts";
@@ -71,59 +73,6 @@ async function konteksBaru(browser: Browser, unggah = false): Promise<Page> {
   const k = await browser.newContext({ bypassCSP: unggah, locale: "id-ID", timezoneId: "Asia/Jakarta" });
   konteks.push(k);
   return k.newPage();
-}
-
-function dataPerusahaan(huruf: string): DataPerusahaan {
-  return {
-    namaBadan: `PT Uji Sintetis ${huruf} ${angka(4)}`,
-    nib: angka(13),
-    npwp: angka(16),
-    alamat: `Jl. Contoh Sintetis No. ${angka(2)}, Jakarta`,
-    telepon: `021${angka(8)}`,
-    namaHr: `HR Sintetis ${huruf}`,
-    jabatan: "Manajer HR",
-    emailHr: emailAcak(`hr-${huruf.toLowerCase()}`),
-  };
-}
-
-/** Panggilan BFF dari halaman (cookie sesi + token CSRF sesi), seperti klien aplikasi. */
-async function bff(page: Page, metode: "GET" | "POST", jalur: string, body?: unknown): Promise<{ status: number; teks: string }> {
-  return page.evaluate(
-    async ({ metode, jalur, body }) => {
-      const sesi = (await (await fetch("/auth/session", { credentials: "same-origin" })).json()) as {
-        data?: { csrf_token?: string };
-        csrf_token?: string;
-      };
-      const csrf = sesi.data?.csrf_token ?? sesi.csrf_token ?? "";
-      const r = await fetch(`/bff${jalur}`, {
-        method: metode,
-        credentials: "same-origin",
-        headers: { "x-csrf-token": csrf, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      return { status: r.status, teks: await r.text() };
-    },
-    { metode, jalur, body },
-  );
-}
-
-/** Status `GET /auth/session` BFF dari halaman (200 = sesi berlaku, 401 = tanpa sesi). */
-async function statusSesi(page: Page): Promise<number> {
-  return page.evaluate(async () => (await fetch("/auth/session", { credentials: "same-origin" })).status);
-}
-
-/** Badan jawaban tanpa ID korelasi (satu-satunya bagian yang boleh berbeda antara dua jawaban "identik"). */
-function tanpaKorelasi(teks: string): string {
-  return teks.replace(/"correlation_id":"[^"]*"/g, "");
-}
-
-/** Kode respons `metadata.rc` dari amplop galat (docs/05-response-codes.md). */
-function rc(teks: string): string | undefined {
-  try {
-    return (JSON.parse(teks) as { metadata?: { rc?: string } }).metadata?.rc;
-  } catch {
-    return undefined;
-  }
 }
 
 function daftarAnggota(teks: string): Anggota[] {
@@ -312,7 +261,7 @@ test("E2E-5: HR A mengundang HR kedua; HR kedua menonaktifkan HR pertama dan ses
   await masuk(hr1, E2E.korporat(), perusahaanA.hr);
   await hr1.goto(`${E2E.korporat()}/kelola-hr`);
   hrKeduaA = akunBaru(emailAcak("hr-a2"), passwordAcak());
-  await hr1.getByRole("button", { name: "Undang HR" }).click();
+  await hr1.getByRole("button", { name: "Undang rekan HR" }).click();
   await hr1.getByLabel("Email HR yang diundang").fill(hrKeduaA.email);
   await hr1.getByRole("button", { name: "Kirim undangan" }).click();
   await expect(hr1.locator(".rs-alert__title", { hasText: "Undangan diproses" })).toBeVisible();
@@ -326,7 +275,7 @@ test("E2E-5: HR A mengundang HR kedua; HR kedua menonaktifkan HR pertama dan ses
   await expect(tabel.getByRole("row", { name: new RegExp(hrKeduaA.email) })).toContainText("(Anda)");
 
   await hr2.getByRole("button", { name: `Nonaktifkan ${perusahaanA.data.namaHr}` }).click();
-  await hr2.getByRole("group", { name: /^Nonaktifkan / }).getByRole("button", { name: "Nonaktifkan" }).click();
+  await hr2.getByRole("alertdialog", { name: /^Nonaktifkan / }).getByRole("button", { name: "Nonaktifkan" }).click();
   await expect(hr2.locator(".rs-alert__title", { hasText: "Berhasil" })).toBeVisible();
 
   // Sesi HR pertama ditolak pada permintaan berikutnya (401, akun nonaktif) dan BFF mengakhiri sesinya.

@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Checkbox, Skeleton, TextField } from "@rs/ui";
+import { Alert, Badge, Button, Checkbox, PageHeader, Skeleton, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type Ref } from "react";
 import type { Gagal } from "../../lib/hr/klien.ts";
@@ -163,8 +163,8 @@ export function StatusVerifikasi({ csrfToken, klien, arahkan }: StatusVerifikasi
   };
 
   return (
-    <section aria-labelledby="judul-verifikasi" className="kp-bagian kp-lebar">
-      <h1 id="judul-verifikasi">Status verifikasi perusahaan</h1>
+    <section aria-labelledby="judul-verifikasi" className="kp-halaman kp-lebar">
+      <PageHeader title="Status verifikasi perusahaan" titleId="judul-verifikasi" />
       <div role="status" aria-live="polite" className="kp-umum">
         {info}
       </div>
@@ -210,7 +210,7 @@ export function StatusVerifikasi({ csrfToken, klien, arahkan }: StatusVerifikasi
             })}
           </section>
           {muatan.ringkasan.status === "rejected" ? (
-            <section aria-labelledby="judul-ajukan" className="kp-bagian">
+            <section aria-labelledby="judul-ajukan" className="kp-panel">
               <h2 id="judul-ajukan">Ajukan ulang</h2>
               <p>
                 Setelah dokumen yang perlu diperbaiki diganti dan data perusahaan yang salah dikoreksi, ajukan ulang
@@ -282,7 +282,7 @@ function RingkasanStatus({ r }: { r: Ringkasan }) {
   const s = LABEL_STATUS[r.status];
   const sekarang = r.status === "rejected" ? 2 : r.complete ? 1 : 0;
   return (
-    <>
+    <div className="kp-panel">
       <p className="kp-baris-status">
         <Badge tone={s.tone}>{s.label}</Badge>
         <span className="kp-kecil">Diajukan {formatWib(r.company.submitted_at)}</span>
@@ -313,14 +313,14 @@ function RingkasanStatus({ r }: { r: Ringkasan }) {
           </li>
         ))}
       </ol>
-    </>
+    </div>
   );
 }
 
 function Profil({ r }: { r: Ringkasan }) {
   const p = r.company;
   return (
-    <section aria-labelledby="judul-profil" className="kp-bagian">
+    <section aria-labelledby="judul-profil" className="kp-panel">
       <h2 id="judul-profil">Profil perusahaan</h2>
       <dl className="kp-profil">
         <dt>Nama badan usaha</dt>

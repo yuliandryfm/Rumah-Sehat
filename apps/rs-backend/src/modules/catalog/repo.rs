@@ -72,9 +72,14 @@ pub(super) struct CatalogRow {
     pub(super) partner_price_idr: i64,
     pub(super) min_participants: i32,
     pub(super) max_participants: i32,
-    pub(super) margin_type: String,
+    /// `margin_rule` berlaku rekanan (semua `None` bila tidak ada).
+    pub(super) margin_rule_id: Option<Uuid>,
+    pub(super) margin_type: Option<String>,
     pub(super) margin_percent_bp: Option<i32>,
     pub(super) margin_fixed_idr: Option<i64>,
+    /// Margin default berlaku (KEPUTUSAN-1310; `None` bila tidak ada).
+    pub(super) default_margin_id: Option<Uuid>,
+    pub(super) default_margin_percent_bp: Option<i32>,
 }
 
 // ---------------------------------------------------------------- master jenis layanan
@@ -210,12 +215,16 @@ pub(super) async fn soft_delete_service_type(
 
 // ---------------------------------------------------------------- rekanan dan pilihan layanan
 
+/// `margin_configured` = rekanan punya margin berlaku: `margin_rule` berlaku miliknya atau margin default berlaku
+/// (KEPUTUSAN-1310), sama dengan syarat tampil di katalog.
 pub(super) async fn list_partners(pool: &PgPool) -> Result<Vec<PartnerRow>, sqlx::Error> {
     sqlx::query_as!(
         PartnerRow,
         r#"SELECT p.id, p.display_name, p.partner_type, p.city_name, p.lifecycle_status,
-                  EXISTS (SELECT 1 FROM app.margin_rule m
-                           WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now())
+                  (EXISTS (SELECT 1 FROM app.margin_rule m
+                            WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now())
+                   OR EXISTS (SELECT 1 FROM app.default_margin d
+                               WHERE d.deleted_at IS NULL AND d.effective_from <= now()))
                       AS "margin_configured!"
            FROM app.partner p WHERE p.deleted_at IS NULL ORDER BY p.display_name, p.id"#,
     )
@@ -450,10 +459,13 @@ pub(super) async fn soft_delete_offer(
 
 /// Baris katalog yang memenuhi semua syarat tampil (KEPUTUSAN-552): rekanan belum terhapus dan `active`;
 /// pilihan layanan dan jenis layanan belum terhapus; jenis layanan berjenis paket korporat; punya harga rekanan
-/// berlaku; **punya margin berlaku** (tanpa margin tidak ada baris, gagal-tertutup, US-809 AC3); jenis layanan **sudah
+/// berlaku; **punya margin berlaku**: `margin_rule` berlaku rekanan, atau bila tidak ada, margin default
+/// berlaku (KEPUTUSAN-1310; keduanya tidak ada = tidak ada baris, gagal-tertutup); jenis layanan **sudah
 /// ditandai kena/bebas PPN** (belum ditandai tidak dapat dipesan, sehingga disembunyikan;
-/// KEPUTUSAN-1149, TD-340). Harga rekanan dan margin hanya dibaca di sini untuk dihitung server; tidak keluar sebagai
-/// kolom respons.
+/// KEPUTUSAN-1149, TD-340). Kedua sumber margin dikembalikan; urutan prioritas ditetapkan
+/// [`super::pricing::effective_margin`]. Harga rekanan dan margin hanya dibaca di sini untuk dihitung server; tidak
+/// keluar sebagai kolom respons. Margin default berlaku untuk semua kanal
+/// (KEPUTUSAN-1310, merevisi US-809 AC3).
 pub(super) async fn catalog_rows(pool: &PgPool) -> Result<Vec<CatalogRow>, sqlx::Error> {
     sqlx::query_as!(
         CatalogRow,
@@ -468,9 +480,12 @@ pub(super) async fn catalog_rows(pool: &PgPool) -> Result<Vec<CatalogRow>, sqlx:
                   pr.price_idr AS "partner_price_idr!",
                   pr.min_participants AS "min_participants!",
                   pr.max_participants AS "max_participants!",
-                  mr.margin_type AS "margin_type!",
-                  mr.percent_bp AS margin_percent_bp,
-                  mr.fixed_idr AS margin_fixed_idr
+                  mr.id AS "margin_rule_id?",
+                  mr.margin_type AS "margin_type?",
+                  mr.percent_bp AS "margin_percent_bp?",
+                  mr.fixed_idr AS "margin_fixed_idr?",
+                  dm.id AS "default_margin_id?",
+                  dm.percent_bp AS "default_margin_percent_bp?"
            FROM app.partner p
            JOIN app.partner_service_offer o ON o.partner_id = p.id AND o.deleted_at IS NULL
            JOIN app.service_type st
@@ -480,11 +495,16 @@ pub(super) async fn catalog_rows(pool: &PgPool) -> Result<Vec<CatalogRow>, sqlx:
                 SELECT x.price_idr, x.min_participants, x.max_participants FROM app.partner_service_price x
                  WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= now()
                  ORDER BY x.effective_from DESC LIMIT 1) pr ON true
-           JOIN LATERAL (
-                SELECT m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m
+           LEFT JOIN LATERAL (
+                SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m
                  WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now()
                  ORDER BY m.effective_from DESC LIMIT 1) mr ON true
+           LEFT JOIN LATERAL (
+                SELECT d.id, d.percent_bp FROM app.default_margin d
+                 WHERE d.deleted_at IS NULL AND d.effective_from <= now()
+                 ORDER BY d.effective_from DESC LIMIT 1) dm ON true
            WHERE p.deleted_at IS NULL AND p.lifecycle_status = 'active'
+             AND (mr.id IS NOT NULL OR dm.id IS NOT NULL)
            ORDER BY st.package_kind, st.name, p.display_name, o.id"#,
     )
     .fetch_all(pool)
@@ -558,15 +578,25 @@ pub(super) struct CorporateQuoteRow {
     pub(super) offer_id: Uuid,
     pub(super) partner_id: Uuid,
     pub(super) service_type_id: Uuid,
+    /// Nama jenis layanan dan rekanan saat ringkasan (disalin ke harga terkunci, CR-047 Paket 3, TD-353).
+    pub(super) service_name: String,
+    pub(super) package_kind: String,
+    pub(super) partner_name: String,
+    /// Rekanan dapat melaksanakan di kantor perusahaan (US-1906 AC1 lokasi on-site).
+    pub(super) onsite_available: bool,
     pub(super) tax_treatment: Option<String>,
     pub(super) price_id: Uuid,
     pub(super) partner_price_idr: i64,
     pub(super) min_participants: i32,
     pub(super) max_participants: i32,
-    pub(super) margin_rule_id: Uuid,
-    pub(super) margin_type: String,
+    /// `margin_rule` berlaku rekanan pada `at` (semua `None` bila tidak ada).
+    pub(super) margin_rule_id: Option<Uuid>,
+    pub(super) margin_type: Option<String>,
     pub(super) margin_percent_bp: Option<i32>,
     pub(super) margin_fixed_idr: Option<i64>,
+    /// Margin default berlaku pada `at` (KEPUTUSAN-1310; `None` bila tidak ada).
+    pub(super) default_margin_id: Option<Uuid>,
+    pub(super) default_margin_percent_bp: Option<i32>,
     pub(super) tax_rate_id: Option<Uuid>,
     pub(super) tax_code: Option<String>,
     pub(super) rate_bp: Option<i32>,
@@ -597,15 +627,21 @@ pub(super) async fn corporate_quote_row(
                   o.id AS offer_id,
                   p.id AS partner_id,
                   st.id AS service_type_id,
+                  st.name AS service_name,
+                  st.package_kind AS "package_kind!",
+                  p.display_name AS partner_name,
+                  o.onsite_available,
                   st.tax_treatment,
                   pr.id AS "price_id!",
                   pr.price_idr AS "partner_price_idr!",
                   pr.min_participants AS "min_participants!",
                   pr.max_participants AS "max_participants!",
-                  mr.id AS "margin_rule_id!",
-                  mr.margin_type AS "margin_type!",
-                  mr.percent_bp AS margin_percent_bp,
-                  mr.fixed_idr AS margin_fixed_idr,
+                  mr.id AS "margin_rule_id?",
+                  mr.margin_type AS "margin_type?",
+                  mr.percent_bp AS "margin_percent_bp?",
+                  mr.fixed_idr AS "margin_fixed_idr?",
+                  dm.id AS "default_margin_id?",
+                  dm.percent_bp AS "default_margin_percent_bp?",
                   tr.id AS "tax_rate_id?",
                   tr.tax_code AS "tax_code?",
                   tr.rate_bp AS "rate_bp?",
@@ -619,14 +655,19 @@ pub(super) async fn corporate_quote_row(
                 SELECT x.id, x.price_idr, x.min_participants, x.max_participants FROM app.partner_service_price x
                  WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= c.at
                  ORDER BY x.effective_from DESC LIMIT 1) pr ON true
-           JOIN LATERAL (
+           LEFT JOIN LATERAL (
                 SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m
                  WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= c.at
                  ORDER BY m.effective_from DESC LIMIT 1) mr ON true
            LEFT JOIN LATERAL (
+                SELECT d.id, d.percent_bp FROM app.default_margin d
+                 WHERE d.deleted_at IS NULL AND d.effective_from <= c.at
+                 ORDER BY d.effective_from DESC LIMIT 1) dm ON true
+           LEFT JOIN LATERAL (
                 SELECT t.id, t.tax_code, t.rate_bp, t.effective_from FROM app.tax_rate t
                  WHERE t.deleted_at IS NULL AND t.effective_from <= c.at
-                 ORDER BY t.effective_from DESC LIMIT 1) tr ON true"#,
+                 ORDER BY t.effective_from DESC LIMIT 1) tr ON true
+           WHERE mr.id IS NOT NULL OR dm.id IS NOT NULL"#,
         offer_id,
     )
     .fetch_optional(&mut *conn)

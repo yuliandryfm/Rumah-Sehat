@@ -9,11 +9,11 @@
 //! - Harga ke HR dihitung server dari harga rekanan dan margin berlaku (AB-80); margin dan harga rekanan tidak
 //!   keluar dari modul ini ke respons korporat (AB-13).
 
-use super::domain::{self, Margin, PackageKind, TaxTreatment};
+use super::domain::{self, PackageKind, TaxTreatment};
 use super::error::CatalogError;
 use super::pricing::{
-    self, CorporateQuote, CorporateQuoteError, CorporateTerms, EffectiveTaxRate, QuoteRejection,
-    TaxRateError,
+    self, CorporateQuote, CorporateQuoteError, CorporateTerms, EffectiveTaxRate, MarginColumns,
+    QuoteRejection, TaxRateError,
 };
 use super::repo::{self, CatalogRow, OfferRow, PartnerRow, PriceTerms, ServiceTypeRow, TaxRateRow};
 use audit::{
@@ -627,11 +627,14 @@ fn to_item(row: CatalogRow) -> Option<CatalogItem> {
         tracing::error!(offer_id = %row.offer_id, "catalog_row_skipped_package_kind");
         return None;
     };
-    let Some(margin) = Margin::from_columns(
-        &row.margin_type,
-        row.margin_percent_bp,
-        row.margin_fixed_idr,
-    ) else {
+    let Some((_, margin)) = pricing::effective_margin(&MarginColumns {
+        rule_id: row.margin_rule_id,
+        rule_type: row.margin_type.as_deref(),
+        rule_percent_bp: row.margin_percent_bp,
+        rule_fixed_idr: row.margin_fixed_idr,
+        default_id: row.default_margin_id,
+        default_percent_bp: row.default_margin_percent_bp,
+    }) else {
         tracing::error!(offer_id = %row.offer_id, "catalog_row_skipped_margin");
         return None;
     };
@@ -817,11 +820,16 @@ pub(super) async fn corporate_quote(
         tracing::error!(offer_id = %offer_id, error = what, "corporate_quote_row_invalid");
         CorporateQuoteError::Catalog(CatalogError::Internal(what))
     };
-    let margin = Margin::from_columns(
-        &row.margin_type,
-        row.margin_percent_bp,
-        row.margin_fixed_idr,
-    )
+    // Sumber margin: margin_rule berlaku menang, tanpa itu margin default (KEPUTUSAN-1310). Query hanya
+    // mengembalikan baris yang punya salah satunya, jadi `None` di sini = kolom di luar CHECK (galat internal).
+    let (margin_source, margin) = pricing::effective_margin(&MarginColumns {
+        rule_id: row.margin_rule_id,
+        rule_type: row.margin_type.as_deref(),
+        rule_percent_bp: row.margin_percent_bp,
+        rule_fixed_idr: row.margin_fixed_idr,
+        default_id: row.default_margin_id,
+        default_percent_bp: row.default_margin_percent_bp,
+    })
     .ok_or_else(|| internal("margin_row_invalid"))?;
     let tax_treatment = match row.tax_treatment.as_deref() {
         None => None,
@@ -858,13 +866,20 @@ pub(super) async fn corporate_quote(
     let tax_rate_id = rate
         .map(|r| r.id)
         .ok_or_else(|| internal("tax_rate_missing_after_amounts"))?;
+    let package_kind =
+        PackageKind::parse(&row.package_kind).ok_or_else(|| internal("package_kind_invalid"))?;
     Ok(CorporateQuote {
         at: row.at,
         offer_id: row.offer_id,
         partner_id: row.partner_id,
         service_type_id: row.service_type_id,
+        service_name: row.service_name,
+        package_kind,
+        partner_name: row.partner_name,
+        onsite_available: row.onsite_available,
         partner_service_price_id: row.price_id,
-        margin_rule_id: row.margin_rule_id,
+        margin_source,
+        margin: margin.into(),
         tax_rate_id,
         tax_treatment: amounts.tax_treatment,
         tax_rate_bp: amounts.rate_bp,

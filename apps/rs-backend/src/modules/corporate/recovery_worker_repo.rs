@@ -101,6 +101,8 @@ pub(super) struct ExecutionRow {
     pub(super) member_active: bool,
     /// `corporate_client.status` (belum terhapus lunak); `None` bila tidak ada.
     pub(super) client_status: Option<String>,
+    /// Email pemilik `request_created` dan `request_approved` tercatat terkirim (KEPUTUSAN-1025, A32-T14 B8a).
+    pub(super) owner_notices_sent: bool,
     pub(super) db_now: OffsetDateTime,
 }
 
@@ -119,6 +121,9 @@ pub(super) async fn execution_row(
                              AND m.corporate_client_id = r.corporate_client_id AND m.deleted_at IS NULL) AS "member_active!",
                   (SELECT c.status FROM app.corporate_client c
                     WHERE c.id = r.corporate_client_id AND c.deleted_at IS NULL) AS "client_status?",
+                  (SELECT count(DISTINCT d.kind) = 2 FROM app.corporate_access_recovery_notice_delivery d
+                    WHERE d.request_id = x.request_id AND d.recipient_account_id = x.hr_account_id
+                      AND d.kind IN ('request_created', 'request_approved') AND d.sent_at IS NOT NULL) AS "owner_notices_sent!",
                   now() AS "db_now!"
              FROM app.corporate_access_recovery_execution x
              JOIN app.corporate_access_recovery_request r ON r.id = x.request_id AND r.hr_account_id = x.hr_account_id

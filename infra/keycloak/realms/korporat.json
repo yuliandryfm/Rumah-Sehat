@@ -66,7 +66,8 @@
     }
   },
   "attributes": {
-    "userProfileEnabled": "true"
+    "userProfileEnabled": "true",
+    "rs-wa-recovery-codes": "optional"
   },
   "userProfile": {
     "attributes": [

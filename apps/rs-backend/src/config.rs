@@ -2,7 +2,10 @@
 
 use crate::http_support::TrustedProxies;
 use crate::modules::content_support::api::ComplaintLimits;
-use crate::modules::corporate::api::RecoveryTimings;
+use crate::modules::corporate::api::{
+    BankAccount, BankAccountError, CancelUrl, CorporateBilling, DEFAULT_PAYMENT_TERM_DAYS,
+    MAX_PAYMENT_TERM_DAYS, RecoveryTimings,
+};
 use crate::modules::identity::api::{
     ExpirySettings, IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings,
 };
@@ -91,6 +94,13 @@ pub struct ApiConfig {
     /// rahasia, US-1502, ADR-009 butir 8, skema fisik §3.2 (b)). Tidak diisi = endpoint Audit Log menjawab `503`
     /// (gagal tertutup); di `DEPLOY_ENV=production` wajib diisi. Diisi tetapi kosong = start gagal.
     pub audit_reader_database_url: Option<Sensitive<String>>,
+    /// Penagihan korporat (CR-047 Paket 5a, KEPUTUSAN-1321, -1322, -1324): `CORPORATE_BILLING_BANK_NAME`,
+    /// `CORPORATE_BILLING_ACCOUNT_HOLDER`, `CORPORATE_BILLING_ACCOUNT_NUMBER` (5-34 digit) diisi ketiganya atau tidak
+    /// sama sekali; tidak diisi atau kosong = penagihan tidak aktif (konfirmasi pesanan korporat `409` `3124`).
+    /// Sebagian terisi atau tidak valid = start gagal tanpa mencetak nilainya. Nomor seluruhnya nol (dummy lokal/demo)
+    /// ditolak di `DEPLOY_ENV=production`. `CORPORATE_INVOICE_PAYMENT_TERM_DAYS` (bawaan 14 hari kalender, 1..=365;
+    /// `[USER]` 2026-12-06). Perubahan rekening lewat deploy, belum E-14 + orang kedua (US-1909 AC7, TD-440).
+    pub corporate_billing: CorporateBilling,
 }
 
 /// Konfigurasi validasi token satu realm. Alamat JWKS dikonfigurasi terpisah dari issuer dan tidak
@@ -126,6 +136,9 @@ pub struct IdentityKeysConfig {
     pub dek_cache_ttl: DekCacheTtl,
     /// `API_DEK_CACHE_CAPACITY` (1..=100000): jumlah DEK maksimum di cache. Wajib eksplisit.
     pub dek_cache_capacity: DekCacheCapacity,
+    /// `IDP_PHONE_TRANSIT_KEY` (bawaan `idp-phone`, CR-048 B48-T5, KEPUTUSAN-1351): kunci Transit turunan penyangga
+    /// nomor WhatsApp pendaftaran, di mount `API_DEK_TRANSIT_MOUNT`. Token api hanya berhak `encrypt`.
+    pub phone_transit_key: String,
 }
 
 /// Umur cache DEK dalam detik `1..=3600`; di luar rentang = tidak valid.
@@ -234,6 +247,10 @@ impl ApiConfig {
                 blind_index_kv_path: env.required("NIK_BLIND_INDEX_KV_PATH")?,
                 dek_cache_ttl: env.required("API_DEK_CACHE_TTL_SECONDS")?,
                 dek_cache_capacity: env.required("API_DEK_CACHE_CAPACITY")?,
+                phone_transit_key: env.optional_or(
+                    "IDP_PHONE_TRANSIT_KEY",
+                    crate::modules::identity::api::DEFAULT_PHONE_TRANSIT_KEY.to_string(),
+                )?,
             },
             files: FileStorageConfig::load_for(env, deploy_env_to_deployment(deploy_env))?,
             pdf_inspector: load_pdf_inspector(env)?,
@@ -248,6 +265,7 @@ impl ApiConfig {
                 .optional_or("COMPLAINT_PARTNER_FORWARDING_ENABLED", false)?,
             corporate_recovery_enabled: env.optional_or("CORPORATE_RECOVERY_ENABLED", false)?,
             corporate_recovery_timings: load_recovery_timings(env)?,
+            corporate_billing: load_corporate_billing(env, deploy_env)?,
             audit_reader_database_url: match env.required_secret("API_AUDIT_READER_DATABASE_URL") {
                 Ok(url) => Some(url),
                 Err(e) if e.kind() == ConfigErrorKind::Missing => None,
@@ -275,6 +293,54 @@ impl ApiConfig {
         }
         Ok(config)
     }
+}
+
+/// Nilai opsional: tidak diset atau kosong = `None`.
+fn optional_text(env: &EnvSource, name: &str) -> Result<Option<String>, ConfigError> {
+    match env.required::<String>(name) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if matches!(e.kind(), ConfigErrorKind::Missing | ConfigErrorKind::Empty) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Penagihan korporat (KEPUTUSAN-1321, -1322, -1324). Lihat [`ApiConfig::corporate_billing`].
+fn load_corporate_billing(
+    env: &EnvSource,
+    deploy_env: DeployEnv,
+) -> Result<CorporateBilling, ConfigError> {
+    const BANK: &str = "CORPORATE_BILLING_BANK_NAME";
+    const HOLDER: &str = "CORPORATE_BILLING_ACCOUNT_HOLDER";
+    const NUMBER: &str = "CORPORATE_BILLING_ACCOUNT_NUMBER";
+    const TERM: &str = "CORPORATE_INVOICE_PAYMENT_TERM_DAYS";
+    let term: u16 = env.optional_or(TERM, DEFAULT_PAYMENT_TERM_DAYS)?;
+    // Divalidasi juga saat penagihan tidak aktif, supaya nilai salah tidak tersembunyi sampai rekening diisi.
+    if !(1..=MAX_PAYMENT_TERM_DAYS).contains(&term) {
+        return Err(ConfigError::invalid(TERM));
+    }
+    let parts = (
+        optional_text(env, BANK)?,
+        optional_text(env, HOLDER)?,
+        optional_text(env, NUMBER)?,
+    );
+    let (bank, holder, number) = match parts {
+        (None, None, None) => return Ok(CorporateBilling::inactive()),
+        (Some(b), Some(h), Some(n)) => (b, h, n),
+        (None, _, _) => return Err(ConfigError::invalid(BANK)),
+        (_, None, _) => return Err(ConfigError::invalid(HOLDER)),
+        (_, _, None) => return Err(ConfigError::invalid(NUMBER)),
+    };
+    let account = BankAccount::new(&bank, &holder, &number).map_err(|e| {
+        ConfigError::invalid(match e {
+            BankAccountError::BankName => BANK,
+            BankAccountError::Holder => HOLDER,
+            BankAccountError::Number => NUMBER,
+        })
+    })?;
+    if deploy_env == DeployEnv::Production && account.is_placeholder() {
+        return Err(ConfigError::invalid(NUMBER));
+    }
+    CorporateBilling::active(account, term).ok_or_else(|| ConfigError::invalid(TERM))
 }
 
 /// Batas tiket keluhan (nilai sementara, KEPUTUSAN-568); di luar 1..=10000 = start gagal.
@@ -794,6 +860,10 @@ pub struct NoticeEmailConfig {
     /// Keduanya tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga pekerja notifikasi mati
     /// (gagal-tertutup) dan job notifikasi tetap antre (KEPUTUSAN-716).
     pub branding: Option<email_template::Branding>,
+    /// Email HR korporat (CR-047 Paket 4, KEPUTUSAN-1292): `NOTICE_CORPORATE_APP_LINK` (member area web korporat)
+    /// dan `NOTICE_SUPPORT_CONTACT` yang sama. Tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga
+    /// pekerja email korporat mati dan job `notification_corporate_email` tetap antre (gagal-tertutup).
+    pub corporate_branding: Option<email_template::Branding>,
 }
 
 /// `SES_TIMEOUT_MS` (bawaan 8000): 1 ms sampai [`ses::MAX_TIMEOUT`] (9 detik), ditolak saat start bila di luar itu.
@@ -808,11 +878,25 @@ fn ses_timeout_ms(env: &EnvSource) -> Result<u64, ConfigError> {
 
 /// `NOTICE_APP_LINK` dan `NOTICE_SUPPORT_CONTACT`: nilai yang diisi tetapi tidak valid ditolak saat start.
 fn notice_branding(env: &EnvSource) -> Result<Option<email_template::Branding>, ConfigError> {
-    const LINK: &str = "NOTICE_APP_LINK";
+    branding_from(env, "NOTICE_APP_LINK")
+}
+
+/// `NOTICE_CORPORATE_APP_LINK` dan `NOTICE_SUPPORT_CONTACT` (email HR korporat); aturan sama dengan
+/// [`notice_branding`].
+fn notice_corporate_branding(
+    env: &EnvSource,
+) -> Result<Option<email_template::Branding>, ConfigError> {
+    branding_from(env, "NOTICE_CORPORATE_APP_LINK")
+}
+
+fn branding_from(
+    env: &EnvSource,
+    link_name: &'static str,
+) -> Result<Option<email_template::Branding>, ConfigError> {
     const CONTACT: &str = "NOTICE_SUPPORT_CONTACT";
-    let link = match env.optional_or(LINK, String::new())? {
+    let link = match env.optional_or(link_name, String::new())? {
         v if v.is_empty() => None,
-        v => Some(email_template::AppLink::new(&v).map_err(|_| ConfigError::invalid(LINK))?),
+        v => Some(email_template::AppLink::new(&v).map_err(|_| ConfigError::invalid(link_name))?),
     };
     let support = match env.optional_or(CONTACT, String::new())? {
         v if v.is_empty() => None,
@@ -905,6 +989,7 @@ impl NoticeEmailConfig {
                 .optional_or("NOTICE_SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
             ses_kv_path: notice_kv_path(env)?,
             branding: notice_branding(env)?,
+            corporate_branding: notice_corporate_branding(env)?,
         }))
     }
 
@@ -944,6 +1029,10 @@ pub struct WorkerConfig {
     pub corporate_recovery_enabled: bool,
     /// Masa tunggu dan kedaluwarsa pemulihan (`CORPORATE_RECOVERY_*`), sama dengan `ApiConfig` (A32-T13b bagian 3e).
     pub corporate_recovery_timings: RecoveryTimings,
+    /// `CORPORATE_RECOVERY_CANCEL_URL` (A32-T14 B8b, rancangan §4.3 butir 6, KEPUTUSAN-1006): URL dasar halaman batal
+    /// untuk tautan email pemilik (`<url>#t=<token>`). `None` bila tidak diisi: pekerja pemberitahuan pemulihan mati
+    /// (gagal-tertutup, job tetap antre dan eksekusi menunggu email pemilik). `https://` wajib di luar `local`.
+    pub corporate_recovery_cancel_url: Option<CancelUrl>,
 }
 
 impl WorkerConfig {
@@ -961,8 +1050,23 @@ impl WorkerConfig {
             registration_expiry: ExpirySettings::load(env)?,
             corporate_recovery_enabled: worker_recovery_flag(env)?,
             corporate_recovery_timings: load_recovery_timings(env)?,
+            corporate_recovery_cancel_url: recovery_cancel_url(env)?,
         })
     }
+}
+
+/// `CORPORATE_RECOVERY_CANCEL_URL` (A32-T14 B8b): kosong = `None`; diisi = `DEPLOY_ENV` wajib dan `https://` wajib
+/// kecuali `local` (rancangan §4.3 butir 6). Nilai tidak sah menggagalkan start tanpa mencetak nilai.
+fn recovery_cancel_url(env: &EnvSource) -> Result<Option<CancelUrl>, ConfigError> {
+    const NAME: &str = "CORPORATE_RECOVERY_CANCEL_URL";
+    let value: String = env.optional_or(NAME, String::new())?;
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+    CancelUrl::parse(&value, deploy_env == DeployEnv::Local)
+        .map(Some)
+        .map_err(|_| ConfigError::invalid(NAME))
 }
 
 /// Penjaga start worker (review keamanan L-3, KEPUTUSAN-946, -960): flag pemulihan hidup tanpa pelaksana job
@@ -1733,6 +1837,49 @@ mod tests {
         assert!(NoticeEmailConfig::load(&without_from).unwrap().is_none());
     }
 
+    // trace: CR-047 Paket 4 (KEPUTUSAN-1292): tautan email HR korporat terpisah dari tautan pasien, tanpa nilai bawaan;
+    // nilai tidak sah ditolak saat start tanpa mencetak nilainya.
+    #[test]
+    fn corporate_branding_has_its_own_link_and_no_default() {
+        let patient = ("NOTICE_APP_LINK", "https://app.example.test/buka");
+        let corporate = (
+            "NOTICE_CORPORATE_APP_LINK",
+            "https://korporat.example.test/tagihan",
+        );
+        let contact = ("NOTICE_SUPPORT_CONTACT", "bantuan@example.test");
+        for (extra, patient_on, corporate_on) in [
+            (vec![patient, contact], true, false),
+            (vec![corporate], false, false),
+            (vec![corporate, contact], false, true),
+            (vec![patient, corporate, contact], true, true),
+        ] {
+            let c = NoticeEmailConfig::load(&notice_env(&extra))
+                .unwrap()
+                .unwrap();
+            assert_eq!(c.branding.is_some(), patient_on);
+            assert_eq!(c.corporate_branding.is_some(), corporate_on);
+        }
+        let c = NoticeEmailConfig::load(&notice_env(&[patient, corporate, contact]))
+            .unwrap()
+            .unwrap();
+        assert_ne!(
+            c.branding.unwrap().app_link,
+            c.corporate_branding.unwrap().app_link
+        );
+        for bad in [
+            "http://korporat.example.test/rahasia",
+            "https://korporat.example.test/x?token=rahasia",
+        ] {
+            let e = NoticeEmailConfig::load(&notice_env(&[
+                ("NOTICE_CORPORATE_APP_LINK", bad),
+                contact,
+            ]))
+            .unwrap_err();
+            assert_eq!(e.name(), "NOTICE_CORPORATE_APP_LINK");
+            assert!(!format!("{e} {e:?}").contains("rahasia"));
+        }
+    }
+
     #[test]
     fn ses_timeout_is_bounded_at_load() {
         for ok in ["1", "9000"] {
@@ -1820,6 +1967,70 @@ mod tests {
             WorkerConfig::load(&no_secret).unwrap_err().name(),
             "KEYCLOAK_EVENT_SECRET_ADMIN"
         );
+    }
+
+    // trace: rancangan A32-T14 §4.3 butir 6, §9 B8b (NEGATIF): URL halaman batal opsional; `http://` di staging atau
+    // production menggagalkan start; tanpa DEPLOY_ENV ditolak; query/fragmen ditolak; `http://` hanya di local
+    #[test]
+    fn worker_cancel_url_requires_https_outside_local() {
+        let base = [
+            (
+                "WORKER_DATABASE_URL",
+                "postgres://rs_worker@localhost/ruang_sehat",
+            ),
+            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18081"),
+            ("KEYCLOAK_EVENT_SECRET_PASIEN", "x"),
+            ("KEYCLOAK_EVENT_SECRET_ADMIN", "x"),
+            ("KEYCLOAK_EVENT_SECRET_KORPORAT", "x"),
+            ("WORKER_VALKEY_URL", "redis://:x@127.0.0.1:16379"),
+        ];
+        let load = |extra: &[(&'static str, &'static str)]| {
+            let mut v = base.to_vec();
+            v.extend_from_slice(extra);
+            WorkerConfig::load(&EnvSource::from_pairs(v))
+        };
+        assert!(load(&[]).unwrap().corporate_recovery_cancel_url.is_none());
+        const NAME: &str = "CORPORATE_RECOVERY_CANCEL_URL";
+        let https = "https://korporat.ruang-sehat.invalid/bantuan-akses/batal";
+        let http = "http://localhost:3002/bantuan-akses/batal";
+        for env in ["staging", "production"] {
+            assert!(
+                load(&[("DEPLOY_ENV", env), (NAME, https)])
+                    .unwrap()
+                    .corporate_recovery_cancel_url
+                    .is_some()
+            );
+            let e = load(&[("DEPLOY_ENV", env), (NAME, http)]).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, NAME),
+                "{env}"
+            );
+            assert!(!e.to_string().contains("localhost"), "{e}");
+        }
+        assert!(
+            load(&[("DEPLOY_ENV", "local"), (NAME, http)])
+                .unwrap()
+                .corporate_recovery_cancel_url
+                .is_some()
+        );
+        let e = load(&[(NAME, https)]).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Missing, "DEPLOY_ENV")
+        );
+        for bad in [
+            "https://korporat.ruang-sehat.invalid/batal?t=1",
+            "https://korporat.ruang-sehat.invalid/batal#t=1",
+            "ftp://korporat.ruang-sehat.invalid/batal",
+        ] {
+            let e = load(&[("DEPLOY_ENV", "local"), (NAME, bad)]).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, NAME),
+                "{bad}"
+            );
+        }
     }
 
     // trace: review keamanan 16e605c L-3, review kode F6, KEPUTUSAN-946, -960, TD-242: worker menolak start bila flag
@@ -2090,5 +2301,86 @@ mod tests {
         .unwrap();
         assert_eq!(ok.ses_kv_path, "rs/ses/notice-worker");
         assert_eq!(ok.ses_kv_mount, "secret");
+    }
+
+    // trace: KEPUTUSAN-1321 (rekening kosong = penagihan tidak aktif), KEPUTUSAN-1322 (14 hari kalender, 1..=365),
+    // KEPUTUSAN-1324 (rekening lengkap atau tidak sama sekali; dummy nol ditolak di production; nilai tidak dicetak)
+    #[test]
+    fn corporate_billing_is_off_without_an_account_and_validated_when_set() {
+        let c = ApiConfig::load(&api_env(&[])).unwrap();
+        assert!(c.corporate_billing.account().is_none());
+        assert_eq!(c.corporate_billing.payment_term_days(), 14);
+        let empty = [
+            ("CORPORATE_BILLING_BANK_NAME", ""),
+            ("CORPORATE_BILLING_ACCOUNT_HOLDER", ""),
+            ("CORPORATE_BILLING_ACCOUNT_NUMBER", ""),
+        ];
+        assert!(
+            ApiConfig::load(&api_env(&empty))
+                .unwrap()
+                .corporate_billing
+                .account()
+                .is_none()
+        );
+        let full = [
+            ("CORPORATE_BILLING_BANK_NAME", "Bank Contoh"),
+            ("CORPORATE_BILLING_ACCOUNT_HOLDER", "PT Contoh Dummy"),
+            ("CORPORATE_BILLING_ACCOUNT_NUMBER", "0000000000"),
+            ("CORPORATE_INVOICE_PAYMENT_TERM_DAYS", "30"),
+        ];
+        let c = ApiConfig::load(&api_env(&full)).unwrap();
+        assert_eq!(
+            c.corporate_billing.account().map(|a| a.bank_name()),
+            Some("Bank Contoh")
+        );
+        assert_eq!(c.corporate_billing.payment_term_days(), 30);
+        for (drop, name) in [
+            ("CORPORATE_BILLING_BANK_NAME", "CORPORATE_BILLING_BANK_NAME"),
+            (
+                "CORPORATE_BILLING_ACCOUNT_HOLDER",
+                "CORPORATE_BILLING_ACCOUNT_HOLDER",
+            ),
+            (
+                "CORPORATE_BILLING_ACCOUNT_NUMBER",
+                "CORPORATE_BILLING_ACCOUNT_NUMBER",
+            ),
+        ] {
+            let partial: Vec<_> = full.iter().copied().filter(|(k, _)| *k != drop).collect();
+            let e = ApiConfig::load(&api_env(&partial)).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, name),
+                "{drop}"
+            );
+        }
+        let mut bad_number = full.to_vec();
+        bad_number[2] = ("CORPORATE_BILLING_ACCOUNT_NUMBER", "1234-5678-90");
+        let e = ApiConfig::load(&api_env(&bad_number)).unwrap_err();
+        assert_eq!(e.name(), "CORPORATE_BILLING_ACCOUNT_NUMBER");
+        assert!(!e.to_string().contains("1234"), "{e}");
+        for term in ["0", "366", "x"] {
+            let mut t = full.to_vec();
+            t[3] = ("CORPORATE_INVOICE_PAYMENT_TERM_DAYS", term);
+            let e = ApiConfig::load(&api_env(&t)).unwrap_err();
+            assert_eq!(e.name(), "CORPORATE_INVOICE_PAYMENT_TERM_DAYS", "{term}");
+            // Juga saat penagihan tidak aktif.
+            let e = ApiConfig::load(&api_env(&[("CORPORATE_INVOICE_PAYMENT_TERM_DAYS", term)]))
+                .unwrap_err();
+            assert_eq!(e.name(), "CORPORATE_INVOICE_PAYMENT_TERM_DAYS", "{term}");
+        }
+        let mut prod = full.to_vec();
+        prod.extend([
+            ("DEPLOY_ENV", "production"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+            ("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"),
+        ]);
+        let e = ApiConfig::load(&api_env(&prod)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "CORPORATE_BILLING_ACCOUNT_NUMBER")
+        );
     }
 }

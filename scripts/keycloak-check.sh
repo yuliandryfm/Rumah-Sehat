@@ -98,7 +98,11 @@ for f in "$COMPOSE_FILE" infra/keycloak/keycloak.conf infra/keycloak/realms/pasi
   infra/keycloak/themes/ruang-sehat-korporat/login/template.ftl infra/keycloak/themes/ruang-sehat-korporat/login/login-rs-wa-otp.ftl \
   infra/keycloak/themes/ruang-sehat-korporat/login/login-rs-wa-enroll.ftl \
   infra/keycloak/themes/ruang-sehat-korporat/email/html/rs-wa-nomor-terdaftar.ftl \
-  infra/keycloak/themes/ruang-sehat-korporat/email/text/rs-wa-nomor-terdaftar.ftl; do
+  infra/keycloak/themes/ruang-sehat-korporat/email/text/rs-wa-nomor-terdaftar.ftl \
+  infra/keycloak/themes/ruang-sehat-pasien/login/theme.properties infra/keycloak/themes/ruang-sehat-pasien/login/login-rs-wa-otp.ftl \
+  infra/keycloak/themes/ruang-sehat-pasien/login/login-rs-wa-enroll.ftl \
+  infra/keycloak/themes/ruang-sehat-pasien/email/html/rs-wa-nomor-terdaftar.ftl \
+  infra/keycloak/themes/ruang-sehat-pasien/email/text/rs-wa-nomor-terdaftar.ftl; do
   if [ ! -f "$f" ]; then
     echo "berkas tidak ada: $f" >&2
     exit 1
@@ -248,7 +252,7 @@ else
   KC_CHECK_ADMIN_PASSWORD="$(acak)"
   export KC_CHECK_ADMIN_PASSWORD
   export RS_KC_SMTP_HOST="email-relay" RS_KC_SMTP_PORT="2525" RS_KC_SMTP_FROM="noreply@uji.invalid"
-  export RS_KC_PASIEN_MOBILE_REDIRECT_URI="com.example.ruangsehat.pasien:/oauth2redirect"
+  export RS_KC_PASIEN_MOBILE_REDIRECT_URI="id.ruangsehat.pasien.dev:/oauth2redirect"
   export RS_KC_BACKOFFICE_BFF_REDIRECT_URI="http://127.0.0.1:3000/auth/callback"
   export RS_KC_PORTAL_BFF_REDIRECT_URI="http://127.0.0.1:3001/auth/callback"
   export RS_KC_KORPORAT_BFF_REDIRECT_URI="http://127.0.0.1:3002/auth/callback"
@@ -324,7 +328,7 @@ else
     k=/opt/keycloak
     [ "$(id -u)" = 1000 ] || { echo "pengguna bukan uid 1000" >&2; exit 1; }
     [ -f $k/providers/rs-wa-otp.jar ] || { echo "JAR provider tidak ada" >&2; exit 1; }
-    for d in $k/themes/ruang-sehat/login $k/themes/ruang-sehat-korporat/login; do
+    for d in $k/themes/ruang-sehat/login $k/themes/ruang-sehat-korporat/login $k/themes/ruang-sehat-pasien/login; do
       [ -d "$d" ] || { echo "tema tidak ada: $d" >&2; exit 1; }
     done
     tulis="$(find $k -path $k/data -prune -o -writable -print)"

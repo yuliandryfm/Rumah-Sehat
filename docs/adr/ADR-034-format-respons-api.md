@@ -15,7 +15,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 2. **Tanpa versi baru** (KEPUTUSAN-735, menggantikan rekomendasi `/v2` pada KEPUTUSAN-678). Format diganti di jalur yang ada; segmen `v1` di URL tetap, hanya isi responsnya berubah. `/health/*` ikut berubah, karena alasan mengecualikannya (tidak berversi) sudah tidak berlaku dan aturannya "every response". Semua konsumen di repo (BFF dan web) berubah di rangkaian yang sama, sehingga tidak ada keadaan setengah jadi yang dirilis.
 3. **Daftar.** Daftar ditulis `data.items`. Tujuh daftar berpaginasi memakai kursor: `data: { items, next_cursor, has_more }`, tanpa `page`, `per_page`, dan `total`, karena itu butuh mengubah query. Daftar tanpa paginasi hanya memuat `items`. Daftar kosong memuat `items: []`.
 4. **Galat.** Media type `application/json`. `type` dan `instance` (RFC 9457) dihapus. `correlation_id` tidak masuk isi; pelacakan lewat header `X-Correlation-Id`, yang sudah dikirim di setiap respons. `metadata.errors[]` memuat `field`, `message`, dan `code` (tambahan: layar keluhan backoffice memakainya).
-5. **Berkas.** Sukses ekspor CSV Audit Log dan gambar konten publik tetap berupa berkas; galatnya memakai format baru.
+5. **Berkas.** Sukses ekspor CSV Audit Log, gambar konten publik, dan PDF invoice B2B HR (`GET /v1/corporate/invoices/{b2b_invoice_id}/document`, CR-047 Paket 5b, KEPUTUSAN-1370, pengecualian disetujui `[USER]` terminal 2026-12-06, KEPUTUSAN-1376) tetap berupa berkas; galatnya memakai format baru.
 6. **Bahasa.** `metadata.message` berbahasa Indonesia, sama untuk setiap kemunculan kode.
 7. **405** tetap dijawab 404 (KU-03).
 8. **Kode `rc`** adalah daftar di bawah, didefinisikan satu kali sebagai konstanta. Satu kode tidak dipakai untuk arti berbeda. Kode 409 tetap terpisah per kasus, karena layar web memilih teks dari kode.
@@ -41,6 +41,9 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3101`–`3106` baru | Akun dan HR, urutan sama | `4090101`–`4090106` |
 | `3110`–`3116` baru | Registrasi dan dokumen korporat, urutan sama | `4090110`–`4090116` |
 | `3117`–`3120` baru | Pemulihan akses HR korporat (A32-T13b), urutan sama | `4090117`–`4090120` |
+| `3121`–`3125` baru | Pesanan dan invoice korporat (CR-047 Paket 3, 5a, dan 5b): peserta melebihi maksimal, tarif pajak belum diatur, ringkasan berubah, penagihan korporat belum aktif, invoice pengganti untuk perusahaan yang sudah dihapus; urutan sama | `4090121`–`4090125` |
+| `3126`–`3127` baru | Peserta perusahaan (CR-051 P1, US-1918): data sama dengan peserta lain di perusahaan yang sama, data peserta sudah diubah (versi berbeda); urutan sama | `4090126`–`4090127` |
+| `3128`–`3129` baru | Grup peserta perusahaan (CR-051 P3, US-1919): nama grup sama dengan grup lain di perusahaan yang sama, grup sudah diubah (versi berbeda); urutan sama | `4090128`–`4090129` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |

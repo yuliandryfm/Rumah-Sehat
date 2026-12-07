@@ -49,7 +49,7 @@ describe("Beranda dalam kerangka member area: aksesibilitas", () => {
     ["dokumen belum lengkap", ok({ jenis: "dokumen", ringkasan: ringkasan({ documents: dok(true, false, false) }) }), "heading"],
     ["galat 503", gagal(503), "alert"],
     ["galat 403", gagal(403), "alert"],
-  ] as const)("%s: tanpa pelanggaran; item menu 'segera hadir' bukan tautan dan tidak fokusable", async (_n, muat, tunggu) => {
+  ] as const)("%s: tanpa pelanggaran; semua item menu tautan (tanpa 'segera hadir' sejak CR-051 P2)", async (_n, muat, tunggu) => {
     const { container } = render(
       <KerangkaKorporat csrfToken="t">
         <Beranda csrfToken="t" klien={klien(muat)} />
@@ -58,12 +58,7 @@ describe("Beranda dalam kerangka member area: aksesibilitas", () => {
     if (tunggu === "heading") await screen.findByRole("heading", { level: 2 });
     else await screen.findByRole("alert");
     expect(await pelanggaranA11y(container)).toEqual([]);
-    const nonaktif = container.querySelectorAll("nav .kp-nonaktif");
-    expect(nonaktif).toHaveLength(2);
-    for (const el of nonaktif) {
-      expect(el.querySelector("a")).toBeNull();
-      expect(el.hasAttribute("tabindex")).toBe(false);
-      expect(el.textContent).toContain("segera hadir");
-    }
+    expect(container.querySelectorAll("nav .kp-nonaktif")).toHaveLength(0);
+    expect(container.querySelectorAll('nav[aria-label="Menu"] a')).toHaveLength(5);
   });
 });

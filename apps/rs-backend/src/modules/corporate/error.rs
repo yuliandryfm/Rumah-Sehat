@@ -44,6 +44,30 @@ pub enum CorporateError {
     ResubmissionIncomplete,
     /// Persetujuan atas pengajuan yang NIB-nya sudah dipakai perusahaan Aktif lain (409 `3116`, CR-035).
     NibInUseByActive,
+    /// Pesanan korporat: jumlah peserta melebihi maksimal paket (409 `3121`, KEPUTUSAN-1143, TD-342).
+    OrderAboveMaximum,
+    /// Pesanan korporat: tarif PPN belum diatur Keuangan (409 `3122`, KEPUTUSAN-1142, TD-342).
+    OrderTaxRateNotSet,
+    /// Pesanan korporat: harga, tarif, atau ketersediaan berubah sejak ringkasan (409 `3123`, US-1906 AC4).
+    OrderQuoteChanged,
+    /// `quote_id` sudah dipakai untuk pesanan dengan isian berbeda atau perusahaan lain (409 `3006`, KU-05).
+    IdempotencyConflict,
+    /// Penagihan korporat belum aktif: rekening tujuan invoice belum dikonfigurasi (409 `3124`, KEPUTUSAN-1321).
+    BillingInactive,
+    /// Invoice pengganti untuk perusahaan yang sudah dihapus lunak (409 `3125`, TD-443, KEPUTUSAN-1373).
+    InvoiceCompanyDeleted,
+    /// Peserta perusahaan: email, nomor HP, atau nomor induk karyawan sudah dipakai peserta aktif lain di perusahaan yang
+    /// sama (409 `3126`, US-1918 AC5, KEPUTUSAN-1420); galat per field tanpa isi peserta lain.
+    ParticipantDuplicate(Vec<FieldError>),
+    /// Peserta perusahaan sudah diubah sejak dibuka (409 `3127`, US-1918 AC9, KEPUTUSAN-1426, KEPUTUSAN-1450).
+    ParticipantVersionConflict,
+    /// Grup peserta: nama sama (tanpa beda huruf) dengan grup aktif lain di perusahaan yang sama (409 `3128`, US-1919
+    /// AC3, KEPUTUSAN-1424); galat per field `name`.
+    ParticipantGroupNameDuplicate(Vec<FieldError>),
+    /// Grup peserta sudah diubah sejak dibuka (409 `3129`, US-1919 AC4, KEPUTUSAN-1504).
+    ParticipantGroupVersionConflict,
+    /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
+    StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
     RateLimited,
     /// Galat berkas dari modul `platform`.
@@ -75,6 +99,17 @@ impl fmt::Display for CorporateError {
                 f.write_str("dokumen belum lengkap untuk pengajuan ulang")
             }
             Self::NibInUseByActive => f.write_str("NIB dipakai perusahaan Aktif lain"),
+            Self::OrderAboveMaximum => f.write_str("jumlah peserta melebihi maksimal paket"),
+            Self::OrderTaxRateNotSet => f.write_str("tarif pajak belum diatur"),
+            Self::OrderQuoteChanged => f.write_str("ringkasan pesanan berubah"),
+            Self::IdempotencyConflict => f.write_str("quote_id dipakai dengan isi berbeda"),
+            Self::BillingInactive => f.write_str("penagihan korporat belum aktif"),
+            Self::InvoiceCompanyDeleted => f.write_str("perusahaan invoice sudah dihapus"),
+            Self::ParticipantDuplicate(_) => f.write_str("data peserta duplikat"),
+            Self::ParticipantVersionConflict => f.write_str("data peserta sudah diubah"),
+            Self::ParticipantGroupNameDuplicate(_) => f.write_str("nama grup peserta duplikat"),
+            Self::ParticipantGroupVersionConflict => f.write_str("grup peserta sudah diubah"),
+            Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
             Self::Database => f.write_str("database tidak tersedia"),
@@ -104,6 +139,21 @@ impl ApiError for CorporateError {
             Self::NotResubmittable => codes::STATUS_CONFLICT,
             Self::ResubmissionIncomplete => codes::RESUBMISSION_DOCUMENTS_INCOMPLETE,
             Self::NibInUseByActive => codes::NIB_IN_USE_BY_ACTIVE,
+            Self::OrderAboveMaximum => codes::CORPORATE_ORDER_ABOVE_MAXIMUM,
+            Self::OrderTaxRateNotSet => codes::CORPORATE_ORDER_TAX_RATE_NOT_SET,
+            Self::OrderQuoteChanged => codes::CORPORATE_ORDER_QUOTE_CHANGED,
+            Self::IdempotencyConflict => codes::IDEMPOTENCY_KEY_REUSED,
+            Self::BillingInactive => codes::CORPORATE_BILLING_INACTIVE,
+            Self::InvoiceCompanyDeleted => codes::CORPORATE_INVOICE_COMPANY_DELETED,
+            Self::ParticipantDuplicate(_) => codes::CORPORATE_PARTICIPANT_DUPLICATE,
+            Self::ParticipantVersionConflict => codes::CORPORATE_PARTICIPANT_VERSION_CONFLICT,
+            Self::ParticipantGroupNameDuplicate(_) => {
+                codes::CORPORATE_PARTICIPANT_GROUP_NAME_DUPLICATE
+            }
+            Self::ParticipantGroupVersionConflict => {
+                codes::CORPORATE_PARTICIPANT_GROUP_VERSION_CONFLICT
+            }
+            Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
             Self::Database => codes::UNAVAILABLE,
@@ -113,7 +163,9 @@ impl ApiError for CorporateError {
 
     fn field_errors(&self) -> &[FieldError] {
         match self {
-            Self::Validation(e) => e,
+            Self::Validation(e)
+            | Self::ParticipantDuplicate(e)
+            | Self::ParticipantGroupNameDuplicate(e) => e,
             Self::File(e) => e.field_errors(),
             _ => &[],
         }
@@ -143,6 +195,20 @@ mod tests {
             (CorporateError::NotResubmittable, "3005"),
             (CorporateError::ResubmissionIncomplete, "3115"),
             (CorporateError::NibInUseByActive, "3116"),
+            (CorporateError::OrderAboveMaximum, "3121"),
+            (CorporateError::OrderTaxRateNotSet, "3122"),
+            (CorporateError::OrderQuoteChanged, "3123"),
+            (CorporateError::IdempotencyConflict, "3006"),
+            (CorporateError::BillingInactive, "3124"),
+            (CorporateError::InvoiceCompanyDeleted, "3125"),
+            (CorporateError::ParticipantDuplicate(vec![]), "3126"),
+            (CorporateError::ParticipantVersionConflict, "3127"),
+            (
+                CorporateError::ParticipantGroupNameDuplicate(vec![]),
+                "3128",
+            ),
+            (CorporateError::ParticipantGroupVersionConflict, "3129"),
+            (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),
             (CorporateError::Database, "9003"),

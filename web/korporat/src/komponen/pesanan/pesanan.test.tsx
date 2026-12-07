@@ -12,7 +12,15 @@ import {
   type KlienPesanan,
   type RingkasanPesanan,
 } from "../../lib/pesanan/klien.ts";
-import { LABEL_STATUS_PESANAN, labelLokasi, labelStatusPesanan, rutePesanan } from "../../lib/pesanan/model.ts";
+import { formatRupiah } from "../../lib/katalog/model.ts";
+import {
+  LABEL_STATUS_PESANAN,
+  formatTanggal,
+  labelLokasi,
+  labelStatusInvoice,
+  labelStatusPesanan,
+  rutePesanan,
+} from "../../lib/pesanan/model.ts";
 import { DaftarPesanan } from "./DaftarPesanan.tsx";
 import { DetailPesanan } from "./DetailPesanan.tsx";
 
@@ -62,7 +70,13 @@ const halaman = (items: readonly RingkasanPesanan[], nextCursor: string | null =
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
-const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({ daftar: tidakDipakai, detail: tidakDipakai, ...o });
+const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({
+  daftar: tidakDipakai,
+  detail: tidakDipakai,
+  ringkas: tidakDipakai,
+  konfirmasi: tidakDipakai,
+  ...o,
+});
 
 const json = (status: number, badan: unknown) =>
   Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));
@@ -134,18 +148,25 @@ describe("DaftarPesanan", () => {
       />,
     );
     const tabel = await screen.findByRole("table", { name: "Pesanan perusahaan Anda, terbaru di atas" });
+    // Paket dan rekanan satu sel dua baris (mockup yang disetujui user 2026-12-07, audit desain korporat #8).
     expect(within(tabel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Paket",
-      "Rekanan",
+      "Paket dan rekanan",
       "Lokasi",
       "Jumlah peserta",
       "Status pesanan",
+      "Buka detail",
     ]);
     const baris = within(tabel).getAllByRole("row").slice(1);
     expect(baris.map((b) => within(b).getAllByRole("cell").map((c) => c.textContent))).toEqual([
-      ["Paket MCU dasar", "Klinik Sehat Sentosa", "Di rekanan", "25 orang", "!Menunggu pembayaran"],
-      ["Vaksin influenza", "Klinik Sehat Sentosa", "On-site (di kantor perusahaan)", "40 orang", "●Terjadwal"],
+      ["Paket MCU dasarKlinik Sehat Sentosa", "Di rekanan", "25 orang", "!Menunggu pembayaran", ""],
+      ["Vaksin influenzaKlinik Sehat Sentosa", "On-site (di kantor perusahaan)", "40 orang", "●Terjadwal", ""],
     ]);
+    // Seluruh baris dapat diklik ke detail (permintaan user 2026-12-07 02:06 UTC); tautan nama paket tetap jalur keyboard.
+    for (const b of baris) expect(b.className).toContain("rs-dt__baris-klik");
+    expect(within(tabel).getByRole("link", { name: "Paket MCU dasar" }).hasAttribute("data-row-link")).toBe(true);
+    expect(within(tabel).getAllByRole("link")).toHaveLength(2);
+    expect(within(tabel).getAllByText("Klinik Sehat Sentosa").map((e) => e.className)).toEqual(["rs-dt__sub", "rs-dt__sub"]);
+    expect(within(tabel).getByRole("columnheader", { name: "Jumlah peserta" }).className).toBe("rs-dt__num");
     expect(within(tabel).getByRole("link", { name: "Paket MCU dasar" }).getAttribute("href")).toBe(`/pesanan/${ID}`);
     expect(document.body.textContent).not.toMatch(/Rp|margin|harga/i);
     expect(screen.queryByRole("button", { name: "Muat lebih banyak" })).toBeNull();
@@ -155,6 +176,15 @@ describe("DaftarPesanan", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Belum ada pesanan" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Lihat katalog" }).getAttribute("href")).toBe("/katalog");
     expect(screen.queryByRole("table")).toBeNull();
+  });
+  test("tombol 'Buat pesanan' ke katalog tampil saat daftar berisi maupun kosong", async () => {
+    const isi = render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([ringkasan()])) })} />);
+    await screen.findByRole("table");
+    expect(screen.getByRole("link", { name: "Buat pesanan" }).getAttribute("href")).toBe("/katalog");
+    isi.unmount();
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([])) })} />);
+    await screen.findByRole("heading", { level: 2, name: "Belum ada pesanan" });
+    expect(screen.getByRole("link", { name: "Buat pesanan" }).getAttribute("href")).toBe("/katalog");
   });
   test("halaman berikutnya dimuat dengan cursor dan digabung; tombol hilang saat habis", async () => {
     const daftar = vi.fn((cursor?: string) =>
@@ -230,8 +260,37 @@ describe("DetailPesanan", () => {
     ]);
     expect(langkah[1]?.getAttribute("aria-current")).toBe("step");
     expect(langkah[0]?.getAttribute("aria-current")).toBeNull();
-    expect(screen.getByRole("link", { name: "Kembali ke daftar pesanan" }).getAttribute("href")).toBe("/pesanan");
+    // Jalan kembali lewat jejak halaman di kepala (tinjauan visual 2026-12-07), bukan tautan "Kembali" kedua.
+    expect(screen.queryByRole("link", { name: "Kembali ke daftar pesanan" })).toBeNull();
     expect(document.body.textContent).not.toMatch(/Rp|margin|harga/i);
+  });
+  // trace: US-1906 AC2 (setiap pesanan terkonfirmasi punya invoice), US-1909, UP-80 (nama status invoice)
+  test("invoice yang berlaku tampil dengan nomor, status UP-80, tanggal terbit, jatuh tempo, dan total", async () => {
+    const invoice = {
+      b2b_invoice_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
+      invoice_number: "IV-261206-7K3M9Q",
+      status: "overdue" as const,
+      issue_date: "2026-12-06",
+      due_date: "2026-12-20",
+      total_idr: 3_052_500,
+    };
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ invoice })) })} />);
+    expect(await screen.findByRole("heading", { level: 2, name: "Invoice" })).toBeTruthy();
+    expect(screen.getByText("IV-261206-7K3M9Q")).toBeTruthy();
+    expect(screen.getByText("Lewat jatuh tempo", { selector: ".rs-badge span" })).toBeTruthy();
+    expect(screen.getByText("6 Desember 2026")).toBeTruthy();
+    expect(screen.getByText("20 Desember 2026")).toBeTruthy();
+    expect(screen.getByText(formatRupiah(3_052_500))).toBeTruthy();
+  });
+  test("tanpa invoice (null) bagian invoice tidak tampil; status invoice tidak dikenal tampil netral", async () => {
+    const { unmount } = render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ invoice: null })) })} />);
+    await screen.findByRole("heading", { level: 1, name: "Paket MCU dasar" });
+    expect(screen.queryByRole("heading", { level: 2, name: "Invoice" })).toBeNull();
+    unmount();
+    expect(labelStatusInvoice("disputed")).toEqual({ label: "Status belum diketahui", tone: "neutral" });
+    expect(labelStatusInvoice("cancelled").label).toBe("Dibatalkan");
+    expect(formatTanggal("2027-03-01")).toBe("1 Maret 2027");
+    expect(formatTanggal("2027-13-01")).toBe("2027-13-01");
   });
   test("lokasi di rekanan tidak menampilkan alamat on-site", async () => {
     render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ onsite_address: "Alamat lama" })) })} />);

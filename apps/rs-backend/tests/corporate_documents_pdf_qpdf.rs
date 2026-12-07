@@ -412,6 +412,60 @@ async fn encrypted_damaged_and_non_pdf_inputs_are_rejected() {
     assert_eq!(verdict(b"").await, PdfVerdict::Unreadable);
 }
 
+// trace: CR-047 Paket 5b (US-1909 AC3, KEPUTUSAN-1370): keluaran penulis PDF `crates/pdf-text` (dipakai PDF invoice B2B)
+// lolos `qpdf --check` tanpa peringatan (struktur, xref, panjang stream) dan dinilai aman oleh pemeriksa produksi;
+// fakta struktur PDF divalidasi empiris dengan qpdf asli, bukan dari ingatan.
+#[tokio::test]
+#[ignore = "butuh biner qpdf 12.4.2 (RS_TEST_QPDF); lihat dokumentasi berkas"]
+async fn pdf_text_writer_output_passes_qpdf_check() {
+    use pdf_text::{Document, Font, PAGE_HEIGHT, Page};
+    let mut doc = Document::new();
+    for n in 0..2u16 {
+        let mut p = Page::new();
+        p.text(
+            40,
+            PAGE_HEIGHT - 60,
+            18,
+            Font::Bold,
+            &format!("Invoice halaman {}", n + 1),
+        );
+        p.text(
+            40,
+            PAGE_HEIGHT - 90,
+            10,
+            Font::Regular,
+            r"Kurung (buka) dan tutup), garis miring \ dan teks \(lolos\)",
+        );
+        p.text(
+            40,
+            PAGE_HEIGHT - 110,
+            10,
+            Font::Regular,
+            "Latin-1: Rp1.000 é ü ° ; di luar Latin-1: 漢字 😀 “kutip” – …",
+        );
+        p.line(40, PAGE_HEIGHT - 120, 555, PAGE_HEIGHT - 120);
+        doc.push(p);
+    }
+    let bytes = doc.to_bytes();
+    let path = scratch("pdf-text.pdf", &bytes);
+    let out = Command::new(qpdf_path())
+        .arg("--check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // Kode keluar 0 = tanpa galat DAN tanpa peringatan (3 = peringatan, mis. xref dipulihkan).
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("No syntax or stream encoding errors found"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("PDF Version: 1.4"), "{stdout}");
+    let _ = std::fs::remove_file(path);
+    assert_eq!(verdict(&bytes).await, PdfVerdict::Safe);
+}
+
 #[tokio::test]
 #[ignore = "butuh biner qpdf 12.4.2 dan Docker; lihat dokumentasi berkas"]
 async fn real_qpdf_in_the_full_upload_flow() {

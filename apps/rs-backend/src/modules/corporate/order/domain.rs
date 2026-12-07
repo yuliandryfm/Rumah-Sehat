@@ -56,6 +56,14 @@ pub(in crate::modules::corporate) enum LocationKind {
 }
 
 impl LocationKind {
+    /// Kode di database.
+    pub(in crate::modules::corporate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Onsite => "onsite",
+            Self::PartnerSite => "partner_site",
+        }
+    }
+
     /// Mengurai kode database; kode tidak dikenal = `None`.
     pub(in crate::modules::corporate) fn parse(code: &str) -> Option<Self> {
         match code {
@@ -150,6 +158,9 @@ mod tests {
             Some(LocationKind::PartnerSite)
         );
         assert_eq!(LocationKind::parse("online"), None);
+        for l in [LocationKind::Onsite, LocationKind::PartnerSite] {
+            assert_eq!(LocationKind::parse(l.as_str()), Some(l));
+        }
     }
 
     // trace: US-1906 AC2, US-1910 AC2/AC6/AC7, US-1911 AC1 (PT-63 [TIDAK DIKETAHUI]); KEPUTUSAN-1164

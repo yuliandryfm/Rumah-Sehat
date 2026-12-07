@@ -102,7 +102,7 @@ struct DecryptData {
 }
 
 /// Mengurai versi KEK dari awalan ciphertext Transit `vault:v<N>:`.
-fn wrapped_version(wrapped: &str) -> Option<u32> {
+pub(crate) fn wrapped_version(wrapped: &str) -> Option<u32> {
     let rest = wrapped.strip_prefix("vault:v")?;
     let (digits, payload) = rest.split_once(':')?;
     if digits.is_empty() || payload.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {

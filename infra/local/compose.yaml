@@ -245,6 +245,34 @@ services:
       timeout: 5s
       retries: 20
 
+  # Kunci Transit lokal yang diperiksa proses `api` saat start (lihat infra/openbao/README.md): `rs-dek-kek` (KEK DEK,
+  # skema fisik §7.3) dan kunci turunan `idp-phone` (CR-048 B48-T5, KEPUTUSAN-1351). Idempoten: kunci yang sudah ada
+  # tidak ditulis ulang. OpenBao dev in-memory: setelah OpenBao di-restart, jalankan `up` lagi. Tanpa nilai rahasia.
+  openbao-siapkan:
+    <<: *openbao
+    restart: "no"
+    user: "1000:1000"
+    depends_on:
+      openbao:
+        condition: service_healthy
+    network_mode: "service:openbao"
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+      BAO_TOKEN: ${BAO_DEV_ROOT_TOKEN:?isi di infra/local/.env}
+      HOME: /tmp
+    healthcheck:
+      disable: true
+    entrypoint:
+      - sh
+      - -euc
+      - >-
+        bao secrets list -format=json | grep -q '"transit/"' || bao secrets enable transit >/dev/null;
+        bao read transit/keys/rs-dek-kek >/dev/null 2>&1 ||
+        bao write -f transit/keys/rs-dek-kek type=aes256-gcm96 >/dev/null;
+        bao read transit/keys/idp-phone >/dev/null 2>&1 ||
+        bao write -f transit/keys/idp-phone type=aes256-gcm96 derived=true >/dev/null;
+        echo "openbao-siapkan: kunci Transit rs-dek-kek dan idp-phone siap"
+
   # --- otp-relay lokal (TD-200; ADR-032 butir 3-4; KEPUTUSAN-866-870) ---
   # Pola sama dengan harness scripts/keycloak-check.sh mode ephemeral: biner `rs-backend` hasil `cargo build` di host
   # dijalankan di image postgres yang sudah dipin (glibc >= 2.38; tidak ada image rs-backend sampai EN-15/TD-171),

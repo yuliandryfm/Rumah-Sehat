@@ -27,3 +27,11 @@ path "secret/data/rs/keycloak/pasien/idp-worker" {
 path "secret/data/rs/ses/notice-worker" {
   capabilities = ["read"]
 }
+
+# CR-048 B48-T5 (ADR-032 butir 12 bagian 1, KEPUTUSAN-1351): worker IdP membuka nomor WhatsApp penyangga
+# pendaftaran (`app.idp_phone_pending`) saat `idp_create_user` lalu menulisnya ke atribut `rs_wa_phone_pending`.
+# Worker HANYA `decrypt` kunci `idp-phone`; `encrypt` milik `rs-api.hcl`. Context = ID niat, jadi ciphertext yang
+# dipindah ke baris niat lain tidak terbuka. Pengecualian ADR-013 menunggu review keamanan gate (TD-461).
+path "transit/decrypt/idp-phone" {
+  capabilities = ["update"]
+}

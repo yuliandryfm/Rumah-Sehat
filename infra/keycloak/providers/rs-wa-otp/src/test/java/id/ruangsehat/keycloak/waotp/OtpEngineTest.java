@@ -134,6 +134,19 @@ class OtpEngineTest {
         assertEquals(OtpEngine.Verify.NO_CHALLENGE, e.verify(reset, notes, CODE, T0));
     }
 
+    // trace: CR-048 B48-T2 (KEPUTUSAN-1340): realm pasien dilayani dan realm ikut MAC; tantangan satu realm tidak lolos
+    // di realm lain walau akun, nomor, dan kode sama
+    @Test
+    void pasienRealmIsServedAndMacIsBoundToRealm() {
+        OtpEngine e = engine("local");
+        OtpEngine.Subject pasien = new OtpEngine.Subject("pasien", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN);
+        assertInstanceOf(OtpEngine.Sent.class, e.send(pasien, notes, SESSION, TAB, T0));
+        assertEquals("pasien", relay.requests.get(0).realm());
+        OtpEngine.Subject korporat = new OtpEngine.Subject("korporat", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN);
+        assertEquals(OtpEngine.Verify.WRONG, e.verify(korporat, notes, CODE, T0));
+        assertEquals(OtpEngine.Verify.SUCCESS, e.verify(pasien, notes, CODE, T0));
+    }
+
     @Test
     void macFromOtherKeyFails() {
         relay.key = Fixtures.PREV_KEY;
@@ -353,7 +366,12 @@ class OtpEngineTest {
     void invalidSubjectNeverCallsRelay() {
         OtpEngine e = engine("local");
         for (OtpEngine.Subject s : new OtpEngine.Subject[] {
-            new OtpEngine.Subject("pasien", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
+            // B48-T2: hanya korporat dan pasien yang dilayani; admin (TD-450), realm lain, dan bentuk lain ditolak.
+            new OtpEngine.Subject("admin", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
+            new OtpEngine.Subject("nakes", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
+            new OtpEngine.Subject("master", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
+            new OtpEngine.Subject("Pasien", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
+            new OtpEngine.Subject(null, Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
             new OtpEngine.Subject("korporat", Fixtures.ACCOUNT.toUpperCase(java.util.Locale.ROOT), Fixtures.PHONE, Purpose.LOGIN),
             new OtpEngine.Subject("korporat", Fixtures.ACCOUNT, null, Purpose.LOGIN),
             new OtpEngine.Subject("korporat", Fixtures.ACCOUNT, "081234567890", Purpose.LOGIN),

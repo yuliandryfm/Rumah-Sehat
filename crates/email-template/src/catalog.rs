@@ -24,7 +24,27 @@ pub fn identity_decision(approved: bool) -> Notification {
     }
 }
 
+/// Label tombol email HR korporat; tujuannya `Branding::app_link` pekerja email korporat (member area web).
+pub const CORPORATE_BUTTON_LABEL: &str = "Buka member area korporat";
+
+/// Invoice pesanan korporat terbit (US-1909 AC7, US-1906 AC2; kejadian `corporate_invoice_issued`). Email tanpa
+/// lampiran dan tanpa nominal, jatuh tempo, atau rekening tujuan: semuanya dibaca HR di member area (US-1909 AC3,
+/// AC7; ancaman B2B-03). Teks DRAF netral untuk pengembangan; wajib diganti teks yang disetujui user sebelum
+/// production (TD-420).
+pub fn corporate_invoice_issued() -> Notification {
+    Notification::with_button(
+        "Invoice pesanan layanan korporat sudah terbit",
+        "Invoice pesanan sudah terbit",
+        "Invoice untuk pesanan layanan perusahaan Anda sudah terbit. Rincian tagihan dan cara pembayarannya dapat dilihat di member area korporat Ruang Sehat.",
+        CORPORATE_BUTTON_LABEL,
+    )
+}
+
 /// Seluruh templat katalog (untuk test lintas templat).
 pub fn all() -> Vec<Notification> {
-    vec![identity_decision(true), identity_decision(false)]
+    vec![
+        identity_decision(true),
+        identity_decision(false),
+        corporate_invoice_issued(),
+    ]
 }

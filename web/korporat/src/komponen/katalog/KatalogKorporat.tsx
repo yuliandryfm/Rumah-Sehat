@@ -1,10 +1,13 @@
 "use client";
 
-import { Alert, Skeleton } from "@rs/ui";
+import { Alert, EmptyState, PageHeader, Skeleton } from "@rs/ui";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienKatalog, type ButirKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
-import { formatRupiah, kelompokkan, teksLokasi, teksPeserta } from "../../lib/katalog/model.ts";
+import { kelompokkan } from "../../lib/katalog/model.ts";
+import { ruteBuatPesanan } from "../../lib/pesanan/model.ts";
+import { KartuPaket } from "./KartuPaket.tsx";
 
 export interface KatalogKorporatProps {
   readonly csrfToken: string;
@@ -14,7 +17,8 @@ export interface KatalogKorporatProps {
 }
 
 /**
- * Katalog layanan korporat (US-1905, wireframe K01): paket per jenis dan rekanan pelaksana dengan isi paket,
+ * Katalog layanan korporat (US-1905, wireframe K01): paket per jenis sebagai kartu gaya OTA ({@link KartuPaket}, permintaan
+ * user 2026-12-07) dengan rekanan pelaksana dengan isi paket,
  * lokasi, dan harga satu angka per peserta (KEPUTUSAN-736, mengganti KEPUTUSAN-575). Harga dihitung server (AB-80) dan tidak pernah dihitung ulang di
  * layar; margin dan harga rekanan tidak ada di data (AB-13). Pajak tampil terpisah di ringkasan pesanan
  * (US-1906), bukan di sini. Paket yang dihapus dan rekanan yang tidak aktif tidak dikirim server, jadi tidak
@@ -37,48 +41,47 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
 
   const kelompok = butir === null ? [] : kelompokkan(butir);
   return (
-    <>
-      <div className="kp-baris">
-        <h1>Katalog layanan</h1>
-      </div>
-      <p className="kp-kecil">
-        Harga per peserta dalam Rupiah. Pesanan dengan peserta kurang dari minimum ditagih sebanyak peserta minimum. Pajak
-        ditampilkan terpisah di ringkasan pesanan.
-      </p>
+    <section aria-labelledby="judul-katalog" className="kp-halaman">
+      <PageHeader
+        title="Katalog layanan"
+        titleId="judul-katalog"
+        description="Harga per peserta dalam Rupiah. Pesanan dengan peserta kurang dari minimum ditagih sebanyak peserta minimum. Pajak ditampilkan terpisah di ringkasan pesanan."
+      />
       {galat === null ? null : <Alert variant="danger" title="Katalog tidak dapat dimuat">{galat.pesan}</Alert>}
       {butir === null && galat === null ? <Skeleton lines={4} /> : null}
-      {butir !== null && kelompok.length === 0 ? (
-        <Alert variant="info" title="Belum ada paket yang tersedia">
-          Paket akan tampil di sini setelah layanan dan harganya siap.
-        </Alert>
+      {butir !== null && galat === null && kelompok.length === 0 ? (
+        <div className="kp-panel">
+          <EmptyState
+            title="Belum ada paket yang tersedia"
+            icon="storefront"
+            description="Paket akan tampil di sini setelah layanan dan harganya siap."
+          />
+        </div>
       ) : null}
       {kelompok.map((k) => (
-        <section key={k.kunci} aria-labelledby={`jenis-${k.kunci}`} className="kp-tabel-bungkus">
-          <table className="kp-tabel">
-            <caption id={`jenis-${k.kunci}`}>{k.label}</caption>
-            <thead>
-              <tr>
-                <th scope="col">Paket</th>
-                <th scope="col">Isi paket</th>
-                <th scope="col">Rekanan dan lokasi</th>
-                <th scope="col">Harga per peserta</th>
-                <th scope="col">Kapasitas</th>
-              </tr>
-            </thead>
-            <tbody>
-              {k.butir.map((b) => (
-                <tr key={b.catalog_item_id}>
-                  <td>{b.service_name}</td>
-                  <td>{b.service_description ?? "-"}</td>
-                  <td>{teksLokasi(b)}</td>
-                  <td>{formatRupiah(b.unit_price_idr)}</td>
-                  <td>{teksPeserta(b)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <section key={k.kunci} aria-labelledby={`jenis-${k.kunci}`} className="kp-kelompok">
+          <h2 id={`jenis-${k.kunci}`}>{k.label}</h2>
+          <ul className="kp-grid-paket">
+            {k.butir.map((b) => (
+              <li key={b.catalog_item_id}>
+                <KartuPaket
+                  butir={b}
+                  aksi={
+                    <Link
+                      className="rs-btn rs-btn--primary kp-kartu-paket__aksi"
+                      href={ruteBuatPesanan(b.catalog_item_id)}
+                      prefetch={false}
+                      aria-label={`Pilih paket ${b.service_name} di ${b.partner_name}`}
+                    >
+                      Pilih paket
+                    </Link>
+                  }
+                />
+              </li>
+            ))}
+          </ul>
         </section>
       ))}
-    </>
+    </section>
   );
 }

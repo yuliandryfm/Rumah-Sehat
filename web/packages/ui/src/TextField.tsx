@@ -12,6 +12,11 @@ export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElemen
    * (SC 3.3.1). Ada nilai berarti isian galat.
    */
   error?: string;
+  /**
+   * Tandai isian galat tanpa pesan sendiri, untuk galat gabungan yang pesannya tampil di isian lain (mis. "isi email
+   * atau nomor HP"). Hubungkan ke pesan itu lewat `aria-describedby`, yang digabung dengan hint dan galat isian ini.
+   */
+  invalid?: boolean;
 }
 
 /**
@@ -19,13 +24,24 @@ export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElemen
  * ikon "!" dan teks (bukan warna saja, A1), dan dihubungkan ke isian lewat `aria-describedby`.
  * Paste tidak pernah diblokir (A14).
  */
-export function TextField({ label, hint, error, className, disabled, ...sisa }: TextFieldProps) {
+export function TextField({
+  label,
+  hint,
+  error,
+  invalid,
+  className,
+  disabled,
+  "aria-describedby": describedByLuar,
+  ...sisa
+}: TextFieldProps) {
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
   const hasError = error !== undefined && error.length > 0;
   const hasHint = hint !== undefined && hint.length > 0;
-  const describedBy = [hasHint ? hintId : undefined, hasError ? errorId : undefined].filter(Boolean).join(" ");
+  const describedBy = [hasHint ? hintId : undefined, hasError ? errorId : undefined, describedByLuar]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div className={cx("rs-field", className)}>
       <label className="rs-field__label" htmlFor={id}>
@@ -36,7 +52,7 @@ export function TextField({ label, hint, error, className, disabled, ...sisa }: 
         id={id}
         className="rs-field__input"
         disabled={disabled === true}
-        aria-invalid={hasError ? true : undefined}
+        aria-invalid={hasError || invalid === true ? true : undefined}
         aria-describedby={describedBy.length > 0 ? describedBy : undefined}
       />
       {hasHint ? (

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from, deleted_at, delete_reason) SELECT $1, o.partner_id, 'percent', 1000, now(), now(), 'fixture isolasi' FROM app.corporate_order o WHERE o.id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "50006b3546a926ac431cb0a4368c69b0fae3fe143c7db6b48dd6e62a8289fa78"
+}

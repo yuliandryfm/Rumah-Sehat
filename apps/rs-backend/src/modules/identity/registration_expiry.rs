@@ -9,8 +9,8 @@
 //! - Pengguna Keycloak SUDAH dibuat (niat `create_user` berhasil): penyapu HANYA mencatat niat `delete_orphan`
 //!   tujuan `registration_expiry` (asal: niat `create_user` itu). Akun aplikasi TETAP hidup dan emailnya tetap
 //!   terpakai sampai worker IdP selesai. Worker memeriksa keadaan Keycloak: pengguna yang sudah menyelesaikan login
-//!   pertama (kredensial OTP ada: TOTP dibuat pada login pertama, US-101 AC5) TIDAK dihapus, akunnya diaktivasi
-//!   (balapan dengan pembaca event login); selain itu pengguna dihapus berdasarkan atribut niat, dan hanya sesudah
+//!   pertama atau aktivasi (kredensial OTP akun lama, atau nomor WhatsApp terverifikasi, CR-048 B48-T3) TIDAK
+//!   dihapus, akunnya diaktivasi (balapan dengan pembaca event login); selain itu pengguna dihapus berdasarkan atribut niat, dan hanya sesudah
 //!   itu akun, `patient`, dan penerima layanannya dihapus lunak di transaksi hasil yang sama
 //!   ([`finalize_expired`]). Dengan begitu email tidak pernah bebas selagi pengguna Keycloak masih ada, sehingga
 //!   pendaftaran ulang tidak bisa bertabrakan dengan penghapusan yang masih antre atau diulang.

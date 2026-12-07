@@ -172,3 +172,72 @@ async fn notice_ses_key_is_readable_by_the_worker_only_and_never_shares_the_rela
     );
     assert!(!out.status.success());
 }
+
+// trace: CR-048 B48-T5, ADR-032 butir 12 bagian 1, KEPUTUSAN-1351: kunci `idp-phone` api hanya `encrypt`, worker hanya
+// `decrypt`, context = ID niat (policy sungguhan dari repo).
+#[tokio::test]
+async fn phone_buffer_key_api_only_encrypts_and_worker_only_decrypts_bound_to_the_intent() {
+    use rs_backend::modules::identity::api::{
+        PhoneCryptoError, PhoneOpener, PhoneSealer, SealedPhone, TransitPhoneCrypto,
+    };
+    let b = bao::OpenBao::start();
+    b.bao_ok(&["secrets", "enable", "transit"]);
+    b.bao_ok(&[
+        "write",
+        "-f",
+        "transit/keys/idp-phone",
+        "type=aes256-gcm96",
+        "derived=true",
+    ]);
+    b.bao_stdin(&["policy", "write", "rs-api", "-"], &policy("rs-api"));
+    b.bao_stdin(&["policy", "write", "rs-worker", "-"], &policy("rs-worker"));
+    let mk = |token: &str| {
+        TransitPhoneCrypto::new(
+            &b.config_with_token(token),
+            "transit".into(),
+            "idp-phone".into(),
+        )
+        .unwrap()
+    };
+    let api_token = token_for(&b, "rs-api");
+    let api = mk(&api_token);
+    let worker = mk(&token_for(&b, "rs-worker"));
+    let phone = phone_id::normalize_login("0812 0000 0000").unwrap(); // nomor sintetis
+    let intent = foundation::new_id();
+
+    api.probe_encrypt().await.unwrap();
+    let sealed = api.seal(&phone, intent).await.unwrap();
+    assert!(!sealed.ciphertext.expose().contains("81200000000"));
+
+    // NEGATIF: api tidak dapat membuka; worker tidak dapat mengenkripsi.
+    assert_eq!(
+        api.open(&sealed, intent).await.err(),
+        Some(PhoneCryptoError::Unavailable)
+    );
+    assert_eq!(
+        worker.seal(&phone, intent).await.err(),
+        Some(PhoneCryptoError::Unavailable)
+    );
+    assert!(worker.probe_encrypt().await.is_err());
+
+    // Worker membuka dengan ID niat yang sama.
+    let opened = worker.open(&sealed, intent).await.unwrap();
+    assert_eq!(opened.expose(), phone.expose());
+
+    // NEGATIF: ciphertext dipindah ke niat lain tidak terbuka.
+    let moved = SealedPhone {
+        ciphertext: foundation::Sensitive::new(sealed.ciphertext.expose().clone()),
+        key_version: sealed.key_version,
+    };
+    assert_eq!(
+        worker.open(&moved, foundation::new_id()).await.err(),
+        Some(PhoneCryptoError::Unavailable)
+    );
+
+    // NEGATIF: api tidak dapat membuat datakey dari kunci `idp-phone` (hanya `encrypt`).
+    let out = b.bao_as(
+        &api_token,
+        &["write", "-f", "transit/datakey/plaintext/idp-phone"],
+    );
+    assert!(!out.status.success());
+}

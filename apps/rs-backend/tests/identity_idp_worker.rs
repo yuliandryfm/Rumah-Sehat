@@ -549,7 +549,7 @@ async fn create_user_adopts_after_crash_and_lease_loss_without_duplicates() {
     let created = env
         .admin
         .job(&SystemClock, None)
-        .create_user(IdpRealm::Korporat, &mail, p.intent_id)
+        .create_user(IdpRealm::Korporat, &mail, p.intent_id, None)
         .await
         .unwrap();
     let CreateOutcome::Created(kc_id) = created else {
@@ -776,7 +776,7 @@ async fn activation_and_orphan_deletion_refuse_credentialed_or_foreign_users() {
         let orphan = match env
             .admin
             .job(&SystemClock, None)
-            .create_user(IdpRealm::Korporat, &mail, p.intent_id)
+            .create_user(IdpRealm::Korporat, &mail, p.intent_id, None)
             .await
             .unwrap()
         {

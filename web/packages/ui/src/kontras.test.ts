@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { PASANGAN, bacaWarna, periksaKontras, rasioKontras } from "../scripts/kontras.mjs";
+import { PASANGAN, bacaOpasitasWatermark, bacaWarna, campur, periksaKontras, periksaWatermark, rasioKontras } from "../scripts/kontras.mjs";
 
 const tokensCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "tokens.css"), "utf8");
 
@@ -114,5 +114,31 @@ describe("periksaKontras", () => {
   test("daftar pasangan tidak kosong dan semua id unik per kelompok", () => {
     expect(PASANGAN.length).toBe(17);
     expect(new Set(PASANGAN.map((p) => p.id)).size).toBe(PASANGAN.length);
+  });
+});
+
+describe("periksaWatermark (W1-W2: watermark logo member area)", () => {
+  test("token opasitas terbaca dan semua pasangan lulus dengan token saat ini", () => {
+    expect(bacaOpasitasWatermark(tokensCss)).toBe(0.1);
+    const hasil = periksaWatermark(tokensCss);
+    expect(new Set(hasil.map((h) => h.id))).toEqual(new Set(["W1", "W2"]));
+    expect(hasil.filter((h) => !h.lulus)).toEqual([]);
+  });
+
+  test("campur: alfa 0 = latar, alfa 1 = warna atas, 50% di tengah", () => {
+    expect(campur("#087f78", "#fafbf7", 0.0001)).toBe("#fafbf7");
+    expect(campur("#087f78", "#fafbf7", 1)).toBe("#087f78");
+    expect(campur("#000000", "#ffffff", 0.5)).toBe("#808080");
+  });
+
+  test("negatif: watermark terlalu pekat (0,3) → teks sekunder W1 gagal", () => {
+    const css = tokensCss.replace("--watermark-opacity: 0.1;", "--watermark-opacity: 0.3;");
+    expect(periksaWatermark(css).some((h) => h.id === "W1" && h.fg === "text-secondary" && !h.lulus)).toBe(true);
+  });
+
+  test("negatif: token opasitas hilang atau tidak sah → galat, bukan lulus diam-diam", () => {
+    expect(() => periksaWatermark(tokensCss.replace(/--watermark-opacity:[^;]*;/, ""))).toThrow("--watermark-opacity");
+    expect(() => bacaOpasitasWatermark("--watermark-opacity: 0;")).toThrow();
+    expect(() => bacaOpasitasWatermark("--watermark-opacity: 1.5;")).toThrow();
   });
 });
