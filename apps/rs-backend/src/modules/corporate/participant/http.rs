@@ -43,7 +43,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::hr_participants(), routes!(delete_participant))
 }
 
-fn body_error(e: &JsonRejection) -> CorporateError {
+pub(super) fn body_error(e: &JsonRejection) -> CorporateError {
     match e {
         e if crate::http_support::json_body_too_large(e) => CorporateError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => CorporateError::UnsupportedMediaType,
@@ -56,20 +56,20 @@ fn body_error(e: &JsonRejection) -> CorporateError {
     }
 }
 
-fn no_store(mut r: Response) -> Response {
+pub(super) fn no_store(mut r: Response) -> Response {
     r.headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
 }
 
-fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
+pub(super) fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
     if let CorporateError::Internal(what) = &e {
         tracing::error!(error = *what, "corporate_participant_request_failed");
     }
     no_store(ApiFailure::new(e, cid, state.problem_type_base()).into_response())
 }
 
-fn ok<T: serde::Serialize>(cid: CorrelationId, d: T) -> Response {
+pub(super) fn ok<T: serde::Serialize>(cid: CorrelationId, d: T) -> Response {
     no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response())
 }
 
@@ -85,7 +85,7 @@ fn ok<T: serde::Serialize>(cid: CorrelationId, d: T) -> Response {
         (status = 200, description = "Daftar peserta perusahaan Anda.", body = CorporateParticipantListEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 404, description = "Grup tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Grup (`group_id`) tidak ditemukan, sudah dihapus, atau milik perusahaan lain.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Parameter tidak valid (q, group_id, ungrouped, cursor, atau limit).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
@@ -126,8 +126,8 @@ async fn list_participants(
     }
 }
 
-/// Tambah peserta (US-1918 AC3-AC6). Kiriman ulang dengan `corporate_participant_id` dan isian sama mengembalikan
-/// peserta yang sama (`200`, KU-05).
+/// Tambah peserta (US-1918 AC3-AC6), opsional langsung menjadi anggota grup `group_ids`. Kiriman ulang dengan
+/// `corporate_participant_id` dan isian sama mengembalikan peserta yang sama (`200`, KU-05).
 #[utoipa::path(
     post,
     path = "/v1/corporate/participants",
@@ -141,6 +141,7 @@ async fn list_participants(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Salah satu grup (`group_ids`) tidak ditemukan, sudah dihapus, atau milik perusahaan lain; peserta tidak dibuat.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3126: email, nomor HP, atau nomor induk karyawan sudah dipakai peserta lain di perusahaan Anda (galat per field). 3006: ID peserta sudah dipakai dengan isian berbeda.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
@@ -165,11 +166,12 @@ async fn create_participant(
             &scope,
             &req.corporate_participant_id,
             &req.raw(),
+            req.group_ids.as_deref(),
         )
         .await?;
         Ok::<_, CorporateError>(match created {
-            Created::New(row) => (true, CorporateParticipantDto::from_row(row)?),
-            Created::Replayed(row) => (false, CorporateParticipantDto::from_row(row)?),
+            Created::New(v) => (true, CorporateParticipantDto::from_view(v)?),
+            Created::Replayed(v) => (false, CorporateParticipantDto::from_view(v)?),
         })
     }
     .await;
@@ -206,8 +208,8 @@ async fn get_participant(
 ) -> Response {
     let r = async {
         let id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
-        let row = service::detail(state.pool(), state.clock(), &scope, id).await?;
-        CorporateParticipantDto::from_row(row)
+        let v = service::detail(state.pool(), state.clock(), &scope, id).await?;
+        CorporateParticipantDto::from_view(v)
     }
     .await;
     match r {
@@ -248,7 +250,7 @@ async fn update_participant(
     let r = async {
         let id = service::authorize(state.pool(), &scope, service::DETAIL_ROUTE, &raw).await?;
         let Json(req) = body.map_err(|e| body_error(&e))?;
-        let row = service::update(
+        let v = service::update(
             state.pool(),
             state.clock(),
             &scope,
@@ -257,7 +259,7 @@ async fn update_participant(
             &req.raw(),
         )
         .await?;
-        CorporateParticipantDto::from_row(row)
+        CorporateParticipantDto::from_view(v)
     }
     .await;
     match r {
@@ -266,8 +268,8 @@ async fn update_participant(
     }
 }
 
-/// Hapus peserta dengan alasan wajib (US-1918 AC10, soft delete). Peserta hilang dari daftar; datanya disimpan sesuai
-/// retensi. Dicatat E-16.
+/// Hapus peserta dengan alasan wajib (US-1918 AC10, soft delete). Peserta hilang dari daftar dan keluar dari semua
+/// grup; datanya disimpan sesuai retensi. Dicatat E-16.
 #[utoipa::path(
     post,
     path = "/v1/corporate/participants/{corporate_participant_id}/delete",

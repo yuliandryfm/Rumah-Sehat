@@ -73,6 +73,17 @@ pub(super) struct ListQuery<'a> {
     /// Posisi `(lower(full_name), id)` peserta terakhir halaman sebelumnya.
     pub(super) after: Option<(String, Uuid)>,
     pub(super) limit: i64,
+    /// Hanya anggota aktif grup ini (grup sudah diperiksa milik perusahaan dan belum dihapus).
+    pub(super) group: Option<Uuid>,
+    /// Hanya peserta tanpa keanggotaan aktif di grup yang belum dihapus.
+    pub(super) ungrouped: bool,
+}
+
+/// Satu grup aktif tempat seorang peserta menjadi anggota (kolom grup di daftar dan detail, US-1918 AC1).
+pub(super) struct GroupRef {
+    pub(super) participant_id: Uuid,
+    pub(super) group_id: Uuid,
+    pub(super) name: String,
 }
 
 /// Peserta aktif perusahaan, urut nama (tanpa beda huruf) lalu ID, sesudah kursor.
@@ -92,6 +103,16 @@ pub(super) async fn list(pool: &PgPool, q: &ListQuery<'_>) -> Result<Vec<ListRow
                   OR p.employee_number ILIKE $2 ESCAPE '\'
                   OR ($3::text IS NOT NULL AND replace(p.phone, '+', '') LIKE $3))
              AND ($4::text IS NULL OR $5::uuid IS NULL OR (lower(p.full_name), p.id) > ($4, $5))
+             AND ($7::uuid IS NULL OR EXISTS (
+                   SELECT 1 FROM app.corporate_participant_group_member m
+                    WHERE m.corporate_participant_id = p.id AND m.corporate_participant_group_id = $7
+                      AND m.corporate_client_id = $1 AND m.deleted_at IS NULL))
+             AND (NOT $8 OR NOT EXISTS (
+                   SELECT 1 FROM app.corporate_participant_group_member m
+                     JOIN app.corporate_participant_group g
+                       ON g.id = m.corporate_participant_group_id AND g.deleted_at IS NULL
+                    WHERE m.corporate_participant_id = p.id AND m.corporate_client_id = $1
+                      AND m.deleted_at IS NULL))
            ORDER BY lower(p.full_name), p.id
            LIMIT $6"#,
         q.client_id,
@@ -100,9 +121,57 @@ pub(super) async fn list(pool: &PgPool, q: &ListQuery<'_>) -> Result<Vec<ListRow
         after_name,
         after_id,
         q.limit,
+        q.group,
+        q.ungrouped,
     )
     .fetch_all(pool)
     .await
+}
+
+/// Grup aktif peserta `ids` milik `client_id`, urut peserta lalu nama grup (tanpa beda huruf) dan ID.
+pub(super) async fn groups_of<'e, E>(
+    executor: E,
+    client_id: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<GroupRef>, sqlx::Error>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    sqlx::query_as!(
+        GroupRef,
+        r#"SELECT m.corporate_participant_id AS participant_id, g.id AS group_id, g.name
+           FROM app.corporate_participant_group_member m
+           JOIN app.corporate_participant_group g
+             ON g.id = m.corporate_participant_group_id AND g.corporate_client_id = m.corporate_client_id
+                AND g.deleted_at IS NULL
+           WHERE m.corporate_client_id = $1 AND m.corporate_participant_id = ANY($2) AND m.deleted_at IS NULL
+           ORDER BY m.corporate_participant_id, lower(g.name), g.id"#,
+        client_id,
+        ids,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+/// Mengakhiri semua keanggotaan aktif peserta `id` (hapus peserta, US-1918 AC10, KEPUTUSAN-1426); jumlah yang berakhir.
+pub(super) async fn end_memberships_of_participant(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    id: Uuid,
+    by: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let r = sqlx::query!(
+        r#"UPDATE app.corporate_participant_group_member
+           SET deleted_at = now(), deleted_by = $3, delete_reason = 'participant_deleted', updated_at = now(),
+               updated_by = $3
+           WHERE corporate_client_id = $1 AND corporate_participant_id = $2 AND deleted_at IS NULL"#,
+        client_id,
+        id,
+        by,
+    )
+    .execute(conn)
+    .await?;
+    Ok(r.rows_affected())
 }
 
 /// Kunci urut `lower(full_name)` peserta kursor `id` milik perusahaan `client_id` (termasuk yang sudah dihapus, supaya

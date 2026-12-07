@@ -47,6 +47,7 @@ const ringkasan = (o: Partial<RingkasanPeserta> = {}): RingkasanPeserta => ({
   email_masked: "b***@contoh.co.id",
   phone_masked: "****7788",
   employee_number: "KRY-001",
+  groups: [],
   ...o,
 });
 
@@ -61,6 +62,7 @@ const detail = (o: Partial<Detail> = {}): Detail => ({
   version: 2,
   created_at: "2026-12-07T03:00:00Z",
   updated_at: "2026-12-07T04:00:00Z",
+  groups: [],
   ...o,
 });
 

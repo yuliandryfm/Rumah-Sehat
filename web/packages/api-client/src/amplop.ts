@@ -38,6 +38,8 @@ export const RC = {
   invoicePerusahaanDihapus: "3125",
   pesertaDuplikat: "3126",
   pesertaSudahDiubah: "3127",
+  grupNamaDuplikat: "3128",
+  grupSudahDiubah: "3129",
   kunciIdempotensiDipakai: "3006",
   nikTerpakai: "3203",
   sudahDiputuskan: "3204",

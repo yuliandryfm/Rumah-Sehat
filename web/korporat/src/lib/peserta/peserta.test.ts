@@ -48,6 +48,7 @@ const detail = {
   version: 3,
   created_at: "2026-12-07T03:00:00Z",
   updated_at: "2026-12-07T04:00:00Z",
+  groups: [],
 };
 
 const sah: IsianFormPeserta = {

@@ -61,6 +61,11 @@ pub enum CorporateError {
     ParticipantDuplicate(Vec<FieldError>),
     /// Peserta perusahaan sudah diubah sejak dibuka (409 `3127`, US-1918 AC9, KEPUTUSAN-1426, KEPUTUSAN-1450).
     ParticipantVersionConflict,
+    /// Grup peserta: nama sama (tanpa beda huruf) dengan grup aktif lain di perusahaan yang sama (409 `3128`, US-1919
+    /// AC3, KEPUTUSAN-1424); galat per field `name`.
+    ParticipantGroupNameDuplicate(Vec<FieldError>),
+    /// Grup peserta sudah diubah sejak dibuka (409 `3129`, US-1919 AC4, KEPUTUSAN-1504).
+    ParticipantGroupVersionConflict,
     /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
     StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
@@ -102,6 +107,8 @@ impl fmt::Display for CorporateError {
             Self::InvoiceCompanyDeleted => f.write_str("perusahaan invoice sudah dihapus"),
             Self::ParticipantDuplicate(_) => f.write_str("data peserta duplikat"),
             Self::ParticipantVersionConflict => f.write_str("data peserta sudah diubah"),
+            Self::ParticipantGroupNameDuplicate(_) => f.write_str("nama grup peserta duplikat"),
+            Self::ParticipantGroupVersionConflict => f.write_str("grup peserta sudah diubah"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
@@ -140,6 +147,12 @@ impl ApiError for CorporateError {
             Self::InvoiceCompanyDeleted => codes::CORPORATE_INVOICE_COMPANY_DELETED,
             Self::ParticipantDuplicate(_) => codes::CORPORATE_PARTICIPANT_DUPLICATE,
             Self::ParticipantVersionConflict => codes::CORPORATE_PARTICIPANT_VERSION_CONFLICT,
+            Self::ParticipantGroupNameDuplicate(_) => {
+                codes::CORPORATE_PARTICIPANT_GROUP_NAME_DUPLICATE
+            }
+            Self::ParticipantGroupVersionConflict => {
+                codes::CORPORATE_PARTICIPANT_GROUP_VERSION_CONFLICT
+            }
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
@@ -150,7 +163,9 @@ impl ApiError for CorporateError {
 
     fn field_errors(&self) -> &[FieldError] {
         match self {
-            Self::Validation(e) | Self::ParticipantDuplicate(e) => e,
+            Self::Validation(e)
+            | Self::ParticipantDuplicate(e)
+            | Self::ParticipantGroupNameDuplicate(e) => e,
             Self::File(e) => e.field_errors(),
             _ => &[],
         }
@@ -188,6 +203,11 @@ mod tests {
             (CorporateError::InvoiceCompanyDeleted, "3125"),
             (CorporateError::ParticipantDuplicate(vec![]), "3126"),
             (CorporateError::ParticipantVersionConflict, "3127"),
+            (
+                CorporateError::ParticipantGroupNameDuplicate(vec![]),
+                "3128",
+            ),
+            (CorporateError::ParticipantGroupVersionConflict, "3129"),
             (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),

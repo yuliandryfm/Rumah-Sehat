@@ -157,6 +157,8 @@ pub enum SubjectKind {
     CareRecipient,
     /// Pasien RME (`rme_patient.id`).
     RmePatient,
+    /// Peserta perusahaan yang belum tertaut ke akun pasien (`corporate_participant.id`; ADR-028 butir 7, TD-510).
+    CorporateParticipant,
 }
 
 impl SubjectKind {
@@ -164,6 +166,7 @@ impl SubjectKind {
         match self {
             Self::CareRecipient => "care_recipient",
             Self::RmePatient => "rme_patient",
+            Self::CorporateParticipant => "corporate_participant",
         }
     }
 }
@@ -189,6 +192,14 @@ impl Subject {
         Self {
             id,
             kind: SubjectKind::RmePatient,
+        }
+    }
+
+    /// Peserta perusahaan (ADR-028 butir 7): subjek event data peserta sebelum tertaut ke akun pasien.
+    pub fn corporate_participant(id: Uuid) -> Self {
+        Self {
+            id,
+            kind: SubjectKind::CorporateParticipant,
         }
     }
 }

@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.full_name, p.email, p.phone, p.employee_number\n           FROM app.corporate_participant p\n           WHERE p.corporate_client_id = $1 AND p.deleted_at IS NULL\n             AND ($2::text IS NULL\n                  OR p.full_name ILIKE $2 ESCAPE '\\'\n                  OR p.email ILIKE $2 ESCAPE '\\'\n                  OR p.employee_number ILIKE $2 ESCAPE '\\'\n                  OR ($3::text IS NOT NULL AND replace(p.phone, '+', '') LIKE $3))\n             AND ($4::text IS NULL OR $5::uuid IS NULL OR (lower(p.full_name), p.id) > ($4, $5))\n             AND ($7::uuid IS NULL OR EXISTS (\n                   SELECT 1 FROM app.corporate_participant_group_member m\n                    WHERE m.corporate_participant_id = p.id AND m.corporate_participant_group_id = $7\n                      AND m.corporate_client_id = $1 AND m.deleted_at IS NULL))\n             AND (NOT $8 OR NOT EXISTS (\n                   SELECT 1 FROM app.corporate_participant_group_member m\n                     JOIN app.corporate_participant_group g\n                       ON g.id = m.corporate_participant_group_id AND g.deleted_at IS NULL\n                    WHERE m.corporate_participant_id = p.id AND m.corporate_client_id = $1\n                      AND m.deleted_at IS NULL))\n           ORDER BY lower(p.full_name), p.id\n           LIMIT $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "phone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "phone"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "employee_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "employee_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Int8",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "b9cf996f90834c63d21d98017436ce9547f96b264de8a4d3b01732e6d404e5b4"
+}

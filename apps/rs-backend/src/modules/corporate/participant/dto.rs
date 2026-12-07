@@ -3,8 +3,7 @@
 //! dengan `Debug` tersamar (ADR-005: tidak pernah ke log).
 
 use super::domain::RawParticipant;
-use super::repo::ParticipantRow;
-use super::service::ListItem;
+use super::service::{GroupTag, ListItem, ParticipantView};
 use crate::modules::corporate::error::CorporateError;
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
@@ -21,7 +20,7 @@ pub(super) struct CorporateParticipantListParams {
     /// Cari nama, email, nomor HP, atau nomor induk karyawan (tanpa beda huruf besar/kecil; maks. 100 karakter).
     #[param(max_length = 100)]
     pub(super) q: Option<String>,
-    /// Hanya anggota grup ini (UUID). Grup peserta menyusul (CR-051 P3); sampai saat itu setiap grup dijawab `404`.
+    /// Hanya anggota grup ini (UUID). Grup perusahaan lain, tidak ada, atau sudah dihapus = `404`.
     pub(super) group_id: Option<String>,
     /// `true` = hanya peserta tanpa grup. Tidak boleh bersama `group_id`.
     pub(super) ungrouped: Option<bool>,
@@ -57,6 +56,10 @@ pub(super) struct CorporateParticipantCreateRequest {
     pub(super) employee_number: Option<String>,
     /// NIK belum dapat diisi (menunggu PT-66); diisi = `422`.
     pub(super) nik: Option<String>,
+    /// Grup peserta (opsional, paling banyak 50 ID grup milik perusahaan Anda). Satu grup saja yang tidak ada, sudah
+    /// dihapus, atau milik perusahaan lain = `404` tanpa peserta dibuat. Tidak dibandingkan pada kiriman ulang.
+    #[schema(max_items = 50)]
+    pub(super) group_ids: Option<Vec<String>>,
 }
 
 /// Isian ubah peserta: seluruh data (bukan sebagian) ditambah versi yang dilihat.
@@ -133,6 +136,30 @@ redacted_debug!(
     CorporateParticipantDeleteRequest
 );
 
+/// Grup aktif tempat peserta menjadi anggota.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateParticipantGroupRefDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8058")]
+    corporate_participant_group_id: String,
+    #[schema(example = "Divisi Operasional")]
+    name: String,
+}
+
+impl CorporateParticipantGroupRefDto {
+    pub(super) fn from_tag(t: GroupTag) -> Self {
+        Self {
+            corporate_participant_group_id: t.id.hyphenated().to_string(),
+            name: t.name,
+        }
+    }
+}
+
+fn group_refs(v: Vec<GroupTag>) -> Vec<CorporateParticipantGroupRefDto> {
+    v.into_iter()
+        .map(CorporateParticipantGroupRefDto::from_tag)
+        .collect()
+}
+
 /// Satu peserta di daftar; kontak tersamar.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct CorporateParticipantSummaryDto {
@@ -148,6 +175,8 @@ pub(super) struct CorporateParticipantSummaryDto {
     phone_masked: Option<String>,
     #[schema(example = "KRY-001")]
     employee_number: Option<String>,
+    /// Grup aktif peserta, urut nama.
+    groups: Vec<CorporateParticipantGroupRefDto>,
 }
 
 /// Detail peserta (kontak lengkap).
@@ -168,6 +197,8 @@ pub(super) struct CorporateParticipantDto {
     employee_number: Option<String>,
     /// 4 digit terakhir NIK; selalu kosong sampai NIK dapat diisi (PT-66).
     nik_last4: Option<String>,
+    /// Grup aktif peserta, urut nama.
+    groups: Vec<CorporateParticipantGroupRefDto>,
     /// Versi untuk ubah berikutnya.
     #[schema(minimum = 1, example = 1)]
     version: i32,
@@ -186,7 +217,7 @@ pub(super) struct CorporateParticipantDeletedDto {
     deleted_at: String,
 }
 
-fn ts(t: OffsetDateTime) -> Result<String, CorporateError> {
+pub(super) fn ts(t: OffsetDateTime) -> Result<String, CorporateError> {
     t.format(&Rfc3339)
         .map_err(|_| CorporateError::Internal("timestamp"))
 }
@@ -199,12 +230,14 @@ impl CorporateParticipantSummaryDto {
             email_masked: v.email_masked,
             phone_masked: v.phone_masked,
             employee_number: v.employee_number,
+            groups: group_refs(v.groups),
         }
     }
 }
 
 impl CorporateParticipantDto {
-    pub(super) fn from_row(r: ParticipantRow) -> Result<Self, CorporateError> {
+    pub(super) fn from_view(v: ParticipantView) -> Result<Self, CorporateError> {
+        let r = v.row;
         Ok(Self {
             corporate_participant_id: r.id.hyphenated().to_string(),
             full_name: r.full_name,
@@ -216,6 +249,7 @@ impl CorporateParticipantDto {
                 .map_err(|_| CorporateError::Internal("birth_date"))?,
             employee_number: r.employee_number,
             nik_last4: r.nik_last4,
+            groups: group_refs(v.groups),
             version: r.version,
             created_at: ts(r.created_at)?,
             updated_at: ts(r.updated_at)?,

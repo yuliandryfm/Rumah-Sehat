@@ -19,7 +19,8 @@
 //! CR-047 Paket 2 (D4, KEPUTUSAN-1161): submodul `order/` pesanan korporat (`/v1/corporate/orders*`, status UP-80 lewat
 //! `status_flow`); submodul `billing/` (invoice B2B) dibuat Paket 5a: terbit di transaksi konfirmasi, pembatalan +
 //! pengganti oleh Keuangan (`/backoffice/v1/corporate-invoices/*`).
-//! CR-051 P1 (US-1918): submodul `participant/` peserta perusahaan (`/v1/corporate/participants*`).
+//! CR-051 P1 (US-1918): submodul `participant/` peserta perusahaan (`/v1/corporate/participants*`); CR-051 P3
+//! (US-1919): grup peserta di submodul yang sama (`/v1/corporate/participant-groups*`).
 
 mod admin_create;
 mod admin_create_http;

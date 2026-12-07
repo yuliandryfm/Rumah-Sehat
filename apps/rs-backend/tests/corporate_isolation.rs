@@ -280,7 +280,91 @@ const PRODUCTION_CASES: &[Case] = &[
             body: Some(participant_delete_body),
         },
     },
+    // CR-051 P3: grup peserta (US-1919 AC9). Daftar dan buat tanpa ID (isian ID perusahaan yang diselipkan ditolak
+    // `deny_unknown_fields`, 422); rute ber-ID dengan `{corporate_participant_group_id}` milik kedua perusahaan fixture
+    // (grup perusahaan lain `404` `3001`, kepemilikan diperiksa sebelum badan dibaca). Isi tambah/keluarkan anggota
+    // memuat peserta fixture grup milik pemanggil: percobaan A = grup B dengan peserta A. Pembanding positif berurutan:
+    // ganti nama dengan versi 1 fixture, anggota, lalu hapus grup di kasus terakhir. Peserta lintas perusahaan di grup
+    // sendiri dan grup lintas perusahaan di saringan/tambah peserta ada di `corporate_participant_groups.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/participant-groups",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participant-groups",
+        probe: Probe::Hr {
+            body: Some(group_create_body),
+        },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "PUT",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}",
+        probe: Probe::Hr {
+            body: Some(group_rename_body),
+        },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}/members",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}/members",
+        probe: Probe::Hr {
+            body: Some(group_members_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}/members/remove",
+        probe: Probe::Hr {
+            body: Some(group_members_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participant-groups/{corporate_participant_group_id}/delete",
+        probe: Probe::Hr {
+            body: Some(participant_delete_body),
+        },
+    },
 ];
+
+/// Isi buat grup yang sah, ID dan nama unik per panggilan.
+fn group_create_body(_t: &Tenant) -> Value {
+    let id = new_id();
+    json!({
+        "corporate_participant_group_id": id.to_string(),
+        "name": format!("Grup Harness {}", id.simple()),
+    })
+}
+
+/// Isi ganti nama grup fixture (versi 1) yang sah.
+fn group_rename_body(_t: &Tenant) -> Value {
+    json!({ "version": 1, "name": "Grup Fixture Diubah" })
+}
+
+/// Isi tambah/keluarkan anggota: peserta fixture grup milik tenant pemanggil.
+fn group_members_body(t: &Tenant) -> Value {
+    let p = t
+        .ids
+        .get(GROUP_PARTICIPANT_KEY)
+        .map(Uuid::to_string)
+        .unwrap_or_default();
+    json!({ "corporate_participant_ids": [p] })
+}
+
+/// Kunci [`Tenant::ids`] peserta fixture khusus anggota grup (bukan parameter path; terpisah dari
+/// `{corporate_participant_id}` yang dihapus kasus hapus peserta).
+const GROUP_PARTICIPANT_KEY: &str = "group_member_participant_id";
 
 /// Isi tambah peserta yang sah, ID dan email sintetis unik per panggilan.
 fn participant_create_body(_t: &Tenant) -> Value {
@@ -524,6 +608,12 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
             "corporate_participant_id",
             seed_participant(pool, client_id, account_id).await,
         );
+        let member = seed_participant(pool, client_id, account_id).await;
+        ids.insert(GROUP_PARTICIPANT_KEY, member);
+        ids.insert(
+            "corporate_participant_group_id",
+            seed_group(pool, client_id, account_id, member).await,
+        );
     }
     if status == "pending_verification" {
         let file = new_id();
@@ -572,6 +662,36 @@ async fn seed_participant(pool: &PgPool, client_id: Uuid, account_id: Uuid) -> U
         account_id,
         client_id,
         format!("fixture-{}@example.com", id.simple()),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// CR-051 P3: satu grup (versi 1) untuk `{corporate_participant_group_id}` dengan `member` sebagai anggota. Data sintetis.
+async fn seed_group(pool: &PgPool, client_id: Uuid, account_id: Uuid, member: Uuid) -> Uuid {
+    let id = new_id();
+    sqlx::query!(
+        "INSERT INTO app.corporate_participant_group (id, created_by, updated_by, corporate_client_id, name) \
+         VALUES ($1, $2, $2, $3, $4)",
+        id,
+        account_id,
+        client_id,
+        format!("Grup Fixture {}", id.simple()),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_participant_group_member \
+           (id, created_by, updated_by, corporate_client_id, corporate_participant_group_id, corporate_participant_id) \
+         VALUES ($1, $2, $2, $3, $4, $5)",
+        new_id(),
+        account_id,
+        client_id,
+        id,
+        member,
     )
     .execute(pool)
     .await

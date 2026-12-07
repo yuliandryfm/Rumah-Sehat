@@ -257,7 +257,7 @@ pub(super) fn parse_search(q: Option<&str>) -> Result<Option<Search>, FieldError
     }))
 }
 
-/// Saringan grup daftar peserta (US-1918 AC2). Grup baru ada di CR-051 P3 (TD-512).
+/// Saringan grup daftar peserta (US-1918 AC2; grup CR-051 P3, US-1919).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GroupFilter {
     All,
@@ -340,6 +340,100 @@ pub(super) fn client_id(raw: &str) -> Result<Uuid, FieldError> {
                 "ID peserta harus UUIDv7",
             )
         })
+}
+
+/// Panjang nama grup maksimum (karakter, setelah dipangkas; KEPUTUSAN-1424, CHECK `ck_corporate_participant_group_name`).
+pub(super) const GROUP_NAME_MAX_CHARS: usize = 100;
+/// Paling banyak ID peserta per kiriman tambah/keluarkan anggota (US-1919 AC5, KEPUTUSAN-1424).
+pub(super) const MAX_MEMBER_IDS: usize = 500;
+/// Paling banyak grup yang dipilih saat menambah peserta (US-1918 AC3; batas teknis KEPUTUSAN-1502, sama dengan batas
+/// grup per pesanan KEPUTUSAN-1424).
+pub(super) const MAX_CREATE_GROUP_IDS: usize = 50;
+
+/// ID grup dari klien untuk pembuatan idempoten (coding-standards §5.2, KU-05): UUIDv7.
+pub(super) fn group_client_id(raw: &str) -> Result<Uuid, FieldError> {
+    Uuid::parse_str(raw)
+        .ok()
+        .filter(|u| u.get_version_num() == 7)
+        .ok_or_else(|| {
+            FieldError::new(
+                "corporate_participant_group_id",
+                "invalid_format",
+                "ID grup harus UUIDv7",
+            )
+        })
+}
+
+/// Nama grup (US-1919 AC3, KEPUTUSAN-1424): dipangkas tepinya, 1-100 karakter, tanpa karakter kontrol. Pesan tidak
+/// menggemakan isi.
+pub(super) fn group_name(raw: &str) -> Result<String, FieldError> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Err(FieldError::new("name", "required", "Nama grup wajib diisi"));
+    }
+    if t.chars().count() > GROUP_NAME_MAX_CHARS {
+        return Err(FieldError::new(
+            "name",
+            "out_of_range",
+            "Nama grup paling banyak 100 karakter",
+        ));
+    }
+    if t.chars().any(char::is_control) {
+        return Err(FieldError::new(
+            "name",
+            "invalid_format",
+            "Nama grup tidak boleh memuat tab atau baris baru",
+        ));
+    }
+    Ok(t.to_string())
+}
+
+/// Daftar ID unik (urutan masukan, gandaan dibuang) dari isian `field`: wajib berisi 1..=`max` UUID bila `required`,
+/// 0..=`max` bila tidak. Isi tidak pernah digemakan.
+fn id_list(
+    field: &'static str,
+    raw: &[String],
+    max: usize,
+    required: bool,
+) -> Result<Vec<Uuid>, FieldError> {
+    if raw.is_empty() {
+        return if required {
+            Err(FieldError::new(field, "required", "Pilih minimal satu"))
+        } else {
+            Ok(Vec::new())
+        };
+    }
+    if raw.len() > max {
+        return Err(FieldError::new(
+            field,
+            "out_of_range",
+            if max == MAX_MEMBER_IDS {
+                "Paling banyak 500 peserta per kiriman"
+            } else {
+                "Paling banyak 50 grup"
+            },
+        ));
+    }
+    let mut out: Vec<Uuid> = Vec::with_capacity(raw.len());
+    for r in raw {
+        let id = Uuid::parse_str(r)
+            .map_err(|_| FieldError::new(field, "invalid_format", "ID tidak valid"))?;
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+/// ID peserta untuk tambah/keluarkan anggota (US-1919 AC5, AC6): 1-500 UUID; gandaan di kiriman yang sama dihitung
+/// sekali.
+pub(super) fn member_ids(raw: &[String]) -> Result<Vec<Uuid>, FieldError> {
+    id_list("corporate_participant_ids", raw, MAX_MEMBER_IDS, true)
+}
+
+/// Grup pilihan saat menambah peserta (US-1918 AC3): opsional, paling banyak [`MAX_CREATE_GROUP_IDS`].
+pub(super) fn create_group_ids(raw: Option<&[String]>) -> Result<Vec<Uuid>, FieldError> {
+    id_list("group_ids", raw.unwrap_or(&[]), MAX_CREATE_GROUP_IDS, false)
 }
 
 #[cfg(test)]
@@ -442,6 +536,61 @@ mod tests {
         assert!(delete_reason(&"a".repeat(501)).is_err());
         assert!(delete_reason("a\nb").is_err());
         assert_eq!(delete_reason(" resign ").unwrap(), "resign");
+    }
+
+    // trace: US-1919 AC3 (nama grup kosong/terlalu panjang/kontrol ditolak tanpa gema), KEPUTUSAN-1424
+    #[test]
+    fn group_names_are_trimmed_and_bounded() {
+        assert_eq!(group_name("  Divisi IT ").unwrap(), "Divisi IT");
+        assert_eq!(group_name(&"é".repeat(100)).unwrap().chars().count(), 100);
+        let e = group_name("   ").unwrap_err();
+        assert_eq!((e.field.as_str(), e.code.as_str()), ("name", "required"));
+        let e = group_name(&format!(" {} ", "a".repeat(101))).unwrap_err();
+        assert_eq!(e.code, "out_of_range");
+        let e = group_name("Divisi\tIT").unwrap_err();
+        assert_eq!(e.code, "invalid_format");
+        assert!(!e.message.contains("Divisi"));
+        assert!(group_client_id(&foundation::new_id().to_string()).is_ok());
+        assert_eq!(
+            group_client_id("00000000-0000-4000-8000-000000000000")
+                .unwrap_err()
+                .field,
+            "corporate_participant_group_id"
+        );
+    }
+
+    // trace: US-1919 AC5 (paling banyak 500 per kiriman, gandaan sekali), US-1918 AC3 (grup opsional), KEPUTUSAN-1424
+    #[test]
+    fn member_and_group_id_lists_are_bounded_and_deduplicated() {
+        let a = foundation::new_id();
+        let b = foundation::new_id();
+        let got = member_ids(&[a.to_string(), b.to_string(), a.to_string()]).unwrap();
+        assert_eq!(got, vec![a, b]);
+        assert_eq!(member_ids(&[]).unwrap_err().code, "required");
+        let many: Vec<String> = (0..=MAX_MEMBER_IDS)
+            .map(|_| foundation::new_id().to_string())
+            .collect();
+        assert_eq!(member_ids(&many).unwrap_err().code, "out_of_range");
+        assert!(member_ids(&many[..MAX_MEMBER_IDS]).is_ok());
+        let e = member_ids(&[a.to_string(), "bukan".into()]).unwrap_err();
+        assert_eq!(
+            (e.field.as_str(), e.code.as_str()),
+            ("corporate_participant_ids", "invalid_format")
+        );
+        assert!(create_group_ids(None).unwrap().is_empty());
+        assert!(create_group_ids(Some(&[])).unwrap().is_empty());
+        assert_eq!(
+            create_group_ids(Some(&many[..MAX_CREATE_GROUP_IDS + 1]))
+                .unwrap_err()
+                .field,
+            "group_ids"
+        );
+        assert_eq!(
+            create_group_ids(Some(&many[..MAX_CREATE_GROUP_IDS]))
+                .unwrap()
+                .len(),
+            MAX_CREATE_GROUP_IDS
+        );
     }
 
     // trace: KU-05 (ID dari klien UUIDv7), coding-standards §5.2

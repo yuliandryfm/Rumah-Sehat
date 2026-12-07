@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_participant_group_member (id, created_by, updated_by, corporate_client_id, corporate_participant_group_id, corporate_participant_id) VALUES ($1, $2, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4eaa6726fa58157c5166df5b64c8803cbfc1def1b34f467d78e10d9d1dfb2185"
+}
