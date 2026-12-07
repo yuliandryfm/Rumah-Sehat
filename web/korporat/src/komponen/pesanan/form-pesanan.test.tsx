@@ -234,7 +234,7 @@ describe("FormPesanan", () => {
     expect(screen.getByText("Harga dikunci saat Anda mengonfirmasi.")).toBeTruthy();
     expect(screen.getByText("Jl. Kantor 1")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/margin/i);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Ringkasan pesanan" }));
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Ringkasan pesanan" })); });
   });
 
   test("konfirmasi: tombol terkunci 'Memproses...' sehingga klik ganda hanya satu permintaan, lalu ke layar KR-24 pesanan dibuat (TD-382)", async () => {
@@ -249,6 +249,8 @@ describe("FormPesanan", () => {
     await isiJumlah("8");
     fireEvent.click(await screen.findByRole("button", { name: "Lihat ringkasan" }));
     const tombol = await screen.findByRole("button", { name: "Konfirmasi pesanan dan terbitkan invoice" });
+    // Fokus ke judul ringkasan dipindah di efek pasif setelah render; tunggu dulu agar tidak menimpa fokus ke kotak centang.
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Ringkasan pesanan" })); });
     // Syarat wajib dicentang (KEPUTUSAN-1224), tetapi tombol utama tidak dinonaktifkan untuk validasi (KEPUTUSAN-168,
     // KEPUTUSAN-1440): klik tanpa centang tidak mengirim apa pun, galat tampil di kotak centang, dan fokus pindah ke sana.
     expect((tombol as HTMLButtonElement).disabled).toBe(false);

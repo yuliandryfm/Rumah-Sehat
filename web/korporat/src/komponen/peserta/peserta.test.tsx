@@ -541,7 +541,7 @@ describe("DetailPeserta (US-1918 AC7-AC11)", () => {
     fireEvent.click(pemicu);
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(document.activeElement).toBe(pemicu);
+    await waitFor(() => { expect(document.activeElement).toBe(pemicu); });
     expect(hapus).not.toHaveBeenCalled();
     fireEvent.click(pemicu);
     const dialog = screen.getByRole("alertdialog");

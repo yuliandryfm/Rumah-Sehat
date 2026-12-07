@@ -1,6 +1,6 @@
 import { RC } from "@rs/api-client";
 import { amplop, amplopGalat } from "@rs/api-client/testing";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import * as halaman from "../../app/(terautentikasi)/kelola-hr/pemulihan-akses/page.tsx";
@@ -194,10 +194,10 @@ describe("BannerPemulihan (P7a)", () => {
     tombol.focus();
     fireEvent.click(tombol);
     const panel = await peranTuntas("group", { name: TEKS.judulPanelBatal });
-    expect(document.activeElement).toBe(panel);
+    await waitFor(() => { expect(document.activeElement).toBe(panel); });
     fireEvent.click(within(panel).getByRole("button", { name: "Batal" }));
     expect(screen.queryByRole("group")).toBeNull();
-    expect(document.activeElement).toBe(tombol);
+    await waitFor(() => { expect(document.activeElement).toBe(tombol); });
     expect(k.batalkan).not.toHaveBeenCalled();
 
     k.daftar.mockImplementation(() => ok(KOSONG));
@@ -280,7 +280,7 @@ describe("HalamanPemulihan: daftar dan aksi (P7a/P7b)", () => {
     const tombol = within(kartu(ID_A)).getByRole("button", { name: "Konfirmasi" });
     fireEvent.click(tombol);
     const panel = await peranTuntas("group", { name: "Konfirmasi bahwa Budi Santoso sendiri yang mengajukan permintaan ini?" });
-    expect(document.activeElement).toBe(panel);
+    await waitFor(() => { expect(document.activeElement).toBe(panel); });
     expect(k.jawab).not.toHaveBeenCalled();
     fireEvent.click(within(panel).getByRole("button", { name: "Ya, konfirmasi" }));
     expect(await teksTuntas("Jawaban Anda tercatat.")).toBeDefined();
@@ -300,7 +300,7 @@ describe("HalamanPemulihan: daftar dan aksi (P7a/P7b)", () => {
     const panel = await peranTuntas("group", { name: "Tolak permintaan ini?" });
     expect(panel.textContent).toContain("Satu penolakan menghentikan permintaan, dan Verifikator akan menyelidikinya.");
     fireEvent.click(within(panel).getByRole("button", { name: "Batal" }));
-    expect(document.activeElement).toBe(tombol);
+    await waitFor(() => { expect(document.activeElement).toBe(tombol); });
     expect(k.jawab).not.toHaveBeenCalled();
     fireEvent.click(tombol);
     fireEvent.click(within(await peranTuntas("group")).getByRole("button", { name: "Ya, tolak" }));
@@ -374,7 +374,7 @@ describe("HalamanPemulihan: login ulang dan niat (P7b)", () => {
     const panel = await sampaiPanelMasukUlang(k, arahkan);
     expect(panel.textContent).toContain("Untuk keamanan, masuk ulang dengan password dan kode WhatsApp, lalu tekan tombol sekali lagi.");
     expect(panel.textContent).toContain(TEKS.bantuanMasukUlang);
-    expect(document.activeElement).toBe(panel);
+    await waitFor(() => { expect(document.activeElement).toBe(panel); });
     expect(arahkan).not.toHaveBeenCalled();
     expect(screen.queryByText("Sesi berakhir")).toBeNull();
     expect(screen.queryByText("Jawaban Anda tercatat.")).toBeNull();

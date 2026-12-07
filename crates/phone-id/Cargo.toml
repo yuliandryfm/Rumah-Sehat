@@ -10,7 +10,7 @@ publish = false
 
 [dev-dependencies]
 # Vektor uji bersama (Rust, kelak Java): vectors/phone_id.json.
-serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 
 # Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
 [lints]
