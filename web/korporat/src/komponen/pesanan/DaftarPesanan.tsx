@@ -58,6 +58,9 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
     <>
       <div className="kp-baris">
         <h1>Pesanan</h1>
+        <Link className="rs-btn rs-btn--primary" href="/katalog">
+          Buat pesanan
+        </Link>
       </div>
       {galat === null ? null : <Alert variant="danger" title="Daftar pesanan tidak dapat dimuat">{galat.pesan}</Alert>}
       {butir === null && galat === null ? <Skeleton lines={4} /> : null}
@@ -66,7 +69,7 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
           <h2 id="judul-pesanan-kosong">Belum ada pesanan</h2>
           <p>Pesanan layanan untuk karyawan Anda akan tampil di sini beserta statusnya.</p>
           <p>
-            <Link className="rs-btn rs-btn--primary" href="/katalog">
+            <Link href="/katalog">
               Lihat katalog
             </Link>
           </p>

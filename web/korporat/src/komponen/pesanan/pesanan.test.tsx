@@ -170,6 +170,15 @@ describe("DaftarPesanan", () => {
     expect(screen.getByRole("link", { name: "Lihat katalog" }).getAttribute("href")).toBe("/katalog");
     expect(screen.queryByRole("table")).toBeNull();
   });
+  test("tombol 'Buat pesanan' ke katalog tampil saat daftar berisi maupun kosong", async () => {
+    const isi = render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([ringkasan()])) })} />);
+    await screen.findByRole("table");
+    expect(screen.getByRole("link", { name: "Buat pesanan" }).getAttribute("href")).toBe("/katalog");
+    isi.unmount();
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([])) })} />);
+    await screen.findByRole("heading", { level: 2, name: "Belum ada pesanan" });
+    expect(screen.getByRole("link", { name: "Buat pesanan" }).getAttribute("href")).toBe("/katalog");
+  });
   test("halaman berikutnya dimuat dengan cursor dan digabung; tombol hilang saat habis", async () => {
     const daftar = vi.fn((cursor?: string) =>
       cursor === undefined ? ok(halaman([ringkasan()], "k2")) : ok(halaman([ringkasan({ corporate_order_id: "b", service_name: "Paket lab" })])),
