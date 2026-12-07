@@ -21,6 +21,8 @@ csv-safe = { path = "../../crates/csv-safe" }
 pdf-text = { path = "../../crates/pdf-text" }
 # Normalisasi nomor HP (US-105 AC1a, ADR-032 butir 6, A32-T12).
 phone-id = { path = "../../crates/phone-id" }
+# Aturan field peserta korporat yang sama dengan unggahan US-1907 (menu Peserta CR-051 US-1918 AC4; crate workspace).
+participant-import = { path = "../../crates/participant-import" }
 platform-jobs = { path = "../../crates/platform-jobs" }
 authn = { path = "../../crates/authn" }
 authz = { path = "../../crates/authz" }

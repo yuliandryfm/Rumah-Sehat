@@ -335,3 +335,14 @@ codes = ["E12"]
 tests = [
   "apps/rs-backend/tests/corporate_order_confirm.rs::hr_lists_opens_and_downloads_own_invoice_with_e12",
 ]
+
+# CR-051 P1 (US-1918 AC3, AC7, AC8, AC10; KEPUTUSAN-1421): peserta perusahaan oleh HR. E-18 tambah/ubah (nama field
+# saja), E-05 buka detail sebelum data dikirim (tanpa subjek, pengecualian sempit KEPUTUSAN-1451/TD-510), E-16 hapus
+# lunak (`deleted_at` + nama field `delete_reason`). Bertenant perusahaan; tanpa nama, email, nomor HP, tanggal lahir,
+# nomor induk karyawan, atau alasan hapus.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/participant/service.rs"
+codes = ["E05", "E16", "E18"]
+tests = [
+  "apps/rs-backend/tests/corporate_participants.rs::hr_manages_participants_end_to_end_with_clean_audit",
+]

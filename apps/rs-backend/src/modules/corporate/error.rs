@@ -56,6 +56,11 @@ pub enum CorporateError {
     BillingInactive,
     /// Invoice pengganti untuk perusahaan yang sudah dihapus lunak (409 `3125`, TD-443, KEPUTUSAN-1373).
     InvoiceCompanyDeleted,
+    /// Peserta perusahaan: email, nomor HP, atau nomor induk karyawan sudah dipakai peserta aktif lain di perusahaan yang
+    /// sama (409 `3126`, US-1918 AC5, KEPUTUSAN-1420); galat per field tanpa isi peserta lain.
+    ParticipantDuplicate(Vec<FieldError>),
+    /// Peserta perusahaan sudah diubah sejak dibuka (409 `3127`, US-1918 AC9, KEPUTUSAN-1426, KEPUTUSAN-1450).
+    ParticipantVersionConflict,
     /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
     StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
@@ -95,6 +100,8 @@ impl fmt::Display for CorporateError {
             Self::IdempotencyConflict => f.write_str("quote_id dipakai dengan isi berbeda"),
             Self::BillingInactive => f.write_str("penagihan korporat belum aktif"),
             Self::InvoiceCompanyDeleted => f.write_str("perusahaan invoice sudah dihapus"),
+            Self::ParticipantDuplicate(_) => f.write_str("data peserta duplikat"),
+            Self::ParticipantVersionConflict => f.write_str("data peserta sudah diubah"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
@@ -131,6 +138,8 @@ impl ApiError for CorporateError {
             Self::IdempotencyConflict => codes::IDEMPOTENCY_KEY_REUSED,
             Self::BillingInactive => codes::CORPORATE_BILLING_INACTIVE,
             Self::InvoiceCompanyDeleted => codes::CORPORATE_INVOICE_COMPANY_DELETED,
+            Self::ParticipantDuplicate(_) => codes::CORPORATE_PARTICIPANT_DUPLICATE,
+            Self::ParticipantVersionConflict => codes::CORPORATE_PARTICIPANT_VERSION_CONFLICT,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
@@ -141,7 +150,7 @@ impl ApiError for CorporateError {
 
     fn field_errors(&self) -> &[FieldError] {
         match self {
-            Self::Validation(e) => e,
+            Self::Validation(e) | Self::ParticipantDuplicate(e) => e,
             Self::File(e) => e.field_errors(),
             _ => &[],
         }
@@ -177,6 +186,8 @@ mod tests {
             (CorporateError::IdempotencyConflict, "3006"),
             (CorporateError::BillingInactive, "3124"),
             (CorporateError::InvoiceCompanyDeleted, "3125"),
+            (CorporateError::ParticipantDuplicate(vec![]), "3126"),
+            (CorporateError::ParticipantVersionConflict, "3127"),
             (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),

@@ -1539,6 +1539,7 @@ dependencies = [
  "object-storage",
  "observability",
  "otp-relay",
+ "participant-import",
  "pdf-text",
  "phone-id",
  "platform-jobs",

@@ -182,6 +182,21 @@ fn corporate_access_recovery_exempt(code: EventCode, p: &Map<String, Json>) -> b
         && is_uuid(p.get("tenant_id"))
 }
 
+/// Jenis objek peserta perusahaan (CR-051 US-1918, DD A20 `corporate_participant`). ID objek = ID peserta.
+pub const CORPORATE_PARTICIPANT_OBJECT_TYPE: &str = "corporate_participant";
+
+/// CR-051 US-1918 AC7 (KEPUTUSAN-1451; gaya KEPUTUSAN-304/CR-037/KEPUTUSAN-941): pembukaan detail peserta perusahaan
+/// oleh HR dicatat E-05. Peserta adalah orang perseorangan, tetapi `subject_kind` baru mengenal `care_recipient` dan
+/// `rme_patient`; jenis subjek `corporate_participant` (ADR-028 butir 7, DD B3) belum ada di pustaka dan database audit
+/// (TD-510), sehingga subjek tidak dapat diisi. Pengecualian SEMPIT: E-05 atas objek
+/// [`CORPORATE_PARTICIPANT_OBJECT_TYPE`] boleh tanpa subjek **hanya bila** `tenant_id` (perusahaan pemilik) terisi
+/// UUID; peserta tetap dikenali lewat `object_id`. Objek lain, tenant kosong, atau kode event lain tetap wajib subjek.
+fn corporate_participant_exempt(code: EventCode, p: &Map<String, Json>) -> bool {
+    code == EventCode::E05
+        && p.get("object_type").and_then(Json::as_str) == Some(CORPORATE_PARTICIPANT_OBJECT_TYPE)
+        && is_uuid(p.get("tenant_id"))
+}
+
 /// Daftar field berubah wajib untuk kode ini (lihat dokumentasi modul).
 fn changes_required(code: EventCode, success: bool) -> bool {
     success
@@ -395,6 +410,7 @@ pub fn check_payload(payload: &Json) -> Vec<Violation> {
             && !corporate_document_exempt(c, p)
             && !corporate_detail_exempt(c, p)
             && !corporate_access_recovery_exempt(c, p)
+            && !corporate_participant_exempt(c, p)
             && !corporate_hr_consent_exempt(c, p)
         {
             push("subjects", "required_for_event_code", MissingField);
@@ -797,6 +813,36 @@ mod tests {
                 rules(&with(p, "tenant_id", tenant.clone())),
                 [("subjects", "required_for_event_code")],
                 "{other}"
+            );
+        }
+        // CR-051 (KEPUTUSAN-1451): E-05 detail peserta perusahaan tanpa subjek hanya dengan tenant UUID; kode lain tetap
+        // wajib subjek (TD-510).
+        let participant = with(
+            e05.clone(),
+            "object_type",
+            json!(CORPORATE_PARTICIPANT_OBJECT_TYPE),
+        );
+        assert_eq!(
+            rules(&with(participant.clone(), "tenant_id", tenant.clone())),
+            []
+        );
+        assert_eq!(
+            rules(&participant),
+            [("subjects", "required_for_event_code")]
+        );
+        assert_eq!(
+            rules(&with(participant.clone(), "tenant_id", json!("bukan-uuid"))),
+            [("subjects", "required_for_event_code")]
+        );
+        for code in ["e_06", "e_07", "e_13", "e_15", "e_17"] {
+            assert!(
+                rules(&with(
+                    with(participant.clone(), "tenant_id", tenant.clone()),
+                    "event_code",
+                    json!(code)
+                ))
+                .contains(&("subjects", "required_for_event_code")),
+                "{code}"
             );
         }
         // KEPUTUSAN-322: E-13 persetujuan HR hanya dikecualikan dengan tenant terisi dan jenis objek yang tepat.

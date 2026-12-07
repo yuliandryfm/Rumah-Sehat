@@ -36,6 +36,8 @@ export const RC = {
   pesananRingkasanBerubah: "3123",
   penagihanBelumAktif: "3124",
   invoicePerusahaanDihapus: "3125",
+  pesertaDuplikat: "3126",
+  pesertaSudahDiubah: "3127",
   kunciIdempotensiDipakai: "3006",
   nikTerpakai: "3203",
   sudahDiputuskan: "3204",

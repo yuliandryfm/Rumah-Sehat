@@ -119,7 +119,8 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('corporate_order_state', 'tg_co_state_forward_only'),  -- CR-047 Paket 2, proyeksi pesanan maju saja (KEPUTUSAN-1163)
                                              ('b2b_invoice', 'tg_b2b_invoice_from_price_lock'),  -- CR-047 Paket 5a, nominal dari harga terkunci dan pengganti atas invoice Dibatalkan (KEPUTUSAN-1325)
                                              ('b2b_invoice_status_event', 'tg_b2b_inv_status_event_version_chain'),  -- CR-047 Paket 5a, rantai versi, Dibatalkan final (KEPUTUSAN-1325)
-                                             ('b2b_invoice_state', 'tg_b2b_inv_state_forward_only'))));  -- CR-047 Paket 5a, proyeksi invoice maju saja (KEPUTUSAN-1325)
+                                             ('b2b_invoice_state', 'tg_b2b_inv_state_forward_only'),  -- CR-047 Paket 5a, proyeksi invoice maju saja (KEPUTUSAN-1325)
+                                             ('corporate_participant', 'tg_corporate_participant_identity_immutable'))));  -- CR-051 P1, identitas dan tenant peserta tetap, hapus lunak tidak dibalik (KEPUTUSAN-1426)
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;
