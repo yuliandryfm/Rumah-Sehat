@@ -1,16 +1,29 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import AkunNonaktif from "../app/(publik)/akun-nonaktif/page.tsx";
 import MasukGagal from "../app/(publik)/masuk-gagal/page.tsx";
 import Galat from "../app/error.tsx";
 import GalatGlobal from "../app/global-error.tsx";
+import RootLayout from "../app/layout.tsx";
+import TidakDitemukan from "../app/not-found.tsx";
+import HalamanDaftar from "../app/(publik)/daftar/page.tsx";
 import { DataTidakDitemukan } from "./DataTidakDitemukan.tsx";
 import { NavSamping } from "./NavSamping.tsx";
 import { CATATAN_PRIVASI, KerangkaKorporat, inisial } from "./KerangkaKorporat.tsx";
 
 const jalur = vi.hoisted(() => ({ nilai: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => jalur.nilai }));
+// Tata letak akar memanggil `connection()` (render dinamis); di luar permintaan Next diganti no-op.
+vi.mock("next/server", () => ({ connection: () => Promise.resolve() }));
+// next/font/local hanya bekerja di kompilator Next; di test diganti kelas variabel tiruan.
+vi.mock("../app/font.ts", () => ({ fontJudul: { variable: "font-judul-uji" } }));
+// 404 akar membaca kode korelasi dari header permintaan; di luar permintaan Next diganti nilai sintetis.
+vi.mock("../lib/server/korelasi.ts", () => ({ korelasiPermintaan: () => Promise.resolve("uji-kode") }));
 
 afterEach(() => {
   cleanup();
@@ -174,17 +187,13 @@ describe("KerangkaKorporat", () => {
     expect(screen.getByText("Aktif", { selector: ".rs-badge span" })).toBeDefined();
   });
 
-  test("watermark logo: satu, dekoratif, di luar main, tanpa elemen fokus", () => {
+  test("kerangka member area tidak memasang watermark sendiri (sekali di tata letak akar, tidak ganda; keputusan owner 2026-12-07 16:29 UTC)", () => {
     const { container } = render(
       <KerangkaKorporat csrfToken="t">
         <p>isi</p>
       </KerangkaKorporat>,
     );
-    const wm = container.querySelectorAll("[data-watermark]");
-    expect(wm).toHaveLength(1);
-    expect(wm[0]?.getAttribute("aria-hidden")).toBe("true");
-    expect(screen.getByRole("main").contains(wm[0] ?? null)).toBe(false);
-    expect(wm[0]?.querySelectorAll("a, button, input, [tabindex]")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-watermark]")).toHaveLength(0);
   });
 
   test("kaki sidebar: catatan privasi hasil peserta (mockup, ADR-027/BR-143), di luar main dan di luar navigasi", () => {
@@ -265,4 +274,96 @@ describe("layar akses ditolak, akun nonaktif, galat", () => {
     expect(html).toContain("Kode referensi: abcdef123456");
     expect(html).not.toContain("rahasia");
   });
+});
+
+type ElemenDenganAnak = ReactElement<{ children?: ReactNode }>;
+
+/**
+ * Render isi `<body>` tata letak akar (server component async) apa adanya ke DOM uji: elemen `html` dan `body` dari
+ * hasil layout dibuka, lalu anak-anak `body` (halaman + watermark) dirender ke `document.body`.
+ */
+async function dokumen(isi: ReactElement): Promise<Document> {
+  const html = (await RootLayout({ children: isi })) as ElemenDenganAnak;
+  expect(html.type).toBe("html");
+  const body = html.props.children as ElemenDenganAnak;
+  expect(body.type).toBe("body");
+  render(<>{body.props.children}</>);
+  return document;
+}
+
+/** Watermark dekoratif tunggal di latar halaman: aria-hidden, tanpa elemen fokus, di luar `main` dan lapisan isi. */
+function periksaWatermarkTunggal(doc: Document): void {
+  const wm = doc.querySelectorAll("[data-watermark]");
+  expect(wm).toHaveLength(1);
+  const w = wm[0];
+  if (w === undefined) throw new Error("watermark tidak ada");
+  expect(w.getAttribute("aria-hidden")).toBe("true");
+  expect(w.classList.contains("rs-watermark")).toBe(true);
+  expect(w.querySelectorAll("a, button, input, [tabindex]")).toHaveLength(0);
+  expect(w.closest("main")).toBeNull();
+  expect(w.closest(".kp-app, .kp-side, .kp-publik, .kp-status")).toBeNull();
+}
+
+describe("watermark logo tepat satu per halaman, kanan bawah latar (keputusan owner 2026-12-07 16:29 UTC)", () => {
+  test("tata letak akar memasang kelas font judul", async () => {
+    const html = (await RootLayout({ children: <p>isi</p> })) as ReactElement<{ className?: string }>;
+    expect(html.props.className).toBe("font-judul-uji");
+  });
+
+  test("halaman publik (daftar, akun nonaktif, masuk gagal) dan 404: tepat satu watermark dari tata letak akar", async () => {
+    const masukGagal = await MasukGagal({ searchParams: Promise.resolve({ auth_error: "failed" }) });
+    for (const halaman of [<HalamanDaftar key="d" />, <AkunNonaktif key="a" />, masukGagal, await TidakDitemukan()]) {
+      periksaWatermarkTunggal(await dokumen(halaman));
+      cleanup();
+    }
+  });
+
+  test("galat akar (di dalam tata letak akar): tepat satu watermark", async () => {
+    periksaWatermarkTunggal(await dokumen(<Galat error={new Error("x")} reset={() => undefined} />));
+  });
+
+  test("halaman member area (dengan kerangka): tepat satu watermark, di latar, bukan di sidebar", async () => {
+    const doc = await dokumen(
+      <KerangkaKorporat csrfToken="t">
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    periksaWatermarkTunggal(doc);
+    expect(doc.querySelector(".kp-app")).not.toBeNull();
+  });
+
+  test("galat global (mengganti tata letak akar): watermark tetap ada, satu", () => {
+    const html = renderToStaticMarkup(<GalatGlobal error={new Error("x")} reset={() => undefined} />);
+    periksaWatermarkTunggal(new DOMParser().parseFromString(html, "text/html"));
+  });
+
+  test("CSS: watermark memakai ukuran dan opasitas dasar (tidak dilemahkan atau dipindah oleh korporat)", () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../app/korporat.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).not.toMatch(/watermark/);
+    const tokens = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../packages/ui/src/tokens.css"), "utf8");
+    expect(tokens).toContain("--watermark-opacity: 0.1;");
+    const ui = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../packages/ui/src/ui.css"), "utf8");
+    expect(ui).toMatch(/\.rs-watermark \{[^}]*position: fixed;[^}]*right: 0;[^}]*bottom: 0;[^}]*width: min\(520px, 44vw\);[^}]*pointer-events: none;/);
+  });
+
+  test("CSS: kepala dan navigasi samping arah A (gelap, garis aksen, butir aktif berbilah aksen, Keluar bergaris, cincin fokus terang)", () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../app/korporat.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/\.kp-top, \.kp-side \{ --focus-ring: 0 0 0 2px var\(--c-kp-a-kepala\), 0 0 0 4px var\(--c-on-primary\); \}/);
+    expect(css).toMatch(/\.kp-top \{ background: var\(--c-kp-a-kepala\); color: var\(--c-on-primary\); border-bottom: 0; box-shadow: 0 2px 0 var\(--c-kp-a-aksen\); \}/);
+    expect(css).toMatch(/\.kp-side \{ background: var\(--c-kp-a-samping\);/);
+    expect(css).toMatch(/\.kp-nav a\[aria-current="page"\] \{ background: var\(--c-kp-a-aktif\); color: var\(--c-on-primary\); font-weight: 700; \}/);
+    expect(css).toMatch(/\.kp-nav a\[aria-current="page"\]::before \{ content: ""; [^}]*background: var\(--c-kp-a-aksen\); \}/);
+    expect(css).toMatch(/\.kp-nav a:hover \{ background: var\(--c-kp-a-hover\); \}/);
+    expect(css).toMatch(/\.kp-top \.rs-btn--text \{ color: var\(--c-on-primary\); border: 1px solid var\(--c-kp-a-garis\);/);
+  });
+
+  test("font judul Instrument Sans disajikan lokal (next/font/local, SRC-1000) beserta lisensi OFL; tanpa font jarak jauh", () => {
+    const app = join(dirname(fileURLToPath(import.meta.url)), "../app");
+    const font = readFileSync(join(app, "font.ts"), "utf8");
+    expect(font).toContain('src: "./fonts/InstrumentSans-wght.woff2"');
+    expect(font).not.toMatch(/https?:\/\//);
+    expect(readFileSync(join(app, "fonts/InstrumentSans-wght.woff2")).subarray(0, 4).toString("latin1")).toBe("wOF2");
+    expect(readFileSync(join(app, "fonts/OFL-InstrumentSans.txt"), "utf8")).toContain("SIL Open Font License, Version 1.1");
+  });
+
 });

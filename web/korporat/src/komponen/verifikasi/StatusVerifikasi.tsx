@@ -43,6 +43,7 @@ import {
   urlUnduhAman,
 } from "../../lib/verifikasi/model.ts";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
+import { KepalaHero } from "../KepalaHero.tsx";
 
 export interface StatusVerifikasiProps {
   readonly csrfToken: string;
@@ -164,7 +165,9 @@ export function StatusVerifikasi({ csrfToken, klien, arahkan }: StatusVerifikasi
 
   return (
     <section aria-labelledby="judul-verifikasi" className="kp-halaman kp-lebar">
-      <PageHeader title="Status verifikasi perusahaan" titleId="judul-verifikasi" />
+      <KepalaHero ilustrasi="verifikasi">
+        <PageHeader title="Status verifikasi perusahaan" titleId="judul-verifikasi" />
+      </KepalaHero>
       <div role="status" aria-live="polite" className="kp-umum">
         {info}
       </div>

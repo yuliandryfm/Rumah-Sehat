@@ -33,3 +33,22 @@ export const grupLain = (groups: readonly RujukanGrup[], kecuali: string): reado
 export function ringkasGrup(groups: readonly RujukanGrup[], tampil = 2): { readonly nama: readonly string[]; readonly sisa: number } {
   return { nama: groups.slice(0, tampil).map((g) => g.name), sisa: Math.max(0, groups.length - tampil) };
 }
+
+/** Jumlah warna palet kategori arah B (`.kp-kat-0` s.d. `.kp-kat-7` di korporat.css, kontras K6 dan B6-B12). */
+export const JUMLAH_KATEGORI_GRUP = 8;
+
+/**
+ * Indeks palet kategori arah B (0-7) untuk sebuah grup, diturunkan dari namanya (unik per perusahaan tanpa beda huruf),
+ * sehingga warna grup sama di semua halaman tanpa disimpan di server. Murni hiasan: nama grup selalu tertulis, jadi
+ * tidak ada informasi yang hanya dibawa warna (DG §7.2 A1).
+ */
+export function kategoriGrup(nama: string): number {
+  let h = 0;
+  for (const c of nama.trim().toLocaleLowerCase("id")) h = (Math.imul(h, 31) + (c.codePointAt(0) ?? 0)) >>> 0;
+  return h % JUMLAH_KATEGORI_GRUP;
+}
+
+/** Kelas CSS palet kategori grup. */
+export function kelasKategoriGrup(nama: string): string {
+  return `kp-kat-${String(kategoriGrup(nama))}`;
+}

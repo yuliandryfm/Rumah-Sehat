@@ -1,7 +1,7 @@
 # Design Guideline: Ruang Sehat
 
 Tanggal: 2026-11-18
-Versi: 1.5 (2026-12-05, A32-T15 bagian P1: alur K02 pemulihan akses HR di web korporat dan C15 antrean pemulihan di backoffice, keduanya wireframe HTML **usulan Claude, bukan desain user**; nada status pemulihan di §5.6; §9 autentikasi ulang jawaban rekan dan larangan isian kode di layar pemulihan; KEPUTUSAN-1009–1011; tidak mengubah token dan tidak menambah menu). Versi 1.4 (2026-11-27, CR-039, keputusan user Q32: member area korporat "sederhana dan memandu", lima menu; D-K01 butir 5, KEPUTUSAN-430–433; tidak mengubah token). Versi 1.3 (2026-11-26, CR-033 C-01–C-03, keputusan user Q15/Q16; font situs Plus Jakarta Sans Q18): token khusus situs publik `web/situs` di §3.3a (skala tipografi situs) dan §3.4a (ritme seksi, kontainer, radius, gerak), KEPUTUSAN-353–359; tidak mengubah token bersama §3.1–§3.4 maupun web lain. Versi 1.2 (2026-11-19, CR-021, F1-T83/F1-T84): wireframe HTML baru S01 (situs publik sembilan halaman), K01 (member area HR), C13 (verifikasi dan daftar perusahaan), C14 (CMS kanal situs); deskripsi D-S01, D-K01, D-C13, D-C14 di §10.2; permukaan web situs dan korporat di §2; KEPUTUSAN-270–274. Konten bisnis situs (teks Tentang Kami, daftar rekanan, kontak, teks hukum) tetap `[TIDAK DIKETAHUI]`; PT-40 dan sisa PT-45 terbuka. Versi 1.1 (2026-11-18, tindak lanjut Checkpoint 2): alur baru A15 (pendaftaran TOTP pasien, kode pemulihan, perangkat hilang) dan G01 (perangkat dan sesi aktif) sebagai deskripsi terstruktur; §9 MFA mencakup pasien; D-C05 reset MFA pasien; PT-43 dan PT-44 terjawab. Versi 0.1 (draf Tahap 6) disetujui di Checkpoint 2: arah visual, font, logo, navigasi, ubin, mode gelap, pengingat jadwal (UP-58–UP-64) dan KEPUTUSAN-160–177 `[USER] C2-B8, C2-B9, C2-B10, C2-B11, C2-B15`. PT-40, PT-41, dan sisa PT-45 tetap terbuka
+Versi: 1.6 (2026-12-07, restyle web korporat ke arah visual B "Hangat modern" pilihan owner `[USER]` Telegram 2026-12-07: palet dan bentuk khusus `web/korporat` di §3.4b; tidak mengubah token bersama §3.1–§3.4 maupun web lain; KEPUTUSAN menunggu registrasi). Versi 1.5 (2026-12-05, A32-T15 bagian P1: alur K02 pemulihan akses HR di web korporat dan C15 antrean pemulihan di backoffice, keduanya wireframe HTML **usulan Claude, bukan desain user**; nada status pemulihan di §5.6; §9 autentikasi ulang jawaban rekan dan larangan isian kode di layar pemulihan; KEPUTUSAN-1009–1011; tidak mengubah token dan tidak menambah menu). Versi 1.4 (2026-11-27, CR-039, keputusan user Q32: member area korporat "sederhana dan memandu", lima menu; D-K01 butir 5, KEPUTUSAN-430–433; tidak mengubah token). Versi 1.3 (2026-11-26, CR-033 C-01–C-03, keputusan user Q15/Q16; font situs Plus Jakarta Sans Q18): token khusus situs publik `web/situs` di §3.3a (skala tipografi situs) dan §3.4a (ritme seksi, kontainer, radius, gerak), KEPUTUSAN-353–359; tidak mengubah token bersama §3.1–§3.4 maupun web lain. Versi 1.2 (2026-11-19, CR-021, F1-T83/F1-T84): wireframe HTML baru S01 (situs publik sembilan halaman), K01 (member area HR), C13 (verifikasi dan daftar perusahaan), C14 (CMS kanal situs); deskripsi D-S01, D-K01, D-C13, D-C14 di §10.2; permukaan web situs dan korporat di §2; KEPUTUSAN-270–274. Konten bisnis situs (teks Tentang Kami, daftar rekanan, kontak, teks hukum) tetap `[TIDAK DIKETAHUI]`; PT-40 dan sisa PT-45 terbuka. Versi 1.1 (2026-11-18, tindak lanjut Checkpoint 2): alur baru A15 (pendaftaran TOTP pasien, kode pemulihan, perangkat hilang) dan G01 (perangkat dan sesi aktif) sebagai deskripsi terstruktur; §9 MFA mencakup pasien; D-C05 reset MFA pasien; PT-43 dan PT-44 terjawab. Versi 0.1 (draf Tahap 6) disetujui di Checkpoint 2: arah visual, font, logo, navigasi, ubin, mode gelap, pengingat jadwal (UP-58–UP-64) dan KEPUTUSAN-160–177 `[USER] C2-B8, C2-B9, C2-B10, C2-B11, C2-B15`. PT-40, PT-41, dan sisa PT-45 tetap terbuka
 Penyusun: Claude (persona UI/UX Designer / Design System Lead), Mode Otomatis
 Pemilik dan penyetuju: user (project manager, meneruskan ke CEO dan CTO) `[DOK: 00-project-brief.md]`
 Dasar: PRD v1.1 `[DOK: 03-prd.md]`, stack v1.0 `[DOK: 05-stack.md]`, coding standards `[DOK: coding-standards.md]`, backlog CR-007, CR-009, CR-012, CR-013, CR-015 `[DOK: backlog.md]`, pamflet `[DOK: input/Rumah Sehat Apps.jpeg]`, catatan T5-Q12 `[DOK: 05-catatan-stack.md]`
@@ -187,6 +187,43 @@ Hanya `web/situs` `[KEPUTUSAN-358]`:
 - Gerak: CSS saja, sekali saat dimuat (fade + geser 12 px), transisi 180 ms; semua gerak dan pergeseran dimatikan untuk `prefers-reduced-motion: reduce` `[SRC-880]`.
 - Titik henti situs: < 768 satu kolom, 768–1279 dua kolom kartu, ≥ 1280 empat kolom kartu layanan/tiga kolom artikel; menu `details` di bawah 1024.
 - Ikon situs: SVG sebaris buatan sendiri di `web/situs` (`[KEPUTUSAN-355]`, pengecualian lokasi dari §3.5 sampai dipindah ke paket UI).
+
+### 3.4b Arah visual B "Hangat modern" member area korporat (v1.6)
+
+Hanya `web/korporat` (pilihan owner `[USER]` Telegram 2026-12-07, "Majukan" 13:16 UTC). Sumber nilai: mockup `docs/design/korporat-2026-12/arah-B/arah-B.html` dan pemeriksaan `arah-B/kontras.txt`. Token warna berawalan `--c-kp-*` di `web/packages/ui/src/tokens.css` (tanpa padanan Flutter); penggantian bentuk ada di `:root` `web/korporat/src/app/korporat.css`, sehingga backoffice, portal, RME, dan situs tidak berubah.
+
+| Token | Nilai | Pemakaian | Kontras (`pnpm kontras`) |
+| --- | --- | --- | --- |
+| `kp-hero-awal` / `kp-hero-tengah` / `kp-hero-akhir` | `#D9F2E8` / `#EEF9F4` / `#FFF1E4` | Gradien pita hero halaman utama tiap menu, media kartu paket | B1 `text.primary`, B3 `primaryStrong` |
+| `kp-hero-batas` | `#D3EBE1` | Garis tepi hero (dekoratif) | - |
+| `kp-teks-hero` | `#3F5054` | Kalimat penjelas di atas gradien hero | B2 |
+| `kp-nav-awal` / `kp-nav-akhir` | `#CFEEE2` / `#E6F6EF` | Navigasi dan butir grup aktif (gradien), hover baris tabel dan menu | B1, B3, B4 |
+| `kp-garis` | `#E4ECE9` | Garis kartu dan pemisah lembut (dekoratif; batas kartu tetap ada) | - |
+| `kp-kepala-tabel` | `#F4F8F6` | Latar kepala tabel | B1, B4 |
+| `kp-hangat` | `#FFF6EE` | Ujung hangat gradien kartu perusahaan | B1, B3, B4 |
+| `kp-peach` / `kp-on-peach` | `#FFE6D3` / `#8A3D10` | Avatar HR dan ujung gradien avatar peserta | B5, B3 |
+| Palet kategori biru, ungu, amber, mawar, hijau, batu, jingga | pasangan latar/teks dari `arah-B.html` | Kotak ikon dan butir grup peserta; warna diturunkan dari nama grup, nama selalu tertulis | B6–B12 |
+
+Bentuk: kartu dan panel radius 22 dengan bayangan `--e-kp-kartu` (0 1 2, 5% `text.primary`; 0 10 28, 8% `primary`) ditambah garis 1 px `kp-garis`; pita hero radius 28; tombol, navigasi, tab segmen, dan kotak cari berbentuk pil (`radius.full`); tombol utama berbayang `--e-kp-tombol`; kepala 64 px dan navigasi samping 248 px; judul tebal 700 (hero 30/38, Beranda 34/42, spasi huruf −0,02em). Ilustrasi hero (Beranda, Peserta, Pesanan/Katalog, Tagihan, Verifikasi) adalah SVG sebaris dekoratif `aria-hidden` dari mockup arah B, disembunyikan di bawah 1024 px.
+
+Latar halaman, kepala dan navigasi samping, watermark (keputusan owner `[USER]` Telegram 2026-12-07 15:17, 15:18, 16:29, dan 16:59 UTC):
+
+| Token | Nilai | Pemakaian | Kontras |
+|---|---|---|---|
+| `kp-latar` / `kp-latar-mint` / `kp-latar-peach` | `#F7FAF7` / `#C8ECDD` / `#FFE1C7` | Latar halaman arah B yang dipertebal: dasar + pendar radial mint (kanan atas, 1200×720) dan peach (ke arah bawah, 1100×640), mengikuti dokumen (tanpa `background-attachment: fixed`) | G1, G2, W3, W4 |
+| `kp-teks-sekunder` | `#536064` | Pengganti `text.secondary` di korporat (#5C6B6F digelapkan 10%) | G1, W3 (terburuk 4,55:1) |
+| `kp-sukses` | `#1A6B37` | Pengganti `success` di korporat (#1E7A3E digelapkan 12%) | G1, W3 (terburuk 4,58:1) |
+| `kp-peringatan` | `#875100` | Pengganti `warning` di korporat (#8A5300 digelapkan 2%) | G1, W3 (terburuk 4,58:1) |
+| `kp-batas` | `#6E7B7E` | Pengganti `border.control` di korporat (#7A898C digelapkan 10%) | G2, W4 (terburuk 3,06:1) |
+| `kp-a-kepala` | `#0A3431` | Kepala arah A "Korporat tegas" (juga bilah atas halaman publik), kartu perusahaan di sidebar | D1 putih 13,56:1 |
+| `kp-a-samping` | `#0D403C` | Navigasi samping, termasuk baris navigasi ponsel | D1 putih 11,57:1 |
+| `kp-a-teks` / `kp-a-redup` | `#DCEFEB` / `#A8CFC8` | Teks butir navigasi / teks sekunder (sub merek, jejak, email HR, catatan privasi) | D1 terburuk 6,40:1 / 4,52:1 (di butir aktif) |
+| `kp-a-aktif` | `#1B5D57` | Latar butir aktif (teks putih tebal + bilah aksen kiri 4 px + ikon aksen) | D1 putih 7,64:1 |
+| `kp-a-hover` | `#164E49` | Hover butir navigasi dan tombol Keluar (tidak ada di mockup A) | D1 putih 9,46:1 |
+| `kp-a-aksen` | `#6FD9C0` | Garis aksen bawah kepala 2 px, bilah dan ikon butir aktif, avatar HR | D2 terburuk 4,50:1 (non-teks); D1a teks kepala di atas aksen 7,98:1 |
+| `kp-a-garis` | `#2A615B` | Pemisah dan garis tepi dekoratif (blok merek, tombol Keluar, kartu perusahaan, kaki sidebar) | dekoratif |
+
+Kepala dan navigasi samping mengikuti arah A "Korporat tegas" (`docs/design/korporat-2026-12/arah-A/`, keputusan owner `[USER]` Telegram 2026-12-07 16:59 UTC); isi halaman tetap arah B. Cincin fokus di kepala dan navigasi: 2 px latar + 4 px putih (D3 ≥ 7,64:1). Lambang logo berwarna diletakkan di ubin putih radius 10 karena tidak ada varian logo putih. Kartu nama perusahaan di sidebar dan identitas HR di kepala hanya tampil bila datanya tersedia (TD-500); tanpa data tidak ada kotak kosong. Tanpa penggelapan token teks, watermark 0,10 di atas pendar mint yang dipertebal menurunkan `text.secondary` ke di bawah 4,5:1. Watermark tepat satu per halaman di kanan bawah latar halaman (`--watermark-opacity` 0,10, lebar `min(520px, 44vw)`), dipasang di tata letak akar korporat (dan di galat global), untuk member area, halaman publik, layar status, 404, galat, dan ponsel. Font judul: Instrument Sans lokal (SRC-1000, `web/korporat/src/app/font.ts`, `next/font/local`, tanpa font jarak jauh) lewat `--f-heading`; isi tetap tumpukan font sistem §3.3.
 
 ### 3.5 Ikon, ilustrasi, dan logo
 

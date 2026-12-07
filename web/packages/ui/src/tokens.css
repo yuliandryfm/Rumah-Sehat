@@ -97,4 +97,60 @@
 
   /* Watermark logo member area (permintaan user 2026-12-07). Dibaca scripts/kontras.mjs (W1-W2): ubah = cek ulang. */
   --watermark-opacity: 0.1;
+
+  /*
+   * Arah visual B "Hangat modern" member area korporat (pilihan owner, Telegram 2026-12-07; sumber nilai
+   * docs/design/korporat-2026-12/arah-B/arah-B.html; DG §3.4b). HANYA dipakai web/korporat (awalan `kp-`), tidak
+   * punya padanan Flutter rs_design. Setiap pasangan teks/latar diperiksa B1-B13 di scripts/kontras.mjs.
+   */
+  --c-kp-hero-awal: #d9f2e8; /* gradien kepala hero: kiri */
+  --c-kp-hero-tengah: #eef9f4; /* gradien kepala hero: tengah */
+  --c-kp-hero-akhir: #fff1e4; /* gradien kepala hero: kanan (hangat) */
+  --c-kp-hero-batas: #d3ebe1; /* garis tepi hero, dekoratif */
+  --c-kp-teks-hero: #3f5054; /* kalimat penjelas di atas gradien hero */
+  --c-kp-nav-awal: #cfeee2; /* navigasi aktif: awal gradien */
+  --c-kp-nav-akhir: #e6f6ef; /* navigasi aktif: akhir gradien, hover navigasi */
+  --c-kp-garis: #e4ece9; /* garis kartu dan pemisah lembut, dekoratif */
+  --c-kp-kepala-tabel: #f4f8f6; /* latar kepala tabel */
+  --c-kp-hangat: #fff6ee; /* latar hangat (catatan, ujung gradien kartu) */
+  --c-kp-peach: #ffe6d3; /* avatar HR */
+  --c-kp-on-peach: #8a3d10; /* inisial di atas peach */
+  --c-kp-biru-bg: #e3eefb; /* palet kategori (ikon ubin, grup peserta): latar */
+  --c-kp-biru: #1d4e89;
+  --c-kp-ungu-bg: #eee8fb;
+  --c-kp-ungu: #5b3a9e;
+  --c-kp-amber-bg: #fff1d6;
+  --c-kp-amber: #7a4a00;
+  --c-kp-mawar-bg: #fce7ee;
+  --c-kp-mawar: #9c2452;
+  --c-kp-hijau-bg: #e2f3e4;
+  --c-kp-hijau: #23622f;
+  --c-kp-batu-bg: #e8edf2;
+  --c-kp-batu: #3a4a5c;
+  --c-kp-jingga-bg: #fde9dc;
+  --c-kp-jingga: #9a3f0c;
+  /* Latar halaman arah B, dipertebal (keputusan owner 2026-12-07 16:29 UTC): dasar + dua pendar radial. Watermark
+     kembali di kanan bawah latar setiap halaman, jadi teks langsung di atas latar memakai token teks korporat yang
+     digelapkan di bawah supaya tetap AA di stop tergelap dengan atau tanpa watermark: G1-G2 dan W3-W4 di kontras.mjs. */
+  --c-kp-latar: #f7faf7; /* dasar latar halaman */
+  --c-kp-latar-mint: #c8ecdd; /* pendar mint kanan atas (stop tergelap untuk teks gelap) */
+  --c-kp-latar-peach: #ffe1c7; /* pendar peach ke arah bawah */
+  --c-kp-teks-sekunder: #536064; /* text-secondary korporat (#5c6b6f digelapkan 10%) */
+  --c-kp-sukses: #1a6b37; /* success korporat (#1e7a3e digelapkan 12%) */
+  --c-kp-peringatan: #875100; /* warning korporat (#8a5300 digelapkan 2%) */
+  --c-kp-batas: #6e7b7e; /* border-control korporat (#7a898c digelapkan 10%) */
+  /* Kepala dan navigasi samping arah A "Korporat tegas" (keputusan owner 2026-12-07 16:59 UTC; nilai dari
+     docs/design/korporat-2026-12/arah-A/arah-A.html). Isi halaman tetap arah B. Kontras D1-D3 di kontras.mjs. */
+  --c-kp-a-kepala: #0a3431; /* latar kepala, kartu perusahaan di sidebar, teks di atas avatar aksen */
+  --c-kp-a-samping: #0d403c; /* latar navigasi samping */
+  --c-kp-a-teks: #dcefeb; /* teks butir navigasi */
+  --c-kp-a-redup: #a8cfc8; /* teks sekunder di kepala dan sidebar (sub merek, email, catatan) */
+  --c-kp-a-aktif: #1b5d57; /* latar butir navigasi aktif */
+  --c-kp-a-hover: #164e49; /* latar hover butir navigasi dan tombol Keluar (tidak ada di mockup; di antara samping dan aktif) */
+  --c-kp-a-aksen: #6fd9c0; /* garis aksen bawah kepala, bilah kiri butir aktif, ikon aktif, avatar */
+  --c-kp-a-garis: #2a615b; /* pemisah dan garis tepi dekoratif di kepala dan sidebar */
+  /* Bayangan arah B: kartu lembut bernuansa teal, tombol utama mengambang, kontrol segmen. */
+  --e-kp-kartu: 0 1px 2px rgb(26 43 46 / 5%), 0 10px 28px rgb(8 127 120 / 8%);
+  --e-kp-tombol: 0 6px 16px rgb(8 127 120 / 24%);
+  --e-kp-segmen: 0 2px 8px rgb(8 127 120 / 6%);
 }

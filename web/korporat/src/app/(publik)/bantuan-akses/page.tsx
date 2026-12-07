@@ -1,3 +1,4 @@
+import { BrandLogo } from "@rs/ui";
 import type { Metadata } from "next";
 import { FormBantuanAkses } from "../../../komponen/bantuan-akses/FormBantuanAkses.tsx";
 
@@ -15,7 +16,10 @@ export default function HalamanBantuanAkses() {
         Lewati ke isi
       </a>
       <header className="kp-top">
-        <span className="kp-logo">Ruang Sehat &middot; Bantuan akses</span>
+        <span className="kp-logo">
+          <BrandLogo className="kp-logo__lambang" />
+          <span>Ruang Sehat &middot; Bantuan akses</span>
+        </span>
       </header>
       <main id="isi" tabIndex={-1} className="kp-main">
         <FormBantuanAkses />

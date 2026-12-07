@@ -1,12 +1,13 @@
 "use client";
 
-import { Alert, Badge, Button, Card, PageHeader, Skeleton } from "@rs/ui";
+import { Alert, Badge, Button, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isiBeranda } from "../../lib/beranda/model.ts";
 import { KODE_CSRF_DITOLAK, type Gagal } from "../../lib/hr/klien.ts";
 import { buatKlienVerifikasi, type KlienVerifikasi, type Muatan } from "../../lib/verifikasi/klien.ts";
 import { GalatAkses } from "../hr/GalatAkses.tsx";
+import { Ilustrasi } from "../Ilustrasi.tsx";
 
 const PESAN_BERANDA_UMUM = "Status perusahaan belum bisa ditampilkan. Muat ulang halaman atau coba lagi nanti.";
 
@@ -69,7 +70,8 @@ export function Beranda({ csrfToken, klien, arahkan }: BerandaProps) {
       )}
       {muatan === null && galat === null ? <Skeleton lines={3} /> : null}
       {isi === null ? null : (
-        <Card className="kp-beranda-kartu">
+        // Arah B: status dan satu langkah berikutnya tampil sebagai pita hero dengan ilustrasi dekoratif (isi tetap).
+        <div className="kp-hero kp-hero--beranda" data-ilustrasi="beranda">
           <div className="kp-beranda" data-status={isi.kunci}>
             <p className="kp-baris-status">
               <span className="kp-kecil">Status perusahaan</span>
@@ -85,7 +87,8 @@ export function Beranda({ csrfToken, klien, arahkan }: BerandaProps) {
               </Link>
             </p>
           </div>
-        </Card>
+          <Ilustrasi jenis="beranda" />
+        </div>
       )}
     </section>
   );

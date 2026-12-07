@@ -1,6 +1,6 @@
 // Skrip kontras token tanpa dependensi (docs/06-design-guideline.md §3.2 dan §7.4, KEPUTUSAN-176).
 // Membaca src/tokens.css, menghitung ulang pasangan K1–K13 dan N1–N4 dengan rumus WCAG 2.2
-// (relative luminance, §3.2), ditambah W1-W2 (teks dan batas di atas campuran watermark logo member area), dan
+// (relative luminance, §3.2), B1-B13 (palet arah B member area korporat, DG §3.4b), ditambah W1-W2 (teks dan batas di atas campuran watermark logo member area), dan
 // gagal (kode keluar 1) bila ada yang di bawah syarat.
 // K4 (primary sebagai teks di atas mint, 4,24:1) sengaja gagal untuk teks: ia dicatat sebagai
 // larangan dan skrip memastikan nilainya memang di bawah 4,5, supaya aturan "teks di atas mint
@@ -34,6 +34,34 @@ export const PASANGAN = [
   { id: "N2", fg: "primary", bg: ["bg-surface", "bg-app"], jenis: "non-teks" },
   { id: "N3", fg: "primary-strong", bg: ["bg-surface", "bg-app", "mint"], jenis: "non-teks" },
   { id: "N4", fg: "primary", bg: ["mint"], jenis: "non-teks" },
+  // Arah B "Hangat modern" member area korporat (DG §3.4b; token `--c-kp-*`). Latar hero, navigasi aktif, kepala tabel,
+  // dan kartu hangat semuanya opak di atas watermark (isi ber-z-index di atasnya), jadi tidak dicampur watermark.
+  { id: "B1", fg: "text-primary", bg: ["kp-hero-awal", "kp-hero-tengah", "kp-hero-akhir", "kp-kepala-tabel", "kp-hangat", "kp-nav-akhir"], jenis: "teks" },
+  { id: "B2", fg: "kp-teks-hero", bg: ["kp-hero-awal", "kp-hero-tengah", "kp-hero-akhir"], jenis: "teks" },
+  { id: "B3", fg: "primary-strong", bg: ["kp-hero-awal", "kp-hero-tengah", "kp-hero-akhir", "kp-nav-awal", "kp-nav-akhir", "kp-hangat", "kp-peach"], jenis: "teks" },
+  { id: "B4", fg: "text-secondary", bg: ["kp-kepala-tabel", "kp-hangat", "kp-nav-akhir"], jenis: "teks" },
+  { id: "B5", fg: "kp-on-peach", bg: ["kp-peach"], jenis: "teks" },
+  { id: "B6", fg: "kp-biru", bg: ["kp-biru-bg"], jenis: "teks" },
+  { id: "B7", fg: "kp-ungu", bg: ["kp-ungu-bg"], jenis: "teks" },
+  { id: "B8", fg: "kp-amber", bg: ["kp-amber-bg"], jenis: "teks" },
+  { id: "B9", fg: "kp-mawar", bg: ["kp-mawar-bg"], jenis: "teks" },
+  { id: "B10", fg: "kp-hijau", bg: ["kp-hijau-bg"], jenis: "teks" },
+  { id: "B11", fg: "kp-batu", bg: ["kp-batu-bg"], jenis: "teks" },
+  { id: "B12", fg: "kp-jingga", bg: ["kp-jingga-bg"], jenis: "teks" },
+  // Cincin fokus dan batas kontrol di atas latar hero dan navigasi aktif (non-teks >= 3).
+  { id: "B13", fg: "primary-strong", bg: ["kp-hero-awal", "kp-hero-akhir", "kp-nav-awal"], jenis: "non-teks" },
+  // Latar halaman bergradien arah B (keputusan owner 2026-12-07): teks dan kontrol langsung di atas stop terang
+  // (dasar), tergelap untuk teks gelap (mint), dan hangat (peach). Teks sekunder, sukses, dan batas kontrol
+  // korporat memakai token kp- yang sedikit lebih gelap (lihat W3-W4 untuk halaman yang watermark-nya di latar).
+  { id: "G1", fg: ["text-primary", "kp-teks-sekunder", "kp-sukses", "kp-peringatan", "danger", "primary-strong"], bg: ["kp-latar", "kp-latar-mint", "kp-latar-peach"], jenis: "teks" },
+  { id: "G2", fg: ["kp-batas", "primary-strong"], bg: ["kp-latar", "kp-latar-mint", "kp-latar-peach"], jenis: "non-teks" },
+  // Kepala dan navigasi samping arah A "Korporat tegas" (keputusan owner 2026-12-07 16:59 UTC). D1: teks putih,
+  // teks navigasi, dan teks redup di latar kepala, sidebar, hover, dan butir aktif; teks kepala di atas avatar aksen.
+  // D2: ikon aktif (aksen) dan bilah aksen butir aktif, garis aksen bawah kepala. D3: cincin fokus putih.
+  { id: "D1", fg: ["on-primary", "kp-a-teks", "kp-a-redup"], bg: ["kp-a-kepala", "kp-a-samping", "kp-a-hover", "kp-a-aktif"], jenis: "teks" },
+  { id: "D1a", fg: ["kp-a-kepala"], bg: ["kp-a-aksen"], jenis: "teks" },
+  { id: "D2", fg: ["kp-a-aksen"], bg: ["kp-a-kepala", "kp-a-samping", "kp-a-aktif"], jenis: "non-teks" },
+  { id: "D3", fg: ["on-primary"], bg: ["kp-a-kepala", "kp-a-samping", "kp-a-hover", "kp-a-aktif"], jenis: "non-teks" },
 ];
 
 /** Ambil semua `--c-nama: #RRGGBB;` dari teks CSS. Mengembalikan peta nama → "#rrggbb" huruf kecil. */
@@ -80,17 +108,20 @@ export function periksaKontras(css, pasangan = PASANGAN) {
   const warna = bacaWarna(css);
   const hasil = [];
   for (const p of pasangan) {
-    for (const bg of p.bg) {
-      const fgHex = warna.get(p.fg);
-      const bgHex = warna.get(bg);
-      const syarat = p.jenis === "non-teks" ? SYARAT_NON_TEKS : SYARAT_TEKS;
-      if (fgHex === undefined || bgHex === undefined) {
-        hasil.push({ id: p.id, fg: p.fg, bg, rasio: Number.NaN, syarat, jenis: p.jenis, lulus: false, catatan: "token tidak ada" });
-        continue;
+    // `fg` boleh satu nama token atau daftar (G1-G2).
+    for (const fg of [p.fg].flat()) {
+      for (const bg of p.bg) {
+        const fgHex = warna.get(fg);
+        const bgHex = warna.get(bg);
+        const syarat = p.jenis === "non-teks" ? SYARAT_NON_TEKS : SYARAT_TEKS;
+        if (fgHex === undefined || bgHex === undefined) {
+          hasil.push({ id: p.id, fg, bg, rasio: Number.NaN, syarat, jenis: p.jenis, lulus: false, catatan: "token tidak ada" });
+          continue;
+        }
+        const rasio = rasioKontras(fgHex, bgHex);
+        const lulus = p.jenis === "larangan-teks" ? rasio < SYARAT_TEKS : rasio >= syarat;
+        hasil.push({ id: p.id, fg, bg, rasio, syarat, jenis: p.jenis, lulus, catatan: "" });
       }
-      const rasio = rasioKontras(fgHex, bgHex);
-      const lulus = p.jenis === "larangan-teks" ? rasio < SYARAT_TEKS : rasio >= syarat;
-      hasil.push({ id: p.id, fg: p.fg, bg, rasio, syarat, jenis: p.jenis, lulus, catatan: "" });
     }
   }
   return hasil;
@@ -105,6 +136,10 @@ export function periksaKontras(css, pasangan = PASANGAN) {
 export const PASANGAN_WATERMARK = [
   { id: "W1", fg: ["text-primary", "text-secondary", "primary-strong", "danger", "success"], bg: ["bg-app", "bg-surface"], jenis: "teks" },
   { id: "W2", fg: ["border-control", "primary-strong"], bg: ["bg-app", "bg-surface"], jenis: "non-teks" },
+  // Korporat: watermark di latar bergradien arah B pada halaman publik, status, dan ponsel < 768px (keputusan owner
+  // 2026-12-07; di desktop member area watermark pindah ke sidebar). Kasus terburuk: watermark menimpa stop mana pun.
+  { id: "W3", fg: ["text-primary", "kp-teks-sekunder", "kp-sukses", "kp-peringatan", "danger", "primary-strong"], bg: ["kp-latar", "kp-latar-mint", "kp-latar-peach"], jenis: "teks" },
+  { id: "W4", fg: ["kp-batas", "primary-strong"], bg: ["kp-latar", "kp-latar-mint", "kp-latar-peach"], jenis: "non-teks" },
 ];
 
 /** Ambil `--watermark-opacity: <angka>;` (0 < nilai <= 1). Tidak ada atau tidak sah = galat (bukan dianggap 0). */

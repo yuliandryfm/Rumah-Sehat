@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienPesanan, type Gagal, type KlienPesanan, type RingkasanPesanan } from "../../lib/pesanan/klien.ts";
 import { labelLokasi, labelStatusPesanan, rutePesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
+import { KepalaHero } from "../KepalaHero.tsx";
 
 export interface DaftarPesananProps {
   readonly csrfToken: string;
@@ -56,17 +57,19 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
 
   return (
     <section aria-labelledby="judul-pesanan" className="kp-halaman">
-      <PageHeader
-        title="Pesanan"
-        titleId="judul-pesanan"
-        description="Pantau pesanan layanan kesehatan untuk karyawan, mulai dari pembayaran sampai pelaksanaan."
-        actions={
-          <Link className="rs-btn rs-btn--primary" href="/katalog" prefetch={false}>
-            <Icon name="add" />
-            Buat pesanan
-          </Link>
-        }
-      />
+      <KepalaHero ilustrasi="pesanan">
+        <PageHeader
+          title="Pesanan"
+          titleId="judul-pesanan"
+          description="Pantau pesanan layanan kesehatan untuk karyawan, mulai dari pembayaran sampai pelaksanaan."
+          actions={
+            <Link className="rs-btn rs-btn--primary" href="/katalog" prefetch={false}>
+              <Icon name="add" />
+              Buat pesanan
+            </Link>
+          }
+        />
+      </KepalaHero>
       {galat === null ? null : <Alert variant="danger" title="Daftar pesanan tidak dapat dimuat">{galat.pesan}</Alert>}
       {butir === null && galat === null ? <Skeleton lines={4} /> : null}
       {butir !== null && butir.length === 0 ? (

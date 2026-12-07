@@ -8,6 +8,7 @@ import { buatKlienKatalog, type ButirKatalog, type Gagal, type KlienKatalog } fr
 import { kelompokkan } from "../../lib/katalog/model.ts";
 import { ruteBuatPesanan } from "../../lib/pesanan/model.ts";
 import { KartuPaket } from "./KartuPaket.tsx";
+import { KepalaHero } from "../KepalaHero.tsx";
 
 export interface KatalogKorporatProps {
   readonly csrfToken: string;
@@ -42,11 +43,13 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
   const kelompok = butir === null ? [] : kelompokkan(butir);
   return (
     <section aria-labelledby="judul-katalog" className="kp-halaman">
-      <PageHeader
-        title="Katalog layanan"
-        titleId="judul-katalog"
-        description="Harga per peserta dalam Rupiah. Pesanan dengan peserta kurang dari minimum ditagih sebanyak peserta minimum. Pajak ditampilkan terpisah di ringkasan pesanan."
-      />
+      <KepalaHero ilustrasi="pesanan">
+        <PageHeader
+          title="Katalog layanan"
+          titleId="judul-katalog"
+          description="Harga per peserta dalam Rupiah. Pesanan dengan peserta kurang dari minimum ditagih sebanyak peserta minimum. Pajak ditampilkan terpisah di ringkasan pesanan."
+        />
+      </KepalaHero>
       {galat === null ? null : <Alert variant="danger" title="Katalog tidak dapat dimuat">{galat.pesan}</Alert>}
       {butir === null && galat === null ? <Skeleton lines={4} /> : null}
       {butir !== null && galat === null && kelompok.length === 0 ? (

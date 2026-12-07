@@ -1,7 +1,8 @@
-import { Badge, BrandLogo, BrandWatermark, Icon, type BadgeTone } from "@rs/ui";
+import { Badge, BrandLogo, Icon, type BadgeTone } from "@rs/ui";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { KlienPemulihan } from "../lib/pemulihan/klien.ts";
+import { inisial } from "../lib/inisial.ts";
 import { MENU, type ItemMenu } from "../lib/navigasi.ts";
 import { FormKeluar } from "./FormKeluar.tsx";
 import { JejakHalaman, PenyediaJejak } from "./JejakHalaman.tsx";
@@ -35,23 +36,15 @@ export interface KerangkaKorporatProps {
   readonly children: ReactNode;
 }
 
-/** Inisial avatar: huruf pertama dua kata pertama nama. */
-export function inisial(nama: string): string {
-  return nama
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((k) => k.charAt(0).toUpperCase())
-    .join("");
-}
+export { inisial };
 
 /**
  * Kerangka member area HR (DG §8; mockup arah desain yang disetujui user 2026-12-07 01:27 UTC, audit desain korporat
- * #1-#4): tautan lewati; kepala 56 px selebar layar dengan blok merek (logo resmi + "Ruang Sehat" / "Member Area HR",
+ * #1-#4; restyle arah B "Hangat modern" 2026-12-07): tautan lewati; kepala 64 px selebar layar dengan blok merek (logo resmi + "Ruang Sehat" / "Member Area HR",
  * tautan ke Beranda; permintaan user 00:28 UTC), jejak halaman, identitas HR bila ada, dan "Keluar" sebagai tombol teks
- * (formulir POST dengan `csrf_token`); navigasi samping 240 px; satu kontainer isi maksimal 1200 px di `<main id="isi">`;
- * dan watermark siluet logo di pojok kanan bawah (permintaan user 01:27 UTC). Banner pemulihan akses (A32-T15 K-02)
- * di atas isi pada semua halaman member area. Identitas HR dan kartu perusahaan hanya tampil bila datanya diberikan.
+ * (formulir POST dengan `csrf_token`); navigasi samping 248 px; satu kontainer isi maksimal 1200 px di `<main id="isi">`.
+ * Watermark siluet logo TIDAK dipasang di sini: sekali di tata letak akar `app/layout.tsx` (kanan bawah latar setiap halaman). Kepala dan navigasi samping berlatar teal gelap merek (keputusan owner 2026-12-07 16:29 UTC).
+ * Banner pemulihan akses (A32-T15 K-02) di atas isi pada semua halaman member area. Identitas HR dan kartu perusahaan hanya tampil bila datanya diberikan.
  */
 export function KerangkaKorporat({ csrfToken, menu = MENU, identitas, perusahaan, klienPemulihan, children }: KerangkaKorporatProps) {
   return (
@@ -104,7 +97,6 @@ export function KerangkaKorporat({ csrfToken, menu = MENU, identitas, perusahaan
             {children}
           </div>
         </main>
-        <BrandWatermark />
       </div>
     </PenyediaJejak>
   );

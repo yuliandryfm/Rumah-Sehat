@@ -20,6 +20,7 @@ import {
 import type { KlienPemulihan } from "../../lib/pemulihan/klien.ts";
 import { TautanPemulihan } from "../pemulihan/TautanPemulihan.tsx";
 import { GalatAkses, adalahGalatAkses } from "./GalatAkses.tsx";
+import { KepalaHero } from "../KepalaHero.tsx";
 
 export interface KelolaHrProps {
   readonly csrfToken: string;
@@ -143,17 +144,19 @@ export function KelolaHr({ csrfToken, klien, klienPemulihan, arahkan }: KelolaHr
 
   return (
     <section aria-labelledby="judul-tim-hr" className="kp-halaman">
-      <PageHeader
-        title="Tim HR"
-        titleId="judul-tim-hr"
-        description="Anggota HR perusahaan. Semua HR berperan sama."
-        actions={
-          <Button variant="primary" onClick={bukaUndang} disabled={formUndang} aria-expanded={formUndang}>
-            <Icon name="add" />
-            Undang rekan HR
-          </Button>
-        }
-      />
+      <KepalaHero ilustrasi="peserta">
+        <PageHeader
+          title="Tim HR"
+          titleId="judul-tim-hr"
+          description="Anggota HR perusahaan. Semua HR berperan sama."
+          actions={
+            <Button variant="primary" onClick={bukaUndang} disabled={formUndang} aria-expanded={formUndang}>
+              <Icon name="add" />
+              Undang rekan HR
+            </Button>
+          }
+        />
+      </KepalaHero>
       <TautanPemulihan csrfToken={csrfToken} {...(klienPemulihan === undefined ? {} : { klien: klienPemulihan })} />
 
       {formUndang ? (

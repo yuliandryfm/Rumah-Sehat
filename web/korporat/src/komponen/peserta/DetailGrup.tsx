@@ -12,7 +12,7 @@ import {
   type Grup,
   type KlienGrup,
 } from "../../lib/grup/klien.ts";
-import { RUTE_DAFTAR_GRUP, RUTE_SESUDAH_HAPUS_GRUP, grupLain } from "../../lib/grup/model.ts";
+import { RUTE_DAFTAR_GRUP, RUTE_SESUDAH_HAPUS_GRUP, grupLain, kelasKategoriGrup } from "../../lib/grup/model.ts";
 import { buatKlienPeserta, type KlienPeserta, type RingkasanPeserta } from "../../lib/peserta/klien.ts";
 import { PANJANG_ALASAN_MAKS, PANJANG_CARI_MAKS, RUTE_DAFTAR_PESERTA, periksaAlasan, rutePeserta, tampilNomorTersamar } from "../../lib/peserta/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
@@ -494,7 +494,7 @@ export function DetailGrup({ csrfToken, id, klien, klienPeserta, arahkan, jedaCa
                         ) : (
                           <ul className="kp-butir-daftar kp-butir-daftar--rapat" aria-label="Grup lain">
                             {lain.map((g) => (
-                              <li key={g.corporate_participant_group_id} className="kp-chip">
+                              <li key={g.corporate_participant_group_id} className={`kp-chip ${kelasKategoriGrup(g.name)}`}>
                                 {g.name}
                               </li>
                             ))}

@@ -4,7 +4,7 @@ import { Alert, Button, Dialog, Icon, PageHeader, Skeleton, TextField } from "@r
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { buatKlienGrup, type KlienGrup } from "../../lib/grup/klien.ts";
-import { ruteGrup } from "../../lib/grup/model.ts";
+import { kelasKategoriGrup, ruteGrup } from "../../lib/grup/model.ts";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { useJejakHalaman, type ButirJejakHalaman } from "../JejakHalaman.tsx";
 import {
@@ -379,7 +379,7 @@ export function DetailPeserta({ csrfToken, id, klien, klienGrup, arahkan }: Deta
                 <ul className="kp-butir-daftar kp-butir-daftar--rapat" aria-label="Grup peserta">
                   {data.groups.map((g) => (
                     <li key={g.corporate_participant_group_id}>
-                      <Link className="kp-chip kp-chip--tautan" href={ruteGrup(g.corporate_participant_group_id)} prefetch={false}>
+                      <Link className={`kp-chip kp-chip--tautan ${kelasKategoriGrup(g.name)}`} href={ruteGrup(g.corporate_participant_group_id)} prefetch={false}>
                         {g.name}
                       </Link>
                     </li>

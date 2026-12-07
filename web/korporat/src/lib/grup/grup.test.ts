@@ -9,7 +9,7 @@ import {
 } from "./klien.ts";
 import { buatKlienPeserta } from "../peserta/klien.ts";
 import { keIsianTambah } from "../peserta/model.ts";
-import { PESAN_NAMA_GRUP, grupLain, periksaNamaGrup, ringkasGrup, ruteGrup } from "./model.ts";
+import { JUMLAH_KATEGORI_GRUP, PESAN_NAMA_GRUP, grupLain, kategoriGrup, kelasKategoriGrup, periksaNamaGrup, ringkasGrup, ruteGrup } from "./model.ts";
 
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const ID_P = "0193a1b2-c3d4-7e5f-8a6b-000000000009";
@@ -134,6 +134,19 @@ describe("model grup", () => {
     expect(grupLain(gs, "2").map((g) => g.name)).toEqual(["A", "C"]);
     expect(ringkasGrup(gs)).toEqual({ nama: ["A", "B"], sisa: 1 });
     expect(ringkasGrup([])).toEqual({ nama: [], sisa: 0 });
+  });
+
+  test("kategori warna grup (arah B): stabil, 0-7, tidak peka huruf besar dan spasi tepi, memakai lebih dari satu warna", () => {
+    const nama = ["Kantor Pusat Jakarta", "Tim Produksi Shift A", "Tim Produksi Shift B", "Gudang Cikarang", "Sales Area Jabodetabek", "Manajemen"];
+    for (const n of nama) {
+      const k = kategoriGrup(n);
+      expect(Number.isInteger(k) && k >= 0 && k < JUMLAH_KATEGORI_GRUP, n).toBe(true);
+      expect(kategoriGrup(n)).toBe(k);
+      expect(kategoriGrup(`  ${n.toUpperCase()} `)).toBe(k);
+      expect(kelasKategoriGrup(n)).toBe(`kp-kat-${String(k)}`);
+    }
+    expect(new Set(nama.map(kategoriGrup)).size).toBeGreaterThan(1);
+    expect(kategoriGrup("")).toBe(0);
   });
 });
 

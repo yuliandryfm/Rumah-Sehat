@@ -17,11 +17,13 @@ import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienGrup, type KlienGrup, type RujukanGrup } from "../../lib/grup/klien.ts";
-import { ruteGrup, ringkasGrup, RUTE_DAFTAR_GRUP } from "../../lib/grup/model.ts";
+import { kelasKategoriGrup, ruteGrup, ringkasGrup, RUTE_DAFTAR_GRUP } from "../../lib/grup/model.ts";
+import { inisial } from "../../lib/inisial.ts";
 import { TabPeserta } from "./TabPeserta.tsx";
 import { GRUP_TAMPIL_MAKS, useSemuaGrup } from "./useSemuaGrup.ts";
 import { buatKlienPeserta, type Gagal, type KlienPeserta, type RingkasanPeserta } from "../../lib/peserta/klien.ts";
 import { PANJANG_CARI_MAKS, RUTE_TAMBAH_PESERTA, rutePeserta, tampilNomorTersamar } from "../../lib/peserta/model.ts";
+import { KepalaHero } from "../KepalaHero.tsx";
 
 export interface DaftarPesertaProps {
   readonly csrfToken: string;
@@ -83,7 +85,7 @@ function SelGrup({ groups }: { readonly groups: readonly RujukanGrup[] }) {
   return (
     <ul className="kp-butir-daftar kp-butir-daftar--rapat" aria-label="Grup peserta">
       {nama.map((n, i) => (
-        <li key={`${String(i)}-${n}`} className="kp-chip">
+        <li key={`${String(i)}-${n}`} className={`kp-chip ${kelasKategoriGrup(n)}`}>
           {n}
         </li>
       ))}
@@ -216,10 +218,15 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
         ) : null}
       </div>
     );
-  const item = (label: string, aktif: boolean, klik: () => void, ikon: "group" | null, jumlah?: number) => (
+  // Kotak ikon berwarna kategori (arah B): hiasan, nama grup tetap tertulis. `kategori` null = tanpa kotak (Tanpa grup).
+  const item = (label: string, aktif: boolean, klik: () => void, kategori: string | null, jumlah?: number) => (
     <li key={label}>
       <button type="button" className="kp-item-grup" onClick={klik} {...(aktif ? { "aria-current": "true" as const } : {})}>
-        {ikon === null ? null : <Icon name={ikon} />}
+        {kategori === null ? null : (
+          <span className={`kp-titik-grup ${kategori}`} aria-hidden="true">
+            <Icon name="group" size={16} />
+          </span>
+        )}
         <span className="kp-item-grup__nama">{label}</span>
         {jumlah === undefined ? null : <span className="kp-item-grup__jumlah">{jumlah}</span>}
       </button>
@@ -234,7 +241,7 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
         </Link>
       </div>
       <ul>
-        {item("Semua peserta", saring.jenis === "semua", () => { setSaring(SEMUA); }, "group")}
+        {item("Semua peserta", saring.jenis === "semua", () => { setSaring(SEMUA); }, "kp-kat-0")}
       </ul>
       {gagalGrup === null ? null : (
         <div className="kp-panel-grup__galat" role="alert">
@@ -247,7 +254,7 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
       {grupTersedia.length === 0 ? null : (
         <ul>
           {grupTersedia.slice(0, GRUP_DI_PANEL).map((g) =>
-            item(g.name, saring.jenis === "grup" && saring.id === g.corporate_participant_group_id, () => { setSaring({ jenis: "grup", id: g.corporate_participant_group_id }); }, null, g.member_count),
+            item(g.name, saring.jenis === "grup" && saring.id === g.corporate_participant_group_id, () => { setSaring({ jenis: "grup", id: g.corporate_participant_group_id }); }, kelasKategoriGrup(g.name), g.member_count),
           )}
         </ul>
       )}
@@ -263,12 +270,14 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
 
   return (
     <section aria-labelledby="judul-peserta" className="kp-halaman">
-      <PageHeader
-        title="Peserta"
-        titleId="judul-peserta"
-        description="Data karyawan yang dapat Anda ikutkan dalam pesanan. Hasil pemeriksaan peserta tidak pernah tampil di sini."
-        actions={tombolTambah}
-      />
+      <KepalaHero ilustrasi="peserta">
+        <PageHeader
+          title="Peserta"
+          titleId="judul-peserta"
+          description="Data karyawan yang dapat Anda ikutkan dalam pesanan. Hasil pemeriksaan peserta tidak pernah tampil di sini."
+          actions={tombolTambah}
+        />
+      </KepalaHero>
       <TabPeserta aktif="peserta" />
       {dihapus ? (
         <Alert variant="success" title="Peserta dihapus">
@@ -384,23 +393,29 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
               {butir.map((p) => (
                 <ClickableRow key={p.corporate_participant_id}>
                   <td>
-                    <TwoLineCell
-                      primary={
-                        <Link className="kp-tautan-nama" href={rutePeserta(p.corporate_participant_id)} prefetch={false} data-row-link="">
-                          {p.full_name}
-                        </Link>
-                      }
-                      secondary={
-                        // Baris kedua selalu ada supaya tinggi baris rata (tinjauan visual P2).
-                        ada(p.employee_number) ? (
-                          `No. induk ${p.employee_number}`
-                        ) : (
-                          <>
-                            No. induk <TanpaNilai />
-                          </>
-                        )
-                      }
-                    />
+                    <div className="kp-nama-ava">
+                      {/* Avatar inisial arah B: hiasan; huruf dari atribut lewat CSS supaya teks sel tetap nama saja. */}
+                      <span className="kp-ava" data-inisial={inisial(p.full_name)} aria-hidden="true" />
+                      <span className="kp-nama-ava__teks">
+                        <TwoLineCell
+                          primary={
+                            <Link className="kp-tautan-nama" href={rutePeserta(p.corporate_participant_id)} prefetch={false} data-row-link="">
+                              {p.full_name}
+                            </Link>
+                          }
+                          secondary={
+                            // Baris kedua selalu ada supaya tinggi baris rata (tinjauan visual P2).
+                            ada(p.employee_number) ? (
+                              `No. induk ${p.employee_number}`
+                            ) : (
+                              <>
+                                No. induk <TanpaNilai />
+                              </>
+                            )
+                          }
+                        />
+                      </span>
+                    </div>
                   </td>
                   <td>
                     <SelKontak nilai={p.email_masked} />

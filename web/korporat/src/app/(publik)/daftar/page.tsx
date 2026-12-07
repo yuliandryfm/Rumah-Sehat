@@ -1,3 +1,4 @@
+import { BrandLogo } from "@rs/ui";
 import type { Metadata } from "next";
 import { FormDaftar } from "../../../komponen/daftar/FormDaftar.tsx";
 
@@ -14,7 +15,10 @@ export default function HalamanDaftar() {
         Lewati ke isi
       </a>
       <header className="kp-top">
-        <span className="kp-logo">Ruang Sehat &middot; Daftarkan perusahaan</span>
+        <span className="kp-logo">
+          <BrandLogo className="kp-logo__lambang" />
+          <span>Ruang Sehat &middot; Daftarkan perusahaan</span>
+        </span>
       </header>
       <main id="isi" tabIndex={-1} className="kp-main">
         <FormDaftar />

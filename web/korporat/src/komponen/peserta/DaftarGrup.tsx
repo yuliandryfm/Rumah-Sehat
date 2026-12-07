@@ -16,12 +16,13 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienGrup, type Gagal, type Grup, type KlienGrup } from "../../lib/grup/klien.ts";
-import { ruteGrup } from "../../lib/grup/model.ts";
+import { kelasKategoriGrup, ruteGrup } from "../../lib/grup/model.ts";
 import { RUTE_TAMBAH_PESERTA } from "../../lib/peserta/model.ts";
 import { uuidv7 } from "../../lib/uuidv7.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { DialogNamaGrup } from "./DialogNamaGrup.tsx";
 import { TabPeserta } from "./TabPeserta.tsx";
+import { KepalaHero } from "../KepalaHero.tsx";
 
 export interface DaftarGrupProps {
   readonly csrfToken: string;
@@ -102,17 +103,19 @@ export function DaftarGrup({ csrfToken, dihapus = false, klien, arahkan, buatId 
 
   return (
     <section aria-labelledby="judul-grup" className="kp-halaman">
-      <PageHeader
-        title="Peserta"
-        titleId="judul-grup"
-        description="Data karyawan yang dapat Anda ikutkan dalam pesanan. Hasil pemeriksaan peserta tidak pernah tampil di sini."
-        actions={
-          <Link className="rs-btn rs-btn--primary" href={RUTE_TAMBAH_PESERTA} prefetch={false}>
-            <Icon name="add" />
-            Tambah peserta
-          </Link>
-        }
-      />
+      <KepalaHero ilustrasi="peserta">
+        <PageHeader
+          title="Peserta"
+          titleId="judul-grup"
+          description="Data karyawan yang dapat Anda ikutkan dalam pesanan. Hasil pemeriksaan peserta tidak pernah tampil di sini."
+          actions={
+            <Link className="rs-btn rs-btn--primary" href={RUTE_TAMBAH_PESERTA} prefetch={false}>
+              <Icon name="add" />
+              Tambah peserta
+            </Link>
+          }
+        />
+      </KepalaHero>
       <TabPeserta aktif="grup" />
       {dihapus ? (
         <Alert variant="success" title="Grup dihapus">
@@ -160,9 +163,14 @@ export function DaftarGrup({ csrfToken, dihapus = false, klien, arahkan, buatId 
               {butir.map((g) => (
                 <ClickableRow key={g.corporate_participant_group_id}>
                   <td>
-                    <Link className="kp-tautan-nama" href={ruteGrup(g.corporate_participant_group_id)} prefetch={false} data-row-link="">
-                      {g.name}
-                    </Link>
+                    <span className="kp-nama-ava">
+                      <span className={`kp-titik-grup ${kelasKategoriGrup(g.name)}`} aria-hidden="true">
+                        <Icon name="group" size={16} />
+                      </span>
+                      <Link className="kp-tautan-nama" href={ruteGrup(g.corporate_participant_group_id)} prefetch={false} data-row-link="">
+                        {g.name}
+                      </Link>
+                    </span>
                   </td>
                   <td className="kp-angka">{g.member_count} peserta</td>
                   <td className="kp-angka">{formatWib(g.updated_at)}</td>

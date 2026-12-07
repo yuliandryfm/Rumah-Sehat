@@ -1,0 +1,82 @@
+LULUS  14.70:1 (min 4.5)  [semua] teks utama di putih  #1a2b2e / #ffffff
+LULUS   5.54:1 (min 4.5)  [semua] teks sekunder di putih  #5c6b6f / #ffffff
+LULUS  13.40:1 (min 4.5)  [semua] teks utama di latar A  #1a2b2e / #f2f5f4
+LULUS   5.05:1 (min 4.5)  [semua] teks sekunder di latar A  #5c6b6f / #f2f5f4
+LULUS  13.98:1 (min 4.5)  [semua] teks utama di latar B  #1a2b2e / #f7faf7
+LULUS   5.27:1 (min 4.5)  [semua] teks sekunder di latar B  #5c6b6f / #f7faf7
+LULUS  13.51:1 (min 4.5)  [semua] teks utama di latar C  #1a2b2e / #f3f6f5
+LULUS   5.10:1 (min 4.5)  [semua] teks sekunder di latar C  #5c6b6f / #f3f6f5
+LULUS  13.78:1 (min 4.5)  [semua] teks utama di kepala tabel C  #1a2b2e / #f6f8f7
+LULUS   5.20:1 (min 4.5)  [semua] teks sekunder di kepala tabel C  #5c6b6f / #f6f8f7
+LULUS  13.72:1 (min 4.5)  [semua] teks utama di kepala tabel B  #1a2b2e / #f4f8f6
+LULUS   5.18:1 (min 4.5)  [semua] teks sekunder di kepala tabel B  #5c6b6f / #f4f8f6
+LULUS  12.62:1 (min 4.5)  [semua] teks utama di kepala tabel A  #1a2b2e / #e9efed
+LULUS   4.76:1 (min 4.5)  [semua] teks sekunder di kepala tabel A  #5c6b6f / #e9efed
+LULUS  14.14:1 (min 4.5)  [semua] teks utama di bg-app  #1a2b2e / #fafbf7
+LULUS   5.33:1 (min 4.5)  [semua] teks sekunder di bg-app  #5c6b6f / #fafbf7
+LULUS  13.45:1 (min 4.5)  [semua] teks utama di alert A  #1a2b2e / #fff4db
+LULUS   5.07:1 (min 4.5)  [semua] teks sekunder di alert A  #5c6b6f / #fff4db
+LULUS  13.79:1 (min 4.5)  [semua] teks utama di alert B  #1a2b2e / #fff7e6
+LULUS   5.20:1 (min 4.5)  [semua] teks sekunder di alert B  #5c6b6f / #fff7e6
+LULUS  12.93:1 (min 4.5)  [semua] teks utama di chip netral  #1a2b2e / #eef1f0
+LULUS   4.88:1 (min 4.5)  [semua] teks sekunder di chip netral  #5c6b6f / #eef1f0
+LULUS   7.53:1 (min 4.5)  [semua] tautan/primaryStrong di putih  #065f59 / #ffffff
+LULUS   6.56:1 (min 4.5)  [semua] tautan/primaryStrong di mint  #065f59 / #dff4ed
+LULUS   6.86:1 (min 4.5)  [semua] tautan/primaryStrong di latar A  #065f59 / #f2f5f4
+LULUS   7.16:1 (min 4.5)  [semua] tautan/primaryStrong di latar B  #065f59 / #f7faf7
+LULUS   6.09:1 (min 4.5)  [semua] tautan/primaryStrong di nav aktif B awal  #065f59 / #cfeee2
+LULUS   6.74:1 (min 4.5)  [semua] tautan/primaryStrong di nav aktif B akhir  #065f59 / #e6f6ef
+LULUS   6.39:1 (min 4.5)  [semua] tautan/primaryStrong di hero B kiri  #065f59 / #d9f2e8
+LULUS   6.99:1 (min 4.5)  [semua] tautan/primaryStrong di hero B tengah  #065f59 / #eef9f4
+LULUS   6.80:1 (min 4.5)  [semua] tautan/primaryStrong di hero B kanan  #065f59 / #fff1e4
+LULUS   6.66:1 (min 4.5)  [semua] tautan/primaryStrong di total B awal  #065f59 / #e3f5ee
+LULUS   6.90:1 (min 4.5)  [semua] tautan/primaryStrong di total B akhir  #065f59 / #fff3e8
+LULUS   6.70:1 (min 4.5)  [semua] tautan/primaryStrong di privasi C  #065f59 / #e6f5f0
+LULUS   4.86:1 (min 4.5)  [semua] teks putih di tombol utama #087f78  #ffffff / #087f78
+LULUS   7.53:1 (min 4.5)  [semua] teks putih di #065f59  #ffffff / #065f59
+LULUS   5.79:1 (min 4.5)  [semua] badge peringatan  #8a5300 / #fff4db
+LULUS   5.72:1 (min 4.5)  [semua] badge bahaya  #b3261e / #fdecea
+LULUS   7.15:1 (min 4.5)  [semua] badge terjadwal (baru)  #1d4e89 / #e3eefb
+LULUS   6.56:1 (min 4.5)  [semua] badge info  #065f59 / #dff4ed
+LULUS   4.68:1 (min 4.5)  [semua] badge sukses  #1e7a3e / #dff4ed
+LULUS   4.65:1 (min 4.5)  [C] pil +6 bulan ini  #1e7a3e / #e2f3e4
+LULUS  13.56:1 (min 4.5)  [A] putih di kepala #0a3431  #ffffff / #0a3431
+LULUS   8.02:1 (min 4.5)  [A] teks redup #a8cfc8 di kepala  #a8cfc8 / #0a3431
+LULUS   6.84:1 (min 4.5)  [A] teks redup #a8cfc8 di sidebar  #a8cfc8 / #0d403c
+LULUS   9.69:1 (min 4.5)  [A] menu #dcefeb di sidebar  #dcefeb / #0d403c
+LULUS   7.64:1 (min 4.5)  [A] menu aktif putih di #1b5d57  #ffffff / #1b5d57
+LULUS   4.50:1 (min 3)  [A] ikon aktif #6fd9c0 di #1b5d57 (non-teks)  #6fd9c0 / #1b5d57
+LULUS   7.98:1 (min 4.5)  [A] avatar #0a3431 di #6fd9c0  #0a3431 / #6fd9c0
+LULUS   6.60:1 (min 4.5)  [A] badge Aktif #155e33 di #d6f2e6  #155e33 / #d6f2e6
+LULUS   7.39:1 (min 4.5)  [A] kepala tabel #3d4f53 di #e9efed  #3d4f53 / #e9efed
+LULUS   7.98:1 (min 3)  [A] garis aksen #6fd9c0 di #0a3431 (non-teks)  #6fd9c0 / #0a3431
+LULUS   6.35:1 (min 4.5)  [B] avatar #8a3d10 di #ffe6d3  #8a3d10 / #ffe6d3
+LULUS   7.16:1 (min 4.5)  [B] teks hero #3f5054 di #d9f2e8  #3f5054 / #d9f2e8
+LULUS   7.62:1 (min 4.5)  [B] teks hero #3f5054 di #fff1e4  #3f5054 / #fff1e4
+LULUS   8.32:1 (min 4.5)  [B] tips #5a4636 di #fff6ee  #5a4636 / #fff6ee
+LULUS   6.28:1 (min 4.5)  [B] inisial #065f59 di gradien #ffe6d3  #065f59 / #ffe6d3
+LULUS   4.68:1 (min 4.5)  [B] angka tab aktif putih di putih 20% atas #065f59  #ffffff / #387f7a
+LULUS   7.26:1 (min 4.5)  [B] kicker #065f59 di putih 80% atas hero  #065f59 / #f7fcfa
+LULUS   4.86:1 (min 4.5)  [C] menu aktif putih di #087f78  #ffffff / #087f78
+LULUS   4.63:1 (min 4.5)  [C] angka tab #5c6b6f di #e6ecea  #5c6b6f / #e6ecea
+LULUS   7.15:1 (min 4.5)  [C] avatar kepala #1d4e89 di #e3eefb  #1d4e89 / #e3eefb
+LULUS  13.51:1 (min 4.5)  [C] teks di sel minggu #f3f6f5  #1a2b2e / #f3f6f5
+LULUS   4.86:1 (min 3)  [semua] batas checkbox #087f78 di putih (non-teks)  #087f78 / #ffffff
+LULUS   3.63:1 (min 3)  [semua] batas isian #7a898c di putih (non-teks)  #7a898c / #ffffff
+LULUS   6.56:1 (min 4.5)  [B,C] chip/avatar/ikon kategori teal  #065F59 / #DFF4ED
+LULUS   7.15:1 (min 4.5)  [B,C] chip/avatar/ikon kategori blue  #1D4E89 / #E3EEFB
+LULUS   6.91:1 (min 4.5)  [B,C] chip/avatar/ikon kategori violet  #5B3A9E / #EEE8FB
+LULUS   6.70:1 (min 4.5)  [B,C] chip/avatar/ikon kategori amber  #7A4A00 / #FFF1D6
+LULUS   6.39:1 (min 4.5)  [B,C] chip/avatar/ikon kategori rose  #9C2452 / #FCE7EE
+LULUS   6.36:1 (min 4.5)  [B,C] chip/avatar/ikon kategori green  #23622F / #E2F3E4
+LULUS   7.70:1 (min 4.5)  [B,C] chip/avatar/ikon kategori slate  #3A4A5C / #E8EDF2
+LULUS   5.78:1 (min 4.5)  [B,C] chip/avatar/ikon kategori orange  #9A3F0C / #FDE9DC
+LULUS   4.74:1 (min 4.5)  [semua] teks sekunder di atas watermark 5% (latar A)  #5c6b6f / #e6efee
+LULUS   4.95:1 (min 4.5)  [semua] teks sekunder di atas watermark 5% (latar B)  #5c6b6f / #ebf4f1
+LULUS   4.78:1 (min 4.5)  [semua] teks sekunder di atas watermark 5% (latar C)  #5c6b6f / #e7f0ef
+LULUS   3.53:1 (min 3)  [C] tanda grafik amber di putih (non-teks)  #bd7a12 / #ffffff
+LULUS   3.49:1 (min 3)  [C] tanda grafik teal di putih (non-teks)  #1f9a86 / #ffffff
+LULUS   4.93:1 (min 3)  [C] tanda grafik biru di putih (non-teks)  #3b6fc4 / #ffffff
+LULUS   5.44:1 (min 3)  [C] tanda grafik merah di putih (non-teks)  #c2362c / #ffffff
+
+80 pasangan, 0 gagal

@@ -8,6 +8,7 @@ import { formatRupiah } from "../../lib/katalog/model.ts";
 import { formatTanggal, labelStatusInvoice } from "../../lib/pesanan/model.ts";
 import { buatKlienTagihan, type Gagal, type KlienTagihan, type RingkasanInvoice } from "../../lib/tagihan/klien.ts";
 import { ruteInvoice } from "../../lib/tagihan/model.ts";
+import { KepalaHero } from "../KepalaHero.tsx";
 
 export interface DaftarTagihanProps {
   readonly csrfToken: string;
@@ -57,7 +58,9 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
 
   return (
     <section aria-labelledby="judul-tagihan" className="kp-halaman">
-      <PageHeader title="Tagihan" titleId="judul-tagihan" description="Invoice perusahaan dan status pembayarannya." />
+      <KepalaHero ilustrasi="tagihan">
+        <PageHeader title="Tagihan" titleId="judul-tagihan" description="Invoice perusahaan dan status pembayarannya." />
+      </KepalaHero>
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar invoice tidak dapat dimuat">
           {galat.pesan}
