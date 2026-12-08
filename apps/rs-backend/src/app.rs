@@ -699,8 +699,9 @@ mod tests {
         // pesanan (CR-047 Paket 3), + 3 rute invoice HR: daftar, detail, unduh PDF
         // (CR-047 Paket 5b, KEPUTUSAN-1372), + 5 rute peserta perusahaan (CR-051 US-1918), + 8 rute grup peserta:
         // daftar, buat, detail, ganti nama, hapus, daftar/tambah/keluarkan anggota (CR-051 P3, US-1919), + kerangka
-        // member area HR dan ringkasan Beranda (TD-500, KEPUTUSAN-1439)
-        assert_eq!(entries.len(), 35);
+        // member area HR dan ringkasan Beranda (TD-500, KEPUTUSAN-1439), + pratinjau peserta pesanan dan daftar
+        // peserta beku pesanan (CR-051 P4, US-1906)
+        assert_eq!(entries.len(), 37);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -708,7 +709,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 35);
+        assert_eq!(corporate_endpoints().len(), 37);
     }
 
     #[test]

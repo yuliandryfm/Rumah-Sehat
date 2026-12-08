@@ -4,6 +4,8 @@
 
 use super::confirm::QuoteView;
 use super::domain::{CorporateOrderStatus, LocationKind};
+use super::participants::{OrderParticipantItem, PreviewItem, PreviewView};
+use super::selection::{CountStatus, Selection};
 use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderView};
 use crate::modules::catalog::api::{PackageKind, TaxTreatment};
 use crate::modules::corporate::billing::dto::CorporateOrderInvoiceDto;
@@ -142,6 +144,9 @@ pub(super) struct CorporateOrderDetailDto {
     /// Invoice berlaku pesanan (terbit saat konfirmasi; setelah koreksi, invoice pengganti). Kosong hanya untuk pesanan
     /// lama sebelum penagihan aktif (US-1906 AC2, US-1909 AC1).
     invoice: Option<CorporateOrderInvoiceDto>,
+    /// Pilihan peserta saat konfirmasi (CR-051 P4, US-1906 AC2). Kosong untuk pesanan sebelum CR-051 yang tidak punya
+    /// daftar peserta beku (KEPUTUSAN-1427).
+    participant_selection: Option<CorporateOrderParticipantSelectionDto>,
     /// Linimasa status, terlama dulu.
     status_history: Vec<CorporateOrderStatusChangeDto>,
 }
@@ -179,7 +184,36 @@ pub(super) struct CorporateOrderLockedPriceDto {
     total_idr: i64,
 }
 
-/// Isian ringkasan pesanan (US-1906 AC1). Perusahaan selalu dari sesi; isian lain ditolak.
+/// Pilihan peserta pesanan saat konfirmasi.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderParticipantSelectionDto {
+    /// `all_participants` = semua peserta aktif perusahaan saat konfirmasi; `groups` = gabungan anggota grup terpilih.
+    kind: CorporateOrderParticipantSelectionKind,
+    /// Grup terpilih dengan nama saat konfirmasi (kosong untuk `all_participants`), urut nama.
+    groups: Vec<CorporateOrderGroupRefDto>,
+}
+
+/// Jenis pilihan peserta pesanan.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CorporateOrderParticipantSelectionKind {
+    /// Semua peserta aktif perusahaan.
+    AllParticipants,
+    /// Gabungan anggota grup terpilih.
+    Groups,
+}
+
+/// Grup yang dipilih untuk pesanan, dengan nama saat konfirmasi.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderGroupRefDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    corporate_participant_group_id: String,
+    #[schema(example = "Divisi Operasional")]
+    name: String,
+}
+
+/// Isian ringkasan pesanan (US-1906 AC1, CR-051 P4). Perusahaan selalu dari sesi; isian lain ditolak, termasuk jumlah
+/// peserta (dihitung server dari pilihan peserta, AC1d).
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CorporateOrderQuoteRequest {
@@ -190,9 +224,119 @@ pub(super) struct CorporateOrderQuoteRequest {
     /// Alamat pelaksanaan, wajib untuk `onsite` (1-500 karakter) dan tidak diisi untuk `partner_site`.
     #[schema(example = "Jl. Jenderal Sudirman Kav. 1, Jakarta Pusat")]
     pub(super) onsite_address: Option<String>,
-    /// Jumlah peserta (1-100.000; di atas maksimal paket ditolak `3121`).
-    #[schema(minimum = 1, maximum = 100000, example = 25)]
-    pub(super) participant_count: i32,
+    /// Grup peserta terpilih (1-50 ID). Tepat salah satu dari ini atau `all_participants: true`.
+    pub(super) participant_group_ids: Option<Vec<String>>,
+    /// `true` = semua peserta aktif perusahaan (pilihan bawaan "Semua peserta").
+    pub(super) all_participants: Option<bool>,
+    /// `participant_set_version` dari pratinjau. Daftar peserta berubah sejak pratinjau = `3131`.
+    pub(super) participant_set_version: String,
+}
+
+/// Isian pratinjau peserta pesanan (US-1906 AC1b, AC1c, AC1e).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorporateOrderParticipantPreviewRequest {
+    /// `catalog_item_id` paket dari katalog; minimal dan maksimal peserta diambil dari paket ini.
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    pub(super) catalog_item_id: String,
+    /// Grup peserta terpilih (1-50 ID). Tepat salah satu dari ini atau `all_participants: true`.
+    pub(super) participant_group_ids: Option<Vec<String>>,
+    /// `true` = semua peserta aktif perusahaan.
+    pub(super) all_participants: Option<bool>,
+    /// Cursor dari `next_cursor` halaman sebelumnya (opaque).
+    pub(super) cursor: Option<String>,
+    /// Jumlah peserta per halaman (1-100, bawaan 20).
+    #[schema(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<i64>,
+}
+
+/// Penanda jumlah peserta terhadap kapasitas paket.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CorporateOrderCountStatusDto {
+    /// Kurang dari minimal: tetap dapat dipesan, ditagih sebanyak minimal.
+    BelowMinimum,
+    /// Di antara minimal dan maksimal.
+    WithinRange,
+    /// Lebih dari maksimal: ringkasan ditolak `3121`.
+    AboveMaximum,
+}
+
+impl From<CountStatus> for CorporateOrderCountStatusDto {
+    fn from(s: CountStatus) -> Self {
+        match s {
+            CountStatus::BelowMinimum => Self::BelowMinimum,
+            CountStatus::WithinRange => Self::WithinRange,
+            CountStatus::AboveMaximum => Self::AboveMaximum,
+        }
+    }
+}
+
+/// Grup terpilih di pratinjau.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderPreviewGroupDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    corporate_participant_group_id: String,
+    #[schema(example = "Divisi Operasional")]
+    name: String,
+    /// Anggota aktif grup.
+    #[schema(minimum = 0, example = 12)]
+    member_count: i64,
+}
+
+/// Satu peserta di pratinjau; kontak tersamar.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderPreviewParticipantDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    corporate_participant_id: String,
+    #[schema(example = "Budi Santoso")]
+    full_name: String,
+    /// Email tersamar (huruf pertama + `***` + domain).
+    #[schema(example = "b***@contoh.co.id")]
+    email_masked: Option<String>,
+    /// Nomor HP tersamar (4 digit terakhir).
+    #[schema(example = "****7788")]
+    phone_masked: Option<String>,
+    /// Grup asal: grup terpilih yang memuat orang ini (untuk "Semua peserta": semua grup aktifnya), urut nama.
+    group_names: Vec<String>,
+}
+
+/// Pratinjau gabungan peserta (US-1906 AC1b): total orang unik, penanda minimal/maksimal, sidik himpunan, dan satu
+/// halaman daftar urut nama.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderParticipantPreviewDto {
+    /// Sidik himpunan peserta (opaque), dikirim kembali di ringkasan dan konfirmasi.
+    participant_set_version: String,
+    /// Jumlah orang unik (orang di dua grup dihitung sekali).
+    #[schema(minimum = 1, example = 25)]
+    participant_count: i64,
+    #[schema(minimum = 1, example = 10)]
+    min_participants: i32,
+    #[schema(minimum = 1, example = 50)]
+    max_participants: i32,
+    count_status: CorporateOrderCountStatusDto,
+    /// Grup terpilih (kosong untuk semua peserta), urut nama.
+    groups: Vec<CorporateOrderPreviewGroupDto>,
+    /// Satu halaman peserta, urut nama.
+    items: Vec<CorporateOrderPreviewParticipantDto>,
+    /// Cursor halaman berikutnya; kosong bila tidak ada.
+    next_cursor: Option<String>,
+    has_more: bool,
+}
+
+/// Satu peserta di daftar beku pesanan; kontak tersamar.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderParticipantDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    corporate_participant_id: String,
+    #[schema(example = "Budi Santoso")]
+    full_name: String,
+    #[schema(example = "b***@contoh.co.id")]
+    email_masked: Option<String>,
+    #[schema(example = "****7788")]
+    phone_masked: Option<String>,
+    #[schema(example = "KRY-001")]
+    employee_number: Option<String>,
 }
 
 /// Isian konfirmasi pesanan (US-1906 AC2-AC4): isian ringkasan yang sama ditambah rujukan dan versi ringkasan yang
@@ -211,8 +355,11 @@ pub(super) struct CorporateOrderConfirmRequest {
     pub(super) location_kind: CorporateOrderLocationDto,
     /// Alamat pelaksanaan, wajib untuk `onsite` dan tidak diisi untuk `partner_site`.
     pub(super) onsite_address: Option<String>,
-    #[schema(minimum = 1, maximum = 100000, example = 25)]
-    pub(super) participant_count: i32,
+    /// Pilihan peserta yang sama dengan ringkasan.
+    pub(super) participant_group_ids: Option<Vec<String>>,
+    pub(super) all_participants: Option<bool>,
+    /// `participant_set_version` yang sama dengan ringkasan; daftar peserta berubah = `3131`.
+    pub(super) participant_set_version: String,
 }
 
 /// Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah, PPN sebagai baris terpisah, total.
@@ -233,9 +380,11 @@ pub(super) struct CorporateOrderQuoteDto {
     partner_name: String,
     location_kind: CorporateOrderLocationDto,
     onsite_address: Option<String>,
-    /// Jumlah peserta yang dipesan.
+    /// Jumlah peserta (orang unik dari pilihan peserta, dihitung server).
     #[schema(minimum = 1, example = 8)]
     participant_count: i32,
+    /// Sidik himpunan peserta yang dipakai ringkasan.
+    participant_set_version: String,
     /// Peserta minimum dan maksimum paket.
     #[schema(minimum = 1, example = 10)]
     min_participants: i32,
@@ -281,6 +430,21 @@ envelope_schema!(
     CorporateOrderCreatedEnvelope {
         data: CorporateOrderDetailDto,
         created
+    }
+);
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons pratinjau peserta pesanan korporat.
+    CorporateOrderParticipantPreviewEnvelope {
+        data: CorporateOrderParticipantPreviewDto
+    }
+);
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar peserta beku pesanan korporat.
+    CorporateOrderParticipantListEnvelope {
+        page: CorporateOrderParticipantDto,
+        CorporateOrderParticipantPageData
     }
 );
 
@@ -333,6 +497,20 @@ impl CorporateOrderDetailDto {
                 .invoice
                 .map(CorporateOrderInvoiceDto::from_view)
                 .transpose()?,
+            participant_selection: v.selection.map(|s| CorporateOrderParticipantSelectionDto {
+                kind: match s {
+                    Selection::All => CorporateOrderParticipantSelectionKind::AllParticipants,
+                    Selection::Groups(_) => CorporateOrderParticipantSelectionKind::Groups,
+                },
+                groups: v
+                    .groups
+                    .into_iter()
+                    .map(|(id, name)| CorporateOrderGroupRefDto {
+                        corporate_participant_group_id: id.hyphenated().to_string(),
+                        name,
+                    })
+                    .collect(),
+            }),
             status_history: v
                 .history
                 .into_iter()
@@ -378,7 +556,8 @@ impl CorporateOrderQuoteDto {
             partner_name: q.partner_name,
             location_kind: v.request.location.into(),
             onsite_address: v.request.onsite_address,
-            participant_count: v.request.participants,
+            participant_count: v.participants,
+            participant_set_version: v.request.set_version,
             min_participants: q.min_participants,
             max_participants: q.max_participants,
             billed_participants: q.billed_participants,
@@ -390,5 +569,51 @@ impl CorporateOrderQuoteDto {
             tax_idr: q.ppn.tax_idr,
             total_idr: q.total_idr,
         })
+    }
+}
+
+impl CorporateOrderParticipantPreviewDto {
+    pub(super) fn from_view(v: PreviewView) -> Self {
+        Self {
+            participant_set_version: v.set_version,
+            participant_count: v.count,
+            min_participants: v.min_participants,
+            max_participants: v.max_participants,
+            count_status: v.status.into(),
+            groups: v
+                .groups
+                .into_iter()
+                .map(|g| CorporateOrderPreviewGroupDto {
+                    corporate_participant_group_id: g.id.hyphenated().to_string(),
+                    name: g.name,
+                    member_count: g.member_count,
+                })
+                .collect(),
+            items: v
+                .items
+                .into_iter()
+                .map(|i: PreviewItem| CorporateOrderPreviewParticipantDto {
+                    corporate_participant_id: i.id.hyphenated().to_string(),
+                    full_name: i.full_name,
+                    email_masked: i.email_masked,
+                    phone_masked: i.phone_masked,
+                    group_names: i.group_names,
+                })
+                .collect(),
+            next_cursor: v.meta.next_cursor,
+            has_more: v.meta.has_more,
+        }
+    }
+}
+
+impl CorporateOrderParticipantDto {
+    pub(super) fn from_item(i: OrderParticipantItem) -> Self {
+        Self {
+            corporate_participant_id: i.participant_id.hyphenated().to_string(),
+            full_name: i.full_name,
+            email_masked: i.email_masked,
+            phone_masked: i.phone_masked,
+            employee_number: i.employee_number,
+        }
     }
 }

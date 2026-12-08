@@ -353,9 +353,11 @@ describe("PesananDibuat (KR-24)", () => {
     detail,
     ringkas: tidakDipakai,
     konfirmasi: tidakDipakai,
+    pratinjau: tidakDipakai,
+    peserta: tidakDipakai,
   });
 
-  test("status pesanan, invoice, langkah berikutnya, dan tombol Lihat invoice / Unggah peserta / Pesan lagi", async () => {
+  test("status pesanan, invoice, langkah berikutnya, dan tombol Lihat invoice / Lihat peserta pesanan / Pesan lagi", async () => {
     const { container } = render(<PesananDibuat csrfToken="c" id={PESANAN} klien={klienPesanan(() => ok(pesanan()))} />, dalamMain);
     expect(await screen.findByRole("heading", { level: 1, name: TEKS_PESANAN_DIBUAT.judul })).toBeTruthy();
     const teks = document.body.textContent;
@@ -364,11 +366,9 @@ describe("PesananDibuat (KR-24)", () => {
     }
     expect(screen.getByRole("link", { name: "Lihat invoice" }).getAttribute("href")).toBe(`/tagihan/${ID}`);
     expect(screen.getByRole("link", { name: "Pesan lagi" }).getAttribute("href")).toBe("/katalog");
-    // Unggah peserta belum punya halaman (US-1907): nonaktif bertuliskan "segera hadir", bukan tautan.
-    const unggah = screen.getByRole("button", { name: "Unggah peserta" });
-    expect((unggah as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.queryByRole("link", { name: "Unggah peserta" })).toBeNull();
-    expect(teks).toContain("segera hadir");
+    // Peserta sudah dibekukan saat konfirmasi (CR-051 P4): "Unggah peserta" diganti tautan ke tab Peserta pesanan.
+    expect(screen.getByRole("link", { name: "Lihat peserta pesanan" }).getAttribute("href")).toBe(`/pesanan/${PESANAN}/peserta`);
+    expect(screen.queryByRole("button", { name: "Unggah peserta" })).toBeNull();
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 

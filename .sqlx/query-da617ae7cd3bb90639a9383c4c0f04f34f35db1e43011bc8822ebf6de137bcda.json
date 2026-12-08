@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_order_participant\n             (id, created_by, updated_by, corporate_order_id, corporate_client_id, corporate_participant_id, full_name,\n              email, phone, birth_date, employee_number)\n           SELECT s.snapshot_id, $4, $4, $1, $2, p.id, p.full_name, p.email, p.phone, p.birth_date, p.employee_number\n           FROM unnest($3::uuid[], $5::uuid[], $6::integer[]) AS s(snapshot_id, participant_id, version)\n           JOIN app.corporate_participant p\n             ON p.id = s.participant_id AND p.version = s.version AND p.corporate_client_id = $2\n                AND p.deleted_at IS NULL AND p.anonymized_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "Uuid",
+        "UuidArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "da617ae7cd3bb90639a9383c4c0f04f34f35db1e43011bc8822ebf6de137bcda"
+}

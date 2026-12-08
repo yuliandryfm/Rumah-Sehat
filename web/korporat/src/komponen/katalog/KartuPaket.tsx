@@ -26,6 +26,11 @@ export interface KartuPaketProps {
    * dengan ikon jenis paket. Gambar dekoratif (`alt=""`): nama paket selalu tampil sebagai teks.
    */
   readonly imageUrl?: string;
+  /**
+   * Pengganti gambar selain ikon jenis paket (langkah 1 wizard: seni layanan per jenis, KEPUTUSAN-1471, sampai gambar
+   * dari Super Admin tersedia). Dekoratif; dipakai hanya bila `imageUrl` kosong.
+   */
+  readonly pengganti?: ReactNode;
   /** Tingkat judul kartu; bawaan 3 (di bawah judul kelompok h2). */
   readonly headingLevel?: 2 | 3 | 4;
 }
@@ -36,7 +41,7 @@ export interface KartuPaketProps {
  * on-site, isi paket), harga per peserta menonjol di kaki (KEPUTUSAN-736: satu angka per peserta, dihitung server), dan
  * satu aksi. Dipakai katalog dan langkah 1 wizard pesanan yang akan datang.
  */
-export function KartuPaket({ butir, aksi, imageUrl, headingLevel = 3 }: KartuPaketProps) {
+export function KartuPaket({ butir, aksi, imageUrl, pengganti, headingLevel = 3 }: KartuPaketProps) {
   const id = useId();
   const Judul = headingLevel === 2 ? "h2" : headingLevel === 3 ? "h3" : "h4";
   const adaGambar = imageUrl !== undefined && imageUrl.length > 0;
@@ -45,6 +50,8 @@ export function KartuPaket({ butir, aksi, imageUrl, headingLevel = 3 }: KartuPak
       <div className="kp-kartu-paket__media" data-gambar={adaGambar ? "ada" : "pengganti"}>
         {adaGambar ? (
           <img src={imageUrl} alt="" loading="lazy" decoding="async" />
+        ) : pengganti !== undefined ? (
+          pengganti
         ) : (
           <>
             <svg className="kp-kartu-paket__pola" viewBox="0 0 64 64" aria-hidden="true" focusable="false">

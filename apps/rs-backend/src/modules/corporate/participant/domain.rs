@@ -185,7 +185,7 @@ pub(super) fn filled_fields(d: &ParticipantData) -> Vec<&'static str> {
 }
 
 /// Email tersamar (KEPUTUSAN-1422): huruf pertama + `***` + `@domain`.
-pub(super) fn mask_email(email: &str) -> String {
+pub(in crate::modules::corporate) fn mask_email(email: &str) -> String {
     match email.split_once('@') {
         Some((local, domain)) => {
             let first: String = local.chars().take(1).collect();
@@ -196,7 +196,7 @@ pub(super) fn mask_email(email: &str) -> String {
 }
 
 /// Nomor HP tersamar (KEPUTUSAN-1422): hanya 4 digit terakhir.
-pub(super) fn mask_phone(phone: &str) -> String {
+pub(in crate::modules::corporate) fn mask_phone(phone: &str) -> String {
     let digits: Vec<char> = phone.chars().filter(char::is_ascii_digit).collect();
     let tail: String = digits.iter().skip(digits.len().saturating_sub(4)).collect();
     format!("****{tail}")

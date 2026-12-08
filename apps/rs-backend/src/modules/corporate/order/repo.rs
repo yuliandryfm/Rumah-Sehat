@@ -428,7 +428,6 @@ pub(super) struct QuoteUse {
     pub(super) partner_service_offer_id: Uuid,
     pub(super) location_kind: String,
     pub(super) onsite_address: Option<String>,
-    pub(super) participant_count: i32,
 }
 
 /// Pesanan yang memakai `quote_id`, bila ada.
@@ -439,7 +438,7 @@ pub(super) async fn order_by_quote(
     sqlx::query_as!(
         QuoteUse,
         r#"SELECT o.id AS corporate_order_id, o.corporate_client_id, o.partner_service_offer_id, o.location_kind,
-                  o.onsite_address, o.participant_count
+                  o.onsite_address
            FROM app.corporate_order_price_lock l
            JOIN app.corporate_order o ON o.id = l.corporate_order_id
            WHERE l.quote_id = $1"#,

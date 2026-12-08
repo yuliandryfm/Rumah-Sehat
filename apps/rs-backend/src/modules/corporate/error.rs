@@ -50,6 +50,9 @@ pub enum CorporateError {
     OrderTaxRateNotSet,
     /// Pesanan korporat: harga, tarif, atau ketersediaan berubah sejak ringkasan (409 `3123`, US-1906 AC4).
     OrderQuoteChanged,
+    /// Pesanan korporat: daftar peserta berubah sejak pratinjau atau ringkasan (409 `3131`, CR-051 US-1906 AC4,
+    /// KEPUTUSAN-1423).
+    OrderParticipantsChanged,
     /// `quote_id` sudah dipakai untuk pesanan dengan isian berbeda atau perusahaan lain (409 `3006`, KU-05).
     IdempotencyConflict,
     /// Penagihan korporat belum aktif: rekening tujuan invoice belum dikonfigurasi (409 `3124`, KEPUTUSAN-1321).
@@ -118,6 +121,7 @@ impl fmt::Display for CorporateError {
             Self::OrderAboveMaximum => f.write_str("jumlah peserta melebihi maksimal paket"),
             Self::OrderTaxRateNotSet => f.write_str("tarif pajak belum diatur"),
             Self::OrderQuoteChanged => f.write_str("ringkasan pesanan berubah"),
+            Self::OrderParticipantsChanged => f.write_str("daftar peserta pesanan berubah"),
             Self::IdempotencyConflict => f.write_str("quote_id dipakai dengan isi berbeda"),
             Self::BillingInactive => f.write_str("penagihan korporat belum aktif"),
             Self::InvoiceCompanyDeleted => f.write_str("perusahaan invoice sudah dihapus"),
@@ -168,6 +172,7 @@ impl ApiError for CorporateError {
             Self::OrderAboveMaximum => codes::CORPORATE_ORDER_ABOVE_MAXIMUM,
             Self::OrderTaxRateNotSet => codes::CORPORATE_ORDER_TAX_RATE_NOT_SET,
             Self::OrderQuoteChanged => codes::CORPORATE_ORDER_QUOTE_CHANGED,
+            Self::OrderParticipantsChanged => codes::CORPORATE_ORDER_PARTICIPANTS_CHANGED,
             Self::IdempotencyConflict => codes::IDEMPOTENCY_KEY_REUSED,
             Self::BillingInactive => codes::CORPORATE_BILLING_INACTIVE,
             Self::InvoiceCompanyDeleted => codes::CORPORATE_INVOICE_COMPANY_DELETED,

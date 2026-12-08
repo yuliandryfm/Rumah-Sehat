@@ -89,6 +89,9 @@ tables = [
   # Grup peserta dan keanggotaannya (CR-051 P3, US-1919, submodul corporate/participant).
   "corporate_participant_group",
   "corporate_participant_group_member",
+  # Snapshot peserta dan grup pesanan (CR-051 P4, US-1906 AC2, submodul corporate/order).
+  "corporate_order_participant",
+  "corporate_order_group_snapshot",
 ]
 
 # A5.1 partner, A6.1 margin_rule, A7.8-A7.10 service_type, partner_service_offer, partner_service_price (CR-047 C8,

@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.full_name, p.email, p.phone,\n                  ARRAY(SELECT g.name FROM app.corporate_participant_group_member m\n                          JOIN app.corporate_participant_group g\n                            ON g.id = m.corporate_participant_group_id\n                               AND g.corporate_client_id = m.corporate_client_id AND g.deleted_at IS NULL\n                         WHERE m.corporate_participant_id = p.id AND m.corporate_client_id = p.corporate_client_id\n                           AND m.deleted_at IS NULL AND ($2::boolean OR g.id = ANY($3))\n                         ORDER BY lower(g.name), g.id) AS \"group_names!\"\n           FROM app.corporate_participant p\n           WHERE p.corporate_client_id = $1 AND p.deleted_at IS NULL AND p.anonymized_at IS NULL\n             AND ($2::boolean OR EXISTS (\n                   SELECT 1 FROM app.corporate_participant_group_member m\n                     JOIN app.corporate_participant_group g\n                       ON g.id = m.corporate_participant_group_id AND g.corporate_client_id = m.corporate_client_id\n                          AND g.deleted_at IS NULL\n                    WHERE m.corporate_participant_id = p.id AND m.corporate_client_id = p.corporate_client_id\n                      AND m.deleted_at IS NULL AND m.corporate_participant_group_id = ANY($3)))\n             AND ($4::text IS NULL OR $5::uuid IS NULL OR (lower(p.full_name), p.id) > ($4, $5))\n           ORDER BY lower(p.full_name), p.id\n           LIMIT $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "phone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_participant",
+            "name": "phone"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "group_names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "UuidArray",
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "ff65c6a787b9adbb8fb29f18b977f4d2ae9566557c2136d3414d6abec5610a60"
+}

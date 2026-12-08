@@ -23,5 +23,5 @@ export const PENANDA_REKENING = "[rekening tujuan]";
 export const TEKS_PESANAN_DIBUAT = {
   judul: "Pesanan dibuat dan invoice terbit",
   pengantar: "Pesanan Anda tersimpan dengan harga terkunci. Invoice sudah terbit dan juga dikirim ke email Anda.",
-  langkah: ["Bayar invoice sebelum jatuh tempo.", "Unggah daftar peserta.", "Menunggu jadwal pelaksanaan."],
+  langkah: ["Bayar invoice sebelum jatuh tempo.", "Periksa daftar peserta pesanan.", "Menunggu jadwal pelaksanaan."],
 } as const;

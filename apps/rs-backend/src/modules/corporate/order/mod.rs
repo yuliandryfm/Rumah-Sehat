@@ -2,14 +2,19 @@
 //! `corporate_order_status_event` (R), `corporate_order_state` (P); status UP-80 lewat `status_flow`; daftar dan detail
 //! untuk HR (`/v1/corporate/orders*`). Paket 3: ringkasan (`POST /v1/corporate/order-quotes`) dan konfirmasi
 //! (`POST /v1/corporate/orders`) dengan harga terkunci `corporate_order_price_lock` (`confirm.rs`, `quote.rs`); invoice
-//! milik Paket 5. Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di luar submodul.
+//! milik Paket 5. CR-051 P4: pratinjau peserta pilihan grup dan snapshot peserta saat konfirmasi (`participants.rs`,
+//! `selection.rs`, `participant_repo.rs`). Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di
+//! luar submodul.
 
 mod confirm;
 pub(super) mod domain;
 mod dto;
 mod http;
+mod participant_repo;
+mod participants;
 mod quote;
 pub(super) mod repo;
+mod selection;
 pub(super) mod service;
 
 pub(super) use confirm::ORDER_POLICY;

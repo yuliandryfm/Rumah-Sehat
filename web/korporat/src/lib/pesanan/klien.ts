@@ -21,6 +21,12 @@ export type InvoicePesanan = S["CorporateOrderInvoiceDto"];
 export type StatusInvoice = S["CorporateInvoiceStatusDto"];
 export type RingkasanHarga = S["CorporateOrderQuoteDto"];
 export type IsianPesanan = S["CorporateOrderQuoteRequest"];
+export type IsianPratinjau = S["CorporateOrderParticipantPreviewRequest"];
+export type PratinjauPeserta = S["CorporateOrderParticipantPreviewDto"];
+export type PesertaPratinjau = S["CorporateOrderPreviewParticipantDto"];
+export type StatusJumlah = S["CorporateOrderCountStatusDto"];
+export type PesertaPesanan = S["CorporateOrderParticipantDto"];
+export type PilihanPesertaPesanan = S["CorporateOrderParticipantSelectionDto"];
 
 /** Galat ringkasan/konfirmasi: galat umum ditambah pesan per isian dari server (`errors[]`, ADR-034). */
 export interface GagalPesanan extends Gagal {
@@ -39,6 +45,8 @@ export const KODE_MELEBIHI_MAKSIMAL = RC.pesananMelebihiMaksimal;
 export const KODE_TARIF_PAJAK_BELUM_DIATUR = RC.pesananTarifPajakBelumDiatur;
 export const KODE_RINGKASAN_BERUBAH = RC.pesananRingkasanBerubah;
 export const KODE_RINGKASAN_SUDAH_DIPAKAI = RC.kunciIdempotensiDipakai;
+/** Daftar peserta berubah sejak pratinjau (US-1906 AC4, CR-051 P4): pratinjau terbaru dimuat ulang. */
+export const KODE_PESERTA_BERUBAH = RC.pesananPesertaBerubah;
 
 /** Teks per kode, dipilih dari kode (bukan isi respons mentah). */
 const PESAN_KODE_PESANAN: Record<string, string> = {
@@ -47,11 +55,12 @@ const PESAN_KODE_PESANAN: Record<string, string> = {
   [KODE_TARIF_PAJAK_BELUM_DIATUR]: "Pesanan belum dapat dibuat karena tarif pajak belum diatur. Hubungi kami.",
   [KODE_RINGKASAN_BERUBAH]: "Harga atau ketersediaan paket berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang.",
   [KODE_RINGKASAN_SUDAH_DIPAKAI]: "Ringkasan ini sudah dipakai untuk pesanan lain. Lihat ringkasan baru lalu konfirmasi.",
+  [KODE_PESERTA_BERUBAH]: "Daftar peserta berubah sejak Anda melihatnya. Tinjau daftar peserta terbaru lalu lanjutkan.",
   [RC.konflikStatus]: "Pesanan sedang diproses. Coba lagi sebentar lagi.",
 };
 
 const PESAN_STATUS_PESANAN: Record<number, string> = {
-  404: "Paket ini tidak tersedia lagi. Pilih paket lain dari katalog.",
+  404: "Paket atau grup peserta ini tidak tersedia lagi. Pilih ulang paket atau grup.",
   422: "Periksa isian yang ditandai lalu coba lagi.",
 };
 
@@ -73,6 +82,8 @@ interface Respons {
 
 /** Jumlah pesanan per halaman daftar (server: bawaan 20, maksimum 100). */
 export const UKURAN_HALAMAN = 20;
+/** Peserta per halaman pratinjau dan daftar peserta pesanan (server: bawaan 20, maksimum 100). */
+export const UKURAN_HALAMAN_PESERTA = 50;
 
 export interface KlienPesanan {
   /** Pesanan perusahaan sesi, terbaru dulu; `cursor` = `nextCursor` halaman sebelumnya. */
@@ -83,6 +94,13 @@ export interface KlienPesanan {
   ringkas(isian: IsianPesanan): Promise<HasilPesanan<RingkasanHarga>>;
   /** Konfirmasi ringkasan yang disetujui (US-1906 AC2-AC4): server menghitung ulang dan mengunci harga. */
   konfirmasi(ringkasan: RingkasanHarga, isian: IsianPesanan): Promise<HasilPesanan<HasilKonfirmasi>>;
+  /**
+   * Pratinjau peserta pilihan grup atau semua peserta (US-1906 AC1b-AC1e, CR-051 P4): jumlah orang unik, penanda
+   * minimal/maksimal paket, sidik himpunan, satu halaman peserta dengan kontak tersamar. Tidak menyimpan apa pun.
+   */
+  pratinjau(isian: IsianPratinjau): Promise<HasilPesanan<PratinjauPeserta>>;
+  /** Peserta beku satu pesanan (snapshot saat konfirmasi), urut nama; `cursor` = `nextCursor` halaman sebelumnya. */
+  peserta(id: string, cursor?: string): Promise<Hasil<HalamanApi<PesertaPesanan>>>;
 }
 
 /** Klien dari browser lewat BFF; token CSRF sesi di `X-CSRF-Token` (token OIDC tidak ada di browser). */
@@ -122,6 +140,21 @@ export function buatKlienPesanan(csrfToken: string, opsi: OpsiKlien = {}): Klien
           body: { ...isian, quote_id: ringkasan.quote_id, quote_version: ringkasan.quote_version },
         }),
         (r) => ({ pesanan: bacaData(r.data) as DetailPesanan, baru: r.response.status === 201 }),
+      ),
+    pratinjau: (isian) =>
+      kirim(
+        c.POST("/v1/corporate/order-participant-previews", { body: isian }),
+        (r) => bacaData(r.data) as PratinjauPeserta,
+      ),
+    peserta: (id, cursor) =>
+      kerjakan(
+        c.GET("/v1/corporate/orders/{corporate_order_id}/participants", {
+          params: {
+            path: { corporate_order_id: id },
+            query: { limit: UKURAN_HALAMAN_PESERTA, ...(cursor === undefined ? {} : { cursor }) },
+          },
+        }),
+        (r) => bacaHalaman<PesertaPesanan>(r.data),
       ),
     daftar: (cursor) =>
       kerjakan(

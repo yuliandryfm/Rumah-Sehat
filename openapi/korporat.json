@@ -1519,6 +1519,122 @@
         ]
       }
     },
+    "/v1/corporate/order-participant-previews": {
+      "post": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Pratinjau peserta pesanan (US-1906 AC1b-AC1e, CR-051 P4): gabungan unik anggota grup terpilih (atau semua peserta\naktif), jumlah orang dengan penanda terhadap minimal/maksimal paket, dan `participant_set_version` yang dibawa ke\nringkasan dan konfirmasi. Kontak tersamar. Tidak menyimpan apa pun.",
+        "operationId": "corporate_order_participant_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateOrderParticipantPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pratinjau peserta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderParticipantPreviewEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Paket tidak ada atau tidak tersedia untuk perusahaan, atau grup peserta tidak ada, terhapus, atau milik perusahaan lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (paket, pilihan peserta, cursor, limit) atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/order-quotes": {
       "post": {
         "tags": [
@@ -1578,7 +1694,7 @@
             }
           },
           "404": {
-            "description": "Paket tidak ada atau tidak tersedia untuk perusahaan (termasuk paket yang belum siap dijual).",
+            "description": "Paket tidak ada atau tidak tersedia untuk perusahaan (termasuk paket yang belum siap dijual), atau grup peserta tidak ada, terhapus, atau milik perusahaan lain.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1588,7 +1704,7 @@
             }
           },
           "409": {
-            "description": "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur.",
+            "description": "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1618,7 +1734,7 @@
             }
           },
           "422": {
-            "description": "Isian tidak valid (paket, lokasi tidak tersedia untuk paket, alamat, jumlah peserta) atau field tidak dikenal.",
+            "description": "Isian tidak valid (paket, lokasi tidak tersedia untuk paket, alamat, pilihan peserta, sidik peserta), grup terpilih tanpa anggota (`empty_group`), pilihan tanpa peserta (`empty_selection`), atau field tidak dikenal.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1801,7 +1917,7 @@
             }
           },
           "404": {
-            "description": "Paket tidak ada atau tidak lagi tersedia untuk perusahaan.",
+            "description": "Paket tidak ada atau tidak lagi tersedia untuk perusahaan, atau grup peserta tidak ada, terhapus, atau milik perusahaan lain.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1811,7 +1927,7 @@
             }
           },
           "409": {
-            "description": "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3123: harga, pajak, atau ketersediaan berubah sejak ringkasan; tinjau ringkasan terbaru. 3006: `quote_id` sudah dipakai dengan isian berbeda. 3005: status pesanan sedang diubah bersamaan; coba lagi.",
+            "description": "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3123: harga, pajak, atau ketersediaan berubah sejak ringkasan; tinjau ringkasan terbaru. 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru. 3006: `quote_id` sudah dipakai dengan isian berbeda. 3005: status pesanan sedang diubah bersamaan; coba lagi.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1841,7 +1957,7 @@
             }
           },
           "422": {
-            "description": "Isian tidak valid (rujukan atau versi ringkasan, paket, lokasi, alamat, jumlah peserta) atau field tidak dikenal.",
+            "description": "Isian tidak valid (rujukan atau versi ringkasan, paket, lokasi, alamat, pilihan peserta, sidik peserta), grup terpilih tanpa anggota (`empty_group`), pilihan tanpa peserta (`empty_selection`), atau field tidak dikenal.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1919,6 +2035,114 @@
           },
           "404": {
             "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/orders/{corporate_order_id}/participants": {
+      "get": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.\nPesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.",
+        "operationId": "corporate_order_participant_list",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Peserta pesanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderParticipantListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau limit).",
             "content": {
               "application/json": {
                 "schema": {
@@ -4454,9 +4678,15 @@
           "quote_version",
           "catalog_item_id",
           "location_kind",
-          "participant_count"
+          "participant_set_version"
         ],
         "properties": {
+          "all_participants": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "catalog_item_id": {
             "type": "string",
             "example": "01890a5d-ac96-774b-bcce-b302099a8057"
@@ -4471,12 +4701,19 @@
             ],
             "description": "Alamat pelaksanaan, wajib untuk `onsite` dan tidak diisi untuk `partner_site`."
           },
-          "participant_count": {
-            "type": "integer",
-            "format": "int32",
-            "example": 25,
-            "maximum": 100000,
-            "minimum": 1
+          "participant_group_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Pilihan peserta yang sama dengan ringkasan."
+          },
+          "participant_set_version": {
+            "type": "string",
+            "description": "`participant_set_version` yang sama dengan ringkasan; daftar peserta berubah = `3131`."
           },
           "quote_id": {
             "type": "string",
@@ -4489,6 +4726,15 @@
           }
         },
         "additionalProperties": false
+      },
+      "CorporateOrderCountStatusDto": {
+        "type": "string",
+        "description": "Penanda jumlah peserta terhadap kapasitas paket.",
+        "enum": [
+          "below_minimum",
+          "within_range",
+          "above_maximum"
+        ]
       },
       "CorporateOrderCreatedEnvelope": {
         "type": "object",
@@ -4568,6 +4814,17 @@
             "example": 25,
             "minimum": 1
           },
+          "participant_selection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateOrderParticipantSelectionDto",
+                "description": "Pilihan peserta saat konfirmasi (CR-051 P4, US-1906 AC2). Kosong untuk pesanan sebelum CR-051 yang tidak punya\ndaftar peserta beku (KEPUTUSAN-1427)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "partner_name": {
             "type": "string",
             "description": "Nama rekanan pelaksana.",
@@ -4614,6 +4871,24 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateOrderGroupRefDto": {
+        "type": "object",
+        "description": "Grup yang dipilih untuk pesanan, dengan nama saat konfirmasi.",
+        "required": [
+          "corporate_participant_group_id",
+          "name"
+        ],
+        "properties": {
+          "corporate_participant_group_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "name": {
+            "type": "string",
+            "example": "Divisi Operasional"
           }
         }
       },
@@ -4792,6 +5067,317 @@
           }
         }
       },
+      "CorporateOrderParticipantDto": {
+        "type": "object",
+        "description": "Satu peserta di daftar beku pesanan; kontak tersamar.",
+        "required": [
+          "corporate_participant_id",
+          "full_name"
+        ],
+        "properties": {
+          "corporate_participant_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "email_masked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "b***@contoh.co.id"
+          },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "KRY-001"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Budi Santoso"
+          },
+          "phone_masked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "****7788"
+          }
+        }
+      },
+      "CorporateOrderParticipantListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar peserta beku pesanan korporat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateOrderParticipantPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateOrderParticipantPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateOrderParticipantDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "CorporateOrderParticipantPreviewDto": {
+        "type": "object",
+        "description": "Pratinjau gabungan peserta (US-1906 AC1b): total orang unik, penanda minimal/maksimal, sidik himpunan, dan satu\nhalaman daftar urut nama.",
+        "required": [
+          "participant_set_version",
+          "participant_count",
+          "min_participants",
+          "max_participants",
+          "count_status",
+          "groups",
+          "items",
+          "has_more"
+        ],
+        "properties": {
+          "count_status": {
+            "$ref": "#/components/schemas/CorporateOrderCountStatusDto"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateOrderPreviewGroupDto"
+            },
+            "description": "Grup terpilih (kosong untuk semua peserta), urut nama."
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateOrderPreviewParticipantDto"
+            },
+            "description": "Satu halaman peserta, urut nama."
+          },
+          "max_participants": {
+            "type": "integer",
+            "format": "int32",
+            "example": 50,
+            "minimum": 1
+          },
+          "min_participants": {
+            "type": "integer",
+            "format": "int32",
+            "example": 10,
+            "minimum": 1
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; kosong bila tidak ada."
+          },
+          "participant_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah orang unik (orang di dua grup dihitung sekali).",
+            "example": 25,
+            "minimum": 1
+          },
+          "participant_set_version": {
+            "type": "string",
+            "description": "Sidik himpunan peserta (opaque), dikirim kembali di ringkasan dan konfirmasi."
+          }
+        }
+      },
+      "CorporateOrderParticipantPreviewEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pratinjau peserta pesanan korporat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateOrderParticipantPreviewDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateOrderParticipantPreviewRequest": {
+        "type": "object",
+        "description": "Isian pratinjau peserta pesanan (US-1906 AC1b, AC1c, AC1e).",
+        "required": [
+          "catalog_item_id"
+        ],
+        "properties": {
+          "all_participants": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true` = semua peserta aktif perusahaan."
+          },
+          "catalog_item_id": {
+            "type": "string",
+            "description": "`catalog_item_id` paket dari katalog; minimal dan maksimal peserta diambil dari paket ini.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor dari `next_cursor` halaman sebelumnya (opaque)."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Jumlah peserta per halaman (1-100, bawaan 20).",
+            "maximum": 100,
+            "minimum": 1
+          },
+          "participant_group_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Grup peserta terpilih (1-50 ID). Tepat salah satu dari ini atau `all_participants: true`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorporateOrderParticipantSelectionDto": {
+        "type": "object",
+        "description": "Pilihan peserta pesanan saat konfirmasi.",
+        "required": [
+          "kind",
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateOrderGroupRefDto"
+            },
+            "description": "Grup terpilih dengan nama saat konfirmasi (kosong untuk `all_participants`), urut nama."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CorporateOrderParticipantSelectionKind",
+            "description": "`all_participants` = semua peserta aktif perusahaan saat konfirmasi; `groups` = gabungan anggota grup terpilih."
+          }
+        }
+      },
+      "CorporateOrderParticipantSelectionKind": {
+        "type": "string",
+        "description": "Jenis pilihan peserta pesanan.",
+        "enum": [
+          "all_participants",
+          "groups"
+        ]
+      },
+      "CorporateOrderPreviewGroupDto": {
+        "type": "object",
+        "description": "Grup terpilih di pratinjau.",
+        "required": [
+          "corporate_participant_group_id",
+          "name",
+          "member_count"
+        ],
+        "properties": {
+          "corporate_participant_group_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "member_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Anggota aktif grup.",
+            "example": 12,
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "example": "Divisi Operasional"
+          }
+        }
+      },
+      "CorporateOrderPreviewParticipantDto": {
+        "type": "object",
+        "description": "Satu peserta di pratinjau; kontak tersamar.",
+        "required": [
+          "corporate_participant_id",
+          "full_name",
+          "group_names"
+        ],
+        "properties": {
+          "corporate_participant_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "email_masked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Email tersamar (huruf pertama + `***` + domain).",
+            "example": "b***@contoh.co.id"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Budi Santoso"
+          },
+          "group_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Grup asal: grup terpilih yang memuat orang ini (untuk \"Semua peserta\": semua grup aktifnya), urut nama."
+          },
+          "phone_masked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor HP tersamar (4 digit terakhir).",
+            "example": "****7788"
+          }
+        }
+      },
       "CorporateOrderQuoteDto": {
         "type": "object",
         "description": "Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah, PPN sebagai baris terpisah, total.",
@@ -4805,6 +5391,7 @@
           "partner_name",
           "location_kind",
           "participant_count",
+          "participant_set_version",
           "min_participants",
           "max_participants",
           "billed_participants",
@@ -4860,9 +5447,13 @@
           "participant_count": {
             "type": "integer",
             "format": "int32",
-            "description": "Jumlah peserta yang dipesan.",
+            "description": "Jumlah peserta (orang unik dari pilihan peserta, dihitung server).",
             "example": 8,
             "minimum": 1
+          },
+          "participant_set_version": {
+            "type": "string",
+            "description": "Sidik himpunan peserta yang dipakai ringkasan."
           },
           "partner_name": {
             "type": "string",
@@ -4941,13 +5532,20 @@
       },
       "CorporateOrderQuoteRequest": {
         "type": "object",
-        "description": "Isian ringkasan pesanan (US-1906 AC1). Perusahaan selalu dari sesi; isian lain ditolak.",
+        "description": "Isian ringkasan pesanan (US-1906 AC1, CR-051 P4). Perusahaan selalu dari sesi; isian lain ditolak, termasuk jumlah\npeserta (dihitung server dari pilihan peserta, AC1d).",
         "required": [
           "catalog_item_id",
           "location_kind",
-          "participant_count"
+          "participant_set_version"
         ],
         "properties": {
+          "all_participants": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true` = semua peserta aktif perusahaan (pilihan bawaan \"Semua peserta\")."
+          },
           "catalog_item_id": {
             "type": "string",
             "description": "`catalog_item_id` paket dari katalog (`GET /v1/corporate/catalog`).",
@@ -4964,13 +5562,19 @@
             "description": "Alamat pelaksanaan, wajib untuk `onsite` (1-500 karakter) dan tidak diisi untuk `partner_site`.",
             "example": "Jl. Jenderal Sudirman Kav. 1, Jakarta Pusat"
           },
-          "participant_count": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Jumlah peserta (1-100.000; di atas maksimal paket ditolak `3121`).",
-            "example": 25,
-            "maximum": 100000,
-            "minimum": 1
+          "participant_group_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Grup peserta terpilih (1-50 ID). Tepat salah satu dari ini atau `all_participants: true`."
+          },
+          "participant_set_version": {
+            "type": "string",
+            "description": "`participant_set_version` dari pratinjau. Daftar peserta berubah sejak pratinjau = `3131`."
           }
         },
         "additionalProperties": false

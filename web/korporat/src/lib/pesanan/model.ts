@@ -82,8 +82,27 @@ export const rutePesanan = (id: string): string => `/pesanan/${encodeURIComponen
 /** Rute layar KR-24 "Pesanan dibuat dan invoice terbit" setelah konfirmasi sukses (TD-382). */
 export const rutePesananDibuat = (id: string): string => `${rutePesanan(id)}/dibuat`;
 
-/** Rute formulir pesanan untuk satu paket katalog (KR-22); ID di-encode. */
-export const ruteBuatPesanan = (paketId: string): string => `/pesanan/baru?paket=${encodeURIComponent(paketId)}`;
+/** Wizard pesanan dari langkah 1 (tombol "Buat pesanan", CR-051 U-8a). */
+export const RUTE_BUAT_PESANAN = "/pesanan/baru";
+
+/** Wizard pesanan langsung di langkah 2 dengan paket katalog terpilih (KR-22, CR-051 U-8a); ID di-encode. */
+export const ruteBuatPesanan = (paketId: string): string => `${RUTE_BUAT_PESANAN}?paket=${encodeURIComponent(paketId)}`;
+
+/** Tab peserta detail pesanan (KR-26, CR-051 §6.3): snapshot peserta saat konfirmasi. */
+export const rutePesertaPesanan = (id: string): string => `${rutePesanan(id)}/peserta`;
+
+/** Nama langkah wizard pesanan (CR-051 U-8a, KEPUTUSAN-1417), urut. */
+export const LANGKAH_WIZARD = ["Paket", "Lokasi", "Peserta", "Ringkasan"] as const;
+
+/**
+ * Penanda jumlah peserta terhadap batas paket (US-1906 AC1e). Kurang dari minimum tetap boleh dipesan dan ditagih
+ * sebanyak minimum (KEPUTUSAN-737); lebih dari maksimum tidak dapat dilanjutkan (server `3121`).
+ */
+export const LABEL_STATUS_JUMLAH: Record<string, { readonly label: string; readonly tone: BadgeTone }> = {
+  below_minimum: { label: "Kurang dari minimum paket", tone: "warning" },
+  within_range: { label: "Sesuai batas paket", tone: "success" },
+  above_maximum: { label: "Melebihi maksimum paket", tone: "danger" },
+};
 
 /** Tarif dari basis poin (100 = 1%), misalnya `11%` atau `11,5%`; nilai dari server, tidak ditebak. */
 export function teksTarif(bp: number): string {

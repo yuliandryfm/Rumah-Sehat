@@ -49,6 +49,10 @@ async function foto(p: Page, nama: string, tunggu?: Locator): Promise<void> {
   await p.evaluate(() => document.fonts.ready);
   for (const l of LEBAR) {
     await p.setViewportSize({ width: l.width, height: l.height });
+    // Gulir ke atas dulu: foto halaman penuh setelah wizard menggulir membuat kepala sticky tergambar di tengah.
+    await p.evaluate(() => {
+      window.scrollTo(0, 0);
+    });
     await jeda(500);
     await p.screenshot({ path: `${DIR}/${nama}-${l.label}.png`, fullPage: true });
   }
@@ -181,32 +185,9 @@ test("C-2: pendaftaran, verifikasi, Beranda sebelum dan sesudah aktif", async ({
   invoiceLewatJatuhTempo(data.nib, data.emailHr, namaLayananMcu, 40, 30);
 });
 
-test("C-3: katalog, pesan paket, ringkasan, pesanan dibuat, daftar dan detail pesanan, tagihan", async () => {
-  test.setTimeout(600_000);
+test("C-3: katalog", async () => {
   await hr.goto(`${E2E.korporat()}/katalog`);
   await foto(hr, "20-katalog", hr.getByRole("article"));
-  await hr.getByRole("link", { name: `Pilih paket ${namaLayananMcu} di Klinik Pratama Contoh Sudirman` }).click();
-  await hr.waitForURL(/\/pesanan\/baru\?paket=/);
-  await hr.getByLabel("Jumlah peserta").fill("25");
-  await foto(hr, "21-pesan-paket", h1(hr));
-  await hr.getByRole("button", { name: "Lihat ringkasan" }).click();
-  await foto(hr, "22-ringkasan-pesanan", h1(hr, "Ringkasan pesanan"));
-  await hr.getByLabel("Saya menyetujui syarat dan ketentuan pemesanan layanan korporat Ruang Sehat.").check();
-  await hr.getByRole("button", { name: "Konfirmasi pesanan dan terbitkan invoice" }).click();
-  await hr.waitForURL(/\/pesanan\/[0-9a-f-]{36}\/dibuat$/);
-  await foto(hr, "23-pesanan-dibuat", h1(hr, "Pesanan dibuat dan invoice terbit"));
-  const idPesanan = new URL(hr.url()).pathname.split("/")[2] ?? "";
-  await hr.goto(`${E2E.korporat()}/pesanan`);
-  await foto(hr, "24-daftar-pesanan", hr.getByRole("table"));
-  await hr.goto(`${E2E.korporat()}/pesanan/${idPesanan}`);
-  await foto(hr, "25-detail-pesanan", h1(hr));
-  await hr.goto(`${E2E.korporat()}/pesanan/${uuidv7()}`);
-  await foto(hr, "26-pesanan-tidak-ditemukan", h1(hr, "Data tidak ditemukan"));
-  await hr.goto(`${E2E.korporat()}/tagihan`);
-  await foto(hr, "27-daftar-tagihan", hr.getByRole("table"));
-  await hr.getByRole("table").getByRole("link").first().click();
-  await hr.waitForURL(/\/tagihan\/[^/]+$/);
-  await foto(hr, "28-detail-tagihan", h1(hr, /^Invoice /));
 });
 
 test("C-4: peserta, grup, Tim HR, pemulihan akses", async () => {
@@ -260,8 +241,50 @@ test("C-4: peserta, grup, Tim HR, pemulihan akses", async () => {
   await foto(hr, "42-pemulihan-akses", h1(hr));
 });
 
+test("C-4b: wizard pesanan dengan grup (CR-051 P4), pesanan dibuat, daftar, detail dan peserta pesanan, tagihan", async () => {
+  test.setTimeout(600_000);
+  await hr.goto(`${E2E.korporat()}/pesanan/baru`);
+  await foto(hr, "21-wizard-1-paket", hr.getByRole("article"));
+  await hr.getByRole("button", { name: `Pilih paket ${namaLayananMcu} di Klinik Pratama Contoh Sudirman` }).click();
+  await foto(hr, "21-wizard-2-lokasi", hr.getByRole("heading", { level: 2, name: "Lokasi pelaksanaan" }));
+  // Kartu terpilih di langkah 1 (tinjauan FE Director P4): kembali, foto, lalu lanjut lagi lewat kartu yang sama.
+  await hr.getByRole("button", { name: "Kembali" }).click();
+  await foto(hr, "21-wizard-1-paket-terpilih", hr.getByText("Dipilih", { exact: true }));
+  await hr.getByRole("button", { name: `Paket terpilih ${namaLayananMcu} di Klinik Pratama Contoh Sudirman` }).click();
+  await expect(hr.getByRole("heading", { level: 2, name: "Lokasi pelaksanaan" })).toBeVisible();
+  await hr.getByLabel(/Di kantor perusahaan/).check();
+  await hr.getByLabel("Alamat pelaksanaan").fill("Jl. Contoh Raya No. 12, Jakarta Selatan");
+  await hr.getByRole("button", { name: "Lanjut ke peserta" }).click();
+  await foto(hr, "21-wizard-3-peserta-semua", hr.getByRole("table", { name: "Pratinjau peserta pesanan" }));
+  await hr.getByRole("checkbox", { name: /^Kantor Pusat Jakarta/ }).check();
+  await hr.getByRole("checkbox", { name: /^Keuangan dan Akuntansi/ }).check();
+  await expect(hr.locator(".kp-jumlah-terpilih__angka strong")).toHaveText("3");
+  await foto(hr, "21-wizard-3-peserta-grup", hr.getByRole("table", { name: "Pratinjau peserta pesanan" }));
+  await hr.getByRole("button", { name: "Lanjut ke ringkasan" }).click();
+  await foto(hr, "22-wizard-4-ringkasan", hr.getByRole("heading", { level: 2, name: "Ringkasan dan konfirmasi" }));
+  await hr.getByLabel("Saya menyetujui syarat dan ketentuan pemesanan layanan korporat Ruang Sehat.").check();
+  await hr.getByRole("button", { name: "Konfirmasi pesanan dan terbitkan invoice" }).click();
+  await hr.waitForURL(/\/pesanan\/[0-9a-f-]{36}\/dibuat$/);
+  await foto(hr, "23-pesanan-dibuat", h1(hr, "Pesanan dibuat dan invoice terbit"));
+  const idPesanan = new URL(hr.url()).pathname.split("/")[2] ?? "";
+  await hr.goto(`${E2E.korporat()}/pesanan`);
+  await foto(hr, "24-daftar-pesanan", hr.getByRole("table"));
+  await hr.goto(`${E2E.korporat()}/pesanan/${idPesanan}`);
+  await foto(hr, "25-detail-pesanan", h1(hr));
+  await hr.goto(`${E2E.korporat()}/pesanan/${idPesanan}/peserta`);
+  await foto(hr, "25-peserta-pesanan", hr.getByRole("table", { name: "Peserta pesanan" }));
+  await hr.goto(`${E2E.korporat()}/pesanan/${uuidv7()}`);
+  await foto(hr, "26-pesanan-tidak-ditemukan", h1(hr, "Data tidak ditemukan"));
+  await hr.goto(`${E2E.korporat()}/tagihan`);
+  await foto(hr, "27-daftar-tagihan", hr.getByRole("table"));
+  await hr.getByRole("table").getByRole("link").first().click();
+  await hr.waitForURL(/\/tagihan\/[^/]+$/);
+  await foto(hr, "28-detail-tagihan", h1(hr, /^Invoice /));
+});
+
+
 test("C-5: dasbor Beranda perusahaan Aktif dengan data dan saat ringkasan gagal (KEPUTUSAN-1439, TD-500)", async () => {
-  // Data dari C-2 (invoice lewat jatuh tempo), C-3 (pesanan menunggu pembayaran), dan C-4 (peserta dan grup).
+  // Data dari C-2 (invoice lewat jatuh tempo), C-4 (peserta dan grup), dan C-4b (pesanan menunggu pembayaran).
   await hr.goto(`${E2E.korporat()}/`);
   await expect(hr.locator(".kp-perusahaan")).toContainText("PT Sinar Contoh Nusantara");
   await expect(hr.locator(".kp-pengguna")).toContainText("Rina Kartika");

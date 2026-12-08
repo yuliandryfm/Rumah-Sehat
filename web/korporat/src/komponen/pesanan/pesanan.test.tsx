@@ -75,6 +75,8 @@ const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({
   detail: tidakDipakai,
   ringkas: tidakDipakai,
   konfirmasi: tidakDipakai,
+  pratinjau: tidakDipakai,
+  peserta: tidakDipakai,
   ...o,
 });
 
@@ -177,14 +179,14 @@ describe("DaftarPesanan", () => {
     expect(screen.getByRole("link", { name: "Lihat katalog" }).getAttribute("href")).toBe("/katalog");
     expect(screen.queryByRole("table")).toBeNull();
   });
-  test("tombol 'Buat pesanan' ke katalog tampil saat daftar berisi maupun kosong", async () => {
+  test("tombol 'Buat pesanan' membuka wizard (CR-051 U-8a), tampil saat daftar berisi maupun kosong", async () => {
     const isi = render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([ringkasan()])) })} />);
     await screen.findByRole("table");
-    expect(screen.getByRole("link", { name: "Buat pesanan" }).getAttribute("href")).toBe("/katalog");
+    expect(screen.getByRole("link", { name: "Buat pesanan" }).getAttribute("href")).toBe("/pesanan/baru");
     isi.unmount();
     render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([])) })} />);
     await screen.findByRole("heading", { level: 2, name: "Belum ada pesanan" });
-    expect(screen.getByRole("link", { name: "Buat pesanan" }).getAttribute("href")).toBe("/katalog");
+    expect(screen.getByRole("link", { name: "Buat pesanan" }).getAttribute("href")).toBe("/pesanan/baru");
   });
   test("halaman berikutnya dimuat dengan cursor dan digabung; tombol hilang saat habis", async () => {
     const daftar = vi.fn((cursor?: string) =>

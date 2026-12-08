@@ -40,6 +40,7 @@ export const RC = {
   pesertaSudahDiubah: "3127",
   grupNamaDuplikat: "3128",
   grupSudahDiubah: "3129",
+  pesananPesertaBerubah: "3131",
   mutasiSudahTercatat: "3140",
   alokasiMelebihiMutasi: "3141",
   alokasiMelebihiTagihan: "3142",

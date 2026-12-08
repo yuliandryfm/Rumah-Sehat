@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM app.corporate_order_participant s\n             JOIN app.corporate_participant m ON m.id = s.corporate_participant_id\n            WHERE s.corporate_order_id = $1 AND s.full_name = m.full_name AND s.email IS NOT DISTINCT FROM m.email\n              AND s.birth_date = m.birth_date AND s.nik_enc IS NULL AND s.nik_last4 IS NULL\n              AND s.created_by = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "45e5a93a46c682aa409073b4d7834ecb52b42d78693e770855b1586087b2e44c"
+}

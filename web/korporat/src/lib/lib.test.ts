@@ -97,7 +97,8 @@ describe("jejak halaman (kepala member area, mockup 2026-12-07)", () => {
     expect(label("/verifikasi")).toEqual(["Beranda>/", "Status verifikasi"]);
     expect(label("/pesanan")).toEqual(["Pesanan"]);
     expect(label("/katalog")).toEqual(["Pesanan>/pesanan", "Katalog layanan"]);
-    expect(label("/pesanan/baru")).toEqual(["Pesanan>/pesanan", "Katalog layanan>/katalog", "Pesan paket"]);
+    expect(label("/pesanan/baru")).toEqual(["Pesanan>/pesanan", "Buat pesanan"]);
+    expect(label("/pesanan/0190/peserta")).toEqual(["Pesanan>/pesanan", "Peserta pesanan"]);
     expect(label("/pesanan/0193a5e6-7f00-7abc-8def-0123456789ab")).toEqual(["Pesanan>/pesanan", "Detail pesanan"]);
     expect(label("/pesanan/0193a5e6-7f00-7abc-8def-0123456789ab/dibuat")).toEqual(["Pesanan>/pesanan", "Pesanan dibuat"]);
     expect(label("/peserta")).toEqual(["Peserta"]);

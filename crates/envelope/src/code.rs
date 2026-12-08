@@ -347,6 +347,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Tautan ubah email tidak berlaku. Ajukan ulang perubahan email",
     );
+    /// Pesanan korporat: daftar peserta (gabungan anggota grup terpilih atau semua peserta) berubah sejak pratinjau atau
+    /// ringkasan yang disetujui HR (CR-051 US-1906 AC4, KEPUTUSAN-1423); tanpa efek.
+    pub const CORPORATE_ORDER_PARTICIPANTS_CHANGED: ResponseCode = ResponseCode::new(
+        "3131",
+        StatusCode::CONFLICT,
+        "Daftar peserta berubah sejak pratinjau. Tinjau daftar peserta terbaru lalu lanjutkan",
+    );
     /// Mutasi bank dengan kunci (rekening tujuan, tanggal valuta, referensi bank) yang sama sudah tercatat dan belum ditolak atau
     /// dibalik (US-1910 AC5, KEPUTUSAN-1542); tanpa efek.
     pub const BANK_STATEMENT_ENTRY_DUPLICATE: ResponseCode = ResponseCode::new(
@@ -478,7 +485,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 49] = [
+    pub const MODULE: [ResponseCode; 50] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -509,6 +516,7 @@ pub mod codes {
         CORPORATE_PARTICIPANT_GROUP_NAME_DUPLICATE,
         CORPORATE_PARTICIPANT_GROUP_VERSION_CONFLICT,
         EMAIL_CHANGE_LINK_INVALID,
+        CORPORATE_ORDER_PARTICIPANTS_CHANGED,
         BANK_STATEMENT_ENTRY_DUPLICATE,
         PAYMENT_ALLOCATION_EXCEEDS_ENTRY,
         PAYMENT_ALLOCATION_EXCEEDS_INVOICE,

@@ -98,7 +98,7 @@ describe("DasborBeranda: perusahaan Aktif dengan data (KEPUTUSAN-1439, ringkasan
     tampil(klien());
     expect(await screen.findByRole("heading", { level: 1, name: "Selamat pagi, Rina" })).toBeDefined();
     expect(await screen.findByText("Senin, 7 Desember 2026 · PT Contoh Sintetis")).toBeDefined();
-    expect(screen.getByRole("link", { name: "Buat pesanan" }).getAttribute("href")).toBe("/katalog");
+    expect(screen.getByRole("link", { name: "Buat pesanan" }).getAttribute("href")).toBe("/pesanan/baru");
     expect(screen.getByRole("link", { name: "Kelola peserta" }).getAttribute("href")).toBe("/peserta");
   });
 

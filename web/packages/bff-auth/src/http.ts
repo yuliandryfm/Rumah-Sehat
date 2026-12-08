@@ -126,6 +126,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3128": { http: 409, message: "Nama grup sudah dipakai grup lain di perusahaan Anda" },
   "3129": { http: 409, message: "Grup sudah diubah. Muat ulang lalu ulangi" },
   "3130": { http: 409, message: "Tautan ubah email tidak berlaku. Ajukan ulang perubahan email" },
+  "3131": { http: 409, message: "Daftar peserta berubah sejak pratinjau. Tinjau daftar peserta terbaru lalu lanjutkan" },
   "3140": { http: 409, message: "Mutasi dengan rekening tujuan, tanggal valuta, dan referensi ini sudah tercatat" },
   "3141": { http: 409, message: "Total alokasi melebihi sisa mutasi yang belum dialokasikan" },
   "3142": { http: 409, message: "Nominal alokasi melebihi sisa tagihan invoice. Kelebihan tetap di mutasi" },

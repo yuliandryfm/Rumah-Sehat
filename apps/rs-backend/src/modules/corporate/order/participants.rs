@@ -1,0 +1,447 @@
+//! Peserta pesanan korporat (CR-051 P4, US-1906 AC1, AC1b-AC1e, AC2, AC4; T1 isolasi tenant dan data pribadi).
+//!
+//! - [`resolve`]: himpunan peserta dari pilihan HR dihitung server (gabungan anggota aktif grup aktif, orang di dua grup
+//!   sekali; atau semua peserta aktif perusahaan, U-13). Grup perusahaan lain = `404` untuk seluruh permintaan dan
+//!   percobaannya tercatat (`authz::corporate_object`, [`require_owned_groups`]); grup terhapus = `404` (KU-04).
+//! - [`require_selectable`]: grup kosong tidak dapat dipilih dan gabungan nol ditolak (`422`, KEPUTUSAN-1424).
+//! - [`preview`]: pratinjau gabungan (nama, kontak tersamar, grup asal) berhalaman, total, penanda minimal/maksimal
+//!   paket, dan sidik himpunan (`participant_set_version`). Tidak menulis apa pun; tanpa E-05 karena kontak tersamar
+//!   (sama dengan daftar peserta, KEPUTUSAN-1422). Respons `no-store`.
+//! - [`order_participants`]: daftar snapshot peserta pesanan (tab Peserta detail pesanan), kontak tersamar.
+//!
+//! Ringkasan dan konfirmasi (`confirm.rs`) memakai [`resolve`] yang sama; konfirmasi menghitungnya di transaksi
+//! konfirmasi lalu menulis snapshot ([`write_snapshot`]).
+
+use super::confirm::quote_error;
+use super::participant_repo::{self as repo, SelectedGroup};
+use super::selection::{self, CountStatus, Member, Selection};
+use super::service::{db_error, require_active};
+use crate::modules::catalog::api as catalog;
+use crate::modules::corporate::error::CorporateError;
+use crate::modules::corporate::participant::domain::{mask_email, mask_phone};
+use authz::{CorporateScope, corporate_object};
+use envelope::{FieldError, Meta};
+use foundation::Uuid;
+use sqlx::{PgConnection, PgPool};
+
+/// Pola rute pratinjau (security log; bukan URL berisi ID).
+pub(super) const PREVIEW_ROUTE: &str = "/v1/corporate/order-participant-previews";
+/// Pola rute daftar peserta pesanan.
+pub(super) const ORDER_PARTICIPANTS_ROUTE: &str =
+    "/v1/corporate/orders/{corporate_order_id}/participants";
+
+const DEFAULT_PAGE_SIZE: i64 = 20;
+const MAX_PAGE_SIZE: i64 = 100;
+
+/// Himpunan peserta pilihan HR yang sudah dihitung server.
+pub(super) struct ResolvedSet {
+    pub(super) selection: Selection,
+    /// Grup terpilih yang aktif (kosong untuk "Semua peserta"), urut nama.
+    pub(super) groups: Vec<SelectedGroup>,
+    pub(super) members: Vec<Member>,
+    /// Sidik himpunan ([`selection::participant_set_version`]).
+    pub(super) version: String,
+}
+
+impl ResolvedSet {
+    /// Jumlah orang unik (≤ jumlah baris peserta satu perusahaan; batas teknis pesanan diperiksa pemanggil).
+    pub(super) fn count(&self) -> i64 {
+        i64::try_from(self.members.len()).unwrap_or(i64::MAX)
+    }
+}
+
+/// Grup `ids` harus milik perusahaan pemanggil; setiap ID milik perusahaan lain dicatat lewat
+/// `authz::corporate_object` dan seluruh permintaan dijawab `404` (US-1906 AC1c, KU-03). Status hapus diperiksa
+/// [`resolve`].
+pub(super) async fn require_owned_groups(
+    pool: &PgPool,
+    scope: &CorporateScope,
+    route: &'static str,
+    selection: &Selection,
+) -> Result<(), CorporateError> {
+    let ids = selection.group_ids();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let owners = repo::group_owners(pool, ids).await.map_err(db_error)?;
+    let mut ok = true;
+    for id in ids {
+        let found = owners.iter().find(|(i, _)| i == id).map(|(_, c)| *c);
+        if corporate_object(scope, route, found, |c| *c).is_err() {
+            ok = false;
+        }
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(CorporateError::NotFound)
+    }
+}
+
+/// Menghitung himpunan peserta pilihan `selection` perusahaan `client_id` pada `conn` (boleh di dalam transaksi
+/// pemanggil). Grup yang sudah dihapus (atau tidak ada) = `404`, HR diminta memilih ulang (US-1906 AC1c).
+pub(super) async fn resolve(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    selection: &Selection,
+) -> Result<ResolvedSet, CorporateError> {
+    let ids = selection.group_ids();
+    let groups = if ids.is_empty() {
+        Vec::new()
+    } else {
+        repo::active_groups(&mut *conn, client_id, ids)
+            .await
+            .map_err(db_error)?
+    };
+    if groups.len() != ids.len() {
+        return Err(CorporateError::NotFound);
+    }
+    let members = repo::members(&mut *conn, client_id, selection.is_all(), ids)
+        .await
+        .map_err(db_error)?;
+    let version = selection::participant_set_version(selection, &members);
+    Ok(ResolvedSet {
+        selection: selection.clone(),
+        groups,
+        members,
+        version,
+    })
+}
+
+/// Grup kosong tidak dapat dipilih dan gabungan nol ditolak (US-1906 AC1c, KEPUTUSAN-1424): `422` per isian
+/// `participant_group_ids`.
+pub(super) fn require_selectable(set: &ResolvedSet) -> Result<(), CorporateError> {
+    if set.groups.iter().any(|g| g.member_count == 0) {
+        return Err(CorporateError::Validation(vec![FieldError::new(
+            "participant_group_ids",
+            "empty_group",
+            "Grup tanpa peserta tidak dapat dipilih",
+        )]));
+    }
+    if set.members.is_empty() {
+        return Err(CorporateError::Validation(vec![FieldError::new(
+            "participant_group_ids",
+            "empty_selection",
+            "Belum ada peserta di pilihan ini. Tambah peserta atau pilih grup lain",
+        )]));
+    }
+    Ok(())
+}
+
+/// Sidik himpunan yang dibawa klien harus sama dengan hitungan server (US-1906 AC4): selain itu `409` `3131`.
+pub(super) fn require_same_set(
+    set: &ResolvedSet,
+    client_version: &str,
+) -> Result<(), CorporateError> {
+    if set.version == client_version {
+        Ok(())
+    } else {
+        Err(CorporateError::OrderParticipantsChanged)
+    }
+}
+
+/// Menulis snapshot peserta dan grup pesanan `order_id` di transaksi konfirmasi (US-1906 AC2). Peserta yang berubah atau
+/// dihapus di antara hitungan dan penulisan = `3131`; grup yang terhapus di antaranya = `404`. Pemanggil membatalkan
+/// seluruh transaksi bila galat.
+pub(super) async fn write_snapshot(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    client_id: Uuid,
+    by: Uuid,
+    set: &ResolvedSet,
+) -> Result<(), CorporateError> {
+    let copied =
+        repo::insert_participant_snapshot(&mut *conn, order_id, client_id, by, &set.members)
+            .await
+            .map_err(db_error)?;
+    if usize::try_from(copied).ok() != Some(set.members.len()) {
+        return Err(CorporateError::OrderParticipantsChanged);
+    }
+    let ids = set.selection.group_ids();
+    if !ids.is_empty() {
+        let copied = repo::insert_group_snapshot(&mut *conn, order_id, client_id, by, ids)
+            .await
+            .map_err(db_error)?;
+        if usize::try_from(copied).ok() != Some(ids.len()) {
+            return Err(CorporateError::NotFound);
+        }
+    }
+    Ok(())
+}
+
+fn page_size(limit: Option<i64>) -> Result<i64, CorporateError> {
+    match limit {
+        None => Ok(DEFAULT_PAGE_SIZE),
+        Some(n) if (1..=MAX_PAGE_SIZE).contains(&n) => Ok(n),
+        Some(_) => Err(CorporateError::Validation(vec![FieldError::new(
+            "limit",
+            "out_of_range",
+            "Jumlah item harus 1 sampai 100",
+        )])),
+    }
+}
+
+fn parse_cursor(c: Option<&str>) -> Result<Option<Uuid>, CorporateError> {
+    c.map(|s| {
+        Uuid::parse_str(s).map_err(|_| {
+            CorporateError::Validation(vec![FieldError::new(
+                "cursor",
+                "invalid_format",
+                "Cursor tidak valid",
+            )])
+        })
+    })
+    .transpose()
+}
+
+fn cursor_invalid() -> CorporateError {
+    CorporateError::Validation(vec![FieldError::new(
+        "cursor",
+        "invalid_format",
+        "Cursor tidak valid",
+    )])
+}
+
+/// Satu peserta di pratinjau: kontak tersamar (KEPUTUSAN-1422) dan grup asal.
+pub(super) struct PreviewItem {
+    pub(super) id: Uuid,
+    pub(super) full_name: String,
+    pub(super) email_masked: Option<String>,
+    pub(super) phone_masked: Option<String>,
+    pub(super) group_names: Vec<String>,
+}
+
+/// Pratinjau pilihan peserta untuk satu paket.
+pub(super) struct PreviewView {
+    pub(super) set_version: String,
+    pub(super) count: i64,
+    pub(super) min_participants: i32,
+    pub(super) max_participants: i32,
+    pub(super) status: CountStatus,
+    pub(super) groups: Vec<SelectedGroup>,
+    pub(super) items: Vec<PreviewItem>,
+    pub(super) meta: Meta,
+}
+
+/// Isian pratinjau mentah (sudah lolos bentuk JSON).
+pub(super) struct PreviewInput<'a> {
+    pub(super) offer_id: &'a str,
+    pub(super) selection: selection::RawSelection<'a>,
+    pub(super) cursor: Option<&'a str>,
+    pub(super) limit: Option<i64>,
+}
+
+fn parse_preview(
+    input: &PreviewInput<'_>,
+) -> Result<(Uuid, Selection, Option<Uuid>, i64), CorporateError> {
+    let mut errors = Vec::new();
+    let offer = Uuid::parse_str(input.offer_id).ok();
+    if offer.is_none() {
+        errors.push(FieldError::new(
+            "catalog_item_id",
+            "invalid_format",
+            "Paket tidak valid",
+        ));
+    }
+    let sel = match selection::parse_selection(&input.selection) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            errors.push(e);
+            None
+        }
+    };
+    let cursor = match parse_cursor(input.cursor) {
+        Ok(c) => c,
+        Err(CorporateError::Validation(mut e)) => {
+            errors.append(&mut e);
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    let limit = match page_size(input.limit) {
+        Ok(l) => Some(l),
+        Err(CorporateError::Validation(mut e)) => {
+            errors.append(&mut e);
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    match (offer, sel, limit) {
+        (Some(o), Some(s), Some(l)) if errors.is_empty() => Ok((o, s, cursor, l)),
+        _ => Err(CorporateError::Validation(errors)),
+    }
+}
+
+/// Pratinjau gabungan peserta untuk paket `offer_id` (US-1906 AC1b, AC1c, AC1e). Tidak menulis apa pun.
+pub(super) async fn preview(
+    pool: &PgPool,
+    scope: &CorporateScope,
+    input: &PreviewInput<'_>,
+) -> Result<PreviewView, CorporateError> {
+    require_active(scope)?;
+    let (offer_id, sel, cursor, limit) = parse_preview(input)?;
+    require_owned_groups(pool, scope, PREVIEW_ROUTE, &sel).await?;
+    let client_id = scope.corporate_client_id();
+    let mut conn = pool.acquire().await.map_err(db_error)?;
+    // Kapasitas paket (minimal/maksimal) dari ringkasan harga satu peserta: paket yang tidak tersedia = 404, tarif belum
+    // diatur = 3122, sama dengan ringkasan (TD-342).
+    let capacity = catalog::corporate_quote(&mut conn, offer_id, 1)
+        .await
+        .map_err(quote_error)?;
+    let set = resolve(&mut conn, client_id, &sel).await?;
+    drop(conn);
+    require_selectable(&set)?;
+    let after = match cursor {
+        None => None,
+        Some(id) => {
+            let key = repo::participant_sort_key(pool, client_id, id)
+                .await
+                .map_err(db_error)?
+                .ok_or_else(cursor_invalid)?;
+            Some((key, id))
+        }
+    };
+    let mut rows = repo::preview_page(
+        pool,
+        client_id,
+        sel.is_all(),
+        sel.group_ids(),
+        after,
+        limit.saturating_add(1),
+    )
+    .await
+    .map_err(db_error)?;
+    let has_more = i64::try_from(rows.len()).map_or(true, |n| n > limit);
+    rows.truncate(usize::try_from(limit).map_err(|_| CorporateError::Internal("limit"))?);
+    let next_cursor = if has_more {
+        rows.last().map(|r| r.id.hyphenated().to_string())
+    } else {
+        None
+    };
+    let count = set.count();
+    Ok(PreviewView {
+        status: selection::count_status(
+            count,
+            capacity.min_participants,
+            capacity.max_participants,
+        ),
+        set_version: set.version,
+        count,
+        min_participants: capacity.min_participants,
+        max_participants: capacity.max_participants,
+        groups: set.groups,
+        items: rows
+            .into_iter()
+            .map(|r| PreviewItem {
+                id: r.id,
+                email_masked: r.email.as_deref().map(mask_email),
+                phone_masked: r.phone.as_deref().map(mask_phone),
+                full_name: r.full_name,
+                group_names: r.group_names,
+            })
+            .collect(),
+        meta: Meta {
+            next_cursor,
+            has_more,
+        },
+    })
+}
+
+/// Satu peserta snapshot pesanan untuk HR: kontak tersamar (KEPUTUSAN-1422).
+pub(super) struct OrderParticipantItem {
+    pub(super) participant_id: Uuid,
+    pub(super) full_name: String,
+    pub(super) email_masked: Option<String>,
+    pub(super) phone_masked: Option<String>,
+    pub(super) employee_number: Option<String>,
+}
+
+/// Daftar peserta beku pesanan `order_id` milik perusahaan pemanggil (US-1906 AC2, tab Peserta). Pesanan perusahaan
+/// lain = `404` yang sama dengan tidak ada, percobaannya dicatat; `page` = parameter halaman (cursor, limit) atau galat
+/// query.
+pub(super) async fn order_participants(
+    pool: &PgPool,
+    scope: &CorporateScope,
+    order_id: Uuid,
+    page: Result<(Option<&str>, Option<i64>), CorporateError>,
+) -> Result<(Vec<OrderParticipantItem>, Meta), CorporateError> {
+    require_active(scope)?;
+    let owner = super::repo::order_owner(pool, order_id)
+        .await
+        .map_err(db_error)?;
+    let client_id = corporate_object(scope, ORDER_PARTICIPANTS_ROUTE, owner, |c| *c)
+        .map_err(|_| CorporateError::NotFound)?;
+    // Parameter halaman diperiksa sesudah kepemilikan: pesanan perusahaan lain selalu `404`, apa pun query-nya.
+    let (cursor, limit) = page?;
+    let limit = page_size(limit)?;
+    let cursor = parse_cursor(cursor)?;
+    let after = match cursor {
+        None => None,
+        Some(id) => {
+            let key = repo::snapshot_sort_key(pool, client_id, order_id, id)
+                .await
+                .map_err(db_error)?
+                .ok_or_else(cursor_invalid)?;
+            Some((key, id))
+        }
+    };
+    let mut rows = repo::snapshot_page(pool, client_id, order_id, after, limit.saturating_add(1))
+        .await
+        .map_err(db_error)?;
+    let has_more = i64::try_from(rows.len()).map_or(true, |n| n > limit);
+    rows.truncate(usize::try_from(limit).map_err(|_| CorporateError::Internal("limit"))?);
+    let next_cursor = if has_more {
+        rows.last()
+            .map(|r| r.corporate_participant_id.hyphenated().to_string())
+    } else {
+        None
+    };
+    let items = rows
+        .into_iter()
+        .map(|r| OrderParticipantItem {
+            participant_id: r.corporate_participant_id,
+            email_masked: r.email.as_deref().map(mask_email),
+            phone_masked: r.phone.as_deref().map(mask_phone),
+            full_name: r.full_name,
+            employee_number: r.employee_number,
+        })
+        .collect();
+    Ok((
+        items,
+        Meta {
+            next_cursor,
+            has_more,
+        },
+    ))
+}
+
+/// Pilihan peserta pesanan yang tersimpan (detail pesanan, kiriman ulang KU-05).
+pub(super) struct StoredSelection {
+    /// `None` = pesanan sebelum CR-051 tanpa snapshot (KEPUTUSAN-1427).
+    pub(super) selection: Option<Selection>,
+    /// Grup snapshot `(ID, nama saat konfirmasi)`.
+    pub(super) groups: Vec<(Uuid, String)>,
+}
+
+/// Pilihan peserta pesanan `order_id` milik `client_id` dari snapshot: ada grup = pilihan grup; tanpa grup tetapi ada
+/// peserta = "Semua peserta"; tanpa keduanya = pesanan lama tanpa snapshot.
+pub(super) async fn stored_selection(
+    pool: &PgPool,
+    client_id: Uuid,
+    order_id: Uuid,
+) -> Result<StoredSelection, CorporateError> {
+    let groups = repo::order_groups(pool, client_id, order_id)
+        .await
+        .map_err(db_error)?;
+    let selection = if groups.is_empty() {
+        let n = repo::order_participant_count(pool, client_id, order_id)
+            .await
+            .map_err(db_error)?;
+        (n > 0).then_some(Selection::All)
+    } else {
+        let mut ids: Vec<Uuid> = groups.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        Some(Selection::Groups(ids))
+    };
+    Ok(StoredSelection { selection, groups })
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_participant_group_member SET deleted_at = now(), deleted_by = $3, delete_reason = 'removed_from_group' WHERE corporate_participant_group_id = $1 AND corporate_participant_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e32e468fad8446c084f5063e12bc3a8a790f4d123f2de59befda6fb1002b6ade"
+}

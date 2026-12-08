@@ -1,6 +1,8 @@
 //! Handler pesanan korporat untuk HR (CR-047 Paket 2 dan 3): `GET /v1/corporate/orders`,
 //! `GET /v1/corporate/orders/{corporate_order_id}`, `POST /v1/corporate/order-quotes` (ringkasan), dan
-//! `POST /v1/corporate/orders` (konfirmasi dengan harga terkunci). Kebijakan `policy::hr_orders` (HR perusahaan Aktif; perusahaan
+//! `POST /v1/corporate/orders` (konfirmasi dengan harga terkunci). CR-051 P4: `POST /v1/corporate/order-participant-previews`
+//! (pratinjau peserta pilihan grup) dan `GET /v1/corporate/orders/{corporate_order_id}/participants` (peserta beku
+//! pesanan). Kebijakan `policy::hr_orders` (HR perusahaan Aktif; perusahaan
 //! Menunggu verifikasi/Ditolak `403`, Nonaktif `401` `2004`, token realm lain `401`, oleh middleware). Perusahaan selalu
 //! dari keanggotaan sesi. ID bukan UUID, tidak ada, atau milik perusahaan lain = `404` `3001`. Semua rute terdaftar di
 //! harness isolasi `tests/corporate_isolation.rs` (H-18). Respons `no-store` (data perusahaan).
@@ -9,10 +11,14 @@ use super::confirm::{self, ConfirmInput, ConfirmOutcome};
 use super::dto::{
     CorporateOrderConfirmRequest, CorporateOrderCreatedEnvelope, CorporateOrderDetailDto,
     CorporateOrderEnvelope, CorporateOrderListEnvelope, CorporateOrderListParams,
-    CorporateOrderQuoteDto, CorporateOrderQuoteEnvelope, CorporateOrderQuoteRequest,
-    CorporateOrderSummaryDto,
+    CorporateOrderParticipantDto, CorporateOrderParticipantListEnvelope,
+    CorporateOrderParticipantPreviewDto, CorporateOrderParticipantPreviewEnvelope,
+    CorporateOrderParticipantPreviewRequest, CorporateOrderQuoteDto, CorporateOrderQuoteEnvelope,
+    CorporateOrderQuoteRequest, CorporateOrderSummaryDto,
 };
+use super::participants::{self, PreviewInput};
 use super::quote::RawOrderRequest;
+use super::selection::RawSelection;
 use super::service;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
@@ -37,6 +43,8 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::hr_orders(), routes!(get_order))
         .routes(policy::hr_orders(), routes!(quote_order))
         .routes(policy::hr_orders(), routes!(confirm_order))
+        .routes(policy::hr_orders(), routes!(preview_participants))
+        .routes(policy::hr_orders(), routes!(list_order_participants))
 }
 
 fn body_error(e: &JsonRejection) -> CorporateError {
@@ -172,11 +180,11 @@ async fn get_order(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 404, description = "Paket tidak ada atau tidak tersedia untuk perusahaan (termasuk paket yang belum siap dijual).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Paket tidak ada atau tidak tersedia untuk perusahaan (termasuk paket yang belum siap dijual), atau grup peserta tidak ada, terhapus, atau milik perusahaan lain.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Isian tidak valid (paket, lokasi tidak tersedia untuk paket, alamat, jumlah peserta) atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (paket, lokasi tidak tersedia untuk paket, alamat, pilihan peserta, sidik peserta), grup terpilih tanpa anggota (`empty_group`), pilihan tanpa peserta (`empty_selection`), atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -194,7 +202,11 @@ async fn quote_order(
         offer_id: &req.catalog_item_id,
         location_kind: req.location_kind.into(),
         onsite_address: req.onsite_address.as_deref(),
-        participant_count: req.participant_count,
+        selection: RawSelection {
+            group_ids: req.participant_group_ids.as_deref(),
+            all_participants: req.all_participants,
+        },
+        participant_set_version: &req.participant_set_version,
     };
     let r = async {
         let v = confirm::quote(state.pool(), &scope, &raw).await?;
@@ -223,11 +235,11 @@ async fn quote_order(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 404, description = "Paket tidak ada atau tidak lagi tersedia untuk perusahaan.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3123: harga, pajak, atau ketersediaan berubah sejak ringkasan; tinjau ringkasan terbaru. 3006: `quote_id` sudah dipakai dengan isian berbeda. 3005: status pesanan sedang diubah bersamaan; coba lagi.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Paket tidak ada atau tidak lagi tersedia untuk perusahaan, atau grup peserta tidak ada, terhapus, atau milik perusahaan lain.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3123: harga, pajak, atau ketersediaan berubah sejak ringkasan; tinjau ringkasan terbaru. 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru. 3006: `quote_id` sudah dipakai dengan isian berbeda. 3005: status pesanan sedang diubah bersamaan; coba lagi.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Isian tidak valid (rujukan atau versi ringkasan, paket, lokasi, alamat, jumlah peserta) atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (rujukan atau versi ringkasan, paket, lokasi, alamat, pilihan peserta, sidik peserta), grup terpilih tanpa anggota (`empty_group`), pilihan tanpa peserta (`empty_selection`), atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -246,7 +258,11 @@ async fn confirm_order(
             offer_id: &req.catalog_item_id,
             location_kind: req.location_kind.into(),
             onsite_address: req.onsite_address.as_deref(),
-            participant_count: req.participant_count,
+            selection: RawSelection {
+                group_ids: req.participant_group_ids.as_deref(),
+                all_participants: req.all_participants,
+            },
+            participant_set_version: &req.participant_set_version,
         },
         quote_id: &req.quote_id,
         quote_version: &req.quote_version,
@@ -271,6 +287,116 @@ async fn confirm_order(
         }
         Ok((false, d)) => {
             no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response())
+        }
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Pratinjau peserta pesanan (US-1906 AC1b-AC1e, CR-051 P4): gabungan unik anggota grup terpilih (atau semua peserta
+/// aktif), jumlah orang dengan penanda terhadap minimal/maksimal paket, dan `participant_set_version` yang dibawa ke
+/// ringkasan dan konfirmasi. Kontak tersamar. Tidak menyimpan apa pun.
+#[utoipa::path(
+    post,
+    path = "/v1/corporate/order-participant-previews",
+    tag = "corporate-orders",
+    operation_id = "corporate_order_participant_preview",
+    security(("bearer" = [])),
+    request_body(content = CorporateOrderParticipantPreviewRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Pratinjau peserta.", body = CorporateOrderParticipantPreviewEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Paket tidak ada atau tidak tersedia untuk perusahaan, atau grup peserta tidak ada, terhapus, atau milik perusahaan lain.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (paket, pilihan peserta, cursor, limit) atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn preview_participants(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    scope: CorporateScope,
+    body: Result<Json<CorporateOrderParticipantPreviewRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let input = PreviewInput {
+        offer_id: &req.catalog_item_id,
+        selection: RawSelection {
+            group_ids: req.participant_group_ids.as_deref(),
+            all_participants: req.all_participants,
+        },
+        cursor: req.cursor.as_deref(),
+        limit: req.limit,
+    };
+    match participants::preview(state.pool(), &scope, &input).await {
+        Ok(v) => no_store(
+            ApiSuccess(
+                Success::ok(CorporateOrderParticipantPreviewDto::from_view(v))
+                    .with_correlation_id(cid),
+            )
+            .into_response(),
+        ),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.
+/// Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.
+#[utoipa::path(
+    get,
+    path = "/v1/corporate/orders/{corporate_order_id}/participants",
+    tag = "corporate-orders",
+    operation_id = "corporate_order_participant_list",
+    security(("bearer" = [])),
+    params(
+        ("corporate_order_id" = String, Path, description = "ID pesanan (UUID)."),
+        CorporateOrderListParams
+    ),
+    responses(
+        (status = 200, description = "Peserta pesanan.", body = CorporateOrderParticipantListEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Pesanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor atau limit).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn list_order_participants(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    scope: CorporateScope,
+    Path(raw): Path<String>,
+    params: Result<Query<CorporateOrderListParams>, QueryRejection>,
+) -> Response {
+    let r = async {
+        let id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
+        let page = params
+            .as_ref()
+            .map(|Query(p)| (p.cursor.as_deref(), p.limit))
+            .map_err(|_| {
+                CorporateError::Validation(vec![FieldError::new(
+                    "$query",
+                    "invalid_format",
+                    "Parameter tidak valid",
+                )])
+            });
+        let (items, meta) =
+            participants::order_participants(state.pool(), &scope, id, page).await?;
+        let items: Vec<_> = items
+            .into_iter()
+            .map(CorporateOrderParticipantDto::from_item)
+            .collect();
+        Ok::<_, CorporateError>((items, meta))
+    }
+    .await;
+    match r {
+        Ok((d, meta)) => {
+            no_store(ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response())
         }
         Err(e) => fail(&state, cid, e),
     }

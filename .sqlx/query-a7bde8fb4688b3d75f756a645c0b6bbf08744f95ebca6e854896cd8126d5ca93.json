@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id AS corporate_order_id, o.corporate_client_id, o.partner_service_offer_id, o.location_kind,\n                  o.onsite_address, o.participant_count\n           FROM app.corporate_order_price_lock l\n           JOIN app.corporate_order o ON o.id = l.corporate_order_id\n           WHERE l.quote_id = $1",
+  "query": "SELECT o.id AS corporate_order_id, o.corporate_client_id, o.partner_service_offer_id, o.location_kind,\n                  o.onsite_address\n           FROM app.corporate_order_price_lock l\n           JOIN app.corporate_order o ON o.id = l.corporate_order_id\n           WHERE l.quote_id = $1",
   "describe": {
     "columns": [
       {
@@ -57,17 +57,6 @@
             "name": "onsite_address"
           }
         }
-      },
-      {
-        "ordinal": 5,
-        "name": "participant_count",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "corporate_order",
-            "name": "participant_count"
-          }
-        }
       }
     ],
     "parameters": {
@@ -80,9 +69,8 @@
       false,
       false,
       false,
-      true,
-      false
+      true
     ]
   },
-  "hash": "3d8f863d7a8d451731738565b0e10524d7747424cbd247f2d067575e511afe15"
+  "hash": "a7bde8fb4688b3d75f756a645c0b6bbf08744f95ebca6e854896cd8126d5ca93"
 }

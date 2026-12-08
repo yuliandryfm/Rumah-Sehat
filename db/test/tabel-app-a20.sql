@@ -4,7 +4,7 @@
 -- corporate_order_status_event (R), corporate_order_state (P). Bagian 5 (CR-047 Paket 3): corporate_order_price_lock (T).
 -- Bagian 6 (CR-047 Paket 5a): b2b_invoice (T), b2b_invoice_line (T), b2b_invoice_status_event (R), b2b_invoice_state (P).
 -- Bagian 7 (CR-051 P1): corporate_participant (M). Bagian 8 (CR-051 P3): corporate_participant_group (M),
--- corporate_participant_group_member (M).
+-- corporate_participant_group_member (M). Bagian 9 (CR-051 P4): corporate_order_participant (MS), corporate_order_group_snapshot (T).
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik (T-06/T-07/T-08) di
 -- db/test/kelas-app.sql bagian A, T-01/T-20 generik di db/test/katalog.sql. Berkas ini memeriksa struktur khusus
 -- (komentar kelas, kolom, hak tabel persis, index, FK, CHECK, trigger) dan perilaku dengan role sungguhan
@@ -1755,4 +1755,184 @@ BEGIN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-051 P3: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-051 P3: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
+
+-- 9. CR-051 P4 (migrasi 20261208100000, US-1906 AC2; KEPUTUSAN-1419, -1427, -1428; K-3): corporate_order_participant
+-- (MS, peserta beku pesanan) dan corporate_order_group_snapshot (T, grup yang dipilih). Struktur, lalu perilaku dengan
+-- role sungguhan di satu transaksi yang di-ROLLBACK.
+SELECT pg_temp.uji_nol('A20 snapshot pesanan: komentar kelas (MS/T) dengan alias, kolom Anonimkan persis',
+  ARRAY(SELECT x FROM (
+          SELECT format('komentar %s: %s', v.t, coalesce(obj_description(to_regclass('app.' || v.t), 'pg_class'), '<tidak ada>')) AS x
+            FROM (VALUES ('corporate_order_participant', 'class:MS module:korporat alias:co_participant'),
+                         ('corporate_order_group_snapshot', 'class:T module:korporat alias:co_group_snap')) v(t, harap)
+           WHERE obj_description(to_regclass('app.' || v.t), 'pg_class') IS DISTINCT FROM v.harap
+          UNION ALL
+          SELECT format('anonymize: %s', coalesce(string_agg(attname, ',' ORDER BY attnum), '<kosong>'))
+            FROM pg_attribute
+           WHERE attrelid = 'app.corporate_order_participant'::regclass AND attnum > 0 AND NOT attisdropped
+                 AND col_description(attrelid, attnum) = 'anonymize'
+          HAVING coalesce(string_agg(attname, ',' ORDER BY attnum), '')
+                 <> 'full_name,email,phone,birth_date,employee_number,nik_last4'
+          UNION ALL
+          SELECT format('anonymize grup: %s', attname) FROM pg_attribute
+           WHERE attrelid = 'app.corporate_order_group_snapshot'::regclass AND attnum > 0 AND NOT attisdropped
+                 AND col_description(attrelid, attnum) = 'anonymize') q));
+SELECT pg_temp.uji_nol('A20 snapshot pesanan: kolom persis (STD-M + salinan peserta; STD-T + grup)',
+  ARRAY(SELECT v.t || ': ' || coalesce(s.x, '<kosong>') FROM (VALUES
+          ('corporate_order_participant', 'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,'
+           || 'updated_at:timestamp with time zone:nn,updated_by:uuid:n,deleted_at:timestamp with time zone:n,deleted_by:uuid:n,'
+           || 'delete_reason:text:n,corporate_order_id:uuid:nn,corporate_client_id:uuid:nn,corporate_participant_id:uuid:nn,'
+           || 'full_name:text:nn,email:text:n,phone:text:n,birth_date:date:nn,employee_number:text:n,nik_enc:bytea:n,'
+           || 'nik_data_key_id:uuid:n,nik_last4:character(4):n,anonymized_at:timestamp with time zone:n'),
+          ('corporate_order_group_snapshot', 'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,'
+           || 'corporate_order_id:uuid:nn,corporate_client_id:uuid:nn,corporate_participant_group_id:uuid:nn,group_name:text:nn')) v(t, harap)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                              ',' ORDER BY attnum) AS x
+              FROM pg_attribute WHERE attrelid = to_regclass('app.' || v.t) AND attnum > 0 AND NOT attisdropped) s ON true
+         WHERE s.x IS DISTINCT FROM v.harap));
+SELECT pg_temp.uji_nol('A20 snapshot pesanan: hak tabel persis (MS: rs_app S,I, pekerja privasi S + U kolom Anonimkan; T: rs_app S,I)',
+  ARRAY(SELECT x FROM (
+          SELECT format('tabel %s: %s', v.t, coalesce(s.x, '<kosong>')) AS x
+            FROM (VALUES ('corporate_order_participant', 'rs_app:INSERT,rs_app:SELECT,rs_privacy_worker:SELECT'),
+                         ('corporate_order_group_snapshot', 'rs_app:INSERT,rs_app:SELECT')) v(t, harap)
+            LEFT JOIN LATERAL (
+              SELECT string_agg(CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END
+                                || ':' || a.privilege_type, ',' ORDER BY 1) AS x
+                FROM pg_class c, aclexplode(c.relacl) a
+               WHERE c.oid = to_regclass('app.' || v.t) AND a.grantee <> c.relowner) s ON true
+           WHERE s.x IS DISTINCT FROM v.harap
+          UNION ALL
+          SELECT format('kolom: %s', coalesce(string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type || ':' || att.attname,
+                                                        ',' ORDER BY att.attname), '<kosong>'))
+            FROM pg_attribute att, aclexplode(att.attacl) a
+           WHERE att.attrelid = 'app.corporate_order_participant'::regclass AND att.attnum > 0 AND att.attacl IS NOT NULL
+          HAVING coalesce(string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type || ':' || att.attname,
+                                     ',' ORDER BY att.attname), '')
+                 <> 'rs_privacy_worker:UPDATE:anonymized_at,rs_privacy_worker:UPDATE:birth_date,rs_privacy_worker:UPDATE:email,'
+                    || 'rs_privacy_worker:UPDATE:employee_number,rs_privacy_worker:UPDATE:full_name,rs_privacy_worker:UPDATE:nik_last4,'
+                    || 'rs_privacy_worker:UPDATE:phone,rs_privacy_worker:UPDATE:updated_at,rs_privacy_worker:UPDATE:updated_by'
+          UNION ALL
+          SELECT format('kolom grup: %s', att.attname) FROM pg_attribute att
+           WHERE att.attrelid = 'app.corporate_order_group_snapshot'::regclass AND att.attnum > 0 AND att.attacl IS NOT NULL) q));
+SELECT pg_temp.uji_nol('A20 snapshot peserta pesanan: index persis (pk, satu orang sekali per pesanan, daftar urut nama, FK peserta)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_order_participant', ARRAY[
+    'CREATE INDEX ix_co_participant_corporate_order_id_full_name ON app.corporate_order_participant USING btree (corporate_order_id, lower(full_name), corporate_participant_id)',
+    'CREATE INDEX ix_co_participant_corporate_participant_id ON app.corporate_order_participant USING btree (corporate_participant_id)',
+    'CREATE UNIQUE INDEX pk_corporate_order_participant ON app.corporate_order_participant USING btree (id)',
+    'CREATE UNIQUE INDEX uq_co_participant_order_id_participant_id ON app.corporate_order_participant USING btree (corporate_order_id, corporate_participant_id)'])));
+SELECT pg_temp.uji_nol('A20 snapshot grup pesanan: index persis (pk, satu grup sekali per pesanan, FK grup)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_order_group_snapshot', ARRAY[
+    'CREATE INDEX ix_co_group_snap_corporate_participant_group_id ON app.corporate_order_group_snapshot USING btree (corporate_participant_group_id)',
+    'CREATE UNIQUE INDEX pk_corporate_order_group_snapshot ON app.corporate_order_group_snapshot USING btree (id)',
+    'CREATE UNIQUE INDEX uq_co_group_snap_order_id_group_id ON app.corporate_order_group_snapshot USING btree (corporate_order_id, corporate_participant_group_id)'])));
+SELECT pg_temp.uji_nol('A20 snapshot pesanan: FK persis tanpa CASCADE (komposit pesanan/peserta/grup + perusahaan), trigger persis',
+  ARRAY(SELECT x FROM (
+          SELECT format('FK %s: %s', v.t, coalesce(s.x, '<kosong>')) AS x FROM (VALUES
+                   ('corporate_order_participant',
+                    'fk_co_participant_order_id_client_id:corporate_order(corporate_order_id,corporate_client_id),'
+                    || 'fk_co_participant_participant_id_client_id:corporate_participant(corporate_participant_id,corporate_client_id),'
+                    || 'fk_corporate_order_participant_created_by:account(created_by),'
+                    || 'fk_corporate_order_participant_deleted_by:account(deleted_by),'
+                    || 'fk_corporate_order_participant_nik_data_key_id:data_key(nik_data_key_id),'
+                    || 'fk_corporate_order_participant_updated_by:account(updated_by)'),
+                   ('corporate_order_group_snapshot',
+                    'fk_co_group_snap_group_id_client_id:corporate_participant_group(corporate_participant_group_id,corporate_client_id),'
+                    || 'fk_co_group_snap_order_id_client_id:corporate_order(corporate_order_id,corporate_client_id),'
+                    || 'fk_corporate_order_group_snapshot_created_by:account(created_by)')) v(t, harap)
+            LEFT JOIN LATERAL (
+              SELECT string_agg(c.conname || ':' || (SELECT relname FROM pg_class WHERE oid = c.confrelid) || '('
+                                || (SELECT string_agg(attname, ',' ORDER BY k.n) FROM unnest(c.conkey) WITH ORDINALITY k(a, n)
+                                      JOIN pg_attribute ON attrelid = c.conrelid AND attnum = k.a) || ')'
+                                || CASE WHEN c.confdeltype <> 'a' OR c.confupdtype <> 'a' THEN ':CASCADE?' ELSE '' END,
+                                ',' ORDER BY c.conname) AS x
+                FROM pg_constraint c WHERE c.conrelid = to_regclass('app.' || v.t) AND c.contype = 'f') s ON true
+           WHERE s.x IS DISTINCT FROM v.harap
+          UNION ALL
+          SELECT format('trigger %s: %s', v.t, coalesce(s.x, '<kosong>')) FROM (VALUES
+                   ('corporate_order_participant', NULL),
+                   ('corporate_order_group_snapshot', 'tg_co_group_snap_reject_truncate,tg_co_group_snap_reject_ud')) v(t, harap)
+            LEFT JOIN LATERAL (
+              SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+               WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) s ON true
+           WHERE s.x IS DISTINCT FROM v.harap) q));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a2c01', 'corporate_admin', 'korporat', 'sub-a20-snap', 'a20-snap@contoh.invalid', 'active', now());
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin)
+  VALUES ('00000000-0000-7000-8000-0000000a2c02', 'PT Snapshot Sintetis A', '9900000000901', '9900000000000901', 'Jl. Uji A', '0210000901', 'active', 'self_registered'),
+         ('00000000-0000-7000-8000-0000000a2c03', 'PT Snapshot Sintetis B', '9900000000902', '9900000000000902', 'Jl. Uji B', '0210000902', 'active', 'self_registered');
+INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a2c04', 'PT Klinik Snapshot Sintetis', 'Klinik Snapshot', 'clinic', 'Jl. Uji 2', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', 'own_system', 'active', 'active', now());
+INSERT INTO app.service_type (id, code, name, package_kind)
+  VALUES ('00000000-0000-7000-8000-0000000a2c05', 'mcu_snapshot_uji', 'MCU snapshot uji', 'mass_mcu');
+INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available)
+  VALUES ('00000000-0000-7000-8000-0000000a2c06', '00000000-0000-7000-8000-0000000a2c04', '00000000-0000-7000-8000-0000000a2c05', false);
+INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count)
+  VALUES ('00000000-0000-7000-8000-0000000a2c07', '00000000-0000-7000-8000-0000000a2c01', '00000000-0000-7000-8000-0000000a2c02',
+          '00000000-0000-7000-8000-0000000a2c06', '00000000-0000-7000-8000-0000000a2c04', 'partner_site', 1);
+INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date)
+  VALUES ('00000000-0000-7000-8000-0000000a2c11', '00000000-0000-7000-8000-0000000a2c02', 'Peserta A', 'a@contoh.invalid', DATE '1990-01-01'),
+         ('00000000-0000-7000-8000-0000000a2c12', '00000000-0000-7000-8000-0000000a2c03', 'Peserta B', 'b@contoh.invalid', DATE '1990-01-01');
+INSERT INTO app.corporate_participant_group (id, corporate_client_id, name)
+  VALUES ('00000000-0000-7000-8000-0000000a2c21', '00000000-0000-7000-8000-0000000a2c02', 'Divisi A'),
+         ('00000000-0000-7000-8000-0000000a2c22', '00000000-0000-7000-8000-0000000a2c03', 'Divisi B');
+RESET ROLE;
+SELECT pg_temp.uji_boleh('A20 rs_api menulis snapshot peserta pesanan perusahaan sendiri', 'rs_api',
+  'INSERT INTO app.corporate_order_participant (id, created_by, updated_by, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2c31'', ''00000000-0000-7000-8000-0000000a2c01'', ''00000000-0000-7000-8000-0000000a2c01'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c02'', ''00000000-0000-7000-8000-0000000a2c11'', ''Peserta A'', ''a@contoh.invalid'', DATE ''1990-01-01'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG orang yang sama dua kali di satu pesanan', 'rs_api',
+  'INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2c32'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c02'', ''00000000-0000-7000-8000-0000000a2c11'', ''Peserta A'', ''a@contoh.invalid'', DATE ''1990-01-01'')',
+  '23505', 'uq_co_participant_order_id_participant_id');
+SELECT pg_temp.uji_tolak('A20 NEG peserta perusahaan lain di snapshot pesanan (FK komposit tenant)', 'rs_api',
+  'INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2c32'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c02'', ''00000000-0000-7000-8000-0000000a2c12'', ''Peserta B'', ''b@contoh.invalid'', DATE ''1990-01-01'')',
+  '23503', 'fk_co_participant_participant_id_client_id');
+SELECT pg_temp.uji_tolak('A20 NEG snapshot memakai perusahaan lain dari pesanan (FK komposit pesanan)', 'rs_api',
+  'INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2c32'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c03'', ''00000000-0000-7000-8000-0000000a2c12'', ''Peserta B'', ''b@contoh.invalid'', DATE ''1990-01-01'')',
+  '23503', 'fk_co_participant_order_id_client_id');
+SELECT pg_temp.uji_tolak('A20 NEG snapshot tanpa kontak', 'rs_api',
+  'INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2c32'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c02'', ''00000000-0000-7000-8000-0000000a2c11'', ''Peserta A'', DATE ''1990-01-01'')',
+  '23514', 'ck_corporate_order_participant_contact');
+SELECT pg_temp.uji_tolak('A20 NEG snapshot dengan NIK selama NIK nonaktif (KEPUTUSAN-1428)', 'rs_api',
+  'INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date, nik_last4) VALUES (''00000000-0000-7000-8000-0000000a2c32'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c02'', ''00000000-0000-7000-8000-0000000a2c11'', ''Peserta A'', ''x@contoh.invalid'', DATE ''1990-01-01'', ''1234'')',
+  '23514', 'ck_corporate_order_participant_nik_disabled');
+SELECT pg_temp.uji_tolak('A20 NEG email snapshot huruf besar', 'rs_api',
+  'INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) VALUES (''00000000-0000-7000-8000-0000000a2c32'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c02'', ''00000000-0000-7000-8000-0000000a2c11'', ''Peserta A'', ''A@contoh.invalid'', DATE ''1990-01-01'')',
+  '23514', 'ck_corporate_order_participant_email');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api mengubah snapshot peserta (MS: tanpa UPDATE)', 'rs_api',
+  'UPDATE app.corporate_order_participant SET email = ''z@contoh.invalid''', '42501', 'permission denied for table corporate_order_participant');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api menghapus snapshot peserta', 'rs_api',
+  'DELETE FROM app.corporate_order_participant', '42501', 'permission denied for table corporate_order_participant');
+SELECT pg_temp.uji_boleh('A20 pekerja privasi menganonimkan snapshot peserta (kolom Anonimkan)', 'rs_privacy_worker_login',
+  'UPDATE app.corporate_order_participant SET full_name = ''Anonim'', email = NULL, phone = NULL, anonymized_at = now(), updated_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a2c31''', 1);
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi memindah snapshot ke pesanan lain', 'rs_privacy_worker_login',
+  'UPDATE app.corporate_order_participant SET corporate_order_id = corporate_order_id', '42501', 'permission denied for table corporate_order_participant');
+SELECT pg_temp.uji_boleh('A20 rs_api menulis snapshot grup pesanan perusahaan sendiri', 'rs_api',
+  'INSERT INTO app.corporate_order_group_snapshot (id, created_by, corporate_order_id, corporate_client_id, corporate_participant_group_id, group_name) VALUES (''00000000-0000-7000-8000-0000000a2c41'', ''00000000-0000-7000-8000-0000000a2c01'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c02'', ''00000000-0000-7000-8000-0000000a2c21'', ''Divisi A'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG grup yang sama dua kali di satu pesanan', 'rs_api',
+  'INSERT INTO app.corporate_order_group_snapshot (id, corporate_order_id, corporate_client_id, corporate_participant_group_id, group_name) VALUES (''00000000-0000-7000-8000-0000000a2c42'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c02'', ''00000000-0000-7000-8000-0000000a2c21'', ''Divisi A'')',
+  '23505', 'uq_co_group_snap_order_id_group_id');
+SELECT pg_temp.uji_tolak('A20 NEG grup perusahaan lain di snapshot pesanan (FK komposit tenant)', 'rs_api',
+  'INSERT INTO app.corporate_order_group_snapshot (id, corporate_order_id, corporate_client_id, corporate_participant_group_id, group_name) VALUES (''00000000-0000-7000-8000-0000000a2c42'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c02'', ''00000000-0000-7000-8000-0000000a2c22'', ''Divisi B'')',
+  '23503', 'fk_co_group_snap_group_id_client_id');
+SELECT pg_temp.uji_tolak('A20 NEG nama grup snapshot berspasi tepi', 'rs_api',
+  'INSERT INTO app.corporate_order_group_snapshot (id, corporate_order_id, corporate_client_id, corporate_participant_group_id, group_name) VALUES (''00000000-0000-7000-8000-0000000a2c42'', ''00000000-0000-7000-8000-0000000a2c07'', ''00000000-0000-7000-8000-0000000a2c02'', ''00000000-0000-7000-8000-0000000a2c21'', '' Divisi'')',
+  '23514', 'ck_corporate_order_group_snapshot_group_name');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api mengubah snapshot grup (T: tanpa UPDATE)', 'rs_api',
+  'UPDATE app.corporate_order_group_snapshot SET group_name = ''Lain''', '42501', 'permission denied for table corporate_order_group_snapshot');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api menghapus snapshot grup', 'rs_api',
+  'DELETE FROM app.corporate_order_group_snapshot', '42501', 'permission denied for table corporate_order_group_snapshot');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca snapshot peserta pesanan', 'rs_audit_relay_login',
+  'SELECT id FROM app.corporate_order_participant', '42501', 'permission denied for table corporate_order_participant');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_order_participant) OR EXISTS (SELECT 1 FROM app.corporate_order_group_snapshot)
+     OR EXISTS (SELECT 1 FROM app.corporate_order) OR EXISTS (SELECT 1 FROM app.corporate_participant)
+     OR EXISTS (SELECT 1 FROM app.corporate_client) OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-051 P4: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-051 P4: tidak ada data uji tersisa (ROLLBACK)';
 END $$;

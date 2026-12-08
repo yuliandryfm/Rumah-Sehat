@@ -42,7 +42,6 @@ export interface ButirJejak {
 
 const BERANDA: ButirJejak = { label: "Beranda", href: "/" };
 const PESANAN: ButirJejak = { label: "Pesanan", href: "/pesanan" };
-const KATALOG: ButirJejak = { label: "Katalog layanan", href: "/katalog" };
 const PESERTA: ButirJejak = { label: "Peserta", href: "/peserta" };
 const GRUP: ButirJejak = { label: "Grup", href: "/peserta/grup" };
 const TAGIHAN: ButirJejak = { label: "Tagihan", href: "/tagihan" };
@@ -63,9 +62,11 @@ export function jejakHalaman(jalur: string): readonly ButirJejak[] {
   if (a === "katalog" && s.length === 1) return [PESANAN, sekarang("Katalog layanan")];
   if (a === "pesanan") {
     if (s.length === 1) return [sekarang("Pesanan")];
-    if (b === "baru" && s.length === 2) return [PESANAN, KATALOG, sekarang("Pesan paket")];
+    // Wizard pesanan (CR-051 U-8a, mockup wizard): "Pesanan > Buat pesanan", juga saat dibuka dari katalog.
+    if (b === "baru" && s.length === 2) return [PESANAN, sekarang("Buat pesanan")];
     if (s.length === 2) return [PESANAN, sekarang("Detail pesanan")];
     if (c === "dibuat" && s.length === 3) return [PESANAN, sekarang("Pesanan dibuat")];
+    if (c === "peserta" && s.length === 3) return [PESANAN, sekarang("Peserta pesanan")];
     return [];
   }
   if (a === "peserta") {

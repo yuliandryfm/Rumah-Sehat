@@ -6,9 +6,14 @@
 //! satu snapshot database (TD-123 R-3/R-4). Tidak menulis apa pun. Respons membawa `quote_id` baru (UUIDv7) dan sidik
 //! `quote_version` (KEPUTUSAN-1220, -1221). Margin dan harga rekanan tidak pernah keluar (AB-13).
 //!
+//! **Peserta (CR-051 P4).** Jumlah peserta tidak pernah dari klien: ringkasan dan konfirmasi membawa pilihan peserta
+//! (grup atau semua peserta) dan `participant_set_version` dari pratinjau; server menghitung ulang himpunan
+//! (`participants::resolve`). Grup perusahaan lain atau terhapus = `404`; himpunan berbeda dari pratinjau = `409`
+//! `3131` (US-1906 AC4); grup kosong atau gabungan nol = `422`. Sidik ringkasan memuat sidik himpunan dan jumlahnya.
+//!
 //! **Konfirmasi** ([`confirm`]): SATU transaksi `audit::in_audited_tx` (TD-354 butir 1, TD-352 butir 1):
-//! 1. ringkasan dihitung ulang di koneksi transaksi; sidik berbeda dari yang disetujui HR = `409` `3123` tanpa efek
-//!    (US-1906 AC4, pola AB-15);
+//! 1. himpunan peserta dan ringkasan dihitung ulang di koneksi transaksi; himpunan berbeda = `3131`, sidik ringkasan
+//!    berbeda dari yang disetujui HR = `409` `3123`, keduanya tanpa efek (US-1906 AC4, pola AB-15);
 //! 2. baris `corporate_order` (tenant dan pembuat dari sesi, ADR-028 butir 1);
 //! 3. status versi 1 "Menunggu pembayaran" dan proyeksinya lewat jalur tulis status (`service::transition`,
 //!    KEPUTUSAN-1164) di dalam savepoint (`Connection::begin` pada koneksi transaksi pustaka, kontrak TD-352 butir 1);
@@ -20,7 +25,9 @@
 //!    dari harga terkunci, event E-08 `b2b_invoice_issued`, dan email `corporate_invoice_issued` ke HR aktif di
 //!    transaksi yang sama (TD-421 butir 1). Email hanya dijadwalkan di jalur `Created`; ulangan KU-05 dan pihak yang
 //!    kalah bersaing tidak menulis apa pun, sehingga satu invoice dan satu jadwal email per pesanan (TD-421 butir 4,
-//!    KEPUTUSAN-1328).
+//!    KEPUTUSAN-1328);
+//! 7. snapshot peserta (`corporate_order_participant`) dan grup terpilih (`corporate_order_group_snapshot`) dari
+//!    himpunan yang sama (US-1906 AC2, CR-051 P4); peserta yang berubah di antara hitungan dan penulisan = `3131`.
 //!
 //! Penagihan tidak aktif (rekening tujuan belum dikonfigurasi, PT-59) = `409` `3124` tanpa efek, karena pesanan tanpa
 //! invoice melanggar AC2 (KEPUTUSAN-1321). Ulangan pesanan yang sudah dibuat tetap dijawab.
@@ -35,7 +42,8 @@
 //!
 
 use super::domain::CorporateOrderStatus;
-use super::quote::{self, OrderRequest, RawOrderRequest, StoredRequest};
+use super::participants::{self, ResolvedSet};
+use super::quote::{self, OrderRequest, PARTICIPANTS_MAX, RawOrderRequest, StoredRequest};
 use super::repo::{self, NewOrder, NewPriceLock, OrderActor, QUOTE_ID_UNIQUE};
 use super::service::{self, OrderTransitionError, require_active};
 use crate::modules::catalog::api::{
@@ -60,6 +68,8 @@ use std::sync::Arc;
 
 /// Pola rute konfirmasi (security log; bukan URL berisi ID).
 pub(super) const CONFIRM_ROUTE: &str = "/v1/corporate/orders";
+/// Pola rute ringkasan.
+pub(super) const QUOTE_ROUTE: &str = "/v1/corporate/order-quotes";
 const CONFIRMED_ACTION: &str = "corporate_order_confirmed";
 
 /// Kebijakan audit objek pesanan korporat (daftar izin before/after, ADR-009 butir 7). Alamat on-site, harga rekanan,
@@ -82,6 +92,8 @@ pub(super) struct QuoteView {
     pub(super) quote_id: Uuid,
     pub(super) quote_version: String,
     pub(super) request: OrderRequest,
+    /// Jumlah peserta hasil hitungan server.
+    pub(super) participants: i32,
     pub(super) quote: CorporateQuote,
 }
 
@@ -128,7 +140,7 @@ fn db(_: sqlx::Error) -> CorporateError {
 
 fn participant_error() -> CorporateError {
     CorporateError::Validation(vec![FieldError::new(
-        "participant_count",
+        "participant_group_ids",
         "out_of_range",
         "Jumlah peserta harus 1 sampai 100.000",
     )])
@@ -136,7 +148,7 @@ fn participant_error() -> CorporateError {
 
 /// Galat ringkasan katalog ke galat modul (TD-342). Paket yang belum ditandai PPN tersembunyi dari katalog HR
 /// (KEPUTUSAN-1149), jadi dijawab sama dengan paket yang tidak ada (`3001`).
-fn quote_error(e: CorporateQuoteError) -> CorporateError {
+pub(super) fn quote_error(e: CorporateQuoteError) -> CorporateError {
     match e {
         CorporateQuoteError::NotAvailable
         | CorporateQuoteError::Rejected(QuoteRejection::TaxTreatmentNotSet) => {
@@ -164,8 +176,9 @@ fn validated(raw: &RawOrderRequest<'_>) -> Result<OrderRequest, CorporateError> 
 async fn priced(
     conn: &mut PgConnection,
     req: &OrderRequest,
+    participants: i32,
 ) -> Result<CorporateQuote, CorporateError> {
-    let q = catalog::corporate_quote(conn, req.offer_id, req.participants)
+    let q = catalog::corporate_quote(conn, req.offer_id, participants)
         .await
         .map_err(quote_error)?;
     quote::check_location(req, &q).map_err(|f| CorporateError::Validation(vec![f]))?;
@@ -180,14 +193,36 @@ pub(super) async fn quote(
 ) -> Result<QuoteView, CorporateError> {
     require_active(scope)?;
     let request = validated(raw)?;
+    participants::require_owned_groups(pool, scope, QUOTE_ROUTE, &request.selection).await?;
     let mut conn = pool.acquire().await.map_err(db)?;
-    let quote = priced(&mut conn, &request).await?;
+    let (set, count) = participant_set(&mut conn, scope.corporate_client_id(), &request).await?;
+    let quote = priced(&mut conn, &request, count).await?;
+    participants::require_same_set(&set, &request.set_version)?;
     Ok(QuoteView {
         quote_id: new_id(),
-        quote_version: quote::quote_version(&request, &quote),
+        quote_version: quote::quote_version(&request, count, &quote),
         request,
+        participants: count,
         quote,
     })
+}
+
+/// Himpunan peserta pilihan `req` dihitung ulang pada `conn` dan wajib dapat dipesan (`422`). Mengembalikan himpunan dan
+/// jumlahnya; lebih dari batas teknis pesanan = `3121`. Pemanggil membandingkan sidiknya dengan pratinjau
+/// (`participants::require_same_set`, `3131`) setelah harga dihitung, sehingga paket tidak tersedia (`404`) dan tarif
+/// belum diatur (`3122`) dilaporkan lebih dulu.
+async fn participant_set(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    req: &OrderRequest,
+) -> Result<(ResolvedSet, i32), CorporateError> {
+    let set = participants::resolve(conn, client_id, &req.selection).await?;
+    participants::require_selectable(&set)?;
+    let count = i32::try_from(set.count())
+        .ok()
+        .filter(|n| *n <= PARTICIPANTS_MAX)
+        .ok_or(CorporateError::OrderAboveMaximum)?;
+    Ok((set, count))
 }
 
 /// IP klien wajib (TD-22, gagal-tertutup): tanpa IP event audit aksi pengguna tidak dapat ditulis (PRD §7.2).
@@ -250,12 +285,19 @@ async fn replay(
     let Some(used) = repo::order_by_quote(pool, quote_id).await.map_err(db)? else {
         return Ok(None);
     };
+    if used.corporate_client_id != scope.corporate_client_id() {
+        // Perusahaan lain: tanpa membaca isi pesanan itu.
+        return Err(CorporateError::IdempotencyConflict);
+    }
+    let stored_selection =
+        participants::stored_selection(pool, used.corporate_client_id, used.corporate_order_id)
+            .await?;
     let stored = StoredRequest {
         corporate_client_id: used.corporate_client_id,
         offer_id: used.partner_service_offer_id,
         location: super::domain::LocationKind::parse(&used.location_kind),
         onsite_address: used.onsite_address,
-        participants: used.participant_count,
+        selection: stored_selection.selection,
     };
     if quote::same_request(&stored, scope.corporate_client_id(), req) {
         Ok(Some(ConfirmOutcome::Replayed(used.corporate_order_id)))
@@ -310,8 +352,15 @@ fn margin_source_columns(s: MarginSource) -> (Option<Uuid>, Option<Uuid>) {
     }
 }
 
-/// Satu konfirmasi dalam transaksi pemanggil: hitung ulang, bandingkan sidik, pesanan, status versi 1, harga terkunci.
-/// Mengembalikan ID pesanan baru.
+/// Hasil konfirmasi di dalam transaksi.
+struct Confirmed {
+    order_id: Uuid,
+    participants: i32,
+    quote: CorporateQuote,
+}
+
+/// Satu konfirmasi dalam transaksi pemanggil: hitung ulang himpunan peserta dan ringkasan, bandingkan sidik, pesanan,
+/// status versi 1, harga terkunci, snapshot peserta dan grup.
 async fn confirm_in_tx(
     conn: &mut PgConnection,
     req: &OrderRequest,
@@ -320,9 +369,11 @@ async fn confirm_in_tx(
     client_id: Uuid,
     account_id: Uuid,
     correlation_id: CorrelationId,
-) -> Result<(Uuid, CorporateQuote), ConfirmFail> {
-    let q = priced(&mut *conn, req).await?;
-    if quote::quote_version(req, &q) != quote_version {
+) -> Result<Confirmed, ConfirmFail> {
+    let (set, participants) = participant_set(&mut *conn, client_id, req).await?;
+    let q = priced(&mut *conn, req, participants).await?;
+    participants::require_same_set(&set, &req.set_version)?;
+    if quote::quote_version(req, participants, &q) != quote_version {
         return Err(CorporateError::OrderQuoteChanged.into());
     }
     let order_id = new_id();
@@ -336,7 +387,7 @@ async fn confirm_in_tx(
             partner_id: q.partner_id,
             location_kind: req.location.as_str(),
             onsite_address: req.onsite_address.as_deref(),
-            participant_count: req.participants,
+            participant_count: participants,
         },
     )
     .await
@@ -406,18 +457,23 @@ async fn confirm_in_tx(
             ConfirmFail::Corporate(CorporateError::Database)
         });
     }
-    Ok((order_id, q))
+    participants::write_snapshot(&mut *conn, order_id, client_id, account_id, &set).await?;
+    Ok(Confirmed {
+        order_id,
+        participants,
+        quote: q,
+    })
 }
 
 fn confirmed_event(
     actor: Actor,
     context: &AuditContext,
     client_id: Uuid,
-    order_id: Uuid,
     quote_id: Uuid,
     req: &OrderRequest,
-    q: &CorporateQuote,
+    done: &Confirmed,
 ) -> Result<AuditEvent, CorporateError> {
+    let (order_id, participants, q) = (done.order_id, done.participants, &done.quote);
     let action =
         Code::new(CONFIRMED_ACTION).map_err(|_| CorporateError::Internal("audit_action"))?;
     Ok(AuditEvent::new(
@@ -442,7 +498,7 @@ fn confirmed_event(
     .change(FieldChange::new(
         "participant_count",
         None,
-        Some(Value::Int(i64::from(req.participants))),
+        Some(Value::Int(i64::from(participants))),
     ))
     .change(FieldChange::new(
         "billed_participants",
@@ -484,6 +540,7 @@ pub(super) async fn confirm(
     if billing.account().is_none() {
         return Err(CorporateError::BillingInactive);
     }
+    participants::require_owned_groups(pool, scope, CONFIRM_ROUTE, &request.selection).await?;
     let billing = billing.clone();
     let work_clock = Arc::clone(&clock);
     let client_id = scope.corporate_client_id();
@@ -498,7 +555,7 @@ pub(super) async fn confirm(
     let tx_request = request.clone();
     let result = in_audited_tx(pool, clock.as_ref(), move |conn| {
         Box::pin(async move {
-            let (order_id, q) = confirm_in_tx(
+            let done = confirm_in_tx(
                 conn,
                 &tx_request,
                 quote_id,
@@ -508,6 +565,7 @@ pub(super) async fn confirm(
                 correlation_id,
             )
             .await?;
+            let order_id = done.order_id;
             let invoice = issue_in_tx(
                 &mut *conn,
                 &billing,
@@ -526,10 +584,9 @@ pub(super) async fn confirm(
                 tx_actor.clone(),
                 &context,
                 client_id,
-                order_id,
                 quote_id,
                 &tx_request,
-                &q,
+                &done,
             )?;
             let invoice_event = issued_event(tx_actor, &context, client_id, &invoice)?;
             Ok((order_id, vec![order_event, invoice_event]))
@@ -637,7 +694,11 @@ mod tests {
                     offer_id: &offer,
                     location_kind: super::super::domain::LocationKind::PartnerSite,
                     onsite_address: None,
-                    participant_count: 5,
+                    selection: super::super::selection::RawSelection {
+                        group_ids: None,
+                        all_participants: Some(true),
+                    },
+                    participant_set_version: &good_version,
                 },
                 quote_id: qid,
                 quote_version: &ver,
@@ -656,7 +717,11 @@ mod tests {
                 offer_id: &offer,
                 location_kind: super::super::domain::LocationKind::PartnerSite,
                 onsite_address: None,
-                participant_count: 5,
+                selection: super::super::selection::RawSelection {
+                    group_ids: None,
+                    all_participants: Some(true),
+                },
+                participant_set_version: &good_version,
             },
             quote_id: "01890a5d-ac96-774b-bcce-b302099a8057",
             quote_version: &good_version,

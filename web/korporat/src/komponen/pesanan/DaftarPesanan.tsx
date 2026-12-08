@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienPesanan, type Gagal, type KlienPesanan, type RingkasanPesanan } from "../../lib/pesanan/klien.ts";
-import { labelLokasi, labelStatusPesanan, rutePesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
+import { RUTE_BUAT_PESANAN, labelLokasi, labelStatusPesanan, rutePesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
 import { KepalaHero } from "../KepalaHero.tsx";
 
 export interface DaftarPesananProps {
@@ -63,7 +63,7 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
           titleId="judul-pesanan"
           description="Pantau pesanan layanan kesehatan untuk karyawan, mulai dari pembayaran sampai pelaksanaan."
           actions={
-            <Link className="rs-btn rs-btn--primary" href="/katalog" prefetch={false}>
+            <Link className="rs-btn rs-btn--primary" href={RUTE_BUAT_PESANAN} prefetch={false}>
               <Icon name="add" />
               Buat pesanan
             </Link>

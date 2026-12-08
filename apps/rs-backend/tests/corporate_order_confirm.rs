@@ -28,6 +28,13 @@
 //! (rekening kosong) menolak konfirmasi dan pembatalan `409` `3124` tanpa efek; pembatalan + invoice pengganti oleh
 //! Keuangan saja (sub-peran lain `403`, HR `401`) menjaga invoice lama tetap identik, dan pembatalan bersamaan hanya
 //! menghasilkan satu pengganti. Rekening uji `TEST_ACCOUNT` adalah nomor dummy, bukan rekening sungguhan.
+//!
+//! CR-051 P4 (US-1906 AC1, AC1b-AC1e, AC2, AC4): jumlah peserta tidak lagi dari klien; ringkasan dan konfirmasi membawa
+//! pilihan grup (atau semua peserta) dan sidik himpunan dari `POST /v1/corporate/order-participant-previews`. Peserta
+//! sintetis (`Peserta Konfirmasi N`, email `@example.com`, tanpa NIK). Negatif: grup perusahaan lain (sendiri atau
+//! dicampur) `404` di pratinjau/ringkasan/konfirmasi, grup terhapus `404`, grup kosong dan pilihan nol `422`, data
+//! peserta diubah, keluar dari grup, peserta dihapus, atau anggota bertambah sejak pratinjau `409` `3131` tanpa pesanan
+//! dan snapshot, sidik rekaan `3131`, daftar peserta pesanan perusahaan lain `404`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -54,6 +61,7 @@ use tokio::sync::{Mutex, MutexGuard};
 
 const QUOTES: &str = "/v1/corporate/order-quotes";
 const ORDERS: &str = "/v1/corporate/orders";
+const PREVIEWS: &str = "/v1/corporate/order-participant-previews";
 const INVOICES: &str = "/backoffice/v1/corporate-invoices";
 /// Rekening dummy test (bukan rekening sungguhan; KEPUTUSAN-1324).
 const TEST_ACCOUNT: &str = "0000012345";
@@ -93,6 +101,13 @@ struct World {
 struct Company {
     client: Uuid,
     hr: String,
+    account: Uuid,
+}
+
+/// Satu grup peserta sintetis baru beserta anggotanya (CR-051 P4).
+struct Roster {
+    group: Uuid,
+    members: Vec<Uuid>,
 }
 
 /// Paket siap dipesan: pilihan layanan, rekanan, jenis layanan, dan nama yang terlihat HR.
@@ -208,7 +223,11 @@ impl World {
         .execute(&self.app)
         .await
         .unwrap();
-        Company { client, hr }
+        Company {
+            client,
+            hr,
+            account,
+        }
     }
 
     /// Paket rekanan Aktif bermargin persen, harga rekanan dan kapasitas berlaku sekarang.
@@ -347,11 +366,23 @@ impl World {
             "prasyarat TD-380: belum ada tarif berlaku sebelum skenario tanpa tarif"
         );
         let a = self.company("active").await;
+        let five = self.roster(&a, 5).await;
         for treatment in ["taxable", "exempt"] {
             let p = self
                 .package(100_000, 1_000, (1, 50), Some(treatment), true)
                 .await;
-            let r = self.post(&a.hr, QUOTES, &quote_body(&p, 5)).await;
+            let r = self
+                .preview(&a.hr, &p, &json!({"all_participants": true}))
+                .await;
+            assert_eq!(
+                (r.status, rc(&r)),
+                (409, "3122".into()),
+                "{treatment}: {}",
+                r.body
+            );
+            let r = self
+                .post(&a.hr, QUOTES, &group_body(&p, five.group, &"a".repeat(64)))
+                .await;
             assert_eq!(
                 (r.status, rc(&r)),
                 (409, "3122".into()),
@@ -362,7 +393,7 @@ impl World {
                 .post(
                     &a.hr,
                     ORDERS,
-                    &confirm_body(&p, 5, &new_id().to_string(), &"a".repeat(64)),
+                    &confirm_body(&p, five.group, &new_id().to_string(), &"a".repeat(64)),
                 )
                 .await;
             assert_eq!(
@@ -373,6 +404,81 @@ impl World {
             );
         }
         assert_eq!(self.orders_of(a.client).await, 0);
+    }
+
+    /// `n` peserta sintetis baru perusahaan `c` dalam satu grup baru (email `@example.com`, tanpa NIK).
+    async fn roster(&self, c: &Company, n: i32) -> Roster {
+        let group = new_id();
+        sqlx::query!(
+            "INSERT INTO app.corporate_participant_group (id, created_by, updated_by, corporate_client_id, name) \
+             VALUES ($1, $2, $2, $3, $4)",
+            group,
+            c.account,
+            c.client,
+            format!("Grup Konfirmasi {}", random_hex(6)),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let members: Vec<Uuid> = (0..n).map(|_| new_id()).collect();
+        let links: Vec<Uuid> = (0..n).map(|_| new_id()).collect();
+        sqlx::query!(
+            "INSERT INTO app.corporate_participant \
+               (id, created_by, updated_by, corporate_client_id, full_name, email, birth_date) \
+             SELECT t.id, $2, $2, $3, 'Peserta Konfirmasi ' || t.ord, \
+                    'konfirmasi-' || replace(t.id::text, '-', '') || '@example.com', DATE '1990-01-01' \
+               FROM unnest($1::uuid[]) WITH ORDINALITY AS t(id, ord)",
+            &members,
+            c.account,
+            c.client,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_participant_group_member \
+               (id, created_by, updated_by, corporate_client_id, corporate_participant_group_id, corporate_participant_id) \
+             SELECT t.link, $3, $3, $4, $5, t.id FROM unnest($1::uuid[], $2::uuid[]) AS t(id, link)",
+            &members,
+            &links,
+            c.account,
+            c.client,
+            group,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        Roster { group, members }
+    }
+
+    /// Pratinjau peserta paket `p` untuk pilihan `selection` (isian `participant_group_ids`/`all_participants`).
+    async fn preview(&self, hr: &str, p: &Package, selection: &Value) -> Resp {
+        let mut body = selection.clone();
+        body["catalog_item_id"] = json!(p.offer.to_string());
+        self.post(hr, PREVIEWS, &body).await
+    }
+
+    /// Sidik himpunan grup `group` dari pratinjau paket `p`.
+    async fn set_version(&self, hr: &str, p: &Package, group: Uuid) -> String {
+        let r = self
+            .preview(
+                hr,
+                p,
+                &json!({"participant_group_ids": [group.to_string()]}),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.json()["data"]["participant_set_version"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    /// Isian ringkasan untuk `n` peserta baru perusahaan `c` (grup baru, sidik dari pratinjau).
+    async fn quote_body(&self, c: &Company, p: &Package, n: i32) -> Value {
+        let r = self.roster(c, n).await;
+        let v = self.set_version(&c.hr, p, r.group).await;
+        group_body(p, r.group, &v)
     }
 
     async fn orders_of(&self, client: Uuid) -> i64 {
@@ -535,16 +641,18 @@ fn rc(r: &Resp) -> String {
         .to_string()
 }
 
-fn quote_body(p: &Package, participants: i32) -> Value {
+/// Isian ringkasan untuk grup `group` dengan sidik himpunan `set_version` (tanpa pratinjau).
+fn group_body(p: &Package, group: Uuid, set_version: &str) -> Value {
     json!({
         "catalog_item_id": p.offer.to_string(),
         "location_kind": "partner_site",
-        "participant_count": participants,
+        "participant_group_ids": [group.to_string()],
+        "participant_set_version": set_version,
     })
 }
 
-fn confirm_body(p: &Package, participants: i32, quote_id: &str, version: &str) -> Value {
-    let mut b = quote_body(p, participants);
+fn confirm_body(p: &Package, group: Uuid, quote_id: &str, version: &str) -> Value {
+    let mut b = group_body(p, group, &"a".repeat(64));
     b["quote_id"] = json!(quote_id);
     b["quote_version"] = json!(version);
     b
@@ -569,12 +677,14 @@ async fn hr_quotes_then_confirms_one_order_with_locked_price_and_audit() {
         .package(100_000, 1_000, (10, 50), Some("taxable"), true)
         .await;
     let address = "Jl. Kantor Konfirmasi No. 7, Jakarta";
-    let body = json!({
-        "catalog_item_id": p.offer.to_string(),
-        "location_kind": "onsite",
-        "onsite_address": format!("  {address}  "),
-        "participant_count": 8,
-    });
+    let roster = w.roster(&a, 8).await;
+    let mut body = group_body(
+        &p,
+        roster.group,
+        &w.set_version(&a.hr, &p, roster.group).await,
+    );
+    body["location_kind"] = json!("onsite");
+    body["onsite_address"] = json!(format!("  {address}  "));
 
     // Ringkasan: jumlah ditagih = minimal paket, PPN baris terpisah, tanpa margin/harga rekanan/pembagian PPN.
     let r = w.post(&a.hr, QUOTES, &body).await;
@@ -868,7 +978,7 @@ async fn package_without_margin_rule_is_quoted_and_locked_with_the_default_margi
     let p = w
         .package_with(10_010, None, (1, 50), Some("taxable"), false)
         .await;
-    let body = quote_body(&p, 4);
+    let body = w.quote_body(&a, &p, 4).await;
     let q = w.quote(&a.hr, &body).await;
     assert_eq!(
         (
@@ -925,7 +1035,7 @@ async fn package_without_margin_rule_is_quoted_and_locked_with_the_default_margi
     let z = w
         .package_with(10_010, Some(0), (1, 50), Some("taxable"), false)
         .await;
-    let body = quote_body(&z, 4);
+    let body = w.quote_body(&a, &z, 4).await;
     let q = w.quote(&a.hr, &body).await;
     assert_eq!(q["unit_price_idr"], json!(10_010));
     let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
@@ -964,7 +1074,7 @@ async fn repeated_confirmation_returns_the_same_order_and_other_input_is_refused
     let p = w
         .package(50_000, 500, (1, 100), Some("taxable"), false)
         .await;
-    let body = quote_body(&p, 20);
+    let body = w.quote_body(&a, &p, 20).await;
     let q = w.quote(&a.hr, &body).await;
     let confirm = confirm_from(&body, &q);
 
@@ -983,8 +1093,7 @@ async fn repeated_confirmation_returns_the_same_order_and_other_input_is_refused
     );
 
     // Isian berbeda dengan quote_id yang sama, dan quote_id milik perusahaan lain: 3006 tanpa pesanan baru.
-    let mut other = confirm.clone();
-    other["participant_count"] = json!(21);
+    let other = confirm_from(&w.quote_body(&a, &p, 21).await, &q);
     let r = w.post(&a.hr, ORDERS, &other).await;
     assert_eq!((r.status, rc(&r)), (409, "3006".into()), "{}", r.body);
     let r = w.post(&b.hr, ORDERS, &confirm).await;
@@ -1030,7 +1139,7 @@ async fn concurrent_confirmations_of_one_quote_create_exactly_one_order() {
     let p = w
         .package(75_000, 1_000, (1, 100), Some("exempt"), false)
         .await;
-    let body = quote_body(&p, 30);
+    let body = w.quote_body(&a, &p, 30).await;
     let q = w.quote(&a.hr, &body).await;
     let confirm = confirm_from(&body, &q);
     let mut tasks = Vec::new();
@@ -1084,7 +1193,7 @@ async fn price_or_rate_change_between_quote_and_confirm_is_refused_without_an_or
     let p = w
         .package(100_000, 1_000, (1, 100), Some("taxable"), false)
         .await;
-    let body = quote_body(&p, 25);
+    let body = w.quote_body(&a, &p, 25).await;
 
     // Harga rekanan berubah.
     let q = w.quote(&a.hr, &body).await;
@@ -1127,13 +1236,12 @@ async fn invalid_or_unavailable_orders_are_refused_per_field_or_code() {
         .package(100_000, 1_000, (5, 40), Some("taxable"), false)
         .await;
 
-    let r = w.post(&a.hr, QUOTES, &quote_body(&p, 41)).await;
+    let b41 = w.quote_body(&a, &p, 41).await;
+    let r = w.post(&a.hr, QUOTES, &b41).await;
     assert_eq!((r.status, rc(&r)), (409, "3121".into()), "{}", r.body);
-    let q40 = w.quote(&a.hr, &quote_body(&p, 40)).await;
+    let q40 = w.quote(&a.hr, &w.quote_body(&a, &p, 40).await).await;
     assert_eq!(q40["billed_at_minimum"], json!(false));
-    let r = w
-        .post(&a.hr, ORDERS, &confirm_from(&quote_body(&p, 41), &q40))
-        .await;
+    let r = w.post(&a.hr, ORDERS, &confirm_from(&b41, &q40)).await;
     assert_eq!((r.status, rc(&r)), (409, "3121".into()), "{}", r.body);
 
     // Layanan belum ditandai PPN: tersembunyi seperti paket yang tidak ada.
@@ -1144,20 +1252,42 @@ async fn invalid_or_unavailable_orders_are_refused_per_field_or_code() {
         service_name: String::new(),
         partner_name: String::new(),
     };
+    let five = w.roster(&a, 5).await;
     for pkg in [&untagged, &missing] {
-        let r = w.post(&a.hr, QUOTES, &quote_body(pkg, 5)).await;
+        let r = w
+            .post(&a.hr, QUOTES, &group_body(pkg, five.group, &"a".repeat(64)))
+            .await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+        let r = w
+            .preview(
+                &a.hr,
+                pkg,
+                &json!({"participant_group_ids": [five.group.to_string()]}),
+            )
+            .await;
         assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
     }
 
     // On-site tidak tersedia, alamat wajib/terlarang, jumlah dan ID tidak sah, field tidak dikenal: 422.
+    let v = "a".repeat(64);
+    let g = five.group.to_string();
     let cases = [
-        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "onsite", "onsite_address": "Jl. A", "participant_count": 5}),
-        json!({"catalog_item_id": untagged.offer.to_string(), "location_kind": "onsite", "participant_count": 5}),
-        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "onsite_address": "Jl. A", "participant_count": 5}),
-        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_count": 0}),
-        json!({"catalog_item_id": "bukan-uuid", "location_kind": "partner_site", "participant_count": 5}),
-        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_count": 5, "corporate_client_id": a.client.to_string()}),
-        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "rumah", "participant_count": 5}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "onsite", "onsite_address": "Jl. A", "participant_group_ids": [g], "participant_set_version": v}),
+        json!({"catalog_item_id": untagged.offer.to_string(), "location_kind": "onsite", "participant_group_ids": [g], "participant_set_version": v}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "onsite_address": "Jl. A", "participant_group_ids": [g], "participant_set_version": v}),
+        json!({"catalog_item_id": "bukan-uuid", "location_kind": "partner_site", "participant_group_ids": [g], "participant_set_version": v}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_group_ids": [g], "participant_set_version": v, "corporate_client_id": a.client.to_string()}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "rumah", "participant_group_ids": [g], "participant_set_version": v}),
+        // Pilihan peserta: jumlah dari klien tidak dikenal (AC1d), tanpa pilihan, keduanya, kosong, bukan UUID,
+        // `false`, lebih dari 50 grup, sidik bukan sidik.
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_group_ids": [g], "participant_set_version": v, "participant_count": 5}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_set_version": v}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "all_participants": true, "participant_group_ids": [g], "participant_set_version": v}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_group_ids": [], "participant_set_version": v}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_group_ids": ["bukan-uuid"], "participant_set_version": v}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "all_participants": false, "participant_set_version": v}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_group_ids": (0..51).map(|_| new_id().to_string()).collect::<Vec<_>>(), "participant_set_version": v}),
+        json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_group_ids": [g], "participant_set_version": "bukan-sidik"}),
     ];
     for c in &cases {
         let r = w.post(&a.hr, QUOTES, c).await;
@@ -1171,7 +1301,7 @@ async fn invalid_or_unavailable_orders_are_refused_per_field_or_code() {
         r.body
     );
     let r = w
-        .post(&a.hr, ORDERS, &json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_count": 5}))
+        .post(&a.hr, ORDERS, &json!({"catalog_item_id": p.offer.to_string(), "location_kind": "partner_site", "participant_group_ids": [g], "participant_set_version": v}))
         .await;
     assert_eq!(r.status, 422, "{}", r.body);
     assert_eq!(w.orders_of(a.client).await, 0);
@@ -1187,7 +1317,7 @@ async fn other_companies_and_unauthorised_callers_get_nothing() {
     let p = w
         .package(100_000, 1_000, (1, 100), Some("taxable"), false)
         .await;
-    let body = quote_body(&p, 10);
+    let body = w.quote_body(&a, &p, 10).await;
     let q = w.quote(&a.hr, &body).await;
     let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
     assert_eq!(r.status, 201, "{}", r.body);
@@ -1238,7 +1368,7 @@ async fn confirmation_is_refused_without_effects_while_billing_is_inactive() {
     let p = w
         .package(100_000, 1_000, (1, 100), Some("taxable"), false)
         .await;
-    let body = quote_body(&p, 10);
+    let body = w.quote_body(&a, &p, 10).await;
     // Ringkasan tetap tersedia (tidak menulis apa pun).
     let q = w.quote(&a.hr, &body).await;
     let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
@@ -1278,7 +1408,7 @@ async fn finance_cancels_an_invoice_and_issues_a_replacement_keeping_the_origina
     let p = w
         .package(80_000, 500, (1, 100), Some("taxable"), false)
         .await;
-    let d = w.order(&a.hr, &quote_body(&p, 12)).await;
+    let d = w.order(&a.hr, &w.quote_body(&a, &p, 12).await).await;
     let order: Uuid = d["corporate_order_id"].as_str().unwrap().parse().unwrap();
     let original: Uuid = d["invoice"]["b2b_invoice_id"]
         .as_str()
@@ -1446,7 +1576,7 @@ async fn concurrent_replacements_of_one_invoice_issue_exactly_one_replacement() 
     let p = w
         .package(60_000, 1_000, (1, 100), Some("exempt"), false)
         .await;
-    let d = w.order(&a.hr, &quote_body(&p, 5)).await;
+    let d = w.order(&a.hr, &w.quote_body(&a, &p, 5).await).await;
     let order: Uuid = d["corporate_order_id"].as_str().unwrap().parse().unwrap();
     let original = d["invoice"]["b2b_invoice_id"].as_str().unwrap().to_string();
     let finance = w.admin(&["finance"]).await;
@@ -1533,11 +1663,13 @@ fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
 }
 
 /// Pesanan baru dari paket kena PPN; mengembalikan (pesanan, ID invoice, nomor invoice, total).
-async fn ordered_invoice(w: &World, hr: &str, participants: i32) -> (Uuid, Uuid, String, i64) {
+async fn ordered_invoice(w: &World, c: &Company, participants: i32) -> (Uuid, Uuid, String, i64) {
     let p = w
         .package(10_010, 1_000, (1, 100), Some("taxable"), false)
         .await;
-    let d = w.order(hr, &quote_body(&p, participants)).await;
+    let d = w
+        .order(&c.hr, &w.quote_body(c, &p, participants).await)
+        .await;
     (
         d["corporate_order_id"].as_str().unwrap().parse().unwrap(),
         d["invoice"]["b2b_invoice_id"]
@@ -1558,7 +1690,7 @@ async fn hr_lists_opens_and_downloads_own_invoice_with_e12() {
     let _g = w.rates(1_000).await;
     let a = w.company("active").await;
     let (legal_name, npwp) = w.company_identity(a.client).await;
-    let (order, invoice, number, total) = ordered_invoice(&w, &a.hr, 4).await;
+    let (order, invoice, number, total) = ordered_invoice(&w, &a, 4).await;
 
     // Daftar: invoice tampil dengan status Terbit, tanggal, dan total; tanpa NPWP dan rekening.
     let r = w.get(&a.hr, HR_INVOICES).await;
@@ -1676,7 +1808,7 @@ async fn other_company_gets_404_by_id_or_number_without_file_or_audit() {
     let a = w.company("active").await;
     let b = w.company("active").await;
     let (legal_name, npwp) = w.company_identity(a.client).await;
-    let (_, invoice, number, _) = ordered_invoice(&w, &a.hr, 3).await;
+    let (_, invoice, number, _) = ordered_invoice(&w, &a, 3).await;
     let unknown = w.get(&b.hr, &format!("{HR_INVOICES}/{}", new_id())).await;
     assert_eq!((unknown.status, rc(&unknown)), (404, "3001".into()));
     let unknown_message = unknown.json()["metadata"]["message"].clone();
@@ -1751,7 +1883,7 @@ async fn issued_invoice_reads_overdue_after_the_due_day_without_changing_the_ord
     let w = world().await;
     let _g = w.rates(1_000).await;
     let a = w.company("active").await;
-    let (order, invoice, number, _) = ordered_invoice(&w, &a.hr, 2).await;
+    let (order, invoice, number, _) = ordered_invoice(&w, &a, 2).await;
     let d = w
         .get(&a.hr, &format!("{HR_INVOICES}/{invoice}"))
         .await
@@ -1825,8 +1957,8 @@ async fn only_finance_lists_invoices_across_companies_without_terbatas_data() {
     let _g = w.rates(1_000).await;
     let a = w.company("active").await;
     let (_, npwp) = w.company_identity(a.client).await;
-    let (_, first, _, _) = ordered_invoice(&w, &a.hr, 1).await;
-    let (_, second, _, _) = ordered_invoice(&w, &a.hr, 2).await;
+    let (_, first, _, _) = ordered_invoice(&w, &a, 1).await;
+    let (_, second, _, _) = ordered_invoice(&w, &a, 2).await;
     for roles in [&["super_admin"][..], &["verifier", "customer_service"][..]] {
         let sub = w.admin(roles).await;
         let r = w.admin_get(&sub, INVOICES).await;
@@ -1885,7 +2017,7 @@ async fn invoice_lines_cannot_name_or_link_to_participants() {
     let w = world().await;
     let _g = w.rates(1_000).await;
     let a = w.company("active").await;
-    let (_, invoice, _, _) = ordered_invoice(&w, &a.hr, 5).await;
+    let (_, invoice, _, _) = ordered_invoice(&w, &a, 5).await;
     // Struktur: baris invoice hanya uraian paket, jumlah, dan harga; tanpa kolom atau FK menuju data orang.
     let cols: Vec<String> = sqlx::query_scalar!(
         r#"SELECT column_name::text AS "c!" FROM information_schema.columns
@@ -1959,7 +2091,7 @@ async fn replacement_for_a_soft_deleted_company_is_refused_without_effects() {
     let w = world().await;
     let _g = w.rates(1_000).await;
     let a = w.company("active").await;
-    let (order, invoice, _, _) = ordered_invoice(&w, &a.hr, 2).await;
+    let (order, invoice, _, _) = ordered_invoice(&w, &a, 2).await;
     let before = w.invoice_row(invoice).await;
     let events_before = w.events(a.client).await.len();
     let finance = w.admin(&["finance"]).await;
@@ -2027,7 +2159,7 @@ async fn invoice_number_and_dates_follow_the_wib_day_around_midnight() {
     ];
     for (at, prefix, issue, due) in cases {
         let w = world_with_clock(Some(test_billing()), Arc::new(FixedClock::new(at))).await;
-        let (_, invoice, number, _) = ordered_invoice(&w, &a.hr, 1).await;
+        let (_, invoice, number, _) = ordered_invoice(&w, &a, 1).await;
         assert!(number.starts_with(prefix), "{at}: {number}");
         let row = sqlx::query!(
             r#"SELECT issue_date::text AS "issue!", due_date::text AS "due!", issued_at
@@ -2049,4 +2181,471 @@ async fn invoice_number_and_dates_follow_the_wib_day_around_midnight() {
             (Some(issue), Some(due))
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// CR-051 P4 (US-1906 AC1, AC1b-AC1e, AC2, AC4): pilihan peserta grup, pratinjau, sidik himpunan, snapshot peserta.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Peserta `id` ditambahkan ke grup `group` milik perusahaan `c`.
+async fn add_member(w: &World, c: &Company, group: Uuid, id: Uuid) {
+    sqlx::query!(
+        "INSERT INTO app.corporate_participant_group_member \
+           (id, created_by, updated_by, corporate_client_id, corporate_participant_group_id, corporate_participant_id) \
+         VALUES ($1, $2, $2, $3, $4, $5)",
+        new_id(),
+        c.account,
+        c.client,
+        group,
+        id,
+    )
+    .execute(&w.app)
+    .await
+    .unwrap();
+}
+
+async fn soft_delete(w: &World, c: &Company, table: &str, id: Uuid) {
+    let done = match table {
+        "corporate_participant" => sqlx::query!(
+            "UPDATE app.corporate_participant SET deleted_at = now(), deleted_by = $2, \
+               delete_reason = 'Uji hapus', version = version + 1 WHERE id = $1",
+            id,
+            c.account,
+        )
+        .execute(&w.app)
+        .await
+        .unwrap(),
+        _ => sqlx::query!(
+            "UPDATE app.corporate_participant_group SET deleted_at = now(), deleted_by = $2, \
+               delete_reason = 'Uji hapus', version = version + 1 WHERE id = $1",
+            id,
+            c.account,
+        )
+        .execute(&w.app)
+        .await
+        .unwrap(),
+    };
+    assert_eq!(done.rows_affected(), 1);
+}
+
+async fn rename_participant(w: &World, id: Uuid, name: &str) {
+    sqlx::query!(
+        "UPDATE app.corporate_participant SET full_name = $2, version = version + 1, updated_at = now() WHERE id = $1",
+        id,
+        name,
+    )
+    .execute(&w.app)
+    .await
+    .unwrap();
+}
+
+fn groups_sel(groups: &[Uuid]) -> Value {
+    json!({"participant_group_ids": groups.iter().map(Uuid::to_string).collect::<Vec<_>>()})
+}
+
+/// Isian ringkasan pilihan `sel` dengan sidik `version`.
+fn sel_body(p: &Package, sel: &Value, version: &Value) -> Value {
+    let mut b = sel.clone();
+    b["catalog_item_id"] = json!(p.offer.to_string());
+    b["location_kind"] = json!("partner_site");
+    b["participant_set_version"] = version.clone();
+    b
+}
+
+async fn snapshot_count(w: &World, order: &str) -> (i64, i64) {
+    let order: Uuid = order.parse().unwrap();
+    let r = sqlx::query!(
+        r#"SELECT (SELECT count(*) FROM app.corporate_order_participant WHERE corporate_order_id = $1) AS "p!",
+                  (SELECT count(*) FROM app.corporate_order_group_snapshot WHERE corporate_order_id = $1) AS "g!""#,
+        order
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    (r.p, r.g)
+}
+
+async fn snapshots_of(w: &World, client: Uuid) -> i64 {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.corporate_order_participant WHERE corporate_client_id = $1"#,
+        client
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap()
+}
+
+// trace: US-1906 AC1b (gabungan unik, orang di dua grup sekali, grup asal), AC1e (penanda minimal/maksimal), AC1d
+// (jumlah dari server), AC2 (snapshot beku), KEPUTUSAN-1422 (kontak tersamar), CR-051 P4
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preview_unions_groups_and_confirmation_freezes_the_participant_snapshot() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let b = w.company("active").await;
+    let p = w
+        .package(100_000, 1_000, (6, 50), Some("taxable"), false)
+        .await;
+    let g1 = w.roster(&a, 3).await;
+    let g2 = w.roster(&a, 2).await;
+    // Orang di dua grup dihitung sekali; peserta terhapus dan peserta tanpa grup tidak ikut pilihan grup.
+    add_member(&w, &a, g2.group, g1.members[0]).await;
+    let gone = w.roster(&a, 1).await;
+    add_member(&w, &a, g1.group, gone.members[0]).await;
+    soft_delete(&w, &a, "corporate_participant", gone.members[0]).await;
+    let loner = w.roster(&a, 1).await;
+    let sel = groups_sel(&[g1.group, g2.group]);
+
+    let r = w.preview(&a.hr, &p, &sel).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("cache-control") && v == "no-store")
+    );
+    let pv = r.json()["data"].clone();
+    assert_eq!(pv["participant_count"], json!(5), "{pv}");
+    assert_eq!(
+        (
+            &pv["min_participants"],
+            &pv["max_participants"],
+            &pv["count_status"]
+        ),
+        (&json!(6), &json!(50), &json!("below_minimum"))
+    );
+    assert_eq!(pv["groups"].as_array().unwrap().len(), 2);
+    let items = pv["items"].as_array().unwrap();
+    assert_eq!(items.len(), 5);
+    let shared = items
+        .iter()
+        .find(|i| i["corporate_participant_id"] == json!(g1.members[0].to_string()))
+        .unwrap();
+    assert_eq!(
+        shared["group_names"].as_array().unwrap().len(),
+        2,
+        "{shared}"
+    );
+    assert!(
+        shared["email_masked"]
+            .as_str()
+            .unwrap()
+            .starts_with("k***@"),
+        "{shared}"
+    );
+    assert!(
+        !r.body.contains("konfirmasi-"),
+        "kontak tidak tersamar: {}",
+        r.body
+    );
+    assert!(!r.body.contains(&gone.members[0].to_string()));
+    assert!(!r.body.contains(&loner.members[0].to_string()));
+
+    // Halaman: limit 2 lalu cursor; urutan dan jumlah sama; sidik tidak berubah antar-halaman.
+    let mut seen = Vec::new();
+    let mut page = sel.clone();
+    page["limit"] = json!(2);
+    loop {
+        let r = w.preview(&a.hr, &p, &page).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let d = r.json()["data"].clone();
+        assert_eq!(d["participant_set_version"], pv["participant_set_version"]);
+        for i in d["items"].as_array().unwrap() {
+            seen.push(i["corporate_participant_id"].clone());
+        }
+        match d["next_cursor"].as_str() {
+            Some(c) => page["cursor"] = json!(c),
+            None => break,
+        }
+    }
+    let first: Vec<Value> = items
+        .iter()
+        .map(|i| i["corporate_participant_id"].clone())
+        .collect();
+    assert_eq!(seen, first);
+    // Semua peserta: termasuk peserta tanpa grup, tanpa peserta terhapus, sidik berbeda.
+    let all = w
+        .preview(&a.hr, &p, &json!({"all_participants": true}))
+        .await
+        .json()["data"]
+        .clone();
+    assert_eq!(all["participant_count"], json!(6), "{all}");
+    assert_eq!(all["count_status"], json!("within_range"));
+    assert_ne!(
+        all["participant_set_version"],
+        pv["participant_set_version"]
+    );
+    assert_eq!(all["groups"], json!([]));
+
+    // Ringkasan dan konfirmasi dengan sidik pratinjau: jumlah 5 dari server, ditagih minimal 6.
+    let body = sel_body(&p, &sel, &pv["participant_set_version"]);
+    let q = w.quote(&a.hr, &body).await;
+    assert_eq!(
+        (
+            &q["participant_count"],
+            &q["billed_participants"],
+            &q["participant_set_version"]
+        ),
+        (&json!(5), &json!(6), &pv["participant_set_version"])
+    );
+    let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let d = r.json()["data"].clone();
+    let order = d["corporate_order_id"].as_str().unwrap().to_string();
+    assert_eq!(d["participant_count"], json!(5));
+    assert_eq!(d["participant_selection"]["kind"], json!("groups"), "{d}");
+    assert_eq!(
+        d["participant_selection"]["groups"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(snapshot_count(&w, &order).await, (5, 2));
+    // Salinan sama dengan master saat konfirmasi; NIK tidak disalin (CR-051 §6, K-2 nonaktif).
+    let copied: i64 = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.corporate_order_participant s
+             JOIN app.corporate_participant m ON m.id = s.corporate_participant_id
+            WHERE s.corporate_order_id = $1 AND s.full_name = m.full_name AND s.email IS NOT DISTINCT FROM m.email
+              AND s.birth_date = m.birth_date AND s.nik_enc IS NULL AND s.nik_last4 IS NULL
+              AND s.created_by = $2"#,
+        order.parse::<Uuid>().unwrap(),
+        a.account,
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(copied, 5);
+    // E-09 mencatat jumlah, bukan nama atau email peserta.
+    let events = w.events(a.client).await;
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.to_string().contains("Peserta Konfirmasi")
+                || e.to_string().contains("@example.com")),
+        "{events:?}"
+    );
+
+    // Master berubah sesudah konfirmasi: daftar peserta pesanan tetap salinan saat konfirmasi.
+    rename_participant(&w, g1.members[1], "Nama Baru Sesudah Konfirmasi").await;
+    add_member(&w, &a, g1.group, loner.members[0]).await;
+    let path = format!("{ORDERS}/{order}/participants");
+    let r = w.get(&a.hr, &path).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let list = r.json()["data"]["items"].as_array().unwrap().clone();
+    assert_eq!(list.len(), 5);
+    assert!(
+        !r.body.contains("Nama Baru") && !r.body.contains("konfirmasi-"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains(&loner.members[0].to_string()));
+    let r = w.get(&a.hr, &format!("{path}?limit=2")).await;
+    assert_eq!(r.json()["data"]["items"].as_array().unwrap().len(), 2);
+    assert_eq!(r.json()["data"]["has_more"], json!(true), "{}", r.body);
+    let detail = w.get(&a.hr, &format!("{ORDERS}/{order}")).await.json()["data"].clone();
+    assert_eq!(detail["participant_selection"], d["participant_selection"]);
+
+    // Perusahaan lain: daftar peserta pesanan A = 404 yang sama dengan tidak ada; ID rusak = 404.
+    let r = w.get(&b.hr, &path).await;
+    assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+    assert!(!r.body.contains("Peserta Konfirmasi"));
+    let r = w
+        .get(&a.hr, &format!("{ORDERS}/{}/participants", new_id()))
+        .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    let r = w
+        .get(&a.hr, &format!("{ORDERS}/bukan-uuid/participants"))
+        .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    let r = w.get(&a.hr, &format!("{path}?cursor=bukan")).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    common::assert_sukses("POST", "/v1/corporate/order-participant-previews");
+    common::assert_sukses(
+        "GET",
+        "/v1/corporate/orders/{corporate_order_id}/participants",
+    );
+}
+
+// trace: US-1906 AC4 (daftar peserta berubah sejak pratinjau = 3131 tanpa efek), CR-051 P4, KEPUTUSAN-1221 (pola)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn membership_change_since_preview_is_refused_with_3131_without_effects() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let p = w
+        .package(100_000, 1_000, (1, 100), Some("taxable"), false)
+        .await;
+    let g = w.roster(&a, 3).await;
+    let extra = w.roster(&a, 1).await;
+    let sel = groups_sel(&[g.group]);
+    let v1 = w.set_version(&a.hr, &p, g.group).await;
+
+    // Anggota bertambah sesudah pratinjau: ringkasan 3131.
+    add_member(&w, &a, g.group, extra.members[0]).await;
+    let r = w.post(&a.hr, QUOTES, &sel_body(&p, &sel, &json!(v1))).await;
+    assert_eq!((r.status, rc(&r)), (409, "3131".into()), "{}", r.body);
+
+    // Pratinjau ulang lalu ringkasan; sebelum konfirmasi: data peserta diubah, anggota dihapus, peserta dihapus.
+    for what in ["ubah data", "keluar dari grup", "peserta dihapus"] {
+        let v = w.set_version(&a.hr, &p, g.group).await;
+        let body = sel_body(&p, &sel, &json!(v));
+        let q = w.quote(&a.hr, &body).await;
+        match what {
+            "ubah data" => rename_participant(&w, g.members[0], "Peserta Diubah").await,
+            "keluar dari grup" => {
+                sqlx::query!(
+                    "UPDATE app.corporate_participant_group_member SET deleted_at = now(), deleted_by = $3, \
+                       delete_reason = 'removed_from_group' \
+                     WHERE corporate_participant_group_id = $1 AND corporate_participant_id = $2",
+                    g.group,
+                    g.members[1],
+                    a.account,
+                )
+                .execute(&w.app)
+                .await
+                .unwrap();
+            }
+            _ => soft_delete(&w, &a, "corporate_participant", g.members[2]).await,
+        }
+        let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
+        assert_eq!(
+            (r.status, rc(&r)),
+            (409, "3131".into()),
+            "{what}: {}",
+            r.body
+        );
+        assert_eq!(w.orders_of(a.client).await, 0, "{what}");
+        assert_eq!(snapshots_of(&w, a.client).await, 0, "{what}");
+        assert!(w.events(a.client).await.is_empty(), "{what}");
+    }
+
+    // Sidik rekaan berformat sah = 3131; pratinjau terbaru lalu konfirmasi berhasil dengan himpunan terbaru.
+    let r = w
+        .post(&a.hr, QUOTES, &sel_body(&p, &sel, &json!("0".repeat(64))))
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3131".into()), "{}", r.body);
+    let v = w.set_version(&a.hr, &p, g.group).await;
+    let body = sel_body(&p, &sel, &json!(v));
+    let d = w.order(&a.hr, &body).await;
+    // Tersisa: anggota 0 (diubah) dan peserta tambahan; anggota 1 keluar, anggota 2 dihapus.
+    assert_eq!(d["participant_count"], json!(2), "{d}");
+    let order = d["corporate_order_id"].as_str().unwrap();
+    assert_eq!(snapshot_count(&w, order).await, (2, 1));
+    let r = w
+        .get(&a.hr, &format!("{ORDERS}/{order}/participants"))
+        .await;
+    assert!(r.body.contains("Peserta Diubah"), "{}", r.body);
+}
+
+// trace: US-1906 AC1c (grup perusahaan lain = 404 untuk seluruh permintaan, grup terhapus = pilih ulang, grup kosong
+// tidak dapat dipilih), KEPUTUSAN-1424, KU-03, KU-04, ADR-027
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn foreign_deleted_or_empty_groups_are_refused_without_effects() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let b = w.company("active").await;
+    let p = w
+        .package(100_000, 1_000, (1, 100), Some("taxable"), false)
+        .await;
+    let mine = w.roster(&a, 2).await;
+    let theirs = w.roster(&b, 2).await;
+    let their_version = w.set_version(&b.hr, &p, theirs.group).await;
+
+    // Grup B saja atau dicampur grup A: 404 3001 di pratinjau, ringkasan, dan konfirmasi; nama/peserta B tidak keluar.
+    for sel in [
+        groups_sel(&[theirs.group]),
+        groups_sel(&[mine.group, theirs.group]),
+    ] {
+        let r = w.preview(&a.hr, &p, &sel).await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+        assert!(!r.body.contains("Peserta Konfirmasi"), "{}", r.body);
+        let body = sel_body(&p, &sel, &json!(their_version));
+        let r = w.post(&a.hr, QUOTES, &body).await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+        let mut c = body.clone();
+        c["quote_id"] = json!(new_id().to_string());
+        c["quote_version"] = json!("a".repeat(64));
+        let r = w.post(&a.hr, ORDERS, &c).await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+    }
+    // Tidak ada grup sama sekali: 404 yang sama.
+    let r = w.preview(&a.hr, &p, &groups_sel(&[new_id()])).await;
+    assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+    // Grup terhapus sesudah pratinjau: 404 (pilih ulang).
+    let v = w.set_version(&a.hr, &p, mine.group).await;
+    let body = sel_body(&p, &groups_sel(&[mine.group]), &json!(v));
+    let q = w.quote(&a.hr, &body).await;
+    soft_delete(&w, &a, "corporate_participant_group", mine.group).await;
+    let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
+    assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+    let r = w.preview(&a.hr, &p, &groups_sel(&[mine.group])).await;
+    assert_eq!(r.status, 404, "{}", r.body);
+
+    // Grup kosong: 422 empty_group; perusahaan tanpa peserta aktif + semua peserta: 422 empty_selection.
+    let empty = w.roster(&a, 0).await;
+    let r = w.preview(&a.hr, &p, &groups_sel(&[empty.group])).await;
+    assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{}", r.body);
+    assert_eq!(
+        r.json()["metadata"]["errors"][0]["code"],
+        json!("empty_group"),
+        "{}",
+        r.body
+    );
+    let c = w.company("active").await;
+    let r = w
+        .preview(&c.hr, &p, &json!({"all_participants": true}))
+        .await;
+    assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{}", r.body);
+    assert_eq!(
+        r.json()["metadata"]["errors"][0]["code"],
+        json!("empty_selection"),
+        "{}",
+        r.body
+    );
+    let r = w
+        .post(
+            &c.hr,
+            QUOTES,
+            &sel_body(
+                &p,
+                &json!({"all_participants": true}),
+                &json!("a".repeat(64)),
+            ),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+
+    // Isian pratinjau tidak sah: 422 per isian.
+    for bad in [
+        json!({"catalog_item_id": p.offer.to_string()}),
+        json!({"catalog_item_id": p.offer.to_string(), "all_participants": true, "limit": 0}),
+        json!({"catalog_item_id": p.offer.to_string(), "all_participants": true, "limit": 101}),
+        json!({"catalog_item_id": p.offer.to_string(), "all_participants": true, "cursor": "bukan"}),
+        json!({"catalog_item_id": "bukan-uuid", "all_participants": true}),
+        json!({"catalog_item_id": p.offer.to_string(), "all_participants": true, "corporate_client_id": b.client.to_string()}),
+    ] {
+        let r = w.post(&a.hr, PREVIEWS, &bad).await;
+        assert_eq!(
+            (r.status, rc(&r)),
+            (422, "1001".into()),
+            "{bad}: {}",
+            r.body
+        );
+    }
+
+    // Belum Aktif 403, tanpa token 401.
+    let pending = w.company("pending_verification").await;
+    let all = json!({"catalog_item_id": p.offer.to_string(), "all_participants": true});
+    assert_eq!(w.post(&pending.hr, PREVIEWS, &all).await.status, 403);
+    assert_eq!(
+        common::request_json(w.addr, "POST", PREVIEWS, &[], &all)
+            .await
+            .status,
+        401
+    );
+    assert_eq!(w.orders_of(a.client).await, 0);
+    assert_eq!(snapshots_of(&w, a.client).await, 0);
+    assert!(w.events(a.client).await.is_empty());
+    assert!(w.events(b.client).await.is_empty());
 }

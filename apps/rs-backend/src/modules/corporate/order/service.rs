@@ -8,7 +8,9 @@
 //! pada baca pesanan (tanpa data pribadi), jadi tanpa event audit.
 
 use super::domain::{CorporateOrderStatus, LocationKind, OrderRules, actor_may, actor_may_from};
+use super::participants::stored_selection;
 use super::repo::{self, OrderActor, OrderRepoError, OrderRow, OrderStatusStore};
+use super::selection::Selection;
 use crate::modules::catalog::api::{
     self as catalog, CatalogError, OfferLabel, PackageKind, TaxTreatment,
 };
@@ -70,6 +72,10 @@ pub(super) struct OrderDetailView {
     /// Invoice berlaku (CR-047 Paket 5a).
     pub(super) invoice: Option<CurrentInvoiceView>,
     pub(super) history: Vec<HistoryView>,
+    /// Pilihan peserta saat konfirmasi (CR-051 P4); `None` = pesanan tanpa snapshot (KEPUTUSAN-1427).
+    pub(super) selection: Option<Selection>,
+    /// Grup snapshot `(ID, nama saat konfirmasi)`.
+    pub(super) groups: Vec<(Uuid, String)>,
 }
 
 pub(super) fn db_error(_: sqlx::Error) -> CorporateError {
@@ -239,6 +245,7 @@ pub(super) async fn detail(
         .transpose()?;
     let invoice =
         billing::current_invoice(pool, client_id, order_id, wib_date(clock.now())).await?;
+    let participants = stored_selection(pool, client_id, order_id).await?;
     let labels = labels(pool, std::slice::from_ref(&row)).await?;
     let mut order = to_view(row, &labels)?;
     // Status dari riwayat yang sama dengan linimasa (review DBA C9): kepala detail dan langkah terakhir linimasa tidak
@@ -252,6 +259,8 @@ pub(super) async fn detail(
         price,
         invoice,
         history,
+        selection: participants.selection,
+        groups: participants.groups,
     })
 }
 

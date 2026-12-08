@@ -16,6 +16,8 @@ import {
 } from "../../lib/pesanan/model.ts";
 import { ruteInvoice } from "../../lib/tagihan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
+import { teksPilihanPeserta } from "./PesertaPesanan.tsx";
+import { TabPesanan } from "./TabPesanan.tsx";
 
 export interface DetailPesananProps {
   readonly csrfToken: string;
@@ -31,7 +33,8 @@ export interface DetailPesananProps {
  * peserta), rincian harga terkunci (CR-047 Paket 3, AB-81), ringkasan invoice yang berlaku (nomor, status UP-80,
  * tanggal terbit, jatuh tempo, total, tautan "Lihat invoice" ke KR-28; CR-047 Paket 5a/5b, US-1909), dan linimasa status. Pesanan perusahaan lain, termasuk dengan mengganti ID di URL, tampil sama persis
  * dengan pesanan yang tidak ada: "Data tidak ditemukan" (KR-14, US-1904 AC3, KU-03). Nomor pesanan, panel
- * "Langkah berikutnya", dan tab invoice/peserta/jadwal/rekap belum ada karena data dan halamannya belum ada (TD-351).
+ * "Langkah berikutnya", dan tab invoice/jadwal/rekap belum ada karena data dan halamannya belum ada (TD-351). Tab Peserta
+ * (CR-051 P4) menampilkan peserta yang dibekukan saat konfirmasi.
  */
 export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananProps) {
   const api = useMemo(() => klien ?? buatKlienPesanan(csrfToken), [klien, csrfToken]);
@@ -80,6 +83,7 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
   }
 
   const status = labelStatusPesanan(data.status);
+  const pilihanPeserta = teksPilihanPeserta(data);
   return (
     <section aria-labelledby="judul-detail-pesanan" className="kp-halaman">
       <PageHeader
@@ -92,6 +96,7 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
           </p>
         }
       />
+      <TabPesanan id={data.corporate_order_id} aktif="ringkasan" />
       <div className="kp-dua-kolom">
         <div className="kp-kolom">
           <section aria-labelledby="judul-ringkasan-pesanan" className="kp-panel">
@@ -111,6 +116,12 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
               ) : null}
               <dt>Jumlah peserta</dt>
               <dd>{teksJumlahPeserta(data.participant_count)}</dd>
+              {pilihanPeserta === null ? null : (
+                <>
+                  <dt>Pilihan peserta</dt>
+                  <dd>{pilihanPeserta}</dd>
+                </>
+              )}
               <dt>Dipesan</dt>
               <dd>{formatWib(data.created_at)}</dd>
             </dl>

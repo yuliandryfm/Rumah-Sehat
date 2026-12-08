@@ -221,7 +221,7 @@ const PRODUCTION_CASES: &[Case] = &[
     },
     // CR-047 Paket 3: ringkasan dan konfirmasi pesanan. Tanpa parameter path; perusahaan selalu dari keanggotaan
     // pemanggil dan ID yang diselipkan harness ditolak (`deny_unknown_fields`, 422). Isi harness sengaja bernilai
-    // tidak sah (jumlah peserta 0, `422`) sehingga pembanding positif membuktikan sesi HR lolos middleware tanpa
+    // tidak sah (daftar grup kosong, `422`) sehingga pembanding positif membuktikan sesi HR lolos middleware tanpa
     // bergantung pada deret tarif PPN bersama; skenario lintas perusahaan (`quote_id` perusahaan lain `3006`,
     // pesanan perusahaan lain `404`) ada di `corporate_order_confirm.rs`.
     Case {
@@ -237,6 +237,22 @@ const PRODUCTION_CASES: &[Case] = &[
         probe: Probe::Hr {
             body: Some(order_confirm_body),
         },
+    },
+    // CR-051 P4: pratinjau peserta pesanan (tanpa parameter path; isi harness bernilai tidak sah, `422`, seperti
+    // ringkasan) dan peserta beku pesanan dengan `{corporate_order_id}` milik kedua perusahaan fixture (pesanan
+    // perusahaan lain `404` `3001`; pesanan fixture tanpa snapshot = daftar kosong). Grup perusahaan lain di pratinjau,
+    // ringkasan, dan konfirmasi (`404`) diuji di `corporate_order_confirm.rs`.
+    Case {
+        method: "POST",
+        path: "/v1/corporate/order-participant-previews",
+        probe: Probe::Hr {
+            body: Some(order_preview_body),
+        },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/orders/{corporate_order_id}/participants",
+        probe: Probe::Hr { body: None },
     },
     // CR-047 Paket 5b: invoice B2B HR (US-1909 AC4). Daftar tanpa ID (`corporate_client_id` yang diselipkan harness di
     // query ditolak `deny_unknown_fields`, 422); detail dan unduhan PDF dengan `{b2b_invoice_id}` milik kedua perusahaan
@@ -405,23 +421,33 @@ fn participant_delete_body(_t: &Tenant) -> Value {
     json!({ "delete_reason": "Uji harness isolasi" })
 }
 
-/// Isi ringkasan pesanan dengan jumlah peserta tidak sah (422 sebelum harga dihitung).
+/// Isi ringkasan pesanan dengan pilihan grup kosong (422 sebelum harga dihitung).
 fn order_quote_body(_t: &Tenant) -> Value {
     json!({
         "catalog_item_id": new_id().to_string(),
         "location_kind": "partner_site",
-        "participant_count": 0,
+        "participant_group_ids": [],
+        "participant_set_version": "0".repeat(64),
     })
 }
 
-/// Isi konfirmasi pesanan dengan jumlah peserta tidak sah (422 sebelum harga dihitung, tanpa pesanan).
+/// Isi konfirmasi pesanan dengan pilihan grup kosong (422 sebelum harga dihitung, tanpa pesanan).
 fn order_confirm_body(_t: &Tenant) -> Value {
     json!({
         "quote_id": new_id().to_string(),
         "quote_version": "0".repeat(64),
         "catalog_item_id": new_id().to_string(),
         "location_kind": "partner_site",
-        "participant_count": 0,
+        "participant_group_ids": [],
+        "participant_set_version": "0".repeat(64),
+    })
+}
+
+/// Isi pratinjau peserta dengan pilihan grup kosong (422 sebelum paket dibaca).
+fn order_preview_body(_t: &Tenant) -> Value {
+    json!({
+        "catalog_item_id": new_id().to_string(),
+        "participant_group_ids": [],
     })
 }
 

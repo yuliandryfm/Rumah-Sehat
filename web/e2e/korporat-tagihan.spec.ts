@@ -19,6 +19,7 @@ import { buatAdmin, passwordAcak, sql } from "./lib/fixture.ts";
 import { buatPaket, pasangTarifPpn, type PaketUji } from "./lib/katalog.ts";
 import { E2E } from "./lib/lingkungan.ts";
 import { akunBaru, type Akun } from "./lib/mfa.ts";
+import { buatGrupPeserta, jumlahTerpilih, pilihGrup, type GrupUji } from "./lib/peserta-pesanan.ts";
 import { invoiceLewatJatuhTempo, type InvoiceLama } from "./lib/tagihan.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -42,6 +43,8 @@ let idInvoice = "";
 let nomorInvoice = "";
 let nomorPengganti = "";
 let lama: InvoiceLama;
+/** Grup peserta sintetis perusahaan A untuk wizard pesanan (CR-051 P4). */
+let grupA: GrupUji;
 
 async function konteksBaru(browser: Browser, unggah = false): Promise<Page> {
   const k = await browser.newContext({ bypassCSP: unggah, locale: "id-ID", timezoneId: "Asia/Jakarta", acceptDownloads: true });
@@ -90,19 +93,22 @@ test.beforeAll(async ({ browser }) => {
   halamanKeuangan = await konteksBaru(browser);
   await masuk(halamanKeuangan, E2E.backoffice(), keuangan.akun);
   expect(perusahaanA.npwp).not.toBe(perusahaanB.npwp);
+  grupA = buatGrupPeserta(perusahaanA.nib, hrA.email, "Tagihan E2E", PESERTA);
 });
 
 test.afterAll(async () => {
   for (const k of konteks) await k.close().catch(() => undefined);
 });
 
-test("TG-1: konfirmasi pesanan membuka layar KR-24 dengan status, nomor invoice, langkah berikutnya, dan tombol Lihat invoice / Unggah peserta / Pesan lagi (US-1906 AC2, TD-382)", async () => {
+test("TG-1: konfirmasi pesanan membuka layar KR-24 dengan status, nomor invoice, langkah berikutnya, dan tombol Lihat invoice / Lihat peserta pesanan / Pesan lagi (US-1906 AC2, TD-382, CR-051 P4)", async () => {
   await halamanA.goto(`${E2E.korporat()}/katalog`);
   await halamanA.getByRole("link", { name: `Pilih paket ${paket.namaLayanan} di ${paket.namaRekanan}` }).click();
   await halamanA.waitForURL(/\/pesanan\/baru\?paket=/);
-  await halamanA.getByLabel("Jumlah peserta").fill(String(PESERTA));
-  await halamanA.getByRole("button", { name: "Lihat ringkasan" }).click();
-  await expect(halamanA.getByRole("heading", { level: 1, name: "Ringkasan pesanan" })).toBeVisible();
+  await halamanA.getByRole("button", { name: "Lanjut ke peserta" }).click();
+  await pilihGrup(halamanA, [grupA.nama]);
+  await expect(jumlahTerpilih(halamanA)).toHaveText(String(PESERTA));
+  await halamanA.getByRole("button", { name: "Lanjut ke ringkasan" }).click();
+  await expect(halamanA.getByRole("heading", { level: 2, name: "Ringkasan dan konfirmasi" })).toBeVisible();
   await halamanA.getByLabel(TEKS_SYARAT).check();
   await halamanA.getByRole("button", { name: TOMBOL_KONFIRMASI }).click();
   await halamanA.waitForURL(/\/pesanan\/[0-9a-f-]{36}\/dibuat$/);
@@ -112,7 +118,8 @@ test("TG-1: konfirmasi pesanan membuka layar KR-24 dengan status, nomor invoice,
   expect(nomorInvoice).toMatch(NOMOR_INVOICE);
   await expect(nilai(halamanA, "Total tagihan")).toHaveText("Rp48.448");
   await expect(halamanA.getByRole("heading", { level: 2, name: "Langkah berikutnya" })).toBeVisible();
-  await expect(halamanA.getByRole("button", { name: "Unggah peserta" })).toBeDisabled();
+  await expect(halamanA.getByRole("link", { name: "Lihat peserta pesanan" })).toHaveAttribute("href", /\/pesanan\/[0-9a-f-]{36}\/peserta$/);
+  await expect(halamanA.getByRole("button", { name: "Unggah peserta" })).toHaveCount(0);
   await expect(halamanA.getByRole("link", { name: "Pesan lagi" })).toHaveAttribute("href", "/katalog");
   await halamanA.getByRole("link", { name: "Lihat invoice" }).click();
   await halamanA.waitForURL(/\/tagihan\/[0-9a-f-]{36}$/);

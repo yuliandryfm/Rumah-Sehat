@@ -1,13 +1,12 @@
 "use client";
 
-import { Alert, Badge, Button, PageHeader, Skeleton } from "@rs/ui";
+import { Alert, Badge, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { formatRupiah } from "../../lib/katalog/model.ts";
-import { LABEL_SEGERA_HADIR } from "../../lib/navigasi.ts";
 import { buatKlienPesanan, type DetailPesanan, type Gagal, type KlienPesanan } from "../../lib/pesanan/klien.ts";
-import { formatTanggal, labelStatusInvoice, labelStatusPesanan, rutePesanan } from "../../lib/pesanan/model.ts";
+import { formatTanggal, labelStatusInvoice, labelStatusPesanan, rutePesanan, rutePesertaPesanan } from "../../lib/pesanan/model.ts";
 import { TEKS_PESANAN_DIBUAT, ruteInvoice } from "../../lib/tagihan/model.ts";
 
 export interface PesananDibuatProps {
@@ -22,9 +21,9 @@ export interface PesananDibuatProps {
 /**
  * Layar KR-24 "Pesanan dibuat dan invoice terbit" (brief web korporat; US-1906 AC2, US-1909 AC1, AC7; TD-382): tampil
  * setelah konfirmasi sukses. Isi dari server (detail pesanan beserta invoice yang berlaku): status pesanan, nomor dan
- * status invoice, jatuh tempo, total; langkah berikutnya dan tombol "Lihat invoice", "Unggah peserta", "Pesan lagi".
- * Teks langkah masih DRAF (TD-471). "Unggah peserta" belum punya halaman (US-1907), jadi tampil nonaktif bertuliskan
- * "segera hadir", bukan tautan. Nomor pesanan belum ada (TD-351).
+ * status invoice, jatuh tempo, total; langkah berikutnya dan tombol "Lihat invoice", "Lihat peserta pesanan", "Pesan lagi".
+ * Teks langkah masih DRAF (TD-471). Peserta sudah dipilih di wizard dan dibekukan saat konfirmasi, jadi "Unggah peserta"
+ * diganti "Lihat peserta pesanan" ke tab Peserta detail pesanan (CR-051 §6.3, K-5). Nomor pesanan belum ada (TD-351).
  */
 export function PesananDibuat({ csrfToken, id, klien, arahkan }: PesananDibuatProps) {
   const api = useMemo(() => klien ?? buatKlienPesanan(csrfToken), [klien, csrfToken]);
@@ -119,12 +118,9 @@ export function PesananDibuat({ csrfToken, id, klien, arahkan }: PesananDibuatPr
               Lihat invoice
             </Link>
           )}
-          <Button variant="secondary" disabled aria-describedby="unggah-peserta-segera">
-            Unggah peserta
-          </Button>
-          <span className="kp-kecil" id="unggah-peserta-segera">
-            ({LABEL_SEGERA_HADIR})
-          </span>
+          <Link className="rs-btn rs-btn--secondary" href={rutePesertaPesanan(data.corporate_order_id)} prefetch={false}>
+            Lihat peserta pesanan
+          </Link>
           <Link className="rs-btn rs-btn--secondary" href="/katalog" prefetch={false}>
             Pesan lagi
           </Link>

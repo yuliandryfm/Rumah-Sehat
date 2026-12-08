@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT lower(full_name) AS \"k!\" FROM app.corporate_order_participant\n           WHERE corporate_order_id = $1 AND corporate_client_id = $2 AND corporate_participant_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "k!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "aa94bbddb92cd45d70f0950370037f0df073125052dba2cee90ae549a73daa38"
+}

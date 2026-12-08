@@ -1,0 +1,438 @@
+import { RC } from "@rs/api-client";
+import type React from "react";
+import { amplop, amplopGalat } from "@rs/api-client/testing";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import axe from "axe-core";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import type { Grup, KlienGrup } from "../../lib/grup/klien.ts";
+import type { ButirKatalog, KlienKatalog } from "../../lib/katalog/klien.ts";
+import {
+  buatKlienPesanan,
+  type DetailPesanan,
+  type GagalPesanan,
+  type IsianPesanan,
+  type IsianPratinjau,
+  type KlienPesanan,
+  type PratinjauPeserta,
+  type RingkasanHarga,
+} from "../../lib/pesanan/klien.ts";
+import { RUTE_BUAT_PESANAN, TEKS_SYARAT_PEMESANAN, labelBarisPajak, ruteBuatPesanan, rutePesertaPesanan, teksTarif } from "../../lib/pesanan/model.ts";
+import { DetailPesanan as Detail } from "./DetailPesanan.tsx";
+import { PesertaPesanan } from "./PesertaPesanan.tsx";
+import { PESAN_DI_ATAS_MAKSIMUM, PESAN_PILIH_PAKET, PESAN_WAJIB_SETUJU, WizardPesanan } from "./WizardPesanan.tsx";
+
+beforeAll(() => {
+  document.documentElement.lang = "id";
+});
+afterEach(cleanup);
+
+async function pelanggaranA11y(wadah: HTMLElement): Promise<string[]> {
+  const hasil = await axe.run(wadah, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
+    rules: { "color-contrast": { enabled: false } },
+  });
+  return hasil.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+}
+
+const dalamMain = { wrapper: ({ children }: { children: React.ReactNode }) => <main>{children}</main> };
+
+const PAKET = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
+const PESANAN = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
+const GRUP_A = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a31";
+const GRUP_KOSONG = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a32";
+const SIDIK = "b".repeat(64);
+
+const butir = (o: Partial<ButirKatalog> = {}): ButirKatalog => ({
+  catalog_item_id: PAKET,
+  package_kind: "mass_mcu",
+  service_name: "Paket MCU dasar",
+  service_description: "Pemeriksaan fisik dan lab dasar",
+  partner_name: "Klinik Sehat Sentosa",
+  partner_city: "Jakarta Selatan",
+  partner_province: "DKI Jakarta",
+  onsite_available: true,
+  unit_price_idr: 110_000,
+  min_participants: 10,
+  max_participants: 50,
+  ...o,
+});
+
+const grup = (id: string, name: string, member_count: number): Grup => ({
+  corporate_participant_group_id: id,
+  name,
+  member_count,
+  created_at: "2026-12-01T03:00:00Z",
+  updated_at: "2026-12-01T03:00:00Z",
+  version: 1,
+});
+
+const pratinjau = (o: Partial<PratinjauPeserta> = {}): PratinjauPeserta => ({
+  participant_set_version: SIDIK,
+  participant_count: 8,
+  min_participants: 10,
+  max_participants: 50,
+  count_status: "below_minimum",
+  groups: [],
+  items: [
+    { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b01", full_name: "Budi Santoso", email_masked: "b***@contoh.co.id", phone_masked: "****7788", group_names: ["Keuangan"] },
+    { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b02", full_name: "Dewi Lestari", email_masked: null, phone_masked: "****2051", group_names: [] },
+  ],
+  next_cursor: null,
+  has_more: false,
+  ...o,
+});
+
+const ringkasan = (o: Partial<RingkasanHarga> = {}): RingkasanHarga => ({
+  quote_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d",
+  quote_version: "a".repeat(64),
+  priced_at: "2026-12-06T03:00:00Z",
+  catalog_item_id: PAKET,
+  service_name: "Paket MCU dasar",
+  package_kind: "mass_mcu",
+  partner_name: "Klinik Sehat Sentosa",
+  location_kind: "partner_site",
+  onsite_address: null,
+  participant_count: 8,
+  participant_set_version: SIDIK,
+  min_participants: 10,
+  max_participants: 50,
+  billed_participants: 10,
+  billed_at_minimum: true,
+  unit_price_idr: 110_000,
+  subtotal_idr: 1_100_000,
+  tax_treatment: "taxable",
+  tax_rate_bp: 1_100,
+  tax_base_idr: 1_100_000,
+  tax_idr: 121_000,
+  total_idr: 1_221_000,
+  ...o,
+});
+
+const detail = (o: Partial<DetailPesanan> = {}): DetailPesanan => ({
+  corporate_order_id: PESANAN,
+  created_at: "2026-12-06T03:00:00Z",
+  status: "awaiting_payment",
+  service_name: "Paket MCU dasar",
+  package_kind: "mass_mcu",
+  partner_name: "Klinik Sehat Sentosa",
+  location_kind: "partner_site",
+  onsite_address: null,
+  participant_count: 8,
+  participant_selection: { kind: "groups", groups: [{ corporate_participant_group_id: GRUP_A, name: "Keuangan" }] },
+  price: {
+    priced_at: "2026-12-06T03:00:00Z",
+    unit_price_idr: 110_000,
+    min_participants: 10,
+    billed_participants: 10,
+    subtotal_idr: 1_100_000,
+    tax_treatment: "taxable",
+    tax_rate_bp: 1_100,
+    tax_base_idr: 1_100_000,
+    tax_idr: 121_000,
+    total_idr: 1_221_000,
+  },
+  status_history: [{ status: "awaiting_payment", changed_at: "2026-12-06T03:00:00Z" }],
+  ...o,
+});
+
+const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
+const gagal = (status: number, kode: string | null, pesan: string, isian: Record<string, string> = {}): Promise<GagalPesanan> =>
+  Promise.resolve({ ok: false, status, kode, pesan, isian });
+const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
+const katalog = (items: readonly ButirKatalog[] = [butir()]): KlienKatalog => ({ daftar: () => ok(items) });
+const klienGrup = (items: readonly Grup[] = [grup(GRUP_A, "Keuangan", 8), grup(GRUP_KOSONG, "Magang", 0)]): KlienGrup => ({
+  daftar: () => ok({ items, hasMore: false, nextCursor: null }),
+  detail: tidakDipakai,
+  buat: tidakDipakai,
+  gantiNama: tidakDipakai,
+  hapus: tidakDipakai,
+  anggota: tidakDipakai,
+  tambahAnggota: tidakDipakai,
+  keluarkanAnggota: tidakDipakai,
+});
+const pesanan = (o: Partial<KlienPesanan>): KlienPesanan => ({
+  daftar: tidakDipakai,
+  detail: tidakDipakai,
+  ringkas: tidakDipakai,
+  konfirmasi: tidakDipakai,
+  pratinjau: tidakDipakai,
+  peserta: tidakDipakai,
+  ...o,
+});
+
+const json = (status: number, badan: unknown) =>
+  Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));
+
+/** Wizard dengan paket dari katalog (`?paket=`), langsung di langkah 2. */
+function renderWizard(api: KlienPesanan, o: { paketId?: string; items?: readonly ButirKatalog[]; arahkan?: (u: string) => void } = {}) {
+  return render(
+    <WizardPesanan
+      csrfToken="c"
+      paketId={o.paketId ?? PAKET}
+      klienKatalog={katalog(o.items)}
+      klienPesanan={api}
+      klienGrup={klienGrup()}
+      {...(o.arahkan === undefined ? {} : { arahkan: o.arahkan })}
+    />,
+    dalamMain,
+  );
+}
+
+const judulLangkah = (nama: string) => screen.findByRole("heading", { level: 2, name: nama });
+const lanjut = (nama: string) => {
+  fireEvent.click(screen.getByRole("button", { name: nama }));
+};
+
+describe("model dan klien pesanan (CR-051 P4)", () => {
+  test("rute wizard dan tab peserta meng-encode ID; tarif dari basis poin", () => {
+    expect(RUTE_BUAT_PESANAN).toBe("/pesanan/baru");
+    expect(ruteBuatPesanan("a/b?c")).toBe("/pesanan/baru?paket=a%2Fb%3Fc");
+    expect(rutePesertaPesanan("a/b")).toBe("/pesanan/a%2Fb/peserta");
+    expect(teksTarif(1_100)).toBe("11%");
+    expect(labelBarisPajak("exempt", 1_100)).toBe("Pajak PPN (bebas PPN)");
+  });
+
+  test("pratinjau POST ke BFF dengan pilihan grup; peserta pesanan GET berhalaman; 3131 menjadi pesan terkendali", async () => {
+    const f = vi.fn((r: Request) => {
+      const u = new URL(r.url);
+      if (u.pathname.endsWith("/order-participant-previews")) return json(200, amplop(pratinjau()));
+      if (u.pathname.endsWith("/participants")) return json(200, amplop({ items: [], next_cursor: null, has_more: false }));
+      return json(409, amplopGalat(RC.pesananPesertaBerubah, undefined, "<b>mentah</b>"));
+    });
+    const k = buatKlienPesanan("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const isian: IsianPratinjau = { catalog_item_id: PAKET, participant_group_ids: [GRUP_A], limit: 50 };
+    expect(await k.pratinjau(isian)).toMatchObject({ ok: true, data: { participant_set_version: SIDIK } });
+    const r1 = f.mock.calls[0]?.[0];
+    expect(r1?.method).toBe("POST");
+    expect(r1?.headers.get("x-csrf-token")).toBe("c");
+    expect(await r1?.json()).toEqual(isian);
+    expect(await k.peserta(PESANAN, "kursor")).toMatchObject({ ok: true, data: { items: [] } });
+    const u2 = new URL(f.mock.calls[1]?.[0].url ?? "");
+    expect(u2.pathname).toBe(`/bff/v1/corporate/orders/${PESANAN}/participants`);
+    expect(u2.searchParams.get("cursor")).toBe("kursor");
+    const isianPesanan: IsianPesanan = {
+      catalog_item_id: PAKET,
+      location_kind: "partner_site",
+      all_participants: true,
+      participant_set_version: SIDIK,
+    };
+    const g = await k.ringkas(isianPesanan);
+    expect(g).toMatchObject({ ok: false, status: 409, kode: "3131" });
+    expect(JSON.stringify(g)).not.toContain("mentah");
+  });
+});
+
+describe("WizardPesanan", () => {
+  test("tanpa paket: langkah 1 kartu paket dengan seni layanan; Lanjut tanpa pilihan menampilkan galat; Pilih paket ke langkah 2", async () => {
+    const { container } = renderWizard(pesanan({}), { paketId: "" });
+    expect(await judulLangkah("Pilih paket")).toBeTruthy();
+    expect(container.querySelector(".kp-kartu-paket__media .kp-seni-layanan")).not.toBeNull();
+    expect(screen.getByRole("list", { name: "Langkah pembuatan pesanan" }).textContent).toContain("Paket");
+    lanjut("Lanjut ke lokasi");
+    expect(screen.getByText(PESAN_PILIH_PAKET)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Pilih paket Paket MCU dasar di Klinik Sehat Sentosa" }));
+    expect(await judulLangkah("Lokasi pelaksanaan")).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("negatif: paket dari tautan yang tidak ada tetap di langkah 1 dengan pemberitahuan", async () => {
+    renderWizard(pesanan({}), { paketId: "0193a1b2-c3d4-7e5f-8a6b-000000000000" });
+    expect(await screen.findByText("Paket dari tautan tidak tersedia")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Pilih paket" })).toBeTruthy();
+  });
+
+  test("paket dari katalog membuka langkah 2; on-site wajib alamat; isian tetap saat Kembali", async () => {
+    renderWizard(pesanan({ pratinjau: () => ok(pratinjau()) }));
+    expect(await judulLangkah("Lokasi pelaksanaan")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Di kantor perusahaan (on-site)", { exact: false }));
+    lanjut("Lanjut ke peserta");
+    expect(screen.getByText("Isi alamat pelaksanaan di kantor perusahaan.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Alamat pelaksanaan", { exact: false }), { target: { value: "Jl. Contoh 1" } });
+    lanjut("Lanjut ke peserta");
+    expect(await judulLangkah("Peserta")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Kembali" }));
+    expect(await judulLangkah("Lokasi pelaksanaan")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Alamat pelaksanaan", { exact: false }).value).toBe("Jl. Contoh 1");
+  });
+
+  test("langkah 3: bawaan Semua peserta, pratinjau dari server (tersamar, penanda minimum); grup kosong tidak dapat dipilih; pilih grup memuat ulang pratinjau", async () => {
+    const pratinjauFn = vi.fn((i: IsianPratinjau) =>
+      ok(pratinjau(i.all_participants === true ? {} : { participant_count: 12, count_status: "within_range", groups: [{ corporate_participant_group_id: GRUP_A, name: "Keuangan", member_count: 12 }] })),
+    );
+    const { container } = renderWizard(pesanan({ pratinjau: pratinjauFn }));
+    await judulLangkah("Lokasi pelaksanaan");
+    lanjut("Lanjut ke peserta");
+    await screen.findByText("Budi Santoso");
+    expect(pratinjauFn).toHaveBeenLastCalledWith(expect.objectContaining({ catalog_item_id: PAKET, all_participants: true }));
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: /Semua peserta/ }).checked).toBe(true);
+    expect(screen.getAllByText("Kurang dari minimum paket").length).toBeGreaterThan(0);
+    expect(screen.getByText("b***@contoh.co.id")).toBeTruthy();
+    const kosong = screen.getByRole<HTMLInputElement>("checkbox", { name: /Magang/ });
+    expect(kosong.disabled).toBe(true);
+    expect(screen.getByText("0 peserta, tidak dapat dipilih")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Keuangan/ }));
+    await waitFor(() => {
+      expect(pratinjauFn).toHaveBeenLastCalledWith(expect.objectContaining({ participant_group_ids: [GRUP_A] }));
+    });
+    expect((await screen.findAllByText("Sesuai batas paket")).length).toBeGreaterThan(0);
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: /Semua peserta/ }).checked).toBe(false);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("negatif: melebihi maksimum tidak lanjut ke ringkasan dan tidak memanggil server", async () => {
+    const ringkas = vi.fn(() => ok(ringkasan()));
+    renderWizard(pesanan({ pratinjau: () => ok(pratinjau({ participant_count: 60, count_status: "above_maximum" })), ringkas }));
+    await judulLangkah("Lokasi pelaksanaan");
+    lanjut("Lanjut ke peserta");
+    await screen.findByText("Budi Santoso");
+    lanjut("Lanjut ke ringkasan");
+    expect(screen.getByText(PESAN_DI_ATAS_MAKSIMUM)).toBeTruthy();
+    expect(ringkas).not.toHaveBeenCalled();
+  });
+
+  test("ringkasan memakai sidik pratinjau tanpa jumlah ketik; konfirmasi wajib centang lalu ke layar pesanan dibuat; klik ganda satu permintaan", async () => {
+    const ringkas = vi.fn((isian: IsianPesanan) => ok(ringkasan({ catalog_item_id: isian.catalog_item_id })));
+    let selesai: (v: { ok: true; data: { pesanan: DetailPesanan; baru: boolean } }) => void = () => undefined;
+    const konfirmasi = vi.fn(
+      () =>
+        new Promise<{ ok: true; data: { pesanan: DetailPesanan; baru: boolean } }>((r) => {
+          selesai = r;
+        }),
+    );
+    const arahkan = vi.fn();
+    const { container } = renderWizard(pesanan({ pratinjau: () => ok(pratinjau()), ringkas, konfirmasi }), { arahkan });
+    await judulLangkah("Lokasi pelaksanaan");
+    lanjut("Lanjut ke peserta");
+    await screen.findByText("Budi Santoso");
+    lanjut("Lanjut ke ringkasan");
+    expect(await judulLangkah("Ringkasan dan konfirmasi")).toBeTruthy();
+    const kirim = ringkas.mock.calls[0]?.[0];
+    expect(kirim).toEqual({ catalog_item_id: PAKET, location_kind: "partner_site", onsite_address: null, all_participants: true, participant_set_version: SIDIK });
+    expect(kirim).not.toHaveProperty("participant_count");
+    const utama = screen.getByRole("heading", { level: 2, name: "Ringkasan dan konfirmasi" }).closest<HTMLElement>(".kp-wizard__utama") ?? document.body;
+    expect(within(utama).getByText("Rp1.221.000")).toBeTruthy();
+    expect(within(utama).getByText("Ditagih sebanyak peserta minimum")).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    const tombol = screen.getByRole("button", { name: "Konfirmasi pesanan dan terbitkan invoice" });
+    fireEvent.click(tombol);
+    expect(screen.getByText(PESAN_WAJIB_SETUJU)).toBeTruthy();
+    expect(konfirmasi).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText(TEKS_SYARAT_PEMESANAN));
+    fireEvent.click(tombol);
+    fireEvent.click(tombol);
+    expect(konfirmasi).toHaveBeenCalledTimes(1);
+    selesai({ ok: true, data: { pesanan: detail(), baru: true } });
+    await waitFor(() => {
+      expect(arahkan).toHaveBeenCalledWith(`/pesanan/${PESANAN}/dibuat`);
+    });
+  });
+
+  test("negatif: daftar peserta berubah (3131) saat konfirmasi kembali ke langkah 3 dengan pratinjau terbaru", async () => {
+    let versi = 0;
+    const pratinjauFn = vi.fn(() => {
+      versi += 1;
+      return ok(pratinjau(versi === 1 ? {} : { participant_set_version: "c".repeat(64), participant_count: 9 }));
+    });
+    renderWizard(
+      pesanan({
+        pratinjau: pratinjauFn,
+        ringkas: () => ok(ringkasan()),
+        konfirmasi: () => gagal(409, RC.pesananPesertaBerubah, "Daftar peserta berubah"),
+      }),
+    );
+    await judulLangkah("Lokasi pelaksanaan");
+    lanjut("Lanjut ke peserta");
+    await screen.findByText("Budi Santoso");
+    lanjut("Lanjut ke ringkasan");
+    await judulLangkah("Ringkasan dan konfirmasi");
+    fireEvent.click(screen.getByLabelText(TEKS_SYARAT_PEMESANAN));
+    fireEvent.click(screen.getByRole("button", { name: "Konfirmasi pesanan dan terbitkan invoice" }));
+    expect(await judulLangkah("Peserta")).toBeTruthy();
+    expect(await screen.findByText("Daftar peserta berubah")).toBeTruthy();
+    await waitFor(() => {
+      expect(pratinjauFn).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  test("negatif: ringkasan 3131 tetap di langkah 3 dan memuat pratinjau terbaru", async () => {
+    const pratinjauFn = vi.fn(() => ok(pratinjau()));
+    const ringkas = vi.fn(() => gagal(409, RC.pesananPesertaBerubah, "Daftar peserta berubah"));
+    renderWizard(pesanan({ pratinjau: pratinjauFn, ringkas }));
+    await judulLangkah("Lokasi pelaksanaan");
+    lanjut("Lanjut ke peserta");
+    await screen.findByText("Budi Santoso");
+    lanjut("Lanjut ke ringkasan");
+    expect(await screen.findByText("Daftar peserta berubah")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Peserta" })).toBeTruthy();
+    await waitFor(() => {
+      expect(pratinjauFn).toHaveBeenCalledTimes(2);
+    });
+  });
+});
+
+describe("Detail pesanan: tab Ringkasan dan Peserta", () => {
+  test("detail menampilkan tab dan pilihan peserta saat konfirmasi", async () => {
+    const { container } = render(<Detail csrfToken="c" id={PESANAN} klien={pesanan({ detail: () => ok(detail()) })} />, dalamMain);
+    expect(await screen.findByText("Grup: Keuangan")).toBeTruthy();
+    const tab = screen.getByRole("navigation", { name: "Bagian pesanan" });
+    expect(within(tab).getByRole("link", { name: "Ringkasan" }).getAttribute("aria-current")).toBe("page");
+    expect(within(tab).getByRole("link", { name: "Peserta" }).getAttribute("href")).toBe(`/pesanan/${PESANAN}/peserta`);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("tab Peserta: daftar beku tersamar berhalaman; pesanan lama tanpa daftar tampil kosong; 404 Data tidak ditemukan", async () => {
+    const peserta = vi.fn((_: string, cursor?: string) =>
+      ok({
+        items: [
+          cursor === undefined
+            ? { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b01", full_name: "Budi Santoso", email_masked: "b***@contoh.co.id", phone_masked: null, employee_number: "KRY-001" }
+            : { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b02", full_name: "Dewi Lestari", email_masked: null, phone_masked: "****2051", employee_number: null },
+        ],
+        hasMore: cursor === undefined,
+        nextCursor: cursor === undefined ? "k1" : null,
+      }),
+    );
+    const { container } = render(<PesertaPesanan csrfToken="c" id={PESANAN} klien={pesanan({ detail: () => ok(detail()), peserta })} />, dalamMain);
+    expect(await screen.findByText("Budi Santoso")).toBeTruthy();
+    expect(screen.getByText("b***@contoh.co.id")).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan lebih banyak" }));
+    expect(await screen.findByText("Dewi Lestari")).toBeTruthy();
+    expect(peserta).toHaveBeenLastCalledWith(PESANAN, "k1");
+    cleanup();
+    render(
+      <PesertaPesanan
+        csrfToken="c"
+        id={PESANAN}
+        klien={pesanan({ detail: () => ok(detail({ participant_selection: null })), peserta: () => ok({ items: [], hasMore: false, nextCursor: null }) })}
+      />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Belum ada daftar peserta")).toBeTruthy();
+    cleanup();
+    render(
+      <PesertaPesanan csrfToken="c" id={PESANAN} klien={pesanan({ detail: () => gagal(404, RC.tidakDitemukan, "x"), peserta: () => gagal(404, RC.tidakDitemukan, "x") })} />,
+      dalamMain,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeTruthy();
+    expect(screen.queryByText("Budi Santoso")).toBeNull();
+  });
+});
+
+describe("DetailPesanan: harga terkunci", () => {
+  test("rincian harga terkunci tampil dengan baris pajak terpisah; pesanan tanpa harga tidak menampilkan rincian", async () => {
+    const { unmount } = render(<Detail csrfToken="c" id={PESANAN} klien={pesanan({ detail: () => ok(detail()) })} />);
+    const tabel = await screen.findByRole("table", { name: /Harga terkunci saat konfirmasi/ });
+    expect(within(tabel).getAllByRole("row").map((r) => r.textContent)).toEqual([
+      "Harga per pesertaRp110.000",
+      "Jumlah ditagih10 orang",
+      "SubtotalRp1.100.000",
+      "Pajak PPN (11%)Rp121.000",
+      "TotalRp1.221.000",
+    ]);
+    unmount();
+    render(<Detail csrfToken="c" id={PESANAN} klien={pesanan({ detail: () => ok(detail({ price: null })) })} />);
+    await screen.findByRole("heading", { level: 2, name: "Riwayat status" });
+    expect(screen.queryByRole("heading", { name: "Rincian harga" })).toBeNull();
+  });
+});

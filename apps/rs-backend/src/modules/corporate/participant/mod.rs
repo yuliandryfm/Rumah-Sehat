@@ -5,7 +5,7 @@
 //! `/v1/corporate/participant-groups*`. Pemakaian peserta di pesanan (P4) menyusul. Hanya [`router`] yang terlihat di
 //! luar submodul.
 
-mod domain;
+pub(super) mod domain;
 mod dto;
 mod group_dto;
 mod group_http;

@@ -7,6 +7,8 @@ import { E2E } from "./lingkungan.ts";
 import { sql, uuidv7 } from "./fixture.ts";
 
 export interface PaketUji {
+  /** `catalog_item_id` (pilihan layanan rekanan). */
+  readonly idPaket: string;
   readonly namaLayanan: string;
   readonly namaRekanan: string;
   /** Harga rekanan per peserta (tidak pernah tampil di web korporat). */
@@ -56,7 +58,7 @@ export function buatPaket(o: OpsiPaket): PaketUji {
                ${String(Math.trunc(o.maks))}, now());`,
     { rekanan, jenis, penawaran, nama_rekanan: namaRekanan, nama_layanan: namaLayanan, kode: `mcu_${hex}` },
   );
-  return { namaLayanan, namaRekanan, hargaRekanan: o.hargaRekanan, min: o.min, maks: o.maks, onsite: o.onsite };
+  return { idPaket: penawaran, namaLayanan, namaRekanan, hargaRekanan: o.hargaRekanan, min: o.min, maks: o.maks, onsite: o.onsite };
 }
 
 /** Tarif PPN yang berlaku sekarang (basis poin; 1000 = 10%). Tanpa tarif, ringkasan ditolak `3122`. */

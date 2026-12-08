@@ -638,3 +638,66 @@ h1, h2, h3 { font-family: var(--f-heading); }
   .kp-side, .kp-skip { display: none; }
   .kp-app > .kp-top { position: static; }
 }
+
+/* ===== Wizard pesanan (CR-051 P4, mockup wizard yang disetujui user U-12) ===== */
+.kp-wizard__langkah { padding: var(--s4) var(--s6); }
+.kp-wizard__isi { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s6); align-items: start; }
+@media (min-width: 1200px) {
+  .kp-wizard__isi:not(.kp-wizard__isi--penuh) { grid-template-columns: minmax(0, 1fr) 320px; }
+  .kp-panel-pilihan { position: sticky; top: var(--s6); }
+}
+.kp-wizard__utama { gap: var(--s5); }
+.kp-wizard__judul { margin: 0; }
+.kp-wizard__judul:focus { outline: none; }
+.kp-wizard__judul:focus-visible { box-shadow: var(--focus-ring); border-radius: var(--r-sm); }
+.kp-wizard__kaki { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); flex-wrap: wrap; padding-top: var(--s5); border-top: 1px solid var(--c-kp-garis); }
+.kp-wizard__posisi { margin-left: auto; color: var(--c-kp-teks-sekunder); font-size: var(--t-body-sm-size); } /* K2 */
+.kp-wizard__pilihan { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.kp-wizard__legend { padding: 0; margin-bottom: var(--s2); font-weight: 700; }
+.kp-wizard__subjudul { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; font-weight: 700; }
+.kp-wizard__subjudul h3 { margin: 0; }
+.kp-grid-pilihan { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--s3); }
+.kp-pilihan-kartu { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s3) var(--s4); border: 1px solid var(--c-kp-batas); border-radius: var(--r-lg); background: var(--c-bg-surface); cursor: pointer; } /* N1 batas kontrol */
+.kp-pilihan-kartu:hover { background: var(--c-kp-hangat); }
+.kp-pilihan-kartu:focus-within { box-shadow: var(--focus-ring); }
+.kp-pilihan-kartu[data-terpilih="ya"] { border: 2px solid var(--c-primary); padding: calc(var(--s3) - 1px) calc(var(--s4) - 1px); background: var(--c-kp-hero-tengah); }
+.kp-pilihan-kartu[data-kosong="ya"] { cursor: not-allowed; background: var(--c-bg-neutral); }
+.kp-pilihan-kartu .rs-check__input { flex: none; margin-top: 2px; }
+.kp-pilihan-kartu__isi { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kp-pilihan-kartu__nama { font-weight: 700; overflow-wrap: anywhere; }
+.kp-pilihan-kartu__ket { color: var(--c-kp-teks-sekunder); font-size: var(--t-body-sm-size); } /* K2 */
+.kp-jumlah-terpilih { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s3) var(--s6); padding: var(--s4) var(--s5); border: 1px solid var(--c-kp-garis); border-radius: var(--r-lg); background: var(--c-kp-latar); }
+.kp-jumlah-terpilih__angka { margin: 0; display: flex; flex-direction: column; }
+.kp-jumlah-terpilih__angka strong { font-size: 1.75rem; line-height: 1.2; }
+.kp-jumlah-terpilih__batas { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
+.kp-jumlah-terpilih__catatan { grid-column: 1 / -1; margin: 0; color: var(--c-kp-teks-sekunder); } /* K2 */
+.kp-batang { position: relative; height: 8px; border-radius: var(--r-full); background: var(--c-kp-garis); }
+.kp-batang__isi { position: absolute; inset: 0 auto 0 0; border-radius: var(--r-full); background: var(--c-primary); }
+.kp-batang__tanda { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--c-kp-batas); }
+@media (max-width: 767px) {
+  .kp-jumlah-terpilih { grid-template-columns: minmax(0, 1fr); }
+}
+.kp-wizard__pratinjau { display: flex; flex-direction: column; gap: var(--s3); }
+.kp-chip-grup-daftar { display: inline-flex; flex-wrap: wrap; gap: var(--s1); }
+.kp-chip-grup { display: inline-block; padding: 2px var(--s2); border-radius: var(--r-full); background: var(--c-bg-neutral); color: var(--c-text-primary); font-size: var(--t-body-sm-size); }
+.kp-wizard__kaki-tabel { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; color: var(--c-kp-teks-sekunder); } /* K2 */
+.kp-panel-pilihan h2 { margin: 0; }
+.kp-panel-pilihan dl { margin: 0; display: flex; flex-direction: column; gap: var(--s4); }
+.kp-panel-pilihan dt { display: flex; align-items: center; justify-content: space-between; color: var(--c-kp-teks-sekunder); font-size: var(--t-body-sm-size); } /* K2 */
+.kp-panel-pilihan dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.kp-panel-pilihan__ubah { min-height: 32px; padding: 0 var(--s2); }
+.kp-panel-pilihan__jumlah { padding-top: var(--s4); border-top: 1px solid var(--c-kp-garis); }
+.kp-blok { display: block; margin-top: var(--s1); }
+.kp-kartu-paket__media > .kp-seni-layanan { position: relative; width: 160px; height: 120px; }
+/* Langkah 1 wizard (tinjauan FE Director P4): kelompok jenis paket mengalir berdampingan; basis sebanding jumlah kartu
+   (kartu min 300px), kelompok 3+ kartu satu baris penuh dan membungkus di dalam gridnya; ponsel satu kolom. */
+.kp-wizard__katalog { display: flex; flex-wrap: wrap; gap: var(--s5) var(--s5); }
+.kp-wizard__kelompok { flex: 1 1 300px; min-width: min(100%, 300px); gap: var(--s2); }
+.kp-wizard__kelompok[data-jumlah="2"] { flex-basis: calc(600px + var(--s5)); }
+.kp-wizard__kelompok[data-jumlah="banyak"] { flex-basis: 100%; }
+.kp-wizard__kelompok > h3 { margin: 0; }
+.kp-wizard__kelompok .kp-grid-paket { flex: 1; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+/* Kartu terpilih: batas 2px primary + tanda centang, selaras kartu grup langkah 3 (.kp-pilihan-kartu[data-terpilih]). */
+.kp-grid-paket > li[data-dipilih="ya"] { position: relative; }
+.kp-grid-paket > li[data-dipilih="ya"] .kp-kartu-paket { box-shadow: var(--e2), 0 0 0 2px var(--c-primary); }
+.kp-kartu-paket__tanda { position: absolute; top: var(--s3); right: var(--s3); z-index: 1; display: inline-flex; align-items: center; gap: var(--s1); padding: 2px var(--s2) 2px var(--s1); border-radius: var(--r-full); background: var(--c-primary); color: var(--c-on-primary); font-size: 13px; line-height: 18px; font-weight: var(--t-label-weight); box-shadow: var(--e1); }

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_order_group_snapshot\n             (id, created_by, corporate_order_id, corporate_client_id, corporate_participant_group_id, group_name)\n           SELECT s.snapshot_id, $4, $1, $2, g.id, g.name\n           FROM unnest($3::uuid[], $5::uuid[]) AS s(snapshot_id, group_id)\n           JOIN app.corporate_participant_group g\n             ON g.id = s.group_id AND g.corporate_client_id = $2 AND g.deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c629292c6a3bccb8eb771f097d0f6d480ce13d066af3e1b328025270c6b84261"
+}

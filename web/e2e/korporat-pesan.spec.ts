@@ -5,6 +5,11 @@
 // korporat-cr021.spec.ts; KEPUTUSAN-816/820), bukan oleh vitest atau scripts/verify.sh. Skenario berurutan dan berbagi
 // keadaan (dua perusahaan Aktif, dua paket katalog, satu pesanan), mode serial.
 //
+// CR-051 P4: pesanan dibuat lewat wizard empat langkah (Paket, Lokasi, Peserta, Ringkasan); jumlah peserta tidak diketik,
+// dihitung server dari grup (fixture grup dan peserta sintetis lewat SQL, lib/peserta-pesanan.ts). Negatif tambahan: grup
+// di atas maksimal paket, grup perusahaan lain (404), anggota grup bertambah di tengah wizard (3131), tab peserta pesanan
+// perusahaan lain (404).
+//
 // Fixture (lib/katalog.ts): dua rekanan Aktif dengan jenis layanan kena PPN dan harga berlaku, satu DENGAN aturan margin
 // (10%), satu TANPA (margin default 5%), serta tarif PPN berlaku, dibuat lewat SQL superuser database uji (pola
 // KEPUTUSAN-970/974/976). Akun HR dan Verifikator lewat alur yang sama dengan korporat-pemulihan.spec.ts. Kode WhatsApp
@@ -31,6 +36,7 @@ import { buatAdmin, emailAcak, passwordAcak, sql } from "./lib/fixture.ts";
 import { bulatSetengahKeAtas, buatPaket, pasangTarifPpn, rupiah, type PaketUji } from "./lib/katalog.ts";
 import { E2E } from "./lib/lingkungan.ts";
 import { akunBaru, type Akun } from "./lib/mfa.ts";
+import { buatGrupPeserta, jumlahTerpilih, pilihGrup, tambahAnggota, type GrupUji } from "./lib/peserta-pesanan.ts";
 
 test.describe.configure({ mode: "serial" });
 
@@ -88,6 +94,13 @@ let paketDefault: PaketUji;
 let halamanA: Page;
 let halamanB: Page;
 let idPesanan = "";
+/** Grup peserta sintetis (CR-051 P4): Inti 2 orang, Lain 1 orang + 1 orang Inti, Besar = maksimal paket + 1, Cadangan 1
+ * orang (ditambahkan ke Inti di tengah wizard), dan grup milik perusahaan B. */
+let grupInti: GrupUji;
+let grupLain: GrupUji;
+let grupBesar: GrupUji;
+let pesertaTambahan: GrupUji;
+let grupB: GrupUji;
 let nomorInvoice = "";
 
 /** Konteks peramban baru per aktor. `bypassCSP` hanya untuk unggah dokumen (object storage uji http, TD-190). */
@@ -162,6 +175,12 @@ test.beforeAll(async ({ browser }) => {
   halamanB = b.halaman;
   expect(hrA.email).not.toBe(hrB.email);
   expect(perusahaanA.nib).not.toBe(perusahaanB.nib);
+  grupInti = buatGrupPeserta(perusahaanA.nib, hrA.email, "Inti E2E", 2);
+  grupLain = buatGrupPeserta(perusahaanA.nib, hrA.email, "Lain E2E", 1);
+  tambahAnggota(grupLain.id, grupInti.peserta[0] ?? "");
+  grupBesar = buatGrupPeserta(perusahaanA.nib, hrA.email, "Besar E2E", paketDefault.maks + 1);
+  pesertaTambahan = buatGrupPeserta(perusahaanA.nib, hrA.email, "Cadangan E2E", 1);
+  grupB = buatGrupPeserta(perusahaanB.nib, hrB.email, "Rahasia B E2E", 2);
 });
 
 test.afterAll(async () => {
@@ -196,50 +215,107 @@ test("PS-1: katalog menampilkan dua paket dengan harga hitungan server; margin d
   await expect(barisKatalog(halamanB, paketDefault)).toContainText(rupiah(hargaDefault));
 });
 
-test("PS-2: 'Pilih paket' membuka /pesanan/baru; jumlah peserta di atas maksimal ditolak dengan pesan 'melebihi maksimal', tanpa ringkasan dan tanpa pesanan (US-1906 AC1, TD-342)", async () => {
+test("PS-2: 'Pilih paket' membuka wizard di langkah 2; grup di atas maksimal paket ditandai dan tidak dapat lanjut ke ringkasan, tanpa pesanan (US-1906 AC1a, AC1e, CR-051 U-8a)", async () => {
   await halamanA.goto(`${E2E.korporat()}/katalog`);
   await halamanA.getByRole("link", { name: `Pilih paket ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` }).click();
   await halamanA.waitForURL(/\/pesanan\/baru\?paket=/);
-  await expect(halamanA.getByRole("heading", { level: 1, name: `Pesan ${paketDefault.namaLayanan}` })).toBeVisible();
-  await halamanA.getByLabel("Jumlah peserta").fill(String(paketDefault.maks + 1));
-  await halamanA.getByRole("button", { name: "Lihat ringkasan" }).click();
-  await expect(halamanA.getByText("Jumlah peserta melebihi maksimal paket.")).toBeVisible();
-  await expect(halamanA.getByRole("heading", { level: 1, name: "Ringkasan pesanan" })).toHaveCount(0);
+  await expect(halamanA.getByRole("heading", { level: 1, name: "Buat pesanan" })).toBeVisible();
+  await expect(halamanA.getByRole("heading", { level: 2, name: "Lokasi pelaksanaan" })).toBeVisible();
+  await expect(halamanA.locator('[aria-current="step"]')).toContainText("Lokasi");
+  await expect(halamanA.getByRole("complementary", { name: "Ringkasan pesanan" })).toContainText(paketDefault.namaLayanan);
+  await halamanA.getByRole("button", { name: "Lanjut ke peserta" }).click();
+  await expect(halamanA.getByRole("heading", { level: 2, name: "Peserta" })).toBeVisible();
+  // Bawaan "Semua peserta" (U-13): semua peserta aktif perusahaan A, termasuk grup besar.
+  await expect(halamanA.getByRole("radio", { name: /Semua peserta/ })).toBeChecked();
+  const semua = grupBesar.peserta.length + grupInti.peserta.length + grupLain.peserta.length + pesertaTambahan.peserta.length;
+  await expect(jumlahTerpilih(halamanA)).toHaveText(String(semua));
+  await pilihGrup(halamanA, [grupBesar.nama]);
+  await expect(jumlahTerpilih(halamanA)).toHaveText(String(paketDefault.maks + 1));
+  await expect(halamanA.locator(".kp-jumlah-terpilih")).toContainText("Melebihi maksimum paket");
+  await halamanA.getByRole("button", { name: "Lanjut ke ringkasan" }).click();
+  await expect(halamanA.getByText("Jumlah peserta melebihi maksimum paket.", { exact: false })).toBeVisible();
+  await expect(halamanA.getByRole("heading", { level: 2, name: "Ringkasan dan konfirmasi" })).toHaveCount(0);
   const daftar = await bff(halamanA, "GET", "/v1/corporate/orders");
   expect(daftar.status).toBe(200);
   expect(daftar.teks).not.toContain(paketDefault.namaLayanan);
 });
 
-test("PS-3: lokasi on-site + jumlah peserta menghasilkan ringkasan dengan rincian harga dan baris 'Pajak PPN (10%)'; konfirmasi tanpa centang syarat ditolak di layar dengan galat (US-1906 AC1, AC3, KEPUTUSAN-168, KEPUTUSAN-1440)", async () => {
-  await halamanA.getByLabel("Jumlah peserta").fill(String(PESERTA));
+test("PS-2b: grup perusahaan lain tidak dapat dipakai: pratinjau dan ringkasan 404 tanpa nama grup atau peserta perusahaan lain; grup B tidak tampil di wizard A (US-1906 AC1c, KU-03)", async () => {
+  await expect(halamanA.getByRole("checkbox", { name: new RegExp(`^${grupB.nama}`) })).toHaveCount(0);
+  const pratinjau = await bff(halamanA, "POST", "/v1/corporate/order-participant-previews", {
+    catalog_item_id: paketDefault.idPaket,
+    participant_group_ids: [grupB.id],
+  });
+  expect(pratinjau.status).toBe(404);
+  expect(pratinjau.teks).not.toContain(grupB.nama);
+  const campur = await bff(halamanA, "POST", "/v1/corporate/order-quotes", {
+    catalog_item_id: paketDefault.idPaket,
+    location_kind: "partner_site",
+    participant_group_ids: [grupInti.id, grupB.id],
+    participant_set_version: "0".repeat(64),
+  });
+  expect(campur.status).toBe(404);
+  expect(campur.teks).not.toContain(grupB.nama);
+  // Pemilik grup tetap dapat memakainya (pembanding positif).
+  const milikB = await bff(halamanB, "POST", "/v1/corporate/order-participant-previews", {
+    catalog_item_id: paketDefault.idPaket,
+    participant_group_ids: [grupB.id],
+  });
+  expect(milikB.status).toBe(200);
+});
+
+test("PS-3: dua grup dengan satu orang yang sama dihitung sekali dengan grup asal; lokasi on-site; ringkasan tanpa centang syarat ditolak di layar (US-1906 AC1b, AC3, KEPUTUSAN-168, KEPUTUSAN-1440)", async () => {
+  await pilihGrup(halamanA, [grupInti.nama, grupLain.nama]);
+  await expect(jumlahTerpilih(halamanA)).toHaveText(String(PESERTA - 1));
+  const tabel = halamanA.getByRole("table", { name: "Pratinjau peserta pesanan" });
+  const bersama = tabel.getByRole("row").filter({ hasText: `Peserta ${grupInti.nama} 1` });
+  await expect(bersama).toContainText(grupInti.nama);
+  await expect(bersama).toContainText(grupLain.nama);
+  // Kontak tersamar (KEPUTUSAN-1422): tidak ada email lengkap peserta di halaman.
+  expect(await tabel.innerText()).not.toMatch(/e2e-[0-9a-f]{32}@/);
+  await halamanA.getByRole("button", { name: "Kembali" }).click();
   await halamanA.getByLabel(/Di kantor perusahaan/).check();
   await halamanA.getByLabel("Alamat pelaksanaan").fill("Jl. Kantor Sintetis No. 7, Jakarta");
-  await halamanA.getByRole("button", { name: "Lihat ringkasan" }).click();
-  await expect(halamanA.getByRole("heading", { level: 1, name: "Ringkasan pesanan" })).toBeVisible();
+  await halamanA.getByRole("button", { name: "Lanjut ke peserta" }).click();
+  // Isian tetap saat kembali (U-8a): dua grup masih terpilih.
+  await expect(halamanA.getByRole("checkbox", { name: new RegExp(`^${grupInti.nama}`) })).toBeChecked();
+  await expect(jumlahTerpilih(halamanA)).toHaveText(String(PESERTA - 1));
+  await halamanA.getByRole("button", { name: "Lanjut ke ringkasan" }).click();
+  await expect(halamanA.getByRole("heading", { level: 2, name: "Ringkasan dan konfirmasi" })).toBeVisible();
+  const harga = halamanA.getByRole("table", { name: "Rincian harga pesanan" });
+  await expect(harga.getByRole("row", { name: /^Jumlah ditagih/ })).toContainText(`${String(PESERTA - 1)} orang`);
+  await expect(halamanA.locator(".kp-wizard__utama").getByRole("definition").filter({ hasText: "Jl. Kantor Sintetis No. 7, Jakarta" })).toBeVisible();
+  expect(await halamanA.locator("body").innerText()).not.toMatch(/margin/i);
+  const konfirmasi = halamanA.getByRole("button", { name: TOMBOL_KONFIRMASI });
+  const syarat = halamanA.getByLabel(TEKS_SYARAT);
+  await expect(konfirmasi).toBeEnabled();
+  const url = halamanA.url();
+  await konfirmasi.click();
+  await expect(halamanA.getByText(PESAN_WAJIB_SETUJU)).toBeVisible();
+  await expect(syarat).toBeFocused();
+  await expect(syarat).toHaveAttribute("aria-invalid", "true");
+  expect(halamanA.url()).toBe(url);
+});
+
+test("PS-3b: anggota grup bertambah di tengah wizard: konfirmasi ditolak 'daftar peserta berubah' tanpa pesanan, pratinjau terbaru tampil, ringkasan baru memakai jumlah terbaru (US-1906 AC4, KEPUTUSAN-1423)", async () => {
+  tambahAnggota(grupInti.id, pesertaTambahan.peserta[0] ?? "");
+  await halamanA.getByLabel(TEKS_SYARAT).check();
+  await halamanA.getByRole("button", { name: TOMBOL_KONFIRMASI }).click();
+  await expect(halamanA.getByRole("heading", { level: 2, name: "Peserta" })).toBeVisible();
+  await expect(halamanA.getByText("Daftar peserta berubah", { exact: true })).toBeVisible();
+  await expect(jumlahTerpilih(halamanA)).toHaveText(String(PESERTA));
+  const daftar = await bff(halamanA, "GET", "/v1/corporate/orders");
+  expect(daftar.teks).not.toContain(paketDefault.namaLayanan);
+  await halamanA.getByRole("button", { name: "Lanjut ke ringkasan" }).click();
+  await expect(halamanA.getByRole("heading", { level: 2, name: "Ringkasan dan konfirmasi" })).toBeVisible();
   const tabel = halamanA.getByRole("table", { name: "Rincian harga pesanan" });
   await expect(tabel.getByRole("row", { name: /^Harga per peserta/ })).toContainText("Rp10.511");
   await expect(tabel.getByRole("row", { name: /^Jumlah ditagih/ })).toContainText("4 orang");
   await expect(tabel.getByRole("row", { name: /^Subtotal/ })).toContainText("Rp42.044");
   await expect(tabel.getByRole("row", { name: /^Pajak PPN \(10%\)/ })).toContainText("Rp4.204");
   await expect(tabel.getByRole("row", { name: /^Total/ })).toContainText("Rp46.248");
-  await expect(halamanA.getByRole("definition").filter({ hasText: "Jl. Kantor Sintetis No. 7, Jakarta" })).toBeVisible();
-  // Margin dan harga rekanan bukan baris di ringkasan (AB-13).
-  expect(await halamanA.locator("body").innerText()).not.toMatch(/margin/i);
-  // Tombol utama tidak dinonaktifkan untuk validasi (KEPUTUSAN-168, KEPUTUSAN-1440): tanpa centang, menekan konfirmasi
-  // menampilkan galat di kotak centang, memindah fokus ke sana, dan tidak membuat pesanan (URL tetap).
-  const konfirmasi = halamanA.getByRole("button", { name: TOMBOL_KONFIRMASI });
-  const syarat = halamanA.getByLabel(TEKS_SYARAT);
-  await expect(konfirmasi).toBeEnabled();
-  const urlRingkasan = halamanA.url();
-  await konfirmasi.click();
-  await expect(halamanA.getByText(PESAN_WAJIB_SETUJU)).toBeVisible();
-  await expect(syarat).toBeFocused();
-  await expect(syarat).toHaveAttribute("aria-invalid", "true");
-  expect(halamanA.url()).toBe(urlRingkasan);
-  await expect(halamanA.getByRole("heading", { level: 1, name: "Ringkasan pesanan" })).toBeVisible();
-  await syarat.check();
+  await halamanA.getByLabel(TEKS_SYARAT).check();
   await expect(halamanA.getByText(PESAN_WAJIB_SETUJU)).toHaveCount(0);
-  await expect(konfirmasi).toBeEnabled();
 });
 
 test("PS-4: konfirmasi menerbitkan pesanan berstatus Menunggu pembayaran dengan harga terkunci dan invoice IV-YYMMDD-XXXXXX berjatuh tempo 14 hari (WIB); daftar /pesanan memuatnya (US-1906 AC2, AC4, AB-81, KEPUTUSAN-1320/1322)", async () => {
@@ -296,6 +372,24 @@ test("PS-4: konfirmasi menerbitkan pesanan berstatus Menunggu pembayaran dengan 
   await expect(baris).toContainText("On-site");
 });
 
+test("PS-4c: tab Peserta pesanan menampilkan 4 peserta beku dengan kontak tersamar; perubahan data sesudah konfirmasi tidak mengubahnya (US-1906 AC2, KR-24, KR-26)", async () => {
+  await halamanA.goto(`${E2E.korporat()}/pesanan/${idPesanan}`);
+  await expect(halamanA.getByRole("navigation", { name: "Bagian pesanan" })).toBeVisible();
+  await expect(halamanA.locator("dt", { hasText: "Pilihan peserta" }).locator("xpath=following-sibling::dd[1]")).toContainText(grupInti.nama);
+  await halamanA.getByRole("navigation", { name: "Bagian pesanan" }).getByRole("link", { name: "Peserta" }).click();
+  await halamanA.waitForURL(/\/pesanan\/[0-9a-f-]{36}\/peserta$/);
+  const tabel = halamanA.getByRole("table", { name: "Peserta pesanan" });
+  await expect(tabel.locator("tbody tr")).toHaveCount(PESERTA);
+  expect(await tabel.innerText()).not.toMatch(/e2e-[0-9a-f]{32}@/);
+  sql(E2E.dbSuperuser(), `UPDATE app.corporate_participant SET full_name = 'Nama Diubah E2E', version = version + 1, updated_at = now() WHERE id = :'id'::uuid`, {
+    id: grupInti.peserta[1] ?? "",
+  });
+  await halamanA.reload();
+  await expect(tabel.locator("tbody tr")).toHaveCount(PESERTA);
+  await expect(tabel).toContainText(`Peserta ${grupInti.nama} 2`);
+  await expect(tabel).not.toContainText("Nama Diubah E2E");
+});
+
 test("PS-4b: tepat satu job email InvoiceIssued per HR aktif perusahaan, tidak ada untuk perusahaan lain; satu invoice asli per pesanan (US-1909 AC7, KEPUTUSAN-1291, TD-421)", () => {
   const idInvoice = sql(
     E2E.dbSuperuser(),
@@ -345,6 +439,12 @@ test("PS-5: HR perusahaan lain tidak dapat membuka pesanan itu: halaman 'Data ti
   const jawabanAcak = await bff(halamanB, "GET", "/v1/corporate/orders/00000000-0000-7000-8000-000000000000");
   expect(rc(r.teks)).toBeDefined();
   expect(rc(r.teks)).toBe(rc(jawabanAcak.teks));
+  // Tab peserta pesanan A dari perusahaan B: halaman dan API sama dengan pesanan yang tidak ada.
+  await halamanB.goto(`${E2E.korporat()}/pesanan/${idPesanan}/peserta`);
+  await expect(halamanB.getByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeVisible();
+  const peserta = await bff(halamanB, "GET", `/v1/corporate/orders/${idPesanan}/participants`);
+  expect(peserta.status).toBe(404);
+  expect(peserta.teks).not.toContain(grupInti.nama);
   await halamanB.goto(`${E2E.korporat()}/pesanan`);
   await expect(halamanB.getByRole("heading", { level: 2, name: "Belum ada pesanan" })).toBeVisible();
 });

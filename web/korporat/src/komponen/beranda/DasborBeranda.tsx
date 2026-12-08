@@ -14,7 +14,7 @@ import {
 import { formatAngka, formatTanggalHari, formatTanggalPendek, jamWib, jumlahPesanan, rincianPesanan, sapaan } from "../../lib/beranda/dasbor.ts";
 import { KODE_CSRF_DITOLAK } from "../../lib/hr/klien.ts";
 import { formatRupiah } from "../../lib/katalog/model.ts";
-import { labelStatusInvoice, labelStatusPesanan, rutePesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
+import { RUTE_BUAT_PESANAN, labelStatusInvoice, labelStatusPesanan, rutePesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
 import { ruteInvoice } from "../../lib/tagihan/model.ts";
 import { GalatAkses } from "../hr/GalatAkses.tsx";
 import { Ilustrasi, SeniLayanan, type JenisSeniLayanan } from "../Ilustrasi.tsx";
@@ -374,7 +374,7 @@ export function DasborBeranda({ csrfToken, klien, sekarang, arahkan }: DasborBer
           <h1 id="judul-beranda">{sapaan(jam, data?.hr.full_name)}</h1>
           <p className="kp-dasbor__kalimat">Pesan layanan kesehatan untuk karyawan, pantau invoice, dan kelola data peserta di satu tempat.</p>
           <div className="kp-dasbor__aksi">
-            <Link className="rs-btn rs-btn--primary kp-aksi-utama" href="/katalog" prefetch={false}>
+            <Link className="rs-btn rs-btn--primary kp-aksi-utama" href={RUTE_BUAT_PESANAN} prefetch={false}>
               <Icon name="add" />
               Buat pesanan
             </Link>
