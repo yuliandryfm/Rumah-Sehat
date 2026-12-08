@@ -3,7 +3,8 @@
 //! baru; membaca tabel modul Korporat dengan filter perusahaan sesi, dan nama/status akun HR lewat `identity::api`.
 //! Hanya [`router`] yang terlihat di luar submodul.
 
-mod dto;
+/// DTO status perusahaan dipakai ulang submodul `company_profile` (CR-054) supaya skema OpenAPI-nya satu.
+pub(super) mod dto;
 mod http;
 mod repo;
 mod service;

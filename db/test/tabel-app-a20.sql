@@ -5,6 +5,7 @@
 -- Bagian 6 (CR-047 Paket 5a): b2b_invoice (T), b2b_invoice_line (T), b2b_invoice_status_event (R), b2b_invoice_state (P).
 -- Bagian 7 (CR-051 P1): corporate_participant (M). Bagian 8 (CR-051 P3): corporate_participant_group (M),
 -- corporate_participant_group_member (M). Bagian 9 (CR-051 P4): corporate_order_participant (MS), corporate_order_group_snapshot (T).
+-- Bagian 10 (CR-051 P5): participant_import_batch (L).
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik (T-06/T-07/T-08) di
 -- db/test/kelas-app.sql bagian A, T-01/T-20 generik di db/test/katalog.sql. Berkas ini memeriksa struktur khusus
 -- (komentar kelas, kolom, hak tabel persis, index, FK, CHECK, trigger) dan perilaku dengan role sungguhan
@@ -1935,4 +1936,136 @@ BEGIN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-051 P4: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-051 P4: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
+
+-- 10. CR-051 P5 (migrasi 20261208200000, US-1907 AC2, AC7, AC14; KEPUTUSAN-1431, -1433; KU-05): participant_import_batch
+-- (L, catatan impor peserta yang dikonfirmasi; tanpa isi baris). Struktur, lalu perilaku dengan role sungguhan di satu
+-- transaksi yang di-ROLLBACK. Aturan kelas L generik (T-06/T-07/T-08) di db/test/kelas-app.sql.
+SELECT pg_temp.uji_nol('A20 batch impor: komentar kelas L, tanpa kolom Anonimkan/terenkripsi/isi baris, kolom persis',
+  ARRAY(SELECT x FROM (
+          SELECT format('komentar: %s', coalesce(obj_description('app.participant_import_batch'::regclass, 'pg_class'), '<tidak ada>')) AS x
+           WHERE obj_description('app.participant_import_batch'::regclass, 'pg_class')
+                 IS DISTINCT FROM 'class:L module:korporat log_category:pending_pt_24'
+          UNION ALL
+          SELECT format('kolom terlarang: %s', attname) FROM pg_attribute
+           WHERE attrelid = 'app.participant_import_batch'::regclass AND attnum > 0 AND NOT attisdropped
+             AND (col_description(attrelid, attnum) IS NOT NULL OR attname ~ '(_enc|_bidx|name|email|phone|file)')
+          UNION ALL
+          SELECT format('kolom: %s', coalesce(string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':'
+                                                       || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END, ',' ORDER BY attnum), '<kosong>'))
+            FROM pg_attribute WHERE attrelid = 'app.participant_import_batch'::regclass AND attnum > 0 AND NOT attisdropped
+          HAVING string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                            ',' ORDER BY attnum)
+                 <> 'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:nn,corporate_client_id:uuid:nn,'
+                    || 'corporate_participant_group_id:uuid:n,request_sha256:bytea:nn,row_count:integer:nn,created_count:integer:nn,'
+                    || 'matched_count:integer:nn,added_to_group_count:integer:nn,invalid_count:integer:nn,duplicate_count:integer:nn') q));
+SELECT pg_temp.uji_nol('A20 batch impor: hak persis (L: rs_app S,I; pekerja privasi DELETE + SELECT id, created_at)',
+  ARRAY(SELECT x FROM (
+          SELECT format('tabel: %s', coalesce(string_agg(CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END
+                                                        || ':' || a.privilege_type, ',' ORDER BY 1), '<kosong>')) AS x
+            FROM pg_class c, aclexplode(c.relacl) a
+           WHERE c.oid = 'app.participant_import_batch'::regclass AND a.grantee <> c.relowner
+          HAVING coalesce(string_agg(CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END
+                                     || ':' || a.privilege_type, ',' ORDER BY 1), '')
+                 <> 'rs_app:INSERT,rs_app:SELECT,rs_privacy_worker:DELETE'
+          UNION ALL
+          SELECT format('kolom: %s', coalesce(string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type || ':' || att.attname,
+                                                        ',' ORDER BY att.attname), '<kosong>'))
+            FROM pg_attribute att, aclexplode(att.attacl) a
+           WHERE att.attrelid = 'app.participant_import_batch'::regclass AND att.attnum > 0 AND att.attacl IS NOT NULL
+          HAVING coalesce(string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type || ':' || att.attname,
+                                     ',' ORDER BY att.attname), '')
+                 <> 'rs_privacy_worker:SELECT:created_at,rs_privacy_worker:SELECT:id') q));
+SELECT pg_temp.uji_nol('A20 batch impor: index persis (pk, pelayan FK perusahaan/pengunggah/grup)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.participant_import_batch', ARRAY[
+    'CREATE INDEX ix_participant_import_batch_corporate_client_id ON app.participant_import_batch USING btree (corporate_client_id)',
+    'CREATE INDEX ix_participant_import_batch_corporate_participant_group_id ON app.participant_import_batch USING btree (corporate_participant_group_id) WHERE (corporate_participant_group_id IS NOT NULL)',
+    'CREATE INDEX ix_participant_import_batch_created_by ON app.participant_import_batch USING btree (created_by)',
+    'CREATE UNIQUE INDEX pk_participant_import_batch ON app.participant_import_batch USING btree (id)'])));
+SELECT pg_temp.uji_nol('A20 batch impor: FK persis tanpa CASCADE (grup komposit + perusahaan), trigger persis',
+  ARRAY(SELECT x FROM (
+          SELECT format('FK: %s', coalesce(string_agg(c.conname || ':' || (SELECT relname FROM pg_class WHERE oid = c.confrelid) || '('
+                                || (SELECT string_agg(attname, ',' ORDER BY k.n) FROM unnest(c.conkey) WITH ORDINALITY k(a, n)
+                                      JOIN pg_attribute ON attrelid = c.conrelid AND attnum = k.a) || ')'
+                                || CASE WHEN c.confdeltype <> 'a' OR c.confupdtype <> 'a' THEN ':CASCADE?' ELSE '' END,
+                                ',' ORDER BY c.conname), '<kosong>')) AS x
+            FROM pg_constraint c WHERE c.conrelid = 'app.participant_import_batch'::regclass AND c.contype = 'f'
+          HAVING coalesce(string_agg(c.conname || ':' || (SELECT relname FROM pg_class WHERE oid = c.confrelid) || '('
+                                || (SELECT string_agg(attname, ',' ORDER BY k.n) FROM unnest(c.conkey) WITH ORDINALITY k(a, n)
+                                      JOIN pg_attribute ON attrelid = c.conrelid AND attnum = k.a) || ')'
+                                || CASE WHEN c.confdeltype <> 'a' OR c.confupdtype <> 'a' THEN ':CASCADE?' ELSE '' END,
+                                ',' ORDER BY c.conname), '')
+                 <> 'fk_participant_import_batch_corporate_client_id:corporate_client(corporate_client_id),'
+                    || 'fk_participant_import_batch_created_by:account(created_by),'
+                    || 'fk_participant_import_batch_group_id_client_id:corporate_participant_group(corporate_participant_group_id,corporate_client_id)'
+          UNION ALL
+          SELECT format('trigger: %s', coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '<kosong>')) FROM pg_trigger
+           WHERE tgrelid = 'app.participant_import_batch'::regclass AND NOT tgisinternal
+          HAVING coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '')
+                 <> 'tg_participant_import_batch_guard_delete,tg_participant_import_batch_reject_truncate,'
+                    || 'tg_participant_import_batch_reject_update,tg_participant_import_batch_server_time') q));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a2d01', 'corporate_admin', 'korporat', 'sub-a20-impor', 'a20-impor@contoh.invalid', 'active', now());
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin)
+  VALUES ('00000000-0000-7000-8000-0000000a2d02', 'PT Impor Sintetis A', '9900000001001', '9900000000001001', 'Jl. Uji A', '0210001001', 'active', 'self_registered'),
+         ('00000000-0000-7000-8000-0000000a2d03', 'PT Impor Sintetis B', '9900000001002', '9900000000001002', 'Jl. Uji B', '0210001002', 'active', 'self_registered');
+INSERT INTO app.corporate_participant_group (id, corporate_client_id, name)
+  VALUES ('00000000-0000-7000-8000-0000000a2d21', '00000000-0000-7000-8000-0000000a2d02', 'Divisi A'),
+         ('00000000-0000-7000-8000-0000000a2d22', '00000000-0000-7000-8000-0000000a2d03', 'Divisi B');
+RESET ROLE;
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat batch impor dengan grup tujuan perusahaan sendiri (waktu dari klien diabaikan)', 'rs_api',
+  'INSERT INTO app.participant_import_batch (created_at, id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (TIMESTAMPTZ ''2000-01-01 00:00:00+00'', ''00000000-0000-7000-8000-0000000a2d31'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', ''00000000-0000-7000-8000-0000000a2d21'', decode(repeat(''ab'', 32), ''hex''), 4, 1, 1, 2, 1, 1)', 1);
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat batch impor tanpa grup tujuan', 'rs_api',
+  'INSERT INTO app.participant_import_batch (id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (''00000000-0000-7000-8000-0000000a2d33'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', NULL, decode(repeat(''ab'', 32), ''hex''), 1, 1, 0, 0, 0, 0)', 1);
+SELECT pg_temp.uji_nol('A20 batch impor: created_at selalu jam server',
+  ARRAY(SELECT id::text FROM app.participant_import_batch WHERE created_at < now() - interval '1 hour'));
+SELECT pg_temp.uji_tolak('A20 NEG batch impor: grup perusahaan lain (FK komposit tenant)', 'rs_api',
+  'INSERT INTO app.participant_import_batch (id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (''00000000-0000-7000-8000-0000000a2d32'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', ''00000000-0000-7000-8000-0000000a2d22'', decode(repeat(''ab'', 32), ''hex''), 2, 1, 1, 1, 0, 0)',
+  '23503', 'fk_participant_import_batch_group_id_client_id');
+SELECT pg_temp.uji_tolak('A20 NEG batch impor: sidik bukan 32 byte', 'rs_api',
+  'INSERT INTO app.participant_import_batch (id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (''00000000-0000-7000-8000-0000000a2d32'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', ''00000000-0000-7000-8000-0000000a2d21'', decode(''ab'', ''hex''), 1, 1, 0, 1, 0, 0)',
+  '23514', 'ck_participant_import_batch_request_sha256');
+SELECT pg_temp.uji_tolak('A20 NEG batch impor: jumlah tidak menjumlah ke row_count', 'rs_api',
+  'INSERT INTO app.participant_import_batch (id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (''00000000-0000-7000-8000-0000000a2d32'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', ''00000000-0000-7000-8000-0000000a2d21'', decode(repeat(''ab'', 32), ''hex''), 5, 1, 1, 1, 1, 1)',
+  '23514', 'ck_participant_import_batch_counts_sum');
+SELECT pg_temp.uji_tolak('A20 NEG batch impor: jumlah negatif', 'rs_api',
+  'INSERT INTO app.participant_import_batch (id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (''00000000-0000-7000-8000-0000000a2d32'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', ''00000000-0000-7000-8000-0000000a2d21'', decode(repeat(''ab'', 32), ''hex''), 1, 2, 0, 1, -1, 0)',
+  '23514', 'ck_participant_import_batch_counts_nonnegative');
+SELECT pg_temp.uji_tolak('A20 NEG batch impor: tanpa baris', 'rs_api',
+  'INSERT INTO app.participant_import_batch (id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (''00000000-0000-7000-8000-0000000a2d32'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', ''00000000-0000-7000-8000-0000000a2d21'', decode(repeat(''ab'', 32), ''hex''), 0, 0, 0, 0, 0, 0)',
+  '23514', 'ck_participant_import_batch_counts_nonnegative');
+SELECT pg_temp.uji_tolak('A20 NEG batch impor: tambah grup tanpa grup tujuan', 'rs_api',
+  'INSERT INTO app.participant_import_batch (id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (''00000000-0000-7000-8000-0000000a2d32'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', NULL, decode(repeat(''ab'', 32), ''hex''), 1, 0, 1, 1, 0, 0)',
+  '23514', 'ck_participant_import_batch_added_to_group');
+SELECT pg_temp.uji_tolak('A20 NEG batch impor: tambah grup melebihi peserta sah', 'rs_api',
+  'INSERT INTO app.participant_import_batch (id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (''00000000-0000-7000-8000-0000000a2d32'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', ''00000000-0000-7000-8000-0000000a2d21'', decode(repeat(''ab'', 32), ''hex''), 2, 1, 0, 2, 1, 0)',
+  '23514', 'ck_participant_import_batch_added_to_group');
+SELECT pg_temp.uji_tolak('A20 NEG batch impor: impor tanpa perubahan', 'rs_api',
+  'INSERT INTO app.participant_import_batch (id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (''00000000-0000-7000-8000-0000000a2d32'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', ''00000000-0000-7000-8000-0000000a2d21'', decode(repeat(''ab'', 32), ''hex''), 2, 0, 1, 0, 1, 0)',
+  '23514', 'ck_participant_import_batch_has_effect');
+SELECT pg_temp.uji_tolak('A20 NEG batch impor: ID impor dipakai ulang', 'rs_api',
+  'INSERT INTO app.participant_import_batch (id, created_by, corporate_client_id, corporate_participant_group_id, request_sha256, row_count, created_count, matched_count, added_to_group_count, invalid_count, duplicate_count) VALUES (''00000000-0000-7000-8000-0000000a2d31'', ''00000000-0000-7000-8000-0000000a2d01'', ''00000000-0000-7000-8000-0000000a2d02'', ''00000000-0000-7000-8000-0000000a2d21'', decode(repeat(''ab'', 32), ''hex''), 1, 1, 0, 0, 0, 0)',
+  '23505', 'pk_participant_import_batch');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api mengubah batch impor (L: tanpa UPDATE)', 'rs_api',
+  'UPDATE app.participant_import_batch SET created_count = created_count', '42501', 'permission denied for table participant_import_batch');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api menghapus batch impor', 'rs_api',
+  'DELETE FROM app.participant_import_batch', '42501', 'permission denied for table participant_import_batch');
+-- DELETE pekerja privasi lewat penjaga retensi: perilaku generik kelas L (db/test/kelas-app.sql); tertutup sampai
+-- app.retention_policy (A6.6) dan kategori PT-24 ada.
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca jumlah batch impor', 'rs_privacy_worker_login',
+  'SELECT row_count FROM app.participant_import_batch', '42501', 'permission denied for table participant_import_batch');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca batch impor', 'rs_audit_relay_login',
+  'SELECT id FROM app.participant_import_batch', '42501', 'permission denied for table participant_import_batch');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.participant_import_batch) OR EXISTS (SELECT 1 FROM app.corporate_participant_group)
+     OR EXISTS (SELECT 1 FROM app.corporate_client) OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-051 P5: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-051 P5: tidak ada data uji tersisa (ROLLBACK)';
 END $$;

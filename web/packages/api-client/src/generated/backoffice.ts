@@ -761,7 +761,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Daftar invoice B2B semua perusahaan untuk Keuangan, terbaru dulu (TD-441): nomor, perusahaan (nama salinan saat
+         * Daftar invoice B2B semua perusahaan untuk Keuangan, terbaru dulu (TD-441), dapat disaring menurut status yang
+         *     dilihat (`status`, CR-055; mis. `overdue` untuk semua invoice lewat jatuh tempo): nomor, perusahaan (nama salinan saat
          *     terbit), paket, status UP-80 (Terbit yang melewati jatuh tempo tampil Lewat jatuh tempo), tanggal, total, dan nomor
          *     invoice yang digantikan. Tanpa NPWP, alamat, rekening, dan peserta.
          */
@@ -1063,6 +1064,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/me/decision-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Keputusan Anda sendiri per hari kalender WIB, 7 hari terakhir termasuk hari ini (Beranda staf, CR-055): verifikasi
+         *     identitas, verifikasi perusahaan, dan pemulihan akses HR (Verifikator), serta persetujuan orang kedua Keuangan
+         *     (Keuangan, Super Admin). Keputusan staf lain tidak pernah dihitung.
+         */
+        get: operations["staff_decision_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/overdue-invoice-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ringkasan invoice B2B lewat jatuh tempo semua perusahaan untuk Beranda staf (CR-055): jumlah, total, dan paling
+         *     banyak 5 invoice yang paling lama lewat (nomor, perusahaan, jatuh tempo, total, hari lewat). Lewat jatuh tempo =
+         *     belum lunas dan jatuh tempo sebelum hari ini WIB; jatuh tempo hari ini belum lewat. Daftar lengkap untuk Keuangan:
+         *     `GET /backoffice/v1/corporate-invoices?status=overdue`.
+         */
+        get: operations["overdue_invoice_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/partners": {
         parameters: {
             query?: never;
@@ -1247,6 +1291,26 @@ export interface paths {
          *     (KEPUTUSAN-1141). Nilai sama dengan yang tersimpan tidak mengubah apa pun; perubahan dicatat E-14.
          */
         put: operations["service_type_tax_treatment_set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/work-queue-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Jumlah persis item menunggu dan waktu tunggu terlama per antrean kerja yang boleh Anda lihat (Beranda staf,
+         *     CR-055). Hanya hitungan dan waktu; tanpa data pribadi.
+         */
+        get: operations["staff_work_queue_summary"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2489,6 +2553,64 @@ export interface components {
          * @enum {string}
          */
         OutcomeDto: "confirmed" | "failed";
+        /** @description Satu invoice lewat jatuh tempo di kartu Beranda staf (CR-055). Tanpa NPWP, alamat, rekening, dan peserta. */
+        OverdueInvoiceItemDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            b2b_invoice_id: string;
+            /**
+             * @description Nama badan usaha (salinan saat invoice terbit).
+             * @example PT Sinar Contoh Nusantara
+             */
+            company_legal_name: string;
+            /**
+             * Format: int64
+             * @description Hari kalender WIB sejak jatuh tempo (minimal 1; jatuh tempo hari ini belum lewat).
+             * @example 4
+             */
+            days_overdue: number;
+            /**
+             * Format: date
+             * @description Jatuh tempo (WIB), berlaku sampai akhir hari itu.
+             * @example 2026-12-04
+             */
+            due_date: string;
+            /** @example IV-261120-7K3QXP */
+            invoice_number: string;
+            /**
+             * Format: int64
+             * @example 1221000
+             */
+            total_idr: number;
+        };
+        /** @description Ringkasan invoice lewat jatuh tempo lintas perusahaan (Beranda staf Keuangan dan Super Admin, CR-055). */
+        OverdueInvoiceSummaryDto: {
+            /**
+             * Format: date
+             * @description Tanggal WIB saat ringkasan dihitung (dasar "lewat jatuh tempo").
+             * @example 2026-12-08
+             */
+            as_of_date: string;
+            /** @description Paling banyak 5 invoice, paling lama lewat jatuh tempo dulu. */
+            items: components["schemas"]["OverdueInvoiceItemDto"][];
+            /**
+             * Format: int64
+             * @description Jumlah invoice lewat jatuh tempo.
+             * @example 3
+             */
+            overdue_count: number;
+            /**
+             * Format: int64
+             * @description Jumlah total invoice lewat jatuh tempo dalam Rupiah (total tiap invoice; pembayaran sebagian belum dikurangkan,
+             *     KEPUTUSAN-1561).
+             * @example 3663000
+             */
+            overdue_total_idr: number;
+        };
+        /** @description Bentuk dokumentasi respons ringkasan invoice lewat jatuh tempo. */
+        OverdueInvoiceSummaryEnvelope: {
+            data: components["schemas"]["OverdueInvoiceSummaryDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Jenis paket korporat (DD A20 `corporate_package.package_kind`; kode sama dengan CHECK
          *     `ck_service_type_package_kind`).
@@ -3083,6 +3205,79 @@ export interface components {
          * @enum {string}
          */
         StaffChannelDto: "staff_phone" | "staff_email";
+        /** @description Keputusan satu jenis per hari. */
+        StaffDecisionSeriesDto: {
+            /**
+             * @description Jumlah keputusan per hari, sejajar dengan `dates` (7 angka).
+             * @example [
+             *       0,
+             *       3,
+             *       5,
+             *       2,
+             *       0,
+             *       0,
+             *       4
+             *     ]
+             */
+            daily_counts: number[];
+            decision_type: components["schemas"]["StaffDecisionTypeCode"];
+            /**
+             * Format: int64
+             * @description Jumlah 7 hari.
+             * @example 14
+             */
+            total: number;
+        };
+        /** @description Keputusan pemanggil sendiri, 7 hari kalender WIB terakhir termasuk hari ini (Beranda staf). */
+        StaffDecisionSummaryDto: {
+            /**
+             * @description Jumlah semua jenis per hari, sejajar dengan `dates`.
+             * @example [
+             *       0,
+             *       3,
+             *       5,
+             *       2,
+             *       0,
+             *       0,
+             *       4
+             *     ]
+             */
+            daily_totals: number[];
+            /**
+             * @description Tanggal WIB, terlama dulu; hari terakhir = hari ini.
+             * @example [
+             *       "2026-12-02",
+             *       "2026-12-03",
+             *       "2026-12-04",
+             *       "2026-12-05",
+             *       "2026-12-06",
+             *       "2026-12-07",
+             *       "2026-12-08"
+             *     ]
+             */
+            dates: string[];
+            /**
+             * @description Jenis keputusan yang dapat diambil sub-peran pemanggil, urutan tetap: verifikasi identitas, verifikasi
+             *     perusahaan, pemulihan akses HR, persetujuan Keuangan.
+             */
+            series: components["schemas"]["StaffDecisionSeriesDto"][];
+            /**
+             * Format: int64
+             * @description Jumlah semua jenis 7 hari.
+             * @example 14
+             */
+            total: number;
+        };
+        /** @description Bentuk dokumentasi respons keputusan pemanggil 7 hari. */
+        StaffDecisionSummaryEnvelope: {
+            data: components["schemas"]["StaffDecisionSummaryDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Jenis keputusan (CR-055). Setiap jenis hanya dikirim ke sub-peran yang lolos kebijakan rute keputusannya.
+         * @enum {string}
+         */
+        StaffDecisionTypeCode: "identity_verification" | "corporate_verification" | "corporate_access_recovery" | "finance_approval";
         /** @description Satu pesan di tiket menurut Layanan Pelanggan. */
         StaffMessageDto: {
             author_type: components["schemas"]["StaffAuthorDto"];
@@ -3114,6 +3309,48 @@ export interface components {
         /** @description Bentuk dokumentasi respons detail tiket untuk Layanan Pelanggan. */
         StaffTicketEnvelope: {
             data: components["schemas"]["StaffTicketDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Antrean kerja (CR-055). Setiap antrean hanya dikirim ke sub-peran yang lolos kebijakan rute daftar antreannya.
+         * @enum {string}
+         */
+        StaffWorkQueueCode: "identity_verification" | "corporate_verification" | "corporate_access_recovery_intake" | "corporate_access_recovery_approval" | "finance_approval";
+        /** @description Satu antrean kerja. */
+        StaffWorkQueueDto: {
+            /**
+             * Format: date-time
+             * @description Waktu item terlama mulai menunggu (kunci urutan daftar antreannya: waktu pengajuan untuk verifikasi identitas
+             *     dan perusahaan, waktu masuk status sekarang untuk pemulihan akses, waktu permintaan untuk persetujuan Keuangan).
+             *     Kosong bila antrean kosong.
+             * @example 2026-12-07T02:15:00Z
+             */
+            oldest_waiting_since?: string | null;
+            queue: components["schemas"]["StaffWorkQueueCode"];
+            /**
+             * Format: int64
+             * @description Jumlah persis item menunggu (tanpa batas halaman).
+             * @example 12
+             */
+            waiting_count: number;
+        };
+        /** @description Ringkasan antrean kerja pemanggil (Beranda staf). */
+        StaffWorkQueueSummaryDto: {
+            /**
+             * Format: date-time
+             * @description Waktu server saat angka dihitung (dasar lama tunggu).
+             * @example 2026-12-08T03:00:00Z
+             */
+            as_of: string;
+            /**
+             * @description Antrean yang boleh dilihat pemanggil, urutan tetap: verifikasi identitas, verifikasi perusahaan, pemulihan akses
+             *     (tahap Layanan Pelanggan, tahap Verifikator), persetujuan Keuangan.
+             */
+            queues: components["schemas"]["StaffWorkQueueDto"][];
+        };
+        /** @description Bentuk dokumentasi respons ringkasan antrean kerja. */
+        StaffWorkQueueSummaryEnvelope: {
+            data: components["schemas"]["StaffWorkQueueSummaryDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Hasil perubahan status. */
@@ -7096,10 +7333,15 @@ export interface operations {
     corporate_invoice_list_backoffice: {
         parameters: {
             query?: {
-                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). Pakai saringan `status` yang sama di setiap halaman. */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */
                 limit?: number;
+                /**
+                 * @description Hanya invoice berstatus ini menurut tampilan (Terbit yang melewati jatuh tempo dihitung `overdue`). Kosong =
+                 *     semua status.
+                 */
+                status?: "issued" | "paid" | "overdue" | "cancelled";
             };
             header?: never;
             path?: never;
@@ -7134,7 +7376,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Parameter tidak valid (cursor atau limit). */
+            /** @description Parameter tidak valid (cursor, limit, atau status). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8266,6 +8508,100 @@ export interface operations {
             };
         };
     };
+    staff_decision_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Keputusan pemanggil 7 hari. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffDecisionSummaryEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator, Keuangan, atau Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    overdue_invoice_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ringkasan invoice lewat jatuh tempo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverdueInvoiceSummaryEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     partner_list: {
         parameters: {
             query?: never;
@@ -9212,6 +9548,53 @@ export interface operations {
             };
             /** @description Nilai bukan `taxable` atau `exempt`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    staff_work_queue_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Antrean kerja pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffWorkQueueSummaryEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator, Layanan Pelanggan, Keuangan, atau Super Admin. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

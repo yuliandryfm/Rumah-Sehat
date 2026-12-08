@@ -4987,13 +4987,13 @@
         "tags": [
           "corporate-invoices"
         ],
-        "summary": "Daftar invoice B2B semua perusahaan untuk Keuangan, terbaru dulu (TD-441): nomor, perusahaan (nama salinan saat\nterbit), paket, status UP-80 (Terbit yang melewati jatuh tempo tampil Lewat jatuh tempo), tanggal, total, dan nomor\ninvoice yang digantikan. Tanpa NPWP, alamat, rekening, dan peserta.",
+        "summary": "Daftar invoice B2B semua perusahaan untuk Keuangan, terbaru dulu (TD-441), dapat disaring menurut status yang\ndilihat (`status`, CR-055; mis. `overdue` untuk semua invoice lewat jatuh tempo): nomor, perusahaan (nama salinan saat\nterbit), paket, status UP-80 (Terbit yang melewati jatuh tempo tampil Lewat jatuh tempo), tanggal, total, dan nomor\ninvoice yang digantikan. Tanpa NPWP, alamat, rekening, dan peserta.",
         "operationId": "corporate_invoice_list_backoffice",
         "parameters": [
           {
             "name": "cursor",
             "in": "query",
-            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque). Pakai saringan `status` yang sama di setiap halaman.",
             "required": false,
             "schema": {
               "type": "string"
@@ -5009,6 +5009,22 @@
               "format": "int64",
               "maximum": 100,
               "minimum": 1
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Hanya invoice berstatus ini menurut tampilan (Terbit yang melewati jatuh tempo dihitung `overdue`). Kosong =\nsemua status.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Saringan status daftar invoice Keuangan (status yang dilihat pengguna, UP-80).",
+              "enum": [
+                "issued",
+                "paid",
+                "overdue",
+                "cancelled"
+              ]
             }
           }
         ],
@@ -5044,7 +5060,7 @@
             }
           },
           "422": {
-            "description": "Parameter tidak valid (cursor atau limit).",
+            "description": "Parameter tidak valid (cursor, limit, atau status).",
             "content": {
               "application/json": {
                 "schema": {
@@ -6541,6 +6557,118 @@
         ]
       }
     },
+    "/backoffice/v1/me/decision-summary": {
+      "get": {
+        "tags": [
+          "staff-home"
+        ],
+        "summary": "Keputusan Anda sendiri per hari kalender WIB, 7 hari terakhir termasuk hari ini (Beranda staf, CR-055): verifikasi\nidentitas, verifikasi perusahaan, dan pemulihan akses HR (Verifikator), serta persetujuan orang kedua Keuangan\n(Keuangan, Super Admin). Keputusan staf lain tidak pernah dihitung.",
+        "operationId": "staff_decision_summary",
+        "responses": {
+          "200": {
+            "description": "Keputusan pemanggil 7 hari.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffDecisionSummaryEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator, Keuangan, atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/overdue-invoice-summary": {
+      "get": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "Ringkasan invoice B2B lewat jatuh tempo semua perusahaan untuk Beranda staf (CR-055): jumlah, total, dan paling\nbanyak 5 invoice yang paling lama lewat (nomor, perusahaan, jatuh tempo, total, hari lewat). Lewat jatuh tempo =\nbelum lunas dan jatuh tempo sebelum hari ini WIB; jatuh tempo hari ini belum lewat. Daftar lengkap untuk Keuangan:\n`GET /backoffice/v1/corporate-invoices?status=overdue`.",
+        "operationId": "overdue_invoice_summary",
+        "responses": {
+          "200": {
+            "description": "Ringkasan invoice lewat jatuh tempo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverdueInvoiceSummaryEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/partners": {
       "get": {
         "tags": [
@@ -7745,6 +7873,62 @@
           },
           "422": {
             "description": "Nilai bukan `taxable` atau `exempt`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/work-queue-summary": {
+      "get": {
+        "tags": [
+          "staff-home"
+        ],
+        "summary": "Jumlah persis item menunggu dan waktu tunggu terlama per antrean kerja yang boleh Anda lihat (Beranda staf,\nCR-055). Hanya hitungan dan waktu; tanpa data pribadi.",
+        "operationId": "staff_work_queue_summary",
+        "responses": {
+          "200": {
+            "description": "Antrean kerja pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffWorkQueueSummaryEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator, Layanan Pelanggan, Keuangan, atau Super Admin.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10560,6 +10744,107 @@
           "failed"
         ]
       },
+      "OverdueInvoiceItemDto": {
+        "type": "object",
+        "description": "Satu invoice lewat jatuh tempo di kartu Beranda staf (CR-055). Tanpa NPWP, alamat, rekening, dan peserta.",
+        "required": [
+          "b2b_invoice_id",
+          "invoice_number",
+          "company_legal_name",
+          "due_date",
+          "total_idr",
+          "days_overdue"
+        ],
+        "properties": {
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "company_legal_name": {
+            "type": "string",
+            "description": "Nama badan usaha (salinan saat invoice terbit).",
+            "example": "PT Sinar Contoh Nusantara"
+          },
+          "days_overdue": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Hari kalender WIB sejak jatuh tempo (minimal 1; jatuh tempo hari ini belum lewat).",
+            "example": 4,
+            "minimum": 1
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Jatuh tempo (WIB), berlaku sampai akhir hari itu.",
+            "example": "2026-12-04"
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "IV-261120-7K3QXP"
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 1221000,
+            "minimum": 0
+          }
+        }
+      },
+      "OverdueInvoiceSummaryDto": {
+        "type": "object",
+        "description": "Ringkasan invoice lewat jatuh tempo lintas perusahaan (Beranda staf Keuangan dan Super Admin, CR-055).",
+        "required": [
+          "as_of_date",
+          "overdue_count",
+          "overdue_total_idr",
+          "items"
+        ],
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal WIB saat ringkasan dihitung (dasar \"lewat jatuh tempo\").",
+            "example": "2026-12-08"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverdueInvoiceItemDto"
+            },
+            "description": "Paling banyak 5 invoice, paling lama lewat jatuh tempo dulu."
+          },
+          "overdue_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah invoice lewat jatuh tempo.",
+            "example": 3,
+            "minimum": 0
+          },
+          "overdue_total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah total invoice lewat jatuh tempo dalam Rupiah (total tiap invoice; pembayaran sebagian belum dikurangkan,\nKEPUTUSAN-1561).",
+            "example": 3663000,
+            "minimum": 0
+          }
+        }
+      },
+      "OverdueInvoiceSummaryEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons ringkasan invoice lewat jatuh tempo.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/OverdueInvoiceSummaryDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "PackageKind": {
         "type": "string",
         "description": "Jenis paket korporat (DD A20 `corporate_package.package_kind`; kode sama dengan CHECK\n`ck_service_type_package_kind`).",
@@ -12070,6 +12355,135 @@
           "staff_email"
         ]
       },
+      "StaffDecisionSeriesDto": {
+        "type": "object",
+        "description": "Keputusan satu jenis per hari.",
+        "required": [
+          "decision_type",
+          "daily_counts",
+          "total"
+        ],
+        "properties": {
+          "daily_counts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Jumlah keputusan per hari, sejajar dengan `dates` (7 angka).",
+            "example": [
+              0,
+              3,
+              5,
+              2,
+              0,
+              0,
+              4
+            ],
+            "maxItems": 7,
+            "minItems": 7
+          },
+          "decision_type": {
+            "$ref": "#/components/schemas/StaffDecisionTypeCode"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah 7 hari.",
+            "example": 14,
+            "minimum": 0
+          }
+        }
+      },
+      "StaffDecisionSummaryDto": {
+        "type": "object",
+        "description": "Keputusan pemanggil sendiri, 7 hari kalender WIB terakhir termasuk hari ini (Beranda staf).",
+        "required": [
+          "dates",
+          "daily_totals",
+          "total",
+          "series"
+        ],
+        "properties": {
+          "daily_totals": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Jumlah semua jenis per hari, sejajar dengan `dates`.",
+            "example": [
+              0,
+              3,
+              5,
+              2,
+              0,
+              0,
+              4
+            ],
+            "maxItems": 7,
+            "minItems": 7
+          },
+          "dates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tanggal WIB, terlama dulu; hari terakhir = hari ini.",
+            "example": [
+              "2026-12-02",
+              "2026-12-03",
+              "2026-12-04",
+              "2026-12-05",
+              "2026-12-06",
+              "2026-12-07",
+              "2026-12-08"
+            ],
+            "maxItems": 7,
+            "minItems": 7
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffDecisionSeriesDto"
+            },
+            "description": "Jenis keputusan yang dapat diambil sub-peran pemanggil, urutan tetap: verifikasi identitas, verifikasi\nperusahaan, pemulihan akses HR, persetujuan Keuangan."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah semua jenis 7 hari.",
+            "example": 14,
+            "minimum": 0
+          }
+        }
+      },
+      "StaffDecisionSummaryEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons keputusan pemanggil 7 hari.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StaffDecisionSummaryDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "StaffDecisionTypeCode": {
+        "type": "string",
+        "description": "Jenis keputusan (CR-055). Setiap jenis hanya dikirim ke sub-peran yang lolos kebijakan rute keputusannya.",
+        "enum": [
+          "identity_verification",
+          "corporate_verification",
+          "corporate_access_recovery",
+          "finance_approval"
+        ]
+      },
       "StaffMessageDto": {
         "type": "object",
         "description": "Satu pesan di tiket menurut Layanan Pelanggan.",
@@ -12165,6 +12579,85 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/StaffTicketDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "StaffWorkQueueCode": {
+        "type": "string",
+        "description": "Antrean kerja (CR-055). Setiap antrean hanya dikirim ke sub-peran yang lolos kebijakan rute daftar antreannya.",
+        "enum": [
+          "identity_verification",
+          "corporate_verification",
+          "corporate_access_recovery_intake",
+          "corporate_access_recovery_approval",
+          "finance_approval"
+        ]
+      },
+      "StaffWorkQueueDto": {
+        "type": "object",
+        "description": "Satu antrean kerja.",
+        "required": [
+          "queue",
+          "waiting_count"
+        ],
+        "properties": {
+          "oldest_waiting_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu item terlama mulai menunggu (kunci urutan daftar antreannya: waktu pengajuan untuk verifikasi identitas\ndan perusahaan, waktu masuk status sekarang untuk pemulihan akses, waktu permintaan untuk persetujuan Keuangan).\nKosong bila antrean kosong.",
+            "example": "2026-12-07T02:15:00Z"
+          },
+          "queue": {
+            "$ref": "#/components/schemas/StaffWorkQueueCode"
+          },
+          "waiting_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah persis item menunggu (tanpa batas halaman).",
+            "example": 12,
+            "minimum": 0
+          }
+        }
+      },
+      "StaffWorkQueueSummaryDto": {
+        "type": "object",
+        "description": "Ringkasan antrean kerja pemanggil (Beranda staf).",
+        "required": [
+          "as_of",
+          "queues"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu server saat angka dihitung (dasar lama tunggu).",
+            "example": "2026-12-08T03:00:00Z"
+          },
+          "queues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffWorkQueueDto"
+            },
+            "description": "Antrean yang boleh dilihat pemanggil, urutan tetap: verifikasi identitas, verifikasi perusahaan, pemulihan akses\n(tahap Layanan Pelanggan, tahap Verifikator), persetujuan Keuangan."
+          }
+        }
+      },
+      "StaffWorkQueueSummaryEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons ringkasan antrean kerja.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StaffWorkQueueSummaryDto"
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
@@ -12737,6 +13230,10 @@
     {
       "name": "session",
       "description": "Profil sesi admin untuk menu sesuai sub-peran (TD-89)"
+    },
+    {
+      "name": "staff-home",
+      "description": "Beranda staf: angka antrean kerja dan keputusan Anda 7 hari per sub-peran (CR-055)"
     }
   ]
 }

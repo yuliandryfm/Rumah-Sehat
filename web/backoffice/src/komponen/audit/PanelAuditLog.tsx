@@ -17,6 +17,7 @@ import {
   type ItemAudit,
 } from "../../lib/audit/model.ts";
 import { LayarTanpaAksesAudit } from "./LayarTanpaAksesAudit.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface PanelAuditLogProps {
   readonly csrfToken: string;
@@ -327,13 +328,16 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
   };
 
   return (
-    <>
-      <h1 id={judulId}>Audit log</h1>
-      <p className="bo-bantu">
-        Hanya baca, urut dari event terbaru. Semua waktu dalam WIB dan nilai sensitif termasking. Event dari aksi yang baru
-        terjadi dapat muncul setelah beberapa saat.
-        {sinkron === null ? null : <> Event terakhir tersinkron: <strong>{formatWibDetik(sinkron)}</strong>.</>}
-      </p>
+    <Halaman
+      judul="Audit log" judulId={judulId}
+      bantu={
+        <>
+          Hanya baca, urut dari event terbaru. Semua waktu dalam WIB dan nilai sensitif termasking. Event dari aksi yang baru
+          terjadi dapat muncul setelah beberapa saat.
+          {sinkron === null ? null : <> Event terakhir tersinkron: <strong>{formatWibDetik(sinkron)}</strong>.</>}
+        </>
+      }
+    >
       <form onSubmit={cari} aria-labelledby={judulId} noValidate>
         <div className="bo-filter-baris" role="group" aria-label="Saring audit log">
           <Isian label="Dari (WIB)" type="datetime-local" nilai={isian.dari} galat={galatIsian.dari} onUbah={ubah("dari")} />
@@ -482,6 +486,6 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
           </section>
         )}
       </div>
-    </>
+    </Halaman>
   );
 }

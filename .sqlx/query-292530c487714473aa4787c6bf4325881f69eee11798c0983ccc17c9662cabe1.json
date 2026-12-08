@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_verification_decision (id, created_at, created_by, corporate_client_id, submission_round, decision, decided_by) VALUES ($1, $2, $3, $4, 1, 'approved', $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "292530c487714473aa4787c6bf4325881f69eee11798c0983ccc17c9662cabe1"
+}

@@ -14,6 +14,7 @@ import {
   type StatusTiket,
 } from "../../lib/keluhan/model.ts";
 import { LayarTanpaAksesKeluhan } from "./LayarTanpaAksesKeluhan.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface AntreanKeluhanProps {
   readonly csrfToken: string;
@@ -58,11 +59,14 @@ export function AntreanKeluhan({ csrfToken, klien }: AntreanKeluhanProps) {
   if (galat?.status === 403) return <LayarTanpaAksesKeluhan />;
 
   return (
-    <>
-      <h1>Keluhan pasien</h1>
-      <p className="bo-bantu">
-        Urut dari yang paling lama berada di statusnya. Isi keluhan hanya terlihat di halaman tiket. Semua waktu dalam WIB.
-      </p>
+    <Halaman
+      judul="Keluhan pasien"
+      bantu={
+        <>
+          Urut dari yang paling lama berada di statusnya. Isi keluhan hanya terlihat di halaman tiket. Semua waktu dalam WIB.
+        </>
+      }
+    >
       <div className="bo-filter-baris">
         <div className="rs-field bo-filter">
           <label className="rs-field__label" htmlFor={idStatus}>
@@ -136,6 +140,6 @@ export function AntreanKeluhan({ csrfToken, klien }: AntreanKeluhanProps) {
           )}
         </div>
       )}
-    </>
+    </Halaman>
   );
 }

@@ -1,7 +1,9 @@
 <#import "template.ftl" as layout>
 <#import "rs-icons.ftl" as icon>
-<#-- Halaman kode WhatsApp (autentikator rs-wa-otp-form, ADR-032 butir 3, A32-T4). Fungsional: satu isian kode, tombol
-     masuk, tombol kirim ulang (jeda 60 detik diperiksa server). Tata letak dan hitung mundur final milik A32-T8.
+<#import "rs-kode.ftl" as kode>
+<#-- Halaman kode WhatsApp (autentikator rs-wa-otp-form, ADR-032 butir 3, A32-T4). Fungsional: satu isian kode
+     berkotak per karakter (rs-kode.ftl), tombol masuk, tombol kirim ulang (jeda 60 detik diperiksa server). Tata letak
+     dan hitung mundur final milik A32-T8.
      Petunjuk nomor hanya empat digit terakhir (rsWaHint); nomor lengkap tidak pernah dikirim ke halaman.
      Satu blok umpan balik: galat (kode salah, kedaluwarsa, belum terkirim) role=alert, info (terkirim, tunggu) role=status. -->
 <@layout.registrationLayout displayMessage=false rsSplit=true; section>
@@ -15,10 +17,7 @@
         <form id="kc-rs-wa-otp-form" class="rs-form" onsubmit="login.disabled = true; return true;" action="${url.loginAction}" method="post" novalidate="novalidate">
             <div class="rs-kolom">
                 <label for="otp" class="rs-label">${msg("rsWaLabelKode")}</label>
-                <div class="rs-isian">
-                    <span class="rs-isian__ikon"><@icon.material name="lock" /></span>
-                    <input id="otp" name="otp" type="text" class="rs-input" autocomplete="one-time-code" inputmode="text" maxlength="6" autocapitalize="characters" spellcheck="false" required autofocus<#if rsGagalKode || (message?has_content && message.type == 'error')> aria-describedby="kc-rs-wa-feedback"</#if>>
-                </div>
+                <@kode.kotak galat=rsGagalKode terhubung=(rsGagalKode || (message?has_content && message.type == 'error')) />
             </div>
 
             <div id="kc-rs-wa-feedback">

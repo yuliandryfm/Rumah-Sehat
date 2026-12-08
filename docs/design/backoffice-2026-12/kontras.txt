@@ -106,6 +106,41 @@ LULUS   5.46:1 (min 3)  A4-19 cincin umur kobalt di jalurnya (non-teks)  #2448c9
 LULUS   3.60:1 (min 3)  A4-20 batang alokasi teal di jalurnya (non-teks)  #087f78 / #d6deee
 LULUS   6.70:1 (min 4.5)  A4-21 ikon Pemulihan akses HR (palet kategori)  #7a4a00 / #fff1d6
 
+# arah-4-hijau
+LULUS   6.41:1 (min 4.5)  A4H-01 teks putih di pita, titik paling terang (ujung gradien + pendar limau)  #ffffff / #1f6b4f
+LULUS   5.25:1 (min 4.5)  A4H-02 teks sekunder di pita, titik paling terang  #d6eee3 / #1f6b4f
+LULUS   5.71:1 (min 4.5)  A4H-03 teks sekunder di pita, ujung gradien + pendar daun  #d6eee3 / #0d6555
+LULUS   6.09:1 (min 4.5)  A4H-04 teks putih di tab aktif dan ubin kaca  #ffffff / #246e59
+LULUS   4.99:1 (min 4.5)  A4H-05 teks sekunder di ubin kaca  #d6eee3 / #246e59
+LULUS  12.10:1 (min 4.5)  A4H-06 label BACK OFFICE, angka tab aktif, avatar (gelap di limau)  #03271f / #c4ef6a
+LULUS   4.86:1 (min 3)  A4H-07 garis tab aktif dan titik langsung limau (non-teks)  #c4ef6a / #1f6b4f
+LULUS   4.61:1 (min 3)  A4H-08 ikon limau di ubin kaca (non-teks)  #c4ef6a / #246e59
+LULUS  13.60:1 (min 4.5)  A4H-09 teks utama di kanvas  #1a2b2e / #f3f7f5
+LULUS   5.13:1 (min 4.5)  A4H-10 teks sekunder di kanvas dan segmen  #5c6b6f / #f3f7f5
+LULUS   6.97:1 (min 4.5)  A4H-11 tautan Ganti di kotak akun halaman masuk  #065f59 / #f3f7f5
+LULUS   7.40:1 (min 4.5)  A4H-12 kepala tabel  #43554f / #f4f8f6
+LULUS  12.96:1 (min 4.5)  A4H-13 teks utama di baris terpilih  #1a2b2e / #e6f4ec
+LULUS   4.89:1 (min 4.5)  A4H-14 teks sekunder di baris terpilih  #5c6b6f / #e6f4ec
+LULUS   6.64:1 (min 4.5)  A4H-15 tautan Periksa/Lihat di baris terpilih  #065f59 / #e6f4ec
+LULUS   5.86:1 (min 3)  A4H-16 bilah kiri baris terpilih zamrud (non-teks)  #0b6a45 / #e6f4ec
+LULUS   5.25:1 (min 4.5)  A4H-17 teks sekunder di hover baris  #5c6b6f / #f5faf7
+LULUS   7.14:1 (min 4.5)  A4H-18 tautan Periksa/Lihat di hover baris  #065f59 / #f5faf7
+LULUS   5.79:1 (min 4.5)  A4H-19 chip KK, strip kartu masuk, ikon kartu antrean  #0b6a45 / #e1f4e8
+LULUS   6.64:1 (min 4.5)  A4H-20 angka segmen aktif zamrud di putih  #0b6a45 / #ffffff
+LULUS   6.64:1 (min 4.5)  A4H-21 angka langkah putih di lingkaran zamrud  #ffffff / #0b6a45
+LULUS   4.91:1 (min 3)  A4H-22 cincin umur zamrud di jalurnya (non-teks)  #0b6a45 / #cfe2d8
+LULUS   3.60:1 (min 3)  A4H-23 batang alokasi teal di jalurnya (non-teks)  #087f78 / #cfe2d8
+LULUS   6.70:1 (min 4.5)  A4H-24 ikon Pemulihan akses HR (palet kategori)  #7a4a00 / #fff1d6
+LULUS   7.11:1 (min 4.5)  A4H-25 watermark masuk: teks putih di ujung pita + watermark putih  #ffffff / #176356
+LULUS   5.82:1 (min 4.5)  A4H-26 watermark masuk: teks sekunder di ujung pita + watermark putih  #d6eee3 / #176356
+LULUS   5.60:1 (min 4.5)  A4H-27 watermark masuk: teks putih, gabungan terburuk pendar + watermark  #ffffff / #2c745a
+LULUS   4.58:1 (min 4.5)  A4H-28 watermark masuk: teks sekunder, gabungan terburuk pendar + watermark  #d6eee3 / #2c745a
+LULUS  11.97:1 (min 4.5)  A4H-29 watermark kanvas: teks utama  #1a2b2e / #dcebe9
+LULUS   4.52:1 (min 4.5)  A4H-30 watermark kanvas: teks sekunder  #5c6b6f / #dcebe9
+LULUS   6.13:1 (min 4.5)  A4H-31 watermark kanvas: tautan teal  #065f59 / #dcebe9
+LULUS   5.15:1 (min 4.5)  A4H-32 watermark kanvas: angka peringatan  #8a5300 / #dcebe9
+LULUS   5.32:1 (min 4.5)  A4H-33 watermark kanvas: tombol Tolak / teks bahaya  #b3261e / #dcebe9
+
 # bersama
 LULUS   4.86:1 (min 4.5)  S-01 teks putih di tombol utama  #ffffff / #087f78
 LULUS   7.53:1 (min 4.5)  S-02 teks putih di segmen aktif (arah 1)  #ffffff / #065f59
@@ -120,4 +155,4 @@ LULUS  12.93:1 (min 4.5)  S-10 chip/badge netral  #1a2b2e / #eef1f0
 LULUS  13.45:1 (min 4.5)  S-11 teks di kotak cek (peringatan)  #1a2b2e / #fff4db
 LULUS   3.63:1 (min 3)  S-12 batas isian (non-teks)  #7a898c / #ffffff
 
-112 pasangan, 0 gagal
+145 pasangan, 0 gagal

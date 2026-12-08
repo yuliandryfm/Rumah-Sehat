@@ -652,6 +652,149 @@ body.rs-korporat--masuk {
   }
 }
 
+/* ---------------------------------------------------------------- isian kode WhatsApp berkotak (rs-kode.ftl) */
+/* Tanpa skrip: isian biasa di atas (kotak disembunyikan). Dengan js/rsKodeKotak.js (kelas rs-kode--aktif): satu isian
+   sungguhan menjadi lapisan transparan di atas deretan kotak dekoratif, sehingga tempel, isi otomatis one-time-code,
+   dan pembaca layar tetap memakai isian itu. Batas kotak memakai --k-outline (>= 3:1, WCAG 1.4.11), bukan
+   outline-variant isian lain (TD-80), karena kotak adalah satu-satunya penanda letak isian. */
+.rs-kode__isian {
+  text-transform: uppercase;
+}
+
+.rs-kode__kotak {
+  display: none;
+}
+
+.rs-kode--aktif .rs-isian__ikon {
+  display: none;
+}
+
+.rs-kode--aktif .rs-kode__kotak {
+  display: flex;
+  gap: 8px;
+}
+
+.rs-kode--aktif .rs-kode__isian,
+.rs-kode--aktif .rs-kode__isian:focus,
+.rs-kode--aktif .rs-kode__isian:focus-visible {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: transparent;
+  /* 16 px: Safari iOS tidak memperbesar halaman saat isian terfokus. */
+  font-size: 16px;
+  letter-spacing: 0;
+  cursor: text;
+}
+
+.rs-kode--aktif .rs-kode__isian::selection {
+  background: transparent;
+  color: transparent;
+}
+
+/* Latar isi otomatis peramban tidak boleh menutupi kotak. */
+.rs-kode--aktif .rs-kode__isian:-webkit-autofill,
+.rs-kode--aktif .rs-kode__isian:-webkit-autofill:focus {
+  -webkit-text-fill-color: transparent;
+  transition: background-color 600000s 0s;
+}
+
+.rs-kode__sel {
+  box-sizing: border-box;
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 56px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--k-outline);
+  border-radius: 16px;
+  background: var(--k-surface-lowest);
+  color: var(--k-on-surface);
+  font-family: var(--k-font-judul);
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.rs-kode__sel--isi {
+  background: var(--k-primary-tint);
+  border-color: var(--k-primary);
+}
+
+.rs-kode__sel--aktif {
+  background: var(--k-surface-lowest);
+  border: 2px solid var(--k-primary);
+  box-shadow: 0 0 0 3px rgb(0 100 94 / 20%);
+}
+
+/* Kursor di kotak kosong yang aktif. */
+.rs-kode__sel--aktif:not(.rs-kode__sel--isi)::after {
+  content: "";
+  width: 2px;
+  height: 26px;
+  border-radius: 1px;
+  background: var(--k-primary);
+  animation: rs-kode-kedip 1s steps(1, end) infinite;
+}
+
+@keyframes rs-kode-kedip {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Galat (kode tidak sesuai): warna ditambah teks galat role=alert di bawahnya, bukan hanya warna. */
+.rs-kode--galat .rs-kode__sel {
+  border-color: var(--k-error);
+  background: var(--k-surface-lowest);
+}
+
+.rs-kode--galat .rs-kode__sel--aktif {
+  box-shadow: 0 0 0 3px rgb(186 26 26 / 20%);
+}
+
+.rs-kode--galat .rs-kode__isian:not(:focus) {
+  border-color: var(--k-error);
+}
+
+/* sm (640 px): kotak lebih tinggi dan lebih renggang; di ponsel enam kotak muat selebar kolom tanpa memanjang. */
+@media (min-width: 640px) {
+  .rs-kode--aktif .rs-kode__kotak {
+    gap: 12px;
+  }
+
+  .rs-kode__sel {
+    height: 56px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rs-kode__sel {
+    transition: none;
+  }
+
+  .rs-kode__sel--aktif:not(.rs-kode__sel--isi)::after {
+    animation: none;
+  }
+}
+
 /* ---------------------------------------------------------------- halaman alur lain (kartu tunggal) */
 body.rs-korporat:not(.rs-korporat--masuk) .pf-v5-c-login__container {
   max-width: 480px;

@@ -58,6 +58,14 @@ pub use super::recovery_worker::{
     recovery_execution_context, recovery_round, run_recovery_worker,
 };
 pub use super::registration::{NewCorporateRegistration, RegistrationDeps};
+/// Angka antrean dan keputusan per sub-peran untuk Beranda staf backoffice (CR-055); `None` = sub-peran pemanggil tidak
+/// boleh melihat angka itu.
+pub use super::staff_home::{
+    AccessRecoveryQueueStats, StaffDecisionDayCount, StaffQueueStats,
+    access_recovery_decisions_per_day, access_recovery_queue_stats,
+    corporate_verification_decisions_per_day, corporate_verification_queue_stats,
+    finance_approval_decisions_per_day, finance_approval_queue_stats,
+};
 
 /// Satu-satunya jalur tulis status pesanan korporat (CR-047 Paket 2, ADR-008 butir 2-3, KEPUTUSAN-1164): transisi
 /// pesanan `order_id` milik `corporate_client_id` ke `to` lewat `status_flow::transition` dengan tabel transisi UP-80

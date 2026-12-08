@@ -182,6 +182,20 @@ fn event(
     .context(ctx))
 }
 
+/// E-18 pembuatan peserta berisi nama field yang terisi (tambah satu peserta dan impor, CR-051 P5).
+pub(super) fn created_event(
+    actor: Actor,
+    ctx: &AuditContext,
+    client_id: Uuid,
+    id: Uuid,
+    data: &ParticipantData,
+) -> Result<AuditEvent, CorporateError> {
+    Ok(with_fields(
+        event(EventCode::E18, CREATED_ACTION, actor, ctx, client_id, id, 1)?,
+        &filled_fields(data),
+    ))
+}
+
 fn with_fields(mut e: AuditEvent, fields: &[&'static str]) -> AuditEvent {
     for f in fields {
         e = e.change(FieldChange::changed(f));

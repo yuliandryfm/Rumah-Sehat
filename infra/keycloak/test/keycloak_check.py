@@ -1069,9 +1069,11 @@ KONTRAS_TEKS_KORPORAT = [
     ("on-surface", "surface-lowest"), ("on-surface-variant", "surface-lowest"), ("on-surface-variant", "surface-low"),
     ("outline", "surface-low"), ("primary", "surface-lowest"), ("on-primary", "primary"), ("on-primary", "primary-container"),
     ("primary-tint", "primary-container"), ("secondary", "primary-tint"), ("on-error-container", "error-container"),
-    ("primary", "surface-variant"), ("on-surface", "surface-low"),
+    ("primary", "surface-variant"), ("on-surface", "surface-low"), ("on-surface", "primary-tint"),
 ]
-KONTRAS_NONTEKS_KORPORAT = [("outline", "surface-low"), ("primary", "surface-lowest")]
+# Isian kode berkotak (rs-kode.ftl): batas kotak outline/primary/error di atas surface-lowest, teks di atas primary-tint.
+KONTRAS_NONTEKS_KORPORAT = [("outline", "surface-low"), ("primary", "surface-lowest"), ("outline", "surface-lowest"),
+                            ("error", "surface-lowest"), ("primary", "primary-tint")]
 # Batas isian dan kotak centang pada desain user memakai outline-variant (#BDC9C7): di bawah 3:1 terhadap latarnya.
 # Desain diikuti apa adanya (aturan user); selisih dicatat sebagai TD-80 untuk keputusan user. Test ini GAGAL bila
 # nilainya berubah tanpa pembaruan catatan.
@@ -3156,6 +3158,8 @@ def cek_wa_enroll(realm):
                     f"[{realm}] aktivasi: kode diminta ke otp-relay untuk nomor baru, layar tanpa nomor lengkap")
             periksa(langkah_enroll(r) == "code" and tanpa_coba_cara_lain(r),
                     f"[{realm}] R-3: halaman kode rs-wa-enroll tanpa tautan 'Coba cara lain'")
+            if realm == "korporat":
+                cek_kode_kotak(realm, r.body, galat=False, nama="aktivasi: langkah kode rs-wa-enroll")
             a = atribut(u)
             periksa(a.get("rs_wa_phone_pending") == nomor_baru and "rs_wa_phone" not in a,
                     f"[{realm}] aktivasi: nomor diketik menggantikan pending sesudah relay menerima, belum faktor")
@@ -3693,9 +3697,41 @@ def cek_halaman_wa_tema(realm):
     periksa(not url_luar(r.body), f"[{realm}] halaman kode WhatsApp tanpa URL ke domain luar", "; ".join(url_luar(r.body)[:5]))
     periksa(k.Page(r.body).form("kc-select-try-another-way-form") is None,
             f"[{realm}] tanpa kode pemulihan tersimpan: halaman kode WhatsApp tanpa tautan 'cara lain'")
+    if realm == "korporat":
+        cek_kode_kotak(realm, r.body, galat=False, nama="halaman kode WhatsApp")
     r = kirim_f2(realm, b, r, kode_f2_salah(realm, u))
     periksa(k.Page(r.body).form("kc-rs-wa-otp-form") is not None and "Kode tidak sesuai atau sudah tidak berlaku" in k.unescape(r.body),
             f"[{realm}] kode WhatsApp salah: pesan berbahasa Indonesia")
+    if realm == "korporat":
+        cek_kode_kotak(realm, r.body, galat=True, nama="halaman kode WhatsApp, kode salah")
+
+
+def panjang_kode_tema():
+    """Properti rsKodePanjang tema login korporat (jumlah kotak isian kode WhatsApp)."""
+    with open(os.path.join(RAIZ, "infra", "keycloak", "themes", "ruang-sehat-korporat", "login", "theme.properties"), encoding="utf-8") as fh:
+        nilai = [b.split("=", 1)[1].strip() for b in fh if b.startswith("rsKodePanjang=")]
+    return int(nilai[0]) if len(nilai) == 1 else None
+
+
+def cek_kode_kotak(realm, body, galat, nama):
+    """Isian kode berkotak tema korporat (owner 2026-12-08): satu isian otp sungguhan (kontrak provider tetap), kotak
+    dekoratif aria-hidden sejumlah panjang kode, skrip dari origin Keycloak; galat kode menandai aria-invalid."""
+    n = panjang_kode_tema()
+    isian = re.findall(r"<input\b[^>]*\bname=\"otp\"[^>]*>", body or "")
+    periksa(n == len(OTP_KODE) and len(isian) == 1 and 'id="otp"' in isian[0] and 'autocomplete="one-time-code"' in isian[0]
+            and f'maxlength="{n}"' in isian[0] and 'inputmode="text"' in isian[0],
+            f"[{realm}] {nama}: satu isian otp (one-time-code, maxlength = panjang kode {n}, sama dengan kode relay)", str(isian)[:300])
+    kotak = re.search(r'<div class="rs-kode__kotak" aria-hidden="true">(.*?)</div>', body or "", flags=re.S)
+    periksa(kotak is not None and kotak.group(1).count('class="rs-kode__sel"') == n and f'data-rs-kode="{n}"' in body
+            and "js/rsKodeKotak.js" in body,
+            f"[{realm}] {nama}: {n} kotak aria-hidden dan skrip rsKodeKotak.js dari origin Keycloak")
+    if galat:
+        periksa(len(isian) == 1 and 'aria-invalid="true"' in isian[0] and 'aria-describedby="kc-rs-wa-feedback"' in isian[0]
+                and "rs-kode--galat" in (body or ""),
+                f"[{realm}] {nama}: isian ditandai aria-invalid, terhubung ke pesan galat, dan kotak bergaya galat")
+    else:
+        periksa(not any("aria-invalid" in i for i in isian) and "rs-kode--galat" not in (body or ""),
+                f"[{realm}] {nama}: tanpa tanda galat sebelum kode dikirim")
 
 
 def kredensial(realm, uid):

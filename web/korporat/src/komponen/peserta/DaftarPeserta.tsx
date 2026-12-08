@@ -22,7 +22,7 @@ import { inisial } from "../../lib/inisial.ts";
 import { TabPeserta } from "./TabPeserta.tsx";
 import { GRUP_TAMPIL_MAKS, useSemuaGrup } from "./useSemuaGrup.ts";
 import { buatKlienPeserta, type Gagal, type KlienPeserta, type RingkasanPeserta } from "../../lib/peserta/klien.ts";
-import { PANJANG_CARI_MAKS, RUTE_TAMBAH_PESERTA, rutePeserta, tampilNomorTersamar } from "../../lib/peserta/model.ts";
+import { PANJANG_CARI_MAKS, RUTE_IMPOR_PESERTA, RUTE_TAMBAH_PESERTA, rutePeserta, tampilNomorTersamar } from "../../lib/peserta/model.ts";
 import { KepalaHero } from "../KepalaHero.tsx";
 
 export interface DaftarPesertaProps {
@@ -174,10 +174,16 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
   if (adalahGalatAkses(galat)) return <GalatAkses galat={galat} {...(arahkan === undefined ? {} : { arahkan })} />;
 
   const tombolTambah = (
-    <Link className="rs-btn rs-btn--primary" href={RUTE_TAMBAH_PESERTA} prefetch={false}>
-      <Icon name="add" />
-      Tambah peserta
-    </Link>
+    <div className="kp-baris-aksi">
+      <Link className="rs-btn rs-btn--secondary" href={RUTE_IMPOR_PESERTA} prefetch={false}>
+        <Icon name="description" />
+        Impor dari berkas
+      </Link>
+      <Link className="rs-btn rs-btn--primary" href={RUTE_TAMBAH_PESERTA} prefetch={false}>
+        <Icon name="add" />
+        Tambah peserta
+      </Link>
+    </div>
   );
 
   const grupTersedia = semuaGrup ?? [];
@@ -351,11 +357,16 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
             title="Belum ada peserta"
             titleId="judul-peserta-kosong"
             icon="group"
-            description="Isi data karyawan sekali, lalu pakai berulang untuk pesanan layanan kesehatan."
+            description="Isi data karyawan sekali, satu per satu atau sekaligus dari berkas CSV, lalu pakai berulang untuk pesanan layanan kesehatan."
             action={
-              <Link className="rs-btn rs-btn--secondary" href={RUTE_TAMBAH_PESERTA} prefetch={false}>
-                Tambah peserta
-              </Link>
+              <div className="kp-baris-aksi kp-impor__aksi-kosong">
+                <Link className="rs-btn rs-btn--secondary" href={RUTE_IMPOR_PESERTA} prefetch={false}>
+                  Impor dari berkas CSV
+                </Link>
+                <Link className="rs-btn rs-btn--secondary" href={RUTE_TAMBAH_PESERTA} prefetch={false}>
+                  Tambah peserta
+                </Link>
+              </div>
             }
           />
         ) : null}

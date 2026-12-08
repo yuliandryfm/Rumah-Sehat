@@ -131,7 +131,8 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('bank_statement_entry_state', 'tg_bank_stmt_state_no_live_allocations'),  -- US-1910, pembalik mutasi tanpa alokasi hidup
                                              ('corporate_participant', 'tg_corporate_participant_identity_immutable'),  -- CR-051 P1, identitas dan tenant peserta tetap, hapus lunak tidak dibalik (KEPUTUSAN-1426)
                                              ('corporate_participant_group', 'tg_corporate_participant_group_identity_immutable'),  -- CR-051 P3, identitas dan tenant grup tetap, hapus lunak tidak dibalik
-                                             ('corporate_participant_group_member', 'tg_corporate_participant_group_member_identity_immutable'))));  -- CR-051 P3, grup, peserta, dan tenant keanggotaan tetap, hapus lunak tidak dibalik
+                                             ('corporate_participant_group_member', 'tg_corporate_participant_group_member_identity_immutable'),  -- CR-051 P3, grup, peserta, dan tenant keanggotaan tetap, hapus lunak tidak dibalik
+                                             ('participant_import_batch', 'tg_participant_import_batch_server_time'))));  -- CR-051 P5, jam server konfirmasi impor (acuan retensi)
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;

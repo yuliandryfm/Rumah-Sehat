@@ -779,6 +779,76 @@ pub(super) async fn pending(pool: &PgPool, limit: i64) -> Result<Vec<PendingRow>
     .await
 }
 
+/// Jumlah persis dan permintaan terlama di antrean persetujuan (Beranda staf, CR-055). Saringan dan join sama dengan
+/// [`pending`] tanpa batas tampilan, sehingga angka tidak terpotong `PENDING_LIMIT`.
+pub(super) struct PendingStatsRow {
+    pub(super) waiting: i64,
+    pub(super) oldest: Option<OffsetDateTime>,
+}
+
+pub(super) async fn pending_stats(pool: &PgPool) -> Result<PendingStatsRow, sqlx::Error> {
+    sqlx::query_as!(
+        PendingStatsRow,
+        r#"SELECT count(*)::bigint AS "waiting!", min(q.requested_at) AS oldest FROM (
+             SELECT e.created_at AS requested_at
+             FROM app.bank_statement_entry t
+             JOIN app.bank_statement_entry_state s ON s.bank_statement_entry_id = t.id
+             JOIN app.bank_statement_entry_status_event e
+               ON e.bank_statement_entry_id = t.id AND e.version = s.version
+             WHERE s.status IN ('pending_approval','reversal_pending')
+             UNION ALL
+             SELECT e.created_at
+             FROM app.b2b_payment_allocation a
+             JOIN app.b2b_payment_allocation_state s ON s.b2b_payment_allocation_id = a.id
+             JOIN app.b2b_payment_allocation_status_event e
+               ON e.b2b_payment_allocation_id = a.id AND e.version = s.version
+             JOIN app.bank_statement_entry t ON t.id = a.bank_statement_entry_id
+             JOIN app.b2b_invoice i ON i.id = a.b2b_invoice_id AND i.corporate_client_id = a.corporate_client_id
+             WHERE s.status IN ('pending_approval','reversal_pending')
+           ) q"#,
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// Satu hari dalam jendela hitungan keputusan: `day` = indeks hari sejak `from`.
+pub(super) struct DecisionDayRow {
+    pub(super) day: i32,
+    pub(super) n: i64,
+}
+
+/// Keputusan orang kedua oleh `actor` (US-1910 AC6: setujui/tolak mutasi, alokasi, dan pembalik) pada `[from, to)`,
+/// per 24 jam sejak `from` (tengah malam WIB). Keputusan = event riwayat dari status menunggu
+/// (`pending_approval`/`reversal_pending`; trigger empat mata menjamin pelakunya bukan pencatat). Dilayani
+/// `ix_bank_stmt_status_event_actor_account_id` dan `ix_b2b_pay_alloc_status_event_actor_account_id`.
+pub(super) async fn approver_decisions_per_day(
+    pool: &PgPool,
+    actor: Uuid,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+) -> Result<Vec<DecisionDayRow>, sqlx::Error> {
+    sqlx::query_as!(
+        DecisionDayRow,
+        r#"SELECT floor(extract(epoch FROM (q.created_at - $2)) / 86400)::int AS "day!",
+                  count(*)::bigint AS "n!"
+           FROM (
+             SELECT e.created_at FROM app.bank_statement_entry_status_event e
+             WHERE e.actor_account_id = $1 AND e.from_status IN ('pending_approval','reversal_pending')
+               AND e.created_at >= $2 AND e.created_at < $3
+             UNION ALL
+             SELECT e.created_at FROM app.b2b_payment_allocation_status_event e
+             WHERE e.actor_account_id = $1 AND e.from_status IN ('pending_approval','reversal_pending')
+               AND e.created_at >= $2 AND e.created_at < $3
+           ) q
+           GROUP BY 1"#,
+        actor,
+        from,
+        to,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 // ===== Invoice untuk Keuangan =====
 
 /// Jumlah pembayaran per invoice (Berlaku, menunggu) untuk daftar dan detail Keuangan.

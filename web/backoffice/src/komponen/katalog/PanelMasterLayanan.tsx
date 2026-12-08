@@ -17,6 +17,7 @@ import {
   type JenisPaket,
 } from "../../lib/katalog/model.ts";
 import { DialogAlasan } from "../cms/DialogAlasan.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface PanelMasterLayananProps {
   readonly csrfToken: string;
@@ -123,15 +124,16 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
   const belumDiizinkan = galatAksi?.status === 403 && galatAksi.kode !== KODE_CSRF_DITOLAK;
 
   return (
-    <>
-      <div className="bo-judul-baris">
-        <h1>Master jenis layanan</h1>
-      </div>
-      <p className="bo-bantu">
-        Daftar jenis layanan milik Ruang Sehat. Rekanan memilih dari daftar ini; jenis yang ditandai paket korporat
-        tampil di katalog HR perusahaan. Tanda PPN (kena atau bebas) diatur Keuangan; jenis layanan yang belum ditandai
-        belum dapat dipesan.
-      </p>
+    <Halaman
+      judul="Master jenis layanan"
+      bantu={
+        <>
+          Daftar jenis layanan milik Ruang Sehat. Rekanan memilih dari daftar ini; jenis yang ditandai paket korporat
+          tampil di katalog HR perusahaan. Tanda PPN (kena atau bebas) diatur Keuangan; jenis layanan yang belum ditandai
+          belum dapat dipesan.
+        </>
+      }
+    >
 
       {info === null ? null : <Alert variant="success" title="Berhasil">{info}</Alert>}
       {galatMuat === null ? null : <Alert variant="danger" title="Daftar tidak dapat dimuat">{galatMuat.pesan}</Alert>}
@@ -287,6 +289,6 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
           onKirim={(alasan) => void hapusSekarang(alasan)}
         />
       )}
-    </>
+    </Halaman>
   );
 }

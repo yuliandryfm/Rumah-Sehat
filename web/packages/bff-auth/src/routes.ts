@@ -47,6 +47,11 @@ export interface BffLogger {
   security(event: string, fields: Readonly<Record<string, string>>): void;
   /** Galat operasional (log aplikasi). */
   error(event: string, fields: Readonly<Record<string, string>>): void;
+  /**
+   * Informasi operasional (log aplikasi, level `info`), misalnya durasi langkah keluar `bff_logout_timing`. Opsional
+   * supaya logger buatan pemanggil yang lama tetap sah; tanpa method ini kejadian info tidak dicatat.
+   */
+  info?(event: string, fields: Readonly<Record<string, string>>): void;
 }
 
 /** Logger bawaan: satu baris JSON per kejadian ke stdout, tanpa nilai rahasia. */
@@ -62,6 +67,9 @@ export function jsonLogger(appName: string): BffLogger {
     },
     error: (event, fields) => {
       write("error", "application", event, fields);
+    },
+    info: (event, fields) => {
+      write("info", "application", event, fields);
     },
   };
 }
@@ -99,6 +107,11 @@ export interface BffRoutesOptions {
   readonly logger?: BffLogger;
   /** Pengganti `fetch` untuk panggilan ke API Rust (test). */
   readonly fetch?: typeof fetch;
+  /**
+   * Jam monoton (ms) untuk mengukur durasi langkah, bukan jam dinding. Bawaan `performance.now()`. Pengganti untuk
+   * test; batas sesi tetap memakai jam `SessionManager`.
+   */
+  readonly monotonicNow?: () => number;
 }
 
 export interface BffRoutes {
@@ -196,6 +209,7 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
   const defaultReturn = safeReturnPath(options.defaultReturnPath ?? "/", "/");
   const errorPath = safeReturnPath(options.loginErrorPath ?? "/", "/");
   const afterLogout = safeReturnPath(options.afterLogoutPath ?? "/", "/");
+  const monotonicNow = options.monotonicNow ?? ((): number => performance.now());
   let logger: BffLogger | undefined = options.logger;
 
   const fail = (code: BffCode, cid: string, cookies: readonly string[] = []): Response =>
@@ -381,47 +395,89 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
   });
 
   // --- /auth/logout ---
+  // Setiap permintaan keluar menghasilkan tepat satu baris log aplikasi `bff_logout_timing` (diagnosis keluar lambat):
+  // hasil (`outcome`) dan durasi ms tiap langkah yang dijalankan, diukur dengan jam monoton. Hanya angka, kode hasil,
+  // dan ID korelasi; tanpa token, ID sesi, token CSRF, atau subjek.
   const logout = guard("logout", async (request, core, cid) => {
-    const names = cookieNames(core.config.appName);
-    let formToken: string | undefined;
-    if ((request.headers.get("content-type") ?? "").startsWith("application/x-www-form-urlencoded")) {
+    const t0 = monotonicNow();
+    const fields: Record<string, string> = {};
+    const ms = (since: number): string => String(Math.max(0, Math.round(monotonicNow() - since)));
+    /** Menjalankan satu langkah dan mencatat durasinya (juga bila langkah itu melempar galat). */
+    const step = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+      const start = monotonicNow();
       try {
-        const raw = await readLimited(request, 4096);
-        formToken = new URLSearchParams(new TextDecoder().decode(raw ?? new Uint8Array())).get(CSRF_FORM_FIELD) ?? undefined;
-      } catch {
-        return fail(BFF_CODES.badRequest, cid);
+        return await fn();
+      } finally {
+        fields[`${name}_ms`] = ms(start);
       }
-    }
-    const r = await core.sessions.load(readCookie(request, names.session));
-    if (r.status !== "active") {
-      return redirect(afterLogout, cid, [clearCookie(names.session)]);
-    }
-    const bad = csrfOk(request, core, r.session, cid, formToken);
-    if (bad !== null) {
-      return bad;
-    }
-    const tokens = await core.sessions.tokens(r.session).catch(() => null);
-    // Sesi server diakhiri lebih dulu, apa pun hasil panggilan ke Keycloak.
-    await core.sessions.destroy(r.session.id);
-    if (tokens !== null) {
+    };
+    let logged = false;
+    const timing = (outcome: string, extra: Readonly<Record<string, string>> = {}): void => {
+      if (logged) {
+        return;
+      }
+      logged = true;
+      logger?.info?.("bff_logout_timing", { outcome, ...extra, ...fields, total_ms: ms(t0), correlation_id: cid });
+    };
+    try {
+      const names = cookieNames(core.config.appName);
+      let formToken: string | undefined;
+      if ((request.headers.get("content-type") ?? "").startsWith("application/x-www-form-urlencoded")) {
+        try {
+          const raw = await readLimited(request, 4096);
+          formToken = new URLSearchParams(new TextDecoder().decode(raw ?? new Uint8Array())).get(CSRF_FORM_FIELD) ?? undefined;
+        } catch {
+          timing("bad_request");
+          return fail(BFF_CODES.badRequest, cid);
+        }
+      }
+      const r = await step("session_load", () => core.sessions.load(readCookie(request, names.session)));
+      if (r.status !== "active") {
+        timing("no_session");
+        return redirect(afterLogout, cid, [clearCookie(names.session)]);
+      }
+      const bad = csrfOk(request, core, r.session, cid, formToken);
+      if (bad !== null) {
+        timing("csrf_rejected");
+        return bad;
+      }
+      const tokens = await step("token_read", () => core.sessions.tokens(r.session).catch(() => null));
+      // Sesi server diakhiri lebih dulu, apa pun hasil panggilan ke Keycloak.
+      await step("session_destroy", () => core.sessions.destroy(r.session.id));
+      if (tokens === null) {
+        timing("token_unreadable");
+        return redirect(afterLogout, cid, [clearCookie(names.session)]);
+      }
       let oidc: OidcClient | null = null;
+      let failedStep = "oidc_client";
       try {
-        oidc = await core.oidc();
-        await oidc.logout(tokens);
+        oidc = await step("oidc_client", () => core.oidc());
+        failedStep = "keycloak_logout";
+        const client = oidc;
+        await step("keycloak_logout", () => client.logout(tokens));
       } catch (err) {
-        logger?.security("bff_keycloak_logout_failed", {
-          reason: err instanceof OidcError ? err.kind : "unknown",
-          correlation_id: cid,
-        });
+        const kind = err instanceof OidcError ? err.kind : "unknown";
+        logger?.security("bff_keycloak_logout_failed", { reason: kind, correlation_id: cid });
         // Cadangan (review keamanan F1-T42, non-blokir a): browser diarahkan ke end_session_endpoint supaya
         // sesi SSO Keycloak tidak tertinggal di komputer bersama. Hanya `client_id`, tanpa token di URL.
         const fallbackUrl = oidc?.endSessionUrl() ?? null;
+        timing("keycloak_failed", {
+          keycloak_error: kind,
+          failed_step: failedStep,
+          fallback: fallbackUrl === null ? "none" : "end_session",
+        });
         if (fallbackUrl !== null) {
           return redirect(fallbackUrl.href, cid, [clearCookie(names.session)]);
         }
+        return redirect(afterLogout, cid, [clearCookie(names.session)]);
       }
+      timing("ok");
+      return redirect(afterLogout, cid, [clearCookie(names.session)]);
+    } catch (err) {
+      // Galat tak terduga (mis. Valkey tidak tersedia): dicatat lalu diteruskan ke `guard` (503).
+      timing("error");
+      throw err;
     }
-    return redirect(afterLogout, cid, [clearCookie(names.session)]);
   });
 
   // --- /bff/<path> ---

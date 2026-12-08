@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Card, StatTile } from "@rs/ui";
+import { Alert, Card, Icon, StatTile } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { labelStatusInvoice } from "../../lib/invoice/model.ts";
@@ -9,6 +9,7 @@ import { buatKlienMutasi, type DetailInvoice, type Gagal, type KlienMutasi } fro
 import { labelProgresBayar, labelStatusCatatan, labelStatusPesanan } from "../../lib/mutasi/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { Penanda } from "../mutasi/bersama.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface DetailInvoiceKorporatProps {
   readonly csrfToken: string;
@@ -36,13 +37,12 @@ export function DetailInvoiceKorporat({ csrfToken, invoiceId, klien }: DetailInv
 
   if (galat !== null) {
     return galat.status === 404 ? (
-      <Card>
-        <h1>Invoice tidak ditemukan</h1>
+      <Halaman judul="Invoice tidak ditemukan">
         <p>Invoice ini tidak ada atau tidak tersedia untuk akun Anda.</p>
         <Link className="rs-btn rs-btn--primary" href="/invoice-korporat" prefetch={false}>
           Kembali ke daftar invoice
         </Link>
-      </Card>
+      </Halaman>
     ) : (
       <Alert variant="danger" title="Invoice gagal dimuat">
         {galat.pesan}
@@ -54,26 +54,32 @@ export function DetailInvoiceKorporat({ csrfToken, invoiceId, klien }: DetailInv
   const jumlahTunggu = d.allocations.filter((a) => a.status === "pending_approval").length;
   const progres = labelProgresBayar(d.payment_progress);
   return (
-    <>
-      <p className="bo-remah">
-        <Link href="/invoice-korporat" prefetch={false}>
-          Invoice korporat
-        </Link>{" "}
-        / {d.invoice_number}
-      </p>
-      <div className="bo-judul-baris bo-judul-kepala">
-        <h1>{d.invoice_number}</h1>
-        <div className="bo-aksi">
-          {d.status === "issued" || d.status === "overdue" ? (
-            <Link className="rs-btn rs-btn--primary" href="/mutasi-bank" prefetch={false}>
-              Alokasikan dari mutasi
-            </Link>
-          ) : null}
-        </div>
-      </div>
-      <p className="bo-bantu">
-        {d.company_legal_name} · {d.service_name} · terbit {formatTanggal(d.issue_date)} · jatuh tempo {formatTanggal(d.due_date)}
-      </p>
+    <Halaman
+      judul={d.invoice_number}
+      remah={
+        <>
+          <Link href="/invoice-korporat" prefetch={false}>
+            Invoice korporat
+          </Link>
+          <Icon name="chevron_right" size={16} />
+          <span>{d.invoice_number}</span>
+        </>
+      }
+      {...(d.status === "issued" || d.status === "overdue"
+        ? {
+            samping: (
+              <Link className="rs-btn rs-btn--primary" href="/mutasi-bank" prefetch={false}>
+                Alokasikan dari mutasi
+              </Link>
+            ),
+          }
+        : {})}
+      bantu={
+        <>
+          {d.company_legal_name} · {d.service_name} · terbit {formatTanggal(d.issue_date)} · jatuh tempo {formatTanggal(d.due_date)}
+        </>
+      }
+    >
       <Penanda label={[labelStatusInvoice(d.status), progres]} />
       <div className="bo-ringkas bo-ringkas--4">
         <StatTile label="Total invoice" value={formatRupiah(d.total_idr)} />
@@ -140,6 +146,6 @@ export function DetailInvoiceKorporat({ csrfToken, invoiceId, klien }: DetailInv
           <p className="rs-field__hint">HR melihat status pesanan ini di Web Korporat.</p>
         </div>
       </div>
-    </>
+    </Halaman>
   );
 }

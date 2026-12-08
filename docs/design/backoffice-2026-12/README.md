@@ -1,6 +1,6 @@
 # Redesign Back Office: empat arah desain dalam dua putaran (2026-12-08)
 
-Status: **usulan desain putaran 2, belum disetujui owner**. Arah 1 dan 2 (putaran 1) **ditolak owner**; arah 3 dan 4 adalah jawabannya. Tidak ada kode produksi, token, atau tema Keycloak yang diubah.
+Status: **owner memilih arah 4, versi hijau** (Telegram 2026-12-08 05:50 UTC; lihat bagian "Arah 4 hijau (pilihan pemilik)" tepat di bawah). Arah 1 dan 2 (putaran 1) ditolak owner; arah 3 dan arah 4 biru tidak dipilih. Tidak ada kode produksi, token, atau tema Keycloak yang diubah.
 
 Permintaan owner (Telegram 2026-12-08 01:38 UTC): "saya juga mau redesign back office, mulai dari login hingga setelahnya. konsepnya mirip web korporat, tetapi haru ada yg beda biar tidak membingungkan" `[USER]`.
 
@@ -14,10 +14,11 @@ Artinya: halaman masuk sampai semua halaman sesudah masuk didesain ulang. Rasany
 | `arah-2/arah-2.html` | Mockup arah 2 "Meja kerja terang" (layar yang sama) |
 | `arah-3/arah-3.html` | Putaran 2: mockup arah 3 "Aurora" (lima layar: `#masuk`, `#beranda`, `#antrean`, `#detail`, `#mutasi`) |
 | `arah-4/arah-4.html` | Putaran 2: mockup arah 4 "Cakrawala" (layar yang sama dengan arah 3) |
-| `arah-N/0X-<layar>-desktop.png`, `-ponsel.png` | Cuplikan Playwright, lebar 1440 dan 390, halaman penuh. Arah 1–2: `01-masuk` s.d. `04-mutasi`; arah 3–4: `01-masuk`, `02-beranda`, `03-antrean`, `04-detail`, `05-mutasi` |
+| `arah-4-hijau/arah-4-hijau.html` | **Pilihan owner**: arah 4 dengan warna dominan hijau Ruang Sehat dan watermark logo (layar yang sama dengan arah 3) |
+| `arah-N/0X-<layar>-desktop.png`, `-ponsel.png` | Cuplikan Playwright, lebar 1440 dan 390, halaman penuh. Arah 1–2: `01-masuk` s.d. `04-mutasi`; arah 3, 4, dan 4 hijau: `01-masuk`, `02-beranda`, `03-antrean`, `04-detail`, `05-mutasi` |
 | `bersama.css`, `bersama.js` | Dasar mockup bersama: memuat token produksi asli `web/packages/ui/src/tokens.css`, Instrument Sans dari berkas woff2 korporat yang sama, sprite ikon, pemilih layar |
 | `cuplikan.mjs` | Pembuat cuplikan (image resmi Playwright v1.65.2 yang sama dengan `scripts/e2e-korporat.sh`, tanpa jaringan, tanpa dependensi baru) |
-| `kontras.mjs`, `kontras.txt` | Pemeriksaan kontras WCAG keempat arah: 112 pasangan, 0 gagal |
+| `kontras.mjs`, `kontras.txt` | Pemeriksaan kontras WCAG semua arah (termasuk komposit pendar dan watermark arah 4 hijau): 145 pasangan, 0 gagal |
 
 Cara membuat ulang (dari akar repo):
 
@@ -26,7 +27,7 @@ node docs/design/backoffice-2026-12/kontras.mjs
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$PWD:/w" -v "$(realpath web/node_modules/.pnpm/playwright-core@1.65.2/node_modules/playwright-core):/pw:ro" \
   -w /w mcr.microsoft.com/playwright@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5 \
-  node docs/design/backoffice-2026-12/cuplikan.mjs            # keempat arah; atau sebut foldernya, mis. arah-3 arah-4
+  node docs/design/backoffice-2026-12/cuplikan.mjs            # semua arah; atau sebut foldernya, mis. arah-4-hijau
 ```
 
 Dari worktree yang tidak punya `web/node_modules`, arahkan volume `/pw` ke `playwright-core@1.65.2` milik checkout utama (berkas yang sama, hanya baca).
@@ -38,6 +39,45 @@ Layar yang dicuplik untuk arah 1 dan 2 (arah 3 dan 4: lihat Putaran 2):
 4. Tabel keuangan Mutasi bank dengan menu peran Keuangan.
 
 Semua data sintetis: nama berakhiran "Contoh Datauji", NIK termasking `3171********0003`, email `@datauji.invalid`, perusahaan "PT ... Contoh Datauji". Label kolom, status mutasi, teks bantuan verifikasi, dan menu per sub-peran diambil dari kode yang berjalan (`PanelVerifikasi.tsx`, `DaftarMutasi.tsx`, `lib/navigasi.ts`) `[DOK]`.
+
+## Arah 4 hijau (pilihan pemilik)
+
+Keputusan owner, Telegram 2026-12-08 05:50 UTC: "Arah 4, tetapi warna dominan hijau khas Ruang Sehat. kemudian logo ruang sehat menajdi watermark juga perlu." `[USER]`
+
+Berkas: `arah-4-hijau/arah-4-hijau.html` dan sepuluh cuplikan `arah-4-hijau/0X-<layar>-{desktop,ponsel}.png` (`01-masuk`, `02-beranda`, `03-antrean`, `04-detail`, `05-mutasi`; 1440 dan 390).
+
+**Struktur sama persis dengan arah 4**: pita tab atas tanpa navigasi samping, pita bergradien dengan garis arus dan lembar putih yang menumpuk di atasnya, bilah "17 pekerjaan menunggu Anda" berbatang sebaran, kartu antrean di Beranda, layar keputusan dengan baris "Berikutnya: <nama>", halaman masuk TOTP. Markup layar tidak diubah; hanya palet dan watermark.
+
+Yang berubah dibanding arah 4:
+
+| Unsur | Arah 4 (biru) | Arah 4 hijau |
+|---|---|---|
+| Gradien pita dan halaman masuk | Kobalt #0A1638 → #11296B → #0A4366 | Hijau hutan #03271F → **zamrud jenuh #065A42** → teal merek gelap #08594B |
+| Pendar pita | Biru langit 18% kanan atas, teal 16% kiri bawah | **Limau 12%** kanan atas, hijau daun logo #2AA188 16% kiri bawah |
+| Aksen di area gelap (label BACK OFFICE, garis tab aktif, angka tab, avatar, titik langsung, garis arus) | Biru langit #7AD7FF | **Hijau limau #C4EF6A** |
+| Aksen di area terang (chip KK, strip kartu masuk, bilah baris terpilih, cincin umur, langkah aktif, grafik keputusan) | Kobalt #2448C9 / #E9EFFF | **Zamrud #0B6A45 / #E1F4E8** |
+| Kanvas, garis, kepala tabel, baris terpilih/hover | Abu kebiruan | Abu kehijauan (#F3F7F5, #DFE9E4, #F4F8F6, #E6F4EC, #F5FAF7) |
+| Bayangan | Bernada biru tua | Bernada hijau hutan |
+| Tombol utama di pita ("Catat mutasi") | Teal merek | **Putih, teks `primary-strong`** (teal nyaris menyatu dengan pita hijau); di lembar putih tetap teal |
+| Watermark | Tidak ada | **Siluet logo di kanan bawah setiap layar** (lihat di bawah) |
+
+Tombol utama tetap teal merek `--c-primary` #087F78, badge tetap nada DG §5.6, semua token dasar dipakai apa adanya. Warna baru hanya awalan `--c-bo4h-*`.
+
+**Watermark logo.** Cara yang sama dengan web korporat (`BrandWatermark` di `web/packages/ui/src/Logo.tsx`, `.rs-watermark` di `ui.css`, dipasang sekali di `web/korporat/src/app/layout.tsx`): siluet rumah + daun satu warna (jalur `JALUR_LOGO`, tanpa urat), `aria-hidden`, tidak dapat difokus, `pointer-events: none`, lebar `min(520px, 44vw)`, digeser 14% keluar tepi kanan bawah, di belakang isi, disembunyikan saat dicetak, tepat satu per layar.
+- Layar kerja (Beranda, Antrean, Detail, Mutasi): `--c-primary` dengan opasitas token produksi `--watermark-opacity` (0,1) di kanvas terang. Pita, lembar, dan kartu opak berlapis di atasnya, jadi **tabel dan panel keputusan tidak pernah tertimpa**; watermark hanya tampak di celah kanvas (kanan bawah Beranda dan Detail, tepi kanan Antrean dan Mutasi). Di ponsel kartu memenuhi lebar, jadi watermark hampir seluruhnya tertutup; ini disengaja demi keterbacaan.
+- Halaman masuk (seluruhnya pita gelap): siluet **putih** dengan opasitas `--bo4h-wm-gelap` 0,06, karena teal 10% di atas hijau gelap tidak terlihat.
+- Penyimpangan mockup: `position: absolute` terhadap layar, bukan `fixed`, supaya cuplikan halaman penuh menaruhnya di dasar halaman. Implementasi memakai komponen `BrandWatermark` yang sudah ada (`fixed`); varian putih untuk halaman masuk adalah tema Keycloak, bukan komponen React.
+
+**Penanda identitas dibanding web korporat** (keduanya hijau, jadi pembedanya harus dari bentuk dan nada, bukan hue saja):
+1. **Tata letak tab atas.** Web korporat memakai kepala + navigasi samping teal gelap menempel di tepi; Back Office tidak punya sidebar sama sekali. Ini pembeda paling kuat dan terlihat dalam sepersekian detik.
+2. **Label eksplisit "BACK OFFICE"** berupa pil limau di samping nama merek di setiap layar, ditambah strip "BACK OFFICE · STAF INTERNAL" di kartu masuk. Web korporat berlabel "Member Area HR".
+3. **Pita hijau yang lebih pekat dan lebih jenuh dengan garis arus.** Kerangka korporat teal gelap datar (#0A3431 / #0D403C, hue condong biru-hijau, tanpa gradien); pita Back Office bergradien hutan → zamrud yang hue-nya lebih hijau dan lebih jenuh, dengan garis arus limau dan pendar. Isi korporat bergradien hangat mint-peach; kanvas Back Office abu kehijauan dingin tanpa peach dan tanpa ilustrasi.
+4. **Aksen limau, bukan mint.** Korporat beraksen mint #6FD9C0 (hijau kebiruan pucat); Back Office beraksen limau #C4EF6A (hijau kekuningan) di area gelap dan zamrud #0B6A45 di area terang.
+5. Halaman masuk berbeda bentuk: korporat terbelah dengan foto tim HR; Back Office pita penuh dengan kartu tengah dan kalimat "HR perusahaan? Halaman ini bukan untuk Anda."
+
+Watermark sekarang ada di kedua aplikasi (permintaan owner), jadi tidak lagi menjadi pembeda; baris "watermark" di tabel penanda putaran 2 di bawah berlaku untuk arah 4 biru saja.
+
+**Kontras.** `kontras.mjs` kelompok `arah-4-hijau`, 33 pasangan A4H-01 s.d. A4H-33, semuanya lulus (total 145 pasangan, 0 gagal). Pendar dan watermark adalah lapisan semi-transparan, jadi skrip menghitung kompositnya sendiri dengan `campur()` dari `web/packages/ui/scripts/kontras.mjs` memakai nilai di blok `:root` mockup (`--bo4h-pendar`, `--bo4h-pendar-daun`, `--bo4h-wm-gelap`) dan `--watermark-opacity` dari `tokens.css`, bukan angka salinan tangan. Kasus terketat: teks sekunder pita di gabungan pendar limau + watermark putih 4,58:1 (A4H-28) dan teks sekunder di kanvas + watermark 4,52:1 (A4H-30). Konsekuensi: kalau `--watermark-opacity` dinaikkan, A4H-30 gagal lebih dulu; jalankan ulang skrip. Batas kontrol (`--c-border-control`) tidak diletakkan langsung di kanvas (semua isian ada di dalam kartu opak), jadi tidak diuji di atas watermark.
 
 ## Putaran 2: arah 3 "Aurora" dan arah 4 "Cakrawala"
 
@@ -146,7 +186,7 @@ Butir dari putaran 1 tetap berlaku: pintasan J/K/Enter/A/R, buka pengajuan berik
 
 ### Kontras putaran 2
 
-`kontras.txt` sekarang **112 pasangan, 0 gagal**: arah 3 35 pasangan, arah 4 21, sisanya arah 1, arah 2, dan bersama. Untuk latar bergradien, pendar, atau kaca, yang diperiksa adalah **warna komposit terburuk di bawah teks** (`--c-bo3-glow-min`, `--c-bo3-hero-min`, `--c-bo3-kaca-hero`, `--c-bo3-chip-min`, `--c-bo4-pita-min`). Warna itu dihitung dari warna dasar ditambah lapisan transparan paling pekat dan hanya dipakai untuk pemeriksaan.
+`kontras.txt` di putaran 2 **112 pasangan, 0 gagal**: arah 3 35 pasangan, arah 4 21, sisanya arah 1, arah 2, dan bersama (sejak arah 4 hijau ditambah: 145 pasangan, 0 gagal). Untuk latar bergradien, pendar, atau kaca, yang diperiksa adalah **warna komposit terburuk di bawah teks** (`--c-bo3-glow-min`, `--c-bo3-hero-min`, `--c-bo3-kaca-hero`, `--c-bo3-chip-min`, `--c-bo4-pita-min`). Warna itu dihitung dari warna dasar ditambah lapisan transparan paling pekat dan hanya dipakai untuk pemeriksaan.
 
 | Pasangan terendah | Rasio |
 |---|---|

@@ -243,6 +243,29 @@ pub(super) async fn join_groups(
     Ok(events)
 }
 
+/// E-18 tambah anggota grup `group_id` (versi `version`) dengan jumlah anggota sebelum dan sesudah (impor dengan grup
+/// tujuan, CR-051 P5).
+pub(super) fn members_added_event(
+    actor: Actor,
+    ctx: &AuditContext,
+    client_id: Uuid,
+    group_id: Uuid,
+    version: i32,
+    before: i64,
+    after: i64,
+) -> Result<AuditEvent, CorporateError> {
+    Ok(group_event(
+        EventCode::E18,
+        MEMBERS_ADDED_ACTION,
+        actor,
+        ctx,
+        client_id,
+        group_id,
+        version,
+    )?
+    .change(member_count_change(before, after)))
+}
+
 /// Daftar grup aktif perusahaan pemanggil dengan jumlah anggota, urut nama, berhalaman kursor (US-1919 AC1).
 pub(super) async fn list(
     pool: &PgPool,

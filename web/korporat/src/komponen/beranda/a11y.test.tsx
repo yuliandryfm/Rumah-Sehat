@@ -128,6 +128,6 @@ describe("Beranda dalam kerangka member area: aksesibilitas", () => {
     else await screen.findByRole("alert");
     expect(await pelanggaranA11y(container)).toEqual([]);
     expect(container.querySelectorAll("nav .kp-nonaktif")).toHaveLength(0);
-    expect(container.querySelectorAll('nav[aria-label="Menu"] a')).toHaveLength(5);
+    expect(container.querySelectorAll('nav[aria-label="Menu"] a')).toHaveLength(6); // lima menu CR-039 + Profil perusahaan (CR-054)
   });
 });

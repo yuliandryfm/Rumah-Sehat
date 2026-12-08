@@ -281,12 +281,16 @@ pub(super) async fn list_for_client(
     .await
 }
 
-/// Semua invoice lintas perusahaan untuk Keuangan (backoffice), terbaru dulu, berhalaman kursor.
+/// Semua invoice lintas perusahaan untuk Keuangan (backoffice), terbaru dulu, berhalaman kursor. `status` (CR-055)
+/// menyaring menurut status yang **dilihat** pengguna: Terbit yang jatuh temponya sebelum `today` (tanggal WIB) dibaca
+/// `overdue`, sama dengan [`super::domain::effective_status`] (KEPUTUSAN-1371); `None` = semua status.
 pub(super) async fn list_all(
     pool: &PgPool,
     after_issued_at: Option<OffsetDateTime>,
     after_id: Option<Uuid>,
     limit: i64,
+    status: Option<&str>,
+    today: Date,
 ) -> Result<Vec<InvoiceListRow>, sqlx::Error> {
     sqlx::query_as!(
         InvoiceListRow,
@@ -298,10 +302,70 @@ pub(super) async fn list_all(
            JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
            LEFT JOIN app.b2b_invoice r ON r.id = i.replaces_invoice_id AND r.corporate_client_id = i.corporate_client_id
            WHERE ($1::timestamptz IS NULL OR $2::uuid IS NULL OR (i.issued_at, i.id) < ($1, $2))
+             AND ($4::text IS NULL
+                  OR (CASE WHEN s.status = 'issued' AND i.due_date < $5 THEN 'overdue' ELSE s.status END) = $4)
            ORDER BY i.issued_at DESC, i.id DESC
            LIMIT $3"#,
         after_issued_at,
         after_id,
+        limit,
+        status,
+        today,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Ringkasan invoice lewat jatuh tempo lintas perusahaan (Beranda staf, CR-055).
+pub(super) struct OverdueTotalsRow {
+    pub(super) count: i64,
+    pub(super) total_idr: i64,
+}
+
+/// Aturan KEPUTUSAN-1561 (sama dengan Beranda HR dan `effective_status`): status tersimpan Terbit atau Lewat jatuh
+/// tempo, dan lewat bila tersimpan Lewat jatuh tempo atau `due_date < today` (tanggal WIB). Jatuh tempo hari ini
+/// belum lewat. Total tidak dikurangi alokasi pelunasan sebagian (KEPUTUSAN-1561, TD-571).
+pub(super) async fn overdue_totals(
+    pool: &PgPool,
+    today: Date,
+) -> Result<OverdueTotalsRow, sqlx::Error> {
+    sqlx::query_as!(
+        OverdueTotalsRow,
+        r#"SELECT count(*)::bigint AS "count!", COALESCE(sum(i.total_idr), 0)::bigint AS "total_idr!"
+           FROM app.b2b_invoice i
+           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
+           WHERE s.status IN ('issued', 'overdue') AND (s.status = 'overdue' OR i.due_date < $1)"#,
+        today,
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// Satu invoice lewat jatuh tempo di kartu Beranda staf. Nama perusahaan = salinan saat terbit (sama dengan daftar
+/// Keuangan); tanpa NPWP, alamat, rekening, dan peserta.
+pub(super) struct OverdueInvoiceRow {
+    pub(super) id: Uuid,
+    pub(super) invoice_number: String,
+    pub(super) company_legal_name: String,
+    pub(super) due_date: Date,
+    pub(super) total_idr: i64,
+}
+
+/// Invoice lewat jatuh tempo, paling lama lewat dulu (jatuh tempo, lalu terbit, lalu ID), paling banyak `limit`.
+pub(super) async fn overdue_invoices(
+    pool: &PgPool,
+    today: Date,
+    limit: i64,
+) -> Result<Vec<OverdueInvoiceRow>, sqlx::Error> {
+    sqlx::query_as!(
+        OverdueInvoiceRow,
+        r#"SELECT i.id, i.invoice_number, i.company_legal_name, i.due_date, i.total_idr
+           FROM app.b2b_invoice i
+           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
+           WHERE s.status IN ('issued', 'overdue') AND (s.status = 'overdue' OR i.due_date < $1)
+           ORDER BY i.due_date, i.issued_at, i.id
+           LIMIT $2"#,
+        today,
         limit,
     )
     .fetch_all(pool)

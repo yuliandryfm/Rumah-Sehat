@@ -2,7 +2,7 @@ import type { IconName } from "@rs/ui";
 
 /**
  * Menu member area HR (CR-039, keputusan user Q32 dan 5 menu "Ya", 2026-11-27): Beranda, Pesanan, Peserta,
- * Tagihan, Tim HR, dengan nama sehari-hari. Menu hanya kemudahan tampilan: otorisasi dan isolasi data
+ * Tagihan, Tim HR, dengan nama sehari-hari; ditambah Profil perusahaan (CR-054, `[USER]` 2026-12-07 03:26 UTC). Menu hanya kemudahan tampilan: otorisasi dan isolasi data
  * perusahaan tetap di API Rust (ADR-012, ADR-028), jadi menyembunyikan atau menampilkan menu bukan kontrol akses.
  * Item tanpa `href` (fitur belum ada) tampil abu-abu bertuliskan "segera hadir", bukan tautan dan tidak hilang.
  * `href` hanya boleh diisi bersama halamannya, supaya tidak ada tautan ke halaman yang belum ada.
@@ -29,6 +29,8 @@ export const MENU: readonly ItemMenu[] = [
   { label: "Tagihan", href: "/tagihan", ikon: "request_quote" },
   // Rute tetap /kelola-hr; hanya label dan judul yang berganti dari "Kelola HR".
   { label: "Tim HR", href: "/kelola-hr", ikon: "supervisor_account" },
+  // Profil perusahaan hanya baca (CR-054 paket 1, permintaan pemilik 2026-12-07); terbuka juga untuk perusahaan belum Aktif.
+  { label: "Profil perusahaan", href: "/profil-perusahaan", ikon: "domain" },
 ];
 
 /** Teks pengganti tautan pada item yang belum ada. */
@@ -77,6 +79,8 @@ export function jejakHalaman(jalur: string): readonly ButirJejak[] {
       return [];
     }
     if (b === "tambah" && s.length === 2) return [PESERTA, sekarang("Tambah peserta")];
+    // Impor peserta dari berkas CSV (CR-051 P5, US-1907).
+    if (b === "impor" && s.length === 2) return [PESERTA, sekarang("Impor peserta")];
     if (s.length === 2) return [PESERTA, sekarang("Detail peserta")];
     return [];
   }
@@ -85,6 +89,7 @@ export function jejakHalaman(jalur: string): readonly ButirJejak[] {
     if (s.length === 2) return [TAGIHAN, sekarang("Detail invoice")];
     return [];
   }
+  if (a === "profil-perusahaan" && s.length === 1) return [sekarang("Profil perusahaan")];
   if (a === "kelola-hr") {
     if (s.length === 1) return [sekarang("Tim HR")];
     if (b === "pemulihan-akses" && s.length === 2) return [TIM_HR, sekarang("Permintaan pemulihan rekan")];

@@ -148,8 +148,8 @@ describe("DaftarPeserta (US-1918 AC1-AC2)", () => {
     expect(tautan.hasAttribute("data-row-link")).toBe(true);
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["Peserta"]);
     expect(screen.getByRole("link", { name: "Tambah peserta" }).getAttribute("href")).toBe("/peserta/tambah");
-    // Impor menyusul di P5 (TD-520): belum ada tombol atau kolomnya.
-    expect(document.body.textContent).not.toMatch(/Impor/);
+    // Impor CSV (CR-051 P5, US-1907): tautan di kepala halaman.
+    expect(screen.getByRole("link", { name: "Impor dari berkas" }).getAttribute("href")).toBe("/peserta/impor");
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 
@@ -157,6 +157,7 @@ describe("DaftarPeserta (US-1918 AC1-AC2)", () => {
     const { container } = render(<DaftarPeserta csrfToken="c" klien={klien({ daftar: () => ok(halaman([])) })} />, dalamMain);
     const kosong = await screen.findByRole("region", { name: "Belum ada peserta" });
     expect(within(kosong).getByRole("link", { name: "Tambah peserta" }).getAttribute("href")).toBe("/peserta/tambah");
+    expect(within(kosong).getByRole("link", { name: "Impor dari berkas CSV" }).getAttribute("href")).toBe("/peserta/impor");
     expect(screen.queryByRole("table")).toBeNull();
     expect(await pelanggaranA11y(container)).toEqual([]);
   });

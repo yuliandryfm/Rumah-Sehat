@@ -18,6 +18,7 @@ struct Columns {
     phone: Option<usize>,
     birth_date: Option<usize>,
     nik: Option<usize>,
+    employee_number: Option<usize>,
     discarded: Vec<usize>,
     nik_discarded: bool,
     count: usize,
@@ -29,6 +30,8 @@ struct Seen {
     email: HashMap<String, usize>,
     phone: HashMap<String, usize>,
     nik: HashMap<[u8; BLIND_INDEX_LEN], usize>,
+    /// Huruf kecil (keunikan tanpa beda huruf, KEPUTUSAN-1420).
+    employee_number: HashMap<String, usize>,
 }
 
 /// Mengurai dan memvalidasi satu berkas (US-1907 AC3, AC4, AC5 dalam berkas, AC6, AC10, AC12).
@@ -75,7 +78,7 @@ fn header_key(s: &str) -> String {
     fields::trim(s).to_ascii_lowercase()
 }
 
-fn header_table<'a>(rules: &Rules<'a>) -> [(Field, &'a [&'a str]); 5] {
+fn header_table<'a>(rules: &Rules<'a>) -> [(Field, &'a [&'a str]); 6] {
     let h = rules.headers;
     [
         (Field::Name, h.name),
@@ -83,6 +86,7 @@ fn header_table<'a>(rules: &Rules<'a>) -> [(Field, &'a [&'a str]); 5] {
         (Field::Phone, h.phone),
         (Field::BirthDate, h.birth_date),
         (Field::Nik, h.nik),
+        (Field::EmployeeNumber, h.employee_number),
     ]
 }
 
@@ -166,6 +170,7 @@ fn recognize(cells: &[Cow<'_, str>], rules: &Rules<'_>) -> Result<Columns, FileE
             Some(Field::Email) => &mut c.email,
             Some(Field::Phone) => &mut c.phone,
             Some(Field::BirthDate) => &mut c.birth_date,
+            Some(Field::EmployeeNumber) => &mut c.employee_number,
             Some(Field::Nik) if nik_required => &mut c.nik,
             other => {
                 c.nik_discarded |= other == Some(Field::Nik);
@@ -258,6 +263,8 @@ fn validate(
         fields::birth_date(s, rules.date_format, rules.today, rules.max_age_years)
     });
     let birth_date = take(&mut issues, Field::BirthDate, birth);
+    let employee = optional(raw(columns.employee_number), crate::entry::employee_number);
+    let employee_number = take(&mut issues, Field::EmployeeNumber, employee).flatten();
     let mut nik = None;
     if let NikPolicy::Required(keyring) = rules.nik {
         let parsed = required(raw(columns.nik), fields::nik);
@@ -291,6 +298,12 @@ fn validate(
             nik.as_ref()
                 .and_then(|n| first_seen(&mut seen.nik, n.blind_index.value, row)),
         ),
+        (
+            Field::EmployeeNumber,
+            employee_number
+                .as_ref()
+                .and_then(|e| first_seen(&mut seen.employee_number, e.to_ascii_lowercase(), row)),
+        ),
     ];
     for (field, first) in duplicates {
         if let Some(first_row) = first {
@@ -308,6 +321,7 @@ fn validate(
                 phone: phone.map(Sensitive::new),
                 birth_date: Sensitive::new(birth_date),
                 nik,
+                employee_number: employee_number.map(Sensitive::new),
             }))
         }
         _ if field_errors == 0 => Outcome::Duplicate(issues),

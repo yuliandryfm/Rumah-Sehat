@@ -462,7 +462,8 @@ mod tests {
         // + 15 mutasi bank dan pelunasan (US-1910: pengaturan, ringkasan, slot bukti, daftar, catat, detail, URL bukti,
         //   keputusan mutasi, pembalik mutasi, alokasi, keputusan alokasi, pembalik alokasi, antrean persetujuan,
         //   invoice teralokasikan, detail invoice Keuangan)
-        assert_eq!(entries.len(), 73);
+        // + 3 Beranda staf (CR-055: ringkasan antrean kerja, ringkasan keputusan sendiri, ringkasan invoice lewat tempo)
+        assert_eq!(entries.len(), 76);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -473,6 +474,26 @@ mod tests {
                     &Policy::rs_admin(&authz::AdminSubRole::ALL),
                     "{path}"
                 );
+                continue;
+            }
+            // trace: CR-055 (Beranda staf, hanya baca). Antrean: setiap sub-peran yang memegang salah satu antrean;
+            // keputusan: sub-peran yang memutus; invoice lewat tempo: Keuangan dan Super Admin.
+            if path == "/backoffice/v1/work-queue-summary"
+                || path == "/backoffice/v1/me/decision-summary"
+                || path == "/backoffice/v1/overdue-invoice-summary"
+            {
+                use authz::AdminSubRole::{CustomerService, Finance, SuperAdmin, Verifier};
+                assert_eq!(method, "GET", "{path}");
+                let expected = match path.as_str() {
+                    "/backoffice/v1/work-queue-summary" => {
+                        Policy::rs_admin(&[Verifier, CustomerService, Finance, SuperAdmin])
+                    }
+                    "/backoffice/v1/me/decision-summary" => {
+                        Policy::rs_admin(&[Verifier, Finance, SuperAdmin])
+                    }
+                    _ => Policy::rs_admin(&[Finance, SuperAdmin]),
+                };
+                assert_eq!(policy, &expected, "{path}");
                 continue;
             }
             if path.starts_with("/backoffice/v1/audit-export") {
@@ -700,8 +721,9 @@ mod tests {
         // (CR-047 Paket 5b, KEPUTUSAN-1372), + 5 rute peserta perusahaan (CR-051 US-1918), + 8 rute grup peserta:
         // daftar, buat, detail, ganti nama, hapus, daftar/tambah/keluarkan anggota (CR-051 P3, US-1919), + kerangka
         // member area HR dan ringkasan Beranda (TD-500, KEPUTUSAN-1439), + pratinjau peserta pesanan dan daftar
-        // peserta beku pesanan (CR-051 P4, US-1906)
-        assert_eq!(entries.len(), 37);
+        // peserta beku pesanan (CR-051 P4, US-1906), + pratinjau dan konfirmasi impor peserta CSV (CR-051 P5, US-1907),
+        // + Profil perusahaan (CR-054 paket 1)
+        assert_eq!(entries.len(), 40);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -709,7 +731,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 37);
+        assert_eq!(corporate_endpoints().len(), 40);
     }
 
     #[test]

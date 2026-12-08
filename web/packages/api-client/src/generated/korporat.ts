@@ -104,6 +104,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/corporate/company-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Profil perusahaan Anda (hanya baca): nama badan usaha, NIB, NPWP tersamar, alamat dan telepon kantor, status, asal
+         *     pendaftaran, waktu pengajuan terakhir, sejak kapan Aktif, dokumen verifikasi (jenis dan waktu unggah, tanpa berkas),
+         *     dan jumlah HR aktif. Juga untuk perusahaan yang menunggu verifikasi atau ditolak.
+         */
+        get: operations["corporate_company_profile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/document-download-urls": {
         parameters: {
             query?: never;
@@ -537,6 +558,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/corporate/participant-import-previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pratinjau impor peserta dari berkas CSV (US-1907 AC1, AC3-AC6, AC10, AC12, AC14, AC15). Tidak ada data yang
+         *     disimpan; kirim berkas yang sama bersama `preview_version` untuk mengonfirmasi.
+         */
+        post: operations["corporate_participant_import_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/participant-imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Konfirmasi impor peserta (US-1907 AC2, AC5, AC14): kirim berkas yang sama dengan pratinjau. Hanya baris sah yang
+         *     diimpor; peserta yang sudah terdaftar tidak digandakan dan datanya tidak ditimpa.
+         */
+        post: operations["corporate_participant_import_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/participants": {
         parameters: {
             query?: never;
@@ -725,6 +786,78 @@ export interface components {
              * @description Waktu pengajuan terakhir (berubah saat diajukan ulang).
              */
             submitted_at: string;
+        };
+        /**
+         * @description Asal pendaftaran perusahaan.
+         * @enum {string}
+         */
+        CorporateCompanyOriginDto: "self_registered" | "created_by_admin";
+        /** @description Satu jenis dokumen verifikasi perusahaan. */
+        CorporateCompanyProfileDocumentDto: {
+            kind: components["schemas"]["DocumentKindDto"];
+            /**
+             * Format: date-time
+             * @description Waktu dokumen aktif jenis ini dicatat; kosong bila tidak ada dokumen aktif (mis. perusahaan dibuatkan tim
+             *     Ruang Sehat tanpa unggahan).
+             * @example 2026-11-18T03:12:00Z
+             */
+            uploaded_at?: string | null;
+        };
+        /** @description Profil perusahaan pemanggil (hanya baca). */
+        CorporateCompanyProfileDto: {
+            /**
+             * Format: date-time
+             * @description Sejak kapan perusahaan Aktif: waktu disetujui Verifikator, atau waktu dibuat bila dibuatkan tim Ruang Sehat.
+             *     Kosong bila belum Aktif atau waktunya tidak tercatat.
+             * @example 2026-11-20T03:00:00Z
+             */
+            active_since?: string | null;
+            /** @description Ketiga jenis dokumen verifikasi, urut `nib`, `npwp`, `authority_proof`. */
+            documents: components["schemas"]["CorporateCompanyProfileDocumentDto"][];
+            /**
+             * Format: int64
+             * @description HR dengan keanggotaan dan akun aktif (tidak termasuk undangan yang belum diaktivasi).
+             * @example 3
+             */
+            hr_active_count: number;
+            /**
+             * @description Nama badan usaha.
+             * @example PT Sinar Contoh Nusantara
+             */
+            legal_name: string;
+            /**
+             * @description NIB.
+             * @example 9120000000001
+             */
+            nib: string;
+            /**
+             * @description NPWP badan tersamar: `************` + 4 karakter terakhir.
+             * @example ************0002
+             */
+            npwp_masked: string;
+            /**
+             * @description Alamat kantor.
+             * @example Jl. Contoh Raya No. 1, Jakarta Selatan
+             */
+            office_address: string;
+            /**
+             * @description Telepon kantor.
+             * @example 0215550100
+             */
+            office_phone: string;
+            registration_origin: components["schemas"]["CorporateCompanyOriginDto"];
+            status: components["schemas"]["CorporateCompanyStatusDto"];
+            /**
+             * Format: date-time
+             * @description Waktu pengajuan verifikasi terakhir (berubah saat diajukan ulang).
+             * @example 2026-11-18T03:00:00Z
+             */
+            submitted_at: string;
+        };
+        /** @description Bentuk dokumentasi respons Profil perusahaan. */
+        CorporateCompanyProfileEnvelope: {
+            data: components["schemas"]["CorporateCompanyProfileDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Status perusahaan pemanggil. Perusahaan Nonaktif tidak pernah mendapat jawaban `200` (`401` `2004`).
@@ -1783,6 +1916,133 @@ export interface components {
              */
             version: number;
         };
+        /** @description Jumlah per hasil baris. */
+        CorporateParticipantImportCountsDto: {
+            /**
+             * @description Peserta (baru dan tersimpan) yang menjadi anggota baru grup tujuan; 0 tanpa grup tujuan.
+             * @example 110
+             */
+            added_to_group_count: number;
+            /**
+             * @description Baris ganda yang tidak diimpor.
+             * @example 2
+             */
+            duplicate_count: number;
+            /**
+             * @description Baris galat yang tidak diimpor.
+             * @example 3
+             */
+            invalid_count: number;
+            /**
+             * @description Baris yang cocok dengan peserta tersimpan; data tersimpan tidak diubah.
+             * @example 15
+             */
+            matched_count: number;
+            /**
+             * @description Peserta baru yang akan dibuat (pratinjau) atau sudah dibuat (hasil).
+             * @example 100
+             */
+            new_count: number;
+            /**
+             * @description Baris data yang tidak kosong.
+             * @example 120
+             */
+            row_count: number;
+        };
+        /** @description Bentuk dokumentasi respons impor peserta (dibuat). */
+        CorporateParticipantImportCreatedEnvelope: {
+            data: components["schemas"]["CorporateParticipantImportDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Hasil impor yang dikonfirmasi. */
+        CorporateParticipantImportDto: {
+            counts: components["schemas"]["CorporateParticipantImportCountsDto"];
+            /** Format: date-time */
+            created_at: string;
+            participant_group_id?: string | null;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8060 */
+            participant_import_id: string;
+        };
+        /** @description Bentuk dokumentasi respons impor peserta (kiriman ulang). */
+        CorporateParticipantImportEnvelope: {
+            data: components["schemas"]["CorporateParticipantImportDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu galat baris tanpa isi sel. */
+        CorporateParticipantImportIssueDto: {
+            /**
+             * @description `required`, `invalid_format`, `too_long`, `control_character`, `in_future`, `too_old`, `column_count`,
+             *     `duplicate`, atau `matches_multiple` (pengenal baris menunjuk dua peserta tersimpan berbeda).
+             * @example invalid_format
+             */
+            code: string;
+            /**
+             * @description `full_name`, `email`, `phone`, `contact` (email dan nomor HP kosong), `birth_date`, `employee_number`, atau `row`.
+             * @example email
+             */
+            field: string;
+            /**
+             * @description Untuk `duplicate`: nomor baris pertama yang memakai data yang sama.
+             * @example 4
+             */
+            first_row?: number | null;
+        };
+        /** @description Pratinjau impor: tidak ada yang tersimpan. */
+        CorporateParticipantImportPreviewDto: {
+            counts: components["schemas"]["CorporateParticipantImportCountsDto"];
+            /** @description Nomor kolom (mulai 1) di luar skema yang dibuang dan tidak pernah disimpan (AC10). */
+            discarded_columns: number[];
+            /** @description Kolom NIK ada dan dibuang (NIK belum dapat diisi, PT-66). */
+            nik_column_discarded: boolean;
+            participant_group_id?: string | null;
+            /**
+             * @description Dikirim kembali saat konfirmasi bersama berkas yang sama.
+             * @example 9f2c0a6b2d3e4f5061728394a5b6c7d8e9f00112233445566778899aabbccdd
+             */
+            preview_version: string;
+            /** @description Semua baris data, urut nomor baris. */
+            rows: components["schemas"]["CorporateParticipantImportRowDto"][];
+        };
+        /** @description Bentuk dokumentasi respons pratinjau impor peserta. */
+        CorporateParticipantImportPreviewEnvelope: {
+            data: components["schemas"]["CorporateParticipantImportPreviewDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu baris pratinjau. */
+        CorporateParticipantImportRowDto: {
+            /** @description Baris `matched`: sudah anggota grup tujuan. */
+            already_in_group?: boolean | null;
+            /**
+             * @description Baris `matched`: peserta tersimpan yang cocok.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            corporate_participant_id?: string | null;
+            /** @description Baris `matched`: field berkas yang berbeda dari data tersimpan (data tersimpan tidak diubah). */
+            differing_fields: string[];
+            /** @example b***@contoh.co.id */
+            email_masked?: string | null;
+            /** @example KRY-001 */
+            employee_number?: string | null;
+            /**
+             * @description Nama dari berkas (hanya baris `new`/`matched`).
+             * @example Budi Santoso
+             */
+            full_name?: string | null;
+            /** @description Baris `invalid`/`duplicate`: galat per field. */
+            issues: components["schemas"]["CorporateParticipantImportIssueDto"][];
+            /** @example ****7788 */
+            phone_masked?: string | null;
+            /**
+             * @description Nomor baris di berkas (header = 1).
+             * @example 2
+             */
+            row_number: number;
+            /**
+             * @description `new`, `matched`, `invalid`, atau `duplicate`.
+             * @example new
+             */
+            status: string;
+        };
         /** @description Bentuk dokumentasi respons daftar peserta perusahaan. */
         CorporateParticipantListEnvelope: {
             data: components["schemas"]["CorporateParticipantPageData"];
@@ -2533,6 +2793,53 @@ export interface operations {
             };
             /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_company_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Profil perusahaan pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateCompanyProfileEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ditemukan (dihapus saat permintaan berjalan). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4600,6 +4907,235 @@ export interface operations {
                 };
             };
             /** @description Daftar ID kosong, lebih dari 500, berisi bukan UUID, atau field tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_participant_import_preview: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Grup tujuan (opsional, UUID grup milik perusahaan Anda). Tidak ada, sudah dihapus, atau milik perusahaan lain =
+                 *     `404` sebelum berkas diproses.
+                 */
+                participant_group_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Berkas CSV UTF-8 (boleh dengan BOM), pemisah koma atau titik koma, baris pertama header `nama`, `email`, `nomor_hp`, `tanggal_lahir` (`YYYY-MM-DD`), `nomor_induk_karyawan` (opsional). Paling banyak 2.000 baris dan 2.097.152 byte. */
+        requestBody: {
+            content: {
+                "text/csv": string;
+            };
+        };
+        responses: {
+            /** @description Pratinjau per baris; tidak ada yang tersimpan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateParticipantImportPreviewEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Grup tujuan tidak ditemukan, sudah dihapus, atau milik perusahaan lain; berkas tidak diproses. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Berkas melebihi 2.097.152 byte (PB-23). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan `text/csv`, atau isi berkas berupa XLSX/ZIP atau dokumen Office lama (belum didukung). */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid, atau seluruh berkas ditolak (isian `file`: bukan UTF-8, rusak, header tidak dikenali, tanpa baris, lebih dari 2.000 baris). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_participant_import_confirm: {
+        parameters: {
+            query: {
+                /**
+                 * @description ID impor (UUIDv7) yang dibuat klien. Kiriman ulang dengan ID, grup, dan berkas sama mengembalikan hasil yang sama
+                 *     (`200`, KU-05); ID yang sudah dipakai dengan isi berbeda = `3006`.
+                 * @example 01890a5d-ac96-774b-bcce-b302099a8060
+                 */
+                participant_import_id: string;
+                /** @description `preview_version` dari pratinjau berkas yang sama. Hasil per baris berubah sejak pratinjau = `3132`. */
+                preview_version: string;
+                /** @description Grup tujuan yang sama dengan pratinjau (opsional). */
+                participant_group_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Berkas CSV yang sama persis dengan pratinjau. */
+        requestBody: {
+            content: {
+                "text/csv": string;
+            };
+        };
+        responses: {
+            /** @description Kiriman ulang: hasil impor yang sudah dikonfirmasi dengan ID ini. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateParticipantImportEnvelope"];
+                };
+            };
+            /** @description Impor dikonfirmasi. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateParticipantImportCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Grup tujuan tidak ditemukan, sudah dihapus, atau milik perusahaan lain; tidak ada yang tersimpan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3132: hasil per baris berubah sejak pratinjau (peserta atau anggota grup berubah, atau berkas berbeda); muat pratinjau baru. 3006: ID impor sudah dipakai dengan grup atau berkas berbeda. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Berkas melebihi 2.097.152 byte (PB-23). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan `text/csv`, atau isi berkas berupa XLSX/ZIP atau dokumen Office lama (belum didukung). */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid, seluruh berkas ditolak (isian `file`), atau tidak ada peserta baru maupun anggota grup baru (`nothing_to_import`). */
             422: {
                 headers: {
                     [name: string]: unknown;

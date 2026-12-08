@@ -8,6 +8,7 @@ import { buatKlienMutasi, langkahDitinjau, type Gagal, type ItemPersetujuan, typ
 import { ALASAN_TOLAK, labelAlasan, type KodeTolak } from "../../lib/mutasi/model.ts";
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { PilihAlasan } from "./bersama.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface AntreanPersetujuanProps {
   readonly csrfToken: string;
@@ -114,12 +115,15 @@ export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps
   };
 
   return (
-    <>
-      <h1>Persetujuan Keuangan</h1>
-      <p className="bo-bantu">
-        Mutasi, alokasi, dan pembalik yang dicatat satu orang baru berlaku setelah disetujui Keuangan lain atau Super Admin. Penyetuju tidak boleh sama dengan
-        pencatat. Periksa terhadap rekening koran sebelum menyetujui. Terlama di atas.
-      </p>
+    <Halaman
+      judul="Persetujuan Keuangan"
+      bantu={
+        <>
+          Mutasi, alokasi, dan pembalik yang dicatat satu orang baru berlaku setelah disetujui Keuangan lain atau Super Admin. Penyetuju tidak boleh sama dengan
+          pencatat. Periksa terhadap rekening koran sebelum menyetujui. Terlama di atas.
+        </>
+      }
+    >
       {info === null ? null : (
         <Alert variant="success" title="Keputusan tersimpan">
           {info}
@@ -283,6 +287,6 @@ export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps
           )}
         </div>
       )}
-    </>
+    </Halaman>
   );
 }

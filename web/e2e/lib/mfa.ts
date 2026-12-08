@@ -9,7 +9,7 @@
 // Seluruh langkah faktor kedua E2E sengaja hanya ada di berkas ini (KEPUTUSAN-817, TD-189).
 
 import { createHmac, randomInt } from "node:crypto";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { E2E } from "./lingkungan.ts";
 
 /** Akun uji (sintetis). Rahasia hanya di memori proses test; tidak pernah dicetak atau dilampirkan ke laporan. */
@@ -78,11 +78,24 @@ export function halamanFaktorKedua(page: Page): ReturnType<Page["locator"]> {
   return page.locator(PILIH_FAKTOR).first();
 }
 
+/**
+ * Ketik kode WhatsApp ke isian kode di formulir `form` seperti pengguna: isian dicari lewat labelnya (satu label untuk
+ * seluruh kode), lalu diketik per karakter. Di tema korporat isian ini lapisan transparan di atas kotak per karakter
+ * (rs-kode.ftl, js/rsKodeKotak.js); nilai yang dikirim tetap satu isian `otp` (kontrak provider rs-wa-otp).
+ */
+export async function ketikKodeWa(form: Locator, kode = E2E.kodeWa()): Promise<void> {
+  const isian = form.getByRole("textbox", { name: "Kode dari WhatsApp" });
+  await expect(isian).toHaveAttribute("name", "otp");
+  await isian.click();
+  await isian.pressSequentially(kode);
+  await expect(isian).toHaveValue(kode.toUpperCase());
+}
+
 /** Isi kode WhatsApp di layar `rs-wa-otp-form` (login HR, US-1904 AC1 sesudah A32-T6). */
 export async function isiKodeWa(page: Page): Promise<void> {
   const form = page.locator("#kc-rs-wa-otp-form");
   await expect(form).toBeVisible();
-  await page.locator('#kc-rs-wa-otp-form input[name="otp"]').fill(E2E.kodeWa());
+  await ketikKodeWa(form);
   await jedaKirim();
   await page.locator("#kc-rs-wa-otp-form #kc-login").click();
 }
@@ -110,7 +123,7 @@ export async function langkahDaftarWa(page: Page, akun: Akun): Promise<void> {
     await page.locator('#kc-rs-wa-enroll-form input[name="phone"]').fill(akun.nomorWa);
     await page.locator("#kc-rs-wa-send").click();
   } else if (langkah === "code") {
-    await page.locator('#kc-rs-wa-enroll-form input[name="otp"]').fill(E2E.kodeWa());
+    await ketikKodeWa(form);
     await page.locator("#kc-rs-wa-verify").click();
   } else if (langkah === "offer") {
     await page.locator("#kc-rs-wa-codes").click();
@@ -160,7 +173,10 @@ export async function simpanKodePemulihan(page: Page, akun: Akun): Promise<void>
   await expect(page.locator("#kc-recovery-codes-list li").first()).toBeVisible();
   // Nilai mentah (tanpa tanda hubung tampilan) dari isian tersembunyi formulir yang sama.
   const mentah = await page.locator('#kc-recovery-codes-settings-form input[name="generatedRecoveryAuthnCodes"]').inputValue();
-  akun.kodePemulihan = mentah.split(",").map((k) => k.trim()).filter((k) => k !== "");
+  akun.kodePemulihan = mentah
+    .split(",")
+    .map((k) => k.trim())
+    .filter((k) => k !== "");
   expect(akun.kodePemulihan.length).toBeGreaterThan(0);
   await page.locator("#kcRecoveryCodesConfirmationCheck").check();
   await kirimFormulir(page, "kc-recovery-codes-settings-form");

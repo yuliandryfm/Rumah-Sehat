@@ -116,6 +116,58 @@ pub(super) async fn pending_queue(
     .await
 }
 
+/// Jumlah dan pengajuan terlama di antrean verifikasi perusahaan (Beranda staf, CR-055).
+pub(super) struct QueueStatsRow {
+    pub(super) waiting: i64,
+    pub(super) oldest: Option<OffsetDateTime>,
+}
+
+/// Antrean bawaan [`pending_queue`] (`complete_only = Some(true)`, "siap diverifikasi"): perusahaan "Menunggu
+/// verifikasi" yang ketiga jenis dokumennya lengkap. Saringan sama persis supaya angka sama dengan isi antrean
+/// seluruh halaman.
+pub(super) async fn pending_ready_stats(pool: &PgPool) -> Result<QueueStatsRow, sqlx::Error> {
+    sqlx::query_as!(
+        QueueStatsRow,
+        r#"SELECT count(*)::bigint AS "waiting!", min(c.submitted_at) AS oldest
+           FROM app.corporate_client c
+           WHERE c.deleted_at IS NULL AND c.status = 'pending_verification'
+             AND (SELECT count(*) FILTER (WHERE d.document_kind IN ('nib', 'npwp', 'authority_proof'))
+                    FROM app.corporate_client_document d
+                   WHERE d.corporate_client_id = c.id AND d.deleted_at IS NULL) = 3"#,
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// Satu hari dalam jendela hitungan keputusan: `day` = indeks hari sejak `from`.
+pub(super) struct DecisionDayRow {
+    pub(super) day: i32,
+    pub(super) n: i64,
+}
+
+/// Keputusan verifikasi perusahaan (setujui/tolak, US-1902) oleh `actor` pada `[from, to)`, per 24 jam sejak `from`
+/// (tengah malam WIB; WIB tanpa musim panas). Volume kecil (satu baris per putaran pengajuan perusahaan).
+pub(super) async fn verification_decisions_per_day(
+    pool: &PgPool,
+    actor: Uuid,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+) -> Result<Vec<DecisionDayRow>, sqlx::Error> {
+    sqlx::query_as!(
+        DecisionDayRow,
+        r#"SELECT floor(extract(epoch FROM (d.created_at - $2)) / 86400)::int AS "day!",
+                  count(*)::bigint AS "n!"
+           FROM app.corporate_verification_decision d
+           WHERE d.decided_by = $1 AND d.created_at >= $2 AND d.created_at < $3
+           GROUP BY 1"#,
+        actor,
+        from,
+        to,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// Data perusahaan untuk detail Verifikator. Sengaja tanpa `Debug` (memuat NPWP, Terbatas); service
 /// membungkus NPWP dengan `foundation::Sensitive` segera setelah dibaca.
 pub(super) struct DetailRow {

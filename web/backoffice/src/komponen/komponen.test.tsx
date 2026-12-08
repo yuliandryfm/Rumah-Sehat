@@ -1,4 +1,8 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import MasukGagal from "../app/(publik)/masuk-gagal/page.tsx";
@@ -6,15 +10,22 @@ import AkunNonaktif from "../app/(publik)/akun-nonaktif/page.tsx";
 import SesiBerakhir from "../app/(publik)/sesi-berakhir/page.tsx";
 import Galat from "../app/error.tsx";
 import GalatGlobal from "../app/global-error.tsx";
+import RootLayout from "../app/layout.tsx";
 import type { ItemNav } from "../lib/navigasi.ts";
 import { DataTidakDitemukan } from "./DataTidakDitemukan.tsx";
 import { KerangkaBackoffice } from "./KerangkaBackoffice.tsx";
+import type { KlienBeranda } from "./PenyediaAntrean.tsx";
 
 const jalur = vi.hoisted(() => ({ nilai: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => jalur.nilai }));
+// Tata letak akar memanggil `connection()` (render dinamis); di luar permintaan Next diganti no-op.
+vi.mock("next/server", () => ({ connection: () => Promise.resolve() }));
+// next/font/local hanya bekerja di kompilator Next; di test diganti kelas variabel tiruan.
+vi.mock("../app/font.ts", () => ({ fontJudul: { variable: "font-judul-uji" } }));
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   jalur.nilai = "/";
 });
 
@@ -23,17 +34,40 @@ const MENU: readonly ItemNav[] = [
   { href: "/uji", label: "Menu Verifikator", untuk: ["Verifikator"] },
 ];
 
-describe("KerangkaBackoffice", () => {
+const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
+
+/** Klien angka antrean tiruan (tanpa fetch): antrean identitas berisi `n` butir. */
+function klienUji(n = 0, hasMore = false): KlienBeranda & { panggil: string[] } {
+  const panggil: string[] = [];
+  const item = Array.from({ length: n }, (_, i) => ({
+    identity_verification_request_id: `id-${String(i)}`,
+    full_name: `Pasien Sintetis ${String(i)}`,
+    document_type: "ktp",
+    submitted_at: "2027-03-01T01:00:00Z",
+  })) as never[];
+  return {
+    panggil,
+    identitas: () => (panggil.push("identitas"), ok({ items: item, hasMore })),
+    perusahaan: () => (panggil.push("perusahaan"), ok({ items: [], hasMore: false })),
+    pemulihan: () => (panggil.push("pemulihan"), ok({ items: [], hasMore: false })),
+    persetujuan: () => (panggil.push("persetujuan"), ok([])),
+    ringkasanMutasi: () => (panggil.push("ringkasanMutasi"), ok({ pending_count: 0, follow_up_count: 0, unallocated_idr: 0 })),
+  };
+}
+
+describe("KerangkaBackoffice (CR-055 arah 4 hijau: pita tab di atas, tanpa navigasi samping)", () => {
   test("landmark: tautan lewati, banner, navigasi Menu, main#isi; Keluar = formulir POST dengan csrf_token", () => {
     render(
-      <KerangkaBackoffice profil={null} csrfToken="token-csrf-uji" daftarMenu={MENU}>
+      <KerangkaBackoffice profil={null} csrfToken="token-csrf-uji" daftarMenu={MENU} klienAntrean={klienUji()}>
         <p>isi</p>
       </KerangkaBackoffice>,
     );
     expect(screen.getByRole("link", { name: "Lewati ke isi" }).getAttribute("href")).toBe("#isi");
     expect(screen.getByRole("banner")).toBeDefined();
     expect(screen.getByRole("main").id).toBe("isi");
+    expect(screen.getAllByRole("navigation")).toHaveLength(1);
     expect(screen.getByRole("navigation", { name: "Menu" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Ruang Sehat Back Office, ke Beranda" }).getAttribute("href")).toBe("/");
     const tombol = screen.getByRole("button", { name: "Keluar" });
     const form = tombol.closest("form");
     expect(form?.getAttribute("method")).toBe("post");
@@ -44,25 +78,152 @@ describe("KerangkaBackoffice", () => {
   test("menu mengikuti sub-peran; halaman aktif ditandai aria-current", () => {
     jalur.nilai = "/uji/detail";
     render(
-      <KerangkaBackoffice profil={{ email: "admin@contoh.id", subPeran: ["Verifikator"] }} csrfToken="t" daftarMenu={MENU}>
+      <KerangkaBackoffice profil={{ email: "admin@contoh.id", subPeran: ["Verifikator"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
         <p>isi</p>
       </KerangkaBackoffice>,
     );
     const nav = screen.getByRole("navigation", { name: "Menu" });
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Beranda", "Menu Verifikator"]);
+    expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("aria-label"))).toEqual(["Beranda", "Menu Verifikator"]);
     expect(within(nav).getByRole("link", { name: "Menu Verifikator" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBeNull();
-    expect(screen.getByText(/admin@contoh\.id/)).toBeDefined();
+    expect(screen.getByText("admin@contoh.id")).toBeDefined();
+    expect(screen.getByText("Verifikator")).toBeDefined();
   });
 
   test("negatif: sub-peran lain tidak melihat menu Verifikator", () => {
     render(
-      <KerangkaBackoffice profil={{ email: "k@contoh.id", subPeran: ["Keuangan"] }} csrfToken="t" daftarMenu={MENU}>
+      <KerangkaBackoffice profil={{ email: "k@contoh.id", subPeran: ["Keuangan"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
         <p>isi</p>
       </KerangkaBackoffice>,
     );
     expect(screen.queryByRole("link", { name: "Menu Verifikator" })).toBeNull();
     expect(screen.getByRole("link", { name: "Beranda" })).toBeDefined();
+  });
+
+  test("angka di tab: nama aksesibel memuat jumlah; halaman penuh dengan has_more tampil 20+", async () => {
+    const menu: readonly ItemNav[] = [{ href: "/verifikasi", label: "Verifikasi identitas", labelPendek: "Identitas", untuk: ["Verifikator"] }];
+    render(
+      <KerangkaBackoffice profil={{ email: "v@contoh.id", subPeran: ["Verifikator"] }} csrfToken="t" daftarMenu={menu} klienAntrean={klienUji(20, true)}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    const tab = await screen.findByRole("link", { name: "Verifikasi identitas, 20+ menunggu" });
+    expect(tab.querySelector(".bo-n")?.textContent).toBe("20+");
+    expect(tab.querySelector(".bo-n")?.getAttribute("aria-hidden")).toBe("true");
+    expect(tab.querySelector(".bo-tab__pendek")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  test("negatif: antrean kosong tanpa angka; sub-peran tanpa antrean tidak memanggil API sama sekali", async () => {
+    const menu: readonly ItemNav[] = [{ href: "/verifikasi", label: "Verifikasi identitas", untuk: "semua" }];
+    const k = klienUji(0);
+    render(
+      <KerangkaBackoffice profil={{ email: "v@contoh.id", subPeran: ["Verifikator"] }} csrfToken="t" daftarMenu={menu} klienAntrean={k}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    await waitFor(() => {
+      expect(k.panggil).toContain("identitas");
+    });
+    expect(screen.getByRole("link", { name: "Verifikasi identitas" }).querySelector(".bo-n")).toBeNull();
+    cleanup();
+    const k2 = klienUji(5);
+    render(
+      <KerangkaBackoffice profil={{ email: "a@contoh.id", subPeran: ["Admin Konten"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={k2}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    expect(k2.panggil).toEqual([]);
+  });
+
+  test("ikon cari hanya dekoratif (belum ada fitur cari): aria-hidden, bukan tombol", () => {
+    const { container } = render(
+      <KerangkaBackoffice profil={null} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    const ikon = container.querySelector(".bo-ikon-tombol");
+    expect(ikon?.getAttribute("aria-hidden")).toBe("true");
+    expect(ikon?.closest("button, a")).toBeNull();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+});
+
+type ElemenDenganAnak = ReactElement<{ children?: ReactNode }>;
+
+/** Render isi `<body>` tata letak akar (server component async) ke DOM uji, seperti di web korporat. */
+async function dokumen(isi: ReactElement): Promise<Document> {
+  const html = (await RootLayout({ children: isi })) as ElemenDenganAnak;
+  expect(html.type).toBe("html");
+  const body = html.props.children as ElemenDenganAnak;
+  expect(body.type).toBe("body");
+  render(<>{body.props.children}</>);
+  return document;
+}
+
+/** Watermark dekoratif tunggal di latar: aria-hidden, tanpa elemen fokus, di luar `main` dan kerangka. */
+function periksaWatermarkTunggal(doc: Document): void {
+  const wm = doc.querySelectorAll("[data-watermark]");
+  expect(wm).toHaveLength(1);
+  const w = wm[0];
+  if (w === undefined) throw new Error("watermark tidak ada");
+  expect(w.getAttribute("aria-hidden")).toBe("true");
+  expect(w.classList.contains("rs-watermark")).toBe(true);
+  expect(w.querySelectorAll("a, button, input, [tabindex]")).toHaveLength(0);
+  expect(w.closest("main")).toBeNull();
+  expect(w.closest(".bo-app, .bo-status")).toBeNull();
+}
+
+const akarApp = join(dirname(fileURLToPath(import.meta.url)), "../app");
+const bacaCss = () => readFileSync(join(akarApp, "backoffice.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+describe("watermark logo dan font judul (CR-055, owner Telegram 2026-12-08 05:50 UTC)", () => {
+  test("tata letak akar memasang kelas font judul", async () => {
+    const html = (await RootLayout({ children: <p>isi</p> })) as ReactElement<{ className?: string }>;
+    expect(html.props.className).toBe("font-judul-uji");
+  });
+
+  test("halaman dengan kerangka: tepat satu watermark, di latar, bukan di dalam kerangka", async () => {
+    const doc = await dokumen(
+      <KerangkaBackoffice profil={null} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    periksaWatermarkTunggal(doc);
+    expect(doc.querySelector(".bo-app")).not.toBeNull();
+  });
+
+  test("halaman publik (akun nonaktif, sesi berakhir): tepat satu watermark dari tata letak akar", async () => {
+    for (const halaman of [<AkunNonaktif key="a" />, <SesiBerakhir key="s" />]) {
+      periksaWatermarkTunggal(await dokumen(halaman));
+      cleanup();
+    }
+  });
+
+  test("galat global (mengganti tata letak akar): watermark tetap ada, satu", () => {
+    const html = renderToStaticMarkup(<GalatGlobal error={new Error("x")} reset={() => undefined} />);
+    periksaWatermarkTunggal(new DOMParser().parseFromString(html, "text/html"));
+  });
+
+  test("CSS: watermark memakai ukuran dan opasitas dasar (tidak dilemahkan atau dipindah oleh backoffice)", () => {
+    expect(bacaCss()).not.toMatch(/watermark/);
+    const tokens = readFileSync(join(akarApp, "../../../packages/ui/src/tokens.css"), "utf8");
+    expect(tokens).toContain("--watermark-opacity: 0.1;");
+  });
+
+  test("CSS: hanya token warna (tanpa heksadesimal atau rgb literal); fokus terlihat; reduced-motion dihormati", () => {
+    const css = bacaCss();
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(css).not.toMatch(/\brgba?\(/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[^}]*\.bo-titik::after \{ animation: none; \}/);
+    expect(css).toMatch(/--focus-ring:/);
+  });
+
+  test("font judul Instrument Sans disajikan lokal (next/font/local, SRC-1000) beserta lisensi OFL; tanpa font jarak jauh", () => {
+    const font = readFileSync(join(akarApp, "font.ts"), "utf8");
+    expect(font).toContain('src: "./fonts/InstrumentSans-wght.woff2"');
+    expect(font).not.toMatch(/https?:\/\//);
+    expect(readFileSync(join(akarApp, "fonts/InstrumentSans-wght.woff2")).subarray(0, 4).toString("latin1")).toBe("wOF2");
+    expect(readFileSync(join(akarApp, "fonts/OFL-InstrumentSans.txt"), "utf8")).toContain("SIL Open Font License, Version 1.1");
   });
 });
 

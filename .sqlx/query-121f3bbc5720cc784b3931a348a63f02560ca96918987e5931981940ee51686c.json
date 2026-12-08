@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT floor(extract(epoch FROM (q.created_at - $2)) / 86400)::int AS \"day!\",\n                  count(*)::bigint AS \"n!\"\n           FROM (\n             SELECT e.created_at FROM app.bank_statement_entry_status_event e\n             WHERE e.actor_account_id = $1 AND e.from_status IN ('pending_approval','reversal_pending')\n               AND e.created_at >= $2 AND e.created_at < $3\n             UNION ALL\n             SELECT e.created_at FROM app.b2b_payment_allocation_status_event e\n             WHERE e.actor_account_id = $1 AND e.from_status IN ('pending_approval','reversal_pending')\n               AND e.created_at >= $2 AND e.created_at < $3\n           ) q\n           GROUP BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "day!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "121f3bbc5720cc784b3931a348a63f02560ca96918987e5931981940ee51686c"
+}

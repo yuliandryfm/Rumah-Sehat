@@ -14,6 +14,7 @@ import {
   type GalatForm,
   type KodeSubPeran,
 } from "../../lib/admin/model.ts";
+import { Halaman } from "../Halaman.tsx";
 
 export interface PanelKelolaAdminProps {
   readonly csrfToken: string;
@@ -28,12 +29,11 @@ const NADA_STATUS = { pending_activation: "warning", active: "success", inactive
 /** Layar tanpa data saat API menjawab 403 (bukan Super Admin, US-208): tidak ada daftar yang tampil. */
 function TanpaAkses() {
   return (
-    <>
-      <h1>Kelola admin</h1>
+    <Halaman judul="Kelola admin">
       <Alert variant="warning" title="Tidak ada akses">
         Akun Anda bukan Super Admin, jadi tidak dapat mengelola akun admin.
       </Alert>
-    </>
+    </Halaman>
   );
 }
 
@@ -159,12 +159,15 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
   if (muat.s === "gagal" && muat.g.status === 403 && muat.g.kode !== RC.csrfDitolak) return <TanpaAkses />;
 
   return (
-    <>
-      <h1>Kelola admin</h1>
-      <p className="bo-kecil">
-        Atur sub-peran akun admin Ruang Sehat. Perubahan langsung berlaku dan dicatat di audit log. Anda tidak dapat
-        mengubah sub-peran akun Anda sendiri.
-      </p>
+    <Halaman
+      judul="Kelola admin"
+      bantu={
+        <>
+          Atur sub-peran akun admin Ruang Sehat. Perubahan langsung berlaku dan dicatat di audit log. Anda tidak dapat
+          mengubah sub-peran akun Anda sendiri.
+        </>
+      }
+    >
       {pesan === null ? null : (
         <Alert variant="success" title="Tersimpan">
           {pesan}
@@ -247,6 +250,6 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
           </div>
         </Card>
       ) : null}
-    </>
+    </Halaman>
   );
 }

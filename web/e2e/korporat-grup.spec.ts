@@ -108,7 +108,7 @@ const tabelPeserta = (p: Page) => p.getByRole("table", { name: /urut nama$/ });
 test("GR-1: tab Grup di menu Peserta (tanpa menu samping baru); daftar kosong 'Belum ada grup'; buat grup membawa ke detail (US-1919 AC1, AC2)", async () => {
   await halamanA.goto(`${E2E.korporat()}/peserta`);
   const menu = halamanA.getByRole("navigation", { name: "Menu" });
-  await expect(menu.getByRole("link")).toHaveText(["Beranda", "Pesanan", "Peserta", "Tagihan", "Tim HR"]);
+  await expect(menu.getByRole("link")).toHaveText(["Beranda", "Pesanan", "Peserta", "Tagihan", "Tim HR", "Profil perusahaan"]);
   await halamanA.getByRole("navigation", { name: "Bagian Peserta" }).getByRole("link", { name: "Grup" }).click();
   await halamanA.waitForURL(/\/peserta\/grup$/);
   await expect(menu.getByRole("link", { name: "Peserta" })).toHaveAttribute("aria-current", "page");
@@ -224,8 +224,8 @@ test("GR-4: daftar Peserta: kolom Grup, saringan grup dan 'Tanpa grup', panel Gr
   await expect(tabel.getByRole("row").filter({ hasText: PESERTA[0].nama })).toContainText(GRUP.pusat);
   await expect(tabel.getByRole("row").filter({ hasText: PESERTA[0].nama })).toContainText(GRUP.shift);
   await expect(tabel.getByRole("row").filter({ hasText: "Dedi Kurniawan Uji" })).toContainText("Tidak ada grup");
-  // Tombol impor belum ada sampai halamannya ada (TD-520).
-  await expect(halamanA.getByText("Impor")).toHaveCount(0);
+  // Tautan impor CSV (CR-051 P5, US-1907; alurnya diuji korporat-impor.spec.ts).
+  await expect(halamanA.getByRole("link", { name: "Impor dari berkas" })).toHaveAttribute("href", "/peserta/impor");
   // Saringan lewat dropdown.
   await halamanA.getByLabel("Grup:").selectOption({ label: GRUP.shift });
   await expect(tabel.getByRole("row")).toHaveCount(2);

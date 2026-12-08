@@ -1,12 +1,13 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Button, TextField } from "@rs/ui";
+import { Alert, Button, Icon, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState } from "react";
 import { buatKlienMutasi, type Gagal, type KlienMutasi, type Pengaturan } from "../../lib/mutasi/klien.ts";
 import { hariIniWib, uraiRupiah } from "../../lib/mutasi/model.ts";
+import { Halaman } from "../Halaman.tsx";
 
 export interface FormCatatMutasiProps {
   readonly csrfToken: string;
@@ -97,16 +98,18 @@ export function FormCatatMutasi({ csrfToken, klien, onTersimpan }: FormCatatMuta
 
   const nonaktif = pengaturan !== null && !pengaturan.active;
   return (
-    <>
-      <p className="bo-remah">
-        <Link href="/mutasi-bank" prefetch={false}>
-          Mutasi bank
-        </Link>{" "}
-        / Catat mutasi
-      </p>
-      <div className="bo-judul-baris bo-judul-kepala">
-        <h1>Catat mutasi</h1>
-      </div>
+    <Halaman
+      judul="Catat mutasi"
+      remah={
+        <>
+          <Link href="/mutasi-bank" prefetch={false}>
+            Mutasi bank
+          </Link>
+          <Icon name="chevron_right" size={16} />
+          <span>Catat mutasi</span>
+        </>
+      }
+    >
       <p className="bo-bantu">
         Salin data persis dari rekening koran, bukan dari bukti kiriman perusahaan. Status Lunas hanya lahir dari mutasi yang sudah dicocokkan orang kedua
         dengan rekening koran.
@@ -234,6 +237,6 @@ export function FormCatatMutasi({ csrfToken, klien, onTersimpan }: FormCatatMuta
           </Button>
         </div>
       </form>
-    </>
+    </Halaman>
   );
 }

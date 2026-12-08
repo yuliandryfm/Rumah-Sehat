@@ -75,7 +75,7 @@ afterEach(() => {
 
 async function bukaPanel(k: KlienVerifikasi) {
   render(<PanelVerifikasi csrfToken="csrf" klien={k} />);
-  fireEvent.click(await screen.findByRole("button", { name: /Buka/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Periksa/ }));
   await screen.findByTestId("nik-lengkap");
 }
 
@@ -238,7 +238,7 @@ describe("negatif", () => {
     expect(await screen.findByText("Layanan sedang tidak tersedia. Coba lagi nanti.")).toBeTruthy();
     cleanup();
     render(<PanelVerifikasi csrfToken="csrf" klien={klienUji({ detail: () => gagal(404) })} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Buka/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Periksa/ }));
     expect(await screen.findByText("Pengajuan tidak ditemukan.")).toBeTruthy();
   });
 

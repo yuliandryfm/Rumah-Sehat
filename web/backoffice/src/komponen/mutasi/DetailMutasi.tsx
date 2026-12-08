@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Card, StatTile } from "@rs/ui";
+import { Alert, Button, Card, Icon, StatTile } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { labelStatusInvoice } from "../../lib/invoice/model.ts";
@@ -10,6 +10,7 @@ import { ALASAN_BALIK, judulLangkah, labelAlasan, labelStatusCatatan, type KodeB
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { Penanda, PenandaMutasi, PilihAlasan } from "./bersama.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface DetailMutasiProps {
   readonly csrfToken: string;
@@ -58,13 +59,12 @@ export function DetailMutasi({ csrfToken, entryId, baru = false, klien, bukaUrl 
 
   if (galat !== null && galat.status === 404) {
     return (
-      <Card>
-        <h1>Mutasi tidak ditemukan</h1>
+      <Halaman judul="Mutasi tidak ditemukan">
         <p>Mutasi ini tidak ada atau tidak tersedia untuk akun Anda.</p>
         <Link className="rs-btn rs-btn--primary" href="/mutasi-bank" prefetch={false}>
           Kembali ke daftar mutasi
         </Link>
-      </Card>
+      </Halaman>
     );
   }
   if (d === null) {
@@ -121,32 +121,50 @@ export function DetailMutasi({ csrfToken, entryId, baru = false, klien, bukaUrl 
   };
 
   return (
-    <>
-      <p className="bo-remah">
-        <Link href="/mutasi-bank" prefetch={false}>
-          Mutasi bank
-        </Link>{" "}
-        / {m.bank_reference}
-      </p>
-      <div className="bo-judul-baris bo-judul-kepala">
-        <h1>{m.bank_reference}</h1>
-        <div className="bo-aksi">
-          {berlaku ? (
-            <Button variant="secondary" disabled={!bolehBalikMutasi} onClick={(e) => { buka({ jenis: "mutasi" }, e.currentTarget); }}>
-              Balik mutasi
-            </Button>
-          ) : null}
-          {berlaku && m.unallocated_idr > 0 ? (
-            <Link className="rs-btn rs-btn--primary" href={`/mutasi-bank/${m.bank_statement_entry_id}/alokasi`} prefetch={false}>
-              {m.allocated_idr > 0 ? "Alokasikan sisa" : "Alokasikan"}
-            </Link>
-          ) : null}
-        </div>
-      </div>
-      <p className="bo-bantu">
-        Transfer {m.payer_name}, tanggal valuta {formatTanggal(m.value_date)}.
-        {berlaku && !bolehBalikMutasi ? " Balik mutasi tersedia setelah semua alokasinya dibalik." : ""}
-      </p>
+    <Halaman
+      judul={m.bank_reference}
+      remah={
+        <>
+          <Link href="/mutasi-bank" prefetch={false}>
+            Mutasi bank
+          </Link>
+          <Icon name="chevron_right" size={16} />
+          <span>{m.bank_reference}</span>
+        </>
+      }
+      {...(berlaku
+        ? {
+            samping: (
+              <div className="bo-aksi">
+                <Button
+                  variant="secondary"
+                  disabled={!bolehBalikMutasi}
+                  onClick={(e) => {
+                    buka({ jenis: "mutasi" }, e.currentTarget);
+                  }}
+                >
+                  Balik mutasi
+                </Button>
+                {m.unallocated_idr > 0 ? (
+                  <Link
+                    className="rs-btn rs-btn--primary"
+                    href={`/mutasi-bank/${m.bank_statement_entry_id}/alokasi`}
+                    prefetch={false}
+                  >
+                    {m.allocated_idr > 0 ? "Alokasikan sisa" : "Alokasikan"}
+                  </Link>
+                ) : null}
+              </div>
+            ),
+          }
+        : {})}
+      bantu={
+        <>
+          Transfer {m.payer_name}, tanggal valuta {formatTanggal(m.value_date)}.
+          {berlaku && !bolehBalikMutasi ? " Balik mutasi tersedia setelah semua alokasinya dibalik." : ""}
+        </>
+      }
+    >
       <PenandaMutasi m={m} />
       {info === null ? null : (
         <Alert variant="success" title="Tersimpan">
@@ -322,6 +340,6 @@ export function DetailMutasi({ csrfToken, entryId, baru = false, klien, bukaUrl 
           <p className="rs-field__hint">Tautan berlaku singkat dan hanya untuk Keuangan. Setiap pembukaan tercatat di audit trail.</p>
         </div>
       </div>
-    </>
+    </Halaman>
   );
 }

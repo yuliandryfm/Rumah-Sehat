@@ -4,7 +4,8 @@
 //! [`service::issue_in_tx`]); pembatalan + pengganti oleh Keuangan di backoffice (`replace.rs`). Paket 5b: daftar dan
 //! detail HR (`read.rs`, `hr_http.rs`), unduhan PDF dengan E-12 (`document.rs`), daftar Keuangan (`http.rs`); status
 //! Lewat jatuh tempo diturunkan saat dibaca (KEPUTUSAN-1371, tanpa job). Jurnal tidak diposting (TD-130, TD-131,
-//! KEPUTUSAN-707; TD-442).
+//! KEPUTUSAN-707; TD-442). CR-055: ringkasan invoice lewat jatuh tempo (`http.rs`, `read.rs`) dan angka antrean/keputusan
+//! persetujuan Keuangan untuk Beranda staf (`staff_home.rs`).
 
 pub(super) mod config;
 mod document;
@@ -21,6 +22,7 @@ mod read;
 mod replace;
 pub(super) mod repo;
 pub(super) mod service;
+pub(super) mod staff_home;
 
 use crate::app::AppState;
 use authz::PolicyRouter;

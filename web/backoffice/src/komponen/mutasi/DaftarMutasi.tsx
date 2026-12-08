@@ -1,11 +1,13 @@
 "use client";
 
-import { Alert, Button, Card, StatTile, TextField } from "@rs/ui";
+import { Alert, Button, Card, Icon, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { jamWib } from "../../lib/beranda/ringkas.ts";
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import { buatKlienMutasi, type Gagal, type KlienMutasi, type Mutasi, type Ringkasan, type StatusCatatan } from "../../lib/mutasi/klien.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
+import { DataDiperbarui, Halaman } from "../Halaman.tsx";
 import { PenandaMutasi } from "./bersama.tsx";
 
 export interface DaftarMutasiProps {
@@ -38,6 +40,8 @@ export function DaftarMutasi({ csrfToken, klien }: DaftarMutasiProps) {
   const [status, setStatus] = useState<StatusCatatan | "">("");
   const [cari, setCari] = useState("");
   const [kataKunci, setKataKunci] = useState("");
+  /** Jam peramban saat daftar terakhir dimuat ("Data diperbarui"). */
+  const [diperbarui, setDiperbarui] = useState<number | null>(null);
 
   const muat = useCallback(
     async (cursor?: string): Promise<void> => {
@@ -51,6 +55,7 @@ export function DaftarMutasi({ csrfToken, klien }: DaftarMutasiProps) {
         return;
       }
       setGalat(null);
+      if (cursor === undefined) setDiperbarui(Date.now());
       setItem((lama) => (cursor === undefined ? h.data.items : [...(lama ?? []), ...h.data.items]));
       setBerikut(h.data.hasMore ? h.data.nextCursor : null);
     },
@@ -68,26 +73,69 @@ export function DaftarMutasi({ csrfToken, klien }: DaftarMutasiProps) {
   }, [api]);
 
   return (
-    <>
-      <div className="bo-judul-baris bo-judul-kepala">
-        <h1>Mutasi bank</h1>
-        <div className="bo-aksi">
-          <Link className="rs-btn rs-btn--primary" href="/mutasi-bank/catat" prefetch={false}>
-            Catat mutasi
-          </Link>
-        </div>
-      </div>
-      <p className="bo-bantu">
-        Transfer masuk ke rekening penerimaan Ruang Sehat, dicatat dari rekening koran. Mutasi berlaku setelah disetujui orang kedua, lalu dialokasikan ke
-        invoice. Tanggal valuta dalam WIB.
-      </p>
-      {ringkasan === null ? null : (
-        <div className="bo-ringkas">
-          <StatTile label="Menunggu persetujuan" value={`${String(ringkasan.pending_count)} mutasi`} detail="Pencatatan atau pembalik; alokasi ada di menu Persetujuan Keuangan" />
-          <StatTile label="Sisa belum dialokasikan" value={formatRupiah(ringkasan.unallocated_idr)} detail="Dari mutasi yang berlaku" />
-          <StatTile label="Perlu tindak lanjut" value={`${String(ringkasan.follow_up_count)} mutasi`} detail="Sisa setelah alokasi, misalnya kelebihan bayar" />
-        </div>
-      )}
+    <Halaman
+      judul="Mutasi bank"
+      remah={
+        <>
+          <span>Keuangan</span>
+          {diperbarui === null ? null : (
+            <>
+              <Icon name="chevron_right" size={16} />
+              <DataDiperbarui jam={jamWib(new Date(diperbarui))} />
+            </>
+          )}
+        </>
+      }
+      bantu="Transfer masuk ke rekening penerimaan Ruang Sehat, dicatat dari rekening koran. Mutasi berlaku setelah disetujui orang kedua, lalu dialokasikan ke invoice. Tanggal valuta dalam WIB."
+      samping={
+        <Link className="rs-btn rs-btn--primary" href="/mutasi-bank/catat" prefetch={false}>
+          <Icon name="add" size={18} />
+          Catat mutasi
+        </Link>
+      }
+      {...(ringkasan === null
+        ? {}
+        : {
+            bawah: (
+              <div className="bo-ubin-baris">
+                <div className="bo-ubin-ikon">
+                  <span className="bo-ubin-ikon__ik" aria-hidden="true">
+                    <Icon name="schedule" size={20} />
+                  </span>
+                  <small>Menunggu persetujuan</small>
+                  <b>
+                    {ringkasan.pending_count}
+                    <span>mutasi</span>
+                  </b>
+                  <Link href="/persetujuan-keuangan" prefetch={false}>
+                    Persetujuan
+                    <Icon name="chevron_right" size={16} />
+                  </Link>
+                  <span className="bo-ubin-ikon__ket">Pencatatan atau pembalik; alokasi ada di menu Persetujuan Keuangan</span>
+                </div>
+                <div className="bo-ubin-ikon">
+                  <span className="bo-ubin-ikon__ik" aria-hidden="true">
+                    <Icon name="account_balance" size={20} />
+                  </span>
+                  <small>Sisa belum dialokasikan</small>
+                  <b>{formatRupiah(ringkasan.unallocated_idr)}</b>
+                  <span className="bo-ubin-ikon__ket">Dari mutasi yang berlaku</span>
+                </div>
+                <div className="bo-ubin-ikon">
+                  <span className="bo-ubin-ikon__ik" aria-hidden="true">
+                    <Icon name="stacks" size={20} />
+                  </span>
+                  <small>Perlu tindak lanjut</small>
+                  <b>
+                    {ringkasan.follow_up_count}
+                    <span>mutasi</span>
+                  </b>
+                  <span className="bo-ubin-ikon__ket">Sisa setelah alokasi, misalnya kelebihan bayar</span>
+                </div>
+              </div>
+            ),
+          })}
+    >
       <form
         className="bo-filter-baris"
         role="search"
@@ -136,54 +184,66 @@ export function DaftarMutasi({ csrfToken, klien }: DaftarMutasiProps) {
             <thead>
               <tr>
                 <th scope="col">Tanggal valuta</th>
-                <th scope="col">Referensi bank</th>
                 <th scope="col">Pengirim</th>
+                <th scope="col">Referensi bank</th>
                 <th scope="col" className="bo-kanan">
                   Nominal
                 </th>
-                <th scope="col" className="bo-kanan">
-                  Teralokasi
-                </th>
-                <th scope="col" className="bo-kanan">
-                  Sisa
-                </th>
+                <th scope="col">Alokasi</th>
                 <th scope="col">Status</th>
-                <th scope="col">Aksi</th>
+                <th scope="col">
+                  <span className="bo-sr">Aksi</span>
+                </th>
               </tr>
             </thead>
             <tbody>
               {item.map((m) => {
                 const berlaku = m.status === "effective";
                 const bisaAlokasi = berlaku && m.unallocated_idr > 0;
+                const persen = m.amount_idr > 0 ? Math.min(100, Math.round((m.allocated_idr / m.amount_idr) * 100)) : 0;
                 return (
                   <tr key={m.bank_statement_entry_id}>
                     <td className="bo-angka">{formatTanggal(m.value_date)}</td>
-                    <th scope="row">
+                    <td>
+                      <strong>{m.payer_name}</strong>
+                      <span className="bo-sub">Rek. •••• {m.payer_account_last4}</span>
+                    </td>
+                    <th scope="row" className="bo-sel-ref">
                       {m.bank_reference}
                       <span className="bo-sub">
                         {m.destination_bank_name} •••• {m.destination_account_last4}
                       </span>
                     </th>
-                    <td>
-                      {m.payer_name}
-                      <span className="bo-sub">Rek. •••• {m.payer_account_last4}</span>
-                    </td>
-                    <td className="bo-kanan bo-angka">{formatRupiah(m.amount_idr)}</td>
-                    <td className="bo-kanan bo-angka">{berlaku ? formatRupiah(m.allocated_idr) : "—"}</td>
                     <td className="bo-kanan bo-angka">
-                      <strong>{berlaku ? formatRupiah(m.unallocated_idr) : "—"}</strong>
+                      <strong>{formatRupiah(m.amount_idr)}</strong>
+                    </td>
+                    <td>
+                      {berlaku ? (
+                        <span className="bo-alokasi">
+                          <svg className="bo-alokasi__jalur" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+                            <rect className="bo-alokasi__latar" x={0} y={0} width={100} height={6} rx={3} />
+                            <rect className="bo-alokasi__isi" x={0} y={0} width={persen} height={6} rx={3} />
+                          </svg>
+                          <span className="bo-angka">
+                            {m.unallocated_idr === 0 ? "Habis dialokasikan" : `${String(persen)}% · sisa ${formatRupiah(m.unallocated_idr)}`}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="bo-sub">{m.status === "pending_approval" ? "Setelah disetujui" : "—"}</span>
+                      )}
                     </td>
                     <td>
                       <PenandaMutasi m={m} />
                     </td>
-                    <td>
+                    <td className="bo-kanan">
                       <Link
-                        className={bisaAlokasi ? "rs-btn rs-btn--primary" : "rs-btn rs-btn--secondary"}
+                        className={bisaAlokasi ? "rs-btn rs-btn--primary bo-btn-kecil" : "bo-tautan-baris"}
                         href={bisaAlokasi ? `/mutasi-bank/${m.bank_statement_entry_id}/alokasi` : `/mutasi-bank/${m.bank_statement_entry_id}`}
                         prefetch={false}
                         aria-label={`${bisaAlokasi ? "Alokasikan" : "Buka"} mutasi ${m.bank_reference}`}
                       >
-                        {bisaAlokasi ? "Alokasikan" : "Buka"}
+                        {bisaAlokasi ? "Alokasikan" : "Lihat"}
+                        {bisaAlokasi ? null : <Icon name="chevron_right" size={16} />}
                       </Link>
                     </td>
                   </tr>
@@ -191,15 +251,21 @@ export function DaftarMutasi({ csrfToken, klien }: DaftarMutasiProps) {
               })}
             </tbody>
           </table>
-          {berikut === null ? null : (
-            <div>
+          <div className="bo-kaki-tabel">
+            <span>
+              {item.length}
+              {berikut === null ? "" : "+"} mutasi &middot; nominal dalam rupiah
+            </span>
+            {berikut === null ? (
+              <span>Tanggal valuta dalam WIB</span>
+            ) : (
               <Button variant="secondary" onClick={() => void muat(berikut)}>
                 Muat lebih banyak
               </Button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
-    </>
+    </Halaman>
   );
 }

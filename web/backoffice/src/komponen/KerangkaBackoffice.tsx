@@ -1,7 +1,10 @@
-import { Button } from "@rs/ui";
+import { BrandLogo, Icon } from "@rs/ui";
+import Link from "next/link";
 import type { ReactNode } from "react";
-import { menuUntuk, type ItemNav } from "../lib/navigasi.ts";
-import { NavSamping } from "./NavSamping.tsx";
+import { inisialEmail } from "../lib/beranda/ringkas.ts";
+import { BATAS_TAB_PANJANG, menuUntuk, type ItemNav } from "../lib/navigasi.ts";
+import { NavTab } from "./NavTab.tsx";
+import { PenyediaAntrean, type KlienBeranda } from "./PenyediaAntrean.tsx";
 
 export interface ProfilAdmin {
   readonly email: string;
@@ -16,39 +19,68 @@ export interface KerangkaBackofficeProps {
   readonly profil: ProfilAdmin | null;
   readonly csrfToken: string;
   readonly daftarMenu?: readonly ItemNav[];
+  /** Hanya untuk test: klien angka antrean (tab dan Beranda). */
+  readonly klienAntrean?: KlienBeranda;
   readonly children: ReactNode;
 }
 
 /**
- * Tata letak backoffice (wireframe C01 layar 2 dan 3): tautan lewati, bilah atas dengan identitas dan
- * "Keluar", navigasi samping, `<main id="isi">`. Keluar = formulir POST dengan field `csrf_token`.
+ * Kerangka Back Office arah 4 hijau "Cakrawala" (CR-055; pilihan owner Telegram 2026-12-08 05:50 UTC): tautan lewati;
+ * pita atas hijau dengan logo + "Ruang Sehat", pil BACK OFFICE limau, tab menu per sub-peran (tanpa navigasi samping),
+ * ikon cari dekoratif (belum ada fitur cari), avatar + email + sub-peran, dan Keluar (formulir POST dengan
+ * `csrf_token`); `<main id="isi">`. Watermark logo dipasang sekali di tata letak akar. Angka di tab dari endpoint
+ * antrean yang sudah ada (PenyediaAntrean). Menu hanya tampilan; otorisasi tetap di API Rust (ADR-012).
  */
-export function KerangkaBackoffice({ profil, csrfToken, daftarMenu, children }: KerangkaBackofficeProps) {
-  const menu = menuUntuk(profil?.subPeran ?? [], daftarMenu);
+export function KerangkaBackoffice({ profil, csrfToken, daftarMenu, klienAntrean, children }: KerangkaBackofficeProps) {
+  const subPeran = profil?.subPeran ?? [];
+  const menu = menuUntuk(subPeran, daftarMenu);
+  const padat = menu.length > BATAS_TAB_PANJANG;
   return (
-    <div className="bo-app">
-      <a className="bo-skip" href="#isi">
-        Lewati ke isi
-      </a>
-      <header className="bo-top">
-        <span className="bo-logo">Ruang Sehat &middot; Backoffice</span>
-        <span className="bo-grow" />
-        {profil === null ? null : (
-          <span className="bo-kecil">
-            {profil.subPeran.join(", ")} &middot; {profil.email}
-          </span>
-        )}
-        <form method="post" action="/auth/logout">
-          <input type="hidden" name="csrf_token" value={csrfToken} />
-          <Button type="submit" variant="secondary">
-            Keluar
-          </Button>
-        </form>
-      </header>
-      <NavSamping menu={menu} />
-      <main id="isi" tabIndex={-1} className="bo-main">
-        {children}
-      </main>
-    </div>
+    <PenyediaAntrean csrfToken={csrfToken} subPeran={subPeran} email={profil?.email ?? null} {...(klienAntrean === undefined ? {} : { klien: klienAntrean })}>
+      <div className={padat ? "bo-app bo-app--padat" : "bo-app"}>
+        <a className="bo-skip" href="#isi">
+          Lewati ke isi
+        </a>
+        <header className="bo-pita">
+          <div className="bo-navrow">
+            <Link href="/" prefetch={false} className="bo-merek" aria-label="Ruang Sehat Back Office, ke Beranda">
+              <span className="bo-merek__logo">
+                <BrandLogo />
+              </span>
+              <span className="bo-merek__nama">Ruang Sehat</span>
+            </Link>
+            <span className="bo-label" aria-hidden="true">
+              Back Office
+            </span>
+            <NavTab menu={menu} />
+            <span className="bo-grow" />
+            {/* Dekoratif: fitur cari atau lompat belum ada (bukan cakupan CR-055 paket 1). */}
+            <span className="bo-ikon-tombol" aria-hidden="true">
+              <Icon name="search" size={16} />
+            </span>
+            {profil === null ? null : (
+              <span className="bo-pengguna">
+                <span className="bo-avatar" aria-hidden="true">
+                  {inisialEmail(profil.email)}
+                </span>
+                <span className="bo-siapa">
+                  <b>{profil.email}</b>
+                  <span>{profil.subPeran.join(", ")}</span>
+                </span>
+              </span>
+            )}
+            <form method="post" action="/auth/logout" className="bo-keluar-form">
+              <input type="hidden" name="csrf_token" value={csrfToken} />
+              <button type="submit" className="bo-keluar" aria-label="Keluar" title="Keluar">
+                <Icon name="logout" size={18} />
+              </button>
+            </form>
+          </div>
+        </header>
+        <main id="isi" tabIndex={-1} className="bo-main">
+          {children}
+        </main>
+      </div>
+    </PenyediaAntrean>
   );
 }

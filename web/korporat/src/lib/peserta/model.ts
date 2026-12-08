@@ -3,6 +3,8 @@ import type { DetailPeserta, IsianTambahPeserta, IsianUbahPeserta } from "./klie
 /** Rute menu Peserta (CR-051 §6.3). */
 export const RUTE_DAFTAR_PESERTA = "/peserta";
 export const RUTE_TAMBAH_PESERTA = "/peserta/tambah";
+/** Impor peserta dari berkas CSV (CR-051 P5, US-1907). */
+export const RUTE_IMPOR_PESERTA = "/peserta/impor";
 /** Daftar peserta dengan pemberitahuan "peserta dihapus" setelah hapus dari detail (tanpa data peserta di URL). */
 export const RUTE_SESUDAH_HAPUS = "/peserta?dihapus=1";
 

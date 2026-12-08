@@ -1,7 +1,7 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Button, Card, Checkbox, TextField } from "@rs/ui";
+import { Alert, Button, Card, Checkbox, Icon, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -9,6 +9,7 @@ import { formatRupiah } from "../../lib/katalog/model.ts";
 import { buatKlienMutasi, type DetailMutasi, type Gagal, type InvoiceTerbuka, type KlienMutasi } from "../../lib/mutasi/klien.ts";
 import { nilaiBaris, pengirimCocok, uraiRupiah, type HasilBaris } from "../../lib/mutasi/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
+import { Halaman } from "../Halaman.tsx";
 
 export interface FormAlokasiProps {
   readonly csrfToken: string;
@@ -163,20 +164,22 @@ export function FormAlokasi({ csrfToken, entryId, klien, onTersimpan, kunci }: F
   };
 
   return (
-    <>
-      <p className="bo-remah">
-        <Link href="/mutasi-bank" prefetch={false}>
-          Mutasi bank
-        </Link>{" "}
-        /{" "}
-        <Link href={`/mutasi-bank/${m.bank_statement_entry_id}`} prefetch={false}>
-          {m.bank_reference}
-        </Link>{" "}
-        / Alokasikan
-      </p>
-      <div className="bo-judul-baris bo-judul-kepala">
-        <h1>Alokasikan ke invoice</h1>
-      </div>
+    <Halaman
+      judul="Alokasikan ke invoice"
+      remah={
+        <>
+          <Link href="/mutasi-bank" prefetch={false}>
+            Mutasi bank
+          </Link>
+          <Icon name="chevron_right" size={16} />
+          <Link href={`/mutasi-bank/${m.bank_statement_entry_id}`} prefetch={false}>
+            {m.bank_reference}
+          </Link>
+          <Icon name="chevron_right" size={16} />
+          <span>Alokasikan</span>
+        </>
+      }
+    >
       <p className="bo-bantu">
         Pilih satu atau beberapa invoice dan isi nominalnya. Alokasi berlaku setelah disetujui orang kedua. Invoice Lunas hanya bila total alokasi berlaku sama
         dengan total invoice.
@@ -348,6 +351,6 @@ export function FormAlokasi({ csrfToken, entryId, klien, onTersimpan, kunci }: F
           Simpan dan kirim untuk persetujuan
         </Button>
       </div>
-    </>
+    </Halaman>
   );
 }

@@ -1,5 +1,6 @@
 <#import "template.ftl" as layout>
 <#import "rs-icons.ftl" as icon>
+<#import "rs-kode.ftl" as kode>
 <#-- Pendaftaran nomor WhatsApp (required action rs-wa-enroll, ADR-032 butir 6, 7.1, 7.3; A32-T5). Fungsional; tata
      letak final dan hitung mundur milik A32-T8. Langkah dari server (rsWaStep): password (mode pemulihan), confirm (nomor
      sudah terisi), input (nomor kosong atau diubah), code (kode dari WhatsApp), offer (tawaran kode pemulihan).
@@ -39,10 +40,7 @@
             <#elseif rsLangkah == "code">
                 <div class="rs-kolom">
                     <label for="otp" class="rs-label">${msg("rsWaLabelKode")}</label>
-                    <div class="rs-isian">
-                        <span class="rs-isian__ikon"><@icon.material name="lock" /></span>
-                        <input id="otp" name="otp" type="text" class="rs-input" autocomplete="one-time-code" inputmode="text" maxlength="6" autocapitalize="characters" spellcheck="false" required autofocus<#if rsGalatIsian || (message?has_content && message.type == 'error')> aria-describedby="kc-rs-wa-feedback"</#if>>
-                    </div>
+                    <@kode.kotak galat=messagesPerField.existsError('otp') terhubung=(rsGalatIsian || (message?has_content && message.type == 'error')) />
                 </div>
             </#if>
 

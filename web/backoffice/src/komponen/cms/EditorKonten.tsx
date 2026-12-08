@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Card, TextField } from "@rs/ui";
+import { Alert, Button, Card, Icon, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
@@ -29,6 +29,7 @@ import {
 import { DialogAlasan } from "./DialogAlasan.tsx";
 import { LayarTanpaAkses } from "./LayarTanpaAkses.tsx";
 import { PratinjauAman } from "./PratinjauAman.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface EditorKontenProps {
   readonly csrfToken: string;
@@ -170,10 +171,9 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
   if (galat?.status === 403) return <LayarTanpaAkses />;
   if (galat?.status === 404 && konten === null) {
     return (
-      <>
-        <h1>Konten tidak ditemukan</h1>
+      <Halaman judul="Konten tidak ditemukan">
         <p>Konten mungkin sudah dihapus. Kembali ke <Link href="/konten">daftar konten</Link>.</p>
-      </>
+      </Halaman>
     );
   }
   if (memuat) return <Card loading aria-label="Memuat konten" />;
@@ -283,11 +283,17 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
   };
 
   return (
-    <>
-      <div className="bo-judul-baris">
-        <h1>{baru ? "Buat konten" : `Ubah konten: ${konten?.title ?? ""}`}</h1>
-        {konten === null ? null : <span className="bo-kecil">{LABEL_STATUS[konten.display_status]}</span>}
-      </div>
+    <Halaman
+      judul={baru ? "Buat konten" : `Ubah konten: ${konten?.title ?? ""}`}
+      remah={
+        <>
+          <Link href="/konten">Konten</Link>
+          <Icon name="chevron_right" size={16} />
+          <span>{baru ? "Buat konten" : "Ubah konten"}</span>
+        </>
+      }
+      {...(konten === null ? {} : { sub: <span>{LABEL_STATUS[konten.display_status]}</span> })}
+    >
       {terkunci ? (
         <Alert variant="info" title="Konten tidak dapat diubah">
           Hanya draf yang dapat diubah. Untuk konten berstatus {LABEL_STATUS[konten.display_status]}, buat konten baru sebagai versi berikutnya.
@@ -523,6 +529,6 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
           )}
         </section>
       </div>
-    </>
+    </Halaman>
   );
 }

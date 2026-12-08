@@ -35,3 +35,9 @@ export const PASANGAN_WATERMARK: PasanganWatermark[];
 export function bacaOpasitasWatermark(css: string): number;
 export function campur(atas: string, bawah: string, alfa: number): string;
 export function periksaWatermark(css: string, pasangan?: PasanganWatermark[]): BarisKontras[];
+
+/** Komposit Back Office arah 4 hijau (CR-055): pendar pita dan watermark sebagai warna campuran. */
+export const PASANGAN_KOMPOSIT: PasanganWatermark[];
+export function bacaAlfa(css: string, nama: string): number;
+export function turunanBackoffice(css: string): Map<string, string>;
+export function periksaKomposit(css: string, pasangan?: PasanganWatermark[]): BarisKontras[];

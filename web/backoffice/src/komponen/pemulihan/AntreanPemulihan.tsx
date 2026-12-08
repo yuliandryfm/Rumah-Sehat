@@ -21,6 +21,7 @@ import { formatWib } from "../../lib/verifikasi/model.ts";
 import { AksiPemulihan } from "./AksiPemulihan.tsx";
 import { DetailPemulihan } from "./DetailPemulihan.tsx";
 import { FormCatatPermintaan } from "./FormCatatPermintaan.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 const JAM_SISTEM = (): number => Date.now();
 
@@ -117,31 +118,33 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
 
   if (galat?.status === 403 && galat.kode !== RC.csrfDitolak) {
     return (
-      <>
-        <h1>Pemulihan akses HR</h1>
+      <Halaman judul="Pemulihan akses HR">
         <Alert variant="warning" title="Tidak ada akses">
           {TEKS.tanpaAkses}
         </Alert>
-      </>
+      </Halaman>
     );
   }
 
   return (
-    <>
-      <div className="bo-judul-baris">
-        <h1>Pemulihan akses HR</h1>
-        {layananPelanggan && !formCatat ? (
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setInfo(null);
-              setFormCatat(true);
-            }}
-          >
-            Catat permintaan dari telepon/email
-          </Button>
-        ) : null}
-      </div>
+    <Halaman
+      judul="Pemulihan akses HR"
+      {...(layananPelanggan && !formCatat
+        ? {
+            samping: (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setInfo(null);
+                  setFormCatat(true);
+                }}
+              >
+                Catat permintaan dari telepon/email
+              </Button>
+            ),
+          }
+        : {})}
+    >
       {formCatat ? (
         <Card>
           <FormCatatPermintaan
@@ -260,6 +263,6 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
           </section>
         )}
       </div>
-    </>
+    </Halaman>
   );
 }

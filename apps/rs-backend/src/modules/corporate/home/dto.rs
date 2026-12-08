@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 /// Status perusahaan pemanggil. Perusahaan Nonaktif tidak pernah mendapat jawaban `200` (`401` `2004`).
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum CorporateCompanyStatusDto {
+pub(in crate::modules::corporate) enum CorporateCompanyStatusDto {
     /// Menunggu verifikasi.
     PendingVerification,
     /// Aktif.

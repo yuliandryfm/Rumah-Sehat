@@ -632,7 +632,7 @@ describe("kerangka, Tim HR, rute, dan aksesibilitas", () => {
     // Jejak halaman di kepala juga menaut ke Tim HR; menu aktif diperiksa di navigasi Menu.
     const menu = screen.getByRole("navigation", { name: "Menu" });
     expect(within(menu).getByRole("link", { name: "Tim HR" }).getAttribute("aria-current")).toBe("page");
-    expect(menu.children).toHaveLength(5);
+    expect(menu.children).toHaveLength(6); // lima menu CR-039 + Profil perusahaan (CR-054)
   });
 
   test("Tim HR: tautan sekunder ke halaman rekan hanya bila ada permintaan (termasuk yang sudah Anda konfirmasi)", async () => {

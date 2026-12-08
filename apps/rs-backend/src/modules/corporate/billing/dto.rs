@@ -3,7 +3,7 @@
 //! peserta.
 
 use super::domain::{CancelReason, InvoiceStatus};
-use super::read::{InvoiceDetailView, InvoiceLinkView, InvoiceSummaryView};
+use super::read::{InvoiceDetailView, InvoiceLinkView, InvoiceSummaryView, OverdueSummaryView};
 use super::service::{CurrentInvoiceView, IssuedInvoice};
 use crate::modules::corporate::error::CorporateError;
 use crate::openapi::envelope_schema;
@@ -165,6 +165,116 @@ pub(super) struct InvoiceListParams {
     #[param(minimum = 1, maximum = 100)]
     pub(super) limit: Option<i64>,
 }
+
+/// Parameter daftar invoice Keuangan (`GET /backoffice/v1/corporate-invoices`): cursor, limit, dan saringan status
+/// (CR-055, tautan "lihat semua" dari kartu invoice lewat jatuh tempo Beranda staf).
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BackofficeInvoiceListParams {
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque). Pakai saringan `status` yang sama di setiap halaman.
+    pub(super) cursor: Option<String>,
+    /// Jumlah item (1-100, bawaan 20).
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<i64>,
+    /// Hanya invoice berstatus ini menurut tampilan (Terbit yang melewati jatuh tempo dihitung `overdue`). Kosong =
+    /// semua status.
+    #[param(inline)]
+    pub(super) status: Option<InvoiceStatusFilter>,
+}
+
+/// Saringan status daftar invoice Keuangan (status yang dilihat pengguna, UP-80).
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum InvoiceStatusFilter {
+    /// Terbit dan belum lewat jatuh tempo.
+    Issued,
+    /// Lunas.
+    Paid,
+    /// Lewat jatuh tempo (jatuh tempo sebelum hari ini WIB, belum lunas).
+    Overdue,
+    /// Dibatalkan.
+    Cancelled,
+}
+
+impl From<InvoiceStatusFilter> for InvoiceStatus {
+    fn from(f: InvoiceStatusFilter) -> Self {
+        match f {
+            InvoiceStatusFilter::Issued => Self::Issued,
+            InvoiceStatusFilter::Paid => Self::Paid,
+            InvoiceStatusFilter::Overdue => Self::Overdue,
+            InvoiceStatusFilter::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+/// Satu invoice lewat jatuh tempo di kartu Beranda staf (CR-055). Tanpa NPWP, alamat, rekening, dan peserta.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct OverdueInvoiceItemDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    b2b_invoice_id: String,
+    #[schema(example = "IV-261120-7K3QXP")]
+    invoice_number: String,
+    /// Nama badan usaha (salinan saat invoice terbit).
+    #[schema(example = "PT Sinar Contoh Nusantara")]
+    company_legal_name: String,
+    /// Jatuh tempo (WIB), berlaku sampai akhir hari itu.
+    #[schema(format = Date, example = "2026-12-04")]
+    due_date: String,
+    #[schema(minimum = 0, example = 1221000)]
+    total_idr: i64,
+    /// Hari kalender WIB sejak jatuh tempo (minimal 1; jatuh tempo hari ini belum lewat).
+    #[schema(minimum = 1, example = 4)]
+    days_overdue: i64,
+}
+
+/// Ringkasan invoice lewat jatuh tempo lintas perusahaan (Beranda staf Keuangan dan Super Admin, CR-055).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct OverdueInvoiceSummaryDto {
+    /// Tanggal WIB saat ringkasan dihitung (dasar "lewat jatuh tempo").
+    #[schema(format = Date, example = "2026-12-08")]
+    as_of_date: String,
+    /// Jumlah invoice lewat jatuh tempo.
+    #[schema(minimum = 0, example = 3)]
+    overdue_count: i64,
+    /// Jumlah total invoice lewat jatuh tempo dalam Rupiah (total tiap invoice; pembayaran sebagian belum dikurangkan,
+    /// KEPUTUSAN-1561).
+    #[schema(minimum = 0, example = 3663000)]
+    overdue_total_idr: i64,
+    /// Paling banyak 5 invoice, paling lama lewat jatuh tempo dulu.
+    items: Vec<OverdueInvoiceItemDto>,
+}
+
+impl OverdueInvoiceSummaryDto {
+    pub(super) fn from_view(v: OverdueSummaryView) -> Result<Self, CorporateError> {
+        Ok(Self {
+            as_of_date: date(v.as_of_date)?,
+            overdue_count: v.count,
+            overdue_total_idr: v.total_idr,
+            items: v
+                .items
+                .into_iter()
+                .map(|i| {
+                    Ok(OverdueInvoiceItemDto {
+                        b2b_invoice_id: i.id.hyphenated().to_string(),
+                        invoice_number: i.number,
+                        company_legal_name: i.company_legal_name,
+                        due_date: date(i.due_date)?,
+                        total_idr: i.total_idr,
+                        days_overdue: i.days_overdue,
+                    })
+                })
+                .collect::<Result<Vec<_>, CorporateError>>()?,
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons ringkasan invoice lewat jatuh tempo.
+    OverdueInvoiceSummaryEnvelope {
+        data: OverdueInvoiceSummaryDto
+    }
+);
 
 /// Satu invoice di daftar invoice perusahaan Anda (KR-27). Tanpa NPWP, alamat, rekening, dan peserta.
 #[derive(Debug, Serialize, ToSchema)]

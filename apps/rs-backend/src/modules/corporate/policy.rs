@@ -1,6 +1,27 @@
 //! Kebijakan endpoint modul `corporate` (coding-standards §1.3, KEPUTUSAN-127, ADR-012 butir 1).
 
-use authz::{AdminSubRole, Policy, PublicReason};
+use authz::{AccountType, AdminSubRole, Policy, Principal, PublicReason};
+
+/// Sub-peran per kebijakan backoffice: satu sumber untuk kebijakan rute dan visibilitas angka di Beranda staf
+/// ([`holds_any`], CR-055), sehingga angka antrean/keputusan tidak pernah terlihat oleh sub-peran yang tidak lolos
+/// kebijakan rute antrean atau keputusannya.
+pub(super) const VERIFIER_ROLES: &[AdminSubRole] = &[AdminSubRole::Verifier];
+/// Pemulihan akses HR, baca antrean (`[USER]` Q-02 A).
+pub(super) const RECOVERY_STAFF_ROLES: &[AdminSubRole] =
+    &[AdminSubRole::CustomerService, AdminSubRole::Verifier];
+/// Keputusan orang kedua Keuangan dan antreannya (US-1910 AC6, KEPUTUSAN-1543).
+pub(super) const FINANCE_APPROVER_ROLES: &[AdminSubRole] =
+    &[AdminSubRole::Finance, AdminSubRole::SuperAdmin];
+/// Ringkasan invoice lewat jatuh tempo di Beranda staf (CR-055, keputusan pemilik "B" 2026-12-08): Keuangan dan
+/// Super Admin.
+pub(super) const OVERDUE_SUMMARY_ROLES: &[AdminSubRole] =
+    &[AdminSubRole::Finance, AdminSubRole::SuperAdmin];
+
+/// Pemanggil admin Ruang Sehat yang memegang salah satu `roles` (pemeriksaan yang sama dengan middleware kebijakan).
+pub(super) fn holds_any(principal: &Principal, roles: &[AdminSubRole]) -> bool {
+    principal.account_type() == AccountType::RsAdmin
+        && roles.iter().any(|r| principal.has_sub_role(*r))
+}
 
 /// Pendaftaran perusahaan mandiri dan teks persetujuannya (`/v1/public/corporate-registrations`): tanpa login
 /// karena calon HR belum punya akun (US-1901, ADR-012 butir 3 diamandemen KEPUTUSAN-323). Pengamannya: batas laju,
@@ -14,7 +35,7 @@ pub(super) fn registration() -> Policy {
 /// realm lain (termasuk HR realm `korporat`) `401` oleh middleware kebijakan, keduanya tercatat di security
 /// log (US-1902 AC5).
 pub(super) fn verifier() -> Policy {
-    Policy::rs_admin(&[AdminSubRole::Verifier])
+    Policy::rs_admin(VERIFIER_ROLES)
 }
 
 /// Dokumen perusahaan oleh HR (`/v1/corporate/documents*`, F1-T102): HR perusahaan Menunggu verifikasi, Ditolak,
@@ -40,7 +61,7 @@ pub(super) fn hr_recovery() -> Policy {
 /// Pemulihan akses HR di backoffice, baca dan batal (`/backoffice/v1/corporate-access-recovery-requests*`, A32-T13b
 /// bagian 3): Layanan Pelanggan atau Verifikator (`[USER]` Q-02 A). Sub-peran lain termasuk Super Admin `403`.
 pub(super) fn recovery_staff() -> Policy {
-    Policy::rs_admin(&[AdminSubRole::CustomerService, AdminSubRole::Verifier])
+    Policy::rs_admin(RECOVERY_STAFF_ROLES)
 }
 
 /// Pemulihan akses HR di backoffice, catat/ambil/verifikasi: hanya Layanan Pelanggan (`[USER]` Q-02 A).
@@ -73,6 +94,12 @@ pub(super) fn hr_shell() -> Policy {
     Policy::corporate_hr_any_verification_state()
 }
 
+/// Profil perusahaan hanya baca (`GET /v1/corporate/company-profile`, CR-054 paket 1): HR perusahaan Aktif, Menunggu
+/// verifikasi, atau Ditolak (profil perusahaan sendiri, US-1901 AC6). Nonaktif `401`.
+pub(super) fn hr_company_profile() -> Policy {
+    Policy::corporate_hr_any_verification_state()
+}
+
 /// Ringkasan Beranda (`GET /v1/corporate/home-summary`, KEPUTUSAN-1439): HR perusahaan **Aktif** (perusahaan Menunggu
 /// verifikasi atau Ditolak `403`, Nonaktif `401`).
 pub(super) fn hr_home() -> Policy {
@@ -95,5 +122,12 @@ pub(super) fn finance_payments() -> Policy {
 /// Keputusan orang kedua atas mutasi, alokasi, dan pembalik, serta antrean persetujuannya (US-1910 AC6): Keuangan lain
 /// atau Super Admin (KEPUTUSAN-1543). Sub-peran lain `403`.
 pub(super) fn finance_payment_approvals() -> Policy {
-    Policy::rs_admin(&[AdminSubRole::Finance, AdminSubRole::SuperAdmin])
+    Policy::rs_admin(FINANCE_APPROVER_ROLES)
+}
+
+/// Ringkasan invoice B2B lewat jatuh tempo lintas perusahaan untuk Beranda staf
+/// (`GET /backoffice/v1/overdue-invoice-summary`, CR-055): Keuangan atau Super Admin (keputusan pemilik "B"
+/// 2026-12-08). Daftar dan detail invoice tetap hanya Keuangan ([`finance_invoices`], [`finance_payments`]).
+pub(super) fn overdue_invoice_summary() -> Policy {
+    Policy::rs_admin(OVERDUE_SUMMARY_ROLES)
 }

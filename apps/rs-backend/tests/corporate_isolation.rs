@@ -117,6 +117,13 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/home-summary",
         probe: Probe::Hr { body: None },
     },
+    // CR-054 paket 1: Profil perusahaan hanya baca. Tanpa parameter path dan tanpa isi; perusahaan selalu dari keanggotaan
+    // pemanggil dan query tidak diekstrak. Isi per perusahaan dan NPWP tersamar diuji di `corporate_company_profile.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/company-profile",
+        probe: Probe::Hr { body: None },
+    },
     // F1-T107 sisa: undang HR lain. Perusahaan selalu dari keanggotaan pemanggil; isian ID perusahaan/keanggotaan
     // yang diselipkan harness ditolak (`deny_unknown_fields`, 422) tanpa efek pada perusahaan B.
     Case {
@@ -364,6 +371,18 @@ const PRODUCTION_CASES: &[Case] = &[
         probe: Probe::Hr {
             body: Some(participant_delete_body),
         },
+    },
+    // CR-051 P5 (US-1907): badan berupa berkas CSV; harness mengirim JSON/tanpa badan sehingga dijawab 415 sebelum
+    // apa pun dibaca. Isolasi grup tujuan dan pencocokan peserta diuji di `corporate_participant_imports.rs`.
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participant-import-previews",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/participant-imports",
+        probe: Probe::Hr { body: None },
     },
 ];
 

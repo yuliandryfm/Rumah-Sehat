@@ -1,8 +1,9 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Badge, Button, Card } from "@rs/ui";
+import { Alert, Badge, Button, Card, Icon } from "@rs/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { formatLama, jamWib, labelJumlah, menitSejak, persenUmur } from "../../lib/beranda/ringkas.ts";
 import { buatKlienVerifikasi, type Gagal, type KlienVerifikasi } from "../../lib/verifikasi/klien.ts";
 import {
   BATAS_KETERANGAN,
@@ -19,6 +20,7 @@ import {
   type FotoDokumen,
   type ItemAntrean,
 } from "../../lib/verifikasi/model.ts";
+import { DataDiperbarui, Halaman, UbinKaca } from "../Halaman.tsx";
 import { LayarTanpaAksesVerifikator } from "./LayarTanpaAksesVerifikator.tsx";
 
 export interface PanelVerifikasiProps {
@@ -30,6 +32,9 @@ export interface PanelVerifikasiProps {
 const KODE_PEMISAHAN_TUGAS = RC.pemisahanTugas;
 const KODE_NIK_TERPAKAI = RC.nikTerpakai;
 const KODE_SUDAH_DIPUTUSKAN = RC.sudahDiputuskan;
+
+/** Nama dokumen lengkap untuk judul penampil (tampilan saja). */
+const LABEL_DOKUMEN_PANJANG: Record<string, string> = { ktp: "KTP", kk: "Kartu Keluarga" };
 
 function dokumen(t: string): string {
   return LABEL_DOKUMEN[t] ?? t.toUpperCase();
@@ -88,6 +93,8 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
   const [keterangan, setKeterangan] = useState("");
   const [galatIsian, setGalatIsian] = useState<string | null>(null);
   const [terkunci, setTerkunci] = useState(false);
+  /** Jam peramban saat antrean terakhir dimuat ("Data diperbarui", umur pengajuan). */
+  const [diperbarui, setDiperbarui] = useState<number | null>(null);
   const uid = useId();
 
   const tutupPanel = useCallback(() => {
@@ -111,6 +118,7 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
         return;
       }
       setGalat(null);
+      if (cursor === undefined) setDiperbarui(Date.now());
       setItem((lama) => (cursor === undefined || lama === null ? h.data.items : [...lama, ...h.data.items]));
       setBerikut(h.data.hasMore ? h.data.nextCursor : null);
     },
@@ -209,88 +217,109 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
   // (fail-closed), jadi alasan pastinya tidak ditampilkan.
   const tidakBerwenang = detail !== null && !detail.can_decide && detail.status === "pending";
 
-  return (
+  // Tampilan (CR-055): umur relatif terhadap pengajuan terlama yang dimuat; posisi dan "Berikutnya" dari daftar yang dimuat.
+  const kini = diperbarui ?? 0;
+  const daftar = item ?? [];
+  const menit = daftar.map((k) => menitSejak(k.submitted_at, kini));
+  const terlamaMenit = Math.max(0, ...menit);
+  const ringkas = { items: daftar, hasMore: berikut !== null };
+  const ktp = daftar.filter((k) => k.document_type === "ktp").length;
+  const kk = daftar.filter((k) => k.document_type === "kk").length;
+  const posisi = bukaId === null ? -1 : daftar.findIndex((k) => k.identity_verification_request_id === bukaId);
+  const selanjutnya = posisi < 0 ? undefined : daftar[posisi + 1];
+
+  const alertAtas = (
     <>
-      <h1>Antrean verifikasi identitas</h1>
-      <p className="bo-bantu">
-        Urut dari pengajuan terlama. NIK di daftar termasking; NIK lengkap hanya di panel detail dan pembukaannya dicatat. Semua
-        waktu dalam WIB.
-      </p>
       {info === null ? null : <Alert variant="success" title={info} />}
       {galat === null ? null : (
         <Alert variant="danger" title="Antrean gagal dimuat">
           {galat.pesan}
         </Alert>
       )}
-      <div className="bo-verif">
-        <section aria-label="Antrean">
-          {item === null && galat === null ? (
-            <Card loading aria-label="Memuat antrean" />
-          ) : item !== null && item.length === 0 ? (
-            <Card>
-              <h2>Antrean kosong</h2>
-              <p>Tidak ada pengajuan yang menunggu verifikasi.</p>
-            </Card>
-          ) : item === null ? null : (
-            <div className="bo-tabel-bungkus">
-              <table className="bo-tabel">
-                <caption className="bo-sr">Antrean verifikasi identitas</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Diajukan (WIB)</th>
-                    <th scope="col">Nama</th>
-                    <th scope="col">Peran</th>
-                    <th scope="col">Dokumen</th>
-                    <th scope="col">NIK</th>
-                    <th scope="col">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {item.map((k) => (
-                    <tr key={k.identity_verification_request_id} aria-selected={k.identity_verification_request_id === bukaId}>
-                      <td>{formatWib(k.submitted_at)}</td>
-                      <th scope="row">{k.full_name}</th>
-                      <td>{k.is_account_owner ? "Pemilik akun" : "Anggota keluarga"}</td>
-                      <td>{dokumen(k.document_type)}</td>
-                      <td>{nikTermasking(k.nik_last4)}</td>
-                      <td>
-                        <Button
-                          variant="secondary"
-                          disabled={sibuk}
-                          onClick={() => void buka(k.identity_verification_request_id)}
-                        >
-                          Buka
-                          <span className="bo-sr"> pengajuan {k.full_name}</span>
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {berikut === null ? null : (
-                <Button variant="secondary" onClick={() => void muat(berikut)}>
-                  Muat lebih banyak
+    </>
+  );
+
+  if (bukaId !== null) {
+    return (
+      <Halaman
+        judul={detail?.full_name ?? "Pengajuan"}
+        remah={
+          <>
+            <button type="button" className="bo-remah-tombol" onClick={tutupPanel}>
+              Antrean verifikasi identitas
+            </button>
+            <Icon name="chevron_right" size={16} />
+            <span>Pengajuan</span>
+          </>
+        }
+        {...(detail === null
+          ? {}
+          : {
+              sub: (
+                <>
+                  <Badge tone={detail.status === "approved" ? "success" : detail.status === "pending" ? "warning" : "neutral"}>{LABEL_STATUS[detail.status]}</Badge>
+                  <span>
+                    {detail.is_account_owner ? "Pemilik akun" : "Anggota keluarga"} &middot; {LABEL_DOKUMEN_PANJANG[detail.document_type] ?? dokumen(detail.document_type)}
+                    {detail.status === "pending" ? ` · menunggu ${formatLama(menitSejak(detail.submitted_at, kini))}` : null}
+                  </span>
+                </>
+              ),
+            })}
+        {...(posisi < 0
+          ? {}
+          : {
+              samping: (
+                <div className="bo-langkah">
+                  <p className="bo-langkah__baris">
+                    <span>
+                      Pengajuan{" "}
+                      <b>
+                        {posisi + 1} dari {labelJumlah(ringkas)}
+                      </b>
+                    </span>
+                  </p>
+                  <div className="bo-langkah__jalur" aria-hidden="true">
+                    <svg viewBox="0 0 100 6" preserveAspectRatio="none" focusable="false">
+                      <rect x={0} y={0} height={6} rx={3} width={Math.max(4, Math.round(((posisi + 1) / Math.max(1, daftar.length)) * 100))} />
+                    </svg>
+                  </div>
+                </div>
+              ),
+            })}
+        lembar="polos"
+      >
+        {alertAtas}
+        <div className="bo-verif bo-verif--keputusan">
+          <section className="bo-kartu bo-penampil" aria-label="Foto dokumen">
+            <div className="bo-penampil__kepala">
+              <h2>{detail === null ? "Foto dokumen" : `Foto ${LABEL_DOKUMEN_PANJANG[detail.document_type] ?? dokumen(detail.document_type)}`}</h2>
+            </div>
+            <div className="bo-penampil__kanvas">
+              {detail === null ? (
+                galatPanel === null ? <Card loading aria-label="Memuat detail" /> : null
+              ) : foto === null ? (
+                <Button variant="secondary" loading={sibuk} onClick={() => void tampilkanFoto()}>
+                  Tampilkan foto dokumen
                 </Button>
+              ) : (
+                <FotoDokumenView foto={foto} jenis={detail.document_type} onKedaluwarsa={() => { setFoto(null); }} />
               )}
             </div>
-          )}
-        </section>
+            <p className="bo-penampil__kaki">
+              <Icon name="shield" size={16} />
+              Pembukaan foto dicatat di audit log
+            </p>
+          </section>
 
-        {bukaId === null ? null : (
-          <section aria-label="Detail pengajuan" className="bo-verif-detail">
-            {detail === null && galatPanel === null ? <Card loading aria-label="Memuat detail" /> : null}
+          <section aria-label="Detail pengajuan" className="bo-kartu bo-keputusan">
             {detail === null ? null : (
-              <>
-                <div className="bo-judul-baris">
-                  <h2>
-                    {detail.full_name} &middot; {detail.is_account_owner ? "pemilik akun" : "anggota keluarga"} &middot;{" "}
-                    {dokumen(detail.document_type)}
-                  </h2>
-                  <Badge tone={detail.status === "approved" ? "success" : detail.status === "pending" ? "info" : "neutral"}>
-                    {LABEL_STATUS[detail.status]}
-                  </Badge>
-                </div>
+              <section>
+                <h2 className="bo-subjudul">Data pengajuan</h2>
                 <dl className="bo-dl">
+                  <dt>Peran</dt>
+                  <dd>{detail.is_account_owner ? "Pemilik akun" : "Anggota keluarga"}</dd>
+                  <dt>Dokumen</dt>
+                  <dd>{dokumen(detail.document_type)}</dd>
                   <dt>Tanggal lahir</dt>
                   <dd>{formatTanggal(detail.birth_date)}</dd>
                   <dt>Jenis kelamin</dt>
@@ -307,110 +336,260 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
                   )}
                 </dl>
                 {detail.document_type === "kk" ? (
-                  <p className="bo-bantu">Pastikan pemilik akun tercantum sebagai orang tua atau wali di KK. Kalau tidak tercantum, tolak dengan alasan itu.</p>
+                  <p className="bo-cek">
+                    <Icon name="shield" size={16} />
+                    <span>Pastikan pemilik akun tercantum sebagai orang tua atau wali di KK. Kalau tidak tercantum, tolak dengan alasan itu.</span>
+                  </p>
                 ) : null}
-                <h3>Foto {dokumen(detail.document_type)} (dibuka = dicatat)</h3>
-                {foto === null ? (
-                  <Button variant="secondary" loading={sibuk} onClick={() => void tampilkanFoto()}>
-                    Tampilkan foto dokumen
-                  </Button>
-                ) : (
-                  <FotoDokumenView foto={foto} jenis={detail.document_type} onKedaluwarsa={() => { setFoto(null); }} />
-                )}
-              </>
+              </section>
             )}
             {galatPanel === null ? null : (
-              <Alert variant={galatPanel.kode === KODE_NIK_TERPAKAI || galatPanel.kode === KODE_SUDAH_DIPUTUSKAN ? "warning" : "danger"} title={
-                galatPanel.kode === KODE_SUDAH_DIPUTUSKAN
-                  ? "Pengajuan sudah diputuskan"
-                  : galatPanel.kode === KODE_NIK_TERPAKAI
-                    ? "NIK sudah dipakai"
-                    : pemisahanTugas
-                      ? "Tidak dapat diputuskan"
-                      : "Tindakan gagal"
-              }>
-                {galatPanel.pesan}
-              </Alert>
+              <section>
+                <Alert
+                  variant={galatPanel.kode === KODE_NIK_TERPAKAI || galatPanel.kode === KODE_SUDAH_DIPUTUSKAN ? "warning" : "danger"}
+                  title={
+                    galatPanel.kode === KODE_SUDAH_DIPUTUSKAN
+                      ? "Pengajuan sudah diputuskan"
+                      : galatPanel.kode === KODE_NIK_TERPAKAI
+                        ? "NIK sudah dipakai"
+                        : pemisahanTugas
+                          ? "Tidak dapat diputuskan"
+                          : "Tindakan gagal"
+                  }
+                >
+                  {galatPanel.pesan}
+                </Alert>
+              </section>
             )}
             {detail === null ? null : sudahDiputuskan ? (
-              <p className="bo-bantu">Pengajuan ini tidak menunggu keputusan lagi.</p>
-            ) : tidakBerwenang ? (
-              <p className="bo-bantu">
-                Anda tidak dapat memutuskan pengajuan ini. Bila NIK staf Anda belum terdaftar, minta Super Admin mengisinya di Kelola admin; Verifikator juga tidak dapat memutuskan pengajuan yang terkait dengan dirinya.
-              </p>
-            ) : bisaMemutuskan ? (
-              <div className="bo-form">
-                <div className="rs-field">
-                  <label className="rs-field__label" htmlFor={`${uid}-alasan`}>
-                    Alasan penolakan
-                  </label>
-                  <select
-                    id={`${uid}-alasan`}
-                    className="rs-field__input"
-                    value={kodeAlasan}
-                    onChange={(e) => { setKodeAlasan(e.target.value); setGalatIsian(null); }}
-                  >
-                    <option value="">Pilih alasan</option>
-                    {alasan.map((a) => (
-                      <option key={a.code} value={a.code}>
-                        {a.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="rs-field">
-                  <label className="rs-field__label" htmlFor={`${uid}-ket`}>
-                    Keterangan tambahan (opsional, tampil ke pasien; wajib untuk Lainnya)
-                  </label>
-                  <textarea
-                    id={`${uid}-ket`}
-                    className="rs-field__input bo-textarea"
-                    rows={3}
-                    maxLength={BATAS_KETERANGAN}
-                    value={keterangan}
-                    onChange={(e) => { setKeterangan(e.target.value); setGalatIsian(null); }}
-                  />
-                </div>
-                {galatIsian === null ? null : (
-                  <p role="alert" className="rs-field__error">
-                    <span aria-hidden="true" className="rs-field__error-icon">!</span>
-                    <span>{galatIsian}</span>
-                  </p>
-                )}
+              <section>
+                <p className="bo-bantu">Pengajuan ini tidak menunggu keputusan lagi.</p>
                 <div className="bo-aksi">
-                  <Button variant="destructive" loading={sibuk} onClick={() => void tolak()}>
-                    Tolak
-                  </Button>
-                  <Button
-                    variant="primary"
-                    loading={sibuk}
-                    disabled={galatPanel?.kode === KODE_NIK_TERPAKAI}
-                    onClick={() => void setujui()}
-                  >
-                    Setujui
-                  </Button>
                   <Button variant="text" onClick={tutupPanel}>
                     Tutup
                   </Button>
                 </div>
-              </div>
+              </section>
+            ) : tidakBerwenang ? (
+              <section>
+                <p className="bo-bantu">
+                  Anda tidak dapat memutuskan pengajuan ini. Bila NIK staf Anda belum terdaftar, minta Super Admin mengisinya di Kelola admin; Verifikator juga tidak dapat memutuskan pengajuan yang terkait dengan dirinya.
+                </p>
+                <div className="bo-aksi">
+                  <Button variant="text" onClick={tutupPanel}>
+                    Tutup
+                  </Button>
+                </div>
+              </section>
+            ) : bisaMemutuskan ? (
+              <>
+                <section className="bo-setuju">
+                  <Button variant="primary" loading={sibuk} disabled={galatPanel?.kode === KODE_NIK_TERPAKAI} onClick={() => void setujui()}>
+                    <Icon name="shield" size={18} />
+                    Setujui
+                  </Button>
+                </section>
+                <section className="bo-form">
+                  <h3 className="bo-subjudul">Atau tolak</h3>
+                  <div className="rs-field">
+                    <label className="rs-field__label" htmlFor={`${uid}-alasan`}>
+                      Alasan penolakan
+                    </label>
+                    <select
+                      id={`${uid}-alasan`}
+                      className="rs-field__input"
+                      value={kodeAlasan}
+                      onChange={(e) => { setKodeAlasan(e.target.value); setGalatIsian(null); }}
+                    >
+                      <option value="">Pilih alasan</option>
+                      {alasan.map((a) => (
+                        <option key={a.code} value={a.code}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="rs-field">
+                    <label className="rs-field__label" htmlFor={`${uid}-ket`}>
+                      Keterangan tambahan (opsional, tampil ke pasien; wajib untuk Lainnya)
+                    </label>
+                    <textarea
+                      id={`${uid}-ket`}
+                      className="rs-field__input bo-textarea"
+                      rows={3}
+                      maxLength={BATAS_KETERANGAN}
+                      value={keterangan}
+                      onChange={(e) => { setKeterangan(e.target.value); setGalatIsian(null); }}
+                    />
+                  </div>
+                  {galatIsian === null ? null : (
+                    <p role="alert" className="rs-field__error">
+                      <span aria-hidden="true" className="rs-field__error-icon">!</span>
+                      <span>{galatIsian}</span>
+                    </p>
+                  )}
+                  <div className="bo-aksi">
+                    <Button variant="destructive" loading={sibuk} onClick={() => void tolak()}>
+                      Tolak
+                    </Button>
+                    <span className="bo-grow" />
+                    <Button variant="text" onClick={tutupPanel}>
+                      Tutup
+                    </Button>
+                  </div>
+                </section>
+              </>
             ) : (
-              <div className="bo-aksi">
-                <Button variant="text" onClick={tutupPanel}>
-                  Tutup
-                </Button>
-              </div>
+              <section>
+                <div className="bo-aksi">
+                  <Button variant="text" onClick={tutupPanel}>
+                    Tutup
+                  </Button>
+                </div>
+              </section>
             )}
             {detail === null && galatPanel !== null ? (
-              <div className="bo-aksi">
-                <Button variant="text" onClick={tutupPanel}>
-                  Tutup
-                </Button>
-              </div>
+              <section>
+                <div className="bo-aksi">
+                  <Button variant="text" onClick={tutupPanel}>
+                    Tutup
+                  </Button>
+                </div>
+              </section>
             ) : null}
+            {selanjutnya === undefined ? null : (
+              <button type="button" className="bo-berikut" disabled={sibuk} onClick={() => void buka(selanjutnya.identity_verification_request_id)}>
+                <Icon name="arrow_forward" size={16} />
+                <span>
+                  Berikutnya: <b>{selanjutnya.full_name}</b>
+                </span>
+                <span className={selanjutnya.document_type === "kk" ? "bo-dok bo-dok--kk" : "bo-dok"}>{dokumen(selanjutnya.document_type)}</span>
+                <span className="bo-grow" />
+                <span className="bo-angka">{formatLama(menitSejak(selanjutnya.submitted_at, kini))}</span>
+              </button>
+            )}
           </section>
+        </div>
+      </Halaman>
+    );
+  }
+
+  return (
+    <Halaman
+      judul="Antrean verifikasi identitas"
+      remah={
+        <>
+          <span>Verifikasi</span>
+          {diperbarui === null ? null : (
+            <>
+              <Icon name="chevron_right" size={16} />
+              <DataDiperbarui jam={jamWib(new Date(diperbarui))} />
+            </>
+          )}
+        </>
+      }
+      bantu="Urut dari pengajuan terlama. NIK di daftar termasking; NIK lengkap hanya di panel detail dan pembukaannya dicatat. Semua waktu dalam WIB."
+      {...(item === null || item.length === 0
+        ? {}
+        : {
+            samping: (
+              <>
+                <UbinKaca label="Menunggu">{labelJumlah(ringkas)}</UbinKaca>
+                <UbinKaca label="Terlama">{formatLama(terlamaMenit)}</UbinKaca>
+                {berikut === null ? (
+                  <UbinKaca label="Dokumen" lebar>
+                    {ktp}
+                    <span>KTP</span> {kk}
+                    <span>KK</span>
+                  </UbinKaca>
+                ) : null}
+              </>
+            ),
+          })}
+    >
+      {alertAtas}
+      <section aria-label="Antrean">
+        {item === null && galat === null ? (
+          <Card loading aria-label="Memuat antrean" />
+        ) : item !== null && item.length === 0 ? (
+          <Card>
+            <h2>Antrean kosong</h2>
+            <p>Tidak ada pengajuan yang menunggu verifikasi.</p>
+          </Card>
+        ) : item === null ? null : (
+          <div className="bo-tabel-bungkus">
+            <table className="bo-tabel bo-tabel--kartu">
+              <caption className="bo-sr">Antrean verifikasi identitas</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Menunggu</th>
+                  <th scope="col">Nama</th>
+                  <th scope="col">Peran</th>
+                  <th scope="col">Dokumen</th>
+                  <th scope="col">NIK</th>
+                  <th scope="col">Diajukan (WIB)</th>
+                  <th scope="col">
+                    <span className="bo-sr">Aksi</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {item.map((k, i) => {
+                  const m = menit[i] ?? 0;
+                  return (
+                    <tr key={k.identity_verification_request_id}>
+                      <td className="bo-sel-umur">
+                        <CincinUmur persen={persenUmur(m, terlamaMenit)} label={formatLama(m)} />
+                      </td>
+                      <th scope="row" className="bo-sel-nama">
+                        {k.full_name}
+                      </th>
+                      <td className="bo-sel-peran">{k.is_account_owner ? "Pemilik akun" : "Anggota keluarga"}</td>
+                      <td className="bo-sel-dok">
+                        <span className={k.document_type === "kk" ? "bo-dok bo-dok--kk" : "bo-dok"}>{dokumen(k.document_type)}</span>
+                      </td>
+                      <td className="bo-sel-nik bo-angka">{nikTermasking(k.nik_last4)}</td>
+                      <td className="bo-sel-waktu bo-angka bo-sub-sel">{formatWib(k.submitted_at)}</td>
+                      <td className="bo-sel-aksi bo-kanan">
+                        <button type="button" className="bo-tautan-baris" disabled={sibuk} onClick={() => void buka(k.identity_verification_request_id)}>
+                          Periksa
+                          <span className="bo-sr"> pengajuan {k.full_name}</span>
+                          <Icon name="chevron_right" size={16} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="bo-kaki-tabel">
+              <span>
+                Menampilkan {item.length}
+                {berikut === null ? "" : "+"} pengajuan &middot; cincin = lama menunggu dibanding pengajuan terlama
+              </span>
+              {berikut === null ? null : (
+                <Button variant="secondary" onClick={() => void muat(berikut)}>
+                  Muat lebih banyak
+                </Button>
+              )}
+            </div>
+          </div>
         )}
-      </div>
-    </>
+      </section>
+    </Halaman>
+  );
+}
+
+/** Cincin umur (SVG, tanpa gaya sebaris): busur zamrud sebanding lama menunggu terhadap pengajuan terlama. */
+function CincinUmur({ persen, label }: { persen: number; label: string }) {
+  const keliling = 2 * Math.PI * 8;
+  return (
+    <span className="bo-cincin">
+      <svg viewBox="0 0 22 22" aria-hidden="true" focusable="false">
+        <circle className="bo-cincin__jalur" cx={11} cy={11} r={8} />
+        <circle className="bo-cincin__isi" cx={11} cy={11} r={8} strokeDasharray={`${String((persen / 100) * keliling)} ${String(keliling)}`} />
+      </svg>
+      {label}
+    </span>
   );
 }

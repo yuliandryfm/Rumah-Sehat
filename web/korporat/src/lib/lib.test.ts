@@ -62,9 +62,9 @@ describe("ID korelasi dan kode referensi (KEPUTUSAN-172)", () => {
 });
 
 describe("navigasi member area (K01 layar 9)", () => {
-  test("lima menu (CR-039); semua menu kini punya halaman (Peserta aktif sejak CR-051 P2)", () => {
-    expect(MENU.map((i) => i.label)).toEqual(["Beranda", "Pesanan", "Peserta", "Tagihan", "Tim HR"]);
-    expect(MENU.map((i) => i.href)).toEqual(["/", "/pesanan", "/peserta", "/tagihan", "/kelola-hr"]);
+  test("lima menu (CR-039) + Profil perusahaan (CR-054); semua menu punya halaman (Peserta aktif sejak CR-051 P2)", () => {
+    expect(MENU.map((i) => i.label)).toEqual(["Beranda", "Pesanan", "Peserta", "Tagihan", "Tim HR", "Profil perusahaan"]);
+    expect(MENU.map((i) => i.href)).toEqual(["/", "/pesanan", "/peserta", "/tagihan", "/kelola-hr", "/profil-perusahaan"]);
     expect(MENU.filter((i) => i.href === undefined)).toEqual([]);
   });
 
@@ -103,6 +103,7 @@ describe("jejak halaman (kepala member area, mockup 2026-12-07)", () => {
     expect(label("/pesanan/0193a5e6-7f00-7abc-8def-0123456789ab/dibuat")).toEqual(["Pesanan>/pesanan", "Pesanan dibuat"]);
     expect(label("/peserta")).toEqual(["Peserta"]);
     expect(label("/peserta/tambah")).toEqual(["Peserta>/peserta", "Tambah peserta"]);
+    expect(label("/peserta/impor")).toEqual(["Peserta>/peserta", "Impor peserta"]);
     expect(label("/peserta/0193a5e6-7f00-7abc-8def-0123456789ab")).toEqual(["Peserta>/peserta", "Detail peserta"]);
     expect(label("/peserta/grup")).toEqual(["Peserta>/peserta", "Grup"]);
     expect(label("/peserta/grup/0193a5e6-7f00-7abc-8def-0123456789ab")).toEqual(["Peserta>/peserta", "Grup>/peserta/grup", "Detail grup"]);
@@ -110,10 +111,11 @@ describe("jejak halaman (kepala member area, mockup 2026-12-07)", () => {
     expect(label("/tagihan/IV-261206-7K3M9Q")).toEqual(["Tagihan>/tagihan", "Detail invoice"]);
     expect(label("/kelola-hr")).toEqual(["Tim HR"]);
     expect(label("/kelola-hr/pemulihan-akses")).toEqual(["Tim HR>/kelola-hr", "Permintaan pemulihan rekan"]);
+    expect(label("/profil-perusahaan")).toEqual(["Profil perusahaan"]);
   });
 
   test("negatif: jalur tak dikenal atau terlalu dalam → kosong (tidak menebak); ID tidak pernah menjadi label", () => {
-    for (const j of ["/peserta/a/b", "/pesanan/a/b/c", "/tagihan/a/b", "/kelola-hr/lain", "/verifikasi/x", "/katalog/x"]) {
+    for (const j of ["/peserta/a/b", "/pesanan/a/b/c", "/tagihan/a/b", "/kelola-hr/lain", "/verifikasi/x", "/katalog/x", "/profil-perusahaan/ubah"]) {
       expect(jejakHalaman(j), j).toEqual([]);
     }
     expect(jejakHalaman("/pesanan/rahasia-123").some((b) => b.label.includes("rahasia"))).toBe(false);

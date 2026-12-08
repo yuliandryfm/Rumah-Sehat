@@ -30,9 +30,15 @@
 //! - TD-89(a) (KEPUTUSAN-620): profil sesi admin `GET /backoffice/v1/me` (`admin_profile_http`): email dan
 //!   sub-peran pemanggil untuk menu backoffice, dibaca ulang dari PostgreSQL tanpa cache (M-13).
 //!
+//! - CR-055: Beranda staf backoffice (`admin_home`, `admin_home_http`): `GET /backoffice/v1/work-queue-summary` dan
+//!   `GET /backoffice/v1/me/decision-summary`; merakit angka dari `profile::api` dan `corporate::api` yang menyaring
+//!   per sub-peran dengan sub-peran kebijakan rute antrean/keputusannya.
+//!
 //! Endpoint HTTP lain modul ini (registrasi, keluar, kelola akun admin) menyusul di task masing-masing.
 
 mod admin_domain;
+mod admin_home;
+mod admin_home_http;
 mod admin_http;
 mod admin_profile_http;
 mod admin_repo;
@@ -86,9 +92,10 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
 }
 
 /// Rute backoffice profil sesi admin (`openapi/backoffice.json`, `GET /backoffice/v1/me`, TD-89(a),
-/// KEPUTUSAN-620): email dan sub-peran pemanggil untuk menu, dibaca ulang dari database.
+/// KEPUTUSAN-620): email dan sub-peran pemanggil untuk menu, dibaca ulang dari database. CR-055: Beranda staf
+/// (`/backoffice/v1/work-queue-summary`, `/backoffice/v1/me/decision-summary`).
 pub(crate) fn backoffice_profile_router() -> PolicyRouter<AppState> {
-    admin_profile_http::router()
+    admin_profile_http::router().merge(admin_home_http::router())
 }
 
 /// Rute API pasien tanpa login modul ini (`openapi/pasien.json`): pendaftaran dan kirim ulang verifikasi,

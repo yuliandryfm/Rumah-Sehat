@@ -8,6 +8,7 @@ import { ALASAN_BATAL, dapatDiganti, labelStatusInvoice } from "../../lib/invoic
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface DaftarInvoiceKorporatProps {
   readonly csrfToken: string;
@@ -88,13 +89,16 @@ export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorpora
   };
 
   return (
-    <>
-      <h1>Invoice korporat</h1>
-      <p className="bo-bantu">
-        Invoice B2B semua perusahaan, terbaru di atas. Koreksi invoice berupa pembatalan dan invoice pengganti; invoice lama tetap tersimpan berstatus
-        Dibatalkan. Kolom Dibayar hanya menghitung alokasi yang sudah disetujui; invoice dengan alokasi tidak dapat dibatalkan sebelum alokasinya dibalik.
-        Tanggal dalam WIB.
-      </p>
+    <Halaman
+      judul="Invoice korporat"
+      bantu={
+        <>
+          Invoice B2B semua perusahaan, terbaru di atas. Koreksi invoice berupa pembatalan dan invoice pengganti; invoice lama tetap tersimpan berstatus
+          Dibatalkan. Kolom Dibayar hanya menghitung alokasi yang sudah disetujui; invoice dengan alokasi tidak dapat dibatalkan sebelum alokasinya dibalik.
+          Tanggal dalam WIB.
+        </>
+      }
+    >
       {info === null ? null : (
         <Alert variant="success" title="Invoice pengganti terbit">
           {info}
@@ -235,6 +239,6 @@ export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorpora
           )}
         </div>
       )}
-    </>
+    </Halaman>
   );
 }

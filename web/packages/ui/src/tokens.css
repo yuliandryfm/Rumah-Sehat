@@ -153,4 +153,38 @@
   --e-kp-kartu: 0 1px 2px rgb(26 43 46 / 5%), 0 10px 28px rgb(8 127 120 / 8%);
   --e-kp-tombol: 0 6px 16px rgb(8 127 120 / 24%);
   --e-kp-segmen: 0 2px 8px rgb(8 127 120 / 6%);
+
+  /*
+   * Back Office arah 4 hijau "Cakrawala" (pilihan owner, Telegram 2026-12-08 05:50 UTC; cuplikan disetujui "OKE"
+   * 06:09 UTC; CR-055). Sumber nilai: blok :root docs/design/backoffice-2026-12/arah-4-hijau/arah-4-hijau.html. HANYA
+   * dipakai web/backoffice (awalan `bo4h-`), tanpa padanan Flutter. Pasangan teks/latar diperiksa H1-H10 dan komposit
+   * pendar/watermark diperiksa periksaKomposit (P1-P4) di scripts/kontras.mjs.
+   */
+  --c-bo4h-pita: #03271f; /* awal gradien pita: hijau hutan pekat; teks di atas limau */
+  --c-bo4h-pita-2: #065a42; /* tengah gradien pita: zamrud jenuh */
+  --c-bo4h-pita-3: #08594b; /* ujung gradien pita: teal merek gelap (titik paling terang sebelum pendar) */
+  --c-bo4h-kaca: #246e59; /* tab aktif dan ubin kaca di pita */
+  --c-bo4h-garis-pita: #2b7360; /* pemisah dekoratif di pita */
+  --c-bo4h-redup: #d6eee3; /* teks sekunder di pita */
+  --c-bo4h-limau: #c4ef6a; /* aksen di pita: label BACK OFFICE, garis tab aktif, titik langsung, garis arus */
+  --c-bo4h-zamrud: #0b6a45; /* aksen di area terang: chip KK, bilah baris terpilih, cincin umur */
+  --c-bo4h-zamrud-bg: #e1f4e8;
+  --c-bo4h-kanvas: #f3f7f5; /* latar di bawah lembar (tempat watermark terlihat) */
+  --c-bo4h-garis: #dfe9e4; /* garis kartu, dekoratif */
+  --c-bo4h-kepala-tabel: #f4f8f6;
+  --c-bo4h-teks-tabel: #43554f;
+  --c-bo4h-pilih: #e6f4ec; /* baris terpilih */
+  --c-bo4h-hover: #f5faf7; /* hover baris */
+  --c-bo4h-cincin: #cfe2d8; /* jalur cincin umur dan batang alokasi (non-teks) */
+  --c-bo4h-daun: #2aa188; /* hijau daun logo (WARNA_LOGO.daun): hanya pendar kiri bawah pita */
+  /* Batang sebaran "N pekerjaan menunggu Anda" (dekoratif: setiap angka tertulis di legenda). */
+  --c-bo4h-sebar-biru: #9fd8ff;
+  --c-bo4h-sebar-mint: #6fe0c4;
+  --c-bo4h-sebar-amber: #f7c873;
+  /* Lapisan semi-transparan; nilainya dibaca scripts/kontras.mjs (komposit P1-P4): ubah = cek ulang. */
+  --bo4h-pendar: 12%; /* pendar limau kanan atas pita */
+  --bo4h-pendar-daun: 16%; /* pendar daun logo (#2aa188) kiri bawah pita */
+  --bo4h-wm-gelap: 0.06; /* opasitas watermark putih di halaman masuk (tema Keycloak admin, paket 2) */
+  --e-bo4h-lembar: 0 1px 2px rgb(3 39 31 / 6%), 0 24px 48px -20px rgb(3 39 31 / 28%);
+  --e-bo4h-kartu: 0 1px 2px rgb(3 39 31 / 6%), 0 10px 24px -12px rgb(3 39 31 / 18%);
 }

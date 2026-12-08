@@ -2004,7 +2004,14 @@ async fn only_finance_lists_invoices_across_companies_without_terbatas_data() {
         all[0]
     };
     assert!(pos(second) < pos(first));
-    for q in ["?limit=0", "?cursor=x", "?status=issued"] {
+    // CR-055: `status` kini filter sah (issued|paid|overdue|cancelled); nilai di luar itu dan parameter asing tetap 422.
+    for q in [
+        "?limit=0",
+        "?cursor=x",
+        "?status=draft",
+        "?status=",
+        "?company=x",
+    ] {
         let r = w.admin_get(&finance, &format!("{INVOICES}{q}")).await;
         assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{q}: {}", r.body);
     }

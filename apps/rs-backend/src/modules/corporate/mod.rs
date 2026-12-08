@@ -23,11 +23,15 @@
 //! (US-1919): grup peserta di submodul yang sama (`/v1/corporate/participant-groups*`).
 //! Paket 2 Web Korporat (TD-500, KEPUTUSAN-1439): submodul `home/` kerangka member area HR (`/v1/corporate/me`) dan
 //! ringkasan Beranda (`/v1/corporate/home-summary`).
+//! CR-055 (Beranda staf backoffice): angka antrean dan keputusan per sub-peran (`staff_home.rs`, dipanggil modul
+//! `identity` lewat `api`) dan ringkasan invoice lewat jatuh tempo (`/backoffice/v1/overdue-invoice-summary`, `billing/`).
+//! CR-054 paket 1: submodul `company_profile/` Profil perusahaan hanya baca (`/v1/corporate/company-profile`).
 
 mod admin_create;
 mod admin_create_http;
 pub mod api;
 mod billing;
+mod company_profile;
 mod correction;
 mod documents;
 mod documents_http;
@@ -56,6 +60,7 @@ mod recovery_worker_repo;
 mod registration;
 mod registration_http;
 mod repo;
+mod staff_home;
 mod verification;
 
 use crate::app::AppState;
@@ -76,6 +81,7 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
         .merge(participant::router())
         .merge(billing::corporate_router())
         .merge(home::router())
+        .merge(company_profile::router())
 }
 
 /// Rute backoffice verifikasi perusahaan (`/backoffice/v1`, realm `admin`, sub-peran Verifikator).

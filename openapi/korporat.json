@@ -458,6 +458,62 @@
         ]
       }
     },
+    "/v1/corporate/company-profile": {
+      "get": {
+        "tags": [
+          "corporate-company-profile"
+        ],
+        "summary": "Profil perusahaan Anda (hanya baca): nama badan usaha, NIB, NPWP tersamar, alamat dan telepon kantor, status, asal\npendaftaran, waktu pengajuan terakhir, sejak kapan Aktif, dokumen verifikasi (jenis dan waktu unggah, tanpa berkas),\ndan jumlah HR aktif. Juga untuk perusahaan yang menunggu verifikasi atau ditolak.",
+        "operationId": "corporate_company_profile",
+        "responses": {
+          "200": {
+            "description": "Profil perusahaan pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateCompanyProfileEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ditemukan (dihapus saat permintaan berjalan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/document-download-urls": {
       "post": {
         "tags": [
@@ -3091,6 +3147,303 @@
         ]
       }
     },
+    "/v1/corporate/participant-import-previews": {
+      "post": {
+        "tags": [
+          "corporate-participants"
+        ],
+        "summary": "Pratinjau impor peserta dari berkas CSV (US-1907 AC1, AC3-AC6, AC10, AC12, AC14, AC15). Tidak ada data yang\ndisimpan; kirim berkas yang sama bersama `preview_version` untuk mengonfirmasi.",
+        "operationId": "corporate_participant_import_preview",
+        "parameters": [
+          {
+            "name": "participant_group_id",
+            "in": "query",
+            "description": "Grup tujuan (opsional, UUID grup milik perusahaan Anda). Tidak ada, sudah dihapus, atau milik perusahaan lain =\n`404` sebelum berkas diproses.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Berkas CSV UTF-8 (boleh dengan BOM), pemisah koma atau titik koma, baris pertama header `nama`, `email`, `nomor_hp`, `tanggal_lahir` (`YYYY-MM-DD`), `nomor_induk_karyawan` (opsional). Paling banyak 2.000 baris dan 2.097.152 byte.",
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pratinjau per baris; tidak ada yang tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateParticipantImportPreviewEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Grup tujuan tidak ditemukan, sudah dihapus, atau milik perusahaan lain; berkas tidak diproses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Berkas melebihi 2.097.152 byte (PB-23).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan `text/csv`, atau isi berkas berupa XLSX/ZIP atau dokumen Office lama (belum didukung).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid, atau seluruh berkas ditolak (isian `file`: bukan UTF-8, rusak, header tidak dikenali, tanpa baris, lebih dari 2.000 baris).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/participant-imports": {
+      "post": {
+        "tags": [
+          "corporate-participants"
+        ],
+        "summary": "Konfirmasi impor peserta (US-1907 AC2, AC5, AC14): kirim berkas yang sama dengan pratinjau. Hanya baris sah yang\ndiimpor; peserta yang sudah terdaftar tidak digandakan dan datanya tidak ditimpa.",
+        "operationId": "corporate_participant_import_confirm",
+        "parameters": [
+          {
+            "name": "participant_import_id",
+            "in": "query",
+            "description": "ID impor (UUIDv7) yang dibuat klien. Kiriman ulang dengan ID, grup, dan berkas sama mengembalikan hasil yang sama\n(`200`, KU-05); ID yang sudah dipakai dengan isi berbeda = `3006`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "01890a5d-ac96-774b-bcce-b302099a8060"
+          },
+          {
+            "name": "preview_version",
+            "in": "query",
+            "description": "`preview_version` dari pratinjau berkas yang sama. Hasil per baris berubah sejak pratinjau = `3132`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 64
+            }
+          },
+          {
+            "name": "participant_group_id",
+            "in": "query",
+            "description": "Grup tujuan yang sama dengan pratinjau (opsional).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Berkas CSV yang sama persis dengan pratinjau.",
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kiriman ulang: hasil impor yang sudah dikonfirmasi dengan ID ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateParticipantImportEnvelope"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Impor dikonfirmasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateParticipantImportCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Grup tujuan tidak ditemukan, sudah dihapus, atau milik perusahaan lain; tidak ada yang tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3132: hasil per baris berubah sejak pratinjau (peserta atau anggota grup berubah, atau berkas berbeda); muat pratinjau baru. 3006: ID impor sudah dipakai dengan grup atau berkas berbeda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Berkas melebihi 2.097.152 byte (PB-23).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan `text/csv`, atau isi berkas berupa XLSX/ZIP atau dokumen Office lama (belum didukung).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid, seluruh berkas ditolak (isian `file`), atau tidak ada peserta baru maupun anggota grup baru (`nothing_to_import`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/participants": {
       "get": {
         "tags": [
@@ -3966,6 +4319,129 @@
             "type": "string",
             "format": "date-time",
             "description": "Waktu pengajuan terakhir (berubah saat diajukan ulang)."
+          }
+        }
+      },
+      "CorporateCompanyOriginDto": {
+        "type": "string",
+        "description": "Asal pendaftaran perusahaan.",
+        "enum": [
+          "self_registered",
+          "created_by_admin"
+        ]
+      },
+      "CorporateCompanyProfileDocumentDto": {
+        "type": "object",
+        "description": "Satu jenis dokumen verifikasi perusahaan.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DocumentKindDto"
+          },
+          "uploaded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu dokumen aktif jenis ini dicatat; kosong bila tidak ada dokumen aktif (mis. perusahaan dibuatkan tim\nRuang Sehat tanpa unggahan).",
+            "example": "2026-11-18T03:12:00Z"
+          }
+        }
+      },
+      "CorporateCompanyProfileDto": {
+        "type": "object",
+        "description": "Profil perusahaan pemanggil (hanya baca).",
+        "required": [
+          "legal_name",
+          "nib",
+          "npwp_masked",
+          "office_address",
+          "office_phone",
+          "status",
+          "registration_origin",
+          "submitted_at",
+          "documents",
+          "hr_active_count"
+        ],
+        "properties": {
+          "active_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Sejak kapan perusahaan Aktif: waktu disetujui Verifikator, atau waktu dibuat bila dibuatkan tim Ruang Sehat.\nKosong bila belum Aktif atau waktunya tidak tercatat.",
+            "example": "2026-11-20T03:00:00Z"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateCompanyProfileDocumentDto"
+            },
+            "description": "Ketiga jenis dokumen verifikasi, urut `nib`, `npwp`, `authority_proof`."
+          },
+          "hr_active_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "HR dengan keanggotaan dan akun aktif (tidak termasuk undangan yang belum diaktivasi).",
+            "example": 3,
+            "minimum": 0
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Nama badan usaha.",
+            "example": "PT Sinar Contoh Nusantara"
+          },
+          "nib": {
+            "type": "string",
+            "description": "NIB.",
+            "example": "9120000000001"
+          },
+          "npwp_masked": {
+            "type": "string",
+            "description": "NPWP badan tersamar: `************` + 4 karakter terakhir.",
+            "example": "************0002"
+          },
+          "office_address": {
+            "type": "string",
+            "description": "Alamat kantor.",
+            "example": "Jl. Contoh Raya No. 1, Jakarta Selatan"
+          },
+          "office_phone": {
+            "type": "string",
+            "description": "Telepon kantor.",
+            "example": "0215550100"
+          },
+          "registration_origin": {
+            "$ref": "#/components/schemas/CorporateCompanyOriginDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateCompanyStatusDto"
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pengajuan verifikasi terakhir (berubah saat diajukan ulang).",
+            "example": "2026-11-18T03:00:00Z"
+          }
+        }
+      },
+      "CorporateCompanyProfileEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons Profil perusahaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateCompanyProfileDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -6195,6 +6671,288 @@
         },
         "additionalProperties": false
       },
+      "CorporateParticipantImportCountsDto": {
+        "type": "object",
+        "description": "Jumlah per hasil baris.",
+        "required": [
+          "row_count",
+          "new_count",
+          "matched_count",
+          "added_to_group_count",
+          "invalid_count",
+          "duplicate_count"
+        ],
+        "properties": {
+          "added_to_group_count": {
+            "type": "integer",
+            "description": "Peserta (baru dan tersimpan) yang menjadi anggota baru grup tujuan; 0 tanpa grup tujuan.",
+            "example": 110,
+            "minimum": 0
+          },
+          "duplicate_count": {
+            "type": "integer",
+            "description": "Baris ganda yang tidak diimpor.",
+            "example": 2,
+            "minimum": 0
+          },
+          "invalid_count": {
+            "type": "integer",
+            "description": "Baris galat yang tidak diimpor.",
+            "example": 3,
+            "minimum": 0
+          },
+          "matched_count": {
+            "type": "integer",
+            "description": "Baris yang cocok dengan peserta tersimpan; data tersimpan tidak diubah.",
+            "example": 15,
+            "minimum": 0
+          },
+          "new_count": {
+            "type": "integer",
+            "description": "Peserta baru yang akan dibuat (pratinjau) atau sudah dibuat (hasil).",
+            "example": 100,
+            "minimum": 0
+          },
+          "row_count": {
+            "type": "integer",
+            "description": "Baris data yang tidak kosong.",
+            "example": 120,
+            "minimum": 0
+          }
+        }
+      },
+      "CorporateParticipantImportCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons impor peserta (dibuat).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateParticipantImportDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateParticipantImportDto": {
+        "type": "object",
+        "description": "Hasil impor yang dikonfirmasi.",
+        "required": [
+          "participant_import_id",
+          "counts",
+          "created_at"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/CorporateParticipantImportCountsDto"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "participant_group_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "participant_import_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8060"
+          }
+        }
+      },
+      "CorporateParticipantImportEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons impor peserta (kiriman ulang).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateParticipantImportDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateParticipantImportIssueDto": {
+        "type": "object",
+        "description": "Satu galat baris tanpa isi sel.",
+        "required": [
+          "field",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`required`, `invalid_format`, `too_long`, `control_character`, `in_future`, `too_old`, `column_count`,\n`duplicate`, atau `matches_multiple` (pengenal baris menunjuk dua peserta tersimpan berbeda).",
+            "example": "invalid_format"
+          },
+          "field": {
+            "type": "string",
+            "description": "`full_name`, `email`, `phone`, `contact` (email dan nomor HP kosong), `birth_date`, `employee_number`, atau `row`.",
+            "example": "email"
+          },
+          "first_row": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Untuk `duplicate`: nomor baris pertama yang memakai data yang sama.",
+            "example": 4,
+            "minimum": 0
+          }
+        }
+      },
+      "CorporateParticipantImportPreviewDto": {
+        "type": "object",
+        "description": "Pratinjau impor: tidak ada yang tersimpan.",
+        "required": [
+          "preview_version",
+          "counts",
+          "discarded_columns",
+          "nik_column_discarded",
+          "rows"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/CorporateParticipantImportCountsDto"
+          },
+          "discarded_columns": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Nomor kolom (mulai 1) di luar skema yang dibuang dan tidak pernah disimpan (AC10)."
+          },
+          "nik_column_discarded": {
+            "type": "boolean",
+            "description": "Kolom NIK ada dan dibuang (NIK belum dapat diisi, PT-66)."
+          },
+          "participant_group_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preview_version": {
+            "type": "string",
+            "description": "Dikirim kembali saat konfirmasi bersama berkas yang sama.",
+            "example": "9f2c0a6b2d3e4f5061728394a5b6c7d8e9f00112233445566778899aabbccdd"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateParticipantImportRowDto"
+            },
+            "description": "Semua baris data, urut nomor baris."
+          }
+        }
+      },
+      "CorporateParticipantImportPreviewEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pratinjau impor peserta.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateParticipantImportPreviewDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateParticipantImportRowDto": {
+        "type": "object",
+        "description": "Satu baris pratinjau.",
+        "required": [
+          "row_number",
+          "status",
+          "differing_fields",
+          "issues"
+        ],
+        "properties": {
+          "already_in_group": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Baris `matched`: sudah anggota grup tujuan."
+          },
+          "corporate_participant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Baris `matched`: peserta tersimpan yang cocok.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "differing_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Baris `matched`: field berkas yang berbeda dari data tersimpan (data tersimpan tidak diubah)."
+          },
+          "email_masked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "b***@contoh.co.id"
+          },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "KRY-001"
+          },
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama dari berkas (hanya baris `new`/`matched`).",
+            "example": "Budi Santoso"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateParticipantImportIssueDto"
+            },
+            "description": "Baris `invalid`/`duplicate`: galat per field."
+          },
+          "phone_masked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "****7788"
+          },
+          "row_number": {
+            "type": "integer",
+            "description": "Nomor baris di berkas (header = 1).",
+            "example": 2,
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "description": "`new`, `matched`, `invalid`, atau `duplicate`.",
+            "example": "new"
+          }
+        }
+      },
       "CorporateParticipantListEnvelope": {
         "type": "object",
         "description": "Bentuk dokumentasi respons daftar peserta perusahaan.",
@@ -7090,6 +7848,10 @@
     {
       "name": "corporate-home",
       "description": "Kerangka member area HR dan ringkasan Beranda (TD-500, KEPUTUSAN-1439)"
+    },
+    {
+      "name": "corporate-company-profile",
+      "description": "Profil perusahaan HR, hanya baca (CR-054)"
     },
     {
       "name": "corporate-documents",

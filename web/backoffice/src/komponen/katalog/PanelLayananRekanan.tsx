@@ -16,6 +16,7 @@ import {
   type RekananPilihan,
 } from "../../lib/katalog/model.ts";
 import { DialogAlasan } from "../cms/DialogAlasan.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface PanelLayananRekananProps {
   readonly csrfToken: string;
@@ -162,14 +163,15 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
   const terpilih = rekanan?.find((r) => r.partner_id === partnerId) ?? null;
 
   return (
-    <>
-      <div className="bo-judul-baris">
-        <h1>Layanan dan harga rekanan</h1>
-      </div>
-      <p className="bo-bantu">
-        Pilih layanan yang disediakan rekanan dan isi harga dari rekanan. Harga yang dilihat HR dihitung otomatis dari
-        harga ini.
-      </p>
+    <Halaman
+      judul="Layanan dan harga rekanan"
+      bantu={
+        <>
+          Pilih layanan yang disediakan rekanan dan isi harga dari rekanan. Harga yang dilihat HR dihitung otomatis dari
+          harga ini.
+        </>
+      }
+    >
 
       {galatMuat === null ? null : <Alert variant="danger" title="Data tidak dapat dimuat">{galatMuat.pesan}</Alert>}
       {rekanan === null && galatMuat === null ? <Skeleton lines={3} /> : null}
@@ -373,7 +375,7 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
           onKirim={(alasan) => void cabutSekarang(alasan)}
         />
       )}
-    </>
+    </Halaman>
   );
 }
 

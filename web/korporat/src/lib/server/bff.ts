@@ -28,6 +28,8 @@ export const getCore = (): Promise<BffCore> =>
  * putaran login SSO, KEPUTUSAN-855/858); hanya BFF ini yang menyalakannya.
  * `keepSessionOnReauthRequired`: 401 `2008` (autentikasi ulang untuk jawaban rekan pemulihan akses) tidak mengakhiri
  * sesi; halaman membuka `/auth/login?reauth=1` (login ulang `max_age=0`, TD-247, KEPUTUSAN-1040/1041).
+ * `maxBodyBytes` = PB-23 (2.097.152 byte, KEPUTUSAN-782): impor peserta CSV (CR-051 P5, US-1907) dikirim langsung
+ * sebagai badan `text/csv` ke API (usulan adendum ADR-028 butir 6, tanpa URL presigned); API menegakkan batas yang sama.
  */
 export const OPSI_ROUTES = {
   allowedApiPrefixes: ["v1/corporate/"],
@@ -36,6 +38,7 @@ export const OPSI_ROUTES = {
   afterLogoutPath: "/",
   keepSessionOnPendingActivation: true,
   keepSessionOnReauthRequired: true,
+  maxBodyBytes: 2_097_152,
 } as const;
 
 export const routes = createBffRoutes(getCore, OPSI_ROUTES);

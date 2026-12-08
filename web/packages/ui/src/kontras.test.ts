@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { PASANGAN, bacaOpasitasWatermark, bacaWarna, campur, periksaKontras, periksaWatermark, rasioKontras } from "../scripts/kontras.mjs";
+import { PASANGAN, bacaAlfa, bacaOpasitasWatermark, bacaWarna, campur, periksaKomposit, periksaKontras, periksaWatermark, rasioKontras } from "../scripts/kontras.mjs";
 
 const tokensCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "tokens.css"), "utf8");
 
@@ -71,9 +71,40 @@ const WARNA_KORPORAT_B: Record<string, string> = {
   "kp-a-garis": "#2a615b",
 };
 
+/** Palet Back Office arah 4 hijau (CR-055; DG §3.4c; nilai dari arah-4-hijau.html). Hanya web/backoffice. */
+const WARNA_BACKOFFICE: Record<string, string> = {
+  "bo4h-pita": "#03271f",
+  "bo4h-pita-2": "#065a42",
+  "bo4h-pita-3": "#08594b",
+  "bo4h-kaca": "#246e59",
+  "bo4h-garis-pita": "#2b7360",
+  "bo4h-redup": "#d6eee3",
+  "bo4h-limau": "#c4ef6a",
+  "bo4h-zamrud": "#0b6a45",
+  "bo4h-zamrud-bg": "#e1f4e8",
+  "bo4h-kanvas": "#f3f7f5",
+  "bo4h-garis": "#dfe9e4",
+  "bo4h-kepala-tabel": "#f4f8f6",
+  "bo4h-teks-tabel": "#43554f",
+  "bo4h-pilih": "#e6f4ec",
+  "bo4h-hover": "#f5faf7",
+  "bo4h-cincin": "#cfe2d8",
+  "bo4h-daun": "#2aa188",
+  "bo4h-sebar-biru": "#9fd8ff",
+  "bo4h-sebar-mint": "#6fe0c4",
+  "bo4h-sebar-amber": "#f7c873",
+};
+
 describe("tokens.css", () => {
-  test("warna sama dengan design guideline §3.1 dan palet korporat §3.4b → tidak ada drift nilai", () => {
-    expect(Object.fromEntries(bacaWarna(tokensCss))).toEqual({ ...WARNA_GUIDELINE, ...WARNA_KORPORAT_B });
+  test("warna sama dengan design guideline §3.1, palet korporat §3.4b, dan palet Back Office §3.4c → tidak ada drift nilai", () => {
+    expect(Object.fromEntries(bacaWarna(tokensCss))).toEqual({ ...WARNA_GUIDELINE, ...WARNA_KORPORAT_B, ...WARNA_BACKOFFICE });
+  });
+
+  test("palet Back Office memakai awalan bo4h- dan tidak menimpa warna guideline atau korporat", () => {
+    for (const nama of Object.keys(WARNA_BACKOFFICE)) {
+      expect(nama.startsWith("bo4h-"), nama).toBe(true);
+      expect(nama in WARNA_GUIDELINE || nama in WARNA_KORPORAT_B, nama).toBe(false);
+    }
   });
 
   test("palet korporat arah B memakai awalan kp- dan tidak menimpa warna guideline", () => {
@@ -117,10 +148,11 @@ describe("periksaKontras", () => {
     return baris;
   };
 
-  test("semua pasangan K1–K13, N1–N4, B1–B13, G1–G2, dan D1–D3 lulus dengan token saat ini", () => {
+  test("semua pasangan K1–K13, N1–N4, B1–B13, G1–G2, D1–D3, dan H1–H10 lulus dengan token saat ini", () => {
     const ids = new Set(hasil.map((h) => h.id));
     const b = Array.from({ length: 13 }, (_, i) => `B${String(i + 1)}`);
-    for (const id of [...Array.from({ length: 13 }, (_, i) => `K${String(i + 1)}`), "N1", "N2", "N3", "N4", ...b, "G1", "G2", "D1", "D1a", "D2", "D3"]) {
+    const h = Array.from({ length: 10 }, (_, i) => `H${String(i + 1)}`);
+    for (const id of [...Array.from({ length: 13 }, (_, i) => `K${String(i + 1)}`), "N1", "N2", "N3", "N4", ...b, "G1", "G2", "D1", "D1a", "D2", "D3", ...h]) {
       expect(ids.has(id), id).toBe(true);
     }
     expect(hasil.filter((h) => !h.lulus)).toEqual([]);
@@ -170,7 +202,7 @@ describe("periksaKontras", () => {
   });
 
   test("daftar pasangan tidak kosong dan semua id unik per kelompok", () => {
-    expect(PASANGAN.length).toBe(36);
+    expect(PASANGAN.length).toBe(46);
     expect(new Set(PASANGAN.map((p) => p.id)).size).toBe(PASANGAN.length);
   });
 });
@@ -208,5 +240,52 @@ describe("periksaWatermark (W1-W4: watermark logo; W3-W4 di latar gradien korpor
     expect(() => periksaWatermark(tokensCss.replace(/--watermark-opacity:[^;]*;/, ""))).toThrow("--watermark-opacity");
     expect(() => bacaOpasitasWatermark("--watermark-opacity: 0;")).toThrow();
     expect(() => bacaOpasitasWatermark("--watermark-opacity: 1.5;")).toThrow();
+  });
+});
+
+describe("periksaKomposit (P1-P4: pendar dan watermark Back Office arah 4 hijau, CR-055)", () => {
+  const hasil = periksaKomposit(tokensCss);
+  const ambil = (id: string, fg: string, bg: string) => {
+    const baris = hasil.find((h) => h.id === id && h.fg === fg && h.bg === bg);
+    if (baris === undefined) throw new Error(`baris ${id} ${fg}/${bg} tidak ada`);
+    return baris;
+  };
+
+  test("semua komposit lulus; dua kasus terketat mockup tetap >= 4,5 (A4H-30 4,52 dan A4H-28 4,58)", () => {
+    expect(new Set(hasil.map((h) => h.id))).toEqual(new Set(["P1", "P1a", "P2", "P3", "P4"]));
+    expect(hasil.filter((h) => !h.lulus)).toEqual([]);
+    expect(ambil("P3", "text-secondary", "kanvas+watermark").rasio).toBeCloseTo(4.52, 1);
+    expect(ambil("P4", "bo4h-redup", "pita+pendar+watermark-putih").rasio).toBeCloseTo(4.58, 1);
+  });
+
+  test("alfa dibaca dari token (persen atau desimal)", () => {
+    const harapan: readonly (readonly [string, number])[] = [
+      ["bo4h-pendar", 0.12],
+      ["bo4h-pendar-daun", 0.16],
+      ["bo4h-wm-gelap", 0.06],
+    ];
+    for (const [nama, alfa] of harapan) expect(bacaAlfa(tokensCss, nama)).toBeCloseTo(alfa, 5);
+  });
+
+  test("negatif: watermark dinaikkan ke 0,12 → teks sekunder di kanvas + watermark (P3) gagal lebih dulu", () => {
+    const css = tokensCss.replace("--watermark-opacity: 0.1;", "--watermark-opacity: 0.12;");
+    const gagal = periksaKomposit(css).filter((h) => !h.lulus);
+    expect(gagal.map((h) => `${h.id} ${h.fg}`)).toContain("P3 text-secondary");
+  });
+
+  test("negatif: pendar limau dipertebal ke 40% → teks sekunder pita (P1) gagal", () => {
+    const css = tokensCss.replace("--bo4h-pendar: 12%;", "--bo4h-pendar: 40%;");
+    expect(periksaKomposit(css).some((h) => h.id === "P1" && h.fg === "bo4h-redup" && !h.lulus)).toBe(true);
+  });
+
+  test("negatif: token alfa hilang → galat, bukan lulus diam-diam", () => {
+    expect(() => periksaKomposit(tokensCss.replace(/--bo4h-pendar-daun:[^;]*;/, ""))).toThrow("--bo4h-pendar-daun");
+    expect(() => bacaAlfa("--x: 0;", "x")).toThrow();
+    expect(() => bacaAlfa("--x: 150%;", "x")).toThrow();
+  });
+
+  test("negatif: teks sekunder pita dipucatkan → H1 gagal di tab aktif dan ubin kaca", () => {
+    const css = tokensCss.replace("--c-bo4h-redup: #d6eee3;", "--c-bo4h-redup: #8fb5a6;");
+    expect(periksaKontras(css).some((h) => h.id === "H1" && h.bg === "bo4h-kaca" && !h.lulus)).toBe(true);
   });
 });

@@ -20,6 +20,11 @@ export interface ItemNav {
   readonly label: string;
   /** Sub-peran yang melihat menu ini; `"semua"` untuk setiap admin yang sudah masuk. */
   readonly untuk: "semua" | readonly SubPeran[];
+  /**
+   * Label tab pendek (CR-055, arah 4 hijau) untuk ponsel dan saat tab banyak. Selalu bagian dari `label` (huruf besar/
+   * kecil diabaikan), supaya nama aksesibel (= `label`) memuat teks yang terlihat (WCAG 2.5.3). Tanpa nilai = `label`.
+   */
+  readonly labelPendek?: string;
 }
 
 /**
@@ -29,18 +34,21 @@ export interface ItemNav {
 export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/", label: "Beranda", untuk: "semua" },
   { href: "/konten", label: "Konten", untuk: ["Konten"] },
-  { href: "/verifikasi", label: "Verifikasi identitas", untuk: ["Verifikator"] },
-  { href: "/verifikasi-perusahaan", label: "Verifikasi perusahaan", untuk: ["Verifikator"] },
+  { href: "/verifikasi", label: "Verifikasi identitas", labelPendek: "Identitas", untuk: ["Verifikator"] },
+  { href: "/verifikasi-perusahaan", label: "Verifikasi perusahaan", labelPendek: "Perusahaan", untuk: ["Verifikator"] },
   { href: "/audit-log", label: "Audit log", untuk: ["Auditor", "Super Admin"] },
-  { href: "/keluhan", label: "Keluhan pasien", untuk: ["Layanan Pelanggan"] },
-  { href: "/pemulihan-akses", label: "Pemulihan akses HR", untuk: ["Layanan Pelanggan", "Verifikator"] },
-  { href: "/invoice-korporat", label: "Invoice korporat", untuk: ["Keuangan"] },
+  { href: "/keluhan", label: "Keluhan pasien", labelPendek: "Keluhan", untuk: ["Layanan Pelanggan"] },
+  { href: "/pemulihan-akses", label: "Pemulihan akses HR", labelPendek: "Pemulihan", untuk: ["Layanan Pelanggan", "Verifikator"] },
+  { href: "/invoice-korporat", label: "Invoice korporat", labelPendek: "Invoice", untuk: ["Keuangan"] },
   { href: "/mutasi-bank", label: "Mutasi bank", untuk: ["Keuangan"] },
-  { href: "/persetujuan-keuangan", label: "Persetujuan Keuangan", untuk: ["Keuangan", "Super Admin"] },
-  { href: "/kelola-admin", label: "Kelola admin", untuk: ["Super Admin"] },
+  { href: "/persetujuan-keuangan", label: "Persetujuan Keuangan", labelPendek: "Persetujuan", untuk: ["Keuangan", "Super Admin"] },
+  { href: "/kelola-admin", label: "Kelola admin", labelPendek: "Admin", untuk: ["Super Admin"] },
 ];
 
 /** Menu yang tampil untuk sub-peran tertentu; tanpa sub-peran yang dikenal hanya menu `"semua"`. */
 export function menuUntuk(subPeran: readonly string[], daftar: readonly ItemNav[] = ITEM_NAV): readonly ItemNav[] {
   return daftar.filter((i) => i.untuk === "semua" || i.untuk.some((s) => subPeran.includes(s)));
 }
+
+/** Lebih dari batas ini: label pendek juga di desktop dan email staf disembunyikan (mockup Beranda 8 tab; label panjang terpotong pada 5 tab, cuplikan CR-055). */
+export const BATAS_TAB_PANJANG = 3;

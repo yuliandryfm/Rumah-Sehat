@@ -212,23 +212,85 @@ pub(super) async fn list(
     page(rows, limit, wib_date(clock.now()))
 }
 
-/// Daftar invoice semua perusahaan untuk Keuangan (TD-441), terbaru dulu.
+/// Daftar invoice semua perusahaan untuk Keuangan (TD-441), terbaru dulu. `status` (CR-055) menyaring menurut status
+/// yang dilihat pengguna (Terbit yang melewati jatuh tempo = Lewat jatuh tempo), dengan tanggal WIB yang sama dengan
+/// status di setiap item.
 pub(super) async fn list_all(
     pool: &PgPool,
     clock: &dyn Clock,
     cursor: Option<QueueCursor>,
     limit: Option<i64>,
+    status: Option<InvoiceStatus>,
 ) -> Result<(Vec<InvoiceSummaryView>, Meta), CorporateError> {
     let limit = page_size(limit)?;
+    let today = wib_date(clock.now());
     let rows = repo::list_all(
         pool,
         cursor.map(|c| c.submitted_at),
         cursor.map(|c| c.id),
         limit.saturating_add(1),
+        status.map(InvoiceStatus::as_str),
+        today,
     )
     .await
     .map_err(db)?;
-    page(rows, limit, wib_date(clock.now()))
+    page(rows, limit, today)
+}
+
+/// Banyaknya invoice di kartu "Invoice lewat jatuh tempo" Beranda staf (batas tampilan, bukan angka bisnis; daftar
+/// lengkap lewat `GET /backoffice/v1/corporate-invoices?status=overdue`).
+pub(super) const OVERDUE_ITEMS: i64 = 5;
+
+/// Satu invoice lewat jatuh tempo.
+pub(super) struct OverdueItemView {
+    pub(super) id: Uuid,
+    pub(super) number: String,
+    pub(super) company_legal_name: String,
+    pub(super) due_date: Date,
+    pub(super) total_idr: i64,
+    pub(super) days_overdue: i64,
+}
+
+/// Ringkasan invoice lewat jatuh tempo lintas perusahaan.
+pub(super) struct OverdueSummaryView {
+    pub(super) as_of_date: Date,
+    pub(super) count: i64,
+    pub(super) total_idr: i64,
+    pub(super) items: Vec<OverdueItemView>,
+}
+
+/// Hari kalender sejak jatuh tempo menurut tanggal WIB `today`; jatuh tempo hari ini = 0 (belum lewat).
+pub(super) fn days_overdue(due_date: Date, today: Date) -> i64 {
+    (today - due_date).whole_days().max(0)
+}
+
+/// Ringkasan invoice lewat jatuh tempo semua perusahaan untuk Beranda staf (CR-055; aturan KEPUTUSAN-1561). Tidak
+/// dicatat di audit (tanpa data pribadi; isi sama dengan daftar Keuangan yang juga tidak dicatat).
+pub(super) async fn overdue_summary(
+    pool: &PgPool,
+    clock: &dyn Clock,
+) -> Result<OverdueSummaryView, CorporateError> {
+    let today = wib_date(clock.now());
+    let totals = repo::overdue_totals(pool, today).await.map_err(db)?;
+    let items = repo::overdue_invoices(pool, today, OVERDUE_ITEMS)
+        .await
+        .map_err(db)?
+        .into_iter()
+        .map(|r| OverdueItemView {
+            days_overdue: days_overdue(r.due_date, today),
+            id: r.id,
+            number: r.invoice_number,
+            company_legal_name: r.company_legal_name,
+            due_date: r.due_date,
+            total_idr: r.total_idr,
+        })
+        .collect();
+    Ok(OverdueSummaryView {
+        as_of_date: today,
+        count: totals.count,
+        total_idr: totals.total_idr,
+        items,
+    })
 }
 
 /// Menentukan invoice dan perusahaannya dari rujukan path: pemilik dibaca tanpa filter, lalu
@@ -331,6 +393,17 @@ pub(super) async fn detail(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use time::macros::date;
+
+    // trace: CR-055 (invoice lewat jatuh tempo Beranda staf), KEPUTUSAN-1561: jatuh tempo hari ini belum lewat
+    #[test]
+    fn days_overdue_counts_wib_calendar_days_after_the_due_date() {
+        let today = date!(2026 - 12 - 08);
+        assert_eq!(days_overdue(date!(2026 - 12 - 08), today), 0);
+        assert_eq!(days_overdue(date!(2026 - 12 - 07), today), 1);
+        assert_eq!(days_overdue(date!(2026 - 11 - 08), today), 30);
+        assert_eq!(days_overdue(date!(2026 - 12 - 09), today), 0);
+    }
 
     // trace: US-1909 AC4 (ID atau nomor), KEPUTUSAN-1320 (bentuk nomor), KEPUTUSAN-1372
     #[test]

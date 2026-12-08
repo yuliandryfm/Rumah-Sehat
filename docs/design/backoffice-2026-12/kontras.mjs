@@ -7,16 +7,48 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bacaWarna, rasioKontras } from "../../../web/packages/ui/scripts/kontras.mjs";
+import { bacaOpasitasWatermark, bacaWarna, campur, rasioKontras } from "../../../web/packages/ui/scripts/kontras.mjs";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
-const token = bacaWarna(readFileSync(join(DIR, "../../../web/packages/ui/src/tokens.css"), "utf8"));
-function rootArah(arah) {
+const tokensCss = readFileSync(join(DIR, "../../../web/packages/ui/src/tokens.css"), "utf8");
+const token = bacaWarna(tokensCss);
+function blokRoot(arah) {
   const html = readFileSync(join(DIR, arah, `${arah}.html`), "utf8");
   const blok = html.match(/:root\s*{[\s\S]*?}/);
   if (blok === null) throw new Error(`:root tidak ada di ${arah}`);
-  return bacaWarna(blok[0]);
+  return blok[0];
 }
+const rootArah = (arah) => bacaWarna(blokRoot(arah));
+/** Ambil angka `--nama: <n>;` atau `--nama: <n>%;` dari blok :root arah sebagai alfa 0..1. Tidak ada = galat. */
+function bacaAlfa(css, nama) {
+  const m = new RegExp(`--${nama}\\s*:\\s*([0-9]*\\.?[0-9]+)(%?)\\s*;`).exec(css.replace(/\/\*[\s\S]*?\*\//g, ""));
+  if (m === null) throw new Error(`--${nama} tidak ada`);
+  const nilai = Number(m[1]) / (m[2] === "%" ? 100 : 1);
+  if (!(nilai > 0 && nilai <= 1)) throw new Error(`--${nama} tidak sah`);
+  return nilai;
+}
+// Warna turunan (komposit) per arah, dihitung dari nilai di mockup dan token produksi supaya tidak bisa menyimpang:
+// pendar radial dan watermark adalah lapisan semi-transparan, jadi yang diuji adalah hasil campurannya.
+const TURUNAN = {
+  "arah-4-hijau": (w, css) => {
+    const pendar = bacaAlfa(css, "bo4h-pendar");
+    const pendarDaun = bacaAlfa(css, "bo4h-pendar-daun");
+    const wmGelap = bacaAlfa(css, "bo4h-wm-gelap");
+    const wmTerang = bacaOpasitasWatermark(tokensCss);
+    const pitaMin = campur(w.get("bo4h-limau"), w.get("bo4h-pita-3"), pendar);
+    return [
+      // titik paling terang pita: ujung gradien (pita-3) + pendar limau kanan atas
+      ["bo4h-pita-min", pitaMin],
+      // ujung gradien + pendar daun logo (#2aa188, kiri bawah); diuji di pita-3 sebagai kasus terburuk
+      ["bo4h-pita-daun", campur("#2aa188", w.get("bo4h-pita-3"), pendarDaun)],
+      // halaman masuk: watermark putih di ujung pita, dan kasus gabungan terburuk (pendar + watermark)
+      ["bo4h-pita-wm", campur(w.get("on-primary"), w.get("bo4h-pita-3"), wmGelap)],
+      ["bo4h-pita-min-wm", campur(w.get("on-primary"), pitaMin, wmGelap)],
+      // layar kerja: watermark primary x --watermark-opacity (token produksi) di kanvas
+      ["bo4h-kanvas-wm", campur(w.get("primary"), w.get("bo4h-kanvas"), wmTerang)],
+    ];
+  },
+};
 
 const T = "teks";
 const N = "non-teks";
@@ -130,6 +162,41 @@ const PASANGAN = {
     ["A4-20", "batang alokasi teal di jalurnya (non-teks)", "primary", "bo4-cincin", N],
     ["A4-21", "ikon Pemulihan akses HR (palet kategori)", "kp-amber", "kp-amber-bg", T],
   ],
+  "arah-4-hijau": [
+    ["A4H-01", "teks putih di pita, titik paling terang (ujung gradien + pendar limau)", "on-primary", "bo4h-pita-min", T],
+    ["A4H-02", "teks sekunder di pita, titik paling terang", "bo4h-redup", "bo4h-pita-min", T],
+    ["A4H-03", "teks sekunder di pita, ujung gradien + pendar daun", "bo4h-redup", "bo4h-pita-daun", T],
+    ["A4H-04", "teks putih di tab aktif dan ubin kaca", "on-primary", "bo4h-kaca", T],
+    ["A4H-05", "teks sekunder di ubin kaca", "bo4h-redup", "bo4h-kaca", T],
+    ["A4H-06", "label BACK OFFICE, angka tab aktif, avatar (gelap di limau)", "bo4h-pita", "bo4h-limau", T],
+    ["A4H-07", "garis tab aktif dan titik langsung limau (non-teks)", "bo4h-limau", "bo4h-pita-min", N],
+    ["A4H-08", "ikon limau di ubin kaca (non-teks)", "bo4h-limau", "bo4h-kaca", N],
+    ["A4H-09", "teks utama di kanvas", "text-primary", "bo4h-kanvas", T],
+    ["A4H-10", "teks sekunder di kanvas dan segmen", "text-secondary", "bo4h-kanvas", T],
+    ["A4H-11", "tautan Ganti di kotak akun halaman masuk", "primary-strong", "bo4h-kanvas", T],
+    ["A4H-12", "kepala tabel", "bo4h-teks-tabel", "bo4h-kepala-tabel", T],
+    ["A4H-13", "teks utama di baris terpilih", "text-primary", "bo4h-pilih", T],
+    ["A4H-14", "teks sekunder di baris terpilih", "text-secondary", "bo4h-pilih", T],
+    ["A4H-15", "tautan Periksa/Lihat di baris terpilih", "primary-strong", "bo4h-pilih", T],
+    ["A4H-16", "bilah kiri baris terpilih zamrud (non-teks)", "bo4h-zamrud", "bo4h-pilih", N],
+    ["A4H-17", "teks sekunder di hover baris", "text-secondary", "bo4h-hover", T],
+    ["A4H-18", "tautan Periksa/Lihat di hover baris", "primary-strong", "bo4h-hover", T],
+    ["A4H-19", "chip KK, strip kartu masuk, ikon kartu antrean", "bo4h-zamrud", "bo4h-zamrud-bg", T],
+    ["A4H-20", "angka segmen aktif zamrud di putih", "bo4h-zamrud", "bg-surface", T],
+    ["A4H-21", "angka langkah putih di lingkaran zamrud", "on-primary", "bo4h-zamrud", T],
+    ["A4H-22", "cincin umur zamrud di jalurnya (non-teks)", "bo4h-zamrud", "bo4h-cincin", N],
+    ["A4H-23", "batang alokasi teal di jalurnya (non-teks)", "primary", "bo4h-cincin", N],
+    ["A4H-24", "ikon Pemulihan akses HR (palet kategori)", "kp-amber", "kp-amber-bg", T],
+    ["A4H-25", "watermark masuk: teks putih di ujung pita + watermark putih", "on-primary", "bo4h-pita-wm", T],
+    ["A4H-26", "watermark masuk: teks sekunder di ujung pita + watermark putih", "bo4h-redup", "bo4h-pita-wm", T],
+    ["A4H-27", "watermark masuk: teks putih, gabungan terburuk pendar + watermark", "on-primary", "bo4h-pita-min-wm", T],
+    ["A4H-28", "watermark masuk: teks sekunder, gabungan terburuk pendar + watermark", "bo4h-redup", "bo4h-pita-min-wm", T],
+    ["A4H-29", "watermark kanvas: teks utama", "text-primary", "bo4h-kanvas-wm", T],
+    ["A4H-30", "watermark kanvas: teks sekunder", "text-secondary", "bo4h-kanvas-wm", T],
+    ["A4H-31", "watermark kanvas: tautan teal", "primary-strong", "bo4h-kanvas-wm", T],
+    ["A4H-32", "watermark kanvas: angka peringatan", "warning", "bo4h-kanvas-wm", T],
+    ["A4H-33", "watermark kanvas: tombol Tolak / teks bahaya", "danger", "bo4h-kanvas-wm", T],
+  ],
   bersama: [
     ["S-01", "teks putih di tombol utama", "on-primary", "primary", T],
     ["S-02", "teks putih di segmen aktif (arah 1)", "on-primary", "primary-strong", T],
@@ -150,6 +217,7 @@ const baris = [];
 let gagal = 0;
 for (const [kelompok, daftar] of Object.entries(PASANGAN)) {
   const warna = kelompok === "bersama" ? token : new Map([...token, ...rootArah(kelompok)]);
+  if (TURUNAN[kelompok] !== undefined) for (const [nama, hex] of TURUNAN[kelompok](warna, blokRoot(kelompok))) warna.set(nama, hex);
   baris.push(`# ${kelompok}`);
   for (const [id, ket, fg, bg, jenis] of daftar) {
     const a = warna.get(fg);

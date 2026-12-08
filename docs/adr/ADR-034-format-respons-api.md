@@ -46,6 +46,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3128`–`3129` baru | Grup peserta perusahaan (CR-051 P3, US-1919): nama grup sama dengan grup lain di perusahaan yang sama, grup sudah diubah (versi berbeda); urutan sama | `4090128`–`4090129` |
 | `3130` baru | Tautan ubah email pasien tidak berlaku (F1-T57, US-105 AC4c): kedaluwarsa, dipakai, digantikan, milik akun lain, atau berbentuk salah | `4090130` |
 | `3131` baru | Pesanan korporat (CR-051 P4, US-1906 AC4): daftar peserta (gabungan anggota grup terpilih atau semua peserta) berubah sejak pratinjau atau ringkasan | `4090131` |
+| `3132` baru | Impor peserta korporat (CR-051 P5, US-1907): hasil per baris berubah sejak pratinjau impor (berkas, grup tujuan, peserta tersimpan yang cocok, atau anggota grup) | `4090132` |
 | `3140`–`3147` baru | Mutasi bank dan pelunasan (US-1910): mutasi sudah tercatat, alokasi melebihi sisa mutasi, alokasi melebihi sisa tagihan, invoice tidak menerima pembayaran, pembalik alokasi ditolak (pesanan sudah terjadwal), mutasi masih punya alokasi, lintas perusahaan belum dikonfirmasi, pemisahan tugas (penyetuju = pencatat); urutan sama | `4090140`–`4090147` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |

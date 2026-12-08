@@ -382,3 +382,13 @@ codes = ["E16", "E18"]
 tests = [
   "apps/rs-backend/tests/corporate_participant_groups.rs::hr_manages_groups_end_to_end_with_clean_audit",
 ]
+
+# CR-051 P5 (US-1907 AC2, slice 2): impor peserta oleh HR. E-18 `participant_import_confirmed` atas
+# `participant_import_batch` (jumlah per hasil baris dan ID grup tujuan, tanpa isi baris), disusul E-18 tambah anggota
+# grup dan E-18 tambah peserta per peserta baru (pemancar di service.rs dan group_service.rs). Bertenant perusahaan.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/participant/import_service.rs"
+codes = ["E18"]
+tests = [
+  "apps/rs-backend/tests/corporate_participant_imports.rs::hr_imports_csv_into_master_list_and_group_with_clean_audit",
+]

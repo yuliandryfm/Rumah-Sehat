@@ -78,3 +78,13 @@ Tanggal: 2026-11-19
 - Retensi tabel baru mengikuti PT-24; data peserta yang tidak pernah menerima undangan menunggu PT-71.
 - NFR-SEC-08 dan ADR-018 direvisi untuk CSV/XLSX.
 - Pemrosesan data peserta nyata dan penayangan ringkasan untuk HR tidak dijalankan sebelum L-17 dan L-18 dijawab (gerbang G-26 usulan); pembangunan dengan data uji tetap dapat berjalan.
+
+## Adendum 2026-12-08: pratinjau impor tidak disimpan (KEPUTUSAN-1579)
+
+Berlaku untuk butir 4 (wadah `corporate_import_preview`) dan butir 6 (pratinjau terenkripsi kelas Operasional, upload slot) untuk impor CSV (CR-051 P5, US-1907):
+
+- Pratinjau tidak disimpan di server. Server menghitung rencana impor dan mengembalikan `preview_version` (sha256 rencana) beserta status dan kode galat per baris, tanpa menggemakan isi sel.
+- Saat HR mengonfirmasi, berkas yang sama dikirim ulang; server menghitung ulang rencana di dalam transaksi dan menolak dengan 409 `3132` bila hasilnya berbeda dari `preview_version`.
+- Akibatnya tabel `participant_import_row`, kolom status pratinjau, wadah kunci `corporate_import_preview`, dan pekerja kedaluwarsa pratinjau tidak dibangun. Yang disimpan hanya `participant_import_batch` (kelas L: jumlah, grup tujuan, digest permintaan; tanpa isi baris dan tanpa nama berkas).
+- Berkas CSV dikirim langsung lewat BFF (batas 2 MiB) dan tidak pernah ditulis ke object storage, sehingga upload slot tidak dipakai untuk CSV. Impor XLSX (KEPUTUSAN-720) tetap mengikuti butir 6 asli bila dibangun.
+- Alasan: tidak ada salinan data pribadi yang tersimpan sementara (minimisasi), tanpa wadah kunci dan tanpa pekerja kedaluwarsa. Review DBA, keamanan, dan kode 2026-12-08 menyetujui.

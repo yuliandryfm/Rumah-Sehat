@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card } from "@rs/ui";
+import { Alert, Badge, Button, Card, Icon } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { buatKlienKeluhan, type Gagal, type Hasil, type KlienKeluhan } from "../../lib/keluhan/klien.ts";
@@ -18,6 +18,7 @@ import {
   type StatusTiket,
 } from "../../lib/keluhan/model.ts";
 import { LayarTanpaAksesKeluhan } from "./LayarTanpaAksesKeluhan.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface DetailKeluhanProps {
   readonly csrfToken: string;
@@ -101,15 +102,14 @@ export function DetailKeluhan({ csrfToken, ticketId, klien }: DetailKeluhanProps
   if (galat?.status === 403) return <LayarTanpaAksesKeluhan />;
   if (galat !== null) {
     return (
-      <>
-        <h1>Tiket keluhan</h1>
+      <Halaman judul="Tiket keluhan">
         <Alert variant="danger" title="Tiket gagal dimuat">
           {galat.pesan}
         </Alert>
         <Link href="/keluhan" className="rs-btn rs-btn--text">
           Kembali ke antrean
         </Link>
-      </>
+      </Halaman>
     );
   }
   if (detail === null) return <Card loading aria-label="Memuat tiket" />;
@@ -174,11 +174,19 @@ export function DetailKeluhan({ csrfToken, ticketId, klien }: DetailKeluhanProps
   };
 
   return (
-    <>
-      <div className="bo-judul-baris">
-        <h1>Tiket {detail.ticket_number}</h1>
-        <Badge tone={NADA_STATUS[detail.status]}>{LABEL_STATUS[detail.status]}</Badge>
-      </div>
+    <Halaman
+      judul={<>Tiket {detail.ticket_number}</>}
+      remah={
+        <>
+          <Link href="/keluhan" prefetch={false}>
+            Keluhan
+          </Link>
+          <Icon name="chevron_right" size={16} />
+          <span>Tiket</span>
+        </>
+      }
+      sub={<Badge tone={NADA_STATUS[detail.status]}>{LABEL_STATUS[detail.status]}</Badge>}
+    >
       <p>
         <Link href="/keluhan" className="rs-btn rs-btn--text">
           Kembali ke antrean
@@ -352,6 +360,6 @@ export function DetailKeluhan({ csrfToken, ticketId, klien }: DetailKeluhanProps
           </table>
         </div>
       </section>
-    </>
+    </Halaman>
   );
 }

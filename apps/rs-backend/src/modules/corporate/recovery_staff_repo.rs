@@ -8,7 +8,7 @@
 
 use super::recovery_repo::{RepoError, map_db};
 use foundation::Uuid;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 
 /// Satu baris antrean petugas.
@@ -62,6 +62,64 @@ pub(super) async fn staff_queue(
     .fetch_all(&mut *conn)
     .await
     .map_err(map_db)
+}
+
+/// Angka antrean petugas untuk Beranda staf (CR-055): permintaan yang menunggu tindakan petugas, per tahap.
+/// Waktu tunggu = `updated_at` proyeksi (waktu masuk status sekarang), kunci urutan yang sama dengan [`staff_queue`].
+pub(super) struct StaffQueueStatsRow {
+    /// Baru atau diambil, menunggu Layanan Pelanggan (catat, ambil, verifikasi).
+    pub(super) intake: i64,
+    pub(super) intake_oldest: Option<OffsetDateTime>,
+    /// Terverifikasi, menunggu keputusan Verifikator.
+    pub(super) approval: i64,
+    pub(super) approval_oldest: Option<OffsetDateTime>,
+}
+
+/// Dilayani `ix_car_state_status_updated_at_request_id`.
+pub(super) async fn staff_queue_stats(pool: &PgPool) -> Result<StaffQueueStatsRow, sqlx::Error> {
+    sqlx::query_as!(
+        StaffQueueStatsRow,
+        r#"SELECT (count(*) FILTER (WHERE s.status IN ('new', 'awaiting_verification')))::bigint AS "intake!",
+                  min(s.updated_at) FILTER (WHERE s.status IN ('new', 'awaiting_verification')) AS intake_oldest,
+                  (count(*) FILTER (WHERE s.status = 'verified'))::bigint AS "approval!",
+                  min(s.updated_at) FILTER (WHERE s.status = 'verified') AS approval_oldest
+           FROM app.corporate_access_recovery_request_state s
+           WHERE s.status IN ('new', 'awaiting_verification', 'verified')"#,
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// Satu hari dalam jendela hitungan keputusan: `day` = indeks hari sejak `from`.
+pub(super) struct DecisionDayRow {
+    pub(super) day: i32,
+    pub(super) n: i64,
+}
+
+/// Keputusan Verifikator `actor` atas permintaan pemulihan (setujui, tolak, tutup sebagai penyalahgunaan) pada
+/// `[from, to)`, per 24 jam sejak `from` (tengah malam WIB). Pembatalan oleh petugas bukan keputusan dan tidak
+/// dihitung. Volume kecil (riwayat status pemulihan akses).
+pub(super) async fn verifier_decisions_per_day(
+    pool: &PgPool,
+    actor: Uuid,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+) -> Result<Vec<DecisionDayRow>, sqlx::Error> {
+    sqlx::query_as!(
+        DecisionDayRow,
+        r#"SELECT floor(extract(epoch FROM (e.created_at - $2)) / 86400)::int AS "day!",
+                  count(*)::bigint AS "n!"
+           FROM app.corporate_access_recovery_request_status_event e
+           WHERE e.actor_account_id = $1 AND e.actor_type = 'rs_admin'
+             AND e.to_status IN ('approved', 'rejected', 'closed_abuse')
+             AND e.created_at >= $2 AND e.created_at < $3
+           GROUP BY 1"#,
+        actor,
+        from,
+        to,
+    )
+    .fetch_all(pool)
+    .await
 }
 
 /// Baris permintaan beserta status terkini (tanpa kunci).

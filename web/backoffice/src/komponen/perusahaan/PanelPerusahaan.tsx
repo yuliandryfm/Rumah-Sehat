@@ -23,6 +23,7 @@ import {
 } from "../../lib/perusahaan/model.ts";
 import { FormBuatPerusahaan } from "./FormBuatPerusahaan.tsx";
 import { formatWib } from "../../lib/verifikasi/model.ts";
+import { Halaman } from "../Halaman.tsx";
 
 export interface PanelPerusahaanProps {
   readonly csrfToken: string;
@@ -148,12 +149,11 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
 
   if (galat?.status === 403 && galat.kode !== KODE_CSRF_DITOLAK) {
     return (
-      <>
-        <h1>Antrean verifikasi perusahaan</h1>
+      <Halaman judul="Antrean verifikasi perusahaan">
         <Alert variant="warning" title="Tidak ada akses">
           Akun Anda tidak memiliki sub-peran Verifikator untuk memeriksa dokumen perusahaan.
         </Alert>
-      </>
+      </Halaman>
     );
   }
 
@@ -239,12 +239,15 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
   const konflik = galatPanel?.kode === KODE_SUDAH_DIPUTUSKAN;
 
   return (
-    <>
-      <h1>Antrean verifikasi perusahaan</h1>
-      <p className="bo-bantu">
-        Urut dari pengajuan terlama. NIB di daftar termasking; NIB, NPWP, dan dokumen hanya di panel detail dan setiap
-        pembukaan dokumen dicatat. Semua waktu dalam WIB.
-      </p>
+    <Halaman
+      judul="Antrean verifikasi perusahaan"
+      bantu={
+        <>
+          Urut dari pengajuan terlama. NIB di daftar termasking; NIB, NPWP, dan dokumen hanya di panel detail dan setiap
+          pembukaan dokumen dicatat. Semua waktu dalam WIB.
+        </>
+      }
+    >
       <p className="bo-bantu" data-testid="belum-tersedia">
         Daftar perusahaan dan anggota HR belum tersedia (menunggu endpoint backoffice untuk daftar).
       </p>
@@ -500,6 +503,6 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
           </section>
         )}
       </div>
-    </>
+    </Halaman>
   );
 }

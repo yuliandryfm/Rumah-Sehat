@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*)::bigint AS \"waiting!\", min(r.created_at) AS oldest\n           FROM app.identity_verification_request_state s\n           JOIN app.identity_verification_request r ON r.id = s.identity_verification_request_id\n           JOIN app.identity_document d ON d.id = r.identity_document_id\n           JOIN app.care_recipient cr ON cr.id = r.care_recipient_id\n           WHERE s.status = 'pending' AND cr.deleted_at IS NULL AND d.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "waiting!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "oldest",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "a685d8170423dee0ac3a0ebf4e5372b9dcef42fc57daebed1bd4b00a18385d2c"
+}

@@ -233,7 +233,8 @@ describe("DetailGrup (US-1919 AC4-AC9)", () => {
     const jejak = screen.getByRole("navigation", { name: "Lokasi halaman" });
     expect(within(jejak).getByRole("link", { name: "Peserta" }).getAttribute("href")).toBe("/peserta");
     expect(within(jejak).getByRole("link", { name: "Grup" }).getAttribute("href")).toBe("/peserta/grup");
-    expect(within(jejak).getByText("Manajemen").getAttribute("aria-current")).toBe("page");
+    // Jejak diperbarui pada render sesudah tabel; tunggu agar tidak bergantung urutan render.
+    expect((await within(jejak).findByText("Manajemen")).getAttribute("aria-current")).toBe("page");
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 
@@ -492,8 +493,8 @@ describe("DaftarPeserta dengan grup (US-1919, CR-051 P3)", () => {
     });
     expect(screen.getByRole("link", { name: "Kelola" }).getAttribute("href")).toBe("/peserta/grup");
     expect(screen.getByRole("navigation", { name: "Bagian Peserta" })).toBeTruthy();
-    // Tombol impor belum ada sampai halamannya ada (TD-520).
-    expect(screen.queryByText(/Impor/)).toBeNull();
+    // Tautan impor CSV (CR-051 P5, US-1907) menuju halaman impor.
+    expect(screen.getByRole("link", { name: "Impor dari berkas" }).getAttribute("href")).toBe("/peserta/impor");
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 

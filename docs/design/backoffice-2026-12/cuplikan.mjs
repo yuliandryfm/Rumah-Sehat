@@ -7,7 +7,7 @@
 //     -w /w mcr.microsoft.com/playwright@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5 \
 //     node docs/design/backoffice-2026-12/cuplikan.mjs
 //
-// Argumen opsional: nama folder arah (bawaan: keempat arah).
+// Argumen opsional: nama folder arah (bawaan: semua arah, termasuk arah-4-hijau pilihan pemilik).
 // Hasil: arah-N/NN-<layar>-desktop.png (1440 lebar) dan arah-N/NN-<layar>-ponsel.png (390 lebar), halaman penuh.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE ?? "/pw");
 const DIR = dirname(fileURLToPath(import.meta.url));
-const ARAH = process.argv.length > 2 ? process.argv.slice(2) : ["arah-1", "arah-2", "arah-3", "arah-4"];
+const ARAH = process.argv.length > 2 ? process.argv.slice(2) : ["arah-1", "arah-2", "arah-3", "arah-4", "arah-4-hijau"];
 // Putaran 1 (arah 1-2) tanpa Beranda; putaran 2 (arah 3-4, 2026-12-08) menambah Beranda staf.
 const LAYAR_LAMA = [
   ["01", "masuk"],
@@ -31,7 +31,7 @@ const LAYAR_BARU = [
   ["04", "detail"],
   ["05", "mutasi"],
 ];
-const layarUntuk = (arah) => (arah === "arah-1" || arah === "arah-2" ? LAYAR_LAMA : LAYAR_BARU);
+const layarUntuk = (arah) => (arah === "arah-1" || arah === "arah-2" ? LAYAR_LAMA : LAYAR_BARU); // arah-4-hijau: LAYAR_BARU
 const UKURAN = [
   ["desktop", { width: 1440, height: 900 }],
   ["ponsel", { width: 390, height: 844 }],

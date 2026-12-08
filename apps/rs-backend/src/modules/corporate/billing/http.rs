@@ -1,11 +1,13 @@
 //! Handler backoffice invoice B2B: `POST /backoffice/v1/corporate-invoices/{b2b_invoice_id}/replacement`
 //! (pembatalan + invoice pengganti oleh Keuangan, US-1909 AC2; CR-047 Paket 5a) dan `GET /backoffice/v1/corporate-invoices`
 //! (daftar invoice lintas perusahaan untuk halaman Keuangan, TD-441; CR-047 Paket 5b). Kebijakan `policy::finance_invoices` (realm `admin`,
-//! sub-peran Keuangan; lainnya `403`, realm lain `401`, oleh middleware). Respons `no-store`.
+//! sub-peran Keuangan; lainnya `403`, realm lain `401`, oleh middleware). CR-055: `GET /backoffice/v1/overdue-invoice-summary`
+//! (kartu Beranda staf) dengan kebijakan `policy::overdue_invoice_summary` (Keuangan atau Super Admin). Respons `no-store`.
 
 use super::dto::{
-    BackofficeInvoiceListEnvelope, BackofficeInvoiceSummaryDto, InvoiceListParams,
+    BackofficeInvoiceListEnvelope, BackofficeInvoiceListParams, BackofficeInvoiceSummaryDto,
     InvoiceReplacementDto, InvoiceReplacementEnvelope, InvoiceReplacementRequest,
+    OverdueInvoiceSummaryDto, OverdueInvoiceSummaryEnvelope,
 };
 use super::{payment, read, replace};
 use crate::app::AppState;
@@ -31,6 +33,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(policy::finance_invoices(), routes!(list_invoices))
         .routes(policy::finance_invoices(), routes!(replace_invoice))
+        .routes(policy::overdue_invoice_summary(), routes!(overdue_summary))
 }
 
 fn no_store(mut r: Response) -> Response {
@@ -59,7 +62,8 @@ fn body_error(e: &JsonRejection) -> CorporateError {
     }
 }
 
-/// Daftar invoice B2B semua perusahaan untuk Keuangan, terbaru dulu (TD-441): nomor, perusahaan (nama salinan saat
+/// Daftar invoice B2B semua perusahaan untuk Keuangan, terbaru dulu (TD-441), dapat disaring menurut status yang
+/// dilihat (`status`, CR-055; mis. `overdue` untuk semua invoice lewat jatuh tempo): nomor, perusahaan (nama salinan saat
 /// terbit), paket, status UP-80 (Terbit yang melewati jatuh tempo tampil Lewat jatuh tempo), tanggal, total, dan nomor
 /// invoice yang digantikan. Tanpa NPWP, alamat, rekening, dan peserta.
 #[utoipa::path(
@@ -68,19 +72,19 @@ fn body_error(e: &JsonRejection) -> CorporateError {
     tag = "corporate-invoices",
     operation_id = "corporate_invoice_list_backoffice",
     security(("bearer" = [])),
-    params(InvoiceListParams),
+    params(BackofficeInvoiceListParams),
     responses(
         (status = 200, description = "Daftar invoice.", body = BackofficeInvoiceListEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Parameter tidak valid (cursor atau limit).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor, limit, atau status).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn list_invoices(
     State(state): State<AppState>,
     Extension(cid): Extension<CorrelationId>,
-    params: Result<Query<InvoiceListParams>, QueryRejection>,
+    params: Result<Query<BackofficeInvoiceListParams>, QueryRejection>,
 ) -> Response {
     let r = async {
         let Query(p) = params.map_err(|_| {
@@ -101,7 +105,14 @@ async fn list_invoices(
                 )]));
             }
         };
-        let (items, meta) = read::list_all(state.pool(), state.clock(), cursor, p.limit).await?;
+        let (items, meta) = read::list_all(
+            state.pool(),
+            state.clock(),
+            cursor,
+            p.limit,
+            p.status.map(Into::into),
+        )
+        .await?;
         let ids: Vec<Uuid> = items.iter().map(|v| v.id).collect();
         let totals: HashMap<Uuid, (i64, i64)> = payment::invoice_payments(state.pool(), &ids)
             .await?
@@ -178,6 +189,38 @@ async fn replace_invoice(
     .await;
     match r {
         Ok(d) => no_store(ApiSuccess(Success::created(d).with_correlation_id(cid)).into_response()),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Ringkasan invoice B2B lewat jatuh tempo semua perusahaan untuk Beranda staf (CR-055): jumlah, total, dan paling
+/// banyak 5 invoice yang paling lama lewat (nomor, perusahaan, jatuh tempo, total, hari lewat). Lewat jatuh tempo =
+/// belum lunas dan jatuh tempo sebelum hari ini WIB; jatuh tempo hari ini belum lewat. Daftar lengkap untuk Keuangan:
+/// `GET /backoffice/v1/corporate-invoices?status=overdue`.
+#[utoipa::path(
+    get,
+    path = "/backoffice/v1/overdue-invoice-summary",
+    tag = "corporate-invoices",
+    operation_id = "overdue_invoice_summary",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Ringkasan invoice lewat jatuh tempo.", body = OverdueInvoiceSummaryEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan atau Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn overdue_summary(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+) -> Response {
+    let r = async {
+        let v = read::overdue_summary(state.pool(), state.clock()).await?;
+        OverdueInvoiceSummaryDto::from_view(v)
+    }
+    .await;
+    match r {
+        Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
         Err(e) => fail(&state, cid, e),
     }
 }

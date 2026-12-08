@@ -19,3 +19,28 @@ pub(super) fn patient() -> Policy {
 pub(super) fn manage_admins() -> Policy {
     Policy::rs_admin(&[AdminSubRole::SuperAdmin])
 }
+
+/// Angka antrean kerja Beranda staf (`GET /backoffice/v1/work-queue-summary`, CR-055): gabungan sub-peran yang
+/// memegang minimal satu antrean (Verifikator: verifikasi identitas, verifikasi perusahaan, pemulihan akses HR;
+/// Layanan Pelanggan: pemulihan akses HR; Keuangan dan Super Admin: persetujuan Keuangan). Sub-peran lain `403`.
+/// Isi respons tetap disaring per antrean oleh modul pemilik antrean dengan sub-peran kebijakan rute antreannya.
+pub(super) fn staff_work_queues() -> Policy {
+    Policy::rs_admin(&[
+        AdminSubRole::Verifier,
+        AdminSubRole::CustomerService,
+        AdminSubRole::Finance,
+        AdminSubRole::SuperAdmin,
+    ])
+}
+
+/// Keputusan pemanggil 7 hari (`GET /backoffice/v1/me/decision-summary`, CR-055): gabungan sub-peran yang dapat
+/// memutuskan (Verifikator: verifikasi identitas, verifikasi perusahaan, pemulihan akses HR; Keuangan dan Super Admin:
+/// persetujuan orang kedua). Layanan Pelanggan dan sub-peran lain `403`. Jenis keputusan disaring per sub-peran oleh
+/// modul pemiliknya.
+pub(super) fn staff_decisions() -> Policy {
+    Policy::rs_admin(&[
+        AdminSubRole::Verifier,
+        AdminSubRole::Finance,
+        AdminSubRole::SuperAdmin,
+    ])
+}

@@ -163,7 +163,8 @@ pub struct OpsApiDoc;
         (name = "complaint", description = "Tiket keluhan oleh Layanan Pelanggan (US-1104)"),
         (name = "audit-log", description = "Halaman Audit Log, hanya baca, untuk Auditor dan Super Admin (US-1502)"),
         (name = "admin-accounts", description = "Kelola akun admin dan sub-peran, hanya Super Admin (US-208)"),
-        (name = "session", description = "Profil sesi admin untuk menu sesuai sub-peran (TD-89)")
+        (name = "session", description = "Profil sesi admin untuk menu sesuai sub-peran (TD-89)"),
+        (name = "staff-home", description = "Beranda staf: angka antrean kerja dan keputusan Anda 7 hari per sub-peran (CR-055)")
     ),
     modifiers(&BearerAuth)
 )]
@@ -215,6 +216,7 @@ pub struct PublicApiDoc;
     tags(
         (name = "corporate-hr", description = "Anggota HR perusahaan (US-1904)"),
         (name = "corporate-home", description = "Kerangka member area HR dan ringkasan Beranda (TD-500, KEPUTUSAN-1439)"),
+        (name = "corporate-company-profile", description = "Profil perusahaan HR, hanya baca (CR-054)"),
         (name = "corporate-documents", description = "Dokumen NIB, NPWP, dan bukti kewenangan perusahaan (US-1901 AC2)"),
         (name = "corporate-catalog", description = "Katalog paket korporat (US-1905)"),
         (name = "corporate-orders", description = "Pesanan korporat: daftar dan detail (US-1906, CR-047 Paket 2)"),

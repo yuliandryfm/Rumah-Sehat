@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card } from "@rs/ui";
+import { Alert, Badge, Button, Card, Icon } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { buatKlienCms, type Gagal, type KlienCms } from "../../lib/cms/klien.ts";
@@ -25,6 +25,7 @@ import {
 } from "../../lib/cms/model.ts";
 import { DialogAlasan } from "./DialogAlasan.tsx";
 import { LayarTanpaAkses } from "./LayarTanpaAkses.tsx";
+import { Halaman } from "../Halaman.tsx";
 
 export interface DaftarKontenProps {
   readonly csrfToken: string;
@@ -135,13 +136,15 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
   const target = item?.find((k) => k.content_id === hapusId);
 
   return (
-    <>
-      <div className="bo-judul-baris">
-        <h1>Daftar konten</h1>
+    <Halaman
+      judul="Daftar konten"
+      samping={
         <Link className="rs-btn rs-btn--primary" href="/konten/baru">
+          <Icon name="add" size={18} />
           Buat konten
         </Link>
-      </div>
+      }
+    >
       <p className="bo-bantu">Promo hanya informasi dan tidak mengubah harga di aplikasi maupun katalog korporat.</p>
       <div className="bo-filter-baris" role="group" aria-label="Saring konten">
         <Pilihan label="Kanal" nilai={kanal} semua="Semua" opsi={URUTAN_KANAL.map((v) => ({ v, l: LABEL_KANAL[v] }))} onUbah={setKanal} />
@@ -243,6 +246,6 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
           )}
         </div>
       )}
-    </>
+    </Halaman>
   );
 }

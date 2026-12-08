@@ -48,16 +48,18 @@ describe("KerangkaKorporat", () => {
     expect(form?.querySelector<HTMLInputElement>("input[name=csrf_token]")?.value).toBe("token-csrf-uji");
   });
 
-  test("lima menu berurutan (CR-039), semuanya tautan (Peserta aktif sejak CR-051 P2); halaman aktif ditandai", () => {
+  test("enam menu berurutan (CR-039 + Profil perusahaan CR-054), semuanya tautan; halaman aktif ditandai", () => {
     render(
       <KerangkaKorporat csrfToken="t">
         <p>isi</p>
       </KerangkaKorporat>,
     );
     const nav = screen.getByRole("navigation", { name: "Menu" });
-    // Urutan DOM = urutan menu: Beranda, Pesanan, Peserta, Tagihan, Tim HR.
-    expect([...nav.children].map((e) => e.textContent)).toEqual(["Beranda", "Pesanan", "Peserta", "Tagihan", "Tim HR"]);
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Beranda", "Pesanan", "Peserta", "Tagihan", "Tim HR"]);
+    // Urutan DOM = urutan menu: Beranda, Pesanan, Peserta, Tagihan, Tim HR, Profil perusahaan.
+    const urutan = ["Beranda", "Pesanan", "Peserta", "Tagihan", "Tim HR", "Profil perusahaan"];
+    expect([...nav.children].map((e) => e.textContent)).toEqual(urutan);
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(urutan);
+    expect(within(nav).getByRole("link", { name: "Profil perusahaan" }).getAttribute("href")).toBe("/profil-perusahaan");
     expect(within(nav).getByRole("link", { name: "Peserta" }).getAttribute("href")).toBe("/peserta");
     expect(nav.querySelector(".kp-nonaktif")).toBeNull();
     expect(nav.textContent).not.toContain("segera hadir");

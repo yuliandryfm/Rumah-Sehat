@@ -415,6 +415,64 @@ pub async fn verification_queue(
     verification::queue(services, cursor, limit).await
 }
 
+/// Angka antrean verifikasi identitas untuk Beranda staf (CR-055): jumlah persis pengajuan "Menunggu verifikasi"
+/// (saringan sama dengan [`verification_queue`]) dan waktu pengajuan terlama. Tanpa data pribadi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerificationQueueStats {
+    /// Jumlah pengajuan menunggu.
+    pub waiting: i64,
+    /// Waktu pengajuan terlama yang masih menunggu; `None` bila antrean kosong.
+    pub oldest_since: Option<OffsetDateTime>,
+}
+
+/// Jumlah keputusan pada satu hari jendela: `day` = indeks hari sejak awal jendela (0 = hari pertama).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecisionDayCount {
+    /// Indeks hari sejak awal jendela.
+    pub day: i32,
+    /// Jumlah keputusan pada hari itu.
+    pub count: i64,
+}
+
+/// Angka antrean verifikasi identitas bila pemanggil lolos kebijakan rute antrean (Verifikator); `None` bila tidak
+/// (angka tidak dikirim ke sub-peran yang tidak boleh melihat antrean itu).
+pub async fn verification_queue_stats(
+    pool: &PgPool,
+    principal: &Principal,
+) -> Result<Option<VerificationQueueStats>, ProfileError> {
+    if !super::policy::may_verify(principal) {
+        return Ok(None);
+    }
+    let r = repo::pending_stats(pool).await?;
+    Ok(Some(VerificationQueueStats {
+        waiting: r.waiting,
+        oldest_since: r.oldest,
+    }))
+}
+
+/// Keputusan verifikasi identitas (setujui/tolak, US-201) oleh pemanggil sendiri pada `[from, to)`, dikelompokkan
+/// per 24 jam sejak `from` (`from` = tengah malam WIB). `None` bila pemanggil bukan Verifikator. Akun selalu dari
+/// `principal`, tidak pernah dari parameter, sehingga keputusan staf lain tidak dapat dihitung.
+pub async fn verifier_decisions_per_day(
+    pool: &PgPool,
+    principal: &Principal,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+) -> Result<Option<Vec<DecisionDayCount>>, ProfileError> {
+    if !super::policy::may_verify(principal) {
+        return Ok(None);
+    }
+    let rows = repo::verifier_decisions_per_day(pool, principal.account_id(), from, to).await?;
+    Ok(Some(
+        rows.into_iter()
+            .map(|r| DecisionDayCount {
+                day: r.day,
+                count: r.n,
+            })
+            .collect(),
+    ))
+}
+
 /// US-201 AC1: detail pengajuan dengan NIK lengkap; E-05 dicatat lebih dulu.
 pub async fn verification_detail(
     services: &IdentityServices,

@@ -18,8 +18,8 @@
 //! - Batas dari pemanggil tidak punya plafon keras di sini (TD-143).
 //! - Batas usia anak (AC13) TIDAK diperiksa: `[TIDAK DIKETAHUI]` (PT-77, L-08). Pemanggil wajib memutuskannya
 //!   sebelum mengimpor.
-//! - Duplikat terhadap peserta tersimpan di perusahaan yang sama (bagian kedua AC5, CR-051 KEPUTUSAN-1420) diperiksa
-//!   pemanggil.
+//! - Duplikat dalam berkas memakai email, nomor HP, nomor induk karyawan (tanpa beda huruf), dan NIK. Pencocokan dengan
+//!   peserta tersimpan di perusahaan yang sama (bagian kedua AC5, CR-051 KEPUTUSAN-1420/1433) diperiksa pemanggil.
 //! - [`validate_entry`] memakai aturan field yang sama untuk satu peserta dari formulir menu Peserta (CR-051
 //!   US-1918 AC4); tidak bergantung pada PB-23 karena bukan unggahan berkas.
 //!
@@ -61,6 +61,8 @@ pub struct HeaderNames<'a> {
     pub phone: &'a [&'a str],
     pub birth_date: &'a [&'a str],
     pub nik: &'a [&'a str],
+    /// Nomor induk karyawan (opsional, KEPUTUSAN-1429; CR-051 US-1907 AC15).
+    pub employee_number: &'a [&'a str],
 }
 
 /// Pemisah kolom.
@@ -114,7 +116,7 @@ pub enum Field {
     Phone,
     BirthDate,
     Nik,
-    /// Nomor induk karyawan (KEPUTUSAN-1429; formulir menu Peserta CR-051, kolom impor menyusul P5).
+    /// Nomor induk karyawan (KEPUTUSAN-1429; formulir menu Peserta dan kolom impor CR-051 US-1907 AC15).
     EmployeeNumber,
 }
 
@@ -172,6 +174,8 @@ pub struct Participant {
     pub phone: Option<Sensitive<String>>,
     pub birth_date: Sensitive<Date>,
     pub nik: Option<ParticipantNik>,
+    /// Nomor induk karyawan setelah dipangkas (KEPUTUSAN-1429), bila kolomnya ada dan terisi.
+    pub employee_number: Option<Sensitive<String>>,
 }
 
 /// NIK peserta dan blind index versi kunci terbaru.

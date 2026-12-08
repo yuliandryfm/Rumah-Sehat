@@ -15,6 +15,7 @@ const HEADERS: HeaderNames<'static> = HeaderNames {
     phone: &["nomor_hp"],
     birth_date: &["tanggal_lahir"],
     nik: &["nik"],
+    employee_number: &["nomor_induk_karyawan"],
 };
 const HEAD: &str = "nama,email,nomor_hp,tanggal_lahir\r\n";
 
@@ -659,4 +660,41 @@ fn every_truncation_and_single_byte_change_returns_without_panic() {
             let _ = run(m);
         }
     }
+}
+
+// trace: CR-051 US-1907 AC15, KEPUTUSAN-1429/1454 (kolom nomor induk karyawan opsional; ganda tanpa beda huruf)
+#[test]
+fn employee_number_column_is_optional_validated_and_deduplicated() {
+    let head = "nama,email,tanggal_lahir,nomor_induk_karyawan\r\n";
+    let p = run(format!(
+        "{head}Ani,ani@contoh.co.id,1990-01-01, KRY-1 \r\n\
+         Budi,budi@contoh.co.id,1990-01-01,\r\n\
+         Citra,citra@contoh.co.id,1990-01-01,kry-1\r\n\
+         Dodi,dodi@contoh.co.id,1990-01-01,KRY 2\r\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        valid(&p.rows[0])
+            .employee_number
+            .as_ref()
+            .map(|e| e.expose().as_str()),
+        Some("KRY-1")
+    );
+    assert!(valid(&p.rows[1]).employee_number.is_none());
+    assert_eq!(
+        issues(&p.rows[2]),
+        vec![(Field::EmployeeNumber, Reason::Duplicate { first_row: 2 })]
+    );
+    assert!(matches!(p.rows[2].outcome, Outcome::Duplicate(_)));
+    assert_eq!(
+        issues(&p.rows[3]),
+        vec![(Field::EmployeeNumber, Reason::InvalidFormat)]
+    );
+    assert_eq!(p.counts, counts(2, 1, 1));
+    // Tanpa kolom: header tetap dikenali, nilainya kosong.
+    assert!(
+        valid(&rows("Ani,ani@contoh.co.id,,1990-01-01\r\n").rows[0])
+            .employee_number
+            .is_none()
+    );
 }

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*)::bigint AS \"waiting!\", min(c.submitted_at) AS oldest\n           FROM app.corporate_client c\n           WHERE c.deleted_at IS NULL AND c.status = 'pending_verification'\n             AND (SELECT count(*) FILTER (WHERE d.document_kind IN ('nib', 'npwp', 'authority_proof'))\n                    FROM app.corporate_client_document d\n                   WHERE d.corporate_client_id = c.id AND d.deleted_at IS NULL) = 3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "waiting!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "oldest",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "725ea78aa9f0606cd389ca86154e59be363a26a8182fe32eb260b6d333917110"
+}

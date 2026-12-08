@@ -354,6 +354,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Daftar peserta berubah sejak pratinjau. Tinjau daftar peserta terbaru lalu lanjutkan",
     );
+    /// Impor peserta: hasil per baris berubah sejak pratinjau yang disetujui HR (peserta tersimpan atau keanggotaan grup
+    /// tujuan berubah, atau berkas yang dikirim berbeda) (CR-051 P5, US-1907 AC1-AC2, AC5); tanpa efek.
+    pub const CORPORATE_PARTICIPANT_IMPORT_CHANGED: ResponseCode = ResponseCode::new(
+        "3132",
+        StatusCode::CONFLICT,
+        "Data peserta berubah sejak pratinjau impor. Tinjau pratinjau terbaru lalu konfirmasi lagi",
+    );
     /// Mutasi bank dengan kunci (rekening tujuan, tanggal valuta, referensi bank) yang sama sudah tercatat dan belum ditolak atau
     /// dibalik (US-1910 AC5, KEPUTUSAN-1542); tanpa efek.
     pub const BANK_STATEMENT_ENTRY_DUPLICATE: ResponseCode = ResponseCode::new(
@@ -485,7 +492,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 50] = [
+    pub const MODULE: [ResponseCode; 51] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -517,6 +524,7 @@ pub mod codes {
         CORPORATE_PARTICIPANT_GROUP_VERSION_CONFLICT,
         EMAIL_CHANGE_LINK_INVALID,
         CORPORATE_ORDER_PARTICIPANTS_CHANGED,
+        CORPORATE_PARTICIPANT_IMPORT_CHANGED,
         BANK_STATEMENT_ENTRY_DUPLICATE,
         PAYMENT_ALLOCATION_EXCEEDS_ENTRY,
         PAYMENT_ALLOCATION_EXCEEDS_INVOICE,

@@ -575,6 +575,62 @@ pub(super) async fn pending_queue(
     .map_err(map_db)
 }
 
+/// Jumlah pengajuan menunggu dan waktu pengajuan terlama (Beranda staf, CR-055): saringan sama persis dengan
+/// [`pending_queue`], sehingga angka sama dengan isi antrean seluruh halaman.
+pub(super) struct PendingStatsRow {
+    pub(super) waiting: i64,
+    pub(super) oldest: Option<OffsetDateTime>,
+}
+
+pub(super) async fn pending_stats(pool: &PgPool) -> Result<PendingStatsRow, RepoError> {
+    sqlx::query_as!(
+        PendingStatsRow,
+        r#"SELECT count(*)::bigint AS "waiting!", min(r.created_at) AS oldest
+           FROM app.identity_verification_request_state s
+           JOIN app.identity_verification_request r ON r.id = s.identity_verification_request_id
+           JOIN app.identity_document d ON d.id = r.identity_document_id
+           JOIN app.care_recipient cr ON cr.id = r.care_recipient_id
+           WHERE s.status = 'pending' AND cr.deleted_at IS NULL AND d.deleted_at IS NULL"#,
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Satu hari dalam jendela hitungan keputusan: `day` = indeks hari sejak `from` (0 = hari pertama).
+pub(super) struct DecisionDayRow {
+    pub(super) day: i32,
+    pub(super) n: i64,
+}
+
+/// Keputusan Verifikator `actor` (setujui/tolak, US-201) pada `[from, to)`, dikelompokkan per 24 jam sejak `from`.
+/// `from` selalu tengah malam WIB; WIB tanpa musim panas, jadi setiap hari tepat 86.400 detik. Belum ada index pada
+/// `actor_account_id` tabel ini (pindai riwayat status; volume awal kecil): index parsial diusulkan sebagai TD bila
+/// volume riwayat membesar (CR-055).
+pub(super) async fn verifier_decisions_per_day(
+    pool: &PgPool,
+    actor: Uuid,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+) -> Result<Vec<DecisionDayRow>, RepoError> {
+    sqlx::query_as!(
+        DecisionDayRow,
+        r#"SELECT floor(extract(epoch FROM (e.created_at - $2)) / 86400)::int AS "day!",
+                  count(*)::bigint AS "n!"
+           FROM app.identity_verification_request_status_event e
+           WHERE e.actor_account_id = $1 AND e.actor_type = 'rs_admin'
+             AND e.to_status IN ('approved', 'rejected')
+             AND e.created_at >= $2 AND e.created_at < $3
+           GROUP BY 1"#,
+        actor,
+        from,
+        to,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Pengajuan yang akan diputuskan atau fotonya dibuka: penerima layanan, pemilik, dan dokumen.
 pub(super) struct DecisionTarget {
     pub(super) care_recipient_id: Uuid,
