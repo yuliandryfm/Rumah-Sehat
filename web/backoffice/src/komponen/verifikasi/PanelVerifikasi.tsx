@@ -204,7 +204,10 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
 
   const bisaMemutuskan = detail !== null && detail.can_decide && !terkunci;
   const pemisahanTugas = galatPanel?.kode === KODE_PEMISAHAN_TUGAS;
-  const sudahDiputuskan = detail !== null && !detail.can_decide;
+  const sudahDiputuskan = detail !== null && !detail.can_decide && detail.status !== "pending";
+  // Pending tetapi can_decide false: backend sengaja hanya mengirim satu boolean
+  // (fail-closed), jadi alasan pastinya tidak ditampilkan.
+  const tidakBerwenang = detail !== null && !detail.can_decide && detail.status === "pending";
 
   return (
     <>
@@ -331,6 +334,10 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
             )}
             {detail === null ? null : sudahDiputuskan ? (
               <p className="bo-bantu">Pengajuan ini tidak menunggu keputusan lagi.</p>
+            ) : tidakBerwenang ? (
+              <p className="bo-bantu">
+                Anda tidak dapat memutuskan pengajuan ini. Bila NIK staf Anda belum terdaftar, minta Super Admin mengisinya di Kelola admin; Verifikator juga tidak dapat memutuskan pengajuan yang terkait dengan dirinya.
+              </p>
             ) : bisaMemutuskan ? (
               <div className="bo-form">
                 <div className="rs-field">

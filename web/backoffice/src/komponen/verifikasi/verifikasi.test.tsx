@@ -149,6 +149,15 @@ describe("panel detail", () => {
     await bukaPanel(klienUji({ detail: () => ok(detail({ can_decide: false, status: "approved" })) }));
     expect(screen.queryByRole("button", { name: "Setujui" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Tolak" })).toBeNull();
+    expect(screen.getByText("Pengajuan ini tidak menunggu keputusan lagi.")).toBeTruthy();
+  });
+
+  test("pengajuan pending tetapi tidak berwenang: pesan netral, bukan 'tidak menunggu'", async () => {
+    await bukaPanel(klienUji({ detail: () => ok(detail({ can_decide: false, status: "pending" })) }));
+    expect(await screen.findByText(/Anda tidak dapat memutuskan pengajuan ini/)).toBeTruthy();
+    expect(screen.queryByText("Pengajuan ini tidak menunggu keputusan lagi.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Setujui" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tolak" })).toBeNull();
   });
 });
 

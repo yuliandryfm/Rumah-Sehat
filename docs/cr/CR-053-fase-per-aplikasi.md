@@ -46,7 +46,7 @@ Tingkat ketelitian: T2 (dokumen perencanaan).
 | D-1 | Gerbang Backoffice + Web Korporat 2027-01-15; set prioritas 2026-12-15 | `[KEPUTUSAN-540]`, `[DOK: cr/CR-047-bo-korporat-fase-1.md]` §17 |
 | D-2 | CR-051 dikerjakan sesudah US-1909 dan sebelum US-1910 | `[KEPUTUSAN-1411]` |
 | D-3 | Aplikasi mobile di repositori terpisah; kontrak antar-repositori `openapi/` | `[DOK: backlog.md]` CR-019 |
-| D-4 | CR-052 (MFA backoffice lewat kode WhatsApp) sesudah CR-051 | `[KEPUTUSAN-1472]` |
+| D-4 | ~~CR-052 (MFA backoffice lewat kode WhatsApp) sesudah CR-051~~ DIBATALKAN 2026-12-08, backoffice tetap TOTP | `[KEPUTUSAN-1472]` → `[KEPUTUSAN-1559]` |
 | D-5 | Calon CR-054: menu Profil Perusahaan dan peran Super Admin HR | `[KEPUTUSAN-1473]` |
 | D-6 | Beranda perusahaan Aktif menjadi dasbor (di luar estimasi CR-051) | `[KEPUTUSAN-1439]` |
 | D-7 | Gambar paket katalog diunggah Super Admin per jenis layanan di backoffice | `[KEPUTUSAN-1471]` |
@@ -100,7 +100,7 @@ Butir **tanpa layar** (aktor sistem atau Auditor tanpa antarmuka): syarat 2 dan 
 | --- | --- | --- | --- | --- | --- |
 | S Situs + CMS | 3 | 1 | 2 (0) | 0 | Berikutnya: penutupan US-1802 dan US-1101 (sisa test dan renderer pratinjau, §4.1) |
 | K Web Korporat | 15 | 0 | 7 (1) | 8 | **Sedang: US-1918** Kelola peserta perusahaan (CR-051 P1 backend `f21e18d` di cabang; P2 web berikutnya) |
-| B Backoffice | 28 | 0 | 11 (0) | 17 | Tidak ada yang aktif. Berikutnya: US-1910 sesudah CR-051 (D-2), lalu CR-052 (D-4) |
+| B Backoffice | 28 | 0 | 11 (0) | 17 | Tidak ada yang aktif. Berikutnya: US-1910 sesudah CR-051 (D-2), CR-052 dibatalkan (`[KEPUTUSAN-1559]`) |
 | P Aplikasi Pasien | 38 | 0 | 9 (0) | 29 | Backend P1 sebagian besar ada; layar menunggu repositori mobile (mulai 2026-12-07 oleh mobile developer terpisah `[KEPUTUSAN-1488]`) |
 | N Aplikasi Nakes | 11 | 0 | 0 | 11 | Layar mulai Januari 2027 `[USER]` Q53-5a, target 2027-03-01 `[KEPUTUSAN-1478]`; prasyarat FD-D1 (realm `nakes`, `nakes.json`, D-09) sebelum 2027-01-01 |
 | R Portal Rekanan | 5 | 0 | 0 | 5 | Prasyarat EN-20 (FD-D2) dan US-206 (B4) |
@@ -155,8 +155,8 @@ Kolom "Bukti" menyebut hash `[DOK: git]`, berkas E2E, dan build demo. "Sisa" ada
 | --- | --- | --- | --- | --- |
 | B1 Akun admin dan verifikasi | US-201 Verifikasi identitas pasien | Berjalan | Layar antrean verifikasi identitas (`web/backoffice/src/komponen/verifikasi/PanelVerifikasi.tsx`, wireframe C02); backend F1-T62/F1-T64 tidak bernama di pesan merge (`[ASUMSI-03]`); reference implementation `28ed214` | E2E (F1-T70 versi API + backoffice, `[KEPUTUSAN-1494]`); AC2/AC7 pemberitahuan bertahap ke US-1001 (P2) |
 | | US-208 Akun dan sub-peran admin | Berjalan | `61e1086` (F1-T67 kelola admin), `452a997` (menu per peran) | Buat/nonaktifkan akun lewat layar (TD-102); AC8 pemberitahuan; E2E |
-| | US-103 bagian admin | Berjalan | `4083694` (F1-T76, AC6 realm `admin`) | F1-T79 menu backoffice; faktor kedua berubah oleh CR-052 |
-| | CR-052 Kode WhatsApp untuk realm `admin` | Belum | `[KEPUTUSAN-1472]` | Sesudah CR-051; revisi ADR-011 |
+| | US-103 bagian admin | Berjalan | `4083694` (F1-T76, AC6 realm `admin`) | F1-T79 menu backoffice; faktor kedua tetap TOTP (CR-052 dibatalkan, `[KEPUTUSAN-1559]`) |
+| | ~~CR-052 Kode WhatsApp untuk realm `admin`~~ | Dibatalkan | `[KEPUTUSAN-1472]` → `[KEPUTUSAN-1559]` | Dibatalkan 2026-12-08; realm `admin` tetap TOTP (ADR-011) |
 | | US-1902 Verifikasi perusahaan | Berjalan | `04f6628` (F1-T104), `a0846e8` (F1-T106), CR-040 `d2e0e87`; E2E-4 (AC1–AC3) `06f0d30`; demo ya | Email AC3 (lewat US-1001); revisi PRD AC5 ke rumusan 401 seragam (TD-37 sisa) |
 | | US-1903 Perusahaan dibuatkan Verifikator | Berjalan | Backend F1-T105 (`[ASUMSI-03]`), layar F1-T106 `a0846e8` | Lampiran dokumen perusahaan; E2E |
 | | US-1916 Pengelolaan perusahaan | Berjalan | Antrean verifikasi `a0846e8` | Daftar perusahaan dan anggota HR (TD-39), tampilan pesanan/invoice; E2E |
