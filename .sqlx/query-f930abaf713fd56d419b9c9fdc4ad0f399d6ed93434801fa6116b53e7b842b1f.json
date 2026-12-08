@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.bank_statement_entry_state (bank_statement_entry_id, status, version, destination_account_number, value_date, bank_reference) SELECT t.id, $2, 1, t.destination_account_number, t.value_date, t.bank_reference FROM app.bank_statement_entry t WHERE t.id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f930abaf713fd56d419b9c9fdc4ad0f399d6ed93434801fa6116b53e7b842b1f"
+}

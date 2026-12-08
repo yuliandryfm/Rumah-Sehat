@@ -122,6 +122,13 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('b2b_invoice', 'tg_b2b_invoice_from_price_lock'),  -- CR-047 Paket 5a, nominal dari harga terkunci dan pengganti atas invoice Dibatalkan (KEPUTUSAN-1325)
                                              ('b2b_invoice_status_event', 'tg_b2b_inv_status_event_version_chain'),  -- CR-047 Paket 5a, rantai versi, Dibatalkan final (KEPUTUSAN-1325)
                                              ('b2b_invoice_state', 'tg_b2b_inv_state_forward_only'),  -- CR-047 Paket 5a, proyeksi invoice maju saja (KEPUTUSAN-1325)
+                                             ('b2b_invoice_state', 'tg_b2b_inv_state_payment_guard'),  -- US-1910, Lunas hanya bila alokasi Berlaku = total, batal tanpa alokasi hidup (KEPUTUSAN-1547)
+                                             ('bank_statement_entry_status_event', 'tg_bank_stmt_status_event_chain'),  -- US-1910, rantai versi dan empat mata mutasi (KEPUTUSAN-1540, -1545)
+                                             ('b2b_payment_allocation_status_event', 'tg_b2b_pay_alloc_status_event_chain'),  -- US-1910, rantai versi dan empat mata alokasi (KEPUTUSAN-1540, -1545)
+                                             ('bank_statement_entry_state', 'tg_bank_stmt_state_forward_only'),  -- US-1910, proyeksi mutasi maju saja
+                                             ('b2b_payment_allocation_state', 'tg_b2b_pay_alloc_state_forward_only'),  -- US-1910, proyeksi alokasi maju saja
+                                             ('b2b_payment_allocation_state', 'tg_b2b_pay_alloc_state_limits'),  -- US-1910, batas sisa mutasi/invoice (AC1a, Q2 = b KEPUTUSAN-1547)
+                                             ('bank_statement_entry_state', 'tg_bank_stmt_state_no_live_allocations'),  -- US-1910, pembalik mutasi tanpa alokasi hidup
                                              ('corporate_participant', 'tg_corporate_participant_identity_immutable'),  -- CR-051 P1, identitas dan tenant peserta tetap, hapus lunak tidak dibalik (KEPUTUSAN-1426)
                                              ('corporate_participant_group', 'tg_corporate_participant_group_identity_immutable'),  -- CR-051 P3, identitas dan tenant grup tetap, hapus lunak tidak dibalik
                                              ('corporate_participant_group_member', 'tg_corporate_participant_group_member_identity_immutable'))));  -- CR-051 P3, grup, peserta, dan tenant keanggotaan tetap, hapus lunak tidak dibalik

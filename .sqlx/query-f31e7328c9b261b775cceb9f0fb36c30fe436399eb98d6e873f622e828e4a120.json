@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.b2b_invoice_state SET status = 'cancelled', version = 2 WHERE b2b_invoice_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f31e7328c9b261b775cceb9f0fb36c30fe436399eb98d6e873f622e828e4a120"
+}

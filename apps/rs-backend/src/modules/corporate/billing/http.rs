@@ -7,7 +7,7 @@ use super::dto::{
     BackofficeInvoiceListEnvelope, BackofficeInvoiceSummaryDto, InvoiceListParams,
     InvoiceReplacementDto, InvoiceReplacementEnvelope, InvoiceReplacementRequest,
 };
-use super::{read, replace};
+use super::{payment, read, replace};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::modules::corporate::domain::QueueCursor;
@@ -24,6 +24,7 @@ use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
 use envelope::{FieldError, Success};
 use foundation::{CorrelationId, Uuid};
+use std::collections::HashMap;
 use utoipa_axum::routes;
 
 pub(super) fn router() -> PolicyRouter<AppState> {
@@ -101,9 +102,18 @@ async fn list_invoices(
             }
         };
         let (items, meta) = read::list_all(state.pool(), state.clock(), cursor, p.limit).await?;
+        let ids: Vec<Uuid> = items.iter().map(|v| v.id).collect();
+        let totals: HashMap<Uuid, (i64, i64)> = payment::invoice_payments(state.pool(), &ids)
+            .await?
+            .into_iter()
+            .map(|r| (r.b2b_invoice_id, (r.effective_idr, r.pending_idr)))
+            .collect();
         let items = items
             .into_iter()
-            .map(BackofficeInvoiceSummaryDto::from_view)
+            .map(|v| {
+                let t = totals.get(&v.id).copied().unwrap_or((0, 0));
+                BackofficeInvoiceSummaryDto::from_view(v, t)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         Ok((items, meta))
     }
@@ -134,7 +144,7 @@ async fn list_invoices(
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Invoice tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku. 3145: invoice masih punya alokasi pembayaran (menunggu atau Berlaku); balik alokasinya dulu.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Alasan pembatalan tidak valid atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),

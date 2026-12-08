@@ -234,10 +234,20 @@ pub(super) struct BackofficeInvoiceSummaryDto {
     /// Nomor invoice yang digantikan bila ini invoice pengganti.
     #[schema(example = "IV-261205-AAAAAA")]
     replaces_invoice_number: Option<String>,
+    /// Jumlah alokasi pembayaran Berlaku (termasuk yang pembaliknya menunggu persetujuan), US-1910 AC4.
+    #[schema(example = 1000000)]
+    paid_idr: i64,
+    /// Jumlah alokasi pembayaran yang menunggu persetujuan orang kedua.
+    #[schema(example = 0)]
+    pending_idr: i64,
 }
 
 impl BackofficeInvoiceSummaryDto {
-    pub(super) fn from_view(v: InvoiceSummaryView) -> Result<Self, CorporateError> {
+    /// `paid_idr` dan `pending_idr` dari jumlah alokasi invoice (`(0, 0)` bila belum ada alokasi).
+    pub(super) fn from_view(
+        v: InvoiceSummaryView,
+        (paid_idr, pending_idr): (i64, i64),
+    ) -> Result<Self, CorporateError> {
         Ok(Self {
             b2b_invoice_id: v.id.hyphenated().to_string(),
             invoice_number: v.number,
@@ -250,6 +260,8 @@ impl BackofficeInvoiceSummaryDto {
             due_date: date(v.due_date)?,
             total_idr: v.total_idr,
             replaces_invoice_number: v.replaces_number,
+            paid_idr,
+            pending_idr,
         })
     }
 }

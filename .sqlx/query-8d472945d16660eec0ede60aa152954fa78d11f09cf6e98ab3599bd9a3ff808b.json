@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT proof_stored_file_id FROM app.bank_statement_entry WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "proof_stored_file_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "bank_statement_entry",
+            "name": "proof_stored_file_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8d472945d16660eec0ede60aa152954fa78d11f09cf6e98ab3599bd9a3ff808b"
+}

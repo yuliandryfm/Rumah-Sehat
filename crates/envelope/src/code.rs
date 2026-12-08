@@ -347,6 +347,58 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Tautan ubah email tidak berlaku. Ajukan ulang perubahan email",
     );
+    /// Mutasi bank dengan kunci (rekening tujuan, tanggal valuta, referensi bank) yang sama sudah tercatat dan belum ditolak atau
+    /// dibalik (US-1910 AC5, KEPUTUSAN-1542); tanpa efek.
+    pub const BANK_STATEMENT_ENTRY_DUPLICATE: ResponseCode = ResponseCode::new(
+        "3140",
+        StatusCode::CONFLICT,
+        "Mutasi dengan rekening tujuan, tanggal valuta, dan referensi ini sudah tercatat",
+    );
+    /// Total alokasi satu permintaan melebihi sisa mutasi yang belum dialokasikan (US-1910 AC1a); tanpa efek.
+    pub const PAYMENT_ALLOCATION_EXCEEDS_ENTRY: ResponseCode = ResponseCode::new(
+        "3141",
+        StatusCode::CONFLICT,
+        "Total alokasi melebihi sisa mutasi yang belum dialokasikan",
+    );
+    /// Nominal alokasi ke satu invoice melebihi sisa tagihannya (jawaban user Q2 = b, KEPUTUSAN-1547): kelebihan tetap di
+    /// mutasi dan ditandai perlu tindak lanjut; tanpa efek.
+    pub const PAYMENT_ALLOCATION_EXCEEDS_INVOICE: ResponseCode = ResponseCode::new(
+        "3142",
+        StatusCode::CONFLICT,
+        "Nominal alokasi melebihi sisa tagihan invoice. Kelebihan tetap di mutasi",
+    );
+    /// Invoice tujuan alokasi tidak berstatus Terbit (sudah Lunas atau Dibatalkan, US-1910); tanpa efek.
+    pub const INVOICE_NOT_ALLOCATABLE: ResponseCode = ResponseCode::new(
+        "3143",
+        StatusCode::CONFLICT,
+        "Invoice ini tidak dapat menerima pembayaran karena sudah Lunas atau Dibatalkan",
+    );
+    /// Pembalik alokasi atas invoice Lunas ditolak karena pesanannya tidak lagi "Lunas, menunggu jadwal" (jawaban user Q3 = A,
+    /// KEPUTUSAN-1549); tanpa efek.
+    pub const PAYMENT_REVERSAL_REFUSED: ResponseCode = ResponseCode::new(
+        "3144",
+        StatusCode::CONFLICT,
+        "Alokasi tidak dapat dibalik karena pesanan sudah terjadwal atau dilayani",
+    );
+    /// Mutasi atau invoice masih memiliki alokasi pembayaran yang belum ditolak atau dibalik, sehingga mutasi tidak dapat dibalik
+    /// atau invoice tidak dapat dibatalkan (US-1910, KEPUTUSAN-1327); tanpa efek.
+    pub const PAYMENT_LIVE_ALLOCATIONS: ResponseCode = ResponseCode::new(
+        "3145",
+        StatusCode::CONFLICT,
+        "Masih ada alokasi pembayaran yang belum dibalik",
+    );
+    /// Alokasi lintas perusahaan tanpa konfirmasi admin (jawaban user Q5 = A, KEPUTUSAN-1550); tanpa efek.
+    pub const PAYMENT_CROSS_COMPANY_UNACKNOWLEDGED: ResponseCode = ResponseCode::new(
+        "3146",
+        StatusCode::CONFLICT,
+        "Pengirim tampak dari perusahaan lain. Centang konfirmasi lintas perusahaan lalu ulangi",
+    );
+    /// Penyetuju mutasi, alokasi, atau pembalik sama dengan pengajunya (US-1910 AC7, KEPUTUSAN-1540); tanpa efek.
+    pub const PAYMENT_SEPARATION_OF_DUTIES: ResponseCode = ResponseCode::new(
+        "3147",
+        StatusCode::CONFLICT,
+        "Catatan ini tidak dapat Anda putuskan karena Anda yang mengajukannya. Minta Keuangan lain memutuskan",
+    );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
         StatusCode::CONFLICT,
@@ -426,7 +478,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 41] = [
+    pub const MODULE: [ResponseCode; 49] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -457,6 +509,14 @@ pub mod codes {
         CORPORATE_PARTICIPANT_GROUP_NAME_DUPLICATE,
         CORPORATE_PARTICIPANT_GROUP_VERSION_CONFLICT,
         EMAIL_CHANGE_LINK_INVALID,
+        BANK_STATEMENT_ENTRY_DUPLICATE,
+        PAYMENT_ALLOCATION_EXCEEDS_ENTRY,
+        PAYMENT_ALLOCATION_EXCEEDS_INVOICE,
+        INVOICE_NOT_ALLOCATABLE,
+        PAYMENT_REVERSAL_REFUSED,
+        PAYMENT_LIVE_ALLOCATIONS,
+        PAYMENT_CROSS_COMPANY_UNACKNOWLEDGED,
+        PAYMENT_SEPARATION_OF_DUTIES,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,

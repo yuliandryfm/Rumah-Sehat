@@ -72,3 +72,16 @@ pub(super) fn hr_participant_groups() -> Policy {
 pub(super) fn finance_invoices() -> Policy {
     Policy::rs_admin(&[AdminSubRole::Finance])
 }
+
+/// Mutasi bank dan alokasi pembayaran (`/backoffice/v1/bank-*`, `/allocatable-invoices`, `/payment-allocations/*/reversal`,
+/// detail invoice Keuangan; US-1910): mencatat, mengalokasikan, meminta pembalik, membaca, dan membuka bukti transfer
+/// hanya Keuangan (AC7, AC8). Sub-peran lain termasuk Super Admin `403`.
+pub(super) fn finance_payments() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance])
+}
+
+/// Keputusan orang kedua atas mutasi, alokasi, dan pembalik, serta antrean persetujuannya (US-1910 AC6): Keuangan lain
+/// atau Super Admin (KEPUTUSAN-1543). Sub-peran lain `403`.
+pub(super) fn finance_payment_approvals() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance, AdminSubRole::SuperAdmin])
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT cross_company_acknowledged FROM app.b2b_payment_allocation WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "cross_company_acknowledged",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation",
+            "name": "cross_company_acknowledged"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "79614648b914e5f7bada3d70e5dddcf86b135b0917f52acd8990e464afc603cb"
+}

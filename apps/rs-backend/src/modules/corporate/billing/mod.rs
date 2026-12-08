@@ -12,6 +12,11 @@ pub(super) mod domain;
 pub(super) mod dto;
 mod hr_http;
 mod http;
+mod payment;
+pub(super) mod payment_domain;
+mod payment_dto;
+mod payment_http;
+mod payment_repo;
 mod read;
 mod replace;
 pub(super) mod repo;
@@ -20,9 +25,9 @@ pub(super) mod service;
 use crate::app::AppState;
 use authz::PolicyRouter;
 
-/// Rute backoffice invoice B2B (Keuangan).
+/// Rute backoffice invoice B2B dan mutasi bank/pelunasan (Keuangan; US-1909, US-1910).
 pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
-    http::router()
+    http::router().merge(payment_http::router())
 }
 
 /// Rute HR invoice B2B (`/v1/corporate/invoices*`).

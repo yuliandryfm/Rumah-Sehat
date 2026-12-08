@@ -1,0 +1,223 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id, a.created_at, a.created_by, a.bank_statement_entry_id, t.bank_reference, t.value_date, t.payer_name,\n                  a.b2b_invoice_id, i.invoice_number, a.corporate_client_id, i.company_legal_name, a.amount_idr,\n                  a.cross_company_acknowledged, s.status, s.version,\n                  (SELECT e.actor_account_id FROM app.b2b_payment_allocation_status_event e\n                    WHERE e.b2b_payment_allocation_id = a.id ORDER BY e.version DESC LIMIT 1) AS \"last_actor!\",\n                  (SELECT e.reason_code FROM app.b2b_payment_allocation_status_event e\n                    WHERE e.b2b_payment_allocation_id = a.id ORDER BY e.version DESC LIMIT 1) AS \"last_reason_code?\",\n                  ist.status AS invoice_status\n           FROM app.b2b_payment_allocation a\n           JOIN app.b2b_payment_allocation_state s ON s.b2b_payment_allocation_id = a.id\n           JOIN app.bank_statement_entry t ON t.id = a.bank_statement_entry_id\n           JOIN app.b2b_invoice i ON i.id = a.b2b_invoice_id AND i.corporate_client_id = a.corporate_client_id\n           JOIN app.b2b_invoice_state ist ON ist.b2b_invoice_id = i.id AND ist.corporate_client_id = i.corporate_client_id\n           WHERE ($1::uuid IS NULL OR a.bank_statement_entry_id = $1)\n             AND ($2::uuid IS NULL OR a.b2b_invoice_id = $2)\n             AND ($1::uuid IS NOT NULL OR $2::uuid IS NOT NULL)\n           ORDER BY a.created_at, a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "bank_statement_entry_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation",
+            "name": "bank_statement_entry_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "bank_reference",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bank_statement_entry",
+            "name": "bank_reference"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "value_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "bank_statement_entry",
+            "name": "value_date"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "payer_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bank_statement_entry",
+            "name": "payer_name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "b2b_invoice_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation",
+            "name": "b2b_invoice_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "invoice_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "invoice_number"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "company_legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "company_legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation",
+            "name": "amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "cross_company_acknowledged",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation",
+            "name": "cross_company_acknowledged"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation_state",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "last_actor!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "last_reason_code?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "invoice_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "be21b31c8e52bd7368339e7ba87171056080a29db1b4810d6f30cfecd95461ba"
+}

@@ -62,7 +62,7 @@ fn deps(state: &AppState) -> CorporateDocuments<'_> {
 
 /// Nilai tersimpan tidak dapat dibentuk menjadi DTO (data rusak); dipetakan ke 500.
 #[derive(Debug)]
-struct DtoError;
+pub(super) struct DtoError;
 
 fn ts(t: OffsetDateTime) -> Result<String, DtoError> {
     t.format(&Rfc3339).map_err(|_| DtoError)
@@ -244,6 +244,13 @@ pub(super) struct DocumentSlotRequest {
     size_bytes: u64,
 }
 
+impl DocumentSlotRequest {
+    /// Jenis dan ukuran yang dinyatakan (dipakai ulang slot bukti transfer Keuangan, US-1910).
+    pub(super) fn into_parts(self) -> (String, u64) {
+        (self.content_type, self.size_bytes)
+    }
+}
+
 /// Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah
 /// (rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).
 #[derive(Serialize, ToSchema)]
@@ -298,7 +305,7 @@ fn pairs(v: Vec<(String, String)>) -> Vec<CorporateNameValueDto> {
 }
 
 impl CorporateUploadSlotDto {
-    fn from_ticket(t: UploadTicket) -> Result<Self, DtoError> {
+    pub(super) fn from_ticket(t: UploadTicket) -> Result<Self, DtoError> {
         let (method, url, fields, headers) = match t.instruction {
             UploadInstruction::Post { url, fields } => (
                 CorporateUploadMethodDto::Post,
@@ -377,7 +384,7 @@ impl fmt::Debug for DocumentUrlDto {
 }
 
 impl DocumentUrlDto {
-    fn from_ticket(t: DownloadTicket) -> Result<Self, DtoError> {
+    pub(super) fn from_ticket(t: DownloadTicket) -> Result<Self, DtoError> {
         Ok(Self {
             url: t.url,
             expires_at: ts(t.expires_at)?,

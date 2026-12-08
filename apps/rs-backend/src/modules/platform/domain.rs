@@ -158,6 +158,10 @@ pub enum UploadPurpose {
     /// perusahaan di ADR-018. F1-T102: satu-satunya tujuan yang menerima PDF (foto JPG/PNG ≤ 5 MiB atau PDF
     /// ≤ 10 MiB), dengan pemeriksaan konten aktif PDF ([`super::pdf`], ADR-018 butir 6).
     CorporateDocument,
+    /// Bukti transfer mutasi bank yang dicatat Keuangan (US-1910 AC1, AC8). Bucket `claim_evidence` (bukti
+    /// keuangan; sensitivitas setara bukti klaim, preseden lampiran pengaduan; KEPUTUSAN-1548), kategori
+    /// `bank_transfer_proof`. Foto JPG/PNG atau PDF seperti dokumen perusahaan, dengan pemeriksaan konten aktif PDF.
+    BankTransferProof,
 }
 
 impl UploadPurpose {
@@ -167,6 +171,7 @@ impl UploadPurpose {
             Self::KtpPhoto => LogicalBucket::IdentityDocument,
             Self::ContentImage => LogicalBucket::PublicContent,
             Self::CorporateDocument => LogicalBucket::LicenseDocument,
+            Self::BankTransferProof => LogicalBucket::ClaimEvidence,
         }
     }
 
@@ -176,6 +181,7 @@ impl UploadPurpose {
             Self::KtpPhoto => "ktp_photo",
             Self::ContentImage => "cms_image",
             Self::CorporateDocument => "corporate_document",
+            Self::BankTransferProof => "bank_transfer_proof",
         }
     }
 
@@ -191,7 +197,7 @@ impl UploadPurpose {
             Self::KtpPhoto | Self::ContentImage => {
                 matches!(format, FileFormat::Jpeg | FileFormat::Png)
             }
-            Self::CorporateDocument => true,
+            Self::CorporateDocument | Self::BankTransferProof => true,
         }
     }
 }

@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH x AS (\n             SELECT s.status, t.amount_idr,\n                    COALESCE((SELECT sum(a.amount_idr) FROM app.b2b_payment_allocation_state a\n                               WHERE a.bank_statement_entry_id = t.id\n                                 AND a.status IN ('pending_approval','effective','reversal_pending')), 0) AS used\n             FROM app.bank_statement_entry t\n             JOIN app.bank_statement_entry_state s ON s.bank_statement_entry_id = t.id)\n           SELECT count(*) FILTER (WHERE status IN ('pending_approval','reversal_pending')) AS \"pending!\",\n                  COALESCE(sum(amount_idr - used) FILTER (WHERE status = 'effective'), 0)::bigint AS \"remaining_idr!\",\n                  count(*) FILTER (WHERE status = 'effective' AND used > 0 AND used < amount_idr) AS \"follow_up!\"\n           FROM x",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pending!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "remaining_idr!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "follow_up!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "ed19548b5c5491c57eac7d7a8d1fd0bd25441d767f5964b4a0ee1643e2e72bf2"
+}

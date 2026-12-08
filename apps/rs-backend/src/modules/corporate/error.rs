@@ -66,6 +66,22 @@ pub enum CorporateError {
     ParticipantGroupNameDuplicate(Vec<FieldError>),
     /// Grup peserta sudah diubah sejak dibuka (409 `3129`, US-1919 AC4, KEPUTUSAN-1504).
     ParticipantGroupVersionConflict,
+    /// Mutasi bank sudah tercatat dengan kunci yang sama (409 `3140`, US-1910 AC5, KEPUTUSAN-1542).
+    PaymentEntryDuplicate,
+    /// Total alokasi melebihi sisa mutasi (409 `3141`, US-1910 AC1a).
+    AllocationExceedsEntry,
+    /// Alokasi melebihi sisa tagihan invoice (409 `3142`, Q2 = b, KEPUTUSAN-1547).
+    AllocationExceedsInvoice,
+    /// Invoice tujuan alokasi tidak Terbit (409 `3143`).
+    InvoiceNotAllocatable,
+    /// Pembalik alokasi invoice Lunas setelah pesanan terjadwal (409 `3144`, Q3 = A, KEPUTUSAN-1549).
+    PaymentReversalRefused,
+    /// Mutasi atau invoice masih memiliki alokasi hidup (409 `3145`).
+    PaymentLiveAllocations,
+    /// Alokasi lintas perusahaan tanpa konfirmasi (409 `3146`, Q5 = A, KEPUTUSAN-1550).
+    CrossCompanyUnacknowledged,
+    /// Penyetuju sama dengan pengaju (409 `3147`, US-1910 AC7, KEPUTUSAN-1540).
+    PaymentSeparationOfDuties,
     /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
     StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
@@ -109,6 +125,16 @@ impl fmt::Display for CorporateError {
             Self::ParticipantVersionConflict => f.write_str("data peserta sudah diubah"),
             Self::ParticipantGroupNameDuplicate(_) => f.write_str("nama grup peserta duplikat"),
             Self::ParticipantGroupVersionConflict => f.write_str("grup peserta sudah diubah"),
+            Self::PaymentEntryDuplicate => f.write_str("mutasi bank sudah tercatat"),
+            Self::AllocationExceedsEntry => f.write_str("alokasi melebihi sisa mutasi"),
+            Self::AllocationExceedsInvoice => f.write_str("alokasi melebihi sisa tagihan"),
+            Self::InvoiceNotAllocatable => f.write_str("invoice tidak dapat menerima pembayaran"),
+            Self::PaymentReversalRefused => f.write_str("pembalik alokasi ditolak"),
+            Self::PaymentLiveAllocations => f.write_str("masih ada alokasi hidup"),
+            Self::CrossCompanyUnacknowledged => {
+                f.write_str("alokasi lintas perusahaan belum dikonfirmasi")
+            }
+            Self::PaymentSeparationOfDuties => f.write_str("pemisahan tugas pembayaran"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
@@ -153,6 +179,14 @@ impl ApiError for CorporateError {
             Self::ParticipantGroupVersionConflict => {
                 codes::CORPORATE_PARTICIPANT_GROUP_VERSION_CONFLICT
             }
+            Self::PaymentEntryDuplicate => codes::BANK_STATEMENT_ENTRY_DUPLICATE,
+            Self::AllocationExceedsEntry => codes::PAYMENT_ALLOCATION_EXCEEDS_ENTRY,
+            Self::AllocationExceedsInvoice => codes::PAYMENT_ALLOCATION_EXCEEDS_INVOICE,
+            Self::InvoiceNotAllocatable => codes::INVOICE_NOT_ALLOCATABLE,
+            Self::PaymentReversalRefused => codes::PAYMENT_REVERSAL_REFUSED,
+            Self::PaymentLiveAllocations => codes::PAYMENT_LIVE_ALLOCATIONS,
+            Self::CrossCompanyUnacknowledged => codes::PAYMENT_CROSS_COMPANY_UNACKNOWLEDGED,
+            Self::PaymentSeparationOfDuties => codes::PAYMENT_SEPARATION_OF_DUTIES,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
@@ -208,6 +242,14 @@ mod tests {
                 "3128",
             ),
             (CorporateError::ParticipantGroupVersionConflict, "3129"),
+            (CorporateError::PaymentEntryDuplicate, "3140"),
+            (CorporateError::AllocationExceedsEntry, "3141"),
+            (CorporateError::AllocationExceedsInvoice, "3142"),
+            (CorporateError::InvoiceNotAllocatable, "3143"),
+            (CorporateError::PaymentReversalRefused, "3144"),
+            (CorporateError::PaymentLiveAllocations, "3145"),
+            (CorporateError::CrossCompanyUnacknowledged, "3146"),
+            (CorporateError::PaymentSeparationOfDuties, "3147"),
             (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),

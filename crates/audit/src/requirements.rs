@@ -152,6 +152,18 @@ fn corporate_document_exempt(code: EventCode, p: &Map<String, Json>) -> bool {
         && is_uuid(p.get("tenant_id"))
 }
 
+/// Jenis objek berkas bukti transfer mutasi bank (US-1910 AC8). ID objek = ID `stored_file`.
+pub const BANK_TRANSFER_PROOF_OBJECT_TYPE: &str = "bank_transfer_proof_file";
+
+/// KEPUTUSAN-1551 (gaya KEPUTUSAN-304): bukti transfer adalah dokumen pembayaran perusahaan, bukan dokumen identitas
+/// atau klinis orang; mutasi belum tentu milik satu perusahaan (alokasi dapat lintas perusahaan, Q5 = A), sehingga
+/// tenant juga tidak dapat diisi. Pengecualian SEMPIT: E-05 atas objek [`BANK_TRANSFER_PROOF_OBJECT_TYPE`] boleh tanpa
+/// subjek. Objek lain atau kode event lain atas objek ini tetap mengikuti aturan umum.
+fn bank_transfer_proof_exempt(code: EventCode, p: &Map<String, Json>) -> bool {
+    code == EventCode::E05
+        && p.get("object_type").and_then(Json::as_str) == Some(BANK_TRANSFER_PROOF_OBJECT_TYPE)
+}
+
 /// Jenis objek detail perusahaan yang memuat data Terbatas (NPWP, DD A20) yang dibuka Verifikator (CR-037,
 /// keputusan user Q29 = A: PRD §7.1 E-05 diperluas ke data Terbatas perusahaan). ID objek = ID perusahaan.
 pub const CORPORATE_DETAIL_OBJECT_TYPE: &str = "corporate_client_detail";
@@ -401,6 +413,7 @@ pub fn check_payload(payload: &Json) -> Vec<Violation> {
             && !corporate_detail_exempt(c, p)
             && !corporate_access_recovery_exempt(c, p)
             && !corporate_hr_consent_exempt(c, p)
+            && !bank_transfer_proof_exempt(c, p)
         {
             push("subjects", "required_for_event_code", MissingField);
         }
@@ -733,6 +746,16 @@ mod tests {
                 "{other}"
             );
         }
+        // KEPUTUSAN-1551: bukti transfer mutasi bank tanpa subjek dan tanpa tenant; kode lain atas objek ini tetap
+        // wajib subjek.
+        let proof = with(
+            e05.clone(),
+            "object_type",
+            json!(BANK_TRANSFER_PROOF_OBJECT_TYPE),
+        );
+        assert_eq!(rules(&proof), []);
+        let e07_proof = with(proof.clone(), "event_code", json!("e_07"));
+        assert!(rules(&e07_proof).contains(&("subjects", "required_for_event_code")));
         // CR-037: detail perusahaan (data Terbatas) tanpa subjek hanya bila tenant = ID objek.
         let detail = with(
             with(

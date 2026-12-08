@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.bank_statement_entry_status_event (id, bank_statement_entry_id, version, from_status, to_status, reason_code, statement_checked, actor_account_id, correlation_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT ON CONSTRAINT uq_bank_stmt_status_event_entry_id_version DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5b11a84ccd9afc37d9e4c89ed6c93b0cd55e373963bdbaf560aa499820118558"
+}

@@ -12,6 +12,8 @@ mod quote;
 pub(super) mod repo;
 pub(super) mod service;
 
+pub(super) use confirm::ORDER_POLICY;
+
 use crate::app::AppState;
 use authz::PolicyRouter;
 

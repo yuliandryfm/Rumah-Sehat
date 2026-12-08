@@ -616,6 +616,14 @@ pub enum FileAccess {
         /// Perusahaan pemilik dokumen (= perusahaan pemanggil).
         corporate_client_id: Uuid,
     },
+    /// Admin Ruang Sehat dengan salah satu sub-peran `roles` (Keuangan) membuka bukti transfer mutasi bank (US-1910
+    /// AC8). Mutasi belum tentu milik satu perusahaan (alokasi dapat lintas perusahaan, Q5 = A), jadi E-05 tanpa subjek
+    /// dan tanpa tenant atas jenis objek `bank_transfer_proof_file` (pengecualian sempit KEPUTUSAN-1551). E-05 dicatat
+    /// dan di-commit sebelum URL diterbitkan.
+    StaffFinance {
+        /// Sub-peran yang diizinkan (minimal satu harus dipegang).
+        roles: &'static [AdminSubRole],
+    },
 }
 
 /// Permintaan URL unduh.

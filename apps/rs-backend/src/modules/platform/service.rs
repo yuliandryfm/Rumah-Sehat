@@ -851,6 +851,10 @@ static STORED_FILE_POLICY: ObjectPolicy = ObjectPolicy::clinical_or_document("st
 /// pengecualian subjek E-05 di `audit::check_payload` hanya berlaku untuk berkas ini (dengan `tenant_id`).
 static CORPORATE_DOCUMENT_FILE_POLICY: ObjectPolicy =
     ObjectPolicy::clinical_or_document(audit::CORPORATE_DOCUMENT_OBJECT_TYPE, &[]);
+/// Kebijakan audit berkas bukti transfer mutasi bank (US-1910 AC8, KEPUTUSAN-1551): jenis objek sendiri supaya
+/// pengecualian subjek E-05 hanya berlaku untuk berkas ini.
+static BANK_TRANSFER_PROOF_FILE_POLICY: ObjectPolicy =
+    ObjectPolicy::clinical_or_document(audit::BANK_TRANSFER_PROOF_OBJECT_TYPE, &[]);
 /// Nama aksi E-05 membuka berkas.
 const FILE_OPENED_ACTION: &str = "stored_file_opened";
 /// Nama aksi E-12 mengunduh berkas dokumen perusahaan oleh HR perusahaan itu (F1-T102).
@@ -892,6 +896,7 @@ fn audit_scope(access: FileAccess) -> (Option<Subject>, Option<Uuid>) {
             corporate_client_id,
             ..
         } => (None, Some(corporate_client_id)),
+        FileAccess::StaffFinance { .. } => (None, None),
     }
 }
 
@@ -907,6 +912,7 @@ fn file_event(
         FileAccess::StaffCorporate { .. } | FileAccess::CorporateHr { .. } => {
             &CORPORATE_DOCUMENT_FILE_POLICY
         }
+        FileAccess::StaffFinance { .. } => &BANK_TRANSFER_PROOF_FILE_POLICY,
         FileAccess::Owner | FileAccess::Staff { .. } => &STORED_FILE_POLICY,
     };
     // E-05: dibuka pihak selain subjek data; E-12: unduhan HR atas dokumen perusahaannya sendiri (PRD §7.1).
@@ -989,7 +995,9 @@ fn may_access(principal: &Principal, access: FileAccess, file: &repo::FileForDow
         FileAccess::Owner => file.owner_account_id == Some(principal.account_id()),
         // Relasi berkas ke perusahaan pemanggil sudah diputuskan modul pemanggil (keanggotaan dari sesi).
         FileAccess::CorporateHr { .. } => principal.account_type() == AccountType::CorporateAdmin,
-        FileAccess::Staff { roles, .. } | FileAccess::StaffCorporate { roles, .. } => {
+        FileAccess::Staff { roles, .. }
+        | FileAccess::StaffCorporate { roles, .. }
+        | FileAccess::StaffFinance { roles } => {
             principal.account_type() == AccountType::RsAdmin
                 && roles.iter().any(|r| principal.has_sub_role(*r))
         }
@@ -1047,6 +1055,7 @@ pub(super) async fn issue_download_url_with(
         request.access,
         FileAccess::Staff { .. }
             | FileAccess::StaffCorporate { .. }
+            | FileAccess::StaffFinance { .. }
             | FileAccess::CorporateHr { .. }
     ) {
         let event = file_event(
@@ -1261,6 +1270,11 @@ mod tests {
         assert!(STORED_FILE_POLICY.validate().is_ok());
         assert_eq!(STORED_FILE_POLICY.object_type(), "stored_file");
         assert!(CORPORATE_DOCUMENT_FILE_POLICY.validate().is_ok());
+        assert!(BANK_TRANSFER_PROOF_FILE_POLICY.validate().is_ok());
+        assert_eq!(
+            BANK_TRANSFER_PROOF_FILE_POLICY.object_type(),
+            "bank_transfer_proof_file"
+        );
         assert_eq!(
             CORPORATE_DOCUMENT_FILE_POLICY.object_type(),
             "corporate_document_file"

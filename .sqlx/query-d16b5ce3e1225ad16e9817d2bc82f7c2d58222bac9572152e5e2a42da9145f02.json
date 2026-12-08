@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT actor_account_id FROM app.bank_statement_entry_status_event WHERE bank_statement_entry_id = $1 ORDER BY version DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "actor_account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "bank_statement_entry_status_event",
+            "name": "actor_account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d16b5ce3e1225ad16e9817d2bc82f7c2d58222bac9572152e5e2a42da9145f02"
+}

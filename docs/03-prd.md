@@ -2001,7 +2001,7 @@ Rujukan: BR-141, AB-82, ADR-015 butir 4, ADR-029 butir 3 `[UP-84]` · Audit: E-0
 - AC4. (negatif, transfer ganda) Given mutasi dengan kunci yang sama sudah tercatat, When dicatat lagi, Then ditolak. Given sisa nominal mutasi habis dialokasikan, When dialokasikan ke invoice lain, Then ditolak.
 - AC5. Given pencatatan atau alokasi salah, When dikoreksi, Then berupa entri pembalik termasuk jurnal pembalik.
 - AC6. Given mutasi atau alokasi dicatat satu Keuangan, When berlaku, Then harus disetujui orang kedua (Keuangan lain atau Super Admin); rekonsiliasi harian terhadap rekening koran dilakukan orang selain pencatat; status Lunas hanya dari mutasi yang diperiksa terhadap rekening koran, bukan dari bukti transfer kiriman perusahaan `[UP-84]` `[USER] C21-P4`.
-- AC7. (negatif) Given akun tanpa sub-peran Keuangan, When mencatat, mengalokasikan, membalik, atau menyetujui, Then ditolak (403) dan tercatat; penyetuju tidak boleh sama dengan pencatat.
+- AC7. (negatif) Given akun tanpa sub-peran Keuangan, When mencatat, mengalokasikan, atau membalik, Then ditolak (403) dan tercatat; Given akun selain Keuangan dan Super Admin, When menyetujui atau menolak, Then ditolak (403) dan tercatat (Super Admin boleh menyetujui sesuai AC6, `[KEPUTUSAN-1543]`); penyetuju tidak boleh sama dengan pencatat. Given keputusan dikirim atas status atau versi yang sudah berubah sejak ditinjau, When diproses, Then ditolak tanpa event (review keamanan US-1910 BLOKIR-1).
 - AC8. Given berkas bukti transfer, When disimpan atau dibuka, Then hanya Keuangan yang dapat membuka lewat URL berumur pendek, dan isinya tidak pernah masuk log maupun audit trail.
 
 #### US-1911 Penjadwalan setelah lunas

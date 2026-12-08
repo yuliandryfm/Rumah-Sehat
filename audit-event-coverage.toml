@@ -337,6 +337,20 @@ tests = [
   "apps/rs-backend/tests/corporate_order_confirm.rs::finance_cancels_an_invoice_and_issues_a_replacement_keeping_the_original_immutable",
 ]
 
+# US-1910 (BR-141, KEPUTUSAN-1547..1551): mutasi bank, alokasi, persetujuan orang kedua, dan pembalik oleh Keuangan.
+# E-08 per langkah mutasi/alokasi dan perpindahan invoice (Lunas atau kembali Terbit), E-09 perpindahan pesanan
+# bersama invoice. Alokasi, invoice, dan pesanan bertenant perusahaan invoice; mutasi tanpa tenant. Payload: status
+# asal/tujuan, nominal, kode alasan, centang rekening koran, ID invoice/mutasi, penanda konfirmasi lintas perusahaan, dan
+# 4 digit terakhir rekening tujuan; tanpa nama pengirim, referensi bank, berita transfer, nomor invoice, atau rekening
+# lengkap.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/billing/payment.rs"
+codes = ["E08", "E09"]
+tests = [
+  "apps/rs-backend/tests/corporate_bank_payments.rs::finance_records_approves_allocates_and_settles_an_invoice_with_audit",
+  "apps/rs-backend/tests/corporate_bank_payments.rs::cross_company_allocation_needs_an_acknowledgement_recorded_in_audit",
+]
+
 # E-12 unduhan PDF invoice B2B oleh HR (CR-047 Paket 5b, US-1909 AC3, KEPUTUSAN-1372): dicatat sebelum berkas dikirim,
 # bertenant perusahaan, objek = ID invoice; tanpa nomor invoice, NPWP, nama, atau rekening. Invoice perusahaan lain atau
 # tidak ada = 404 tanpa event.

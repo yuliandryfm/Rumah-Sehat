@@ -64,7 +64,7 @@ const CONFIRMED_ACTION: &str = "corporate_order_confirmed";
 
 /// Kebijakan audit objek pesanan korporat (daftar izin before/after, ADR-009 butir 7). Alamat on-site, harga rekanan,
 /// margin, dan pembagian PPN tidak terdaftar sehingga pustaka menolak event yang mencoba mencatatnya.
-static ORDER_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+pub(in crate::modules::corporate) static ORDER_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     "corporate_order",
     &[
         FieldRule::value("status"),

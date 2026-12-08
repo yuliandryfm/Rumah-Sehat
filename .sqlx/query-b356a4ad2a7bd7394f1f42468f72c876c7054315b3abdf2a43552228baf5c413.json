@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_payment_allocation_status_event (id, b2b_payment_allocation_id, version, from_status, to_status, reason_code, actor_account_id, correlation_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT ON CONSTRAINT uq_b2b_pay_alloc_status_event_allocation_id_version DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b356a4ad2a7bd7394f1f42468f72c876c7054315b3abdf2a43552228baf5c413"
+}

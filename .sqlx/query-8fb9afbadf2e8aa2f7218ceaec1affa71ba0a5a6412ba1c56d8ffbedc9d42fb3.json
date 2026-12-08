@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.b2b_payment_allocation_state SET status = $2, version = $3, updated_at = now() WHERE b2b_payment_allocation_id = $1 AND version = $3 - 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8fb9afbadf2e8aa2f7218ceaec1affa71ba0a5a6412ba1c56d8ffbedc9d42fb3"
+}

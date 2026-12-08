@@ -1,6 +1,7 @@
 "use client";
 
 import { Alert, Badge, Button, Card } from "@rs/ui";
+import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buatKlienInvoice, type AlasanBatal, type Gagal, type InvoiceKorporat, type KlienInvoice } from "../../lib/invoice/klien.ts";
 import { ALASAN_BATAL, dapatDiganti, labelStatusInvoice } from "../../lib/invoice/model.ts";
@@ -91,7 +92,8 @@ export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorpora
       <h1>Invoice korporat</h1>
       <p className="bo-bantu">
         Invoice B2B semua perusahaan, terbaru di atas. Koreksi invoice berupa pembatalan dan invoice pengganti; invoice lama tetap tersimpan berstatus
-        Dibatalkan. Tanggal dalam WIB.
+        Dibatalkan. Kolom Dibayar hanya menghitung alokasi yang sudah disetujui; invoice dengan alokasi tidak dapat dibatalkan sebelum alokasinya dibalik.
+        Tanggal dalam WIB.
       </p>
       {info === null ? null : (
         <Alert variant="success" title="Invoice pengganti terbit">
@@ -168,7 +170,12 @@ export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorpora
                 <th scope="col">Paket</th>
                 <th scope="col">Terbit</th>
                 <th scope="col">Jatuh tempo</th>
-                <th scope="col">Total</th>
+                <th scope="col" className="bo-kanan">
+                  Total
+                </th>
+                <th scope="col" className="bo-kanan">
+                  Dibayar
+                </th>
                 <th scope="col">Status</th>
                 <th scope="col">Aksi</th>
               </tr>
@@ -179,7 +186,9 @@ export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorpora
                 return (
                   <tr key={i.b2b_invoice_id}>
                     <th scope="row">
-                      {i.invoice_number}
+                      <Link href={`/invoice-korporat/${i.b2b_invoice_id}`} prefetch={false}>
+                        {i.invoice_number}
+                      </Link>
                       {i.replaces_invoice_number === null || i.replaces_invoice_number === undefined ? null : (
                         <span className="bo-kecil"> (pengganti {i.replaces_invoice_number})</span>
                       )}
@@ -188,12 +197,19 @@ export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorpora
                     <td>{i.service_name}</td>
                     <td>{formatTanggal(i.issue_date)}</td>
                     <td>{formatTanggal(i.due_date)}</td>
-                    <td>{formatRupiah(i.total_idr)}</td>
-                    <td>
-                      <Badge tone={s.tone}>{s.label}</Badge>
+                    <td className="bo-kanan bo-angka">{formatRupiah(i.total_idr)}</td>
+                    <td className="bo-kanan bo-angka">
+                      {formatRupiah(i.paid_idr)}
+                      {i.pending_idr > 0 ? <span className="bo-sub">menunggu: {formatRupiah(i.pending_idr)}</span> : null}
                     </td>
                     <td>
-                      {dapatDiganti(i.status) ? (
+                      <div className="bo-penanda">
+                        <Badge tone={s.tone}>{s.label}</Badge>
+                        {i.status !== "paid" && i.status !== "cancelled" && i.paid_idr > 0 ? <Badge tone="warning">Dibayar sebagian</Badge> : null}
+                      </div>
+                    </td>
+                    <td>
+                      {dapatDiganti(i.status) && i.paid_idr === 0 && i.pending_idr === 0 ? (
                         <Button
                           variant="secondary"
                           aria-label={`Batalkan dan ganti invoice ${i.invoice_number}`}

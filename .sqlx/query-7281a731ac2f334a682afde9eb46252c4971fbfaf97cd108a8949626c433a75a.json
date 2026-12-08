@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.amount_idr, t.payer_name, s.status, s.version FROM app.bank_statement_entry t JOIN app.bank_statement_entry_state s ON s.bank_statement_entry_id = t.id WHERE t.id = $1 FOR UPDATE OF s",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "bank_statement_entry",
+            "name": "amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "payer_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bank_statement_entry",
+            "name": "payer_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bank_statement_entry_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "bank_statement_entry_state",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7281a731ac2f334a682afde9eb46252c4971fbfaf97cd108a8949626c433a75a"
+}

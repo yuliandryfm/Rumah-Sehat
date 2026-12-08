@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b2b_payment_allocation_id FROM app.b2b_payment_allocation_state WHERE bank_statement_entry_id = $1 AND status = 'pending_approval'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "b2b_payment_allocation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_allocation_state",
+            "name": "b2b_payment_allocation_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "eaaf3fe184a34934aa2ddb8f91bc956a5164c3358cae52e823253586d48a1260"
+}

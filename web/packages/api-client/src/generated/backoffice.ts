@@ -42,6 +42,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/allocatable-invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invoice Terbit yang dapat menerima alokasi, dicari dari nomor invoice atau nama perusahaan (paling banyak 20). */
+        get: operations["allocatable_invoice_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/audit-events": {
         parameters: {
             query?: never;
@@ -121,6 +138,173 @@ export interface paths {
         get: operations["audit_sync_status"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/bank-statement-entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar mutasi bank terbaru dulu, dengan penanda alokasi (US-1910 AC3). */
+        get: operations["bank_statement_entry_list"];
+        put?: never;
+        /**
+         * Mencatat satu mutasi masuk dari rekening koran beserta bukti transfer (US-1910 AC1): menunggu persetujuan orang
+         *     kedua. Rekening tujuan = rekening penagihan aktif.
+         */
+        post: operations["bank_statement_entry_record"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/bank-statement-entries/{bank_statement_entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail mutasi: data, riwayat status, dan alokasinya. */
+        get: operations["bank_statement_entry_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/bank-statement-entries/{bank_statement_entry_id}/allocations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mengalokasikan mutasi Berlaku ke satu atau beberapa invoice Terbit (US-1910 AC1a, AC3). Per invoice tidak melebihi
+         *     sisa tagihannya (Q2 = b; kelebihan tetap di mutasi), total tidak melebihi sisa mutasi. Pengirim yang tampak dari
+         *     perusahaan lain wajib dikonfirmasi (Q5 = A). Menunggu persetujuan orang kedua.
+         */
+        post: operations["bank_statement_entry_allocate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/bank-statement-entries/{bank_statement_entry_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keputusan orang kedua atas mutasi yang menunggu (pencatatan atau pembalik; US-1910 AC6, AC7). Penyetuju tidak
+         *     boleh pengaju langkah itu.
+         */
+        post: operations["bank_statement_entry_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/bank-statement-entries/{bank_statement_entry_id}/proof-download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh bukti transfer berumur pendek, hanya Keuangan (US-1910 AC8). Pembukaan dicatat (E-05) sebelum URL
+         *     terbit; URL adalah rahasia.
+         */
+        post: operations["bank_transfer_proof_download_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/bank-statement-entries/{bank_statement_entry_id}/reversal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Meminta pembalik mutasi Berlaku tanpa alokasi hidup (US-1910 AC5); menunggu persetujuan orang kedua. */
+        post: operations["bank_statement_entry_request_reversal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/bank-statement-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rekening tujuan aktif untuk formulir catat mutasi (4 digit terakhir; KEPUTUSAN-1544). */
+        get: operations["bank_statement_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/bank-statement-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ringkasan kartu atas daftar mutasi: menunggu keputusan, sisa belum dialokasikan, perlu tindak lanjut. */
+        get: operations["bank_statement_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/bank-transfer-proof-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Slot unggah bukti transfer (JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB; isi diperiksa saat mutasi dicatat). */
+        post: operations["bank_transfer_proof_upload_slot"];
         delete?: never;
         options?: never;
         head?: never;
@@ -590,6 +774,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-invoices/{b2b_invoice_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Detail invoice untuk Keuangan: status, pembayaran Berlaku dan menunggu, penanda dibayar sebagian (AC3), dan
+         *     alokasinya. Tanpa NPWP dan alamat.
+         */
+        get: operations["corporate_invoice_finance_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/replacement": {
         parameters: {
             query?: never;
@@ -711,6 +915,23 @@ export interface paths {
         put?: never;
         /** Menolak pengajuan perusahaan dengan kode alasan dari daftar: status Ditolak (US-1902 AC3, AC4). */
         post: operations["corporate_verification_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/finance-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Antrean persetujuan orang kedua (mutasi, alokasi, pembalik), terlama dulu (US-1910 AC6). */
+        get: operations["finance_approval_list"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -917,6 +1138,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keputusan orang kedua atas alokasi atau pembalik alokasi yang menunggu (US-1910 AC2, AC6, AC7). Alokasi yang
+         *     melunasi invoice membuat invoice Lunas dan pesanan "Lunas, menunggu jadwal"; pembalik atas invoice Lunas hanya
+         *     selama pesanan belum terjadwal (Q3 = A) dan mengembalikan invoice ke Terbit serta pesanan ke Menunggu pembayaran.
+         */
+        post: operations["payment_allocation_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/reversal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Meminta pembalik alokasi Berlaku (US-1910 AC5). Invoice Lunas hanya selama pesanan "Lunas, menunggu jadwal" (Q3 =
+         *     A).
+         */
+        post: operations["payment_allocation_request_reversal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/service-types": {
         parameters: {
             query?: never;
@@ -1044,6 +1306,56 @@ export interface components {
          * @enum {string}
          */
         AdminStatusDto: "pending_activation" | "active" | "inactive";
+        /** @description Invoice Terbit yang dapat menerima alokasi. */
+        AllocatableInvoiceDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8058 */
+            b2b_invoice_id: string;
+            /** @example PT Contoh Sejahtera */
+            company_legal_name: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
+            corporate_client_id: string;
+            /**
+             * Format: date
+             * @example 2026-12-20
+             */
+            due_date: string;
+            /** @example IV-261206-7K3QXP */
+            invoice_number: string;
+            /**
+             * Format: int64
+             * @description Alokasi Berlaku.
+             * @example 0
+             */
+            paid_idr: number;
+            /**
+             * Format: int64
+             * @description Alokasi menunggu persetujuan.
+             * @example 0
+             */
+            pending_idr: number;
+            /**
+             * Format: int64
+             * @description Sisa yang masih dapat dialokasikan (total dikurangi Berlaku dan menunggu).
+             * @example 3052500
+             */
+            remaining_idr: number;
+            /** @example Paket MCU dasar */
+            service_name: string;
+            /**
+             * Format: int64
+             * @example 3052500
+             */
+            total_idr: number;
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        AllocatableInvoiceListData: {
+            items: components["schemas"]["AllocatableInvoiceDto"][];
+        };
+        /** @description Bentuk dokumentasi respons invoice terbuka. */
+        AllocatableInvoiceListEnvelope: {
+            data: components["schemas"]["AllocatableInvoiceListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Isian persetujuan. */
         ApproveRecoveryRequest: {
             /** @description J3: nama pada bukti kewenangan cocok dengan penerima telepon balik (wajib `true` untuk J3). */
@@ -1253,6 +1565,18 @@ export interface components {
              */
             issue_date: string;
             /**
+             * Format: int64
+             * @description Jumlah alokasi pembayaran Berlaku (termasuk yang pembaliknya menunggu persetujuan), US-1910 AC4.
+             * @example 1000000
+             */
+            paid_idr: number;
+            /**
+             * Format: int64
+             * @description Jumlah alokasi pembayaran yang menunggu persetujuan orang kedua.
+             * @example 0
+             */
+            pending_idr: number;
+            /**
              * @description Nomor invoice yang digantikan bila ini invoice pengganti.
              * @example IV-261205-AAAAAA
              */
@@ -1266,6 +1590,181 @@ export interface components {
              * @example 3052500
              */
             total_idr: number;
+        };
+        /** @description Permintaan mencatat mutasi. */
+        BankStatementEntryCreateRequest: {
+            /**
+             * Format: int64
+             * @description Nominal masuk (Rupiah, bilangan bulat).
+             * @example 3090000
+             */
+            amount_idr: number;
+            /**
+             * @description Referensi bank seperti di rekening koran (dinormalkan huruf besar).
+             * @example MLN0612-90417
+             */
+            bank_reference: string;
+            /**
+             * @description Tepat 4 digit terakhir rekening pengirim (nomor lengkap tidak disimpan).
+             * @example 0918
+             */
+            payer_account_last4: string;
+            /**
+             * @description Nama pengirim seperti di rekening koran.
+             * @example PT CONTOH SEJAHTERA
+             */
+            payer_name: string;
+            /**
+             * @description Berita transfer (opsional, maksimal 140 karakter).
+             * @example IV-261206-7K3QXP
+             */
+            transfer_note?: string | null;
+            /**
+             * @description ID slot dari `POST /backoffice/v1/bank-transfer-proof-upload-slots` yang berkas buktinya sudah diunggah.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            upload_slot_id: string;
+            /**
+             * Format: date
+             * @description Tanggal valuta di rekening koran (WIB), tidak setelah hari ini.
+             * @example 2026-12-07
+             */
+            value_date: string;
+        };
+        /** @description Detail mutasi: data, riwayat status, dan alokasinya. */
+        BankStatementEntryDetailDto: {
+            allocations: components["schemas"]["PaymentAllocationDto"][];
+            entry: components["schemas"]["BankStatementEntryDto"];
+            history: components["schemas"]["PaymentHistoryDto"][];
+            /** @description Pelaku langkah terakhir adalah pemanggil (pemanggil tidak dapat memutuskan langkah yang menunggu). */
+            last_step_by_me: boolean;
+        };
+        /** @description Bentuk dokumentasi respons detail mutasi. */
+        BankStatementEntryDetailEnvelope: {
+            data: components["schemas"]["BankStatementEntryDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu mutasi bank (transfer masuk dari rekening koran). */
+        BankStatementEntryDto: {
+            /**
+             * Format: int64
+             * @description Jumlah alokasi hidup (menunggu, Berlaku, pembalik menunggu).
+             * @example 2590000
+             */
+            allocated_idr: number;
+            allocation_state: components["schemas"]["EntryAllocationStateDto"];
+            /**
+             * Format: int64
+             * @example 3090000
+             */
+            amount_idr: number;
+            /**
+             * @description Referensi bank (huruf besar).
+             * @example MLN0612-90417
+             */
+            bank_reference: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            bank_statement_entry_id: string;
+            /**
+             * @description 4 digit terakhir rekening tujuan.
+             * @example 2345
+             */
+            destination_account_last4: string;
+            /** @example Bank Contoh */
+            destination_bank_name: string;
+            /**
+             * Format: int64
+             * @description Jumlah alokasi Berlaku (termasuk yang pembaliknya menunggu).
+             * @example 2590000
+             */
+            effective_allocated_idr: number;
+            /**
+             * @description 4 digit terakhir rekening pengirim.
+             * @example 0918
+             */
+            payer_account_last4: string;
+            /** @example PT CONTOH SEJAHTERA */
+            payer_name: string;
+            /** Format: date-time */
+            recorded_at: string;
+            /** @description Mutasi ini dicatat oleh pemanggil (pemanggil tidak dapat menyetujuinya). */
+            recorded_by_me: boolean;
+            status: components["schemas"]["PaymentRecordStatusDto"];
+            transfer_note?: string | null;
+            /**
+             * Format: int64
+             * @description Sisa yang belum dialokasikan.
+             * @example 500000
+             */
+            unallocated_idr: number;
+            /**
+             * Format: date
+             * @example 2026-12-07
+             */
+            value_date: string;
+            /**
+             * Format: int32
+             * @example 1
+             */
+            version: number;
+        };
+        /** @description Bentuk dokumentasi respons daftar mutasi. */
+        BankStatementEntryListEnvelope: {
+            data: components["schemas"]["BankStatementEntryPageData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        BankStatementEntryPageData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["BankStatementEntryDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Rekening tujuan aktif untuk formulir catat mutasi (KEPUTUSAN-1544). */
+        BankStatementSettingsDto: {
+            /** @example PT Contoh Penerima */
+            account_holder?: string | null;
+            /**
+             * @description 4 digit terakhir rekening tujuan.
+             * @example 2345
+             */
+            account_last4?: string | null;
+            /** @description `false` = penagihan korporat belum aktif (`CORPORATE_BILLING_*` kosong); mutasi belum dapat dicatat. */
+            active: boolean;
+            /** @example Bank Contoh */
+            bank_name?: string | null;
+        };
+        /** @description Bentuk dokumentasi respons rekening tujuan. */
+        BankStatementSettingsEnvelope: {
+            data: components["schemas"]["BankStatementSettingsDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Kartu ringkasan daftar mutasi. */
+        BankStatementSummaryDto: {
+            /**
+             * Format: int64
+             * @description Mutasi Berlaku yang sebagian dialokasikan (perlu tindak lanjut).
+             * @example 1
+             */
+            follow_up_count: number;
+            /**
+             * Format: int64
+             * @description Mutasi menunggu keputusan (pencatatan atau pembalik).
+             * @example 3
+             */
+            pending_count: number;
+            /**
+             * Format: int64
+             * @description Total sisa mutasi Berlaku yang belum dialokasikan (Rupiah).
+             * @example 500000
+             */
+            unallocated_idr: number;
+        };
+        /** @description Bentuk dokumentasi respons ringkasan mutasi. */
+        BankStatementSummaryEnvelope: {
+            data: components["schemas"]["BankStatementSummaryDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Teks balasan (pasien, Layanan Pelanggan, atau catatan tanggapan rekanan). */
         BodyRequest: {
@@ -1457,10 +1956,44 @@ export interface components {
          */
         CorporateInvoiceStatusDto: "issued" | "paid" | "overdue" | "cancelled";
         /**
+         * @description Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah
+         *     (rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).
+         */
+        CorporateNameValueDto: {
+            name: string;
+            value: string;
+        };
+        /**
          * @description Status perusahaan.
          * @enum {string}
          */
         CorporateStatusDto: "pending_verification" | "active" | "rejected" | "inactive";
+        /**
+         * @description Cara unggah langsung ke object storage.
+         * @enum {string}
+         */
+        CorporateUploadMethodDto: "post" | "put";
+        /**
+         * @description Slot unggah yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual
+         *     menyamarkannya (KEPUTUSAN-122).
+         */
+        CorporateUploadSlotDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Field formulir (POST); kosong untuk PUT. */
+            fields: components["schemas"]["CorporateNameValueDto"][];
+            /** @description Header wajib (PUT); kosong untuk POST. */
+            headers: components["schemas"]["CorporateNameValueDto"][];
+            method: components["schemas"]["CorporateUploadMethodDto"];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            upload_slot_id: string;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons slot unggah. */
+        CorporateUploadSlotEnvelope: {
+            data: components["schemas"]["CorporateUploadSlotDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Field data perusahaan yang dapat dikoreksi HR (CR-036).
          * @enum {string}
@@ -1607,6 +2140,21 @@ export interface components {
             data: components["schemas"]["DocumentPhotoDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Permintaan slot unggah dokumen. */
+        DocumentSlotRequest: {
+            /**
+             * @description Jenis yang dinyatakan: `image/jpeg`, `image/png`, atau `application/pdf` (isi tetap diperiksa saat
+             *     konfirmasi; ekstensi dan header tidak dipercaya).
+             * @example application/pdf
+             */
+            content_type: string;
+            /**
+             * Format: int64
+             * @description Ukuran berkas (byte): maksimal 5.242.880 untuk foto dan 10.485.760 untuk PDF (NFR-SEC-08).
+             * @example 204800
+             */
+            size_bytes: number;
+        };
         /** @description URL unduh dokumen berumur pendek (ADR-018 butir 3). URL adalah rahasia: jangan dicatat. */
         DocumentUrlDto: {
             /** Format: date-time */
@@ -1632,6 +2180,11 @@ export interface components {
         EditorialStatus: "draft" | "scheduled" | "archived";
         /** @description Objek kosong: `data` pada respons galat. */
         EmptyData: Record<string, never>;
+        /**
+         * @description Penanda alokasi mutasi Berlaku (US-1910 AC3; Q2 = b: sisa mutasi perlu tindak lanjut).
+         * @enum {string}
+         */
+        EntryAllocationStateDto: "unallocated" | "needs_follow_up" | "fully_allocated";
         /**
          * @description Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test
          *     `tests/openapi_schema_drift.rs` menjaga keduanya sama.
@@ -1673,6 +2226,146 @@ export interface components {
              */
             message: string;
         };
+        /** @description Satu catatan yang menunggu keputusan orang kedua. */
+        FinanceApprovalDto: {
+            /**
+             * Format: int64
+             * @description Nominal catatan (mutasi atau alokasi).
+             * @example 2590000
+             */
+            amount_idr: number;
+            b2b_invoice_id?: string | null;
+            /** @example MLN0612-90417 */
+            bank_reference: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            bank_statement_entry_id: string;
+            /** @example PT Contoh Sejahtera */
+            company_legal_name?: string | null;
+            /** @description Alokasi lintas perusahaan yang dikonfirmasi pengalokasi (Q5 = A); `null` untuk mutasi. */
+            cross_company_acknowledged?: boolean | null;
+            /**
+             * Format: int64
+             * @description Nominal mutasi.
+             * @example 3090000
+             */
+            entry_amount_idr: number;
+            /**
+             * @description ID mutasi atau alokasi (sesuai `kind`).
+             * @example 01890a5d-ac96-774b-bcce-b302099a8059
+             */
+            id: string;
+            /** @example IV-261206-7K3QXP */
+            invoice_number?: string | null;
+            kind: components["schemas"]["FinanceApprovalKindDto"];
+            /** @example PT CONTOH SEJAHTERA */
+            payer_name: string;
+            /**
+             * @description Alasan pembalik.
+             * @example wrong_invoice
+             */
+            reason_code?: string | null;
+            /** Format: date-time */
+            requested_at: string;
+            /** @description Pengaju adalah pemanggil: pemanggil tidak dapat memutuskan (AC7). */
+            requested_by_me: boolean;
+            /** @description `pending_approval` = pencatatan baru; `reversal_pending` = pembalik. */
+            status: components["schemas"]["PaymentRecordStatusDto"];
+            /**
+             * Format: date
+             * @example 2026-12-07
+             */
+            value_date: string;
+            /**
+             * Format: int32
+             * @example 1
+             */
+            version: number;
+        };
+        /**
+         * @description Jenis catatan di antrean persetujuan.
+         * @enum {string}
+         */
+        FinanceApprovalKindDto: "bank_statement_entry" | "payment_allocation";
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        FinanceApprovalListData: {
+            items: components["schemas"]["FinanceApprovalDto"][];
+        };
+        /** @description Bentuk dokumentasi respons antrean persetujuan. */
+        FinanceApprovalListEnvelope: {
+            data: components["schemas"]["FinanceApprovalListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Detail invoice untuk Keuangan: pembayaran dan alokasi (tanpa NPWP dan alamat). */
+        FinanceInvoiceDetailDto: {
+            allocations: components["schemas"]["PaymentAllocationDto"][];
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8058 */
+            b2b_invoice_id: string;
+            /** @example PT Contoh Sejahtera */
+            company_legal_name: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
+            corporate_client_id: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8056 */
+            corporate_order_id: string;
+            /**
+             * @description 4 digit terakhir rekening tujuan pada invoice.
+             * @example 2345
+             */
+            destination_account_last4: string;
+            /** @example Bank Contoh */
+            destination_bank_name: string;
+            /**
+             * Format: date
+             * @example 2026-12-20
+             */
+            due_date: string;
+            /** @example IV-261206-7K3QXP */
+            invoice_number: string;
+            /**
+             * Format: date
+             * @example 2026-12-06
+             */
+            issue_date: string;
+            order_status?: components["schemas"]["FinanceOrderStatusDto"] | null;
+            /**
+             * Format: int64
+             * @description Total dikurangi Berlaku.
+             * @example 462500
+             */
+            outstanding_idr: number;
+            /**
+             * Format: int64
+             * @description Alokasi Berlaku (termasuk yang pembaliknya menunggu).
+             * @example 2590000
+             */
+            paid_idr: number;
+            /** @description Dibayar sebagian = ditandai untuk tindak lanjut (AC3). */
+            payment_progress: components["schemas"]["PaymentProgressDto"];
+            /**
+             * Format: int64
+             * @description Alokasi menunggu persetujuan.
+             * @example 0
+             */
+            pending_idr: number;
+            /** @example Paket MCU dasar */
+            service_name: string;
+            /** @description Terbit yang melewati jatuh tempo tampil `overdue`. */
+            status: components["schemas"]["CorporateInvoiceStatusDto"];
+            /**
+             * Format: int64
+             * @example 3052500
+             */
+            total_idr: number;
+        };
+        /** @description Bentuk dokumentasi respons detail invoice Keuangan. */
+        FinanceInvoiceDetailEnvelope: {
+            data: components["schemas"]["FinanceInvoiceDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status pesanan korporat (UP-80) pada detail invoice Keuangan.
+         * @enum {string}
+         */
+        FinanceOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled";
         /** @description Satu penerusan ke rekanan. */
         ForwardDto: {
             /** Format: date-time */
@@ -1884,6 +2577,196 @@ export interface components {
              * @example 250000
              */
             price_idr: number;
+        };
+        /** @description Permintaan alokasi mutasi ke satu atau beberapa invoice. */
+        PaymentAllocationCreateRequest: {
+            /** @description 1-20 invoice berbeda. */
+            allocations: components["schemas"]["PaymentAllocationLineRequest"][];
+            /**
+             * @description Kunci idempotensi buatan klien (UUID baru per percobaan alokasi; kiriman ulang memakai yang sama).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            client_request_id: string;
+            /** @description Konfirmasi peringatan lintas perusahaan (Q5 = A); wajib `true` bila server menjawab `3146`. */
+            cross_company_acknowledged?: boolean;
+        };
+        /** @description Hasil permintaan alokasi. */
+        PaymentAllocationCreatedDto: {
+            /** @description Alokasi yang tercatat (menunggu persetujuan orang kedua). */
+            b2b_payment_allocation_ids: string[];
+            /** @description `true` = kiriman ulang dengan kunci yang sama; tidak ada alokasi baru. */
+            replayed: boolean;
+        };
+        /** @description Bentuk dokumentasi respons alokasi. */
+        PaymentAllocationCreatedEnvelope: {
+            data: components["schemas"]["PaymentAllocationCreatedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Hasil keputusan alokasi. */
+        PaymentAllocationDecisionDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8059 */
+            b2b_payment_allocation_id: string;
+            /** @description Status invoice sesudah keputusan (`paid` bila alokasi ini melunasi invoice). */
+            invoice_status: components["schemas"]["CorporateInvoiceStatusDto"];
+            status: components["schemas"]["PaymentRecordStatusDto"];
+            /**
+             * Format: int32
+             * @example 2
+             */
+            version: number;
+        };
+        /** @description Bentuk dokumentasi respons keputusan alokasi. */
+        PaymentAllocationDecisionEnvelope: {
+            data: components["schemas"]["PaymentAllocationDecisionDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu alokasi mutasi ke invoice. */
+        PaymentAllocationDto: {
+            /**
+             * Format: int64
+             * @example 2590000
+             */
+            amount_idr: number;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8058 */
+            b2b_invoice_id: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8059 */
+            b2b_payment_allocation_id: string;
+            /** @example MLN0612-90417 */
+            bank_reference: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            bank_statement_entry_id: string;
+            /** @example PT Contoh Sejahtera */
+            company_legal_name: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
+            corporate_client_id: string;
+            /** @description Admin mengonfirmasi peringatan lintas perusahaan saat mengalokasikan (Q5 = A). */
+            cross_company_acknowledged: boolean;
+            /** @example IV-261206-7K3QXP */
+            invoice_number: string;
+            invoice_status: components["schemas"]["CorporateInvoiceStatusDto"];
+            /** @example wrong_invoice */
+            last_reason_code?: string | null;
+            /**
+             * @description Langkah terakhir (pengajuan atau keputusan) oleh pemanggil (pemanggil tidak dapat memutuskan langkah yang
+             *     menunggu).
+             */
+            last_step_by_me: boolean;
+            /** @example PT CONTOH SEJAHTERA */
+            payer_name: string;
+            /** Format: date-time */
+            recorded_at: string;
+            /** @description Pengalokasi adalah pemanggil. */
+            recorded_by_me: boolean;
+            status: components["schemas"]["PaymentRecordStatusDto"];
+            /**
+             * Format: date
+             * @example 2026-12-07
+             */
+            value_date: string;
+            /**
+             * Format: int32
+             * @example 1
+             */
+            version: number;
+        };
+        /** @description Satu baris alokasi yang diminta. */
+        PaymentAllocationLineRequest: {
+            /**
+             * Format: int64
+             * @description Nominal untuk invoice ini: tidak melebihi sisa tagihannya (Q2 = b).
+             * @example 2590000
+             */
+            amount_idr: number;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8058 */
+            b2b_invoice_id: string;
+        };
+        /**
+         * @description Status menunggu keputusan yang ditinjau penyetuju.
+         * @enum {string}
+         */
+        PaymentAwaitingStatusDto: "pending_approval" | "reversal_pending";
+        /**
+         * @description Keputusan orang kedua.
+         * @enum {string}
+         */
+        PaymentDecisionDto: "approve" | "reject";
+        /** @description Permintaan keputusan orang kedua atas mutasi atau alokasi yang menunggu. */
+        PaymentDecisionRequest: {
+            decision: components["schemas"]["PaymentDecisionDto"];
+            /**
+             * @description Status menunggu yang ditinjau penyetuju. Berbeda dengan status terkini (mis. pembalik diminta sesudah layar
+             *     dibuka) = `409 3005` tanpa efek dan tanpa event.
+             */
+            expected_status: components["schemas"]["PaymentAwaitingStatusDto"];
+            /**
+             * Format: int32
+             * @description Versi catatan yang ditinjau penyetuju (dari antrean atau detail). Berbeda dengan versi terkini = `409 3005`
+             *     tanpa efek dan tanpa event (BLOKIR-1 review keamanan US-1910).
+             * @example 1
+             */
+            expected_version: number;
+            reason_code?: components["schemas"]["PaymentRejectReasonDto"] | null;
+            /**
+             * @description Menyetujui pencatatan mutasi wajib `true`: mutasi sudah dicocokkan dengan rekening koran (AC6, KEPUTUSAN-1541).
+             *     Diabaikan untuk keputusan lain.
+             */
+            statement_checked?: boolean;
+        };
+        /** @description Satu langkah riwayat status mutasi. */
+        PaymentHistoryDto: {
+            /** Format: date-time */
+            at: string;
+            /** @description Langkah ini oleh pemanggil. */
+            by_me: boolean;
+            from_status?: components["schemas"]["PaymentRecordStatusDto"] | null;
+            /** @example not_on_statement */
+            reason_code?: string | null;
+            to_status: components["schemas"]["PaymentRecordStatusDto"];
+            /**
+             * Format: int32
+             * @example 2
+             */
+            version: number;
+        };
+        /**
+         * @description Keadaan pembayaran invoice (US-1910 AC2, AC3).
+         * @enum {string}
+         */
+        PaymentProgressDto: "unpaid" | "partially_paid" | "settled";
+        /** @description Hasil pencatatan atau keputusan. */
+        PaymentRecordResultDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            id: string;
+            status: components["schemas"]["PaymentRecordStatusDto"];
+            /**
+             * Format: int32
+             * @example 1
+             */
+            version: number;
+        };
+        /** @description Bentuk dokumentasi respons pencatatan atau keputusan. */
+        PaymentRecordResultEnvelope: {
+            data: components["schemas"]["PaymentRecordResultDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status mutasi dan alokasi (KEPUTUSAN-1540, -1545).
+         * @enum {string}
+         */
+        PaymentRecordStatusDto: "pending_approval" | "effective" | "rejected" | "reversal_pending" | "reversed";
+        /**
+         * @description Alasan penolakan (label DRAF, TD-561).
+         * @enum {string}
+         */
+        PaymentRejectReasonDto: "not_on_statement" | "data_mismatch" | "other";
+        /**
+         * @description Alasan pembalik (label DRAF, TD-561).
+         * @enum {string}
+         */
+        PaymentReversalReasonDto: "wrong_invoice" | "wrong_amount" | "wrong_entry_data" | "other";
+        /** @description Permintaan pembalik. */
+        PaymentReversalRequest: {
+            reason_code: components["schemas"]["PaymentReversalReasonDto"];
         };
         /** @description Jawaban rekan HR (tanpa identitas rekan). */
         PeerResponseDto: {
@@ -2608,6 +3491,65 @@ export interface operations {
             };
         };
     };
+    allocatable_invoice_list: {
+        parameters: {
+            query?: {
+                /** @description Cari nomor invoice atau nama perusahaan. */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Invoice terbuka. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllocatableInvoiceListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     audit_events_list: {
         parameters: {
             query?: {
@@ -2981,6 +3923,772 @@ export interface operations {
                 };
             };
             /** @description Database audit tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bank_statement_entry_list: {
+        parameters: {
+            query?: {
+                /** @description Saring status. */
+                status?: components["schemas"]["PaymentRecordStatusDto"];
+                /** @description Cari referensi bank atau nama pengirim (tanpa beda huruf besar/kecil). */
+                q?: string;
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar mutasi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankStatementEntryListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bank_statement_entry_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BankStatementEntryCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Mutasi tercatat, menunggu persetujuan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRecordResultEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Slot unggah bukti tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3124: penagihan korporat belum aktif. 3140: mutasi dengan rekening tujuan, tanggal valuta, dan referensi yang sama sudah tercatat. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan atau berkas melebihi batas. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json, atau isi berkas bukan JPG/PNG/PDF yang aman. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (per field). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bank_statement_entry_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID mutasi (UUID). */
+                bank_statement_entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail mutasi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankStatementEntryDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Mutasi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bank_statement_entry_allocate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID mutasi (UUID). */
+                bank_statement_entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentAllocationCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Alokasi tercatat (atau kiriman ulang yang sama), menunggu persetujuan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAllocationCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Mutasi atau invoice tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: mutasi belum Berlaku. 3006: `client_request_id` sudah dipakai dengan isi berbeda. 3141: total melebihi sisa mutasi. 3142: nominal melebihi sisa tagihan invoice. 3143: invoice Lunas atau Dibatalkan. 3146: alokasi lintas perusahaan belum dikonfirmasi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (per field). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bank_statement_entry_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID mutasi (UUID). */
+                bank_statement_entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Keputusan tercatat. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRecordResultEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Mutasi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: mutasi tidak menunggu keputusan atau diubah bersamaan. 3145: pembalik disetujui padahal masih ada alokasi hidup. 3147: Anda pengaju langkah ini. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan penolakan wajib, atau persetujuan tanpa `statement_checked = true`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bank_transfer_proof_download_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID mutasi (UUID). */
+                bank_statement_entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh berumur pendek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Mutasi atau berkas tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bank_statement_entry_request_reversal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID mutasi (UUID). */
+                bank_statement_entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentReversalRequest"];
+            };
+        };
+        responses: {
+            /** @description Pembalik menunggu persetujuan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRecordResultEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Mutasi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: mutasi tidak Berlaku. 3145: masih ada alokasi yang belum dibalik. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bank_statement_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rekening tujuan aktif. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankStatementSettingsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bank_statement_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ringkasan mutasi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankStatementSummaryEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bank_transfer_proof_upload_slot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateUploadSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran yang dinyatakan melebihi batas. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas tidak didukung. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak slot unggah dalam satu jam. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -5446,6 +7154,65 @@ export interface operations {
             };
         };
     };
+    corporate_invoice_finance_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID invoice (UUID). */
+                b2b_invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail invoice. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinanceInvoiceDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invoice tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_invoice_replace: {
         parameters: {
             query?: never;
@@ -5507,7 +7274,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku. */
+            /** @description 3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku. 3145: invoice masih punya alokasi pembayaran (menunggu atau Berlaku); balik alokasinya dulu. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5985,6 +7752,53 @@ export interface operations {
             };
             /** @description Alasan di luar daftar. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    finance_approval_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Antrean persetujuan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinanceApprovalListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Super Admin. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6733,6 +8547,204 @@ export interface operations {
             };
             /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    payment_allocation_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID alokasi (UUID). */
+                b2b_payment_allocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Keputusan tercatat. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAllocationDecisionEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alokasi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: alokasi tidak menunggu keputusan atau diubah bersamaan. 3144: pesanan sudah terjadwal atau dilayani. 3147: Anda pengaju langkah ini. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan penolakan wajib. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    payment_allocation_request_reversal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID alokasi (UUID). */
+                b2b_payment_allocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentReversalRequest"];
+            };
+        };
+        responses: {
+            /** @description Pembalik menunggu persetujuan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRecordResultEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alokasi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: alokasi tidak Berlaku. 3144: pesanan sudah terjadwal atau dilayani. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

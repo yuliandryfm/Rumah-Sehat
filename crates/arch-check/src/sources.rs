@@ -198,43 +198,49 @@ pub fn check_source_text(file: &str, src: &str) -> Vec<Finding> {
     out
 }
 
-/// Nama konstanta dan nilai jenis objek audit berkas dokumen perusahaan (TD-37).
-const CORPORATE_DOCUMENT_OBJECT_TOKEN: &str = "CORPORATE_DOCUMENT_OBJECT_TYPE";
-const CORPORATE_DOCUMENT_OBJECT_VALUE: &str = "corporate_document_file";
+/// Jenis objek audit yang mendapat pengecualian E-05 tanpa subjek: (id aturan, nama konstanta, nilai, pesan).
+/// Konstanta dan literal nilainya hanya di crate `audit` dan kebijakan objek berkas di `platform/service.rs`,
+/// supaya modul lain tidak dapat mencatat akses data orang tanpa subjek.
+const EXEMPT_OBJECT_TYPES: &[(&str, &str, &str, &str)] = &[
+    (
+        "corporate-document-object",
+        "CORPORATE_DOCUMENT_OBJECT_TYPE",
+        "corporate_document_file",
+        "jenis objek audit dokumen perusahaan hanya di crate audit dan platform/service.rs (TD-37, KEPUTUSAN-304)",
+    ),
+    (
+        "bank-transfer-proof-object",
+        "BANK_TRANSFER_PROOF_OBJECT_TYPE",
+        "bank_transfer_proof_file",
+        "jenis objek audit bukti transfer hanya di crate audit dan platform/service.rs (KEPUTUSAN-1551)",
+    ),
+];
 /// Satu-satunya pemakai di luar crate `audit`.
-const CORPORATE_DOCUMENT_OBJECT_FILE: &str = "apps/rs-backend/src/modules/platform/service.rs";
+const EXEMPT_OBJECT_FILE: &str = "apps/rs-backend/src/modules/platform/service.rs";
 
-/// TD-37 (review F1-T104): pengecualian E-05 tanpa subjek berlaku untuk jenis objek ini, sehingga pemakaian
-/// di modul lain dapat mencatat akses data orang tanpa subjek. Konstanta dan literal nilainya hanya di crate
-/// `audit` dan kebijakan objek berkas di `platform/service.rs`.
+/// TD-37 (review F1-T104), KEPUTUSAN-1551: lihat [`EXEMPT_OBJECT_TYPES`].
 fn corporate_document_object_findings(file: &str, sc: &Scanned) -> Vec<Finding> {
     if file.starts_with("crates/audit/")
         || file.starts_with("crates/arch-check/")
-        || file == CORPORATE_DOCUMENT_OBJECT_FILE
+        || file == EXEMPT_OBJECT_FILE
     {
         return Vec::new();
     }
-    let msg = "jenis objek audit dokumen perusahaan hanya di crate audit dan platform/service.rs (TD-37, \
-               KEPUTUSAN-304)";
     let mut out = Vec::new();
-    for off in find_tokens(&sc.code, CORPORATE_DOCUMENT_OBJECT_TOKEN) {
-        out.push(Finding::new(
-            "corporate-document-object",
-            file,
-            line_of(&sc.code, off),
-            CORPORATE_DOCUMENT_OBJECT_TOKEN,
-            msg,
-        ));
-    }
-    for (off, lit) in &sc.literals {
-        if lit.contains(CORPORATE_DOCUMENT_OBJECT_VALUE) {
-            out.push(Finding::new(
-                "corporate-document-object",
-                file,
-                line_of(&sc.code, *off),
-                CORPORATE_DOCUMENT_OBJECT_VALUE,
-                msg,
-            ));
+    for &(rule, token, value, msg) in EXEMPT_OBJECT_TYPES {
+        for off in find_tokens(&sc.code, token) {
+            out.push(Finding::new(rule, file, line_of(&sc.code, off), token, msg));
+        }
+        for (off, lit) in &sc.literals {
+            if lit.contains(value) {
+                out.push(Finding::new(
+                    rule,
+                    file,
+                    line_of(&sc.code, *off),
+                    value,
+                    msg,
+                ));
+            }
         }
     }
     out

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_payment_allocation (id, created_by, client_request_id, bank_statement_entry_id, b2b_invoice_id, corporate_client_id, amount_idr, cross_company_acknowledged) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "647c7464c4541f1cf91f59821c812dcee8626e5d874084de6c46e85d8788be91"
+}

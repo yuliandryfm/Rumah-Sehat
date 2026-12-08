@@ -17,6 +17,7 @@
 
 use super::config::CorporateBilling;
 use super::domain::{CANCEL_APPROVAL, CancelReason, InvoiceStatus, may_cancel};
+use super::payment_repo;
 use super::repo::{self, InvoiceActor};
 use super::service::{
     self, IssueRequest, IssuedInvoice, cancelled_event, issued_event, transition_error,
@@ -98,6 +99,16 @@ pub(super) async fn replace(
                 .ok_or(CorporateError::Internal("b2b_invoice_row_invalid"))?;
             if !matches!(from, InvoiceStatus::Issued | InvoiceStatus::Overdue) {
                 return Err(CorporateError::StatusConflict);
+            }
+            // KEPUTUSAN-1327, US-1910: invoice dengan alokasi pembayaran hidup (menunggu, Berlaku, pembalik menunggu)
+            // tidak dibatalkan; alokasinya dibalik dulu. Proyeksi invoice sudah dikunci, dan alokasi baru mengunci
+            // proyeksi yang sama, jadi pemeriksaan ini tidak berlomba (lapis DB: ck_b2b_inv_state_cancel_allocations).
+            if payment_repo::live_allocation_total(&mut *conn, locked.id)
+                .await
+                .map_err(|_| CorporateError::Database)?
+                > 0
+            {
+                return Err(CorporateError::PaymentLiveAllocations);
             }
             // TD-443 (keputusan orkestrator Q3 = A, KEPUTUSAN-1373): perusahaan yang sudah dihapus lunak tidak mendapat
             // invoice pengganti; ditolak SEBELUM pembatalan sehingga invoice lama tetap berlaku. Baris perusahaan

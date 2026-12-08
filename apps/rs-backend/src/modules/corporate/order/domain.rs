@@ -77,7 +77,9 @@ impl LocationKind {
 /// Tabel transisi pesanan korporat (KEPUTUSAN-1162). Hanya transisi yang tertulis di PRD:
 /// - pesanan baru → Menunggu pembayaran (US-1906 AC2);
 /// - Menunggu pembayaran → Lunas, menunggu jadwal (US-1910 AC2);
-/// - Lunas, menunggu jadwal → Terjadwal (US-1911 AC1).
+/// - Lunas, menunggu jadwal → Terjadwal (US-1911 AC1);
+/// - Lunas, menunggu jadwal → Menunggu pembayaran: pembalik alokasi pembayaran yang disetujui orang kedua selama
+///   pesanan belum terjadwal (US-1910, jawaban user Q3 = A 2026-12-07; KEPUTUSAN-1549).
 ///
 /// Selesai, Dibatalkan, dan pembalikan status menunggu PT-63 (UP-80 "transisi lengkap setelah PT-63"; US-1906 AC6),
 /// jadi ditolak (gagal-tertutup, TD-350). Pelaku per transisi diperiksa use case pemanggil.
@@ -91,6 +93,7 @@ impl TransitionRules<CorporateOrderStatus> for OrderRules {
             (None, S::AwaitingPayment)
                 | (Some(S::AwaitingPayment), S::PaidAwaitingSchedule)
                 | (Some(S::PaidAwaitingSchedule), S::Scheduled)
+                | (Some(S::PaidAwaitingSchedule), S::AwaitingPayment)
         )
     }
 }
@@ -115,14 +118,36 @@ pub(in crate::modules::corporate) enum ActorKind {
 /// - → Terjadwal: pihak yang menetapkan jadwal `[TIDAK DIKETAHUI]` (US-1911 AC1 "pihak dan cara konfirmasi rekanan:
 ///   PT-63"); tidak ada dokumen yang mengizinkan sistem atau rekanan, jadi hanya admin Ruang Sehat.
 /// - → Selesai, Dibatalkan: belum ada transisinya (PT-63, TD-350), jadi tidak ada pelaku yang boleh.
+/// - → Menunggu pembayaran dari Lunas, menunggu jadwal: hanya admin Ruang Sehat (Keuangan, pembalik alokasi yang
+///   disetujui orang kedua, KEPUTUSAN-1549). Karena status tujuan sama dengan pesanan baru, pelaku untuk tujuan ini
+///   dibedakan menurut status asal di [`actor_may_from`].
 pub(in crate::modules::corporate) fn actor_may(to: CorporateOrderStatus, actor: ActorKind) -> bool {
     use CorporateOrderStatus as S;
     matches!(
         (to, actor),
-        (S::AwaitingPayment, ActorKind::CorporateAdmin)
-            | (S::PaidAwaitingSchedule, ActorKind::RsAdmin)
+        (
+            S::AwaitingPayment,
+            ActorKind::CorporateAdmin | ActorKind::RsAdmin
+        ) | (S::PaidAwaitingSchedule, ActorKind::RsAdmin)
             | (S::Scheduled, ActorKind::RsAdmin)
     )
+}
+
+/// Pelaku menurut status asal untuk tujuan Menunggu pembayaran (KEPUTUSAN-1164, -1549): pesanan baru hanya HR;
+/// kembali dari Lunas, menunggu jadwal hanya admin Ruang Sehat; asal lain tidak ada pelaku (transisinya pun tidak ada).
+/// Tujuan lain mengikuti [`actor_may`].
+pub(in crate::modules::corporate) fn actor_may_from(
+    from: Option<CorporateOrderStatus>,
+    to: CorporateOrderStatus,
+    actor: ActorKind,
+) -> bool {
+    use CorporateOrderStatus as S;
+    match (from, to) {
+        (None, S::AwaitingPayment) => actor == ActorKind::CorporateAdmin,
+        (Some(S::PaidAwaitingSchedule), S::AwaitingPayment) => actor == ActorKind::RsAdmin,
+        (Some(_), S::AwaitingPayment) => false,
+        _ => actor_may(to, actor),
+    }
 }
 
 #[cfg(test)]
@@ -170,6 +195,7 @@ mod tests {
         use CorporateOrderStatus as S;
         let allowed = [
             (S::AwaitingPayment, A::CorporateAdmin),
+            (S::AwaitingPayment, A::RsAdmin),
             (S::PaidAwaitingSchedule, A::RsAdmin),
             (S::Scheduled, A::RsAdmin),
         ];
@@ -192,6 +218,7 @@ mod tests {
             (None, S::AwaitingPayment),
             (Some(S::AwaitingPayment), S::PaidAwaitingSchedule),
             (Some(S::PaidAwaitingSchedule), S::Scheduled),
+            (Some(S::PaidAwaitingSchedule), S::AwaitingPayment),
         ];
         let froms = std::iter::once(None).chain(S::ALL.into_iter().map(Some));
         for from in froms {
@@ -199,6 +226,36 @@ mod tests {
                 let expected = allowed.contains(&(from, to));
                 assert_eq!(OrderRules.allows(from, to), expected, "{from:?} -> {to:?}");
             }
+        }
+    }
+
+    // trace: KEPUTUSAN-1164 (pesanan baru hanya HR), US-1910 Q3 = A / KEPUTUSAN-1549 (kembali ke Menunggu pembayaran
+    // hanya admin Ruang Sehat dari Lunas, menunggu jadwal)
+    #[test]
+    fn awaiting_payment_actor_depends_on_origin() {
+        use ActorKind as A;
+        use CorporateOrderStatus as S;
+        for actor in [A::CorporateAdmin, A::RsAdmin, A::System] {
+            assert_eq!(
+                actor_may_from(None, S::AwaitingPayment, actor),
+                actor == A::CorporateAdmin,
+                "{actor:?}"
+            );
+            assert_eq!(
+                actor_may_from(Some(S::PaidAwaitingSchedule), S::AwaitingPayment, actor),
+                actor == A::RsAdmin,
+                "{actor:?}"
+            );
+            for from in [S::AwaitingPayment, S::Scheduled, S::Completed, S::Cancelled] {
+                assert!(
+                    !actor_may_from(Some(from), S::AwaitingPayment, actor),
+                    "{from:?} {actor:?}"
+                );
+            }
+            assert_eq!(
+                actor_may_from(Some(S::AwaitingPayment), S::PaidAwaitingSchedule, actor),
+                actor_may(S::PaidAwaitingSchedule, actor)
+            );
         }
     }
 }

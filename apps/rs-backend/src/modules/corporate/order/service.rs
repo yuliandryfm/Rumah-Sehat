@@ -7,7 +7,7 @@
 //! security log), kemudian membaca isi dengan filter perusahaan lagi (pertahanan berlapis). Tidak ada aksi sensitif
 //! pada baca pesanan (tanpa data pribadi), jadi tanpa event audit.
 
-use super::domain::{CorporateOrderStatus, LocationKind, OrderRules, actor_may};
+use super::domain::{CorporateOrderStatus, LocationKind, OrderRules, actor_may, actor_may_from};
 use super::repo::{self, OrderActor, OrderRepoError, OrderRow, OrderStatusStore};
 use crate::modules::catalog::api::{
     self as catalog, CatalogError, OfferLabel, PackageKind, TaxTreatment,
@@ -20,7 +20,7 @@ use authz::{CorporateClientStatus, CorporateScope, corporate_object};
 use envelope::{FieldError, Meta};
 use foundation::{Clock, CorrelationId, Uuid, new_id};
 use sqlx::{PgPool, Postgres, Transaction};
-use status_flow::{Step, TransitionError};
+use status_flow::{StatusStore, Step, TransitionError, TransitionRules};
 use std::collections::HashMap;
 use time::OffsetDateTime;
 
@@ -306,6 +306,22 @@ pub(in crate::modules::corporate) async fn transition(
         actor,
         correlation_id,
     };
+    // Tujuan Menunggu pembayaran: pelaku dibedakan menurut status asal (pesanan baru hanya HR; kembali dari Lunas hanya
+    // admin Ruang Sehat, KEPUTUSAN-1549). Bila status berubah setelah dibaca, `status_flow` menilai ulang transisinya.
+    // Transisi yang memang tidak ada (mis. pesanan lahir dua kali) tetap `NotAllowed`, bukan `ActorNotAllowed`.
+    if to == CorporateOrderStatus::AwaitingPayment {
+        let from = store.current().await.map_err(|e| match e {
+            OrderRepoError::NotFound => OrderTransitionError::OrderNotFound,
+            OrderRepoError::Corrupt | OrderRepoError::Database => OrderTransitionError::Storage,
+        })?;
+        let from = from.map(|c| c.status);
+        if !OrderRules.allows(from, to) {
+            return Err(OrderTransitionError::NotAllowed);
+        }
+        if !actor_may_from(from, to, actor.kind()) {
+            return Err(OrderTransitionError::ActorNotAllowed);
+        }
+    }
     status_flow::transition(&mut store, &OrderRules, to)
         .await
         .map_err(|e| match e {

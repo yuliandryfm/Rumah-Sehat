@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_payment_allocation_state (b2b_payment_allocation_id, status, version, bank_statement_entry_id, b2b_invoice_id, amount_idr) SELECT a.id, $2, 1, a.bank_statement_entry_id, a.b2b_invoice_id, a.amount_idr FROM app.b2b_payment_allocation a WHERE a.id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b51b120953c69e6a8fe25d47ed4a0bef0dcde8d48220bc3a04b26b4aae5187d6"
+}

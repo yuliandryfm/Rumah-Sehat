@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM app.bank_statement_entry_state\n            WHERE destination_account_number = $1 AND value_date = $2 AND bank_reference = $3\n              AND status IN ('pending_approval','effective','reversal_pending')) AS \"e!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "e!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Date",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6a93221c1d0fc786187992bdc5461626b6c41565275d600f8fb70dd26e7a5b10"
+}

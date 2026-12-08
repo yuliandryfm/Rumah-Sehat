@@ -36,6 +36,8 @@ const invoice = (o: Partial<InvoiceKorporat> = {}): InvoiceKorporat => ({
   due_date: "2026-12-20",
   total_idr: 3_052_500,
   replaces_invoice_number: null,
+  paid_idr: 0,
+  pending_idr: 0,
   ...o,
 });
 

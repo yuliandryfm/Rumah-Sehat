@@ -78,6 +78,12 @@ tables = [
   "b2b_invoice_line",
   "b2b_invoice_status_event",
   "b2b_invoice_state",
+  "bank_statement_entry",
+  "bank_statement_entry_status_event",
+  "bank_statement_entry_state",
+  "b2b_payment_allocation",
+  "b2b_payment_allocation_status_event",
+  "b2b_payment_allocation_state",
   # Peserta perusahaan (CR-051 US-1918, submodul corporate/participant).
   "corporate_participant",
   # Grup peserta dan keanggotaannya (CR-051 P3, US-1919, submodul corporate/participant).

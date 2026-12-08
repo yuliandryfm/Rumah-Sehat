@@ -1,0 +1,121 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id, i.corporate_client_id, i.corporate_order_id, i.company_legal_name, s.status,\n                  s.version, i.total_idr,\n                  COALESCE((SELECT sum(a.amount_idr) FROM app.b2b_payment_allocation_state a\n                             WHERE a.b2b_invoice_id = i.id\n                               AND a.status IN ('pending_approval','effective','reversal_pending')), 0)::bigint AS \"live_idr!\",\n                  COALESCE((SELECT sum(a.amount_idr) FROM app.b2b_payment_allocation_state a\n                             WHERE a.b2b_invoice_id = i.id AND a.status = 'effective'), 0)::bigint AS \"effective_idr!\",\n                  (SELECT os.status FROM app.corporate_order_state os\n                    WHERE os.corporate_order_id = i.corporate_order_id\n                      AND os.corporate_client_id = i.corporate_client_id) AS \"order_status?\"\n           FROM app.b2b_invoice i\n           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           WHERE i.id = $1\n           FOR UPDATE OF s",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "corporate_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "company_legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "company_legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_state",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "total_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "live_idr!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "effective_idr!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "order_status?",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "3e446f62e71699682db72f9b20bb476ccc589f33d927727a91bd55a1de671eb2"
+}

@@ -17,7 +17,8 @@
 
 use super::config::CorporateBilling;
 use super::domain::{
-    InvoiceRules, InvoiceStatus, actor_may, due_date, effective_status, invoice_number, wib_date,
+    InvoiceRules, InvoiceStatus, actor_may, actor_may_from, due_date, effective_status,
+    invoice_number, wib_date,
 };
 use super::repo::{
     self, INVOICE_NUMBER_UNIQUE, InvoiceActor, InvoiceRepoError, InvoiceStatusStore, NewInvoice,
@@ -30,7 +31,7 @@ use audit::{
 };
 use foundation::{Clock, CorrelationId, Idr, Sensitive, Uuid, new_id};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
-use status_flow::{Step, TransitionError};
+use status_flow::{StatusStore, Step, TransitionError};
 use time::{Date, OffsetDateTime};
 
 /// Percobaan nomor invoice saat bentrok (skema fisik §8: paling banyak 5).
@@ -141,6 +142,19 @@ pub(in crate::modules::corporate) async fn transition(
         reason_code,
         correlation_id,
     };
+    // Tujuan Terbit: pelaku dibedakan menurut status asal (Lunas → Terbit hanya admin Ruang Sehat, KEPUTUSAN-1549).
+    // Bila status berubah setelah dibaca, `status_flow` menilai ulang transisinya.
+    if to == InvoiceStatus::Issued {
+        let from = store.current().await.map_err(|e| match e {
+            InvoiceRepoError::NotFound => InvoiceTransitionError::InvoiceNotFound,
+            InvoiceRepoError::Corrupt | InvoiceRepoError::Database => {
+                InvoiceTransitionError::Storage
+            }
+        })?;
+        if !actor_may_from(from.map(|c| c.status), to, actor.kind()) {
+            return Err(InvoiceTransitionError::ActorNotAllowed);
+        }
+    }
     status_flow::transition(&mut store, &InvoiceRules, to)
         .await
         .map_err(|e| match e {

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(sum(amount_idr), 0)::bigint AS \"s!\" FROM app.b2b_payment_allocation_state\n           WHERE b2b_invoice_id = $1 AND status IN ('pending_approval','effective','reversal_pending')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "s!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "848144ba782ed48c33afd6c5067e6adf7cfcf2edf12f4c328962b4c720055cbf"
+}

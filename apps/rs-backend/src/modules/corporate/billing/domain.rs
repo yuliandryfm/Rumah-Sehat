@@ -43,8 +43,13 @@ impl InvoiceStatus {
 /// - Terbit atau Lewat jatuh tempo → Dibatalkan (koreksi US-1909 AC2; `[USER]` 2026-12-06: hanya invoice tanpa
 ///   alokasi pembayaran, KEPUTUSAN-1327).
 ///
-/// Lewat jatuh tempo (Paket 5b) dan Lunas (Paket 6) belum ada transisinya, jadi ditolak (gagal-tertutup). Dibatalkan
-/// final (juga ditegakkan trigger rantai versi).
+/// US-1910 (Paket 6) menambah:
+/// - Terbit → Lunas: alokasi Berlaku sama dengan total (US-1910 AC2; trigger `ck_b2b_inv_state_paid_allocations`);
+/// - Lunas → Terbit: pembalik alokasi yang disetujui orang kedua selama pesanan masih "Lunas, menunggu jadwal"
+///   (jawaban user Q3 = A 2026-12-07, KEPUTUSAN-1549).
+///
+/// Lewat jatuh tempo (Paket 5b) belum ada transisinya, jadi ditolak (gagal-tertutup). Dibatalkan final (juga
+/// ditegakkan trigger rantai versi).
 pub(in crate::modules::corporate) struct InvoiceRules;
 
 impl TransitionRules<InvoiceStatus> for InvoiceRules {
@@ -52,7 +57,10 @@ impl TransitionRules<InvoiceStatus> for InvoiceRules {
         use InvoiceStatus as S;
         matches!(
             (from, to),
-            (None, S::Issued) | (Some(S::Issued | S::Overdue), S::Cancelled)
+            (None, S::Issued)
+                | (Some(S::Issued | S::Overdue), S::Cancelled)
+                | (Some(S::Issued), S::Paid)
+                | (Some(S::Paid), S::Issued)
         )
     }
 }
@@ -70,14 +78,30 @@ pub(in crate::modules::corporate) enum InvoiceActorKind {
 /// Tabel pelaku per transisi invoice (KEPUTUSAN-1325), gagal-tertutup:
 /// - → Terbit: HR (invoice terbit saat HR mengonfirmasi, US-1906 AC2) atau admin Ruang Sehat (invoice pengganti yang
 ///   diterbitkan Keuangan, US-1909 AC2);
-/// - → Dibatalkan: hanya admin Ruang Sehat (Keuangan, `[USER]` 2026-12-06), bukan HR.
+/// - → Dibatalkan: hanya admin Ruang Sehat (Keuangan, `[USER]` 2026-12-06), bukan HR;
+/// - → Lunas: hanya admin Ruang Sehat (Keuangan/penyetuju orang kedua, US-1910 AC2, AC7).
+///
+/// Kembali ke Terbit dari Lunas hanya admin Ruang Sehat; karena tujuannya sama dengan invoice baru, pelaku dibedakan
+/// menurut status asal di [`actor_may_from`].
 pub(in crate::modules::corporate) fn actor_may(to: InvoiceStatus, actor: InvoiceActorKind) -> bool {
     use InvoiceActorKind as A;
     use InvoiceStatus as S;
     matches!(
         (to, actor),
-        (S::Issued, A::CorporateAdmin | A::RsAdmin) | (S::Cancelled, A::RsAdmin)
+        (S::Issued, A::CorporateAdmin | A::RsAdmin) | (S::Cancelled | S::Paid, A::RsAdmin)
     )
+}
+
+/// Pelaku menurut status asal (KEPUTUSAN-1549): Lunas → Terbit hanya admin Ruang Sehat; selain itu [`actor_may`].
+pub(in crate::modules::corporate) fn actor_may_from(
+    from: Option<InvoiceStatus>,
+    to: InvoiceStatus,
+    actor: InvoiceActorKind,
+) -> bool {
+    match (from, to) {
+        (Some(InvoiceStatus::Paid), InvoiceStatus::Issued) => actor == InvoiceActorKind::RsAdmin,
+        _ => actor_may(to, actor),
+    }
 }
 
 /// Aturan otorisasi pembatalan + invoice pengganti (KEPUTUSAN-1327, `[USER]` 2026-12-06 jawaban Q4 = A). Dipisah
@@ -201,14 +225,17 @@ mod tests {
         }
     }
 
-    // trace: US-1906 AC2, US-1909 AC2; KEPUTUSAN-1325, KEPUTUSAN-1327 (Lunas dan Lewat jatuh tempo belum ada)
+    // trace: US-1906 AC2, US-1909 AC2, US-1910 AC2 dan Q3 = A; KEPUTUSAN-1325, KEPUTUSAN-1327, KEPUTUSAN-1549
+    // (Lewat jatuh tempo belum ada)
     #[test]
-    fn only_issue_and_cancellation_are_allowed() {
+    fn only_documented_invoice_transitions_are_allowed() {
         use InvoiceStatus as S;
         let allowed = [
             (None, S::Issued),
             (Some(S::Issued), S::Cancelled),
             (Some(S::Overdue), S::Cancelled),
+            (Some(S::Issued), S::Paid),
+            (Some(S::Paid), S::Issued),
         ];
         let froms = std::iter::once(None).chain(S::ALL.into_iter().map(Some));
         for from in froms {
@@ -231,6 +258,7 @@ mod tests {
             (S::Issued, A::CorporateAdmin),
             (S::Issued, A::RsAdmin),
             (S::Cancelled, A::RsAdmin),
+            (S::Paid, A::RsAdmin),
         ];
         for to in S::ALL {
             for actor in [A::CorporateAdmin, A::RsAdmin] {
@@ -241,6 +269,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    // trace: US-1910 Q3 = A, KEPUTUSAN-1549 (Lunas kembali Terbit hanya oleh admin Ruang Sehat)
+    #[test]
+    fn unsettling_needs_rs_admin() {
+        use InvoiceActorKind as A;
+        use InvoiceStatus as S;
+        assert!(actor_may_from(Some(S::Paid), S::Issued, A::RsAdmin));
+        assert!(!actor_may_from(Some(S::Paid), S::Issued, A::CorporateAdmin));
+        assert!(actor_may_from(None, S::Issued, A::CorporateAdmin));
+        assert!(!actor_may_from(Some(S::Issued), S::Paid, A::CorporateAdmin));
     }
 
     // trace: KEPUTUSAN-1327 ([USER] 2026-12-06 Q4 = A: satu Keuangan, tanpa orang kedua)

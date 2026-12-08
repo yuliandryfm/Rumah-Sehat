@@ -703,6 +703,50 @@ fn reset_writes_switch_is_confined_to_tests_until_owner_notice() {
     }
 }
 
+// trace: KEPUTUSAN-1551 (US-1910 AC8): jenis objek audit bukti transfer hanya di audit dan platform/service.rs
+#[test]
+fn bank_transfer_proof_object_type_is_confined_to_audit_and_platform_service() {
+    let by_const = "fn f() -> &'static str { audit::BANK_TRANSFER_PROOF_OBJECT_TYPE }";
+    let by_value = r#"const T: &str = "bank_transfer_proof_file";"#;
+    for file in [
+        SRC,
+        "apps/rs-backend/src/modules/corporate/billing/payment.rs",
+    ] {
+        assert!(
+            has(
+                file,
+                by_const,
+                "bank-transfer-proof-object:BANK_TRANSFER_PROOF_OBJECT_TYPE"
+            ),
+            "{file}: {:?}",
+            rules(file, by_const)
+        );
+        assert!(
+            has(
+                file,
+                by_value,
+                "bank-transfer-proof-object:bank_transfer_proof_file"
+            ),
+            "{file}: {:?}",
+            rules(file, by_value)
+        );
+    }
+    for file in [
+        "apps/rs-backend/src/modules/platform/service.rs",
+        "crates/audit/src/requirements.rs",
+        "apps/rs-backend/tests/corporate_bank_payments.rs",
+    ] {
+        for src in [by_const, by_value] {
+            assert!(
+                !rules(file, src)
+                    .iter()
+                    .any(|r| r.starts_with("bank-transfer-proof-object")),
+                "{file}: {src}"
+            );
+        }
+    }
+}
+
 // trace: TD-37 (review F1-T104): jenis objek audit dokumen perusahaan hanya di audit dan platform/service.rs
 #[test]
 fn corporate_document_object_type_is_confined_to_audit_and_platform_service() {

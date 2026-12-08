@@ -459,7 +459,10 @@ mod tests {
         // + 1 tanda PPN jenis layanan khusus Keuangan (CR-047 Paket 1, KEPUTUSAN-1141)
         // + 1 pembatalan + invoice pengganti khusus Keuangan (CR-047 Paket 5a, KEPUTUSAN-1327)
         // + 1 daftar invoice korporat khusus Keuangan (CR-047 Paket 5b, KEPUTUSAN-1377)
-        assert_eq!(entries.len(), 58);
+        // + 15 mutasi bank dan pelunasan (US-1910: pengaturan, ringkasan, slot bukti, daftar, catat, detail, URL bukti,
+        //   keputusan mutasi, pembalik mutasi, alokasi, keputusan alokasi, pembalik alokasi, antrean persetujuan,
+        //   invoice teralokasikan, detail invoice Keuangan)
+        assert_eq!(entries.len(), 73);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -541,6 +544,36 @@ mod tests {
                     Policy::rs_admin(&[CustomerService])
                 } else {
                     Policy::rs_admin(&[Verifier])
+                };
+                assert_eq!(policy, &expected, "{method} {path}");
+                continue;
+            }
+            // trace: US-1910 AC6, AC7, AC8 (KEPUTUSAN-1543): mencatat, mengalokasikan, meminta pembalik, membaca, dan
+            // membuka bukti hanya Keuangan; keputusan orang kedua dan antreannya Keuangan atau Super Admin.
+            let payment_decision = path == "/backoffice/v1/finance-approvals"
+                || (path.ends_with("/decision")
+                    && (path.starts_with("/backoffice/v1/bank-statement-entries/")
+                        || path.starts_with("/backoffice/v1/payment-allocations/")));
+            let payment = payment_decision
+                || path.starts_with("/backoffice/v1/bank-")
+                || path.starts_with("/backoffice/v1/payment-allocations/")
+                || path == "/backoffice/v1/allocatable-invoices"
+                || (method == "GET"
+                    && path == "/backoffice/v1/corporate-invoices/{b2b_invoice_id}");
+            if payment {
+                let expected = if payment_decision {
+                    let expected_method = if path.ends_with("/decision") {
+                        "POST"
+                    } else {
+                        "GET"
+                    };
+                    assert_eq!(method, expected_method, "{path}");
+                    Policy::rs_admin(&[
+                        authz::AdminSubRole::Finance,
+                        authz::AdminSubRole::SuperAdmin,
+                    ])
+                } else {
+                    Policy::rs_admin(&[authz::AdminSubRole::Finance])
                 };
                 assert_eq!(policy, &expected, "{method} {path}");
                 continue;

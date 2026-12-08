@@ -209,6 +209,83 @@
         ]
       }
     },
+    "/backoffice/v1/allocatable-invoices": {
+      "get": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Invoice Terbit yang dapat menerima alokasi, dicari dari nomor invoice atau nama perusahaan (paling banyak 20).",
+        "operationId": "allocatable_invoice_list",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Cari nomor invoice atau nama perusahaan.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Invoice terbuka.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocatableInvoiceListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/audit-events": {
       "get": {
         "tags": [
@@ -804,6 +881,990 @@
           },
           "503": {
             "description": "Database audit tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/bank-statement-entries": {
+      "get": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Daftar mutasi bank terbaru dulu, dengan penanda alokasi (US-1910 AC3).",
+        "operationId": "bank_statement_entry_list",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Saring status.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PaymentRecordStatusDto"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Cari referensi bank atau nama pengirim (tanpa beda huruf besar/kecil).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar mutasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankStatementEntryListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Mencatat satu mutasi masuk dari rekening koran beserta bukti transfer (US-1910 AC1): menunggu persetujuan orang\nkedua. Rekening tujuan = rekening penagihan aktif.",
+        "operationId": "bank_statement_entry_record",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankStatementEntryCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Mutasi tercatat, menunggu persetujuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRecordResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Slot unggah bukti tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3124: penagihan korporat belum aktif. 3140: mutasi dengan rekening tujuan, tanggal valuta, dan referensi yang sama sudah tercatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan atau berkas melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json, atau isi berkas bukan JPG/PNG/PDF yang aman.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (per field).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/bank-statement-entries/{bank_statement_entry_id}": {
+      "get": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Detail mutasi: data, riwayat status, dan alokasinya.",
+        "operationId": "bank_statement_entry_detail",
+        "parameters": [
+          {
+            "name": "bank_statement_entry_id",
+            "in": "path",
+            "description": "ID mutasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail mutasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankStatementEntryDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mutasi tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/bank-statement-entries/{bank_statement_entry_id}/allocations": {
+      "post": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Mengalokasikan mutasi Berlaku ke satu atau beberapa invoice Terbit (US-1910 AC1a, AC3). Per invoice tidak melebihi\nsisa tagihannya (Q2 = b; kelebihan tetap di mutasi), total tidak melebihi sisa mutasi. Pengirim yang tampak dari\nperusahaan lain wajib dikonfirmasi (Q5 = A). Menunggu persetujuan orang kedua.",
+        "operationId": "bank_statement_entry_allocate",
+        "parameters": [
+          {
+            "name": "bank_statement_entry_id",
+            "in": "path",
+            "description": "ID mutasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentAllocationCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Alokasi tercatat (atau kiriman ulang yang sama), menunggu persetujuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentAllocationCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mutasi atau invoice tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: mutasi belum Berlaku. 3006: `client_request_id` sudah dipakai dengan isi berbeda. 3141: total melebihi sisa mutasi. 3142: nominal melebihi sisa tagihan invoice. 3143: invoice Lunas atau Dibatalkan. 3146: alokasi lintas perusahaan belum dikonfirmasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (per field).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/bank-statement-entries/{bank_statement_entry_id}/decision": {
+      "post": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Keputusan orang kedua atas mutasi yang menunggu (pencatatan atau pembalik; US-1910 AC6, AC7). Penyetuju tidak\nboleh pengaju langkah itu.",
+        "operationId": "bank_statement_entry_decide",
+        "parameters": [
+          {
+            "name": "bank_statement_entry_id",
+            "in": "path",
+            "description": "ID mutasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Keputusan tercatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRecordResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mutasi tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: mutasi tidak menunggu keputusan atau diubah bersamaan. 3145: pembalik disetujui padahal masih ada alokasi hidup. 3147: Anda pengaju langkah ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan penolakan wajib, atau persetujuan tanpa `statement_checked = true`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/bank-statement-entries/{bank_statement_entry_id}/proof-download-url": {
+      "post": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "URL unduh bukti transfer berumur pendek, hanya Keuangan (US-1910 AC8). Pembukaan dicatat (E-05) sebelum URL\nterbit; URL adalah rahasia.",
+        "operationId": "bank_transfer_proof_download_url",
+        "parameters": [
+          {
+            "name": "bank_statement_entry_id",
+            "in": "path",
+            "description": "ID mutasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mutasi atau berkas tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/bank-statement-entries/{bank_statement_entry_id}/reversal": {
+      "post": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Meminta pembalik mutasi Berlaku tanpa alokasi hidup (US-1910 AC5); menunggu persetujuan orang kedua.",
+        "operationId": "bank_statement_entry_request_reversal",
+        "parameters": [
+          {
+            "name": "bank_statement_entry_id",
+            "in": "path",
+            "description": "ID mutasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentReversalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pembalik menunggu persetujuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRecordResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mutasi tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: mutasi tidak Berlaku. 3145: masih ada alokasi yang belum dibalik.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/bank-statement-settings": {
+      "get": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Rekening tujuan aktif untuk formulir catat mutasi (4 digit terakhir; KEPUTUSAN-1544).",
+        "operationId": "bank_statement_settings",
+        "responses": {
+          "200": {
+            "description": "Rekening tujuan aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankStatementSettingsEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/bank-statement-summary": {
+      "get": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Ringkasan kartu atas daftar mutasi: menunggu keputusan, sisa belum dialokasikan, perlu tindak lanjut.",
+        "operationId": "bank_statement_summary",
+        "responses": {
+          "200": {
+            "description": "Ringkasan mutasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankStatementSummaryEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/bank-transfer-proof-upload-slots": {
+      "post": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Slot unggah bukti transfer (JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB; isi diperiksa saat mutasi dicatat).",
+        "operationId": "bank_transfer_proof_upload_slot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateUploadSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran yang dinyatakan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis berkas tidak didukung.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak slot unggah dalam satu jam.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4010,6 +5071,83 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-invoices/{b2b_invoice_id}": {
+      "get": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "Detail invoice untuk Keuangan: status, pembayaran Berlaku dan menunggu, penanda dibayar sebagian (AC3), dan\nalokasinya. Tanpa NPWP dan alamat.",
+        "operationId": "corporate_invoice_finance_detail",
+        "parameters": [
+          {
+            "name": "b2b_invoice_id",
+            "in": "path",
+            "description": "ID invoice (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail invoice.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceInvoiceDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invoice tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/replacement": {
       "post": {
         "tags": [
@@ -4090,7 +5228,7 @@
             }
           },
           "409": {
-            "description": "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku.",
+            "description": "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku. 3145: invoice masih punya alokasi pembayaran (menunggu atau Berlaku); balik alokasinya dulu.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4719,6 +5857,62 @@
           },
           "422": {
             "description": "Alasan di luar daftar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/finance-approvals": {
+      "get": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Antrean persetujuan orang kedua (mutasi, alokasi, pembalik), terlama dulu (US-1910 AC6).",
+        "operationId": "finance_approval_list",
+        "responses": {
+          "200": {
+            "description": "Antrean persetujuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceApprovalListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Super Admin.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5762,6 +6956,260 @@
         ]
       }
     },
+    "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/decision": {
+      "post": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Keputusan orang kedua atas alokasi atau pembalik alokasi yang menunggu (US-1910 AC2, AC6, AC7). Alokasi yang\nmelunasi invoice membuat invoice Lunas dan pesanan \"Lunas, menunggu jadwal\"; pembalik atas invoice Lunas hanya\nselama pesanan belum terjadwal (Q3 = A) dan mengembalikan invoice ke Terbit serta pesanan ke Menunggu pembayaran.",
+        "operationId": "payment_allocation_decide",
+        "parameters": [
+          {
+            "name": "b2b_payment_allocation_id",
+            "in": "path",
+            "description": "ID alokasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Keputusan tercatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentAllocationDecisionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Alokasi tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: alokasi tidak menunggu keputusan atau diubah bersamaan. 3144: pesanan sudah terjadwal atau dilayani. 3147: Anda pengaju langkah ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan penolakan wajib.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/reversal": {
+      "post": {
+        "tags": [
+          "bank-payments"
+        ],
+        "summary": "Meminta pembalik alokasi Berlaku (US-1910 AC5). Invoice Lunas hanya selama pesanan \"Lunas, menunggu jadwal\" (Q3 =\nA).",
+        "operationId": "payment_allocation_request_reversal",
+        "parameters": [
+          {
+            "name": "b2b_payment_allocation_id",
+            "in": "path",
+            "description": "ID alokasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentReversalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pembalik menunggu persetujuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRecordResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Alokasi tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: alokasi tidak Berlaku. 3144: pesanan sudah terjadwal atau dilayani.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/service-types": {
       "get": {
         "tags": [
@@ -6457,6 +7905,103 @@
           "inactive"
         ]
       },
+      "AllocatableInvoiceDto": {
+        "type": "object",
+        "description": "Invoice Terbit yang dapat menerima alokasi.",
+        "required": [
+          "b2b_invoice_id",
+          "invoice_number",
+          "corporate_client_id",
+          "company_legal_name",
+          "service_name",
+          "due_date",
+          "total_idr",
+          "paid_idr",
+          "pending_idr",
+          "remaining_idr"
+        ],
+        "properties": {
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8058"
+          },
+          "company_legal_name": {
+            "type": "string",
+            "example": "PT Contoh Sejahtera"
+          },
+          "corporate_client_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8055"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-20"
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "IV-261206-7K3QXP"
+          },
+          "paid_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Alokasi Berlaku.",
+            "example": 0
+          },
+          "pending_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Alokasi menunggu persetujuan.",
+            "example": 0
+          },
+          "remaining_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sisa yang masih dapat dialokasikan (total dikurangi Berlaku dan menunggu).",
+            "example": 3052500
+          },
+          "service_name": {
+            "type": "string",
+            "example": "Paket MCU dasar"
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 3052500
+          }
+        }
+      },
+      "AllocatableInvoiceListData": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AllocatableInvoiceDto"
+            }
+          }
+        }
+      },
+      "AllocatableInvoiceListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons invoice terbuka.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AllocatableInvoiceListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "ApproveRecoveryRequest": {
         "type": "object",
         "description": "Isian persetujuan.",
@@ -6960,7 +8505,9 @@
           "status",
           "issue_date",
           "due_date",
-          "total_idr"
+          "total_idr",
+          "paid_idr",
+          "pending_idr"
         ],
         "properties": {
           "b2b_invoice_id": {
@@ -6994,6 +8541,18 @@
             "format": "date",
             "example": "2026-12-06"
           },
+          "paid_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah alokasi pembayaran Berlaku (termasuk yang pembaliknya menunggu persetujuan), US-1910 AC4.",
+            "example": 1000000
+          },
+          "pending_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah alokasi pembayaran yang menunggu persetujuan orang kedua.",
+            "example": 0
+          },
           "replaces_invoice_number": {
             "type": [
               "string",
@@ -7014,6 +8573,358 @@
             "type": "integer",
             "format": "int64",
             "example": 3052500
+          }
+        }
+      },
+      "BankStatementEntryCreateRequest": {
+        "type": "object",
+        "description": "Permintaan mencatat mutasi.",
+        "required": [
+          "value_date",
+          "bank_reference",
+          "amount_idr",
+          "payer_name",
+          "payer_account_last4",
+          "upload_slot_id"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal masuk (Rupiah, bilangan bulat).",
+            "example": 3090000,
+            "maximum": 999999999999,
+            "minimum": 1
+          },
+          "bank_reference": {
+            "type": "string",
+            "description": "Referensi bank seperti di rekening koran (dinormalkan huruf besar).",
+            "example": "MLN0612-90417",
+            "maxLength": 100
+          },
+          "payer_account_last4": {
+            "type": "string",
+            "description": "Tepat 4 digit terakhir rekening pengirim (nomor lengkap tidak disimpan).",
+            "example": "0918",
+            "pattern": "^[0-9]{4}$"
+          },
+          "payer_name": {
+            "type": "string",
+            "description": "Nama pengirim seperti di rekening koran.",
+            "example": "PT CONTOH SEJAHTERA",
+            "maxLength": 200
+          },
+          "transfer_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Berita transfer (opsional, maksimal 140 karakter).",
+            "example": "IV-261206-7K3QXP",
+            "maxLength": 140
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "ID slot dari `POST /backoffice/v1/bank-transfer-proof-upload-slots` yang berkas buktinya sudah diunggah.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "value_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal valuta di rekening koran (WIB), tidak setelah hari ini.",
+            "example": "2026-12-07"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BankStatementEntryDetailDto": {
+        "type": "object",
+        "description": "Detail mutasi: data, riwayat status, dan alokasinya.",
+        "required": [
+          "entry",
+          "last_step_by_me",
+          "history",
+          "allocations"
+        ],
+        "properties": {
+          "allocations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentAllocationDto"
+            }
+          },
+          "entry": {
+            "$ref": "#/components/schemas/BankStatementEntryDto"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentHistoryDto"
+            }
+          },
+          "last_step_by_me": {
+            "type": "boolean",
+            "description": "Pelaku langkah terakhir adalah pemanggil (pemanggil tidak dapat memutuskan langkah yang menunggu)."
+          }
+        }
+      },
+      "BankStatementEntryDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail mutasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BankStatementEntryDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "BankStatementEntryDto": {
+        "type": "object",
+        "description": "Satu mutasi bank (transfer masuk dari rekening koran).",
+        "required": [
+          "bank_statement_entry_id",
+          "status",
+          "version",
+          "value_date",
+          "bank_reference",
+          "amount_idr",
+          "payer_name",
+          "payer_account_last4",
+          "destination_bank_name",
+          "destination_account_last4",
+          "allocated_idr",
+          "effective_allocated_idr",
+          "unallocated_idr",
+          "allocation_state",
+          "recorded_at",
+          "recorded_by_me"
+        ],
+        "properties": {
+          "allocated_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah alokasi hidup (menunggu, Berlaku, pembalik menunggu).",
+            "example": 2590000
+          },
+          "allocation_state": {
+            "$ref": "#/components/schemas/EntryAllocationStateDto"
+          },
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 3090000
+          },
+          "bank_reference": {
+            "type": "string",
+            "description": "Referensi bank (huruf besar).",
+            "example": "MLN0612-90417"
+          },
+          "bank_statement_entry_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "destination_account_last4": {
+            "type": "string",
+            "description": "4 digit terakhir rekening tujuan.",
+            "example": "2345"
+          },
+          "destination_bank_name": {
+            "type": "string",
+            "example": "Bank Contoh"
+          },
+          "effective_allocated_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah alokasi Berlaku (termasuk yang pembaliknya menunggu).",
+            "example": 2590000
+          },
+          "payer_account_last4": {
+            "type": "string",
+            "description": "4 digit terakhir rekening pengirim.",
+            "example": "0918"
+          },
+          "payer_name": {
+            "type": "string",
+            "example": "PT CONTOH SEJAHTERA"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recorded_by_me": {
+            "type": "boolean",
+            "description": "Mutasi ini dicatat oleh pemanggil (pemanggil tidak dapat menyetujuinya)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentRecordStatusDto"
+          },
+          "transfer_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unallocated_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sisa yang belum dialokasikan.",
+            "example": 500000
+          },
+          "value_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-07"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "example": 1
+          }
+        }
+      },
+      "BankStatementEntryListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar mutasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BankStatementEntryPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "BankStatementEntryPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BankStatementEntryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "BankStatementSettingsDto": {
+        "type": "object",
+        "description": "Rekening tujuan aktif untuk formulir catat mutasi (KEPUTUSAN-1544).",
+        "required": [
+          "active"
+        ],
+        "properties": {
+          "account_holder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "PT Contoh Penerima"
+          },
+          "account_last4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "4 digit terakhir rekening tujuan.",
+            "example": "2345"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "`false` = penagihan korporat belum aktif (`CORPORATE_BILLING_*` kosong); mutasi belum dapat dicatat."
+          },
+          "bank_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Bank Contoh"
+          }
+        }
+      },
+      "BankStatementSettingsEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons rekening tujuan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BankStatementSettingsDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "BankStatementSummaryDto": {
+        "type": "object",
+        "description": "Kartu ringkasan daftar mutasi.",
+        "required": [
+          "pending_count",
+          "unallocated_idr",
+          "follow_up_count"
+        ],
+        "properties": {
+          "follow_up_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Mutasi Berlaku yang sebagian dialokasikan (perlu tindak lanjut).",
+            "example": 1
+          },
+          "pending_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Mutasi menunggu keputusan (pencatatan atau pembalik).",
+            "example": 3
+          },
+          "unallocated_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total sisa mutasi Berlaku yang belum dialokasikan (Rupiah).",
+            "example": 500000
+          }
+        }
+      },
+      "BankStatementSummaryEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons ringkasan mutasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BankStatementSummaryDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -7542,6 +9453,22 @@
           "cancelled"
         ]
       },
+      "CorporateNameValueDto": {
+        "type": "object",
+        "description": "Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah\n(rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
       "CorporateStatusDto": {
         "type": "string",
         "description": "Status perusahaan.",
@@ -7551,6 +9478,72 @@
           "rejected",
           "inactive"
         ]
+      },
+      "CorporateUploadMethodDto": {
+        "type": "string",
+        "description": "Cara unggah langsung ke object storage.",
+        "enum": [
+          "post",
+          "put"
+        ]
+      },
+      "CorporateUploadSlotDto": {
+        "type": "object",
+        "description": "Slot unggah yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual\nmenyamarkannya (KEPUTUSAN-122).",
+        "required": [
+          "upload_slot_id",
+          "expires_at",
+          "method",
+          "url",
+          "fields",
+          "headers"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateNameValueDto"
+            },
+            "description": "Field formulir (POST); kosong untuk PUT."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateNameValueDto"
+            },
+            "description": "Header wajib (PUT); kosong untuk POST."
+          },
+          "method": {
+            "$ref": "#/components/schemas/CorporateUploadMethodDto"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "CorporateUploadSlotEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons slot unggah.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateUploadSlotDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "CorrectableFieldDto": {
         "type": "string",
@@ -7859,6 +9852,30 @@
           }
         }
       },
+      "DocumentSlotRequest": {
+        "type": "object",
+        "description": "Permintaan slot unggah dokumen.",
+        "required": [
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "Jenis yang dinyatakan: `image/jpeg`, `image/png`, atau `application/pdf` (isi tetap diperiksa saat\nkonfirmasi; ekstensi dan header tidak dipercaya).",
+            "example": "application/pdf"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ukuran berkas (byte): maksimal 5.242.880 untuk foto dan 10.485.760 untuk PDF (NFR-SEC-08).",
+            "example": 204800,
+            "maximum": 10485760,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "DocumentUrlDto": {
         "type": "object",
         "description": "URL unduh dokumen berumur pendek (ADR-018 butir 3). URL adalah rahasia: jangan dicatat.",
@@ -7915,6 +9932,15 @@
       "EmptyData": {
         "type": "object",
         "description": "Objek kosong: `data` pada respons galat."
+      },
+      "EntryAllocationStateDto": {
+        "type": "string",
+        "description": "Penanda alokasi mutasi Berlaku (US-1910 AC3; Q2 = b: sisa mutasi perlu tindak lanjut).",
+        "enum": [
+          "unallocated",
+          "needs_follow_up",
+          "fully_allocated"
+        ]
       },
       "ErrorEnvelope": {
         "type": "object",
@@ -7985,6 +10011,296 @@
             "example": "Format email tidak valid"
           }
         }
+      },
+      "FinanceApprovalDto": {
+        "type": "object",
+        "description": "Satu catatan yang menunggu keputusan orang kedua.",
+        "required": [
+          "kind",
+          "id",
+          "status",
+          "version",
+          "bank_statement_entry_id",
+          "bank_reference",
+          "value_date",
+          "payer_name",
+          "entry_amount_idr",
+          "amount_idr",
+          "requested_by_me",
+          "requested_at"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal catatan (mutasi atau alokasi).",
+            "example": 2590000
+          },
+          "b2b_invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bank_reference": {
+            "type": "string",
+            "example": "MLN0612-90417"
+          },
+          "bank_statement_entry_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "company_legal_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "PT Contoh Sejahtera"
+          },
+          "cross_company_acknowledged": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Alokasi lintas perusahaan yang dikonfirmasi pengalokasi (Q5 = A); `null` untuk mutasi."
+          },
+          "entry_amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal mutasi.",
+            "example": 3090000
+          },
+          "id": {
+            "type": "string",
+            "description": "ID mutasi atau alokasi (sesuai `kind`).",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8059"
+          },
+          "invoice_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "IV-261206-7K3QXP"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FinanceApprovalKindDto"
+          },
+          "payer_name": {
+            "type": "string",
+            "example": "PT CONTOH SEJAHTERA"
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alasan pembalik.",
+            "example": "wrong_invoice"
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requested_by_me": {
+            "type": "boolean",
+            "description": "Pengaju adalah pemanggil: pemanggil tidak dapat memutuskan (AC7)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentRecordStatusDto",
+            "description": "`pending_approval` = pencatatan baru; `reversal_pending` = pembalik."
+          },
+          "value_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-07"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "example": 1
+          }
+        }
+      },
+      "FinanceApprovalKindDto": {
+        "type": "string",
+        "description": "Jenis catatan di antrean persetujuan.",
+        "enum": [
+          "bank_statement_entry",
+          "payment_allocation"
+        ]
+      },
+      "FinanceApprovalListData": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinanceApprovalDto"
+            }
+          }
+        }
+      },
+      "FinanceApprovalListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons antrean persetujuan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FinanceApprovalListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "FinanceInvoiceDetailDto": {
+        "type": "object",
+        "description": "Detail invoice untuk Keuangan: pembayaran dan alokasi (tanpa NPWP dan alamat).",
+        "required": [
+          "b2b_invoice_id",
+          "invoice_number",
+          "corporate_client_id",
+          "company_legal_name",
+          "corporate_order_id",
+          "service_name",
+          "issue_date",
+          "due_date",
+          "total_idr",
+          "destination_bank_name",
+          "destination_account_last4",
+          "status",
+          "paid_idr",
+          "pending_idr",
+          "outstanding_idr",
+          "payment_progress",
+          "allocations"
+        ],
+        "properties": {
+          "allocations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentAllocationDto"
+            }
+          },
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8058"
+          },
+          "company_legal_name": {
+            "type": "string",
+            "example": "PT Contoh Sejahtera"
+          },
+          "corporate_client_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8055"
+          },
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8056"
+          },
+          "destination_account_last4": {
+            "type": "string",
+            "description": "4 digit terakhir rekening tujuan pada invoice.",
+            "example": "2345"
+          },
+          "destination_bank_name": {
+            "type": "string",
+            "example": "Bank Contoh"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-20"
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "IV-261206-7K3QXP"
+          },
+          "issue_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "order_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FinanceOrderStatusDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outstanding_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total dikurangi Berlaku.",
+            "example": 462500
+          },
+          "paid_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Alokasi Berlaku (termasuk yang pembaliknya menunggu).",
+            "example": 2590000
+          },
+          "payment_progress": {
+            "$ref": "#/components/schemas/PaymentProgressDto",
+            "description": "Dibayar sebagian = ditandai untuk tindak lanjut (AC3)."
+          },
+          "pending_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Alokasi menunggu persetujuan.",
+            "example": 0
+          },
+          "service_name": {
+            "type": "string",
+            "example": "Paket MCU dasar"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateInvoiceStatusDto",
+            "description": "Terbit yang melewati jatuh tempo tampil `overdue`."
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 3052500
+          }
+        }
+      },
+      "FinanceInvoiceDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail invoice Keuangan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FinanceInvoiceDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "FinanceOrderStatusDto": {
+        "type": "string",
+        "description": "Status pesanan korporat (UP-80) pada detail invoice Keuangan.",
+        "enum": [
+          "awaiting_payment",
+          "paid_awaiting_schedule",
+          "scheduled",
+          "completed",
+          "cancelled"
+        ]
       },
       "ForwardDto": {
         "type": "object",
@@ -8470,6 +10786,430 @@
             "example": 250000,
             "maximum": 999999999999,
             "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "PaymentAllocationCreateRequest": {
+        "type": "object",
+        "description": "Permintaan alokasi mutasi ke satu atau beberapa invoice.",
+        "required": [
+          "client_request_id",
+          "allocations"
+        ],
+        "properties": {
+          "allocations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentAllocationLineRequest"
+            },
+            "description": "1-20 invoice berbeda."
+          },
+          "client_request_id": {
+            "type": "string",
+            "description": "Kunci idempotensi buatan klien (UUID baru per percobaan alokasi; kiriman ulang memakai yang sama).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "cross_company_acknowledged": {
+            "type": "boolean",
+            "description": "Konfirmasi peringatan lintas perusahaan (Q5 = A); wajib `true` bila server menjawab `3146`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PaymentAllocationCreatedDto": {
+        "type": "object",
+        "description": "Hasil permintaan alokasi.",
+        "required": [
+          "b2b_payment_allocation_ids",
+          "replayed"
+        ],
+        "properties": {
+          "b2b_payment_allocation_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Alokasi yang tercatat (menunggu persetujuan orang kedua)."
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "`true` = kiriman ulang dengan kunci yang sama; tidak ada alokasi baru."
+          }
+        }
+      },
+      "PaymentAllocationCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons alokasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PaymentAllocationCreatedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PaymentAllocationDecisionDto": {
+        "type": "object",
+        "description": "Hasil keputusan alokasi.",
+        "required": [
+          "b2b_payment_allocation_id",
+          "status",
+          "version",
+          "invoice_status"
+        ],
+        "properties": {
+          "b2b_payment_allocation_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8059"
+          },
+          "invoice_status": {
+            "$ref": "#/components/schemas/CorporateInvoiceStatusDto",
+            "description": "Status invoice sesudah keputusan (`paid` bila alokasi ini melunasi invoice)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentRecordStatusDto"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "example": 2
+          }
+        }
+      },
+      "PaymentAllocationDecisionEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons keputusan alokasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PaymentAllocationDecisionDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PaymentAllocationDto": {
+        "type": "object",
+        "description": "Satu alokasi mutasi ke invoice.",
+        "required": [
+          "b2b_payment_allocation_id",
+          "bank_statement_entry_id",
+          "bank_reference",
+          "value_date",
+          "payer_name",
+          "b2b_invoice_id",
+          "invoice_number",
+          "corporate_client_id",
+          "company_legal_name",
+          "amount_idr",
+          "status",
+          "version",
+          "cross_company_acknowledged",
+          "recorded_by_me",
+          "last_step_by_me",
+          "invoice_status",
+          "recorded_at"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 2590000
+          },
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8058"
+          },
+          "b2b_payment_allocation_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8059"
+          },
+          "bank_reference": {
+            "type": "string",
+            "example": "MLN0612-90417"
+          },
+          "bank_statement_entry_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "company_legal_name": {
+            "type": "string",
+            "example": "PT Contoh Sejahtera"
+          },
+          "corporate_client_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8055"
+          },
+          "cross_company_acknowledged": {
+            "type": "boolean",
+            "description": "Admin mengonfirmasi peringatan lintas perusahaan saat mengalokasikan (Q5 = A)."
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "IV-261206-7K3QXP"
+          },
+          "invoice_status": {
+            "$ref": "#/components/schemas/CorporateInvoiceStatusDto"
+          },
+          "last_reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "wrong_invoice"
+          },
+          "last_step_by_me": {
+            "type": "boolean",
+            "description": "Langkah terakhir (pengajuan atau keputusan) oleh pemanggil (pemanggil tidak dapat memutuskan langkah yang\nmenunggu)."
+          },
+          "payer_name": {
+            "type": "string",
+            "example": "PT CONTOH SEJAHTERA"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recorded_by_me": {
+            "type": "boolean",
+            "description": "Pengalokasi adalah pemanggil."
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentRecordStatusDto"
+          },
+          "value_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-07"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "example": 1
+          }
+        }
+      },
+      "PaymentAllocationLineRequest": {
+        "type": "object",
+        "description": "Satu baris alokasi yang diminta.",
+        "required": [
+          "b2b_invoice_id",
+          "amount_idr"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal untuk invoice ini: tidak melebihi sisa tagihannya (Q2 = b).",
+            "example": 2590000,
+            "minimum": 1
+          },
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8058"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PaymentAwaitingStatusDto": {
+        "type": "string",
+        "description": "Status menunggu keputusan yang ditinjau penyetuju.",
+        "enum": [
+          "pending_approval",
+          "reversal_pending"
+        ]
+      },
+      "PaymentDecisionDto": {
+        "type": "string",
+        "description": "Keputusan orang kedua.",
+        "enum": [
+          "approve",
+          "reject"
+        ]
+      },
+      "PaymentDecisionRequest": {
+        "type": "object",
+        "description": "Permintaan keputusan orang kedua atas mutasi atau alokasi yang menunggu.",
+        "required": [
+          "decision",
+          "expected_version",
+          "expected_status"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/PaymentDecisionDto"
+          },
+          "expected_status": {
+            "$ref": "#/components/schemas/PaymentAwaitingStatusDto",
+            "description": "Status menunggu yang ditinjau penyetuju. Berbeda dengan status terkini (mis. pembalik diminta sesudah layar\ndibuka) = `409 3005` tanpa efek dan tanpa event."
+          },
+          "expected_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Versi catatan yang ditinjau penyetuju (dari antrean atau detail). Berbeda dengan versi terkini = `409 3005`\ntanpa efek dan tanpa event (BLOKIR-1 review keamanan US-1910).",
+            "example": 1,
+            "minimum": 1
+          },
+          "reason_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaymentRejectReasonDto",
+                "description": "Wajib bila `decision = reject`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statement_checked": {
+            "type": "boolean",
+            "description": "Menyetujui pencatatan mutasi wajib `true`: mutasi sudah dicocokkan dengan rekening koran (AC6, KEPUTUSAN-1541).\nDiabaikan untuk keputusan lain."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PaymentHistoryDto": {
+        "type": "object",
+        "description": "Satu langkah riwayat status mutasi.",
+        "required": [
+          "version",
+          "to_status",
+          "by_me",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by_me": {
+            "type": "boolean",
+            "description": "Langkah ini oleh pemanggil."
+          },
+          "from_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaymentRecordStatusDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "not_on_statement"
+          },
+          "to_status": {
+            "$ref": "#/components/schemas/PaymentRecordStatusDto"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "example": 2
+          }
+        }
+      },
+      "PaymentProgressDto": {
+        "type": "string",
+        "description": "Keadaan pembayaran invoice (US-1910 AC2, AC3).",
+        "enum": [
+          "unpaid",
+          "partially_paid",
+          "settled"
+        ]
+      },
+      "PaymentRecordResultDto": {
+        "type": "object",
+        "description": "Hasil pencatatan atau keputusan.",
+        "required": [
+          "id",
+          "status",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentRecordStatusDto"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "example": 1
+          }
+        }
+      },
+      "PaymentRecordResultEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pencatatan atau keputusan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PaymentRecordResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PaymentRecordStatusDto": {
+        "type": "string",
+        "description": "Status mutasi dan alokasi (KEPUTUSAN-1540, -1545).",
+        "enum": [
+          "pending_approval",
+          "effective",
+          "rejected",
+          "reversal_pending",
+          "reversed"
+        ]
+      },
+      "PaymentRejectReasonDto": {
+        "type": "string",
+        "description": "Alasan penolakan (label DRAF, TD-561).",
+        "enum": [
+          "not_on_statement",
+          "data_mismatch",
+          "other"
+        ]
+      },
+      "PaymentReversalReasonDto": {
+        "type": "string",
+        "description": "Alasan pembalik (label DRAF, TD-561).",
+        "enum": [
+          "wrong_invoice",
+          "wrong_amount",
+          "wrong_entry_data",
+          "other"
+        ]
+      },
+      "PaymentReversalRequest": {
+        "type": "object",
+        "description": "Permintaan pembalik.",
+        "required": [
+          "reason_code"
+        ],
+        "properties": {
+          "reason_code": {
+            "$ref": "#/components/schemas/PaymentReversalReasonDto"
           }
         },
         "additionalProperties": false

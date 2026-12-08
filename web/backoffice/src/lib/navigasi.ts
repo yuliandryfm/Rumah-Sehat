@@ -35,6 +35,8 @@ export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/keluhan", label: "Keluhan pasien", untuk: ["Layanan Pelanggan"] },
   { href: "/pemulihan-akses", label: "Pemulihan akses HR", untuk: ["Layanan Pelanggan", "Verifikator"] },
   { href: "/invoice-korporat", label: "Invoice korporat", untuk: ["Keuangan"] },
+  { href: "/mutasi-bank", label: "Mutasi bank", untuk: ["Keuangan"] },
+  { href: "/persetujuan-keuangan", label: "Persetujuan Keuangan", untuk: ["Keuangan", "Super Admin"] },
   { href: "/kelola-admin", label: "Kelola admin", untuk: ["Super Admin"] },
 ];
 
