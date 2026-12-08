@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import type { KlienBeranda, RingkasanBeranda } from "../../lib/beranda/klien.ts";
 import { galat } from "../../lib/hr/klien.ts";
 import type { KlienVerifikasi, Muatan, Ringkasan } from "../../lib/verifikasi/klien.ts";
 import { KerangkaKorporat } from "../KerangkaKorporat.tsx";
@@ -42,9 +43,77 @@ const klien = (muat: KlienVerifikasi["muat"]): KlienVerifikasi => ({ muat, ungga
 const ok = (m: Muatan) => () => Promise.resolve({ ok: true as const, data: m });
 const gagal = (status: number) => () => Promise.resolve(galat(status, {}));
 
+const RINGKASAN: RingkasanBeranda = {
+  as_of_date: "2026-12-07",
+  unpaid_invoices: {
+    count: 1,
+    total_idr: 18_315_000,
+    overdue_count: 1,
+    nearest_due_date: "2026-12-04",
+    items: [
+      {
+        b2b_invoice_id: "019b0000-0000-7000-8000-000000000001",
+        invoice_number: "INV-RS-2026-000101",
+        corporate_order_id: "019b0000-0000-7000-8000-0000000000a1",
+        service_name: "Paket MCU dasar",
+        due_date: "2026-12-04",
+        total_idr: 18_315_000,
+        status: "overdue",
+      },
+    ],
+  },
+  orders: { awaiting_payment: 1, paid_awaiting_schedule: 0, scheduled: 0, completed: 0, cancelled: 0 },
+  order_value_this_year: { year: 2026, total_idr: 18_315_000 },
+  participants: { active_count: 25, group_count: 1 },
+  hr_team: { active_count: 2 },
+};
+const dasbor = (kosong: boolean): KlienBeranda => ({
+  saya: () => Promise.resolve({ ok: true as const, data: { company: { legal_name: "PT Contoh Sintetis", status: "active" as const }, hr: { full_name: "Rina Kusuma" } } }),
+  ringkasan: () =>
+    Promise.resolve({
+      ok: true as const,
+      data: kosong ? { ...RINGKASAN, unpaid_invoices: { count: 0, total_idr: 0, overdue_count: 0, nearest_due_date: null, items: [] }, orders: { ...RINGKASAN.orders, awaiting_payment: 0 } } : RINGKASAN,
+    }),
+  pesananTerbaru: () =>
+    Promise.resolve({
+      ok: true as const,
+      data: kosong
+        ? []
+        : [
+            {
+              corporate_order_id: "019b0000-0000-7000-8000-0000000000a1",
+              created_at: "2026-12-01T03:00:00Z",
+              status: "awaiting_payment" as const,
+              service_name: "Paket MCU dasar",
+              package_kind: "mass_mcu" as const,
+              partner_name: "Klinik Sehat Sentosa",
+              location_kind: "partner_site" as const,
+              participant_count: 25,
+            },
+          ],
+    }),
+});
+
+describe("Dasbor Beranda perusahaan Aktif dalam kerangka: aksesibilitas", () => {
+  test.each([
+    ["dengan data", false, "INV-RS-2026-000101"],
+    ["kosong", true, "Tidak ada invoice yang perlu dibayar"],
+  ] as const)("%s: tanpa pelanggaran; kartu perusahaan dan identitas HR dari /me", async (_n, kosong, tunggu) => {
+    const k = dasbor(kosong);
+    const { container } = render(
+      <KerangkaKorporat csrfToken="t" klienSaya={k}>
+        <Beranda csrfToken="t" klien={klien(ok({ jenis: "aktif" }))} klienBeranda={k} />
+      </KerangkaKorporat>,
+    );
+    await screen.findAllByText(tunggu);
+    await screen.findByText("Rina Kusuma");
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    expect(container.querySelector(".kp-perusahaan")?.textContent).toMatch(/^PT Contoh Sintetis.*Aktif$/);
+  });
+});
+
 describe("Beranda dalam kerangka member area: aksesibilitas", () => {
   test.each([
-    ["aktif", ok({ jenis: "aktif" }), "heading"],
     ["Ditolak", ok({ jenis: "dokumen", ringkasan: ringkasan({ status: "rejected", complete: true, rejection_reason: "nib_document_invalid", documents: dok(true, true, true) }) }), "heading"],
     ["dokumen belum lengkap", ok({ jenis: "dokumen", ringkasan: ringkasan({ documents: dok(true, false, false) }) }), "heading"],
     ["galat 503", gagal(503), "alert"],

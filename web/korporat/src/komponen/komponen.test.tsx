@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +27,7 @@ vi.mock("../lib/server/korelasi.ts", () => ({ korelasiPermintaan: () => Promise.
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   jalur.nilai = "/";
 });
 
@@ -187,6 +188,47 @@ describe("KerangkaKorporat", () => {
     expect(screen.getByText("Aktif", { selector: ".rs-badge span" })).toBeDefined();
   });
 
+  test.each([
+    ["active", "Aktif"],
+    ["pending_verification", "Menunggu verifikasi"],
+    ["rejected", "Ditolak"],
+  ] as const)("TD-500: kartu perusahaan (%s) dan nama HR dimuat sekali dari GET /v1/corporate/me", async (status, label) => {
+    const saya = vi.fn(() => Promise.resolve({ ok: true as const, data: { company: { legal_name: "PT Contoh Sintetis", status }, hr: { full_name: "Rina Kartika" } } }));
+    const { container } = render(
+      <KerangkaKorporat csrfToken="t" klienSaya={{ saya }}>
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    expect(await screen.findByText("Rina Kartika")).toBeDefined();
+    expect(screen.getByText("RK").getAttribute("aria-hidden")).toBe("true");
+    expect(container.querySelector(".kp-perusahaan__nama")?.textContent).toBe("PT Contoh Sintetis");
+    expect(screen.getByText(label, { selector: ".rs-badge span" })).toBeDefined();
+    expect(saya).toHaveBeenCalledTimes(1);
+  });
+
+  test("TD-500 negatif: /me gagal atau nama HR kosong → tidak ada nama atau kartu karangan", async () => {
+    const gagal = vi.fn(() => Promise.resolve({ ok: false as const, status: 503, kode: null, pesan: "x" }));
+    const { container, unmount } = render(
+      <KerangkaKorporat csrfToken="t" klienSaya={{ saya: gagal }}>
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    await waitFor(() => {
+      expect(gagal).toHaveBeenCalled();
+    });
+    expect(container.querySelector(".kp-pengguna")).toBeNull();
+    expect(container.querySelector(".kp-perusahaan")).toBeNull();
+    unmount();
+    const tanpaNama = () => Promise.resolve({ ok: true as const, data: { company: { legal_name: "PT Contoh Sintetis", status: "active" as const }, hr: { full_name: null } } });
+    const r = render(
+      <KerangkaKorporat csrfToken="t" klienSaya={{ saya: tanpaNama }}>
+        <p>isi</p>
+      </KerangkaKorporat>,
+    );
+    expect(await screen.findByText("PT Contoh Sintetis")).toBeDefined();
+    expect(r.container.querySelector(".kp-pengguna")).toBeNull();
+  });
+
   test("kerangka member area tidak memasang watermark sendiri (sekali di tata letak akar, tidak ganda; keputusan owner 2026-12-07 16:29 UTC)", () => {
     const { container } = render(
       <KerangkaKorporat csrfToken="t">
@@ -311,6 +353,10 @@ describe("watermark logo tepat satu per halaman, kanan bawah latar (keputusan ow
   });
 
   test("halaman publik (daftar, akun nonaktif, masuk gagal) dan 404: tepat satu watermark dari tata letak akar", async () => {
+    // FormDaftar memuat teks persetujuan lewat fetch saat dipasang; fetch nyata di jsdom bisa selesai sesudah
+    // lingkungan test dibongkar (setState tanpa window, unhandled rejection). Uji ini hanya memeriksa watermark,
+    // jadi fetch dibuat tidak pernah selesai.
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => undefined));
     const masukGagal = await MasukGagal({ searchParams: Promise.resolve({ auth_error: "failed" }) });
     for (const halaman of [<HalamanDaftar key="d" />, <AkunNonaktif key="a" />, masukGagal, await TidakDitemukan()]) {
       periksaWatermarkTunggal(await dokumen(halaman));

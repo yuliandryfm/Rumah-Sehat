@@ -170,6 +170,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/corporate/home-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ringkasan Beranda perusahaan Anda (KEPUTUSAN-1439): invoice belum lunas (jumlah, total, lewat jatuh tempo, jatuh
+         *     tempo terdekat, dan paling banyak 5 invoice), pesanan per status, nilai pesanan tahun ini, peserta dan grup, serta
+         *     jumlah HR aktif. Hanya angka perusahaan Anda; tanpa hasil pemeriksaan atau data kesehatan.
+         */
+        get: operations["corporate_home_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/invoices": {
         parameters: {
             query?: never;
@@ -224,6 +245,26 @@ export interface paths {
          *     catatan unduhan.
          */
         get: operations["corporate_invoice_document"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kerangka member area HR: nama badan usaha dan status perusahaan Anda (kartu perusahaan di navigasi samping) dan
+         *     nama Anda (kepala halaman). Juga untuk perusahaan yang menunggu verifikasi atau ditolak. Tanpa email dan tanpa ID.
+         */
+        get: operations["corporate_me"];
         put?: never;
         post?: never;
         delete?: never;
@@ -644,6 +685,152 @@ export interface components {
              */
             submitted_at: string;
         };
+        /**
+         * @description Status perusahaan pemanggil. Perusahaan Nonaktif tidak pernah mendapat jawaban `200` (`401` `2004`).
+         * @enum {string}
+         */
+        CorporateCompanyStatusDto: "pending_verification" | "active" | "rejected";
+        /** @description Tim HR perusahaan. */
+        CorporateHomeHrTeamDto: {
+            /**
+             * Format: int64
+             * @description HR dengan keanggotaan dan akun aktif (tidak termasuk undangan yang belum diaktivasi).
+             * @example 3
+             */
+            active_count: number;
+        };
+        /** @description Satu invoice belum lunas (kartu "Invoice perlu dibayar"). */
+        CorporateHomeInvoiceDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            b2b_invoice_id: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8058 */
+            corporate_order_id: string;
+            /**
+             * Format: date
+             * @description Jatuh tempo (WIB), berlaku sampai akhir hari itu.
+             * @example 2026-12-20
+             */
+            due_date: string;
+            /** @example IV-261206-7K3QXP */
+            invoice_number: string;
+            /**
+             * @description Nama paket di baris pertama invoice.
+             * @example MCU Dasar Karyawan
+             */
+            service_name: string;
+            /** @description `issued` atau `overdue` (diturunkan dari jam server). */
+            status: components["schemas"]["CorporateInvoiceStatusDto"];
+            /**
+             * Format: int64
+             * @example 3052500
+             */
+            total_idr: number;
+        };
+        /** @description Jumlah pesanan per status UP-80. */
+        CorporateHomeOrderCountsDto: {
+            /**
+             * Format: int64
+             * @example 3
+             */
+            awaiting_payment: number;
+            /**
+             * Format: int64
+             * @example 0
+             */
+            cancelled: number;
+            /**
+             * Format: int64
+             * @example 0
+             */
+            completed: number;
+            /**
+             * Format: int64
+             * @example 2
+             */
+            paid_awaiting_schedule: number;
+            /**
+             * Format: int64
+             * @example 4
+             */
+            scheduled: number;
+        };
+        /** @description Nilai pesanan tahun kalender berjalan (WIB). */
+        CorporateHomeOrderValueDto: {
+            /**
+             * Format: int64
+             * @description Jumlah total harga terkunci (termasuk PPN) pesanan yang dibuat tahun ini dan tidak dibatalkan.
+             * @example 126500000
+             */
+            total_idr: number;
+            /**
+             * Format: int32
+             * @example 2026
+             */
+            year: number;
+        };
+        /** @description Peserta perusahaan. */
+        CorporateHomeParticipantsDto: {
+            /**
+             * Format: int64
+             * @description Peserta yang belum dihapus.
+             * @example 142
+             */
+            active_count: number;
+            /**
+             * Format: int64
+             * @description Grup peserta yang belum dihapus.
+             * @example 8
+             */
+            group_count: number;
+        };
+        /** @description Ringkasan Beranda perusahaan Aktif. */
+        CorporateHomeSummaryDto: {
+            /**
+             * Format: date
+             * @description Tanggal WIB saat ringkasan dihitung (dasar "lewat jatuh tempo" dan "tahun ini").
+             * @example 2026-12-07
+             */
+            as_of_date: string;
+            hr_team: components["schemas"]["CorporateHomeHrTeamDto"];
+            order_value_this_year: components["schemas"]["CorporateHomeOrderValueDto"];
+            orders: components["schemas"]["CorporateHomeOrderCountsDto"];
+            participants: components["schemas"]["CorporateHomeParticipantsDto"];
+            unpaid_invoices: components["schemas"]["CorporateHomeUnpaidInvoicesDto"];
+        };
+        /** @description Bentuk dokumentasi respons ringkasan Beranda. */
+        CorporateHomeSummaryEnvelope: {
+            data: components["schemas"]["CorporateHomeSummaryDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Invoice yang belum lunas (Terbit dan Lewat jatuh tempo). */
+        CorporateHomeUnpaidInvoicesDto: {
+            /**
+             * Format: int64
+             * @description Jumlah invoice belum lunas.
+             * @example 3
+             */
+            count: number;
+            /** @description Paling banyak 5 invoice, jatuh tempo terdekat dulu. */
+            items: components["schemas"]["CorporateHomeInvoiceDto"][];
+            /**
+             * Format: date
+             * @description Jatuh tempo paling awal di antara invoice belum lunas; kosong bila tidak ada.
+             * @example 2026-12-04
+             */
+            nearest_due_date?: string | null;
+            /**
+             * Format: int64
+             * @description Banyaknya yang sudah lewat jatuh tempo.
+             * @example 1
+             */
+            overdue_count: number;
+            /**
+             * Format: int64
+             * @description Jumlah total invoice belum lunas dalam Rupiah (total tiap invoice; pembayaran sebagian belum dikurangkan).
+             * @example 49950000
+             */
+            total_idr: number;
+        };
         /** @description Rekening tujuan pembayaran (salinan saat terbit, KEPUTUSAN-1323; arah dana menunggu PT-59/L-21). */
         CorporateInvoiceBankAccountDto: {
             /** @example PT Contoh Penerima */
@@ -819,6 +1006,33 @@ export interface components {
          * @enum {string}
          */
         CorporateInvoiceTaxTreatmentDto: "taxable" | "exempt";
+        /** @description Perusahaan pemanggil untuk kartu perusahaan di navigasi samping. */
+        CorporateMeCompanyDto: {
+            /**
+             * @description Nama badan usaha.
+             * @example PT Sinar Contoh Nusantara
+             */
+            legal_name: string;
+            status: components["schemas"]["CorporateCompanyStatusDto"];
+        };
+        /** @description Kerangka member area HR: perusahaan dan HR pemanggil. */
+        CorporateMeDto: {
+            company: components["schemas"]["CorporateMeCompanyDto"];
+            hr: components["schemas"]["CorporateMeHrDto"];
+        };
+        /** @description Bentuk dokumentasi respons kerangka member area HR. */
+        CorporateMeEnvelope: {
+            data: components["schemas"]["CorporateMeDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description HR pemanggil untuk identitas di kepala halaman. */
+        CorporateMeHrDto: {
+            /**
+             * @description Nama HR; kosong bila belum diisi (HR undangan).
+             * @example Rina Kartika
+             */
+            full_name?: string | null;
+        };
         /**
          * @description Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah
          *     (rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).
@@ -2505,6 +2719,53 @@ export interface operations {
             };
         };
     };
+    corporate_home_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ringkasan Beranda. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateHomeSummaryEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_invoice_list: {
         parameters: {
             query?: {
@@ -2675,6 +2936,53 @@ export interface operations {
             };
             /** @description Galat internal, termasuk event E-12 gagal dicatat (tidak ada berkas). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Perusahaan dan HR pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateMeEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ditemukan (dihapus saat permintaan berjalan). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

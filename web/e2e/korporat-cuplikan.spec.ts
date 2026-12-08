@@ -174,7 +174,8 @@ test("C-2: pendaftaran, verifikasi, Beranda sebelum dan sesudah aktif", async ({
   await vp.getByRole("region", { name: "Detail perusahaan" }).getByRole("button", { name: "Setujui" }).click();
   await expect(vp.getByText("Perusahaan disetujui dan berstatus Aktif.")).toBeVisible();
   await hr.goto(`${E2E.korporat()}/`);
-  await foto(hr, "13-beranda-aktif", hr.locator('[data-status="aktif"]'));
+  // Dasbor perusahaan Aktif yang baru disetujui (KEPUTUSAN-1439): angka nol dan daftar kosong.
+  await foto(hr, "13-beranda-aktif-kosong", hr.getByText("Tidak ada invoice atau pesanan yang menunggu pembayaran."));
   await hr.goto(`${E2E.korporat()}/verifikasi`);
   await foto(hr, "14-verifikasi-aktif", hr.getByText("Perusahaan Anda sudah terverifikasi", { exact: true }));
   invoiceLewatJatuhTempo(data.nib, data.emailHr, namaLayananMcu, 40, 30);
@@ -257,4 +258,17 @@ test("C-4: peserta, grup, Tim HR, pemulihan akses", async () => {
   await foto(hr, "41-tim-hr-undang", hr.getByLabel("Email HR yang diundang"));
   await hr.goto(`${E2E.korporat()}/kelola-hr/pemulihan-akses`);
   await foto(hr, "42-pemulihan-akses", h1(hr));
+});
+
+test("C-5: dasbor Beranda perusahaan Aktif dengan data dan saat ringkasan gagal (KEPUTUSAN-1439, TD-500)", async () => {
+  // Data dari C-2 (invoice lewat jatuh tempo), C-3 (pesanan menunggu pembayaran), dan C-4 (peserta dan grup).
+  await hr.goto(`${E2E.korporat()}/`);
+  await expect(hr.locator(".kp-perusahaan")).toContainText("PT Sinar Contoh Nusantara");
+  await expect(hr.locator(".kp-pengguna")).toContainText("Rina Kartika");
+  await foto(hr, "15-beranda-aktif-data", hr.getByRole("heading", { level: 2, name: "Invoice perlu dibayar" }));
+  // Galat ringkasan: respons BFF dicegat menjadi 503 (bukan kegagalan sungguhan; tampilan keadaan galat saja).
+  await hr.route("**/bff/v1/corporate/home-summary", (r) => r.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await hr.goto(`${E2E.korporat()}/`);
+  await foto(hr, "16-beranda-galat", hr.getByText("Ringkasan belum bisa dimuat"));
+  await hr.unroute("**/bff/v1/corporate/home-summary");
 });

@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arah 1 · Konsol malam · Back Office Ruang Sehat (mockup)</title>
+<!-- Token produksi asli (tidak diubah), lalu dasar bersama mockup, lalu usulan arah 1. -->
+<link rel="stylesheet" href="../../../../web/packages/ui/src/tokens.css">
+<link rel="stylesheet" href="../bersama.css">
+<style>
+/*
+ * Arah 1 "Konsol malam": struktur sama dengan korporat (kepala + navigasi samping gelap + isi terang), tetapi
+ * kerangka biru malam (bukan teal gelap) dengan aksen amber (bukan mint), label BACK OFFICE amber di kepala dan di
+ * halaman masuk, isi rata abu dingin tanpa gradien dan tanpa watermark, tabel padat 44 px.
+ * Warna usulan baru (--c-bo1-*) diperiksa ../kontras.mjs.
+ */
+:root {
+  --c-bo1-kepala: #111c31;   /* latar kepala, latar halaman masuk */
+  --c-bo1-samping: #17243d;  /* latar navigasi samping */
+  --c-bo1-aktif: #25365a;    /* butir navigasi aktif */
+  --c-bo1-hover: #1e2d4b;    /* hover butir navigasi */
+  --c-bo1-teks: #dde4f0;     /* teks butir navigasi */
+  --c-bo1-redup: #a9b6cc;    /* teks sekunder di kepala/sidebar */
+  --c-bo1-garis: #2c3c5e;    /* pemisah dekoratif di kepala/sidebar */
+  --c-bo1-amber: #f4b740;    /* label BACK OFFICE, garis aksen, bilah aktif */
+  --c-bo1-latar: #f1f3f6;    /* latar isi: abu dingin rata */
+  --c-bo1-kepala-tabel: #e7ebf0;
+  --c-bo1-teks-tabel: #3a4658; /* teks kepala tabel */
+  --c-bo1-pilih: #e4f3ef;    /* baris terpilih (turunan mint, tetap keluarga teal) */
+  --r-btn: 10px;
+  --r-input: 10px;
+}
+body { background: var(--c-bo1-latar); }
+
+/* ---------- Kerangka ---------- */
+.app { display: grid; grid-template-columns: 264px 1fr; grid-template-rows: 56px 1fr; min-height: 100vh; }
+.top { grid-column: 1 / -1; position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: var(--s4); padding-right: var(--s6); background: var(--c-bo1-kepala); color: var(--c-on-primary); box-shadow: 0 3px 0 var(--c-bo1-amber); }
+.brand { width: 264px; height: 56px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 var(--s4); border-right: 1px solid var(--c-bo1-garis); }
+.lg { width: 32px; height: 32px; border-radius: 9px; background: var(--c-bg-surface); display: grid; place-items: center; flex: none; }
+.lg svg { width: 24px; height: 24px; }
+.brand b { font-family: var(--f-heading); font-size: 16px; line-height: 20px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+.label-bo { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--r-full); background: var(--c-bo1-amber); color: var(--c-bo1-kepala); font: 700 11px/16px var(--f-sans); letter-spacing: .09em; text-transform: uppercase; white-space: nowrap; }
+.label-bo svg { width: 14px; height: 14px; }
+.crumb { display: flex; align-items: center; gap: var(--s2); font-weight: 600; color: var(--c-on-primary); }
+.crumb .muted { color: var(--c-bo1-redup); font-weight: 400; }
+.jam { color: var(--c-bo1-redup); font-size: 13px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.vsep { width: 1px; height: 28px; background: var(--c-bo1-garis); }
+.user { display: flex; align-items: center; gap: 10px; }
+.avatar { width: 32px; height: 32px; border-radius: var(--r-full); display: grid; place-items: center; font-weight: 700; font-size: 12px; background: var(--c-bo1-amber); color: var(--c-bo1-kepala); }
+.who { font-size: 12px; line-height: 16px; color: var(--c-bo1-redup); }
+.who b { display: block; font-size: 13px; line-height: 18px; color: var(--c-on-primary); }
+.out { color: var(--c-on-primary); border: 1px solid var(--c-bo1-garis); background: transparent; }
+.menu-btn { display: none; }
+.side { position: sticky; top: 59px; height: calc(100vh - 59px); background: var(--c-bo1-samping); color: var(--c-bo1-teks); display: flex; flex-direction: column; }
+.peran { margin: var(--s4) var(--s3) var(--s2); padding: 10px var(--s3); border-radius: var(--r-lg); border: 1px solid var(--c-bo1-garis); background: var(--c-bo1-kepala); }
+.peran small { display: block; font-size: 11px; line-height: 16px; color: var(--c-bo1-redup); text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+.peran b { color: var(--c-on-primary); font-size: 14px; }
+.nav { padding: var(--s1) var(--s3); display: flex; flex-direction: column; gap: 2px; }
+.nav a { position: relative; display: flex; align-items: center; gap: var(--s3); min-height: 40px; padding: 0 var(--s3); border-radius: var(--r-md); color: var(--c-bo1-teks); font-weight: 500; }
+.nav a:hover { background: var(--c-bo1-hover); }
+.nav a[aria-current] { background: var(--c-bo1-aktif); color: var(--c-on-primary); font-weight: 700; }
+.nav a[aria-current]::before { content: ""; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: var(--c-bo1-amber); }
+.nav a[aria-current] svg { color: var(--c-bo1-amber); }
+.hit { margin-left: auto; min-width: 24px; height: 20px; padding: 0 7px; border-radius: var(--r-full); background: var(--c-bo1-amber); color: var(--c-bo1-kepala); font-size: 12px; font-weight: 700; display: inline-grid; place-items: center; }
+.side .foot { margin-top: auto; padding: var(--s4); border-top: 1px solid var(--c-bo1-garis); color: var(--c-bo1-redup); font-size: 12px; line-height: 17px; display: flex; gap: var(--s2); }
+.main { min-width: 0; }
+.wrap { padding: var(--s5) var(--s6) var(--s8); max-width: 1320px; }
+
+/* ---------- Isi padat ---------- */
+.ph { display: flex; align-items: center; gap: var(--s4); margin-bottom: var(--s4); }
+.ph h1 { font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: -0.01em; }
+.ph .meta { display: flex; gap: var(--s3); align-items: center; color: var(--c-text-secondary); }
+.ph .meta b { color: var(--c-text-primary); }
+.bar { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; margin-bottom: var(--s3); }
+.seg { display: inline-flex; background: var(--c-bg-surface); border: 1px solid var(--c-border-divider); border-radius: var(--r-full); padding: 3px; }
+.seg span { padding: 4px 12px; border-radius: var(--r-full); font-weight: 600; font-size: 13px; line-height: 18px; color: var(--c-text-primary); }
+.seg span[aria-current] { background: var(--c-primary-strong); color: var(--c-on-primary); }
+.seg-lbl { font-size: 13px; color: var(--c-text-secondary); }
+.cari { min-width: 280px; }
+.panel { background: var(--c-bg-surface); border: 1px solid var(--c-border-divider); border-radius: 12px; overflow: hidden; }
+.dt th { background: var(--c-bo1-kepala-tabel); color: var(--c-bo1-teks-tabel); text-transform: uppercase; letter-spacing: .05em; padding: 8px 10px; position: sticky; top: 0; }
+.dt td { padding: 0 10px; height: 44px; border-top: 1px solid var(--c-border-divider); }
+.dt th:first-child, .dt td:first-child { padding-left: var(--s4); }
+.dt tbody tr:hover td { background: var(--c-bo1-latar); }
+.dt tr.pilih td { background: var(--c-bo1-pilih); }
+.dt .nm { font-weight: 700; }
+.dt td.nm { white-space: normal; }
+.dt .nm small { font-weight: 400; color: var(--c-text-secondary); font-size: 12px; margin-left: 6px; }
+.tfoot { display: flex; align-items: center; justify-content: space-between; padding: 10px var(--s4); border-top: 1px solid var(--c-border-divider); color: var(--c-text-secondary); font-size: 13px; }
+.kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid var(--c-border-control); border-bottom-width: 2px; border-radius: 5px; font: 600 11px/16px var(--f-sans); text-align: center; color: var(--c-text-primary); background: var(--c-bg-surface); }
+
+/* Master-detail (keputusan) */
+.md { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: var(--s4); align-items: start; }
+.mlist { display: flex; flex-direction: column; }
+.mlist .it { display: grid; grid-template-columns: 1fr auto; gap: 2px var(--s2); padding: 10px var(--s4); border-top: 1px solid var(--c-border-divider); }
+.mlist .it:first-of-type { border-top: 0; }
+.mlist .it[aria-current] { background: var(--c-bo1-pilih); box-shadow: inset 4px 0 0 var(--c-primary); }
+.mlist .it b { font-size: 14px; }
+.mlist .it .sm { grid-column: 1 / -1; }
+.mhead { padding: 10px var(--s4); border-bottom: 1px solid var(--c-border-divider); display: flex; justify-content: space-between; align-items: center; font-weight: 700; background: var(--c-bo1-kepala-tabel); color: var(--c-bo1-teks-tabel); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+.dhead { display: flex; align-items: center; gap: var(--s3); padding: var(--s4) var(--s5); border-bottom: 1px solid var(--c-border-divider); }
+.dhead h2 { font-size: 18px; line-height: 24px; }
+.dbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s5); padding: var(--s5); }
+.dbody h3 { font-size: 13px; line-height: 18px; text-transform: uppercase; letter-spacing: .06em; color: var(--c-text-secondary); margin-bottom: var(--s2); font-family: var(--f-sans); }
+.cek { display: flex; gap: var(--s2); padding: 10px var(--s3); border-radius: 10px; background: var(--c-warning-bg); color: var(--c-text-primary); border-left: 4px solid var(--c-warning); font-size: 13px; line-height: 18px; margin-top: var(--s3); }
+.cek svg { color: var(--c-warning); }
+.putus { border-top: 1px solid var(--c-border-divider); padding: var(--s4) var(--s5); display: grid; grid-template-columns: 240px minmax(0, 1fr) auto; gap: var(--s4); align-items: end; background: var(--c-bg-surface); }
+.putus .aksi { display: flex; gap: var(--s2); }
+.lanjut { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 0 var(--s5) var(--s4); color: var(--c-text-secondary); }
+.kotak { width: 18px; height: 18px; border-radius: 4px; border: 2px solid var(--c-primary); background: var(--c-primary); display: inline-grid; place-items: center; color: var(--c-on-primary); }
+.kotak svg { width: 12px; height: 12px; stroke-width: 3; }
+
+/* Ringkasan keuangan sebaris */
+.strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: var(--s3); }
+.strip > div { padding: 10px var(--s4); border-left: 1px solid var(--c-border-divider); display: flex; flex-direction: column; gap: 2px; }
+.strip > div:first-child { border-left: 0; }
+.strip .v { font-family: var(--f-heading); font-size: 20px; line-height: 26px; font-weight: 700; }
+.strip .l { font-size: 12px; line-height: 16px; font-weight: 700; color: var(--c-text-secondary); text-transform: uppercase; letter-spacing: .05em; }
+.strip .w { color: var(--c-warning); }
+
+/* ---------- Halaman masuk ---------- */
+.masuk { min-height: 100vh; background: var(--c-bo1-kepala); background-image: linear-gradient(var(--c-bo1-samping) 1px, transparent 1px), linear-gradient(90deg, var(--c-bo1-samping) 1px, transparent 1px); background-size: 48px 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: var(--s8) var(--s4); gap: var(--s5); }
+.masuk .atas { display: flex; align-items: center; gap: 10px; color: var(--c-on-primary); }
+.masuk .atas b { font-family: var(--f-heading); font-size: 20px; letter-spacing: -0.01em; }
+.kartu { width: 100%; max-width: 420px; background: var(--c-bg-surface); border-radius: 16px; border-top: 4px solid var(--c-bo1-amber); padding: var(--s6) var(--s6) var(--s5); display: flex; flex-direction: column; gap: var(--s4); box-shadow: 0 16px 40px rgb(0 0 0 / 35%); }
+.kartu h1 { font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -0.01em; }
+.langkah { display: flex; gap: var(--s2); }
+.langkah span { flex: 1; display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 700; color: var(--c-text-secondary); padding-top: 8px; border-top: 3px solid var(--c-border-divider); }
+.langkah span[aria-current] { color: var(--c-primary-strong); border-top-color: var(--c-primary); }
+.lbl-baris { display: flex; justify-content: space-between; align-items: baseline; }
+.lbl-baris a { font-size: 13px; font-weight: 700; }
+.catat { display: flex; gap: var(--s2); font-size: 12px; line-height: 17px; color: var(--c-text-secondary); border-top: 1px solid var(--c-border-divider); padding-top: var(--s3); }
+.catat svg { color: var(--c-primary-strong); }
+.masuk .bawah { color: var(--c-bo1-redup); font-size: 13px; line-height: 18px; text-align: center; max-width: 420px; }
+.masuk .bawah b { color: var(--c-bo1-teks); }
+
+/* ---------- Ponsel ---------- */
+@media (max-width: 767px) {
+  .only-desktop { display: none !important; }
+  .only-phone { display: block; }
+  .app { grid-template-columns: 1fr; grid-template-rows: 56px auto 1fr; }
+  .side { display: none; }
+  .top { padding-right: var(--s3); gap: var(--s2); }
+  .brand { width: auto; border-right: 0; padding: 0 0 0 var(--s1); gap: 8px; }
+  .brand b { display: none; }
+  .menu-btn { order: -1; display: inline-grid; place-items: center; width: 40px; height: 40px; margin-left: var(--s2); color: var(--c-on-primary); border-radius: 10px; border: 1px solid var(--c-bo1-garis); }
+  .crumb, .jam, .vsep, .who, .out { display: none; }
+  .ptab { display: flex; gap: var(--s2); overflow: hidden; padding: 10px var(--s3); background: var(--c-bo1-samping); color: var(--c-bo1-teks); font-size: 13px; align-items: center; }
+  .ptab b { color: var(--c-on-primary); }
+  .wrap { padding: var(--s4) var(--s3) var(--s8); }
+  .ph { flex-wrap: wrap; gap: var(--s1) var(--s3); }
+  .ph h1 { font-size: 20px; line-height: 26px; }
+  .cari { min-width: 0; width: 100%; }
+  .kartu-list .k { display: grid; grid-template-columns: 1fr auto; gap: 2px var(--s2); padding: 12px var(--s4); border-top: 1px solid var(--c-border-divider); }
+  .kartu-list .k:first-child { border-top: 0; }
+  .kartu-list .k .sm { grid-column: 1 / -1; }
+  .md { grid-template-columns: 1fr; }
+  .dhead { padding: var(--s3) var(--s4); flex-wrap: wrap; }
+  .dbody { grid-template-columns: 1fr; padding: var(--s4); gap: var(--s4); }
+  .putus { grid-template-columns: 1fr; padding: var(--s3) var(--s4); position: sticky; bottom: 0; box-shadow: 0 -6px 16px rgb(26 43 46 / 12%); }
+  .putus .aksi .btn { flex: 1; }
+  .lanjut { padding: var(--s3) var(--s4) 0; }
+  .strip { grid-template-columns: 1fr; }
+  .strip > div { border-left: 0; border-top: 1px solid var(--c-border-divider); flex-direction: row; justify-content: space-between; align-items: center; }
+  .strip > div:first-child { border-top: 0; }
+  .strip .v { font-size: 17px; }
+  .kartu { padding: var(--s5) var(--s4) var(--s4); }
+}
+@media (min-width: 768px) { .ptab { display: none; } }
+</style></head>
+<body>
+
+<!-- ======================================================= MASUK (tema Keycloak realm admin) -->
+<section class="screen" id="masuk">
+  <main class="masuk">
+    <div class="atas"><span class="lg"><svg><use href="#logo"/></svg></span><b>Ruang Sehat</b><span class="label-bo"><svg class="i"><use href="#i-gembok"/></svg>Back Office</span></div>
+    <form class="kartu" onsubmit="return false">
+      <div>
+        <h1>Masuk staf internal</h1>
+        <p class="muted" style="margin-top:4px">Khusus staf Ruang Sehat. Masuk memakai email kantor, password, lalu kode dari aplikasi autentikator.</p>
+      </div>
+      <div class="langkah" aria-label="Langkah masuk"><span aria-current="step">1 · Email dan password</span><span>2 · Kode autentikator</span></div>
+      <div class="field"><label for="em">Email kantor</label><div class="input fokus"><svg class="i i-sm muted"><use href="#i-surat"/></svg><span>verifikator.contoh@datauji.invalid</span></div></div>
+      <div class="field"><div class="lbl-baris"><label for="pw">Password</label><a href="#">Lupa password?</a></div><div class="input"><svg class="i i-sm muted"><use href="#i-gembok"/></svg><span>••••••••••••</span></div></div>
+      <button class="btn btn-primary btn-blok" type="submit">Lanjut</button>
+      <p class="catat"><svg class="i i-sm"><use href="#i-perisai"/></svg><span>Setiap masuk dan tindakan sensitif tercatat di audit log. Jangan pernah membagikan password atau kode autentikator.</span></p>
+    </form>
+    <p class="bawah">HR perusahaan? Halaman ini bukan untuk Anda. <b>Member Area HR</b> memakai halaman masuk tersendiri.</p>
+  </main>
+</section>
+
+<!-- ======================================================= ANTREAN VERIFIKASI IDENTITAS -->
+<section class="screen" id="antrean">
+<div class="app">
+  <header class="top">
+    <div class="brand"><span class="lg"><svg><use href="#logo"/></svg></span><b>Ruang Sehat</b><span class="label-bo">Back Office</span></div>
+    <span class="menu-btn"><svg class="i"><use href="#i-menu"/></svg></span>
+    <span class="crumb">Verifikasi identitas <span class="muted">/ Antrean</span></span>
+    <span class="grow"></span>
+    <span class="jam"><svg class="i i-sm"><use href="#i-jam"/></svg>Sel, 8 Des 2026 · 14.20 WIB</span>
+    <span class="vsep"></span>
+    <span class="user"><span class="avatar">VC</span><span class="who"><b>verifikator.contoh@datauji.invalid</b>Verifikator</span></span>
+    <span class="btn btn-sm out"><svg class="i i-sm"><use href="#i-keluar"/></svg>Keluar</span>
+  </header>
+  <div class="ptab"><span>Peran:</span><b>Verifikator</b><span class="grow"></span><span>Verifikasi identitas</span><span class="hit">12</span></div>
+  <aside class="side">
+    <div class="peran"><small>Masuk sebagai</small><b>Verifikator</b></div>
+    <nav class="nav" aria-label="Menu">
+      <a href="#"><svg class="i"><use href="#i-home"/></svg>Beranda</a>
+      <a href="#" aria-current="page"><svg class="i"><use href="#i-id"/></svg>Verifikasi identitas<span class="hit">12</span></a>
+      <a href="#"><svg class="i"><use href="#i-gedung"/></svg>Verifikasi perusahaan<span class="hit">2</span></a>
+      <a href="#"><svg class="i"><use href="#i-kunci"/></svg>Pemulihan akses HR<span class="hit">1</span></a>
+    </nav>
+    <div class="foot"><svg class="i i-sm"><use href="#i-perisai"/></svg><span>Staf internal. Pembukaan foto dokumen dan setiap keputusan dicatat di audit log.</span></div>
+  </aside>
+  <main class="main"><div class="wrap">
+    <div class="ph">
+      <h1>Antrean verifikasi identitas</h1>
+      <span class="meta"><span><b>12</b> menunggu</span>·<span>terlama <b>6 j 19 m</b></span></span>
+      <span class="grow only-desktop"></span>
+      <span class="muted sm only-desktop"><span class="kbd">J</span> <span class="kbd">K</span> pindah baris · <span class="kbd">Enter</span> buka</span>
+    </div>
+    <div class="bar">
+      <span class="seg-lbl only-desktop">Dokumen</span><span class="seg"><span aria-current="true">Semua 12</span><span>KTP 9</span><span>KK 3</span></span>
+      <span class="seg-lbl only-desktop">Peran</span><span class="seg only-desktop"><span aria-current="true">Semua</span><span>Pemilik akun</span><span>Anggota keluarga</span></span>
+      <span class="grow"></span>
+      <div class="input cari"><svg class="i i-sm muted"><use href="#i-cari"/></svg><span class="ph-teks">Cari nama</span></div>
+    </div>
+    <div class="panel only-desktop">
+      <table class="dt">
+        <thead><tr><th>Diajukan (WIB)</th><th>Menunggu</th><th>Nama</th><th>Peran</th><th>Dokumen</th><th>NIK</th><th></th></tr></thead>
+        <tbody>
+          <tr class="pilih"><td class="num">Sel 8 Des, 08.01</td><td class="num">6 j 19 m</td><td class="nm">Citra Contoh Datauji<small>anak dari Sari Contoh Datauji</small></td><td>Anggota keluarga</td><td><span class="chip">KK</span></td><td class="num">3171********0003</td><td class="kanan"><a class="btn btn-sm btn-secondary" href="#detail">Periksa</a></td></tr>
+          <tr><td class="num">Sel 8 Des, 08.15</td><td class="num">6 j 05 m</td><td class="nm">Sari Contoh Datauji</td><td>Pemilik akun</td><td><span class="chip">KTP</span></td><td class="num">3171********0001</td><td class="kanan"><a class="btn btn-sm btn-text" href="#detail">Periksa</a></td></tr>
+          <tr><td class="num">Sel 8 Des, 09.02</td><td class="num">5 j 18 m</td><td class="nm">Budi Contoh Datauji<small>suami dari Sari Contoh Datauji</small></td><td>Anggota keluarga</td><td><span class="chip">KTP</span></td><td class="num">3171********0002</td><td class="kanan"><a class="btn btn-sm btn-text" href="#detail">Periksa</a></td></tr>
+          <tr><td class="num">Sel 8 Des, 09.40</td><td class="num">4 j 40 m</td><td class="nm">Dewi Contoh Datauji</td><td>Pemilik akun</td><td><span class="chip">KTP</span></td><td class="num">3275********0004</td><td class="kanan"><a class="btn btn-sm btn-text" href="#detail">Periksa</a></td></tr>
+          <tr><td class="num">Sel 8 Des, 10.12</td><td class="num">4 j 08 m</td><td class="nm">Eko Contoh Datauji</td><td>Pemilik akun</td><td><span class="chip">KTP</span></td><td class="num">3374********0005</td><td class="kanan"><a class="btn btn-sm btn-text" href="#detail">Periksa</a></td></tr>
+          <tr><td class="num">Sel 8 Des, 10.55</td><td class="num">3 j 25 m</td><td class="nm">Fitri Contoh Datauji<small>anak dari Eko Contoh Datauji</small></td><td>Anggota keluarga</td><td><span class="chip">KK</span></td><td class="num">3374********0006</td><td class="kanan"><a class="btn btn-sm btn-text" href="#detail">Periksa</a></td></tr>
+          <tr><td class="num">Sel 8 Des, 11.20</td><td class="num">3 j 00 m</td><td class="nm">Gilang Contoh Datauji</td><td>Pemilik akun</td><td><span class="chip">KTP</span></td><td class="num">3578********0007</td><td class="kanan"><a class="btn btn-sm btn-text" href="#detail">Periksa</a></td></tr>
+          <tr><td class="num">Sel 8 Des, 12.10</td><td class="num">2 j 10 m</td><td class="nm">Indra Contoh Datauji<small>suami dari Hana Contoh Datauji</small></td><td>Anggota keluarga</td><td><span class="chip">KTP</span></td><td class="num">3471********0009</td><td class="kanan"><a class="btn btn-sm btn-text" href="#detail">Periksa</a></td></tr>
+          <tr><td class="num">Sel 8 Des, 13.05</td><td class="num">1 j 15 m</td><td class="nm">Hana Contoh Datauji</td><td>Pemilik akun</td><td><span class="chip">KTP</span></td><td class="num">3471********0008</td><td class="kanan"><a class="btn btn-sm btn-text" href="#detail">Periksa</a></td></tr>
+          <tr><td class="num">Sel 8 Des, 13.40</td><td class="num">0 j 40 m</td><td class="nm">Joko Contoh Datauji</td><td>Pemilik akun</td><td><span class="chip">KTP</span></td><td class="num">3201********0010</td><td class="kanan"><a class="btn btn-sm btn-text" href="#detail">Periksa</a></td></tr>
+        </tbody>
+      </table>
+      <div class="tfoot"><span>Urut dari pengajuan terlama · 1–10 dari 12</span><span><a class="btn btn-sm btn-text">Sebelumnya</a> <a class="btn btn-sm btn-text">Berikutnya</a></span></div>
+    </div>
+    <div class="panel only-phone kartu-list">
+      <a class="k" href="#detail"><b>Citra Contoh Datauji</b><span class="chip">KK</span><span class="sm muted">Anggota keluarga · anak dari Sari Contoh Datauji</span><span class="sm muted num">08.01 WIB · menunggu 6 j 19 m · NIK 3171********0003</span></a>
+      <a class="k" href="#detail"><b>Sari Contoh Datauji</b><span class="chip">KTP</span><span class="sm muted">Pemilik akun</span><span class="sm muted num">08.15 WIB · menunggu 6 j 05 m · NIK 3171********0001</span></a>
+      <a class="k" href="#detail"><b>Budi Contoh Datauji</b><span class="chip">KTP</span><span class="sm muted">Anggota keluarga · suami dari Sari Contoh Datauji</span><span class="sm muted num">09.02 WIB · menunggu 5 j 18 m · NIK 3171********0002</span></a>
+      <a class="k" href="#detail"><b>Dewi Contoh Datauji</b><span class="chip">KTP</span><span class="sm muted">Pemilik akun</span><span class="sm muted num">09.40 WIB · menunggu 4 j 40 m · NIK 3275********0004</span></a>
+      <a class="k" href="#detail"><b>Eko Contoh Datauji</b><span class="chip">KTP</span><span class="sm muted">Pemilik akun</span><span class="sm muted num">10.12 WIB · menunggu 4 j 08 m · NIK 3374********0005</span></a>
+      <a class="k" href="#detail"><b>Fitri Contoh Datauji</b><span class="chip">KK</span><span class="sm muted">Anggota keluarga · anak dari Eko Contoh Datauji</span><span class="sm muted num">10.55 WIB · menunggu 3 j 25 m · NIK 3374********0006</span></a>
+    </div>
+  </div></main>
+</div>
+</section>
+
+<!-- ======================================================= DETAIL / KEPUTUSAN -->
+<section class="screen" id="detail">
+<div class="app">
+  <header class="top">
+    <div class="brand"><span class="lg"><svg><use href="#logo"/></svg></span><b>Ruang Sehat</b><span class="label-bo">Back Office</span></div>
+    <span class="menu-btn"><svg class="i"><use href="#i-menu"/></svg></span>
+    <span class="crumb">Verifikasi identitas <span class="muted">/ Citra Contoh Datauji</span></span>
+    <span class="grow"></span>
+    <span class="jam"><svg class="i i-sm"><use href="#i-jam"/></svg>Sel, 8 Des 2026 · 14.21 WIB</span>
+    <span class="vsep"></span>
+    <span class="user"><span class="avatar">VC</span><span class="who"><b>verifikator.contoh@datauji.invalid</b>Verifikator</span></span>
+    <span class="btn btn-sm out"><svg class="i i-sm"><use href="#i-keluar"/></svg>Keluar</span>
+  </header>
+  <div class="ptab"><a href="#antrean" style="color:inherit;display:flex;align-items:center;gap:4px"><svg class="i i-sm"><use href="#i-kiri"/></svg>Antrean</a><span class="grow"></span><span>1 dari 12</span></div>
+  <aside class="side">
+    <div class="peran"><small>Masuk sebagai</small><b>Verifikator</b></div>
+    <nav class="nav" aria-label="Menu">
+      <a href="#"><svg class="i"><use href="#i-home"/></svg>Beranda</a>
+      <a href="#" aria-current="page"><svg class="i"><use href="#i-id"/></svg>Verifikasi identitas<span class="hit">12</span></a>
+      <a href="#"><svg class="i"><use href="#i-gedung"/></svg>Verifikasi perusahaan<span class="hit">2</span></a>
+      <a href="#"><svg class="i"><use href="#i-kunci"/></svg>Pemulihan akses HR<span class="hit">1</span></a>
+    </nav>
+    <div class="foot"><svg class="i i-sm"><use href="#i-perisai"/></svg><span>Staf internal. Pembukaan foto dokumen dan setiap keputusan dicatat di audit log.</span></div>
+  </aside>
+  <main class="main"><div class="wrap">
+    <div class="md">
+      <div class="panel mlist only-desktop">
+        <div class="mhead"><span>Antrean · 12</span><span>Terlama dulu</span></div>
+        <a class="it" href="#" aria-current="true"><b>Citra Contoh Datauji</b><span class="chip">KK</span><span class="sm muted num">08.01 WIB · menunggu 6 j 19 m</span></a>
+        <a class="it" href="#"><b>Sari Contoh Datauji</b><span class="chip">KTP</span><span class="sm muted num">08.15 WIB · menunggu 6 j 05 m</span></a>
+        <a class="it" href="#"><b>Budi Contoh Datauji</b><span class="chip">KTP</span><span class="sm muted num">09.02 WIB · menunggu 5 j 18 m</span></a>
+        <a class="it" href="#"><b>Dewi Contoh Datauji</b><span class="chip">KTP</span><span class="sm muted num">09.40 WIB · menunggu 4 j 40 m</span></a>
+        <a class="it" href="#"><b>Eko Contoh Datauji</b><span class="chip">KTP</span><span class="sm muted num">10.12 WIB · menunggu 4 j 08 m</span></a>
+        <a class="it" href="#"><b>Fitri Contoh Datauji</b><span class="chip">KK</span><span class="sm muted num">10.55 WIB · menunggu 3 j 25 m</span></a>
+        <a class="it" href="#"><b>Gilang Contoh Datauji</b><span class="chip">KTP</span><span class="sm muted num">11.20 WIB · menunggu 3 j 00 m</span></a>
+        <a class="it" href="#"><b>Indra Contoh Datauji</b><span class="chip">KTP</span><span class="sm muted num">12.10 WIB · menunggu 2 j 10 m</span></a>
+      </div>
+      <div class="panel">
+        <div class="dhead">
+          <h2>Citra Contoh Datauji</h2><span class="badge b-warning">Menunggu verifikasi</span>
+          <span class="grow"></span>
+          <span class="muted sm only-desktop">1 dari 12</span>
+          <a class="btn btn-sm btn-text only-desktop"><svg class="i i-sm"><use href="#i-kiri"/></svg></a><a class="btn btn-sm btn-text only-desktop"><svg class="i i-sm"><use href="#i-kanan"/></svg></a>
+        </div>
+        <div class="dbody">
+          <div>
+            <h3>Data pengajuan</h3>
+            <dl class="dl">
+              <dt>Peran</dt><dd>Anggota keluarga (anak)</dd>
+              <dt>Pemilik akun</dt><dd>Sari Contoh Datauji</dd>
+              <dt>Tanggal lahir</dt><dd class="num">3 Feb 2018</dd>
+              <dt>Jenis kelamin</dt><dd>Perempuan</dd>
+              <dt>NIK</dt><dd class="num">3171********0003</dd>
+              <dt>Dokumen</dt><dd>Kartu Keluarga</dd>
+              <dt>Diajukan</dt><dd class="num">Sel 8 Des 2026, 08.01 WIB</dd>
+            </dl>
+            <p class="cek"><svg class="i i-sm"><use href="#i-perisai"/></svg><span>Pastikan pemilik akun tercantum sebagai orang tua atau wali di KK. Kalau tidak tercantum, tolak dengan alasan itu.</span></p>
+          </div>
+          <div>
+            <h3>Foto Kartu Keluarga</h3>
+            <div class="dok" style="height:250px"><span><svg class="i i-sm" style="vertical-align:-3px"><use href="#i-gambar"/></svg> Foto dokumen (contoh tata letak)<br>Pembukaan foto dicatat di audit log</span></div>
+          </div>
+        </div>
+        <div class="putus">
+          <div class="field"><label>Alasan penolakan</label><div class="input"><span class="ph-teks grow">Pilih alasan</span><svg class="i i-sm"><use href="#i-kanan"/></svg></div></div>
+          <div class="field"><label>Keterangan untuk pasien (wajib untuk Lainnya)</label><div class="input"><span class="ph-teks">Tulis keterangan</span></div></div>
+          <div class="aksi"><span class="btn btn-danger">Tolak</span><span class="btn btn-primary"><svg class="i i-sm"><use href="#i-setuju"/></svg>Setujui</span></div>
+        </div>
+        <p class="lanjut"><span class="kotak"><svg class="i"><use href="#i-setuju"/></svg></span>Buka pengajuan berikutnya setelah memutuskan <span class="only-desktop">· <span class="kbd">A</span> setujui · <span class="kbd">R</span> fokus ke alasan</span></p>
+      </div>
+    </div>
+  </div></main>
+</div>
+</section>
+
+<!-- ======================================================= MUTASI BANK (Keuangan) -->
+<section class="screen" id="mutasi">
+<div class="app">
+  <header class="top">
+    <div class="brand"><span class="lg"><svg><use href="#logo"/></svg></span><b>Ruang Sehat</b><span class="label-bo">Back Office</span></div>
+    <span class="menu-btn"><svg class="i"><use href="#i-menu"/></svg></span>
+    <span class="crumb">Mutasi bank</span>
+    <span class="grow"></span>
+    <span class="jam"><svg class="i i-sm"><use href="#i-jam"/></svg>Sel, 8 Des 2026 · 14.30 WIB</span>
+    <span class="vsep"></span>
+    <span class="user"><span class="avatar">KC</span><span class="who"><b>keuangan.contoh@datauji.invalid</b>Keuangan</span></span>
+    <span class="btn btn-sm out"><svg class="i i-sm"><use href="#i-keluar"/></svg>Keluar</span>
+  </header>
+  <div class="ptab"><span>Peran:</span><b>Keuangan</b><span class="grow"></span><span>Persetujuan</span><span class="hit">2</span></div>
+  <aside class="side">
+    <div class="peran"><small>Masuk sebagai</small><b>Keuangan</b></div>
+    <nav class="nav" aria-label="Menu">
+      <a href="#"><svg class="i"><use href="#i-home"/></svg>Beranda</a>
+      <a href="#"><svg class="i"><use href="#i-invoice"/></svg>Invoice korporat</a>
+      <a href="#" aria-current="page"><svg class="i"><use href="#i-bank"/></svg>Mutasi bank</a>
+      <a href="#"><svg class="i"><use href="#i-setuju"/></svg>Persetujuan Keuangan<span class="hit">2</span></a>
+    </nav>
+    <div class="foot"><svg class="i i-sm"><use href="#i-perisai"/></svg><span>Staf internal. Pencatatan dan alokasi berlaku setelah disetujui orang kedua.</span></div>
+  </aside>
+  <main class="main"><div class="wrap">
+    <div class="ph">
+      <h1>Mutasi bank</h1>
+      <span class="meta only-desktop">Transfer masuk dari rekening koran · tanggal valuta WIB</span>
+      <span class="grow"></span>
+      <span class="btn btn-primary"><svg class="i i-sm"><use href="#i-tambah"/></svg>Catat mutasi</span>
+    </div>
+    <div class="panel strip">
+      <div><span class="l">Menunggu persetujuan</span><span class="v w">2 mutasi</span></div>
+      <div><span class="l">Sisa belum dialokasikan</span><span class="v num">Rp 8.400.000</span></div>
+      <div><span class="l">Perlu tindak lanjut</span><span class="v">1 mutasi</span></div>
+    </div>
+    <div class="bar">
+      <span class="seg"><span aria-current="true">Semua</span><span>Menunggu</span><span>Berlaku</span><span class="only-desktop">Ditolak</span><span class="only-desktop">Dibalik</span></span>
+      <span class="grow"></span>
+      <div class="input cari"><svg class="i i-sm muted"><use href="#i-cari"/></svg><span class="ph-teks">Cari referensi bank atau pengirim</span></div>
+    </div>
+    <div class="panel only-desktop">
+      <table class="dt">
+        <thead><tr><th>Tanggal valuta</th><th>Referensi bank</th><th>Pengirim</th><th class="kanan">Nominal</th><th class="kanan">Teralokasi</th><th class="kanan">Sisa</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          <tr><td class="num">8 Des 2026</td><td class="num">TRF-20261208-0192</td><td class="nm">PT Sinar Contoh Datauji</td><td class="kanan num">12.500.000</td><td class="kanan muted">—</td><td class="kanan muted">—</td><td><span class="badge b-warning">Menunggu persetujuan</span></td><td class="kanan"><a class="btn btn-sm btn-text">Lihat</a></td></tr>
+          <tr><td class="num">8 Des 2026</td><td class="num">TRF-20261208-0071</td><td class="nm">PT Arunika Contoh Datauji</td><td class="kanan num">8.250.000</td><td class="kanan num">0</td><td class="kanan num ttl">8.250.000</td><td><span class="badge b-success">Berlaku</span></td><td class="kanan"><a class="btn btn-sm btn-secondary">Alokasikan</a></td></tr>
+          <tr><td class="num">7 Des 2026</td><td class="num">TRF-20261207-0410</td><td class="nm">CV Teduh Contoh Datauji</td><td class="kanan num">4.400.000</td><td class="kanan num">4.400.000</td><td class="kanan num">0</td><td><span class="badge b-success">Berlaku</span></td><td class="kanan"><a class="btn btn-sm btn-text">Lihat</a></td></tr>
+          <tr><td class="num">7 Des 2026</td><td class="num">TRF-20261207-0388</td><td class="nm">PT Nusa Contoh Datauji</td><td class="kanan num">3.300.000</td><td class="kanan muted">—</td><td class="kanan muted">—</td><td><span class="badge b-warning">Pembalik menunggu persetujuan</span></td><td class="kanan"><a class="btn btn-sm btn-text">Lihat</a></td></tr>
+          <tr><td class="num">6 Des 2026</td><td class="num">TRF-20261206-0233</td><td class="nm">PT Bayu Contoh Datauji</td><td class="kanan num">1.750.000</td><td class="kanan muted">—</td><td class="kanan muted">—</td><td><span class="badge b-danger">Ditolak</span></td><td class="kanan"><a class="btn btn-sm btn-text">Lihat</a></td></tr>
+          <tr><td class="num">5 Des 2026</td><td class="num">TRF-20261205-0157</td><td class="nm">PT Lestari Contoh Datauji<span class="t2">Kelebihan bayar, perlu tindak lanjut</span></td><td class="kanan num">5.150.000</td><td class="kanan num">5.000.000</td><td class="kanan num ttl">150.000</td><td><span class="badge b-success">Berlaku</span></td><td class="kanan"><a class="btn btn-sm btn-text">Lihat</a></td></tr>
+          <tr><td class="num">4 Des 2026</td><td class="num">TRF-20261204-0302</td><td class="nm">PT Cahaya Contoh Datauji</td><td class="kanan num">6.000.000</td><td class="kanan muted">—</td><td class="kanan muted">—</td><td><span class="badge b-netral">Dibalik</span></td><td class="kanan"><a class="btn btn-sm btn-text">Lihat</a></td></tr>
+          <tr><td class="num">3 Des 2026</td><td class="num">TRF-20261203-0099</td><td class="nm">PT Sinar Contoh Datauji</td><td class="kanan num">9.900.000</td><td class="kanan num">9.900.000</td><td class="kanan num">0</td><td><span class="badge b-success">Berlaku</span></td><td class="kanan"><a class="btn btn-sm btn-text">Lihat</a></td></tr>
+        </tbody>
+      </table>
+      <div class="tfoot"><span>1–8 dari 8 mutasi</span><span>Nominal dalam rupiah</span></div>
+    </div>
+    <div class="panel only-phone kartu-list">
+      <div class="k"><b>PT Sinar Contoh Datauji</b><b class="num">Rp 12.500.000</b><span class="sm muted num">8 Des 2026 · TRF-20261208-0192</span><span class="sm"><span class="badge b-warning">Menunggu persetujuan</span></span></div>
+      <div class="k"><b>PT Arunika Contoh Datauji</b><b class="num">Rp 8.250.000</b><span class="sm muted num">8 Des 2026 · sisa Rp 8.250.000</span><span class="sm" style="display:flex;justify-content:space-between;align-items:center"><span class="badge b-success">Berlaku</span><a class="btn btn-sm btn-secondary">Alokasikan</a></span></div>
+      <div class="k"><b>CV Teduh Contoh Datauji</b><b class="num">Rp 4.400.000</b><span class="sm muted num">7 Des 2026 · teralokasi penuh</span><span class="sm"><span class="badge b-success">Berlaku</span></span></div>
+      <div class="k"><b>PT Nusa Contoh Datauji</b><b class="num">Rp 3.300.000</b><span class="sm muted num">7 Des 2026 · TRF-20261207-0388</span><span class="sm"><span class="badge b-warning">Pembalik menunggu persetujuan</span></span></div>
+      <div class="k"><b>PT Bayu Contoh Datauji</b><b class="num">Rp 1.750.000</b><span class="sm muted num">6 Des 2026 · TRF-20261206-0233</span><span class="sm"><span class="badge b-danger">Ditolak</span></span></div>
+      <div class="k"><b>PT Lestari Contoh Datauji</b><b class="num">Rp 5.150.000</b><span class="sm muted num">5 Des 2026 · sisa Rp 150.000 (kelebihan bayar)</span><span class="sm"><span class="badge b-success">Berlaku</span></span></div>
+    </div>
+  </div></main>
+</div>
+</section>
+
+<script src="../bersama.js"></script>
+</body></html>

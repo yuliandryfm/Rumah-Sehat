@@ -21,6 +21,8 @@
 //! pengganti oleh Keuangan (`/backoffice/v1/corporate-invoices/*`).
 //! CR-051 P1 (US-1918): submodul `participant/` peserta perusahaan (`/v1/corporate/participants*`); CR-051 P3
 //! (US-1919): grup peserta di submodul yang sama (`/v1/corporate/participant-groups*`).
+//! Paket 2 Web Korporat (TD-500, KEPUTUSAN-1439): submodul `home/` kerangka member area HR (`/v1/corporate/me`) dan
+//! ringkasan Beranda (`/v1/corporate/home-summary`).
 
 mod admin_create;
 mod admin_create_http;
@@ -32,6 +34,7 @@ mod documents_http;
 mod domain;
 mod dto;
 mod error;
+mod home;
 mod http;
 mod order;
 mod participant;
@@ -72,6 +75,7 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
         .merge(order::router())
         .merge(participant::router())
         .merge(billing::corporate_router())
+        .merge(home::router())
 }
 
 /// Rute backoffice verifikasi perusahaan (`/backoffice/v1`, realm `admin`, sub-peran Verifikator).

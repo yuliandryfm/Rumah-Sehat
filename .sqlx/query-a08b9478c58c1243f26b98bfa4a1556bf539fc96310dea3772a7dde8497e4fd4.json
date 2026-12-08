@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_order_state SET status = $2, version = $3 WHERE corporate_order_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a08b9478c58c1243f26b98bfa4a1556bf539fc96310dea3772a7dde8497e4fd4"
+}

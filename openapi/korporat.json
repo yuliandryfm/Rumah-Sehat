@@ -880,6 +880,62 @@
         ]
       }
     },
+    "/v1/corporate/home-summary": {
+      "get": {
+        "tags": [
+          "corporate-home"
+        ],
+        "summary": "Ringkasan Beranda perusahaan Anda (KEPUTUSAN-1439): invoice belum lunas (jumlah, total, lewat jatuh tempo, jatuh\ntempo terdekat, dan paling banyak 5 invoice), pesanan per status, nilai pesanan tahun ini, peserta dan grup, serta\njumlah HR aktif. Hanya angka perusahaan Anda; tanpa hasil pemeriksaan atau data kesehatan.",
+        "operationId": "corporate_home_summary",
+        "responses": {
+          "200": {
+            "description": "Ringkasan Beranda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateHomeSummaryEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/invoices": {
       "get": {
         "tags": [
@@ -1112,6 +1168,62 @@
           },
           "500": {
             "description": "Galat internal, termasuk event E-12 gagal dicatat (tidak ada berkas).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/me": {
+      "get": {
+        "tags": [
+          "corporate-home"
+        ],
+        "summary": "Kerangka member area HR: nama badan usaha dan status perusahaan Anda (kartu perusahaan di navigasi samping) dan\nnama Anda (kepala halaman). Juga untuk perusahaan yang menunggu verifikasi atau ditolak. Tanpa email dan tanpa ID.",
+        "operationId": "corporate_me",
+        "responses": {
+          "200": {
+            "description": "Perusahaan dan HR pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateMeEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ditemukan (dihapus saat permintaan berjalan).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3633,6 +3745,267 @@
           }
         }
       },
+      "CorporateCompanyStatusDto": {
+        "type": "string",
+        "description": "Status perusahaan pemanggil. Perusahaan Nonaktif tidak pernah mendapat jawaban `200` (`401` `2004`).",
+        "enum": [
+          "pending_verification",
+          "active",
+          "rejected"
+        ]
+      },
+      "CorporateHomeHrTeamDto": {
+        "type": "object",
+        "description": "Tim HR perusahaan.",
+        "required": [
+          "active_count"
+        ],
+        "properties": {
+          "active_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "HR dengan keanggotaan dan akun aktif (tidak termasuk undangan yang belum diaktivasi).",
+            "example": 3,
+            "minimum": 0
+          }
+        }
+      },
+      "CorporateHomeInvoiceDto": {
+        "type": "object",
+        "description": "Satu invoice belum lunas (kartu \"Invoice perlu dibayar\").",
+        "required": [
+          "b2b_invoice_id",
+          "invoice_number",
+          "corporate_order_id",
+          "service_name",
+          "due_date",
+          "total_idr",
+          "status"
+        ],
+        "properties": {
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8058"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Jatuh tempo (WIB), berlaku sampai akhir hari itu.",
+            "example": "2026-12-20"
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "IV-261206-7K3QXP"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama paket di baris pertama invoice.",
+            "example": "MCU Dasar Karyawan"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateInvoiceStatusDto",
+            "description": "`issued` atau `overdue` (diturunkan dari jam server)."
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 3052500
+          }
+        }
+      },
+      "CorporateHomeOrderCountsDto": {
+        "type": "object",
+        "description": "Jumlah pesanan per status UP-80.",
+        "required": [
+          "awaiting_payment",
+          "paid_awaiting_schedule",
+          "scheduled",
+          "completed",
+          "cancelled"
+        ],
+        "properties": {
+          "awaiting_payment": {
+            "type": "integer",
+            "format": "int64",
+            "example": 3,
+            "minimum": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "format": "int64",
+            "example": 0,
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "format": "int64",
+            "example": 0,
+            "minimum": 0
+          },
+          "paid_awaiting_schedule": {
+            "type": "integer",
+            "format": "int64",
+            "example": 2,
+            "minimum": 0
+          },
+          "scheduled": {
+            "type": "integer",
+            "format": "int64",
+            "example": 4,
+            "minimum": 0
+          }
+        }
+      },
+      "CorporateHomeOrderValueDto": {
+        "type": "object",
+        "description": "Nilai pesanan tahun kalender berjalan (WIB).",
+        "required": [
+          "year",
+          "total_idr"
+        ],
+        "properties": {
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah total harga terkunci (termasuk PPN) pesanan yang dibuat tahun ini dan tidak dibatalkan.",
+            "example": 126500000,
+            "minimum": 0
+          },
+          "year": {
+            "type": "integer",
+            "format": "int32",
+            "example": 2026
+          }
+        }
+      },
+      "CorporateHomeParticipantsDto": {
+        "type": "object",
+        "description": "Peserta perusahaan.",
+        "required": [
+          "active_count",
+          "group_count"
+        ],
+        "properties": {
+          "active_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Peserta yang belum dihapus.",
+            "example": 142,
+            "minimum": 0
+          },
+          "group_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Grup peserta yang belum dihapus.",
+            "example": 8,
+            "minimum": 0
+          }
+        }
+      },
+      "CorporateHomeSummaryDto": {
+        "type": "object",
+        "description": "Ringkasan Beranda perusahaan Aktif.",
+        "required": [
+          "as_of_date",
+          "unpaid_invoices",
+          "orders",
+          "order_value_this_year",
+          "participants",
+          "hr_team"
+        ],
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal WIB saat ringkasan dihitung (dasar \"lewat jatuh tempo\" dan \"tahun ini\").",
+            "example": "2026-12-07"
+          },
+          "hr_team": {
+            "$ref": "#/components/schemas/CorporateHomeHrTeamDto"
+          },
+          "order_value_this_year": {
+            "$ref": "#/components/schemas/CorporateHomeOrderValueDto"
+          },
+          "orders": {
+            "$ref": "#/components/schemas/CorporateHomeOrderCountsDto"
+          },
+          "participants": {
+            "$ref": "#/components/schemas/CorporateHomeParticipantsDto"
+          },
+          "unpaid_invoices": {
+            "$ref": "#/components/schemas/CorporateHomeUnpaidInvoicesDto"
+          }
+        }
+      },
+      "CorporateHomeSummaryEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons ringkasan Beranda.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateHomeSummaryDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateHomeUnpaidInvoicesDto": {
+        "type": "object",
+        "description": "Invoice yang belum lunas (Terbit dan Lewat jatuh tempo).",
+        "required": [
+          "count",
+          "total_idr",
+          "overdue_count",
+          "items"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah invoice belum lunas.",
+            "example": 3,
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateHomeInvoiceDto"
+            },
+            "description": "Paling banyak 5 invoice, jatuh tempo terdekat dulu."
+          },
+          "nearest_due_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Jatuh tempo paling awal di antara invoice belum lunas; kosong bila tidak ada.",
+            "example": "2026-12-04"
+          },
+          "overdue_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Banyaknya yang sudah lewat jatuh tempo.",
+            "example": 1,
+            "minimum": 0
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah total invoice belum lunas dalam Rupiah (total tiap invoice; pembayaran sebagian belum dikurangkan).",
+            "example": 49950000,
+            "minimum": 0
+          }
+        }
+      },
       "CorporateInvoiceBankAccountDto": {
         "type": "object",
         "description": "Rekening tujuan pembayaran (salinan saat terbit, KEPUTUSAN-1323; arah dana menunggu PT-59/L-21).",
@@ -3992,6 +4365,70 @@
           "taxable",
           "exempt"
         ]
+      },
+      "CorporateMeCompanyDto": {
+        "type": "object",
+        "description": "Perusahaan pemanggil untuk kartu perusahaan di navigasi samping.",
+        "required": [
+          "legal_name",
+          "status"
+        ],
+        "properties": {
+          "legal_name": {
+            "type": "string",
+            "description": "Nama badan usaha.",
+            "example": "PT Sinar Contoh Nusantara"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateCompanyStatusDto"
+          }
+        }
+      },
+      "CorporateMeDto": {
+        "type": "object",
+        "description": "Kerangka member area HR: perusahaan dan HR pemanggil.",
+        "required": [
+          "company",
+          "hr"
+        ],
+        "properties": {
+          "company": {
+            "$ref": "#/components/schemas/CorporateMeCompanyDto"
+          },
+          "hr": {
+            "$ref": "#/components/schemas/CorporateMeHrDto"
+          }
+        }
+      },
+      "CorporateMeEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons kerangka member area HR.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateMeDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateMeHrDto": {
+        "type": "object",
+        "description": "HR pemanggil untuk identitas di kepala halaman.",
+        "properties": {
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama HR; kosong bila belum diisi (HR undangan).",
+            "example": "Rina Kartika"
+          }
+        }
       },
       "CorporateNameValueDto": {
         "type": "object",
@@ -6045,6 +6482,10 @@
     {
       "name": "corporate-hr",
       "description": "Anggota HR perusahaan (US-1904)"
+    },
+    {
+      "name": "corporate-home",
+      "description": "Kerangka member area HR dan ringkasan Beranda (TD-500, KEPUTUSAN-1439)"
     },
     {
       "name": "corporate-documents",

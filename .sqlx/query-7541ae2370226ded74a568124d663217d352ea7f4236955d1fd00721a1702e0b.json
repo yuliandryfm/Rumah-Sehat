@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_member SET deleted_at = now(), deleted_by = $2, delete_reason = 'uji_cabut' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7541ae2370226ded74a568124d663217d352ea7f4236955d1fd00721a1702e0b"
+}

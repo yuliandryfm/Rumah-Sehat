@@ -36,6 +36,23 @@ pub(super) async fn hr_accounts(
     .await
 }
 
+/// Nama tampilan akun HR `account_id` untuk kerangka member area HR (TD-500): hanya `full_name`, hanya akun
+/// `corporate_admin` realm `korporat` yang belum dihapus dan belum dianonimkan. `None` = akun tidak memenuhi; nama
+/// kosong (HR undangan yang belum mengisi nama) = `Some(None)`.
+pub(super) async fn hr_display_name(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<Option<String>>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT full_name FROM app.account \
+          WHERE id = $1 AND account_type = 'corporate_admin' AND idp_realm = 'korporat' \
+            AND deleted_at IS NULL AND anonymized_at IS NULL",
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
 /// Menonaktifkan akun HR. `false` bila akun bukan HR, sudah nonaktif, atau terhapus.
 pub(super) async fn deactivate_hr(
     conn: &mut PgConnection,

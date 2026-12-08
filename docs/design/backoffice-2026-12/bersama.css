@@ -1,0 +1,82 @@
+/*
+ * Dasar bersama mockup redesign backoffice (2026-12). BUKAN kode produksi. Dimuat SETELAH token asli
+ * web/packages/ui/src/tokens.css, jadi semua var(--c-*), var(--s*), var(--r-*) adalah nilai produksi. Warna baru yang
+ * diusulkan tiap arah ada di blok :root berkas HTML arahnya (awalan --c-bo1-* / --c-bo2-*) dan diperiksa
+ * ../kontras.mjs.
+ *
+ * Keluarga merek sama dengan web korporat (ed2d6c2): Instrument Sans untuk judul (berkas woff2 lokal yang sama),
+ * teal merek untuk tombol utama dan pilihan, badge dan chip berbentuk pil, panel bersudut membulat, kepala + navigasi
+ * samping. Perbedaannya ada di berkas arah masing-masing.
+ */
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("../../../web/korporat/src/app/fonts/InstrumentSans-wght.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+:root {
+  /* Render mockup di image Playwright: system-ui di kontainer jatuh ke font tanpa tebal (catatan sama di arah-A korporat). */
+  --f-sans: "Liberation Sans", Arial, system-ui, sans-serif;
+  --f-heading: "Instrument Sans", var(--f-sans);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body { color: var(--c-text-primary); font: var(--t-body-weight) var(--t-body-size) / var(--t-body-line) var(--f-sans); }
+h1, h2, h3 { font-family: var(--f-heading); margin: 0; }
+a { color: var(--c-primary-strong); text-decoration: none; }
+p { margin: 0; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--c-text-secondary); }
+.sm { font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); }
+.grow { flex: 1; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+svg.i-sm { width: 16px; height: 16px; }
+.screen { display: none; }
+.screen.on { display: block; }
+.only-phone { display: none; }
+
+/* Tombol: tinggi kontrol 40 (A9), cincin fokus token (A8). Bentuk sudut diatur per arah lewat --r-btn. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); min-height: var(--control-height); padding: var(--s2) var(--s4); border-radius: var(--r-btn, var(--r-full)); border: 1px solid transparent; font: 700 14px/20px var(--f-sans); cursor: pointer; white-space: nowrap; }
+.btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.btn-primary { background: var(--c-primary); color: var(--c-on-primary); }
+.btn-secondary { background: var(--c-bg-surface); color: var(--c-primary-strong); border-color: var(--c-primary-strong); }
+.btn-danger { background: var(--c-bg-surface); color: var(--c-danger); border-color: var(--c-danger); }
+.btn-text { background: transparent; color: var(--c-primary-strong); padding-inline: var(--s3); }
+.btn-sm { min-height: 32px; padding: 4px var(--s3); font-size: 13px; line-height: 18px; }
+.btn-blok { width: 100%; }
+
+/* Badge status (nada DG §5.6, pasangan K-sudah-lulus di tokens.css) */
+.badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px; border-radius: var(--r-full); font-size: 12px; line-height: 18px; font-weight: 700; white-space: nowrap; }
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.b-info { background: var(--c-mint); color: var(--c-primary-strong); }
+.b-success { background: var(--c-mint); color: var(--c-success); }
+.b-warning { background: var(--c-warning-bg); color: var(--c-warning); }
+.b-danger { background: var(--c-danger-bg); color: var(--c-danger); }
+.b-netral { background: var(--c-bg-neutral); color: var(--c-text-primary); }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: var(--r-full); font-size: 12px; line-height: 18px; font-weight: 600; white-space: nowrap; background: var(--c-bg-neutral); color: var(--c-text-primary); }
+
+/* Isian */
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label, .field .lbl { font-weight: 600; font-size: 13px; line-height: 18px; }
+.input { min-height: var(--control-height); border: 1px solid var(--c-border-control); border-radius: var(--r-input, var(--r-md)); background: var(--c-bg-surface); padding: 0 var(--s3); font: inherit; color: var(--c-text-primary); display: flex; align-items: center; gap: var(--s2); }
+.input .ph-teks { color: var(--c-text-secondary); }
+.input.fokus { box-shadow: var(--focus-ring); border-color: var(--c-primary-strong); }
+textarea.input { min-height: 72px; padding: var(--s2) var(--s3); resize: none; }
+
+/* Tabel data */
+table.dt { width: 100%; border-collapse: collapse; }
+.dt th { text-align: left; font-size: 12px; line-height: 16px; font-weight: 700; white-space: nowrap; }
+.dt td { vertical-align: middle; white-space: nowrap; }
+.dt .kanan { text-align: right; }
+.dt .t2 { display: block; font-weight: 400; font-size: 12px; line-height: 16px; color: var(--c-text-secondary); }
+.dt .ttl { font-weight: 700; }
+.dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px var(--s4); margin: 0; }
+.dl dt { color: var(--c-text-secondary); }
+.dl dd { margin: 0; font-weight: 600; }
+
+/* Gambar dokumen tiruan (bukan foto orang; latihan tata letak) */
+.dok { border: 1px solid var(--c-border-divider); border-radius: var(--r-lg); background: repeating-linear-gradient(135deg, var(--c-bg-neutral) 0 12px, var(--c-bg-surface) 12px 24px); display: grid; place-items: center; text-align: center; color: var(--c-text-primary); }
+.dok span { background: var(--c-bg-surface); padding: var(--s2) var(--s3); border-radius: var(--r-md); border: 1px solid var(--c-border-divider); font-size: 13px; line-height: 18px; }
+
+.note-mockup { font-size: 12px; line-height: 16px; color: var(--c-text-secondary); }

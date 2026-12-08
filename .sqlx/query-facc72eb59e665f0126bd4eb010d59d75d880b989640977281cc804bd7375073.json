@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n             (SELECT count(*) FROM app.corporate_participant\n               WHERE corporate_client_id = $1 AND deleted_at IS NULL)::bigint AS \"participants!\",\n             (SELECT count(*) FROM app.corporate_participant_group\n               WHERE corporate_client_id = $1 AND deleted_at IS NULL)::bigint AS \"groups!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "participants!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "groups!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "facc72eb59e665f0126bd4eb010d59d75d880b989640977281cc804bd7375073"
+}

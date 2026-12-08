@@ -6,8 +6,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { isiBeranda } from "../../lib/beranda/model.ts";
 import { KODE_CSRF_DITOLAK, type Gagal } from "../../lib/hr/klien.ts";
 import { buatKlienVerifikasi, type KlienVerifikasi, type Muatan } from "../../lib/verifikasi/klien.ts";
+import type { KlienBeranda } from "../../lib/beranda/klien.ts";
 import { GalatAkses } from "../hr/GalatAkses.tsx";
 import { Ilustrasi } from "../Ilustrasi.tsx";
+import { DasborBeranda } from "./DasborBeranda.tsx";
 
 const PESAN_BERANDA_UMUM = "Status perusahaan belum bisa ditampilkan. Muat ulang halaman atau coba lagi nanti.";
 
@@ -21,16 +23,20 @@ export interface BerandaProps {
   readonly csrfToken: string;
   /** Hanya untuk test. */
   readonly klien?: KlienVerifikasi;
+  /** Hanya untuk test: klien dasbor perusahaan Aktif. */
+  readonly klienBeranda?: KlienBeranda;
+  readonly sekarang?: () => Date;
   readonly arahkan?: (url: string) => void;
 }
 
 /**
- * Beranda HR (CR-039, Q32): satu hal, yaitu status perusahaan dan satu tombol langkah berikutnya (bukan dasbor
- * angka). Sumber data satu-satunya `GET /v1/corporate/documents` (status, kelengkapan dokumen; 409 `3112` =
- * Aktif). Rincian status, dokumen, dan koreksi data tetap di `/verifikasi`, dicapai dari tombol ini. Tidak pernah
- * menampilkan data kesehatan peserta (BR-143). Otorisasi tetap di API (ADR-012).
+ * Beranda HR. Keadaan perusahaan dibaca dari `GET /v1/corporate/documents` (status, kelengkapan dokumen; 409 `3112` =
+ * Aktif). Perusahaan Aktif mendapat dasbor ({@link DasborBeranda}, KEPUTUSAN-1439, menggantikan KEPUTUSAN-431/440 untuk
+ * perusahaan Aktif). Perusahaan yang belum Aktif tetap satu hal (CR-039, Q32, KEPUTUSAN-431): status perusahaan dan
+ * satu tombol langkah berikutnya; rincian status, dokumen, dan koreksi data di `/verifikasi`. Tidak pernah menampilkan
+ * data kesehatan peserta (BR-143). Otorisasi tetap di API (ADR-012).
  */
-export function Beranda({ csrfToken, klien, arahkan }: BerandaProps) {
+export function Beranda({ csrfToken, klien, klienBeranda, sekarang, arahkan }: BerandaProps) {
   const api = useMemo(() => klien ?? buatKlienVerifikasi(csrfToken), [klien, csrfToken]);
   const [muatan, setMuatan] = useState<Muatan | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
@@ -55,6 +61,17 @@ export function Beranda({ csrfToken, klien, arahkan }: BerandaProps) {
   // Hanya sesi berakhir/akun nonaktif (401) yang punya layar sendiri. 403 dan 409 dari endpoint ini tidak memakai
   // pesan halaman lain ("menu belum dapat dipakai", "dokumen tidak dapat diubah"): tampil sebagai galat Beranda.
   if (galat?.status === 401) return <GalatAkses galat={galat} {...(arahkan === undefined ? {} : { arahkan })} />;
+
+  if (muatan?.jenis === "aktif") {
+    return (
+      <DasborBeranda
+        csrfToken={csrfToken}
+        {...(klienBeranda === undefined ? {} : { klien: klienBeranda })}
+        {...(sekarang === undefined ? {} : { sekarang })}
+        {...(arahkan === undefined ? {} : { arahkan })}
+      />
+    );
+  }
 
   const isi = muatan === null ? null : isiBeranda(muatan);
   return (

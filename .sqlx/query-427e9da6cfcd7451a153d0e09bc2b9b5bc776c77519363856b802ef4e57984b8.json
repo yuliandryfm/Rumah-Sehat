@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_order (id, created_at, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count) VALUES ($1, now() - make_interval(days => $2), $3, $4, $5, $6, 'partner_site', 10)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "427e9da6cfcd7451a153d0e09bc2b9b5bc776c77519363856b802ef4e57984b8"
+}

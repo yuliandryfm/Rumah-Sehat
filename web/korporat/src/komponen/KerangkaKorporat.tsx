@@ -1,36 +1,33 @@
-import { Badge, BrandLogo, Icon, type BadgeTone } from "@rs/ui";
+import { BrandLogo, Icon } from "@rs/ui";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import type { KlienSaya } from "../lib/beranda/klien.ts";
 import type { KlienPemulihan } from "../lib/pemulihan/klien.ts";
 import { inisial } from "../lib/inisial.ts";
 import { MENU, type ItemMenu } from "../lib/navigasi.ts";
 import { FormKeluar } from "./FormKeluar.tsx";
 import { JejakHalaman, PenyediaJejak } from "./JejakHalaman.tsx";
+import { IdentitasKepala, KartuPerusahaanSamping, PenyediaSaya, type IdentitasHr, type KartuPerusahaanData } from "./KonteksSaya.tsx";
 import { NavSamping } from "./NavSamping.tsx";
 import { BannerPemulihan } from "./pemulihan/BannerPemulihan.tsx";
 
 /** Kaki sidebar: hasil peserta tidak pernah tampil di web korporat (ADR-027 konsekuensi, BRD BR-143; teks dari mockup yang disetujui). */
 export const CATATAN_PRIVASI = "Hasil pemeriksaan karyawan tidak pernah tampil di member area.";
 
-/** Identitas HR di kepala. Belum ada sumbernya (endpoint profil `[TIDAK DIKETAHUI]`, F1-T108, TD-500): tidak ditampilkan. */
-export interface IdentitasHr {
-  readonly nama: string;
-  /** Email sudah termasking dari server bila ditampilkan. */
-  readonly email?: string;
-}
+/** Identitas HR di kepala (TD-500): bawaan dari `GET /v1/corporate/me` lewat {@link PenyediaSaya}; prop hanya untuk test. */
+export type { IdentitasHr };
 
-/** Kartu perusahaan di navigasi samping. Belum ada sumber yang ringan untuk semua status (TD-500): tidak ditampilkan. */
-export interface KartuPerusahaan {
-  readonly nama: string;
-  readonly status: { readonly label: string; readonly tone: BadgeTone };
-}
+/** Kartu perusahaan di navigasi samping (TD-500): bawaan dari `GET /v1/corporate/me`; prop hanya untuk test. */
+export type KartuPerusahaan = KartuPerusahaanData;
 
 export interface KerangkaKorporatProps {
   readonly csrfToken: string;
   readonly menu?: readonly ItemMenu[];
-  /** Hanya tampil bila diisi; tidak pernah dikarang. */
+  /** Menggantikan data kerangka dari server (test); tanpa data, tidak tampil, tidak pernah dikarang. */
   readonly identitas?: IdentitasHr;
   readonly perusahaan?: KartuPerusahaan;
+  /** Hanya untuk test: klien data kerangka (`GET /v1/corporate/me`). */
+  readonly klienSaya?: KlienSaya;
   /** Hanya untuk test: klien banner pemulihan akses. */
   readonly klienPemulihan?: KlienPemulihan;
   readonly children: ReactNode;
@@ -44,10 +41,12 @@ export { inisial };
  * tautan ke Beranda; permintaan user 00:28 UTC), jejak halaman, identitas HR bila ada, dan "Keluar" sebagai tombol teks
  * (formulir POST dengan `csrf_token`); navigasi samping 248 px; satu kontainer isi maksimal 1200 px di `<main id="isi">`.
  * Watermark siluet logo TIDAK dipasang di sini: sekali di tata letak akar `app/layout.tsx` (kanan bawah latar setiap halaman). Kepala dan navigasi samping berlatar teal gelap merek (keputusan owner 2026-12-07 16:29 UTC).
- * Banner pemulihan akses (A32-T15 K-02) di atas isi pada semua halaman member area. Identitas HR dan kartu perusahaan hanya tampil bila datanya diberikan.
+ * Banner pemulihan akses (A32-T15 K-02) di atas isi pada semua halaman member area. Identitas HR dan kartu perusahaan dimuat
+ * sekali lewat BFF (`GET /v1/corporate/me`, TD-500) dan hanya tampil bila datanya ada.
  */
-export function KerangkaKorporat({ csrfToken, menu = MENU, identitas, perusahaan, klienPemulihan, children }: KerangkaKorporatProps) {
+export function KerangkaKorporat({ csrfToken, menu = MENU, identitas, perusahaan, klienSaya, klienPemulihan, children }: KerangkaKorporatProps) {
   return (
+    <PenyediaSaya csrfToken={csrfToken} {...(klienSaya === undefined ? {} : { klien: klienSaya })}>
     <PenyediaJejak>
       <div className="kp-app">
         <a className="kp-skip" href="#isi">
@@ -63,27 +62,11 @@ export function KerangkaKorporat({ csrfToken, menu = MENU, identitas, perusahaan
           </Link>
           <JejakHalaman />
           <span className="kp-grow" />
-          {identitas === undefined ? null : (
-            <div className="kp-pengguna">
-              <span className="kp-avatar" aria-hidden="true">
-                {inisial(identitas.nama)}
-              </span>
-              <span className="kp-pengguna__teks">
-                <span className="kp-pengguna__nama">{identitas.nama}</span>
-                {identitas.email === undefined ? null : <span className="kp-pengguna__email">{identitas.email}</span>}
-              </span>
-              <span className="kp-pemisah" aria-hidden="true" />
-            </div>
-          )}
+          <IdentitasKepala {...(identitas === undefined ? {} : { identitas })} />
           <FormKeluar csrfToken={csrfToken} />
         </header>
         <div className="kp-side">
-          {perusahaan === undefined ? null : (
-            <div className="kp-perusahaan">
-              <p className="kp-perusahaan__nama">{perusahaan.nama}</p>
-              <Badge tone={perusahaan.status.tone}>{perusahaan.status.label}</Badge>
-            </div>
-          )}
+          <KartuPerusahaanSamping {...(perusahaan === undefined ? {} : { perusahaan })} />
           <NavSamping menu={menu} />
           {/* Catatan privasi di kaki sidebar (mockup yang disetujui; ADR-027, BR-143). */}
           <p className="kp-side__catatan">
@@ -99,5 +82,6 @@ export function KerangkaKorporat({ csrfToken, menu = MENU, identitas, perusahaan
         </main>
       </div>
     </PenyediaJejak>
+    </PenyediaSaya>
   );
 }

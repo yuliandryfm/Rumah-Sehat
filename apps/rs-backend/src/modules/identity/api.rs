@@ -180,6 +180,23 @@ pub async fn active_corporate_hr_accounts(
         .map_err(|_| RecipientLookupFailed)
 }
 
+/// Nama tampilan HR `account_id` untuk kerangka member area HR (`GET /v1/corporate/me`, TD-500); hanya baca, tanpa
+/// email atau data lain. `Ok(None)` bila akun bukan HR realm `korporat`, terhapus, dianonimkan, atau namanya kosong (HR
+/// undangan yang belum mengisi nama). Keanggotaan dan status perusahaan sudah ditegakkan middleware pemanggil.
+pub async fn corporate_hr_display_name(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<Sensitive<String>>, RecipientLookupFailed> {
+    let name = super::corporate_hr_repo::hr_display_name(pool, account_id)
+        .await
+        .map_err(|_| RecipientLookupFailed)?;
+    Ok(name
+        .flatten()
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .map(Sensitive::new))
+}
+
 /// Akun HR korporat AKTIF dengan email ternormalisasi `email` untuk pengajuan pemulihan akses (A32-T13, ADR-032
 /// butir 7.3); hanya baca. `None` untuk email tak dikenal, akun belum/tidak aktif, terhapus, atau dianonimkan;
 /// pemanggil menjawab seragam untuk semua kasus itu.

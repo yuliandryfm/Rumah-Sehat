@@ -104,6 +104,19 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/members/{corporate_member_id}/deactivate",
         probe: Probe::Hr { body: None },
     },
+    // Paket 2 Web Korporat: kerangka member area HR (TD-500) dan ringkasan Beranda (KEPUTUSAN-1439). Tanpa parameter
+    // path dan tanpa isi; perusahaan selalu dari keanggotaan pemanggil dan query tidak diekstrak (ID perusahaan B yang
+    // diselipkan harness diabaikan). Angka per perusahaan dan perusahaan belum Aktif diuji di `corporate_home.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/me",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/home-summary",
+        probe: Probe::Hr { body: None },
+    },
     // F1-T107 sisa: undang HR lain. Perusahaan selalu dari keanggotaan pemanggil; isian ID perusahaan/keanggotaan
     // yang diselipkan harness ditolak (`deny_unknown_fields`, 422) tanpa efek pada perusahaan B.
     Case {

@@ -189,6 +189,56 @@ function Verifikasi() {
   );
 }
 
+export type JenisSeniLayanan = "mass_mcu" | "mass_vaccination" | "mass_lab";
+
+/**
+ * Seni kartu layanan dasbor Beranda (mockup arah B, bagian "Pesan layanan untuk karyawan"): papan periksa +
+ * stetoskop (MCU), perisai + jarum suntik (vaksinasi), tabung grafik (lab). Jalur disalin dari mockup; dekoratif.
+ */
+export function SeniLayanan({ jenis }: { readonly jenis: JenisSeniLayanan }) {
+  if (jenis === "mass_mcu") {
+    return (
+      <svg className="kp-seni-layanan" viewBox="0 0 112 84" aria-hidden="true" focusable="false">
+        <circle cx="70" cy="44" r="32" fill={W.putih} opacity=".6" />
+        <rect x="30" y="16" width="44" height="56" rx="8" fill={W.putih} />
+        <rect x="42" y="11" width="20" height="10" rx="4" fill={W.teal} />
+        <rect x="38" y="32" width="28" height="5" rx="2.5" fill={W.garis} />
+        <rect x="38" y="43" width="22" height="5" rx="2.5" fill={W.garis} />
+        <rect x="38" y="54" width="26" height="5" rx="2.5" fill={W.garis} />
+        <path d="M78 22v14a10 10 0 0 0 20 0V22" stroke={W.teal} strokeWidth="4" fill="none" strokeLinecap="round" />
+        <path d="M88 46v8a12 12 0 0 1-24 0" stroke={W.teal} strokeWidth="4" fill="none" strokeLinecap="round" />
+        <circle cx="64" cy="58" r="6" fill={W.koral} />
+      </svg>
+    );
+  }
+  if (jenis === "mass_vaccination") {
+    return (
+      <svg className="kp-seni-layanan" viewBox="0 0 112 84" aria-hidden="true" focusable="false">
+        <circle cx="56" cy="42" r="32" fill={W.putih} opacity=".6" />
+        <path d="M56 10 30 20v18c0 17 11 29 26 36 15-7 26-19 26-36V20z" fill={W.putih} />
+        <path d="m45 42 8 8 15-16" stroke={W.daun} strokeWidth="5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        <g transform="translate(84 18) rotate(45)">
+          <rect x="-5" y="0" width="10" height="34" rx="3" fill={W.teal} />
+          <rect x="-8" y="-4" width="16" height="5" rx="2" fill={W.tealTua} />
+          <rect x="-1.2" y="34" width="2.4" height="12" fill={W.abu} />
+        </g>
+      </svg>
+    );
+  }
+  return (
+    <svg className="kp-seni-layanan" viewBox="0 0 112 84" aria-hidden="true" focusable="false">
+      <circle cx="56" cy="44" r="32" fill={W.putih} opacity=".6" />
+      <rect x="30" y="14" width="14" height="56" rx="7" fill={W.putih} />
+      <rect x="30" y="44" width="14" height="26" rx="7" fill={W.koral} />
+      <rect x="50" y="20" width="14" height="50" rx="7" fill={W.putih} />
+      <rect x="50" y="38" width="14" height="32" rx="7" fill={W.daun} />
+      <rect x="70" y="10" width="14" height="60" rx="7" fill={W.putih} />
+      <rect x="70" y="50" width="14" height="20" rx="7" fill={W.jingga} />
+      <rect x="24" y="66" width="66" height="8" rx="4" fill={W.teal} />
+    </svg>
+  );
+}
+
 const ILUSTRASI: Record<JenisIlustrasi, () => React.JSX.Element> = {
   beranda: Beranda,
   peserta: Peserta,

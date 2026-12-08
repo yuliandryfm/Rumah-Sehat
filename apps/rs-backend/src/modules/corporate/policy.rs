@@ -67,6 +67,18 @@ pub(super) fn hr_participant_groups() -> Policy {
     Policy::corporate_hr()
 }
 
+/// Kerangka member area HR (`GET /v1/corporate/me`, TD-500): nama dan status perusahaan sendiri serta nama HR, juga
+/// untuk perusahaan Menunggu verifikasi atau Ditolak (US-1901 AC6: profil perusahaan sendiri). Nonaktif `401`.
+pub(super) fn hr_shell() -> Policy {
+    Policy::corporate_hr_any_verification_state()
+}
+
+/// Ringkasan Beranda (`GET /v1/corporate/home-summary`, KEPUTUSAN-1439): HR perusahaan **Aktif** (perusahaan Menunggu
+/// verifikasi atau Ditolak `403`, Nonaktif `401`).
+pub(super) fn hr_home() -> Policy {
+    Policy::corporate_hr()
+}
+
 /// Pembatalan invoice B2B dan invoice pengganti (`/backoffice/v1/corporate-invoices/*`, CR-047 Paket 5a): hanya
 /// Keuangan (`[USER]` 2026-12-06, KEPUTUSAN-1327). Sub-peran lain termasuk Super Admin `403`.
 pub(super) fn finance_invoices() -> Policy {

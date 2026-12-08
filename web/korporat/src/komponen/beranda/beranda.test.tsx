@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { galat } from "../../lib/hr/klien.ts";
 import { isiBeranda } from "../../lib/beranda/model.ts";
+import type { KlienBeranda } from "../../lib/beranda/klien.ts";
 import type { KlienVerifikasi, Muatan, Ringkasan } from "../../lib/verifikasi/klien.ts";
 import * as halaman from "../../app/(terautentikasi)/page.tsx";
 import { Beranda } from "./Beranda.tsx";
@@ -49,10 +50,16 @@ const KASUS: readonly (readonly [string, Muatan, string, string, string, string]
   ["dokumen belum lengkap", dokumen(ringkasan({ documents: DOK(true, false, false) })), "Lengkapi dokumen perusahaan", "Unggah dokumen", "/verifikasi", "Menunggu verifikasi"],
   ["menunggu verifikasi (dokumen lengkap)", dokumen(ringkasan({ complete: true, documents: DOK(true, true, true) })), "Dokumen sedang diperiksa", "Lihat status pemeriksaan", "/verifikasi", "Menunggu verifikasi"],
   ["ditolak", dokumen(ringkasan({ status: "rejected", complete: true, rejection_reason: "authority_proof_insufficient", documents: DOK(true, true, true) })), "Pengajuan perlu diperbaiki", "Perbaiki dan ajukan ulang", "/verifikasi", "Ditolak"],
-  ["aktif (3112)", { jenis: "aktif" }, "Perusahaan Anda sudah aktif", "Undang rekan HR", "/kelola-hr", "Aktif"],
 ];
 
-describe("Beranda: satu status dan SATU tombol langkah berikutnya", () => {
+/** Klien dasbor perusahaan Aktif yang tidak pernah selesai (dasbor dites di `dasbor.test.tsx`). */
+const DASBOR_MENGGANTUNG: KlienBeranda = {
+  saya: () => new Promise(() => undefined),
+  ringkasan: () => new Promise(() => undefined),
+  pesananTerbaru: () => new Promise(() => undefined),
+};
+
+describe("Beranda belum Aktif: satu status dan SATU tombol langkah berikutnya", () => {
   test.each(KASUS)("%s", async (_n, muatan, judul, tombol, href, status) => {
     render(<Beranda csrfToken="t" klien={klien(() => ok(muatan))} />);
     expect(await screen.findByRole("heading", { level: 2, name: judul })).toBeDefined();
@@ -80,11 +87,12 @@ describe("Beranda: satu status dan SATU tombol langkah berikutnya", () => {
     expect(document.body.textContent).not.toContain("company_data_mismatch");
   });
 
-  test("aktif: menu Peserta disebut sebagai teks (CR-051 P2), tetap satu tombol utama (KEPUTUSAN-431)", async () => {
-    render(<Beranda csrfToken="t" klien={klien(() => ok({ jenis: "aktif" }))} />);
-    expect(await screen.findByText("Data karyawan untuk pesanan dikelola di menu Peserta.")).toBeDefined();
+  test("aktif (3112) → dasbor KEPUTUSAN-1439 (menggantikan satu tombol KEPUTUSAN-431 untuk perusahaan Aktif)", async () => {
+    render(<Beranda csrfToken="t" klien={klien(() => ok({ jenis: "aktif" }))} klienBeranda={DASBOR_MENGGANTUNG} />);
+    expect(await screen.findByRole("link", { name: "Buat pesanan" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Kelola peserta" }).getAttribute("href")).toBe("/peserta");
+    expect(screen.queryByText("Perusahaan Anda sudah aktif")).toBeNull();
     expect(document.body.textContent).not.toContain("segera hadir");
-    expect(screen.queryByRole("link", { name: /Peserta/ })).toBeNull();
   });
 
   test("memuat: kerangka tampil, belum ada tombol aksi", () => {
@@ -111,12 +119,12 @@ describe("Beranda: galat", () => {
 
   test("503 → pesan bahasa biasa dengan 'Coba lagi', tanpa kode teknis dan tanpa tombol langkah", async () => {
     const muat = vi.fn<KlienVerifikasi["muat"]>().mockImplementationOnce(() => gagal(503)).mockImplementation(() => ok({ jenis: "aktif" }));
-    render(<Beranda csrfToken="t" klien={klien(muat)} />);
+    render(<Beranda csrfToken="t" klien={klien(muat)} klienBeranda={DASBOR_MENGGANTUNG} />);
     expect(await screen.findByText("Beranda belum bisa dimuat")).toBeDefined();
     expect(screen.getByRole("alert").textContent).toContain("Layanan sedang tidak tersedia");
     expect(screen.queryByRole("link")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Coba lagi" }));
-    expect(await screen.findByRole("heading", { level: 2, name: "Perusahaan Anda sudah aktif" })).toBeDefined();
+    expect(await screen.findByRole("link", { name: "Buat pesanan" })).toBeDefined();
   });
 });
 
@@ -151,8 +159,8 @@ describe("Beranda: status tak dikenal dan galat yang bukan milik Beranda", () =>
 describe("isiBeranda (model)", () => {
   test("tujuan tombol hanya halaman yang ada, dan label tiap keadaan berbeda", () => {
     const isi = KASUS.map(([, m]) => isiBeranda(m));
-    expect(new Set(isi.map((i) => i.tindakan.href))).toEqual(new Set(["/verifikasi", "/kelola-hr"]));
-    expect(new Set(isi.map((i) => i.kunci)).size).toBe(4);
+    expect(new Set(isi.map((i) => i.tindakan.href))).toEqual(new Set(["/verifikasi"]));
+    expect(new Set(isi.map((i) => i.kunci)).size).toBe(3);
   });
 });
 
