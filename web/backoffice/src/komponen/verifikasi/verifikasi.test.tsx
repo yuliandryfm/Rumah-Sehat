@@ -7,7 +7,26 @@ import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
 import { buatKlienVerifikasi, galat, type KlienVerifikasi } from "../../lib/verifikasi/klien.ts";
 import { formatWib, nikTermasking, type Detail, type ItemAntrean } from "../../lib/verifikasi/model.ts";
 import * as halaman from "../../app/(terautentikasi)/verifikasi/page.tsx";
+import { PenyediaAntrean, type KlienBeranda } from "../PenyediaAntrean.tsx";
 import { PanelVerifikasi } from "./PanelVerifikasi.tsx";
+
+/** Klien Beranda penghitung (TD-593): memastikan hitungan tab dimuat ulang setelah keputusan. */
+function klienHitung(ke: "identitas" | "persetujuan") {
+  const hitung = { n: 0 };
+  const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
+  const klien: KlienBeranda = {
+    identitas: () => (ke === "identitas" && (hitung.n += 1), ok({ items: [], hasMore: false })),
+    perusahaan: () => ok({ items: [], hasMore: false }),
+    pemulihan: () => ok({ items: [], hasMore: false }),
+    persetujuan: () => (ke === "persetujuan" && (hitung.n += 1), ok([])),
+    ringkasanMutasi: () => ok({ pending_count: 0, follow_up_count: 0, unallocated_idr: 0 }),
+    ringkasanAntrean: () => ok({ as_of: "2027-03-01T00:00:00Z", queues: [] }),
+    keputusan: () => ok({ total: 0, dates: [], daily_totals: [], series: [] }),
+    invoiceTerlambat: () => ok({ as_of_date: "2027-03-01", overdue_count: 0, overdue_total_idr: 0, items: [] }),
+  };
+  return { klien, hitung };
+}
+
 
 const NIK = "9900000000000003";
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
@@ -174,6 +193,38 @@ describe("keputusan", () => {
     expect(setujui).toHaveBeenCalledWith(ID);
     expect(await screen.findByText("Antrean kosong")).toBeTruthy();
     expect(document.body.textContent).not.toContain(NIK);
+  });
+
+  test("setujui memuat ulang hitungan tab (TD-593); gagal memutuskan tidak memuat ulang", async () => {
+    const { klien: kb, hitung } = klienHitung("identitas");
+    const render1 = (k: KlienVerifikasi) =>
+      render(
+        <PenyediaAntrean csrfToken="csrf" subPeran={["Verifikator"]} klien={kb}>
+          <PanelVerifikasi csrfToken="csrf" klien={k} />
+        </PenyediaAntrean>,
+      );
+    render1(klienUji({ setujui: () => gagal(409, RC.nikTerpakai) }));
+    fireEvent.click(await screen.findByRole("button", { name: /Periksa/ }));
+    await screen.findByTestId("nik-lengkap");
+    const awal = hitung.n;
+    fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
+    await screen.findByText("NIK sudah dipakai");
+    expect(hitung.n).toBe(awal);
+    cleanup();
+    const { klien: kb2, hitung: h2 } = klienHitung("identitas");
+    render(
+      <PenyediaAntrean csrfToken="csrf" subPeran={["Verifikator"]} klien={kb2}>
+        <PanelVerifikasi csrfToken="csrf" klien={klienUji()} />
+      </PenyediaAntrean>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Periksa/ }));
+    await screen.findByTestId("nik-lengkap");
+    const sebelum = h2.n;
+    fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
+    await screen.findByText("Pengajuan disetujui. Pasien diberi tahu.");
+    await waitFor(() => {
+      expect(h2.n).toBeGreaterThan(sebelum);
+    });
   });
 
   test("tolak tanpa alasan ditolak di klien; daftar alasan dari API", async () => {

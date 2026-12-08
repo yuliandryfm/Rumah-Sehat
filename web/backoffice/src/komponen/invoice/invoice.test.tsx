@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { buatKlienInvoice, galatInvoice, type HasilPengganti, type InvoiceKorporat, type KlienInvoice } from "../../lib/invoice/klien.ts";
-import { ALASAN_BATAL, dapatDiganti, labelStatusInvoice } from "../../lib/invoice/model.ts";
+import { ALASAN_BATAL, dapatDiganti, labelStatusInvoice, saringanStatusDariUrl } from "../../lib/invoice/model.ts";
 import { DaftarInvoiceKorporat } from "./DaftarInvoiceKorporat.tsx";
 
 beforeAll(() => {
@@ -95,6 +95,20 @@ describe("model dan klien invoice Keuangan", () => {
     ]);
   });
 
+  test("daftar dengan saringan status mengirim ?status (kartu Beranda Keuangan: overdue); nilai URL tak dikenal diabaikan", async () => {
+    const url: string[] = [];
+    const f = vi.fn((r: Request) => {
+      url.push(new URL(r.url).search);
+      return json(200, amplopDaftar([invoice()], { has_more: false }));
+    });
+    const k = buatKlienInvoice("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    await k.daftar(undefined, "overdue");
+    await k.daftar("cur", "overdue");
+    expect(url).toEqual(["?limit=20&status=overdue", "?limit=20&cursor=cur&status=overdue"]);
+    expect(["overdue", "issued", "paid", "cancelled"].map(saringanStatusDariUrl)).toEqual(["overdue", "issued", "paid", "cancelled"]);
+    expect([undefined, "", "OVERDUE", "semua", ["overdue", "paid"]].map(saringanStatusDariUrl)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
   test("negatif: 3125, 3005, 3124, 403 punya teks sendiri; galat jaringan 503", async () => {
     expect(galatInvoice(409, amplopGalat(RC.invoicePerusahaanDihapus)).pesan).toBe(
       "Perusahaan sudah dihapus sehingga invoice tidak dapat diganti. Invoice lama tetap berlaku.",
@@ -108,6 +122,22 @@ describe("model dan klien invoice Keuangan", () => {
 });
 
 describe("DaftarInvoiceKorporat", () => {
+  test("?status=overdue: daftar dimuat dengan saringan, penanda saringan dan tautan kembali ke semua status", async () => {
+    const daftar = vi.fn(() => Promise.resolve({ ok: true as const, data: { items: [invoice({ status: "overdue" })], hasMore: false, nextCursor: null } }));
+    render(<DaftarInvoiceKorporat csrfToken="c" status="overdue" klien={klien({ daftar })} />);
+    await screen.findByText(NOMOR);
+    expect(daftar).toHaveBeenCalledWith(undefined, "overdue");
+    const penanda = screen.getByRole("status");
+    expect(penanda.textContent).toContain("Lewat jatuh tempo");
+    expect(within(penanda).getByRole("link", { name: "Tampilkan semua status" }).getAttribute("href")).toBe("/invoice-korporat");
+  });
+
+  test("tanpa saringan: tidak ada penanda saringan", async () => {
+    render(<DaftarInvoiceKorporat csrfToken="c" klien={klien({ daftar: () => Promise.resolve({ ok: true as const, data: { items: [invoice()], hasMore: false, nextCursor: null } }) })} />);
+    await screen.findByText(NOMOR);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   test("daftar: nomor, perusahaan, paket, tanggal, total, status (termasuk Lewat jatuh tempo); aksi hanya untuk yang dapat diganti", async () => {
     const { container } = render(
       <DaftarInvoiceKorporat

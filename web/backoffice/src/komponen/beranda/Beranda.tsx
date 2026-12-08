@@ -116,11 +116,23 @@ function Sebaran({ bagian, total, adaLebih }: { bagian: readonly { label: string
   );
 }
 
-/** Kartu "Keputusan Anda, 7 hari" (menunggu API, opsi B): hanya dirender bila datanya ada. */
-export function KartuKeputusan({ data }: { data: KeputusanTujuhHari }) {
+/** Kartu "Keputusan Anda, 7 hari" (`me/decision-summary`): garis per hari WIB; `data` null = gagal dimuat (kartu lain tetap tampil). */
+export function KartuKeputusan({ data }: { data: KeputusanTujuhHari | null }) {
+  if (data === null) {
+    return (
+      <section className="bo-kartu" aria-label="Keputusan Anda, 7 hari">
+        <div className="bo-kartu__kepala">
+          <h2>Keputusan Anda, 7 hari</h2>
+        </div>
+        <p className="bo-kosong-beranda">Ringkasan keputusan belum dapat dimuat.</p>
+      </section>
+    );
+  }
   const maks = Math.max(1, ...data.perHari.map((h) => h.jumlah));
   const n = data.perHari.length;
-  const titik = data.perHari.map((h, i) => `${String(n <= 1 ? 0 : (i / (n - 1)) * 300)},${String(68 - (h.jumlah / maks) * 60)}`);
+  const koordinat = data.perHari.map((h, i) => ({ x: n <= 1 ? 150 : (i / (n - 1)) * 300, y: 66 - (h.jumlah / maks) * 56 }));
+  const garis = koordinat.map((k) => `${String(k.x)},${String(k.y)}`).join(" ");
+  const akhir = koordinat[koordinat.length - 1];
   return (
     <section className="bo-kartu" aria-label="Keputusan Anda, 7 hari">
       <div className="bo-kartu__kepala">
@@ -128,25 +140,94 @@ export function KartuKeputusan({ data }: { data: KeputusanTujuhHari }) {
         <span className="bo-grow" />
         <b className="bo-q__besar">{data.total}</b>
       </div>
+      {data.total === 0 ? <p className="bo-kosong-beranda">Belum ada keputusan dalam 7 hari terakhir.</p> : null}
       <div className="bo-tren">
-        <svg viewBox="0 0 300 72" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-          <polyline points={titik.join(" ")} />
-        </svg>
+        <div className="bo-tren__plot">
+          <svg viewBox="0 0 300 72" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            {n > 1 ? <polygon className="bo-tren__area" points={`0,72 ${garis} 300,72`} /> : null}
+            <polyline points={garis} />
+          </svg>
+          {akhir === undefined ? null : (
+            <span className="bo-tren__titik" aria-hidden="true" style={{ left: `${String((akhir.x / 300) * 100)}%`, top: `${String((akhir.y / 72) * 100)}%` }} />
+          )}
+        </div>
         <ul className="bo-tren__label">
           {data.perHari.map((h) => (
-            <li key={h.label}>
+            <li key={h.tanggal}>
               {h.label}
-              <span className="bo-sr">: {h.jumlah} keputusan</span>
+              <span className="bo-sr">
+                {" "}
+                {h.tanggal}: {h.jumlah} keputusan
+              </span>
             </li>
           ))}
         </ul>
       </div>
+      {data.rincian.length === 0 ? null : (
+        <ul className="bo-tren__rincian" aria-label="Rincian menurut jenis">
+          {data.rincian.map((r) => (
+            <li key={r.label}>
+              {r.label}
+              <b>{r.jumlah}</b>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
 
-/** Kartu Keuangan: ringkasan mutasi dari `bank-statement-summary`; sel invoice lewat jatuh tempo hanya bila ada data (opsi B). */
-export function KartuKeuangan({ mutasi, invoiceLewat }: { mutasi: NonNullable<DataAntrean["mutasi"]> | null; invoiceLewat?: InvoiceLewatJatuhTempo }) {
+/**
+ * Kartu "Invoice lewat jatuh tempo" (`overdue-invoice-summary`): jumlah, total, dan paling banyak 5 invoice terlama.
+ * Tautan "Lihat semua" hanya bila `href` ada (Keuangan); Super Admin melihat ringkasan tanpa tautan karena daftar invoice
+ * hanya untuk Keuangan (KEPUTUSAN-1584). `data` null = gagal dimuat.
+ */
+export function KartuInvoiceLewat({ data, href }: { data: InvoiceLewatJatuhTempo | null; href?: string }) {
+  return (
+    <section className="bo-kartu" aria-label="Invoice lewat jatuh tempo">
+      <div className="bo-kartu__kepala">
+        <h2>Invoice lewat jatuh tempo</h2>
+        <span className="bo-grow" />
+        {href === undefined ? null : (
+          <Link href={href} prefetch={false}>
+            Lihat semua
+            <Icon name="chevron_right" size={16} />
+          </Link>
+        )}
+      </div>
+      {data === null ? (
+        <p className="bo-kosong-beranda">Ringkasan invoice belum dapat dimuat.</p>
+      ) : data.jumlah === 0 ? (
+        <p className="bo-kosong-beranda">Tidak ada invoice yang lewat jatuh tempo.</p>
+      ) : (
+        <>
+          <p className="bo-inv__ringkas">
+            <b className="bo-nilai-warning">{data.jumlah}</b>
+            <span>invoice · total {formatRupiah(data.total)}</span>
+          </p>
+          <ul className="bo-inv__daftar">
+            {data.items.map((i) => (
+              <li key={i.id}>
+                <span>
+                  <b>{i.nomor}</b>
+                  <small>{i.perusahaan}</small>
+                </span>
+                <span>
+                  <b>{formatRupiah(i.total)}</b>
+                  <small>{i.hariLewat} hari lewat</small>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {data.jumlah > data.items.length ? <p className="bo-inv__lanjut">Menampilkan {data.items.length} yang paling lama lewat.</p> : null}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Kartu Keuangan: ringkasan mutasi dari `bank-statement-summary`. */
+export function KartuKeuangan({ mutasi }: { mutasi: NonNullable<DataAntrean["mutasi"]> | null }) {
   return (
     <section className="bo-kartu" aria-label="Keuangan">
       <div className="bo-kartu__kepala">
@@ -173,30 +254,27 @@ export function KartuKeuangan({ mutasi, invoiceLewat }: { mutasi: NonNullable<Da
             <dt>Sisa belum dialokasikan</dt>
             <dd>{formatRupiah(mutasi.unallocated_idr)}</dd>
           </div>
-          {invoiceLewat === undefined ? null : (
-            <div>
-              <dt>Invoice lewat jatuh tempo</dt>
-              <dd>{invoiceLewat.jumlah}</dd>
-            </div>
-          )}
         </dl>
       )}
     </section>
   );
 }
 
-/** Lama tunggu terpanjang di halaman yang dimuat (tanpa mengandalkan urutan API). */
-function terlama(items: readonly { readonly waktu: string }[], kini: number): string | null {
+/**
+ * Lama tunggu terpanjang: dari `tertua` (`work-queue-summary`, mencakup seluruh antrean) bila ada; selain itu dari
+ * halaman yang dimuat (batas bawah, tanpa mengandalkan urutan API).
+ */
+function terlama(items: readonly { readonly waktu: string }[], kini: number, tertua?: string | null): string | null {
+  if (tertua !== undefined) return tertua === null ? null : formatLama(menitSejak(tertua, kini));
   if (items.length === 0) return null;
   return formatLama(Math.max(...items.map((i) => menitSejak(i.waktu, kini))));
 }
 
 /**
- * Beranda staf (CR-055, opsi A untuk paket 1; owner kemudian memilih opsi B, backend menyusul): kepala dengan salam,
- * email, sub-peran, dan batang sebaran "N pekerjaan menunggu Anda"; kartu per antrean yang berlaku untuk sub-peran;
- * kartu Keuangan. Semua angka dari endpoint yang sudah ada lewat kerangka (PenyediaAntrean). Total di atas 20 tampil
- * "20+" sampai API total tersedia. Kartu "Invoice lewat jatuh tempo" dan "Keputusan Anda 7 hari" hanya muncul bila
- * datanya ada (belum ada endpoint; tidak dipanggil).
+ * Beranda staf (CR-055, opsi B KEPUTUSAN-1577/1584): kepala dengan salam, email, sub-peran, dan batang sebaran "N
+ * pekerjaan menunggu Anda"; kartu per antrean yang berlaku untuk sub-peran (jumlah persis dan tertua menunggu dari
+ * `work-queue-summary`; "N+" hanya bila ringkasan gagal); kartu Keuangan, "Invoice lewat jatuh tempo", dan "Keputusan
+ * Anda, 7 hari". Semua angka lewat kerangka (PenyediaAntrean); galat satu kartu tidak menjatuhkan Beranda.
  */
 export function Beranda({ sekarang }: { sekarang?: () => number }) {
   const { data, email, subPeran, memuat, muatUlang } = useAntrean();
@@ -221,7 +299,7 @@ export function Beranda({ sekarang }: { sekarang?: () => number }) {
     const items = r?.items ?? [];
     const ktp = items.filter((i) => i.document_type === "ktp").length;
     const kk = items.filter((i) => i.document_type === "kk").length;
-    const lama = terlama(items.map((i) => ({ waktu: i.submitted_at })), t);
+    const lama = terlama(items.map((i) => ({ waktu: i.submitted_at })), t, r?.tertua);
     if (r !== null) {
       bagian.push({ label: "Verifikasi identitas", nilai: nilaiJumlah(r), tampil: labelJumlah(r), kelas: "bo-w1" });
       adaLebih ||= r.hasMore && r.total === undefined;
@@ -237,7 +315,7 @@ export function Beranda({ sekarang }: { sekarang?: () => number }) {
           lama === null ? undefined : (
             <>
               Terlama <b>{lama}</b>
-              {r?.hasMore === true ? null : ` · KTP ${String(ktp)} · KK ${String(kk)}`}
+              {r !== null && (r.hasMore || (r.total ?? 0) > items.length) ? null : ` · KTP ${String(ktp)} · KK ${String(kk)}`}
             </>
           )
         }
@@ -250,7 +328,7 @@ export function Beranda({ sekarang }: { sekarang?: () => number }) {
   if (data.perusahaan !== undefined) {
     const r = data.perusahaan;
     const items = r?.items ?? [];
-    const lama = terlama(items.map((i) => ({ waktu: i.submitted_at })), t);
+    const lama = terlama(items.map((i) => ({ waktu: i.submitted_at })), t, r?.tertua);
     if (r !== null) {
       bagian.push({ label: "Verifikasi perusahaan", nilai: nilaiJumlah(r), tampil: labelJumlah(r), kelas: "bo-w2" });
       adaLebih ||= r.hasMore && r.total === undefined;
@@ -261,7 +339,7 @@ export function Beranda({ sekarang }: { sekarang?: () => number }) {
         judul="Verifikasi perusahaan"
         ikon="domain"
         angka={r === null ? null : labelJumlah(r)}
-        satuan="menunggu"
+        satuan="siap diverifikasi"
         keterangan={lama === null ? undefined : <>Terlama <b>{lama}</b></>}
         baris={items.slice(0, 3).map((i) => ({ kunci: i.corporate_client_id, nama: i.legal_name, nilai: formatLama(menitSejak(i.submitted_at, t)) }))}
         href="/verifikasi-perusahaan"
@@ -272,7 +350,7 @@ export function Beranda({ sekarang }: { sekarang?: () => number }) {
   if (data.pemulihan !== undefined) {
     const r = data.pemulihan;
     const items = r?.items ?? [];
-    const lama = terlama(items.map((i) => ({ waktu: i.created_at })), t);
+    const lama = terlama(items.map((i) => ({ waktu: i.created_at })), t, r?.tertua);
     if (r !== null) {
       bagian.push({ label: "Pemulihan akses HR", nilai: nilaiJumlah(r), tampil: labelJumlah(r), kelas: "bo-w3" });
       adaLebih ||= r.hasMore && r.total === undefined;
@@ -303,20 +381,33 @@ export function Beranda({ sekarang }: { sekarang?: () => number }) {
   }
   if (data.persetujuan !== undefined) {
     const r = data.persetujuan;
+    const ringkas = data.persetujuanRingkas;
+    const jumlah = ringkas?.total ?? r?.length ?? null;
     const milikSaya = r?.filter((i) => i.requested_by_me).length ?? 0;
-    if (r !== null) bagian.push({ label: "Persetujuan Keuangan", nilai: r.length, tampil: String(r.length), kelas: "bo-w4" });
+    const lama = ringkas === undefined ? null : terlama([], t, ringkas.tertua);
+    if (jumlah !== null) bagian.push({ label: "Persetujuan Keuangan", nilai: jumlah, tampil: String(jumlah), kelas: "bo-w4" });
     kartu.push(
       <KartuAntrean
         key="persetujuan"
         judul="Persetujuan Keuangan"
         ikon="shield"
         nada="teal"
-        angka={r === null ? null : String(r.length)}
+        angka={jumlah === null ? null : String(jumlah)}
         satuan="menunggu"
         keterangan={
-          r === null || r.length === 0 ? undefined : (
+          jumlah === null || jumlah === 0 ? undefined : (
             <>
-              <b>{milikSaya}</b> diajukan oleh Anda (diputuskan staf lain)
+              {lama === null ? null : (
+                <>
+                  Terlama <b>{lama}</b>
+                  {r === null ? null : " · "}
+                </>
+              )}
+              {r === null ? null : (
+                <>
+                  <b>{milikSaya}</b> diajukan oleh Anda (diputuskan staf lain)
+                </>
+              )}
             </>
           )
         }
@@ -332,8 +423,14 @@ export function Beranda({ sekarang }: { sekarang?: () => number }) {
   }
 
   const total = bagian.reduce((s, b) => s + b.nilai, 0);
-  const adaKeuangan = data.mutasi !== undefined || data.invoiceLewat !== undefined;
-  const adaBaris2 = adaKeuangan || data.keputusan !== undefined;
+  const baris2: ReactNode[] = [];
+  if (data.mutasi !== undefined) baris2.push(<KartuKeuangan key="keuangan" mutasi={data.mutasi} />);
+  if (data.invoiceLewat !== undefined) {
+    // Daftar invoice hanya untuk Keuangan (KEPUTUSAN-1584): Super Admin melihat ringkasan tanpa tautan.
+    baris2.push(<KartuInvoiceLewat key="invoice" data={data.invoiceLewat} {...(subPeran.includes("Keuangan") ? { href: "/invoice-korporat?status=overdue" } : {})} />);
+  }
+  if (data.keputusan !== undefined) baris2.push(<KartuKeputusan key="keputusan" data={data.keputusan} />);
+  const kelasBaris2 = baris2.length >= 3 ? "bo-baris-2 bo-baris-2--tiga" : baris2.length === 2 ? "bo-baris-2" : "bo-baris-2 bo-baris-2--tunggal";
 
   return (
     <Halaman
@@ -375,12 +472,7 @@ export function Beranda({ sekarang }: { sekarang?: () => number }) {
       ) : (
         <div className="bo-antrean-grid">{kartu}</div>
       )}
-      {adaBaris2 ? (
-        <div className={adaKeuangan && data.keputusan !== undefined ? "bo-baris-2" : "bo-baris-2 bo-baris-2--tunggal"}>
-          {adaKeuangan ? <KartuKeuangan mutasi={data.mutasi ?? null} {...(data.invoiceLewat === undefined ? {} : { invoiceLewat: data.invoiceLewat })} /> : null}
-          {data.keputusan === undefined ? null : <KartuKeputusan data={data.keputusan} />}
-        </div>
-      ) : null}
+      {baris2.length === 0 ? null : <div className={kelasBaris2}>{baris2}</div>}
     </Halaman>
   );
 }

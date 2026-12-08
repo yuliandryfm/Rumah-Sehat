@@ -59,7 +59,7 @@ export function KerangkaBackoffice({ profil, csrfToken, daftarMenu, klienAntrean
               <Icon name="search" size={16} />
             </span>
             {profil === null ? null : (
-              <span className="bo-pengguna">
+              <span className="bo-pengguna" title={`${profil.email}, ${profil.subPeran.join(", ")}`}>
                 <span className="bo-avatar" aria-hidden="true">
                   {inisialEmail(profil.email)}
                 </span>

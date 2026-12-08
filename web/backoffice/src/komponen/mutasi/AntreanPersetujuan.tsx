@@ -9,6 +9,7 @@ import { ALASAN_TOLAK, labelAlasan, type KodeTolak } from "../../lib/mutasi/mode
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { PilihAlasan } from "./bersama.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { useAntrean } from "../PenyediaAntrean.tsx";
 
 export interface AntreanPersetujuanProps {
   readonly csrfToken: string;
@@ -34,6 +35,7 @@ function ringkas(i: ItemPersetujuan): string {
  */
 export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps) {
   const api = useMemo(() => klien ?? buatKlienMutasi(csrfToken), [klien, csrfToken]);
+  const { muatUlang: muatUlangHitungan } = useAntrean();
   const [item, setItem] = useState<readonly ItemPersetujuan[] | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [aktif, setAktif] = useState<string | null>(null);
@@ -111,6 +113,7 @@ export function AntreanPersetujuan({ csrfToken, klien }: AntreanPersetujuanProps
     }
     setInfo(pesan);
     setAktif(null);
+    muatUlangHitungan();
     await muat();
   };
 

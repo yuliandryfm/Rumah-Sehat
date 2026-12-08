@@ -6,7 +6,7 @@ import { labelJumlah } from "../lib/beranda/ringkas.ts";
 import type { ItemNav } from "../lib/navigasi.ts";
 import { useAntrean, type DataAntrean } from "./PenyediaAntrean.tsx";
 
-/** Angka di tab: hanya antrean yang angkanya sudah tersedia dari API yang ada; 0 atau gagal = tanpa angka. */
+/** Angka di tab: jumlah persis bila ringkasan tersedia, selain itu batas bawah dari daftar; 0 atau gagal = tanpa angka. */
 export function jumlahTab(href: string, d: DataAntrean): string | null {
   const dari = (r: { readonly items: readonly unknown[]; readonly hasMore: boolean; readonly total?: number } | null | undefined) =>
     r === null || r === undefined || (r.items.length === 0 && r.total === undefined) || r.total === 0 ? null : labelJumlah(r);
@@ -18,6 +18,7 @@ export function jumlahTab(href: string, d: DataAntrean): string | null {
     case "/pemulihan-akses":
       return dari(d.pemulihan);
     case "/persetujuan-keuangan":
+      if (d.persetujuanRingkas !== undefined) return d.persetujuanRingkas.total === 0 ? null : String(d.persetujuanRingkas.total);
       return d.persetujuan === null || d.persetujuan === undefined || d.persetujuan.length === 0 ? null : String(d.persetujuan.length);
     default:
       return null;

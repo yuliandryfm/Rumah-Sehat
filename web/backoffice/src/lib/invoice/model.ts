@@ -1,5 +1,5 @@
 import type { BadgeTone } from "@rs/ui";
-import type { AlasanBatal } from "./klien.ts";
+import type { AlasanBatal, SaringanStatusInvoice } from "./klien.ts";
 
 /**
  * Status invoice persis UP-80 (US-1909): Terbit, Lunas, Lewat jatuh tempo, Dibatalkan. Nada sama dengan web korporat
@@ -14,6 +14,11 @@ const LABEL_STATUS: Record<string, { readonly label: string; readonly tone: Badg
 
 export function labelStatusInvoice(status: string): { readonly label: string; readonly tone: BadgeTone } {
   return LABEL_STATUS[status] ?? { label: "Status belum diketahui", tone: "neutral" };
+}
+
+/** Nilai `?status` dari URL yang dikenal; selain itu `undefined` (semua status, tidak menebak). */
+export function saringanStatusDariUrl(nilai: string | string[] | undefined): SaringanStatusInvoice | undefined {
+  return nilai === "issued" || nilai === "paid" || nilai === "overdue" || nilai === "cancelled" ? nilai : undefined;
 }
 
 /** Hanya Terbit dan Lewat jatuh tempo yang dapat dibatalkan + diganti (server tetap memutuskan, `3005`). */

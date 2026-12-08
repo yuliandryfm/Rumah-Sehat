@@ -21,6 +21,7 @@ import {
   type ItemAntrean,
 } from "../../lib/verifikasi/model.ts";
 import { DataDiperbarui, Halaman, UbinKaca } from "../Halaman.tsx";
+import { useAntrean } from "../PenyediaAntrean.tsx";
 import { LayarTanpaAksesVerifikator } from "./LayarTanpaAksesVerifikator.tsx";
 
 export interface PanelVerifikasiProps {
@@ -79,6 +80,7 @@ function FotoDokumenView({ foto, jenis, onKedaluwarsa }: { foto: FotoDokumen; je
 /** Layar antrean verifikasi identitas (wireframe C02, US-201): daftar terlama dulu dan panel detail. */
 export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
   const api = useMemo(() => klien ?? buatKlienVerifikasi(csrfToken), [klien, csrfToken]);
+  const { muatUlang: muatUlangHitungan } = useAntrean();
   const [item, setItem] = useState<readonly ItemAntrean[] | null>(null);
   const [berikut, setBerikut] = useState<string | null>(null);
   const [alasan, setAlasan] = useState<readonly AlasanTolak[]>([]);
@@ -184,6 +186,7 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
     }
     tutupPanel();
     setInfo("Pengajuan disetujui. Pasien diberi tahu.");
+    muatUlangHitungan();
     await muat();
   };
 
@@ -207,6 +210,7 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
     }
     tutupPanel();
     setInfo("Pengajuan ditolak. Alasan tampil ke pasien dan pasien dapat mengunggah ulang.");
+    muatUlangHitungan();
     await muat();
   };
 

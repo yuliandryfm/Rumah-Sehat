@@ -1,15 +1,18 @@
+import type { InvoiceTerlambatApi, KeputusanApi } from "./klien.ts";
+
 /**
- * Perhitungan tampilan Beranda staf dan angka di tab (CR-055, arah 4 hijau). Murni: tanpa panggilan API. Sumber angka
- * hanya endpoint yang sudah ada (halaman pertama antrean, `limit` 20, `has_more`, tanpa total; daftar Persetujuan
- * Keuangan; ringkasan mutasi). Total pasti dan kartu "Invoice lewat jatuh tempo" / "Keputusan Anda 7 hari" menunggu API
- * (owner memilih opsi B, Telegram 2026-12-08 07:53 UTC); bentuknya sudah disiapkan di sini sebagai data opsional.
+ * Perhitungan tampilan Beranda staf dan angka di tab (CR-055, arah 4 hijau). Murni: tanpa panggilan API. Jumlah persis
+ * dan tertua menunggu dari `work-queue-summary` (opsi B, KEPUTUSAN-1577/1584); bila ringkasan gagal, angka kembali ke
+ * halaman pertama antrean (`limit` 20, `has_more`) sebagai batas bawah "N+".
  */
 
-/** Ringkasan satu antrean. `total` diisi hanya bila API memberi total pasti (belum ada; opsi B). */
+/** Ringkasan satu antrean. `total` dan `tertua` diisi hanya bila `work-queue-summary` berhasil. */
 export interface RingkasAntrean<T> {
   readonly items: readonly T[];
   readonly hasMore: boolean;
   readonly total?: number;
+  /** Waktu item terlama mulai menunggu (ISO); `null` = antrean kosong; tidak ada = ringkasan tidak tersedia. */
+  readonly tertua?: string | null;
 }
 
 /**
@@ -76,15 +79,63 @@ export function inisialEmail(email: string): string {
   return hasil === "" ? "?" : hasil;
 }
 
-/**
- * Data kartu yang menunggu API (opsi B). Kartu hanya tampil bila datanya ada; tanpa data tidak ada kotak kosong dan
- * tidak ada angka karangan. Penyambungannya ke endpoint dilakukan setelah kontrak API terbit.
- */
+const HARI_PENDEK = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"] as const;
+
+/** Nama hari pendek ("Rab") dari tanggal kalender WIB `YYYY-MM-DD` (tanpa zona waktu peramban). */
+export function labelHariPendek(tanggal: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(tanggal);
+  if (m === null) return "";
+  const hari = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay();
+  return HARI_PENDEK[hari] ?? "";
+}
+
+/** Invoice B2B lewat jatuh tempo (`overdue-invoice-summary`): jumlah, total, dan paling banyak 5 invoice terlama. */
 export interface InvoiceLewatJatuhTempo {
   readonly jumlah: number;
+  readonly total: number;
+  readonly items: readonly {
+    readonly id: string;
+    readonly nomor: string;
+    readonly perusahaan: string;
+    readonly hariLewat: number;
+    readonly total: number;
+  }[];
 }
+
+export function invoiceDariApi(d: InvoiceTerlambatApi): InvoiceLewatJatuhTempo {
+  return {
+    jumlah: d.overdue_count,
+    total: d.overdue_total_idr,
+    items: d.items.slice(0, 5).map((i) => ({
+      id: i.b2b_invoice_id,
+      nomor: i.invoice_number,
+      perusahaan: i.company_legal_name,
+      hariLewat: i.days_overdue,
+      total: i.total_idr,
+    })),
+  };
+}
+
+/** Keputusan pemanggil 7 hari. */
 export interface KeputusanTujuhHari {
   readonly total: number;
-  /** Tujuh hari, terlama dulu: label hari pendek ("Rab") dan jumlah keputusan. */
-  readonly perHari: readonly { readonly label: string; readonly jumlah: number }[];
+  /** Tujuh hari WIB, terlama dulu: label hari pendek ("Rab"), tanggal, dan jumlah keputusan. */
+  readonly perHari: readonly { readonly tanggal: string; readonly label: string; readonly jumlah: number }[];
+  /** Jumlah 7 hari per jenis keputusan yang berlaku untuk sub-peran (urutan API). */
+  readonly rincian: readonly { readonly label: string; readonly jumlah: number }[];
+}
+
+const LABEL_KEPUTUSAN: Readonly<Record<string, string>> = {
+  identity_verification: "Verifikasi identitas",
+  corporate_verification: "Verifikasi perusahaan",
+  corporate_access_recovery: "Pemulihan akses HR",
+  finance_approval: "Persetujuan Keuangan",
+};
+
+export function keputusanDariApi(d: KeputusanApi): KeputusanTujuhHari {
+  return {
+    total: d.total,
+    perHari: d.dates.map((t, i) => ({ tanggal: t, label: labelHariPendek(t), jumlah: d.daily_totals[i] ?? 0 })),
+    rincian: d.series.map((x) => ({ label: LABEL_KEPUTUSAN[x.decision_type] ?? x.decision_type, jumlah: x.total })),
+  };
 }

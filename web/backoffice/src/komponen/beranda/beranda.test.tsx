@@ -1,11 +1,12 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { formatLama, inisialEmail, labelJumlah, menitSejak, nilaiJumlah, persenUmur, salam } from "../../lib/beranda/ringkas.ts";
+import { buatKlienRingkasanBeranda } from "../../lib/beranda/klien.ts";
+import { formatLama, inisialEmail, invoiceDariApi, keputusanDariApi, labelHariPendek, labelJumlah, menitSejak, nilaiJumlah, persenUmur, salam } from "../../lib/beranda/ringkas.ts";
 import { jumlahTab } from "../NavTab.tsx";
-import { muatData, PenyediaAntrean, type DataAntrean, type KlienBeranda } from "../PenyediaAntrean.tsx";
-import { Beranda, KartuKeputusan, KartuKeuangan } from "./Beranda.tsx";
+import { muatData, PenyediaAntrean, useAntrean, type DataAntrean, type KlienBeranda } from "../PenyediaAntrean.tsx";
+import { Beranda, KartuKeputusan } from "./Beranda.tsx";
 
-// trace: CR-055 paket 1 (Beranda staf dari endpoint yang sudah ada; opsi B owner 2026-12-08 07:53 UTC menyusul)
+// trace: CR-055 (Beranda staf; opsi B KEPUTUSAN-1577/1584: work-queue-summary, me/decision-summary, overdue-invoice-summary)
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 
@@ -30,6 +31,26 @@ const persetujuan = [
   { id: "fa-2", bank_reference: "MLN-UJI-002", amount_idr: 1_000_000, status: "reversal_pending", requested_by_me: false },
 ] as never[];
 
+const RINGKASAN_KOSONG = { as_of: "2027-03-01T07:20:00Z", queues: [] };
+const KEPUTUSAN_API = {
+  total: 21,
+  dates: ["2027-02-23", "2027-02-24", "2027-02-25", "2027-02-26", "2027-02-27", "2027-02-28", "2027-03-01"],
+  daily_totals: [0, 3, 5, 2, 0, 0, 11],
+  series: [
+    { decision_type: "identity_verification", daily_counts: [0, 3, 5, 2, 0, 0, 5], total: 15 },
+    { decision_type: "corporate_verification", daily_counts: [0, 0, 0, 0, 0, 0, 6], total: 6 },
+  ],
+};
+const INVOICE_API = {
+  as_of_date: "2027-03-01",
+  overdue_count: 7,
+  overdue_total_idr: 8_540_000,
+  items: [
+    { b2b_invoice_id: "inv-1", invoice_number: "IV-UJI-0001", company_legal_name: "PT Contoh Sintetis", days_overdue: 12, due_date: "2027-02-17", total_idr: 1_221_000 },
+    { b2b_invoice_id: "inv-2", invoice_number: "IV-UJI-0002", company_legal_name: "CV Uji Nusantara", days_overdue: 3, due_date: "2027-02-26", total_idr: 2_000_000 },
+  ],
+};
+
 function klien(o: Partial<KlienBeranda> = {}): KlienBeranda & { panggil: string[] } {
   const panggil: string[] = [];
   const catat =
@@ -45,6 +66,9 @@ function klien(o: Partial<KlienBeranda> = {}): KlienBeranda & { panggil: string[
     pemulihan: catat("pemulihan", o.pemulihan ?? (() => ok({ items: [], hasMore: false }))),
     persetujuan: catat("persetujuan", o.persetujuan ?? (() => ok(persetujuan))),
     ringkasanMutasi: catat("ringkasanMutasi", o.ringkasanMutasi ?? (() => ok({ pending_count: 3, follow_up_count: 1, unallocated_idr: 500_000 }))),
+    ringkasanAntrean: catat("ringkasanAntrean", o.ringkasanAntrean ?? (() => ok(RINGKASAN_KOSONG as never))),
+    keputusan: catat("keputusan", o.keputusan ?? (() => ok(KEPUTUSAN_API as never))),
+    invoiceTerlambat: catat("invoiceTerlambat", o.invoiceTerlambat ?? (() => ok(INVOICE_API as never))),
   };
 }
 
@@ -97,44 +121,83 @@ describe("jumlahTab", () => {
     expect(jumlahTab("/mutasi-bank", d)).toBeNull();
     expect(jumlahTab("/verifikasi", { dimuatPada: null })).toBeNull();
     expect(jumlahTab("/verifikasi", { identitas: { items: identitas(20), hasMore: true, total: 31 }, dimuatPada: 1 })).toBe("31");
+    expect(jumlahTab("/persetujuan-keuangan", { persetujuan, persetujuanRingkas: { total: 12, tertua: null }, dimuatPada: 1 })).toBe("12");
+    expect(jumlahTab("/persetujuan-keuangan", { persetujuan: null, persetujuanRingkas: { total: 3, tertua: null }, dimuatPada: 1 })).toBe("3");
+    expect(jumlahTab("/persetujuan-keuangan", { persetujuanRingkas: { total: 0, tertua: null }, dimuatPada: 1 })).toBeNull();
   });
 });
 
-describe("muatData: hanya endpoint yang sudah ada, sesuai sub-peran", () => {
-  test("Verifikator: identitas, perusahaan, pemulihan tab Terverifikasi; tanpa keuangan", async () => {
+describe("muatData: endpoint sesuai sub-peran (gagal-tertutup)", () => {
+  test("Verifikator: identitas, perusahaan, pemulihan tab Terverifikasi, ringkasan antrean dan keputusan; tanpa keuangan dan invoice", async () => {
     const k = klien();
     const d = await muatData(k, ["Verifikator"], () => SEKARANG);
-    expect([...k.panggil].sort()).toEqual(["identitas", "pemulihan", "perusahaan"]);
+    expect([...k.panggil].sort()).toEqual(["identitas", "keputusan", "pemulihan", "perusahaan", "ringkasanAntrean"]);
     expect(d.pemulihanTab).toBe("Terverifikasi");
     expect(d.mutasi).toBeUndefined();
     expect(d.persetujuan).toBeUndefined();
+    expect(d.invoiceLewat).toBeUndefined();
+    expect(d.keputusan?.total).toBe(21);
     expect(d.dimuatPada).toBe(SEKARANG);
   });
 
-  test("Keuangan: persetujuan dan ringkasan mutasi; Super Admin hanya persetujuan; Layanan Pelanggan tab Baru", async () => {
+  test("Keuangan: persetujuan, mutasi, ringkasan antrean, keputusan, invoice; Super Admin tanpa mutasi; Layanan Pelanggan tab Baru tanpa keputusan", async () => {
     const k = klien();
     await muatData(k, ["Keuangan"]);
-    expect([...k.panggil].sort()).toEqual(["persetujuan", "ringkasanMutasi"]);
+    expect([...k.panggil].sort()).toEqual(["invoiceTerlambat", "keputusan", "persetujuan", "ringkasanAntrean", "ringkasanMutasi"]);
     const k2 = klien();
     await muatData(k2, ["Super Admin"]);
-    expect(k2.panggil).toEqual(["persetujuan"]);
+    expect([...k2.panggil].sort()).toEqual(["invoiceTerlambat", "keputusan", "persetujuan", "ringkasanAntrean"]);
     const k3 = klien();
     expect((await muatData(k3, ["Layanan Pelanggan"])).pemulihanTab).toBe("Baru");
-    expect(k3.panggil).toEqual(["pemulihan"]);
+    expect([...k3.panggil].sort()).toEqual(["pemulihan", "ringkasanAntrean"]);
   });
 
-  test("negatif: galat per antrean menjadi null (bukan angka karangan); data opsi B tidak pernah diisi", async () => {
-    const d = await muatData(klien({ identitas: gagal, ringkasanMutasi: gagal }), ["Verifikator", "Keuangan"]);
+  test("jumlah persis dan tertua dari ringkasan menggantikan 'N+'; tab pemulihan mengikuti tahap (Baru = intake, Terverifikasi = approval)", async () => {
+    const ringkasan = {
+      as_of: "2027-03-01T07:20:00Z",
+      queues: [
+        { queue: "identity_verification", waiting_count: 47, oldest_waiting_since: "2027-02-27T07:20:00Z" },
+        { queue: "corporate_verification", waiting_count: 0, oldest_waiting_since: null },
+        { queue: "corporate_access_recovery_intake", waiting_count: 4, oldest_waiting_since: "2027-03-01T05:20:00Z" },
+        { queue: "corporate_access_recovery_approval", waiting_count: 9, oldest_waiting_since: "2027-03-01T06:20:00Z" },
+        { queue: "finance_approval", waiting_count: 12, oldest_waiting_since: "2027-02-28T07:20:00Z" },
+      ],
+    };
+    const dasar = { ringkasanAntrean: () => ok(ringkasan as never), identitas: () => ok({ items: identitas(20), hasMore: true }) };
+    const v = await muatData(klien(dasar), ["Verifikator"]);
+    expect(labelJumlah(v.identitas ?? { items: [], hasMore: false })).toBe("47");
+    expect(v.identitas?.tertua).toBe("2027-02-27T07:20:00Z");
+    expect(v.perusahaan?.total).toBe(0);
+    expect(v.pemulihan?.total).toBe(9);
+    expect((await muatData(klien(dasar), ["Layanan Pelanggan"])).pemulihan?.total).toBe(4);
+    const kp = await muatData(klien(dasar), ["Keuangan"]);
+    expect(kp.persetujuanRingkas).toEqual({ total: 12, tertua: "2027-02-28T07:20:00Z" });
+  });
+
+  test("negatif: galat per antrean atau per kartu menjadi null; ringkasan gagal = kembali ke batas bawah, tidak ada angka karangan", async () => {
+    const d = await muatData(klien({ identitas: gagal, ringkasanMutasi: gagal, keputusan: gagal, invoiceTerlambat: gagal, ringkasanAntrean: gagal }), ["Verifikator", "Keuangan"]);
     expect(d.identitas).toBeNull();
     expect(d.mutasi).toBeNull();
+    expect(d.keputusan).toBeNull();
+    expect(d.invoiceLewat).toBeNull();
     expect(d.perusahaan).toEqual({ items: [], hasMore: false });
-    expect(d.invoiceLewat).toBeUndefined();
-    expect(d.keputusan).toBeUndefined();
+    expect(d.persetujuanRingkas).toBeUndefined();
   });
 
-  test("negatif: sub-peran tanpa antrean (Admin Konten) tidak memanggil apa pun", async () => {
+  test("negatif: pemanggilan yang melempar galat tidak menjatuhkan hasil lain", async () => {
+    const lempar = () => Promise.reject(new Error("jaringan putus"));
+    const d = await muatData(klien({ ringkasanAntrean: lempar, invoiceTerlambat: lempar }), ["Keuangan"]);
+    expect(d.invoiceLewat).toBeNull();
+    expect(d.mutasi?.pending_count).toBe(3);
+    expect(d.persetujuan).toHaveLength(2);
+  });
+
+  test("negatif: sub-peran fiktif, tak dikenal, atau profil gagal (kosong) tidak memanggil apa pun", async () => {
     const k = klien();
-    await muatData(k, ["Admin Konten"]);
+    await muatData(k, ["Konten"]);
+    await muatData(k, ["Auditor", "Petugas PDP"]);
+    await muatData(k, ["Admin Fiktif"]);
+    await muatData(k, []);
     expect(k.panggil).toEqual([]);
   });
 });
@@ -187,11 +250,111 @@ describe("Beranda staf", () => {
     expect(f.textContent).toContain("Perlu tindak lanjut1");
   });
 
-  test("negatif: kartu 'Invoice lewat jatuh tempo' dan 'Keputusan Anda 7 hari' tidak tampil tanpa data (endpoint belum ada)", async () => {
-    pasang(["Keuangan", "Verifikator"], klien());
-    await screen.findByRole("region", { name: "Keuangan" });
-    expect(screen.queryByText("Invoice lewat jatuh tempo")).toBeNull();
+  test("jumlah persis dan tertua dari ringkasan: tanpa '+', terlama dari seluruh antrean; antrean perusahaan berlabel 'siap diverifikasi'", async () => {
+    const ringkasan = {
+      as_of: "2027-03-01T07:20:00Z",
+      queues: [
+        { queue: "identity_verification", waiting_count: 47, oldest_waiting_since: "2027-02-28T07:20:00Z" },
+        { queue: "corporate_verification", waiting_count: 3, oldest_waiting_since: "2027-03-01T05:20:00Z" },
+        { queue: "corporate_access_recovery_approval", waiting_count: 0, oldest_waiting_since: null },
+      ],
+    };
+    pasang(["Verifikator"], klien({ ringkasanAntrean: () => ok(ringkasan as never), identitas: () => ok({ items: identitas(20), hasMore: true }) }));
+    const kartu = await screen.findByRole("region", { name: "Verifikasi identitas" });
+    await waitFor(() => {
+      expect(kartu.querySelector(".bo-q__besar")?.textContent).toBe("47menunggu");
+    });
+    expect(kartu.textContent).toContain("Terlama 1 hari 0 j");
+    expect(kartu.textContent).not.toMatch(/KTP \d/); // total 47 > 20 dimuat: rincian KTP/KK tidak dihitung dari sebagian data
+    expect(screen.getByRole("region", { name: "Verifikasi perusahaan" }).querySelector(".bo-q__besar")?.textContent).toBe("3siap diverifikasi");
+    expect(document.querySelector(".bo-sebaran__atas")?.textContent).toBe("50pekerjaan menunggu Anda");
+  });
+
+  test("Keuangan: kartu invoice lewat jatuh tempo dengan tautan 'Lihat semua' ke daftar berfilter overdue dan kartu keputusan", async () => {
+    pasang(["Keuangan"], klien());
+    const inv = await screen.findByRole("region", { name: "Invoice lewat jatuh tempo" });
+    await waitFor(() => {
+      expect(inv.textContent).toContain("IV-UJI-0001");
+    });
+    expect(inv.textContent).toContain("7invoice · total Rp");
+    expect(inv.textContent).toContain("12 hari lewat");
+    expect(within(inv).getByRole("link", { name: /Lihat semua/ }).getAttribute("href")).toBe("/invoice-korporat?status=overdue");
+    const kep = screen.getByRole("region", { name: "Keputusan Anda, 7 hari" });
+    expect(kep.textContent).toContain("Sen 2027-03-01: 11 keputusan");
+    expect(kep.textContent).toContain("Verifikasi identitas15");
+  });
+
+  test("Super Admin: kartu invoice tanpa tautan ke daftar (daftar Finance-only, KEPUTUSAN-1584); tanpa kartu Keuangan", async () => {
+    pasang(["Super Admin"], klien());
+    const inv = await screen.findByRole("region", { name: "Invoice lewat jatuh tempo" });
+    await waitFor(() => {
+      expect(inv.textContent).toContain("IV-UJI-0002");
+    });
+    expect(within(inv).queryByRole("link")).toBeNull();
+    expect(document.querySelector('a[href^="/invoice-korporat"]')).toBeNull();
+    expect(screen.queryByRole("region", { name: "Keuangan" })).toBeNull();
+  });
+
+  test("negatif: galat satu kartu (keputusan, invoice) tidak menjatuhkan Beranda; kartu lain tetap tampil", async () => {
+    pasang(["Keuangan"], klien({ keputusan: gagal, invoiceTerlambat: gagal }));
+    expect((await screen.findByRole("region", { name: "Keputusan Anda, 7 hari" })).textContent).toContain("belum dapat dimuat");
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "Invoice lewat jatuh tempo" }).textContent).toContain("belum dapat dimuat");
+    });
+    expect(screen.getByRole("region", { name: "Persetujuan Keuangan" }).querySelector(".bo-q__besar")?.textContent).toBe("2menunggu");
+    expect(screen.getByRole("region", { name: "Keuangan" }).textContent).toContain("Mutasi menunggu keputusan3");
+  });
+
+  test("negatif: tanpa invoice lewat jatuh tempo tampil pernyataan kosong; keputusan nol tampil pernyataan kosong", async () => {
+    const kosong = { as_of_date: "2027-03-01", overdue_count: 0, overdue_total_idr: 0, items: [] };
+    const nol = { ...KEPUTUSAN_API, total: 0, daily_totals: [0, 0, 0, 0, 0, 0, 0] };
+    pasang(["Keuangan"], klien({ invoiceTerlambat: () => ok(kosong as never), keputusan: () => ok(nol as never) }));
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "Invoice lewat jatuh tempo" }).textContent).toContain("Tidak ada invoice yang lewat jatuh tempo");
+    });
+    expect(screen.getByRole("region", { name: "Keputusan Anda, 7 hari" }).textContent).toContain("Belum ada keputusan dalam 7 hari terakhir");
+  });
+
+  test("negatif: profil gagal (sub-peran kosong) tidak memanggil endpoint ringkasan apa pun dan tidak menampilkan kartu", () => {
+    const k = klien();
+    pasang([], k);
+    expect(k.panggil).toEqual([]);
     expect(screen.queryByRole("region", { name: "Keputusan Anda, 7 hari" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Invoice lewat jatuh tempo" })).toBeNull();
+  });
+
+  test("muat bersamaan: hanya pemuatan terbaru yang menulis hasil (token pembatalan)", async () => {
+    const urutan: ((v: unknown) => void)[] = [];
+    const tahan = () => new Promise((res) => urutan.push(res));
+    let n = 0;
+    const k = klien({
+      identitas: () => {
+        n += 1;
+        return n === 1 ? (tahan() as never) : ok({ items: identitas(5), hasMore: false });
+      },
+    });
+    const Pemicu = () => {
+      const { muatUlang } = useAntrean();
+      return (
+        <button type="button" onClick={muatUlang}>
+          muat
+        </button>
+      );
+    };
+    render(
+      <PenyediaAntrean csrfToken="t" subPeran={["Verifikator"]} klien={k}>
+        <Pemicu />
+        <Beranda sekarang={() => SEKARANG} />
+      </PenyediaAntrean>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "muat" }));
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "Verifikasi identitas" }).querySelector(".bo-q__besar")?.textContent).toBe("5menunggu");
+    });
+    // Pemuatan pertama (lama) selesai belakangan dengan data usang: tidak boleh menimpa.
+    urutan[0]?.({ ok: true, data: { items: identitas(1), hasMore: false } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole("region", { name: "Verifikasi identitas" }).querySelector(".bo-q__besar")?.textContent).toBe("5menunggu");
   });
 
   test("negatif: antrean gagal dimuat tampil pesan, bukan angka", async () => {
@@ -205,20 +368,85 @@ describe("Beranda staf", () => {
 
   test("sub-peran tanpa antrean: ajakan memilih menu, tanpa permintaan API", () => {
     const k = klien();
-    pasang(["Admin Konten"], k);
+    pasang(["Konten"], k);
     expect(screen.getByText("Pilih menu di atas untuk memulai.")).toBeDefined();
     expect(k.panggil).toEqual([]);
   });
 
-  test("kartu opsi B siap dipakai saat datanya ada", () => {
-    render(<KartuKeuangan mutasi={{ pending_count: 0, follow_up_count: 0, unallocated_idr: 0 }} invoiceLewat={{ jumlah: 4 }} />);
-    expect(screen.getByRole("region", { name: "Keuangan" }).textContent).toContain("Invoice lewat jatuh tempo4");
-    cleanup();
-    const perHari = ["Kam", "Jum", "Sab", "Min", "Sen", "Sel", "Rab"].map((label, i) => ({ label, jumlah: i }));
-    render(<KartuKeputusan data={{ total: 21, perHari }} />);
+  test("kartu Keputusan: garis 7 hari dengan teks pembaca layar per hari; kartu galat tanpa angka", () => {
+    const perHari = ["Kam", "Jum", "Sab", "Min", "Sen", "Sel", "Rab"].map((label, i) => ({ tanggal: `2027-02-2${String(i)}`, label, jumlah: i }));
+    render(<KartuKeputusan data={{ total: 21, perHari, rincian: [{ label: "Verifikasi identitas", jumlah: 21 }] }} />);
     const k = screen.getByRole("region", { name: "Keputusan Anda, 7 hari" });
     expect(k.textContent).toContain("21");
-    expect(k.textContent).toContain("Rab: 6 keputusan");
+    expect(k.textContent).toContain("2027-02-26: 6 keputusan");
+    expect(k.textContent).toContain("Verifikasi identitas21");
     expect(k.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    cleanup();
+    render(<KartuKeputusan data={null} />);
+    expect(screen.getByRole("region", { name: "Keputusan Anda, 7 hari" }).textContent).toContain("belum dapat dimuat");
+    expect(document.querySelector(".bo-q__besar")).toBeNull();
+  });
+
+});
+
+describe("klien ringkasan Beranda (stub fetch, lewat BFF dengan token CSRF)", () => {
+  const json = (status: number, badan: unknown) =>
+    Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));
+  const bungkus = (data: unknown) => ({ data, metadata: { request_id: "r", timestamp: "2027-03-01T00:00:00Z" } });
+
+  test("tiga endpoint dipanggil dengan GET dan X-CSRF-Token; badan dibuka dari amplop", async () => {
+    const dipanggil: string[] = [];
+    const f = vi.fn((r: Request) => {
+      const u = new URL(r.url);
+      dipanggil.push(`${r.method} ${u.pathname} csrf=${r.headers.get("x-csrf-token") ?? "-"}`);
+      if (u.pathname.endsWith("work-queue-summary")) return json(200, bungkus(RINGKASAN_KOSONG));
+      if (u.pathname.endsWith("decision-summary")) return json(200, bungkus(KEPUTUSAN_API));
+      return json(200, bungkus(INVOICE_API));
+    });
+    const k = buatKlienRingkasanBeranda("tok", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    expect(await k.antrean()).toMatchObject({ ok: true, data: { queues: [] } });
+    expect(await k.keputusan()).toMatchObject({ ok: true, data: { total: 21 } });
+    expect(await k.invoiceTerlambat()).toMatchObject({ ok: true, data: { overdue_count: 7 } });
+    expect(dipanggil).toEqual([
+      "GET /bff/backoffice/v1/work-queue-summary csrf=tok",
+      "GET /bff/backoffice/v1/me/decision-summary csrf=tok",
+      "GET /bff/backoffice/v1/overdue-invoice-summary csrf=tok",
+    ]);
+  });
+
+  test("negatif: 403, 401, 503, jaringan putus, dan badan yang bentuknya salah menjadi gagal (tanpa melempar)", async () => {
+    const dengan = (balas: () => Promise<Response>) =>
+      buatKlienRingkasanBeranda("t", { fetch: (() => balas()) as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    for (const status of [401, 403, 503]) {
+      const k = dengan(() => json(status, { error: { code: "x" } }));
+      expect(await k.antrean()).toEqual({ ok: false });
+      expect(await k.keputusan()).toEqual({ ok: false });
+      expect(await k.invoiceTerlambat()).toEqual({ ok: false });
+    }
+    const putus = dengan(() => Promise.reject(new Error("putus")));
+    expect(await putus.antrean()).toEqual({ ok: false });
+    const salah = dengan(() => json(200, bungkus({ queues: [{ queue: "identity_verification", waiting_count: "banyak" }] })));
+    expect(await salah.antrean()).toEqual({ ok: false });
+    const tanpaSeri = dengan(() => json(200, bungkus({ total: 1, dates: ["2027-03-01"], daily_totals: [1] })));
+    expect(await tanpaSeri.keputusan()).toEqual({ ok: false });
+    const panjangBeda = dengan(() => json(200, bungkus({ ...KEPUTUSAN_API, daily_totals: [1] })));
+    expect(await panjangBeda.keputusan()).toEqual({ ok: false });
+    const negatif = dengan(() => json(200, bungkus({ queues: [{ queue: "finance_approval", waiting_count: -1 }] })));
+    expect(await negatif.antrean()).toEqual({ ok: false });
+    const kosong = dengan(() => json(200, {}));
+    expect(await kosong.invoiceTerlambat()).toEqual({ ok: false });
+  });
+
+  test("pemetaan: hari pendek menurut tanggal WIB, rincian jenis, maksimal 5 invoice", () => {
+    expect(["2027-03-01", "2027-02-28", "2027-02-27"].map(labelHariPendek)).toEqual(["Sen", "Min", "Sab"]);
+    expect(labelHariPendek("bukan-tanggal")).toBe("");
+    const kep = keputusanDariApi(KEPUTUSAN_API as never);
+    expect(kep.perHari.map((h) => h.label).join(" ")).toBe("Sel Rab Kam Jum Sab Min Sen");
+    expect(kep.rincian).toEqual([
+      { label: "Verifikasi identitas", jumlah: 15 },
+      { label: "Verifikasi perusahaan", jumlah: 6 },
+    ]);
+    const banyak = { ...INVOICE_API, items: Array.from({ length: 8 }, (_, i) => ({ ...INVOICE_API.items[0], b2b_invoice_id: `i${String(i)}` })) };
+    expect(invoiceDariApi(banyak as never).items).toHaveLength(5);
   });
 });

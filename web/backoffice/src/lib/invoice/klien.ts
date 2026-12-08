@@ -6,6 +6,8 @@ type S = BackofficeComponents["schemas"];
 export type InvoiceKorporat = S["BackofficeInvoiceSummaryDto"];
 export type AlasanBatal = S["InvoiceCancelReasonDto"];
 export type HasilPengganti = S["InvoiceReplacementDto"];
+/** Saringan status daftar (`?status`, tampilan UP-80; Terbit yang melewati jatuh tempo dihitung `overdue`). */
+export type SaringanStatusInvoice = "issued" | "paid" | "overdue" | "cancelled";
 
 export interface Gagal {
   readonly ok: false;
@@ -52,7 +54,7 @@ export function galatInvoice(status: number, badan: unknown): Gagal {
 
 export interface KlienInvoice {
   /** Invoice B2B semua perusahaan, terbaru dulu (TD-441); tanpa NPWP, alamat, dan rekening. */
-  daftar(cursor?: string): Promise<Hasil<Halaman>>;
+  daftar(cursor?: string, status?: SaringanStatusInvoice): Promise<Hasil<Halaman>>;
   /** Membatalkan invoice dan menerbitkan penggantinya dalam satu transaksi (US-1909 AC2). */
   ganti(id: string, alasan: AlasanBatal): Promise<Hasil<HasilPengganti>>;
 }
@@ -82,10 +84,10 @@ export function buatKlienInvoice(csrfToken: string, opsi: OpsiKlien = {}): Klien
     return { ok: true, data: ambil(r) };
   };
   return {
-    daftar: (cursor) =>
+    daftar: (cursor, status) =>
       kerjakan(
         c.GET("/backoffice/v1/corporate-invoices", {
-          params: { query: { limit: 20, ...(cursor === undefined ? {} : { cursor }) } },
+          params: { query: { limit: 20, ...(cursor === undefined ? {} : { cursor }), ...(status === undefined ? {} : { status }) } },
         }),
         (r) => bacaHalaman<InvoiceKorporat>(r.data),
       ),

@@ -3,7 +3,7 @@
 import { Alert, Badge, Button, Card } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { buatKlienInvoice, type AlasanBatal, type Gagal, type InvoiceKorporat, type KlienInvoice } from "../../lib/invoice/klien.ts";
+import { buatKlienInvoice, type AlasanBatal, type Gagal, type InvoiceKorporat, type KlienInvoice, type SaringanStatusInvoice } from "../../lib/invoice/klien.ts";
 import { ALASAN_BATAL, dapatDiganti, labelStatusInvoice } from "../../lib/invoice/model.ts";
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
@@ -14,6 +14,8 @@ export interface DaftarInvoiceKorporatProps {
   readonly csrfToken: string;
   /** Hanya untuk test. */
   readonly klien?: KlienInvoice;
+  /** Saringan status dari `?status` (mis. `overdue` dari kartu Beranda Keuangan); kosong = semua status. */
+  readonly status?: SaringanStatusInvoice;
 }
 
 /**
@@ -23,7 +25,7 @@ export interface DaftarInvoiceKorporatProps {
  * tersimpan berstatus Dibatalkan, pengganti merujuknya, nominal dari harga terkunci yang sama. NPWP, alamat, dan
  * rekening tidak tampil di daftar. Otorisasi (hanya Keuangan) tetap di API Rust.
  */
-export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorporatProps) {
+export function DaftarInvoiceKorporat({ csrfToken, klien, status }: DaftarInvoiceKorporatProps) {
   const api = useMemo(() => klien ?? buatKlienInvoice(csrfToken), [klien, csrfToken]);
   const idAlasan = useId();
   const [item, setItem] = useState<readonly InvoiceKorporat[] | null>(null);
@@ -39,7 +41,7 @@ export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorpora
 
   const muat = useCallback(
     async (cursor?: string): Promise<void> => {
-      const h = await api.daftar(cursor);
+      const h = await api.daftar(cursor, status);
       if (!h.ok) {
         setGalat(h);
         return;
@@ -48,7 +50,7 @@ export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorpora
       setItem((lama) => (cursor === undefined ? h.data.items : [...(lama ?? []), ...h.data.items]));
       setBerikut(h.data.hasMore ? h.data.nextCursor : null);
     },
-    [api],
+    [api, status],
   );
 
   useEffect(() => {
@@ -99,6 +101,14 @@ export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorpora
         </>
       }
     >
+      {status === undefined ? null : (
+        <p className="bo-bantu" role="status">
+          Disaring menurut status: <b>{labelStatusInvoice(status).label}</b>.{" "}
+          <Link href="/invoice-korporat" prefetch={false}>
+            Tampilkan semua status
+          </Link>
+        </p>
+      )}
       {info === null ? null : (
         <Alert variant="success" title="Invoice pengganti terbit">
           {info}
@@ -160,8 +170,8 @@ export function DaftarInvoiceKorporat({ csrfToken, klien }: DaftarInvoiceKorpora
         <Card loading aria-label="Memuat invoice" />
       ) : item !== null && item.length === 0 ? (
         <Card>
-          <h2>Belum ada invoice</h2>
-          <p>Invoice terbit saat HR perusahaan mengonfirmasi pesanan.</p>
+          <h2>{status === undefined ? "Belum ada invoice" : "Tidak ada invoice dengan status ini"}</h2>
+          <p>{status === undefined ? "Invoice terbit saat HR perusahaan mengonfirmasi pesanan." : "Tidak ada invoice yang cocok dengan saringan status."}</p>
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">

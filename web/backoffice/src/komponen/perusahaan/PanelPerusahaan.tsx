@@ -24,6 +24,7 @@ import {
 import { FormBuatPerusahaan } from "./FormBuatPerusahaan.tsx";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { useAntrean } from "../PenyediaAntrean.tsx";
 
 export interface PanelPerusahaanProps {
   readonly csrfToken: string;
@@ -97,6 +98,7 @@ function PenandaKoreksi({ detail, field }: { detail: DetailPerusahaan; field: Fi
 /** Layar antrean verifikasi perusahaan (wireframe C13 bagian 1, US-1902): terlama dulu, panel detail dan dokumen. */
 export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
   const api = useMemo(() => klien ?? buatKlienPerusahaan(csrfToken), [klien, csrfToken]);
+  const { muatUlang: muatUlangHitungan } = useAntrean();
   const [item, setItem] = useState<readonly ItemAntreanPerusahaan[] | null>(null);
   const [berikut, setBerikut] = useState<string | null>(null);
   const [alasan, setAlasan] = useState<readonly AlasanTolakPerusahaan[]>([]);
@@ -212,6 +214,7 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
     }
     tutupPanel();
     setInfo("Perusahaan disetujui dan berstatus Aktif.");
+    muatUlangHitungan();
     await muat();
   };
 
@@ -231,6 +234,7 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
     }
     tutupPanel();
     setInfo("Pengajuan ditolak. HR melihat alasannya dan dapat memperbaiki lalu mengajukan ulang.");
+    muatUlangHitungan();
     await muat();
   };
 

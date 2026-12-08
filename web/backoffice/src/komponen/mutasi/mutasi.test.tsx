@@ -14,6 +14,7 @@ import {
   type Mutasi,
 } from "../../lib/mutasi/klien.ts";
 import { judulLangkah, labelStatusCatatan, nilaiBaris, pengirimCocok, uraiRupiah } from "../../lib/mutasi/model.ts";
+import { PenyediaAntrean, type KlienBeranda } from "../PenyediaAntrean.tsx";
 import { AntreanPersetujuan } from "./AntreanPersetujuan.tsx";
 import { DetailMutasi } from "./DetailMutasi.tsx";
 import { FormAlokasi } from "./FormAlokasi.tsx";
@@ -386,6 +387,35 @@ describe("AntreanPersetujuan", () => {
     });
     expect(await screen.findByText("Tidak ada yang menunggu persetujuan")).toBeTruthy();
     expect(await pelanggaranA11y(document.body)).toEqual([]);
+  });
+
+  test("keputusan Setujui memuat ulang hitungan tab Persetujuan Keuangan (TD-593)", async () => {
+    let n = 0;
+    const lulus = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
+    const kb: KlienBeranda = {
+      identitas: () => lulus({ items: [], hasMore: false }),
+      perusahaan: () => lulus({ items: [], hasMore: false }),
+      pemulihan: () => lulus({ items: [], hasMore: false }),
+      persetujuan: () => (n += 1, lulus([])),
+      ringkasanMutasi: () => lulus({ pending_count: 0, follow_up_count: 0, unallocated_idr: 0 }),
+      ringkasanAntrean: () => lulus({ as_of: "2026-12-07T00:00:00Z", queues: [] }),
+      keputusan: () => lulus({ total: 0, dates: [], daily_totals: [], series: [] }),
+      invoiceTerlambat: () => lulus({ as_of_date: "2026-12-07", overdue_count: 0, overdue_total_idr: 0, items: [] }),
+    };
+    const putuskanMutasi = vi.fn(() => ok({ id: MUTASI, status: "effective" as const, version: 2 }));
+    render(
+      <PenyediaAntrean csrfToken="c" subPeran={["Keuangan"]} klien={kb}>
+        <AntreanPersetujuan csrfToken="c" klien={klien({ persetujuan: () => ok([item()]), putuskanMutasi })} />
+      </PenyediaAntrean>,
+    );
+    await screen.findByRole("heading", { name: /Periksa mutasi MLN0712-91002/ });
+    const awal = n;
+    fireEvent.click(screen.getByLabelText(/Saya sudah mencocokkan rekening tujuan/));
+    fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
+    await waitFor(() => {
+      expect(putuskanMutasi).toHaveBeenCalled();
+      expect(n).toBeGreaterThan(awal);
+    });
   });
 
   test("catatan sendiri tidak dapat diputuskan; alokasi lintas perusahaan ditandai", async () => {

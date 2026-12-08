@@ -52,6 +52,9 @@ function klienUji(n = 0, hasMore = false): KlienBeranda & { panggil: string[] } 
     pemulihan: () => (panggil.push("pemulihan"), ok({ items: [], hasMore: false })),
     persetujuan: () => (panggil.push("persetujuan"), ok([])),
     ringkasanMutasi: () => (panggil.push("ringkasanMutasi"), ok({ pending_count: 0, follow_up_count: 0, unallocated_idr: 0 })),
+    ringkasanAntrean: () => (panggil.push("ringkasanAntrean"), ok({ as_of: "2027-03-01T07:20:00Z", queues: [] })),
+    keputusan: () => (panggil.push("keputusan"), ok({ total: 0, dates: [], daily_totals: [], series: [] })),
+    invoiceTerlambat: () => (panggil.push("invoiceTerlambat"), ok({ as_of_date: "2027-03-01", overdue_count: 0, overdue_total_idr: 0, items: [] })),
   };
 }
 
@@ -128,7 +131,7 @@ describe("KerangkaBackoffice (CR-055 arah 4 hijau: pita tab di atas, tanpa navig
     cleanup();
     const k2 = klienUji(5);
     render(
-      <KerangkaBackoffice profil={{ email: "a@contoh.id", subPeran: ["Admin Konten"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={k2}>
+      <KerangkaBackoffice profil={{ email: "a@contoh.id", subPeran: ["Konten"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={k2}>
         <p>isi</p>
       </KerangkaBackoffice>,
     );
