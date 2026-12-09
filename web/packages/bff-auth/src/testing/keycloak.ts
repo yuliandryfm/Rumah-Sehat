@@ -37,6 +37,8 @@ export class EphemeralKeycloak {
         `${REPO_ROOT}infra/keycloak/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro`,
         "-v",
         `${REPO_ROOT}infra/keycloak/themes/ruang-sehat:/opt/keycloak/themes/ruang-sehat:ro`,
+        "-v",
+        `${REPO_ROOT}infra/keycloak/themes/ruang-sehat-admin:/opt/keycloak/themes/ruang-sehat-admin:ro`,
       ],
       cmd: ["start-dev"],
     });

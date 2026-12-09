@@ -3,7 +3,7 @@
   "enabled": true,
   "displayName": "Ruang Sehat Admin",
   "sslRequired": "external",
-  "loginTheme": "ruang-sehat",
+  "loginTheme": "ruang-sehat-admin",
   "emailTheme": "ruang-sehat",
   "internationalizationEnabled": true,
   "supportedLocales": ["id"],

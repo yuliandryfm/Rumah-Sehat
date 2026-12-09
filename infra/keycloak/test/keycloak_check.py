@@ -908,11 +908,12 @@ def cek_penguncian_dan_pesan(realm):
 # ------------------------------------------------------------------------------------- tema login (F1-T35)
 
 TEMA = "ruang-sehat"
-# Tema login per realm (CR-044, CR-048 B48-T3): korporat dan pasien memakai tema turunan ruang-sehat (halaman kode
-# WhatsApp); admin tetap ruang-sehat (TOTP, TD-450).
-TEMA_LOGIN = {"pasien": "ruang-sehat-pasien", "admin": TEMA, "korporat": "ruang-sehat-korporat"}
-# Tema email per realm (TD-81): korporat memakai tema email korporat (parent ruang-sehat) dengan teks HR.
-TEMA_EMAIL = dict(TEMA_LOGIN)
+# Tema login per realm (CR-044, CR-048 B48-T3, CR-055 paket 2): semua realm memakai tema turunan ruang-sehat; korporat
+# dan pasien dengan halaman kode WhatsApp, admin dengan tampilan Back Office arah 4 hijau (tetap TOTP, TD-450).
+TEMA_LOGIN = {"pasien": "ruang-sehat-pasien", "admin": "ruang-sehat-admin", "korporat": "ruang-sehat-korporat"}
+# Tema email per realm (TD-81): korporat memakai tema email korporat (parent ruang-sehat) dengan teks HR; admin tetap
+# tema email ruang-sehat (CR-055 paket 2 hanya mengubah tampilan login).
+TEMA_EMAIL = dict(TEMA_LOGIN, admin=TEMA)
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 HOST_BASE = urllib.parse.urlsplit(BASE).netloc
 CSP_BAWAAN = "frame-src 'self'; frame-ancestors 'self'; object-src 'none';"
@@ -988,6 +989,12 @@ def cek_tema(realm):
     else:
         periksa("ruang-sehat-korporat" not in halaman and "korporat.css" not in halaman and "rs-masuk" not in halaman,
                 f"[{realm}] tampilan realm ini tidak berubah: tidak memuat tema korporat (CR-044)")
+    if realm == "admin":
+        periksa("css/backoffice.css" in halaman and 'class="rs-bo-masuk"' in halaman,
+                f"[{realm}] halaman login memuat css/backoffice.css dan tata letak Back Office arah 4 hijau (CR-055)")
+    else:
+        periksa("ruang-sehat-admin" not in halaman and "backoffice.css" not in halaman and "rs-bo-" not in halaman,
+                f"[{realm}] tampilan realm ini tidak berubah: tidak memuat tema Back Office (CR-055)")
     periksa("Ruang Sehat" in (k.Page(halaman).text("kc-header-wrapper") or ""), f"[{realm}] kepala halaman memuat nama produk")
     periksa("pf-v5-theme-dark" not in halaman and "prefers-color-scheme" not in halaman, f"[{realm}] mode gelap tidak aktif (rilis 1)")
     # CSP Keycloak tetap ketat: tema dan realm tidak melonggarkannya.
@@ -1030,6 +1037,8 @@ def cek_tema(realm):
         periksa(sajian == sumber, f"[{realm}] tokens.css tema identik dengan web/packages/ui/src/tokens.css (token desain)")
     if realm == "korporat":
         cek_tema_korporat(realm, halaman)
+    if realm == "admin":
+        cek_tema_admin(realm, halaman)
     # Halaman Lupa password.
     m = re.search(r'href="([^"]*reset-credentials[^"]*)"', halaman)
     if periksa(m is not None, f"[{realm}] tautan Lupa password ada"):
@@ -1037,6 +1046,9 @@ def cek_tema(realm):
         periksa(rr.status == 200 and "Lupa password" in rr.body and 'lang="id"' in rr.body and "Kirim" in rr.body,
                 f"[{realm}] halaman Lupa password berbahasa Indonesia", f"HTTP {rr.status}")
         periksa(not url_luar(rr.body), f"[{realm}] halaman Lupa password tanpa URL ke domain luar", "; ".join(url_luar(rr.body)[:5]))
+        if realm == "admin":
+            periksa('class="rs-bo-masuk"' in rr.body and rr.body.count("data-watermark") == 1 and "Back Office" in rr.body,
+                    f"[{realm}] halaman Lupa password memakai tata letak Back Office (pita, watermark, kartu)")
 
 
 TEKS_DESAIN_KORPORAT = [
@@ -1148,6 +1160,123 @@ def cek_tema_korporat(realm, halaman):
         cek_kontras_korporat(realm, isi_css)
 
 
+TEKS_DESAIN_ADMIN = [
+    # Teks rancangan arah 4 hijau layar #masuk (docs/design/backoffice-2026-12/arah-4-hijau/arah-4-hijau.html); teks
+    # langkah 1 dari mockup putaran yang sama (arah-1/arah-3), karena arah 4 hijau hanya menggambar langkah 2.
+    "Ruang Sehat", "Back Office", "Khusus staf internal", "Back Office · Staf internal", "Password", "Kode autentikator",
+    "Masuk staf internal", "Gunakan email kantor dan password Anda.", "Email kantor", "Lupa password?", "Lanjut",
+    "Jangan pernah membagikan password atau kode autentikator, termasuk kepada sesama staf. Setiap masuk tercatat di audit log.",
+    "HR perusahaan? Halaman ini bukan untuk Anda.", "Member Area HR", "memakai halaman masuk tersendiri.",
+]
+TEKS_DESAIN_ADMIN_KODE = [
+    "Masukkan kode autentikator",
+    "Buka aplikasi autentikator di ponsel Anda, lalu ketik 6 digit kode untuk Ruang Sehat Back Office.", "Kode 6 digit",
+    "Kode berganti setiap 30 detik. Jangan pernah membagikan password atau kode, termasuk kepada sesama staf. Setiap masuk tercatat di audit log.",
+    "Ganti",
+]
+# Pasangan warna halaman masuk Back Office (token tokens.css yang disajikan): teks >= 4.5:1, komponen non-teks >= 3:1
+# (WCAG 1.4.3, 1.4.11). Lapisan semi-transparan (pendar, watermark putih) diperiksa web/packages/ui/scripts/kontras.mjs
+# (P1, P2, P4) karena berupa komposit.
+KONTRAS_TEKS_ADMIN = [
+    ("text-primary", "bg-surface"), ("text-secondary", "bg-surface"), ("primary-strong", "bg-surface"),
+    ("on-primary", "primary"), ("on-primary", "primary-strong"), ("bo4h-zamrud", "bo4h-zamrud-bg"),
+    ("bo4h-pita", "bo4h-limau"), ("text-primary", "bo4h-kanvas"), ("text-secondary", "bo4h-kanvas"),
+    ("primary-strong", "bo4h-kanvas"), ("text-primary", "danger-bg"), ("on-primary", "bo4h-zamrud"),
+    ("text-primary", "bg-neutral"), ("on-primary", "bo4h-pita"), ("on-primary", "bo4h-pita-2"), ("on-primary", "bo4h-pita-3"),
+    ("bo4h-redup", "bo4h-pita"), ("bo4h-redup", "bo4h-pita-2"), ("bo4h-redup", "bo4h-pita-3"),
+]
+# Batas isian dan kotak kode (border-control), kotak aktif (primary-strong), kotak galat (danger) di atas putih.
+KONTRAS_NONTEKS_ADMIN = [("border-control", "bg-surface"), ("primary-strong", "bg-surface"), ("danger", "bg-surface"),
+                         ("bo4h-zamrud", "bo4h-zamrud-bg")]
+
+
+def cek_kontras_admin(realm, tokens):
+    warna = dict(re.findall(r"--c-([a-z0-9-]+):\s*(#[0-9a-fA-F]{6})", tokens))
+    for a, b in KONTRAS_TEKS_ADMIN:
+        if periksa(a in warna and b in warna, f"[{realm}] token kontras {a} dan {b} ada di tokens.css"):
+            r = _rasio(warna[a], warna[b])
+            periksa(r >= 4.5, f"[{realm}] kontras teks {a} ({warna[a]}) pada {b} ({warna[b]}) >= 4.5:1", f"{r:.2f}")
+    for a, b in KONTRAS_NONTEKS_ADMIN:
+        if periksa(a in warna and b in warna, f"[{realm}] token kontras {a} dan {b} ada di tokens.css"):
+            r = _rasio(warna[a], warna[b])
+            periksa(r >= 3.0, f"[{realm}] kontras komponen {a} pada {b} >= 3:1", f"{r:.2f}")
+
+
+def cek_tema_admin(realm, halaman):
+    """CR-055 paket 2: halaman masuk Back Office arah 4 hijau: teks rancangan, satu watermark logo, aset lokal, kontras."""
+    teks = k.unescape(halaman)
+    for t in TEKS_DESAIN_ADMIN:
+        periksa(t in teks, f"[{realm}] teks rancangan ada di halaman masuk: {t[:50]}")
+    p = k.Page(halaman)
+    f = p.form("kc-form-login")
+    periksa(f is not None and "credentialId" in f["inputs"] and 'id="username"' in halaman and 'name="username"' in halaman
+            and 'id="password"' in halaman and 'name="password"' in halaman and 'autocomplete="current-password"' in halaman
+            and 'for="username"' in halaman and 'for="password"' in halaman and 'id="kc-login"' in halaman,
+            f"[{realm}] formulir masuk: kontrak isian bawaan (username, password, credentialId, kc-login) dan label")
+    periksa('aria-current="step"' in halaman and halaman.count("rs-bo-langkah__butir--kini") == 1,
+            f"[{realm}] penanda langkah: langkah 1 (password) aktif")
+    periksa(halaman.count("data-watermark") == 1
+            and re.search(r'<div class="rs-watermark rs-watermark--gelap" aria-hidden="true" data-watermark="">', halaman) is not None,
+            f"[{realm}] tepat satu watermark logo, dekoratif (aria-hidden)")
+    periksa('data-password-toggle' in halaman and 'aria-controls="password"' in halaman and 'aria-label="Tampilkan password"' in halaman,
+            f"[{realm}] tombol tampil/sembunyikan password memakai modul bawaan Keycloak (tanpa skrip sendiri)")
+    periksa(not re.search(r"\bon[a-z]+=", halaman.split("</head>", 1)[-1]) and "javascript:" not in halaman,
+            f"[{realm}] badan halaman masuk tanpa penangan event sebaris dan tanpa tautan javascript:")
+    periksa("aria-describedby" not in halaman, f"[{realm}] halaman bersih tanpa aria-describedby galat")
+    periksa(any(i == "kc-forgot-password" and "reset-credentials" in (h or "") for i, h in p.links),
+            f"[{realm}] 'Lupa password?' menuju alur reset credentials Keycloak")
+    gambar = sorted({k.unescape(m.group(1)) for m in re.finditer(r'<img\b[^>]*?\bsrc="([^"]+)"', halaman)})
+    periksa(len(gambar) == 1 and gambar[0].endswith("/img/logo.svg"), f"[{realm}] logo sebagai gambar lokal", str(gambar))
+    for g_ in gambar:
+        rg = k.request("GET", urllib.parse.urljoin(BASE + "/", g_))
+        periksa(urllib.parse.urlsplit(urllib.parse.urljoin(BASE + "/", g_)).netloc == HOST_BASE and rg.status == 200,
+                f"[{realm}] gambar {g_.rsplit('/', 1)[-1]} disajikan Keycloak sendiri", f"HTTP {rg.status}")
+    css = [k.unescape(m.group(1)) for m in re.finditer(r'href="([^"]*/css/backoffice\.css)"', halaman)]
+    if periksa(len(css) == 1, f"[{realm}] backoffice.css dimuat"):
+        css_url = urllib.parse.urljoin(BASE + "/", css[0])
+        isi_css = k.request("GET", css_url).body
+        fonts = re.findall(r'url\(\s*["\']?(\.\./fonts/[^"\')]+)', isi_css)
+        periksa(fonts == ["../fonts/InstrumentSans-wght.woff2"], f"[{realm}] font Instrument Sans hanya dari ../fonts (lokal)", str(fonts))
+        for ft in fonts:
+            rf = k.request("GET", urllib.parse.urljoin(css_url, ft))
+            periksa(rf.status == 200 and len(rf.body) > 10000, f"[{realm}] font {ft.rsplit('/', 1)[-1]} dapat diambil", f"HTTP {rf.status}")
+        periksa("@import" not in isi_css and "http" not in re.sub(r"http://www\.w3\.org/2000/svg", "", isi_css),
+                f"[{realm}] backoffice.css tanpa @import atau URL luar")
+        periksa("var(--bo4h-wm-gelap)" in isi_css and "var(--bo4h-pendar)" in isi_css and "var(--bo4h-pendar-daun)" in isi_css,
+                f"[{realm}] pendar dan watermark memakai token yang diperiksa kontras.mjs (P1, P2, P4)")
+    tok = [k.unescape(m.group(1)) for m in re.finditer(r'href="([^"]*/css/tokens\.css)"', halaman)]
+    if periksa(len(tok) == 1, f"[{realm}] tokens.css untuk pemeriksaan kontras"):
+        cek_kontras_admin(realm, k.request("GET", urllib.parse.urljoin(BASE + "/", tok[0])).body)
+
+
+def panjang_kode_admin():
+    with open(os.path.join(RAIZ, "infra", "keycloak", "themes", "ruang-sehat-admin", "login", "theme.properties"), encoding="utf-8") as fh:
+        m = re.search(r"^rsKodePanjang=(\d+)\s*$", fh.read(), flags=re.M)
+    return int(m.group(1)) if m else None
+
+
+def cek_kode_kotak_admin(realm, body, galat, nama):
+    """Isian kode autentikator berkotak (CR-055 paket 2, pola KEPUTUSAN-1582): satu isian otp sungguhan (angka,
+    one-time-code), kotak dekoratif aria-hidden sejumlah digit kebijakan OTP realm, skrip dari origin Keycloak."""
+    n = panjang_kode_admin()
+    digit = ADMIN.get(realm).get("otpPolicyDigits")
+    isian = re.findall(r"<input\b[^>]*\bname=\"otp\"[^>]*>", body or "")
+    periksa(n == digit and len(isian) == 1 and 'id="otp"' in isian[0] and 'autocomplete="one-time-code"' in isian[0]
+            and f'maxlength="{n}"' in isian[0] and 'inputmode="numeric"' in isian[0],
+            f"[{realm}] {nama}: satu isian otp angka (one-time-code, maxlength = otpPolicyDigits {digit})", str(isian)[:300])
+    kotak = re.search(r'<div class="rs-kode__kotak" aria-hidden="true">(.*?)</div>', body or "", flags=re.S)
+    periksa(kotak is not None and kotak.group(1).count('class="rs-kode__sel"') == n and f'data-rs-kode="{n}"' in body
+            and "js/rsKodeAngka.js" in body and 'for="otp"' in body,
+            f"[{realm}] {nama}: {n} kotak aria-hidden, label terhubung, dan skrip rsKodeAngka.js dari origin Keycloak")
+    if galat:
+        periksa(len(isian) == 1 and 'aria-invalid="true"' in isian[0] and 'aria-describedby="input-error-otp-code"' in isian[0]
+                and "rs-kode--galat" in (body or "") and 'id="input-error-otp-code"' in (body or ""),
+                f"[{realm}] {nama}: isian ditandai aria-invalid, terhubung ke pesan galat, dan kotak bergaya galat")
+    else:
+        periksa(not any("aria-invalid" in i for i in isian) and "rs-kode--galat" not in (body or ""),
+                f"[{realm}] {nama}: tanpa tanda galat sebelum kode dikirim")
+
+
 def cek_halaman_mfa_tema(realm):
     """Tema di halaman OTP, kode pemulihan, dan pendaftaran TOTP: berbahasa Indonesia dan tanpa domain luar.
     Memakai user baru supaya tidak mengganggu skenario lain."""
@@ -1187,8 +1316,17 @@ def cek_halaman_mfa_tema(realm):
     r = kirim_password(b, r, user.email, user.password)
     periksa("kc-cs-hint" in r.body and "Layanan Pelanggan" in r.body and "Kehilangan perangkat autentikator dan kode pemulihan" in r.body,
             f"[{realm}] layar kode OTP memuat petunjuk menghubungi Layanan Pelanggan (US-103 AC8)")
-    periksa(k.Page(r.body).form("kc-otp-login-form") is not None and "Kode OTP" in r.body and "Pakai cara lain" in r.body and 'lang="id"' in r.body,
+    periksa(k.Page(r.body).form("kc-otp-login-form") is not None and "Kode 6 digit" in r.body and "Pakai cara lain" in r.body and 'lang="id"' in r.body,
             f"[{realm}] halaman OTP berbahasa Indonesia dengan tautan kode pemulihan")
+    teks_kode = k.unescape(r.body)
+    for t in TEKS_DESAIN_ADMIN_KODE:
+        periksa(t in teks_kode, f"[{realm}] teks rancangan ada di halaman kode autentikator: {t[:50]}")
+    periksa(user.email in teks_kode and 'id="reset-login"' in r.body and "rs-bo-langkah__butir--selesai" in r.body
+            and r.body.count('aria-current="step"') == 1 and r.body.count("data-watermark") == 1,
+            f"[{realm}] halaman kode: akun yang masuk dengan tautan Ganti, langkah 1 selesai, langkah 2 aktif, satu watermark")
+    periksa(not re.search(r"\bon[a-z]+=", r.body.split("</head>", 1)[-1]) and "javascript:" not in r.body,
+            f"[{realm}] badan halaman kode tanpa penangan event sebaris dan tanpa tautan javascript:")
+    cek_kode_kotak_admin(realm, r.body, galat=False, nama="halaman kode autentikator")
     br, rr = buka_kode_pemulihan(realm, user)
     periksa(rr is not None and "kc-cs-hint" in rr.body and "Layanan Pelanggan" in rr.body and "Kode pemulihan #" in rr.body,
             f"[{realm}] layar kode pemulihan memuat petunjuk Layanan Pelanggan dan label berbahasa Indonesia")
@@ -1196,6 +1334,7 @@ def cek_halaman_mfa_tema(realm):
     r = kirim_otp(b, r, user.kode_salah())
     periksa(k.Page(r.body).form("kc-otp-login-form") is not None and "Kode tidak sesuai." in r.body,
             f"[{realm}] kode OTP salah: pesan berbahasa Indonesia")
+    cek_kode_kotak_admin(realm, r.body, galat=True, nama="halaman kode autentikator, kode salah")
 
 
 def baca_email(setelah):

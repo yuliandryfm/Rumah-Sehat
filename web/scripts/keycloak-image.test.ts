@@ -85,7 +85,7 @@ function periksaDockerfile(teks: string, mavenImage: string, jar: string): strin
   const build = ins.findIndex((i) => i === "RUN /opt/keycloak/bin/kc.sh build");
   if (salinJar < 0 || build < 0 || salinJar > build) galat.push("JAR provider wajib disalin sebelum kc.sh build");
   if (!ins.includes("COPY keycloak.conf /opt/keycloak/conf/keycloak.conf")) galat.push("keycloak.conf tidak disalin");
-  for (const tema of ["ruang-sehat", "ruang-sehat-korporat", "ruang-sehat-pasien"]) {
+  for (const tema of ["ruang-sehat", "ruang-sehat-korporat", "ruang-sehat-pasien", "ruang-sehat-admin"]) {
     if (!ins.includes(`COPY themes/${tema} /opt/keycloak/themes/${tema}`)) galat.push(`tema ${tema} tidak disalin`);
   }
   const env = ins.filter((i) => /^ENV\s/i.test(i));
@@ -233,6 +233,7 @@ describe("konteks build (.dockerignore)", () => {
       "!themes/ruang-sehat/",
       "!themes/ruang-sehat-korporat/",
       "!themes/ruang-sehat-pasien/",
+      "!themes/ruang-sehat-admin/",
       "!providers/rs-wa-otp/pom.xml",
       "!providers/rs-wa-otp/.mvn/maven.config",
       "!providers/rs-wa-otp/.mvn/checksums/",

@@ -38,14 +38,14 @@ const realmAdmin = JSON.parse(readFileSync(join(akar, "infra", "keycloak", "real
 };
 
 describe("tema ruang-sehat-pasien (CR-048 B48-T3)", () => {
-  test("hanya realm pasien memakai tema ini; admin tetap ruang-sehat (TOTP, TD-450)", () => {
+  test("hanya realm pasien memakai tema ini; admin memakai tema Back Office turunan ruang-sehat (TOTP, TD-450; CR-055)", () => {
     expect([realmPasien.loginTheme, realmPasien.emailTheme]).toEqual(["ruang-sehat-pasien", "ruang-sehat-pasien"]);
-    expect([realmAdmin.loginTheme, realmAdmin.emailTheme]).toEqual(["ruang-sehat", "ruang-sehat"]);
+    expect([realmAdmin.loginTheme, realmAdmin.emailTheme]).toEqual(["ruang-sehat-admin", "ruang-sehat"]);
     expect(kunci(baca("ruang-sehat-pasien", "login", "theme.properties")).get("parent")).toBe("ruang-sehat");
     expect(kunci(baca("ruang-sehat-pasien", "email", "theme.properties")).get("parent")).toBe("ruang-sehat");
   });
 
-  test("tema ruang-sehat (dipakai admin) tidak memuat halaman atau teks kode WhatsApp", () => {
+  test("tema ruang-sehat (induk tema admin) tidak memuat halaman atau teks kode WhatsApp", () => {
     expect([...pesanInduk.keys()].filter((k) => k.startsWith("rsWa"))).toEqual([]);
     expect(() => baca("ruang-sehat", "login", "login-rs-wa-otp.ftl")).toThrow();
     expect(() => baca("ruang-sehat", "login", "login-rs-wa-enroll.ftl")).toThrow();

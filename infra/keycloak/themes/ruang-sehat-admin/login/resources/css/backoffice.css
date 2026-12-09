@@ -1,0 +1,830 @@
+/*
+ * Tema login Back Office realm `admin` (CR-055 paket 2): arah 4 hijau "Cakrawala" (pilihan owner, Telegram 2026-12-08
+ * 05:50 UTC; KEPUTUSAN-1576). Nilai dari blok gaya "Halaman masuk" docs/design/backoffice-2026-12/arah-4-hijau/
+ * arah-4-hijau.html dan dasar ../bersama.css, ditulis ulang sebagai CSS biasa. Warna hanya dari token produksi
+ * (tokens.css = salinan persis web/packages/ui/src/tokens.css): dasar `--c-*` dan Back Office `--c-bo4h-*`, `--bo4h-*`.
+ * Pasangan kontras diperiksa keycloak_check.py (cek_kontras_admin) dan web/packages/ui/scripts/kontras.mjs (H1-H10, P1-P4).
+ * Pendar daun kiri bawah memakai token --bo4h-pendar-daun (16%, komposit P2 teruji), bukan 18% sebaris di mockup.
+ * Dimuat sesudah styles.css (Patternfly), tokens.css, dan ruang-sehat.css (tema induk), jadi menimpa lewat urutan.
+ * Font judul Instrument Sans disajikan Keycloak sendiri (../fonts, SIL OFL 1.1); isi memakai font sistem token --f-sans.
+ */
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("../fonts/InstrumentSans-wght.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --f-heading: "Instrument Sans", var(--f-sans);
+  --pf-v5-global--FontFamily--heading: var(--f-heading);
+  /* Sudut tombol dan isian arah 4 (mockup --r-btn, --r-input). */
+  --rs-bo-r-kontrol: 10px;
+}
+
+html.login-pf,
+body.rs-bo,
+body#keycloak-bg.rs-bo {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--c-bo4h-pita);
+  color: var(--c-text-primary);
+  font-family: var(--f-sans);
+  font-size: var(--t-body-size);
+  line-height: var(--t-body-line);
+}
+
+.rs-bo *,
+.rs-bo *::before,
+.rs-bo *::after {
+  box-sizing: border-box;
+}
+
+.rs-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- pita penuh (seluruh halaman masuk) */
+.rs-bo-masuk {
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  color: var(--c-on-primary);
+  background:
+    radial-gradient(800px 420px at 85% -10%, color-mix(in srgb, var(--c-bo4h-limau) var(--bo4h-pendar), transparent), transparent 70%),
+    radial-gradient(700px 400px at 0% 110%, color-mix(in srgb, var(--c-bo4h-daun) var(--bo4h-pendar-daun), transparent), transparent 70%),
+    linear-gradient(130deg, var(--c-bo4h-pita) 0%, var(--c-bo4h-pita-2) 55%, var(--c-bo4h-pita-3) 100%);
+}
+
+.rs-bo-arus {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.rs-bo-arus path {
+  fill: none;
+  stroke: var(--c-bo4h-limau);
+  stroke-width: 1.2;
+}
+
+/* Watermark logo (pola .rs-watermark web/packages/ui/src/ui.css): kanan bawah, lebar min(520px, 44vw), digeser 14% keluar
+   tepi, di belakang isi, tidak menangkap klik, hilang saat dicetak. Di pita gelap: siluet putih dengan opasitas
+   --bo4h-wm-gelap (teal 10% tidak terlihat di atas hijau gelap). Absolute terhadap halaman (sama dengan cuplikan
+   rancangan): halaman masuk adalah seluruh dokumen, jadi watermark berada di dasar halaman. */
+.rs-watermark {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
+  width: min(520px, 44vw);
+  aspect-ratio: 1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  opacity: var(--watermark-opacity);
+}
+
+.rs-watermark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: translate(14%, 14%);
+  fill: var(--c-primary);
+}
+
+.rs-watermark--gelap {
+  opacity: var(--bo4h-wm-gelap);
+}
+
+.rs-watermark--gelap svg {
+  fill: var(--c-on-primary);
+}
+
+.rs-bo-navrow,
+.rs-bo-tengah {
+  position: relative;
+  z-index: 1;
+}
+
+@media print {
+  .rs-watermark,
+  .rs-bo-arus {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- baris merek */
+.rs-bo-navrow {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 64px;
+  padding: 0 32px;
+  border-bottom: 1px solid rgb(255 255 255 / 8%);
+}
+
+.rs-bo-merek {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.rs-bo-logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--c-bg-surface);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.rs-bo-logo img {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+#kc-header-wrapper.rs-bo-merek__nama {
+  margin: 0;
+  color: var(--c-on-primary);
+  font-family: var(--f-heading);
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  /* Patternfly keycloak.v2 menulis #kc-header-wrapper huruf kapital; rancangan memakai "Ruang Sehat" apa adanya. */
+  text-transform: none;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.rs-bo-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: var(--c-bo4h-limau);
+  color: var(--c-bo4h-pita);
+  font: 700 10.5px/16px var(--f-sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.rs-bo-khusus {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--c-bo4h-redup);
+  white-space: nowrap;
+}
+
+.rs-bo-ikon {
+  flex: none;
+}
+
+/* ---------------------------------------------------------------- kartu tengah */
+.rs-bo-tengah {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 40px 16px 48px;
+}
+
+.rs-bo-kolom {
+  width: 100%;
+  max-width: 440px;
+}
+
+.rs-bo-kartu {
+  width: 100%;
+  background: var(--c-bg-surface);
+  color: var(--c-text-primary);
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: 0 40px 80px -30px rgb(0 0 0 / 70%);
+}
+
+.rs-bo-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 24px;
+  background: var(--c-bo4h-zamrud-bg);
+  color: var(--c-bo4h-zamrud);
+  font: 700 11px/16px var(--f-sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.rs-bo-strip .rs-bo-ikon {
+  width: 14px;
+  height: 14px;
+}
+
+.rs-bo-isi {
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rs-bo-judul,
+#kc-page-title.rs-bo-judul {
+  margin: 0;
+  color: var(--c-text-primary);
+  font-family: var(--f-heading);
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.rs-bo-bantuan {
+  margin: 4px 0 0;
+  color: var(--c-text-secondary);
+}
+
+/* Penanda langkah: Password -> Kode autentikator. */
+.rs-bo-langkah {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 700;
+  color: var(--c-text-secondary);
+}
+
+.rs-bo-langkah__butir {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rs-bo-langkah__tanda {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  background: var(--c-bg-neutral);
+  color: var(--c-text-primary);
+}
+
+.rs-bo-langkah__tanda .rs-bo-ikon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+
+.rs-bo-langkah__butir--selesai .rs-bo-langkah__tanda {
+  background: var(--c-primary);
+  color: var(--c-on-primary);
+}
+
+.rs-bo-langkah__butir--kini {
+  color: var(--c-text-primary);
+}
+
+.rs-bo-langkah__butir--kini .rs-bo-langkah__tanda {
+  background: var(--c-bo4h-zamrud);
+  color: var(--c-on-primary);
+  box-shadow: 0 0 0 4px var(--c-bo4h-zamrud-bg);
+}
+
+.rs-bo-langkah__garis {
+  flex: 1;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--c-primary), var(--c-bo4h-zamrud));
+}
+
+/* Langkah 1: garis menuju langkah yang belum dimulai bernada netral. */
+.rs-bo-langkah__butir--kini + .rs-bo-langkah__garis {
+  background: var(--c-bo4h-garis);
+}
+
+/* Akun yang sedang masuk + tautan Ganti. */
+.rs-bo-akun {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--c-bo4h-kanvas);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.rs-bo-akun > .rs-bo-ikon {
+  color: var(--c-text-secondary);
+}
+
+.rs-bo-akun__email {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rs-bo a.rs-bo-akun__ganti {
+  margin-left: auto;
+  font-weight: 700;
+}
+
+/* ---------------------------------------------------------------- formulir */
+.rs-bo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+}
+
+.rs-bo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rs-bo-label-isian,
+.rs-bo legend.rs-bo-label-isian {
+  color: var(--c-text-primary);
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.rs-bo-label-baris {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rs-bo a,
+.rs-bo .pf-v5-c-button.pf-m-link {
+  color: var(--c-primary-strong);
+  text-decoration: none;
+}
+
+.rs-bo a:hover {
+  text-decoration: underline;
+}
+
+.rs-bo-tautan {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 700;
+}
+
+.rs-bo-input {
+  width: 100%;
+  min-height: var(--control-height);
+  margin: 0;
+  padding: 0 var(--s3);
+  border: 1px solid var(--c-border-control);
+  border-radius: var(--rs-bo-r-kontrol);
+  background: var(--c-bg-surface);
+  color: var(--c-text-primary);
+  font: inherit;
+  /* 16 px: Safari iOS tidak memperbesar halaman saat isian terfokus. */
+  font-size: 16px;
+}
+
+.rs-bo .rs-bo-input:focus,
+.rs-bo .rs-bo-input:focus-visible {
+  outline: none;
+  border-color: var(--c-primary-strong);
+  box-shadow: var(--focus-ring);
+}
+
+.rs-bo-sandi {
+  position: relative;
+}
+
+.rs-bo-sandi .rs-bo-input {
+  padding-right: 48px;
+}
+
+.rs-bo-intip {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--c-text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.rs-bo-intip:hover {
+  color: var(--c-primary-strong);
+  background: var(--c-bo4h-kanvas);
+}
+
+/* Ikon mata garis (gambar proyek, gaya ikon rancangan) sebagai mask; modul bawaan Keycloak passwordVisibility.js menukar
+   kelas anak pertama tombol lewat data-icon-show / data-icon-hide. */
+.rs-bo-mata {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  background-color: currentcolor;
+  -webkit-mask: var(--rs-bo-mata) center / contain no-repeat;
+  mask: var(--rs-bo-mata) center / contain no-repeat;
+}
+
+.rs-bo-mata--tampil {
+  --rs-bo-mata: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+}
+
+.rs-bo-mata--sembunyi {
+  --rs-bo-mata: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cpath d='M4 4l16 16'/%3E%3C/svg%3E");
+}
+
+.rs-bo-ingat {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.rs-bo-ingat input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--c-primary-strong);
+}
+
+/* Tombol: tinggi kontrol 40 (A9), teal merek dengan teks putih, cincin fokus token (A8). */
+.rs-bo-tombol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-height: var(--control-height);
+  padding: var(--s2) var(--s4);
+  border-radius: var(--rs-bo-r-kontrol);
+  border: 1px solid transparent;
+  font: 700 14px/20px var(--f-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rs-bo-tombol--utama,
+.rs-bo .pf-v5-c-button.pf-m-primary {
+  width: 100%;
+  background: var(--c-primary);
+  color: var(--c-on-primary);
+  border: 1px solid transparent;
+  border-radius: var(--rs-bo-r-kontrol);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 18%) inset, 0 8px 18px -8px rgb(8 127 120 / 70%);
+}
+
+.rs-bo-tombol--utama:hover,
+.rs-bo .pf-v5-c-button.pf-m-primary:hover {
+  background: var(--c-primary-strong);
+}
+
+.rs-bo-tombol--teks {
+  width: 100%;
+  background: transparent;
+  color: var(--c-primary-strong);
+}
+
+.rs-bo-tombol--teks:hover {
+  background: var(--c-bo4h-kanvas);
+}
+
+.rs-bo .pf-v5-c-button.pf-m-secondary,
+.rs-bo .pf-v5-c-button.pf-m-control {
+  border-radius: var(--rs-bo-r-kontrol);
+  background: var(--c-bg-surface);
+  color: var(--c-primary-strong);
+  border: 1px solid var(--c-primary-strong);
+}
+
+.rs-bo .rs-bo-tombol:focus-visible,
+.rs-bo .pf-v5-c-button:focus-visible,
+.rs-bo a:focus-visible,
+.rs-bo input[type="checkbox"]:focus-visible,
+.rs-bo input[type="radio"]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.rs-bo-cara-lain {
+  margin: -8px 0 0;
+}
+
+/* Pilihan aplikasi autentikator (lebih dari satu kredensial OTP). */
+.rs-bo-perangkat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rs-bo-perangkat__butir {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--c-border-control);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.rs-bo-perangkat__butir:has(input:checked) {
+  border-color: var(--c-primary-strong);
+  background: var(--c-bo4h-pilih);
+}
+
+.rs-bo-perangkat__butir input {
+  margin: 0;
+  accent-color: var(--c-primary-strong);
+}
+
+/* Umpan balik: satu blok, teks tegas (bukan warna saja, WCAG 1.4.1) dengan bilah kiri. */
+.rs-bo-umpan {
+  padding: 10px 12px 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--c-border-control);
+  border-left-width: 4px;
+  background: var(--c-bg-neutral);
+  color: var(--c-text-primary);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.rs-bo-umpan p {
+  margin: 0;
+}
+
+.rs-bo-umpan--galat {
+  background: var(--c-danger-bg);
+  border-color: var(--c-danger);
+}
+
+.rs-bo-umpan--success {
+  background: var(--c-mint);
+  border-color: var(--c-success);
+}
+
+.rs-bo-umpan--warning {
+  background: var(--c-warning-bg);
+  border-color: var(--c-warning);
+}
+
+.rs-bo-umpan--info {
+  background: var(--c-bo4h-zamrud-bg);
+  border-color: var(--c-bo4h-zamrud);
+}
+
+#kc-login-feedback:not(:has(*)) {
+  display: none;
+}
+
+/* Catatan keamanan di kaki kartu. */
+.rs-bo-catat {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--c-bo4h-garis);
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--c-text-secondary);
+}
+
+.rs-bo-catat .rs-bo-ikon {
+  margin-top: 1px;
+  color: var(--c-bo4h-zamrud);
+}
+
+.rs-bo-cs {
+  margin-top: -8px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--c-text-secondary);
+}
+
+.rs-bo-cs p {
+  margin: 0;
+}
+
+.rs-bo-info {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--c-text-secondary);
+}
+
+.rs-bo-bawah {
+  max-width: 440px;
+  margin: 18px 0 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--c-bo4h-redup);
+}
+
+.rs-bo-bawah b {
+  color: var(--c-on-primary);
+}
+
+/* ---------------------------------------------------------------- isian kode berkotak (login-otp.ftl) */
+/* Pola KEPUTUSAN-1582 (tema korporat): tanpa skrip isian biasa tampil (kotak disembunyikan). Dengan js/rsKodeAngka.js
+   (kelas rs-kode--aktif) satu isian sungguhan menjadi lapisan transparan di atas enam kotak dekoratif. Kotak: tinggi 52,
+   sudut 12, batas --c-border-control (>= 3:1), angka Instrument Sans 22 tebal; kotak aktif berbatas primary-strong dengan
+   cincin fokus token dan kursor (rancangan .otp span / .otp span.on). */
+.rs-kode {
+  position: relative;
+}
+
+.rs-kode__kotak {
+  display: none;
+}
+
+.rs-kode--aktif .rs-kode__kotak {
+  display: grid;
+  grid-template-columns: repeat(var(--rs-kode-n, 6), minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rs-kode--aktif .rs-kode__isian,
+.rs-bo .rs-kode--aktif .rs-kode__isian:focus,
+.rs-bo .rs-kode--aktif .rs-kode__isian:focus-visible {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: transparent;
+  font-size: 16px;
+  letter-spacing: 0;
+  cursor: text;
+}
+
+.rs-kode--aktif .rs-kode__isian::selection {
+  background: transparent;
+  color: transparent;
+}
+
+.rs-kode--aktif .rs-kode__isian:-webkit-autofill,
+.rs-kode--aktif .rs-kode__isian:-webkit-autofill:focus {
+  -webkit-text-fill-color: transparent;
+  transition: background-color 600000s 0s;
+}
+
+.rs-kode__sel {
+  position: relative;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--c-border-control);
+  border-radius: 12px;
+  background: var(--c-bg-surface);
+  color: var(--c-text-primary);
+  font: 700 22px/1 var(--f-heading);
+  font-variant-numeric: tabular-nums;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.rs-kode__sel--aktif {
+  border-color: var(--c-primary-strong);
+  box-shadow: var(--focus-ring);
+}
+
+/* Kursor di kotak kosong yang aktif. */
+.rs-kode__sel--aktif:not(.rs-kode__sel--isi)::after {
+  content: "";
+  width: 2px;
+  height: 22px;
+  background: var(--c-text-primary);
+  animation: rs-kode-kedip 1s steps(1, end) infinite;
+}
+
+@keyframes rs-kode-kedip {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Galat (kode tidak sesuai): batas danger ditambah teks galat role=alert di bawahnya, bukan hanya warna. */
+.rs-kode--galat .rs-kode__sel {
+  border-color: var(--c-danger);
+}
+
+.rs-kode--galat .rs-kode__isian:not(:focus) {
+  border-color: var(--c-danger);
+}
+
+/* ---------------------------------------------------------------- halaman alur lain (templat warisan, Patternfly) */
+.rs-bo-isi .pf-v5-c-form {
+  gap: 16px;
+}
+
+.rs-bo-isi .pf-v5-c-form-control {
+  border-radius: var(--rs-bo-r-kontrol);
+}
+
+.rs-bo-isi .pf-v5-c-form-control::before {
+  border-radius: var(--rs-bo-r-kontrol);
+}
+
+.rs-bo-isi .pf-v5-c-alert {
+  border-radius: 12px;
+}
+
+.rs-bo-isi .pf-v5-c-login__main-footer,
+.rs-bo-isi #kc-info-wrapper {
+  padding: 0;
+}
+
+.rs-bo-isi #kc-totp-secret-qr-code {
+  max-width: 100%;
+  height: auto;
+}
+
+/* ---------------------------------------------------------------- ponsel */
+@media (max-width: 767px) {
+  .rs-bo-navrow {
+    gap: 10px;
+    height: 58px;
+    padding: 0 14px;
+  }
+
+  /* Rancangan ponsel: logo + pil BACK OFFICE saja; nama merek tetap untuk pembaca layar. */
+  #kc-header-wrapper.rs-bo-merek__nama {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .rs-bo-khusus {
+    display: none;
+  }
+
+  .rs-bo-tengah {
+    padding: 24px 14px 32px;
+    place-items: start center;
+  }
+
+  .rs-bo-isi {
+    padding: 20px 18px;
+  }
+
+  .rs-kode__sel {
+    height: 46px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rs-kode__sel {
+    transition: none;
+  }
+
+  .rs-kode__sel--aktif:not(.rs-kode__sel--isi)::after {
+    animation: none;
+  }
+}
