@@ -19,7 +19,7 @@ import {
 import { RUTE_BUAT_PESANAN, TEKS_SYARAT_PEMESANAN, labelBarisPajak, ruteBuatPesanan, rutePesertaPesanan, teksTarif } from "../../lib/pesanan/model.ts";
 import { DetailPesanan as Detail } from "./DetailPesanan.tsx";
 import { PesertaPesanan } from "./PesertaPesanan.tsx";
-import { PESAN_DI_ATAS_MAKSIMUM, PESAN_PILIH_PAKET, PESAN_WAJIB_SETUJU, WizardPesanan } from "./WizardPesanan.tsx";
+import { PESAN_DI_ATAS_MAKSIMUM, PESAN_PENGGANTI_GAGAL, PESAN_PILIH_PAKET, PESAN_WAJIB_SETUJU, WizardPesanan } from "./WizardPesanan.tsx";
 
 beforeAll(() => {
   document.documentElement.lang = "id";
@@ -110,6 +110,7 @@ const ringkasan = (o: Partial<RingkasanHarga> = {}): RingkasanHarga => ({
 
 const detail = (o: Partial<DetailPesanan> = {}): DetailPesanan => ({
   corporate_order_id: PESANAN,
+  catalog_item_id: PAKET,
   created_at: "2026-12-06T03:00:00Z",
   status: "awaiting_payment",
   service_name: "Paket MCU dasar",
@@ -157,6 +158,7 @@ const pesanan = (o: Partial<KlienPesanan>): KlienPesanan => ({
   konfirmasi: tidakDipakai,
   pratinjau: tidakDipakai,
   peserta: tidakDipakai,
+  batalkan: tidakDipakai,
   ...o,
 });
 
@@ -452,6 +454,77 @@ describe("Detail pesanan: tab Ringkasan dan Peserta", () => {
     );
     expect(await screen.findByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeTruthy();
     expect(screen.queryByText("Budi Santoso")).toBeNull();
+  });
+});
+
+describe("Pesanan pengganti (US-1920 AC2)", () => {
+  const GRUP_HAPUS = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a39";
+  const batal = (o: Partial<DetailPesanan> = {}) =>
+    detail({
+      status: "cancelled",
+      location_kind: "onsite",
+      onsite_address: "Jl. Jenderal Sudirman Kav. 1, Jakarta Pusat",
+      participant_selection: {
+        kind: "groups",
+        groups: [
+          { corporate_participant_group_id: GRUP_A, name: "Keuangan" },
+          { corporate_participant_group_id: GRUP_HAPUS, name: "Gudang" },
+        ],
+      },
+      ...o,
+    });
+  const renderPengganti = (api: KlienPesanan, items: readonly ButirKatalog[] = [butir()]) =>
+    render(
+      <WizardPesanan csrfToken="c" paketId="" penggantiId={PESANAN} klienKatalog={katalog(items)} klienPesanan={api} klienGrup={klienGrup()} />,
+      dalamMain,
+    );
+
+  test("isian pesanan Dibatalkan diisikan: layanan terpilih, lokasi on-site dan alamat, grup yang masih ada; grup terhapus diberi tahu", async () => {
+    const detailFn = vi.fn(() => ok(batal()));
+    const pratinjauFn = vi.fn((i: IsianPratinjau) =>
+      ok(pratinjau(i.all_participants === true ? {} : { groups: [{ corporate_participant_group_id: GRUP_A, name: "Keuangan", member_count: 8 }] })),
+    );
+    const { container } = renderPengganti(pesanan({ detail: detailFn, pratinjau: pratinjauFn }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Buat pesanan pengganti" })).toBeTruthy();
+    expect(await screen.findByText("Isian dari pesanan yang dibatalkan")).toBeTruthy();
+    expect(screen.getByText(/diambil dari pesanan Paket MCU dasar yang dibatalkan/)).toBeTruthy();
+    expect(detailFn).toHaveBeenCalledWith(PESANAN);
+    expect(screen.getByRole("button", { name: "Layanan terpilih Paket MCU dasar di Klinik Sehat Sentosa" })).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    lanjut("Lanjut ke lokasi");
+    await judulLangkah("Lokasi pelaksanaan");
+    expect(screen.getByLabelText<HTMLInputElement>("Di kantor perusahaan (on-site)", { exact: false }).checked).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Alamat pelaksanaan", { exact: false }).value).toBe("Jl. Jenderal Sudirman Kav. 1, Jakarta Pusat");
+    lanjut("Lanjut ke peserta");
+    await judulLangkah("Peserta");
+    expect(await screen.findByText("Sebagian grup sudah dihapus")).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /Keuangan/ }).checked).toBe(true);
+    await waitFor(() => {
+      expect(pratinjauFn).toHaveBeenLastCalledWith(expect.objectContaining({ catalog_item_id: PAKET, participant_group_ids: [GRUP_A] }));
+    });
+    expect(pratinjauFn.mock.calls.some(([i]) => i.participant_group_ids?.includes(GRUP_HAPUS) === true)).toBe(false);
+  });
+
+  test("layanan yang tidak tersedia lagi: tetap di langkah layanan tanpa pilihan, lokasi dan peserta diisikan", async () => {
+    renderPengganti(pesanan({ detail: () => ok(batal({ participant_selection: { kind: "all_participants", groups: [] } })) }), [
+      butir({ catalog_item_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a40", service_name: "Paket lab" }),
+    ]);
+    expect(await screen.findByText(/Layanan Paket MCU dasar tidak tersedia lagi untuk perusahaan Anda/)).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Pilih layanan" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Layanan terpilih/ })).toBeNull();
+    lanjut("Lanjut ke lokasi");
+    expect(screen.getByText(PESAN_PILIH_PAKET)).toBeTruthy();
+  });
+
+  test("negatif: pesanan asal bukan Dibatalkan, tidak ditemukan, atau milik perusahaan lain = wizard kosong dengan peringatan", async () => {
+    for (const asal of [() => ok(detail({ status: "awaiting_payment" })), () => gagal(404, RC.tidakDitemukan, "x")]) {
+      const { unmount } = renderPengganti(pesanan({ detail: asal }));
+      expect(await screen.findByText(PESAN_PENGGANTI_GAGAL)).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 1, name: "Buat pesanan" })).toBeTruthy();
+      expect(screen.queryByText("Isian dari pesanan yang dibatalkan")).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Layanan terpilih/ })).toBeNull();
+      unmount();
+    }
   });
 });
 

@@ -55,6 +55,9 @@ pub enum CorporateError {
     OrderParticipantsChanged,
     /// Impor peserta: hasil per baris berubah sejak pratinjau (409 `3132`, CR-051 P5, US-1907 AC2/AC5).
     ParticipantImportChanged,
+    /// Pembatalan pesanan: invoice berlakunya sudah punya alokasi pembayaran hidup, termasuk sebagian (409 `3133`,
+    /// US-1920 AC4, KEPUTUSAN-1434).
+    OrderHasPayment,
     /// `quote_id` sudah dipakai untuk pesanan dengan isian berbeda atau perusahaan lain (409 `3006`, KU-05).
     IdempotencyConflict,
     /// Penagihan korporat belum aktif: rekening tujuan invoice belum dikonfigurasi (409 `3124`, KEPUTUSAN-1321).
@@ -123,6 +126,7 @@ impl fmt::Display for CorporateError {
             Self::OrderAboveMaximum => f.write_str("jumlah peserta melebihi maksimal paket"),
             Self::OrderTaxRateNotSet => f.write_str("tarif pajak belum diatur"),
             Self::OrderQuoteChanged => f.write_str("ringkasan pesanan berubah"),
+            Self::OrderHasPayment => f.write_str("pesanan sudah menerima pembayaran"),
             Self::OrderParticipantsChanged => f.write_str("daftar peserta pesanan berubah"),
             Self::ParticipantImportChanged => f.write_str("pratinjau impor peserta berubah"),
             Self::IdempotencyConflict => f.write_str("quote_id dipakai dengan isi berbeda"),
@@ -177,6 +181,7 @@ impl ApiError for CorporateError {
             Self::OrderQuoteChanged => codes::CORPORATE_ORDER_QUOTE_CHANGED,
             Self::OrderParticipantsChanged => codes::CORPORATE_ORDER_PARTICIPANTS_CHANGED,
             Self::ParticipantImportChanged => codes::CORPORATE_PARTICIPANT_IMPORT_CHANGED,
+            Self::OrderHasPayment => codes::CORPORATE_ORDER_HAS_PAYMENT,
             Self::IdempotencyConflict => codes::IDEMPOTENCY_KEY_REUSED,
             Self::BillingInactive => codes::CORPORATE_BILLING_INACTIVE,
             Self::InvoiceCompanyDeleted => codes::CORPORATE_INVOICE_COMPANY_DELETED,
@@ -252,6 +257,7 @@ mod tests {
             ),
             (CorporateError::ParticipantGroupVersionConflict, "3129"),
             (CorporateError::ParticipantImportChanged, "3132"),
+            (CorporateError::OrderHasPayment, "3133"),
             (CorporateError::PaymentEntryDuplicate, "3140"),
             (CorporateError::AllocationExceedsEntry, "3141"),
             (CorporateError::AllocationExceedsInvoice, "3142"),

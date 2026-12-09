@@ -1,17 +1,19 @@
 "use client";
 
-import { Alert, Badge, DataTable, PageHeader, Skeleton } from "@rs/ui";
+import { Alert, Badge, Button, DataTable, Dialog, Icon, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienPesanan, type DetailPesanan as Detail, type Gagal, type KlienPesanan } from "../../lib/pesanan/klien.ts";
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import {
+  bisaDibatalkan,
   formatTanggal,
   labelBarisPajak,
   labelLokasi,
   labelStatusInvoice,
   labelStatusPesanan,
+  ruteBuatPengganti,
   teksJumlahPeserta,
 } from "../../lib/pesanan/model.ts";
 import { ruteInvoice } from "../../lib/tagihan/model.ts";
@@ -35,19 +37,57 @@ export interface DetailPesananProps {
  * dengan pesanan yang tidak ada: "Data tidak ditemukan" (KR-14, US-1904 AC3, KU-03). Nomor pesanan, panel
  * "Langkah berikutnya", dan tab invoice/jadwal/rekap belum ada karena data dan halamannya belum ada (TD-351). Tab Peserta
  * (CR-051 P4) menampilkan peserta yang dibekukan saat konfirmasi.
+ *
+ * Pembatalan (US-1920, CR-051 P6): selama Menunggu pembayaran, panel "Ubah pesanan" berisi tombol "Batalkan pesanan"
+ * yang membuka dialog konfirmasi (invoice ikut dibatalkan, tidak dapat dikembalikan). Setelah dibatalkan, status
+ * "Dibatalkan" tampil dan tombol "Buat pesanan pengganti" membuka wizard berisi isian pesanan ini (AC2). Penolakan
+ * server (sudah dibayar `3133`, status lain `3005`) mengarahkan ke Layanan Pelanggan lalu detail dimuat ulang (AC3, AC4).
  */
 export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananProps) {
   const api = useMemo(() => klien ?? buatKlienPesanan(csrfToken), [klien, csrfToken]);
   const [data, setData] = useState<Detail | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
+  const [dialogBatal, setDialogBatal] = useState(false);
+  const [membatalkan, setMembatalkan] = useState(false);
+  const [galatBatal, setGalatBatal] = useState<Gagal | null>(null);
+  const [baruDibatalkan, setBaruDibatalkan] = useState(false);
+
+  const muat = useCallback(async () => {
+    const h = await api.detail(id);
+    if (h.ok) {
+      setData(h.data);
+      setGalat(null);
+    } else setGalat(h);
+  }, [api, id]);
 
   useEffect(() => {
-    void (async () => {
-      const h = await api.detail(id);
-      if (h.ok) setData(h.data);
-      else setGalat(h);
-    })();
-  }, [api, id]);
+    void muat();
+  }, [muat]);
+
+  const tutupDialog = () => {
+    if (!membatalkan) setDialogBatal(false);
+  };
+
+  const batalkan = async () => {
+    if (membatalkan) return;
+    setMembatalkan(true);
+    const h = await api.batalkan(id);
+    setMembatalkan(false);
+    setDialogBatal(false);
+    if (h.ok) {
+      setData(h.data);
+      setGalatBatal(null);
+      setBaruDibatalkan(true);
+      return;
+    }
+    if (adalahGalatAkses(h) || h.status === 404) {
+      setGalat(h);
+      return;
+    }
+    setGalatBatal(h);
+    // Status mungkin sudah berubah (dibayar, atau invoice diganti Keuangan): tampilkan keadaan terbaru.
+    await muat();
+  };
 
   if (adalahGalatAkses(galat)) return <GalatAkses galat={galat} {...(arahkan === undefined ? {} : { arahkan })} />;
 
@@ -84,6 +124,8 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
 
   const status = labelStatusPesanan(data.status);
   const pilihanPeserta = teksPilihanPeserta(data);
+  const dibatalkan = data.status === "cancelled";
+  const nomorInvoice = data.invoice?.invoice_number;
   return (
     <section aria-labelledby="judul-detail-pesanan" className="kp-halaman">
       <PageHeader
@@ -97,6 +139,19 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
         }
       />
       <TabPesanan id={data.corporate_order_id} aktif="ringkasan" />
+      {baruDibatalkan && dibatalkan ? (
+        <Alert variant="success" title="Pesanan dibatalkan">
+          {nomorInvoice === undefined
+            ? "Pesanan ini sudah dibatalkan."
+            : `Invoice ${nomorInvoice} ikut dibatalkan dan tidak perlu dibayar.`}{" "}
+          Buat pesanan pengganti bila Anda masih memerlukan layanan ini.
+        </Alert>
+      ) : null}
+      {galatBatal === null ? null : (
+        <Alert variant="danger" title="Pesanan tidak dibatalkan">
+          {galatBatal.pesan}
+        </Alert>
+      )}
       <div className="kp-dua-kolom">
         <div className="kp-kolom">
           <section aria-labelledby="judul-ringkasan-pesanan" className="kp-panel">
@@ -141,7 +196,10 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
             </ol>
           </section>
         </div>
-        {(data.price === null || data.price === undefined) && (data.invoice === null || data.invoice === undefined) ? null : (
+        {(data.price === null || data.price === undefined) &&
+        (data.invoice === null || data.invoice === undefined) &&
+        !bisaDibatalkan(data.status) &&
+        !dibatalkan ? null : (
           <div className="kp-kolom">
             {data.price === null || data.price === undefined ? null : (
               <section aria-labelledby="judul-rincian-harga" className="kp-panel">
@@ -198,9 +256,68 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
                 </p>
               </section>
             )}
+            {bisaDibatalkan(data.status) ? (
+              <section aria-labelledby="judul-ubah-pesanan" className="kp-panel">
+                <h2 id="judul-ubah-pesanan">Ubah pesanan</h2>
+                <p>
+                  Salah memilih layanan, lokasi, atau peserta? Selama belum dibayar, batalkan pesanan ini lalu buat pesanan
+                  pengganti.
+                </p>
+                <p>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setGalatBatal(null);
+                      setDialogBatal(true);
+                    }}
+                  >
+                    <Icon name="close" />
+                    Batalkan pesanan
+                  </Button>
+                </p>
+              </section>
+            ) : null}
+            {dibatalkan ? (
+              <section aria-labelledby="judul-pesanan-pengganti" className="kp-panel">
+                <h2 id="judul-pesanan-pengganti">Pesanan pengganti</h2>
+                <p>
+                  Layanan, lokasi, dan pilihan peserta pesanan ini diisikan sebagai awal dan dapat diubah. Harga dan daftar
+                  peserta dihitung ulang, lalu invoice baru terbit.
+                </p>
+                <p>
+                  <Link className="rs-btn rs-btn--primary" href={ruteBuatPengganti(data.corporate_order_id)} prefetch={false}>
+                    Buat pesanan pengganti
+                  </Link>
+                </p>
+              </section>
+            ) : null}
           </div>
         )}
       </div>
+      <Dialog
+        open={dialogBatal}
+        role="alertdialog"
+        title="Batalkan pesanan ini?"
+        description={
+          nomorInvoice === undefined
+            ? "Pesanan tidak dapat dikembalikan setelah dibatalkan."
+            : `Invoice ${nomorInvoice} ikut dibatalkan dan pesanan tidak dapat dikembalikan.`
+        }
+        dismissible={!membatalkan}
+        onClose={tutupDialog}
+        actions={
+          <>
+            <Button variant="secondary" onClick={tutupDialog} disabled={membatalkan}>
+              Kembali
+            </Button>
+            <Button variant="destructive" loading={membatalkan} loadingLabel="Membatalkan..." onClick={() => void batalkan()}>
+              Batalkan pesanan
+            </Button>
+          </>
+        }
+      >
+        <p>Setelah dibatalkan, Anda dapat membuat pesanan pengganti dengan isian pesanan ini sebagai awal.</p>
+      </Dialog>
     </section>
   );
 }

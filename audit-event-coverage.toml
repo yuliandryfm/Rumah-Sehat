@@ -326,6 +326,17 @@ tests = [
   "apps/rs-backend/tests/corporate_order_confirm.rs::hr_quotes_then_confirms_one_order_with_locked_price_and_audit",
 ]
 
+# Pembatalan pesanan korporat oleh HR sebelum dibayar (CR-051 P6, US-1920 AC1, AC5): E-09 perpindahan pesanan
+# Menunggu pembayaran -> Dibatalkan (kode alasan `cancelled_by_company`) di transaksi yang sama dengan pembatalan invoice
+# berlakunya (E-08 lewat `billing/service.rs`, kode alasan `order_cancelled`). Hanya status, kode alasan, dan ID; tanpa
+# nominal, nama paket, nomor invoice, atau rekening. Ulangan atas pesanan yang sudah Dibatalkan tidak memancarkan event.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/order/cancel.rs"
+codes = ["E09"]
+tests = [
+  "apps/rs-backend/tests/corporate_order_cancel.rs::hr_cancels_an_unpaid_order_and_its_invoice_in_one_audited_transaction",
+]
+
 # CR-047 Paket 5a (US-1906 AC2, US-1909 AC1-AC2): E-08 penerbitan invoice B2B (di transaksi konfirmasi pesanan dan
 # invoice pengganti) dan pembatalannya oleh Keuangan. Hanya status, ID pesanan/invoice lama, total, jangka jatuh tempo,
 # kode alasan, dan 4 digit terakhir rekening tujuan; tanpa NPWP, nama, alamat, nomor invoice, atau rekening lengkap.

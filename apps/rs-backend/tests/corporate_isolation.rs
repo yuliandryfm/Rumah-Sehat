@@ -384,6 +384,16 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/participant-imports",
         probe: Probe::Hr { body: None },
     },
+    // CR-051 P6 (US-1920 AC7): pembatalan pesanan dengan `{corporate_order_id}` milik kedua perusahaan fixture (pesanan
+    // perusahaan lain `404` `3001`, tanpa efek pada pesanan dan invoice B; sidik data B tidak berubah). Tanpa badan;
+    // query yang diselipkan harness diabaikan (perusahaan dari keanggotaan sesi). Sengaja kasus TERAKHIR: pembanding
+    // positif (HR B membatalkan pesanannya sendiri, `200`) mengubah status pesanan dan invoice B, jadi kasus lain yang
+    // membaca pesanan atau invoice B sudah berjalan lebih dulu. Skenario negatif lain di `corporate_order_cancel.rs`.
+    Case {
+        method: "POST",
+        path: "/v1/corporate/orders/{corporate_order_id}/cancel",
+        probe: Probe::Hr { body: None },
+    },
 ];
 
 /// Isi buat grup yang sah, ID dan nama unik per panggilan.

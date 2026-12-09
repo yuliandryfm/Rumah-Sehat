@@ -35,6 +35,8 @@ const MAX_PAGE_SIZE: i64 = 100;
 /// Satu pesanan untuk HR.
 pub(super) struct OrderView {
     pub(super) id: Uuid,
+    /// `catalog_item_id` paket (pilihan layanan rekanan), untuk pesanan pengganti (US-1920 AC2).
+    pub(super) offer_id: Uuid,
     pub(super) created_at: OffsetDateTime,
     pub(super) status: CorporateOrderStatus,
     pub(super) service_name: String,
@@ -140,6 +142,7 @@ fn to_view(r: OrderRow, labels: &HashMap<Uuid, OfferLabel>) -> Result<OrderView,
         .ok_or_else(|| corrupt("offer_missing"))?;
     Ok(OrderView {
         id: r.id,
+        offer_id: r.partner_service_offer_id,
         created_at: r.created_at,
         status: CorporateOrderStatus::parse(&r.status).ok_or_else(|| corrupt("status"))?,
         // Salinan saat konfirmasi lebih dulu (TD-353); nama master hanya untuk pesanan tanpa harga terkunci.
@@ -287,13 +290,14 @@ pub enum OrderTransitionError {
 /// `status_flow::transition` dengan [`OrderRules`]. Versi 1 = pesanan baru. Urutan pemeriksaan (KEPUTUSAN-1164):
 /// tabel pelaku per transisi ([`actor_may`]), keanggotaan aktif HR di perusahaan pemilik, lalu kepemilikan pesanan
 /// (di `current()` dan `append`), aturan transisi, riwayat, dan proyeksi. Tipe `Transaction` mencegah pemanggilan dalam
-/// mode autocommit (riwayat tanpa proyeksi).
+/// mode autocommit (riwayat tanpa proyeksi). `reason_code` disimpan di riwayat (hanya pembatalan, KEPUTUSAN-1434).
 pub(in crate::modules::corporate) async fn transition(
     tx: &mut Transaction<'_, Postgres>,
     order_id: Uuid,
     corporate_client_id: Uuid,
     to: CorporateOrderStatus,
     actor: OrderActor,
+    reason_code: Option<&'static str>,
     correlation_id: CorrelationId,
 ) -> Result<Step<CorporateOrderStatus>, OrderTransitionError> {
     if !actor_may(to, actor.kind()) {
@@ -313,6 +317,7 @@ pub(in crate::modules::corporate) async fn transition(
         corporate_client_id,
         event_id: new_id(),
         actor,
+        reason_code,
         correlation_id,
     };
     // Tujuan Menunggu pembayaran: pelaku dibedakan menurut status asal (pesanan baru hanya HR; kembali dari Lunas hanya

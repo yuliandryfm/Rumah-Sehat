@@ -17,8 +17,8 @@
 
 use super::config::CorporateBilling;
 use super::domain::{
-    InvoiceRules, InvoiceStatus, actor_may, actor_may_from, due_date, effective_status,
-    invoice_number, wib_date,
+    CancelReason, InvoiceActorKind, InvoiceRules, InvoiceStatus, actor_may, actor_may_from,
+    due_date, effective_status, invoice_number, wib_date,
 };
 use super::repo::{
     self, INVOICE_NUMBER_UNIQUE, InvoiceActor, InvoiceRepoError, InvoiceStatusStore, NewInvoice,
@@ -131,6 +131,12 @@ pub(in crate::modules::corporate) async fn transition(
     correlation_id: CorrelationId,
 ) -> Result<Step<InvoiceStatus>, InvoiceTransitionError> {
     if !actor_may(to, actor.kind()) {
+        return Err(InvoiceTransitionError::ActorNotAllowed);
+    }
+    // KEPUTUSAN-1434: pelaku HR jalur pembatalan pesanan hanya membatalkan dengan alasan `order_cancelled`.
+    if actor.kind() == InvoiceActorKind::CorporateAdminCancellingOrder
+        && reason_code != Some(CancelReason::OrderCancelled.as_str())
+    {
         return Err(InvoiceTransitionError::ActorNotAllowed);
     }
     let mut store = InvoiceStatusStore {

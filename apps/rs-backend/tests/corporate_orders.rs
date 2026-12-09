@@ -562,8 +562,10 @@ async fn status_write_path_allows_only_documented_up80_transitions() {
     let hr = OrderActor::CorporateAdmin(a.hr_account);
     let fin = OrderActor::RsAdmin(admin);
 
-    // Pesanan tidak lahir dua kali; Terjadwal sebelum Lunas tidak sah (AB-83); Selesai/Dibatalkan belum punya
-    // transisi maupun pelaku (PT-63), jadi ditolak tabel pelaku lebih dulu (gagal-tertutup).
+    // Pesanan tidak lahir dua kali; Terjadwal sebelum Lunas tidak sah (AB-83); Selesai belum punya transisi maupun
+    // pelaku (PT-63), jadi ditolak tabel pelaku lebih dulu (gagal-tertutup). Dibatalkan hanya lewat use case pembatalan
+    // pesanan yang ikut membatalkan invoice (US-1920, KEPUTUSAN-1434; `corporate_order_cancel.rs`), jadi jalur tulis
+    // publik ini menolaknya untuk semua pelaku.
     for (to, actor) in [(s, hr), (CorporateOrderStatus::Scheduled, fin)] {
         assert_eq!(
             transition(&w.app, order, a.client, to, actor).await,

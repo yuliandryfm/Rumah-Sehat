@@ -2117,6 +2117,93 @@
         ]
       }
     },
+    "/v1/corporate/orders/{corporate_order_id}/cancel": {
+      "post": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Batalkan pesanan perusahaan Anda yang masih Menunggu pembayaran (US-1920 AC1): pesanan dan invoice berlakunya\ndibatalkan dalam satu transaksi beraudit, tanpa invoice pengganti, dan tidak dapat dikembalikan. Kiriman ulang atas\npesanan yang sudah dibatalkan dijawab pesanan yang sama tanpa efek (`200`, KU-05). Pesanan perusahaan lain dijawab\nsama dengan pesanan yang tidak ada (US-1904 AC3, KU-03). Tanpa badan permintaan.",
+        "operationId": "corporate_order_cancel",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pesanan Dibatalkan (baru dibatalkan, atau sudah dibatalkan sebelumnya).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak), atau keanggotaan HR berakhir saat permintaan diproses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: pesanan tidak lagi Menunggu pembayaran (Lunas, terjadwal, atau selesai) atau invoicenya baru saja diubah; hubungi Layanan Pelanggan. 3133: invoice pesanan sudah menerima pembayaran (termasuk sebagian); hubungi Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/orders/{corporate_order_id}/participants": {
       "get": {
         "tags": [
@@ -5233,6 +5320,7 @@
         "description": "Detail pesanan: ringkasan, alamat on-site, dan linimasa status (versi terlama dulu).",
         "required": [
           "corporate_order_id",
+          "catalog_item_id",
           "created_at",
           "status",
           "service_name",
@@ -5242,6 +5330,11 @@
           "status_history"
         ],
         "properties": {
+          "catalog_item_id": {
+            "type": "string",
+            "description": "`catalog_item_id` paket yang dipesan; dipakai wizard untuk mengisi ulang pesanan pengganti (US-1920 AC2). Paket\nitu bisa saja tidak lagi tersedia di katalog perusahaan.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8058"
+          },
           "corporate_order_id": {
             "type": "string",
             "example": "01890a5d-ac96-774b-bcce-b302099a8057"

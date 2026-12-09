@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT version, to_status, reason_code, actor_type FROM app.corporate_order_status_event WHERE corporate_order_id = $1 ORDER BY version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_status_event",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "to_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_status_event",
+            "name": "to_status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_status_event",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "actor_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_status_event",
+            "name": "actor_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "af16873aa06fe030728f32c1006508bfd12dcaf6f5dd079dccb5ef0caa34ab45"
+}

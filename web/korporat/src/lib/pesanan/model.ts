@@ -88,6 +88,16 @@ export const RUTE_BUAT_PESANAN = "/pesanan/baru";
 /** Wizard pesanan langsung di langkah 2 dengan paket katalog terpilih (KR-22, CR-051 U-8a); ID di-encode. */
 export const ruteBuatPesanan = (paketId: string): string => `${RUTE_BUAT_PESANAN}?paket=${encodeURIComponent(paketId)}`;
 
+/**
+ * Wizard pesanan pengganti (US-1920 AC2, KEPUTUSAN-1435): paket, lokasi, dan pilihan peserta pesanan yang dibatalkan
+ * diisikan ulang; harga dan peserta dihitung ulang. ID di-encode.
+ */
+export const ruteBuatPengganti = (pesananId: string): string =>
+  `${RUTE_BUAT_PESANAN}?pengganti=${encodeURIComponent(pesananId)}`;
+
+/** Status pesanan yang masih dapat dibatalkan HR di web (US-1920 AC1, AC3): hanya Menunggu pembayaran. */
+export const bisaDibatalkan = (status: string): boolean => status === "awaiting_payment";
+
 /** Tab peserta detail pesanan (KR-26, CR-051 §6.3): snapshot peserta saat konfirmasi. */
 export const rutePesertaPesanan = (id: string): string => `${rutePesanan(id)}/peserta`;
 

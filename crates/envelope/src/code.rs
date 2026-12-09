@@ -361,6 +361,14 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Data peserta berubah sejak pratinjau impor. Tinjau pratinjau terbaru lalu konfirmasi lagi",
     );
+    /// Pembatalan pesanan korporat oleh HR ditolak karena invoice berlakunya sudah punya alokasi pembayaran (menunggu
+    /// persetujuan, Berlaku, atau pembalik menunggu; termasuk pembayaran sebagian), walaupun pesanan masih Menunggu
+    /// pembayaran (CR-051 US-1920 AC4, KEPUTUSAN-1434); tanpa efek. Refund tidak ada di rilis ini (PT-63).
+    pub const CORPORATE_ORDER_HAS_PAYMENT: ResponseCode = ResponseCode::new(
+        "3133",
+        StatusCode::CONFLICT,
+        "Pesanan sudah menerima pembayaran sehingga tidak dapat dibatalkan. Hubungi Layanan Pelanggan",
+    );
     /// Mutasi bank dengan kunci (rekening tujuan, tanggal valuta, referensi bank) yang sama sudah tercatat dan belum ditolak atau
     /// dibalik (US-1910 AC5, KEPUTUSAN-1542); tanpa efek.
     pub const BANK_STATEMENT_ENTRY_DUPLICATE: ResponseCode = ResponseCode::new(
@@ -492,7 +500,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 51] = [
+    pub const MODULE: [ResponseCode; 52] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -525,6 +533,7 @@ pub mod codes {
         EMAIL_CHANGE_LINK_INVALID,
         CORPORATE_ORDER_PARTICIPANTS_CHANGED,
         CORPORATE_PARTICIPANT_IMPORT_CHANGED,
+        CORPORATE_ORDER_HAS_PAYMENT,
         BANK_STATEMENT_ENTRY_DUPLICATE,
         PAYMENT_ALLOCATION_EXCEEDS_ENTRY,
         PAYMENT_ALLOCATION_EXCEEDS_INVOICE,

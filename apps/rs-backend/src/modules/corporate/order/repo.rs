@@ -198,6 +198,8 @@ pub(super) struct OrderStatusStore<'c> {
     pub(super) corporate_client_id: Uuid,
     pub(super) event_id: Uuid,
     pub(super) actor: OrderActor,
+    /// Kode alasan transisi (`reason_code`); hanya pembatalan oleh HR (`cancelled_by_company`, KEPUTUSAN-1434).
+    pub(super) reason_code: Option<&'static str>,
     pub(super) correlation_id: CorrelationId,
 }
 
@@ -239,8 +241,9 @@ impl StatusStore<CorporateOrderStatus> for OrderStatusStore<'_> {
         // Hanya untuk pesanan milik perusahaan yang diminta (pertahanan berlapis atas current()).
         let n = sqlx::query!(
             "INSERT INTO app.corporate_order_status_event \
-                 (id, corporate_order_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) \
-             SELECT $1, o.id, $3, $4, $5, $6, $7, $8 FROM app.corporate_order o \
+                 (id, corporate_order_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id, \
+                  reason_code) \
+             SELECT $1, o.id, $3, $4, $5, $6, $7, $8, $10 FROM app.corporate_order o \
              WHERE o.id = $2 AND o.corporate_client_id = $9 \
              ON CONFLICT ON CONSTRAINT uq_co_status_event_corporate_order_id_version DO NOTHING",
             self.event_id,
@@ -252,6 +255,7 @@ impl StatusStore<CorporateOrderStatus> for OrderStatusStore<'_> {
             actor_account_id,
             self.correlation_id.as_uuid(),
             self.corporate_client_id,
+            self.reason_code,
         )
         .execute(&mut *self.conn)
         .await
@@ -291,6 +295,32 @@ impl StatusStore<CorporateOrderStatus> for OrderStatusStore<'_> {
         .rows_affected();
         Ok(n == 1)
     }
+}
+
+/// Proyeksi status pesanan yang dikunci untuk pembatalan (US-1920).
+pub(super) struct LockedOrderState {
+    pub(super) status: String,
+    pub(super) version: i32,
+}
+
+/// Mengunci (`FOR UPDATE`) proyeksi status pesanan `order_id` milik `client_id` di transaksi pemanggil. Dipanggil
+/// SESUDAH proyeksi invoice berlaku dikunci (urutan kunci modul penagihan, `billing::order_cancel`). `None` = pesanan
+/// tidak ada, milik perusahaan lain, atau belum berstatus.
+pub(super) async fn lock_order_state(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+) -> Result<Option<LockedOrderState>, sqlx::Error> {
+    sqlx::query_as!(
+        LockedOrderState,
+        "SELECT status, version FROM app.corporate_order_state \
+         WHERE corporate_order_id = $1 AND corporate_client_id = $2 \
+         FOR UPDATE",
+        order_id,
+        client_id,
+    )
+    .fetch_optional(conn)
+    .await
 }
 
 // ---------------------------------------------------------------- konfirmasi pesanan (CR-047 Paket 3)

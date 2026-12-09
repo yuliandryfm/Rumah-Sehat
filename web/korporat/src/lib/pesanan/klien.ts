@@ -59,6 +59,21 @@ const PESAN_KODE_PESANAN: Record<string, string> = {
   [RC.konflikStatus]: "Pesanan sedang diproses. Coba lagi sebentar lagi.",
 };
 
+/** Pesanan sudah menerima pembayaran (US-1920 AC4): tidak dapat dibatalkan di web, arahkan ke Layanan Pelanggan. */
+export const KODE_SUDAH_DIBAYAR = RC.pesananSudahDibayar;
+
+/**
+ * Teks galat pembatalan pesanan (US-1920 AC3, AC4, AC6), dipilih dari kode. `3005` = pesanan tidak lagi Menunggu
+ * pembayaran atau invoicenya baru saja diubah; keduanya diarahkan ke Layanan Pelanggan karena pembatalan setelah
+ * pembayaran dan refund tidak ada di rilis ini (PT-63).
+ */
+const PESAN_KODE_BATAL: Record<string, string> = {
+  [RC.konflikStatus]:
+    "Pesanan ini tidak lagi menunggu pembayaran atau invoicenya baru saja diubah, sehingga tidak dapat dibatalkan di sini. Hubungi Layanan Pelanggan.",
+  [KODE_SUDAH_DIBAYAR]:
+    "Pesanan ini sudah menerima pembayaran sehingga tidak dapat dibatalkan di sini. Hubungi Layanan Pelanggan.",
+};
+
 const PESAN_STATUS_PESANAN: Record<number, string> = {
   404: "Layanan atau grup peserta ini tidak tersedia lagi. Pilih ulang layanan atau grup.",
   422: "Periksa isian yang ditandai lalu coba lagi.",
@@ -101,6 +116,11 @@ export interface KlienPesanan {
   pratinjau(isian: IsianPratinjau): Promise<HasilPesanan<PratinjauPeserta>>;
   /** Peserta beku satu pesanan (snapshot saat konfirmasi), urut nama; `cursor` = `nextCursor` halaman sebelumnya. */
   peserta(id: string, cursor?: string): Promise<Hasil<HalamanApi<PesertaPesanan>>>;
+  /**
+   * Batalkan pesanan yang masih Menunggu pembayaran beserta invoicenya (US-1920 AC1). Kiriman ulang atas pesanan yang
+   * sudah dibatalkan dijawab pesanan yang sama (KU-05). Mengembalikan detail pesanan terbaru.
+   */
+  batalkan(id: string): Promise<Hasil<DetailPesanan>>;
 }
 
 /** Klien dari browser lewat BFF; token CSRF sesi di `X-CSRF-Token` (token OIDC tidak ada di browser). */
@@ -131,7 +151,23 @@ export function buatKlienPesanan(csrfToken: string, opsi: OpsiKlien = {}): Klien
     if (!r.response.ok) return galatPesanan(r.response.status, r.error);
     return { ok: true, data: ambil(r) };
   };
+  const batal = async (p: Promise<Respons>): Promise<Hasil<DetailPesanan>> => {
+    let r: Respons;
+    try {
+      r = await p;
+    } catch {
+      return galat(503, null);
+    }
+    if (!r.response.ok) {
+      const umum = galat(r.response.status, r.error);
+      const pesan = umum.kode === null ? undefined : PESAN_KODE_BATAL[umum.kode];
+      return pesan === undefined ? umum : { ...umum, pesan };
+    }
+    return { ok: true, data: bacaData(r.data) as DetailPesanan };
+  };
   return {
+    batalkan: (id) =>
+      batal(c.POST("/v1/corporate/orders/{corporate_order_id}/cancel", { params: { path: { corporate_order_id: id } } })),
     ringkas: (isian) =>
       kirim(c.POST("/v1/corporate/order-quotes", { body: isian }), (r) => bacaData(r.data) as RingkasanHarga),
     konfirmasi: (ringkasan, isian) =>

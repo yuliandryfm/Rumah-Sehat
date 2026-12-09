@@ -201,6 +201,38 @@ pub(super) async fn lock_invoice(
     .await
 }
 
+/// Invoice berlaku pesanan yang dikunci untuk pembatalan pesanan (US-1920).
+pub(super) struct LockedCurrentInvoice {
+    pub(super) id: Uuid,
+    pub(super) status: String,
+    pub(super) version: i32,
+}
+
+/// Mengunci (`FOR UPDATE`) proyeksi invoice berlaku pesanan `order_id` milik `client_id`: ujung rantai pengganti, sama
+/// dengan [`current_invoice`]. Bila Keuangan sedang membatalkan invoice ini dan menerbitkan pengganti, kunci menunggu
+/// lalu membaca status terbaru (Dibatalkan), sehingga pemanggil menolak tanpa efek (US-1920 AC6).
+pub(super) async fn lock_current_invoice(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+) -> Result<Option<LockedCurrentInvoice>, sqlx::Error> {
+    sqlx::query_as!(
+        LockedCurrentInvoice,
+        "SELECT i.id, s.status, s.version \
+         FROM app.b2b_invoice i \
+         JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id \
+         WHERE i.corporate_order_id = $1 AND i.corporate_client_id = $2 \
+           AND NOT EXISTS (SELECT 1 FROM app.b2b_invoice r WHERE r.replaces_invoice_id = i.id) \
+         ORDER BY i.issued_at DESC, i.id DESC \
+         LIMIT 1 \
+         FOR UPDATE OF s",
+        order_id,
+        client_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
 /// Invoice berlaku pesanan untuk HR: ujung rantai pengganti (invoice yang belum digantikan).
 pub(super) struct CurrentInvoiceRow {
     pub(super) id: Uuid,
@@ -497,6 +529,9 @@ pub(super) async fn company_deleted(
 pub(in crate::modules::corporate) enum InvoiceActor {
     /// HR perusahaan (akun realm `korporat`).
     CorporateAdmin(Uuid),
+    /// HR perusahaan yang membatalkan pesanannya sebelum dibayar (US-1920, KEPUTUSAN-1434); hanya dibentuk
+    /// `billing::order_cancel`. Disimpan sebagai `corporate_admin`.
+    CorporateAdminCancellingOrder(Uuid),
     /// Admin Ruang Sehat (Keuangan).
     RsAdmin(Uuid),
 }
@@ -506,6 +541,9 @@ impl InvoiceActor {
     pub(in crate::modules::corporate) fn kind(self) -> InvoiceActorKind {
         match self {
             Self::CorporateAdmin(_) => InvoiceActorKind::CorporateAdmin,
+            Self::CorporateAdminCancellingOrder(_) => {
+                InvoiceActorKind::CorporateAdminCancellingOrder
+            }
             Self::RsAdmin(_) => InvoiceActorKind::RsAdmin,
         }
     }
@@ -513,13 +551,17 @@ impl InvoiceActor {
     /// ID akun pelaku.
     pub(in crate::modules::corporate) fn account_id(self) -> Uuid {
         match self {
-            Self::CorporateAdmin(a) | Self::RsAdmin(a) => a,
+            Self::CorporateAdmin(a) | Self::CorporateAdminCancellingOrder(a) | Self::RsAdmin(a) => {
+                a
+            }
         }
     }
 
     fn columns(self) -> (&'static str, Uuid) {
         match self {
-            Self::CorporateAdmin(a) => ("corporate_admin", a),
+            Self::CorporateAdmin(a) | Self::CorporateAdminCancellingOrder(a) => {
+                ("corporate_admin", a)
+            }
             Self::RsAdmin(a) => ("rs_admin", a),
         }
     }

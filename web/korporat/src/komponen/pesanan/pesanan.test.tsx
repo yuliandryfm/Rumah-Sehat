@@ -55,8 +55,11 @@ const ringkasan = (o: Partial<RingkasanPesanan> = {}): RingkasanPesanan => ({
   ...o,
 });
 
+const PAKET = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
+
 const detail = (o: Partial<Detail> = {}): Detail => ({
   ...ringkasan(),
+  catalog_item_id: PAKET,
   onsite_address: null,
   status_history: [{ status: "awaiting_payment", changed_at: "2026-12-01T03:00:00Z" }],
   ...o,
@@ -77,6 +80,7 @@ const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({
   konfirmasi: tidakDipakai,
   pratinjau: tidakDipakai,
   peserta: tidakDipakai,
+  batalkan: tidakDipakai,
   ...o,
 });
 
@@ -324,5 +328,133 @@ describe("DetailPesanan", () => {
     const tidakAda = render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => Promise.resolve(galat(404, null)) })} />, dalamMain);
     await screen.findByText("Data tidak ditemukan");
     expect(await pelanggaranA11y(tidakAda.container)).toEqual([]);
+  });
+});
+
+describe("Batalkan pesanan (US-1920)", () => {
+  const INVOICE = {
+    b2b_invoice_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d",
+    invoice_number: "IV-261208-7K3M9Q",
+    status: "issued" as const,
+    issue_date: "2026-12-08",
+    due_date: "2026-12-22",
+    total_idr: 3_052_500,
+  };
+  const menunggu = detail({ invoice: INVOICE });
+  const batal = detail({
+    status: "cancelled",
+    invoice: { ...INVOICE, status: "cancelled" },
+    status_history: [
+      { status: "awaiting_payment", changed_at: "2026-12-08T03:00:00Z" },
+      { status: "cancelled", changed_at: "2026-12-08T04:00:00Z" },
+    ],
+  });
+  const PESAN_3133 = "Pesanan ini sudah menerima pembayaran sehingga tidak dapat dibatalkan di sini. Hubungi Layanan Pelanggan.";
+  const PESAN_3005 =
+    "Pesanan ini tidak lagi menunggu pembayaran atau invoicenya baru saja diubah, sehingga tidak dapat dibatalkan di sini. Hubungi Layanan Pelanggan.";
+
+  // trace: US-1920 AC1 (dialog: invoice ikut batal, tidak dapat dikembalikan), AC2 (pesanan pengganti), AC9
+  test("dialog konfirmasi menyebut invoice dan tidak dapat dikembalikan; sesudah batal status Dibatalkan dan tombol pesanan pengganti", async () => {
+    const batalkan = vi.fn(() => ok(batal));
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(menunggu), batalkan })} />, dalamMain);
+    fireEvent.click(await screen.findByRole("button", { name: "Batalkan pesanan" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Batalkan pesanan ini?" });
+    expect(dialog.textContent).toContain(`Invoice ${INVOICE.invoice_number} ikut dibatalkan`);
+    expect(dialog.textContent).toContain("tidak dapat dikembalikan");
+    // "Kembali" menutup tanpa memanggil server.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kembali" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(batalkan).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Batalkan pesanan" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Batalkan pesanan" }));
+    expect(await screen.findByText("Pesanan dibatalkan")).toBeTruthy();
+    expect(batalkan).toHaveBeenCalledTimes(1);
+    expect(batalkan).toHaveBeenCalledWith(ID);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByText(`Invoice ${INVOICE.invoice_number} ikut dibatalkan dan tidak perlu dibayar.`, { exact: false })).toBeTruthy();
+    expect(screen.getAllByText("Dibatalkan", { selector: ".rs-badge span" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Batalkan pesanan" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Buat pesanan pengganti" }).getAttribute("href")).toBe(`/pesanan/baru?pengganti=${ID}`);
+  });
+
+  // trace: US-1920 AC4 (sudah ada pembayaran, 3133), AC3/AC6 (status lain atau kalah bersaing, 3005)
+  test("negatif: ditolak server (3133, 3005) menampilkan arahan Layanan Pelanggan lalu detail dimuat ulang", async () => {
+    for (const [kode, pesan] of [
+      [RC.pesananSudahDibayar, PESAN_3133],
+      [RC.konflikStatus, PESAN_3005],
+    ] as const) {
+      const detailFn = vi.fn(() => ok(menunggu));
+      const batalkan = vi.fn(() => Promise.resolve({ ...galat(409, amplopGalat(kode)), pesan }));
+      const { unmount } = render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: detailFn, batalkan })} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Batalkan pesanan" }));
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Batalkan pesanan" }));
+      expect(await screen.findByText("Pesanan tidak dibatalkan")).toBeTruthy();
+      expect(screen.getByText(pesan)).toBeTruthy();
+      await waitFor(() => {
+        expect(detailFn).toHaveBeenCalledTimes(2);
+      });
+      expect(screen.queryByText("Pesanan dibatalkan")).toBeNull();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      unmount();
+    }
+  });
+
+  // trace: US-1920 AC3 (hanya Menunggu pembayaran yang dapat dibatalkan), AC9 (pesanan Dibatalkan)
+  test("tombol batal hanya untuk Menunggu pembayaran; pesanan Dibatalkan menampilkan pesanan pengganti", async () => {
+    for (const status of ["paid_awaiting_schedule", "scheduled", "completed"] as const) {
+      const { unmount } = render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ status, invoice: INVOICE })) })} />);
+      await screen.findByRole("heading", { level: 1, name: "Paket MCU dasar" });
+      expect(screen.queryByRole("button", { name: "Batalkan pesanan" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Buat pesanan pengganti" })).toBeNull();
+      unmount();
+    }
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(batal) })} />);
+    await screen.findByRole("heading", { level: 2, name: "Pesanan pengganti" });
+    expect(screen.queryByRole("button", { name: "Batalkan pesanan" })).toBeNull();
+    expect(screen.queryByText("Pesanan dibatalkan")).toBeNull();
+    expect(screen.getByRole("link", { name: "Buat pesanan pengganti" }).getAttribute("href")).toBe(`/pesanan/baru?pengganti=${ID}`);
+  });
+
+  // trace: US-1920 AC7 (pesanan perusahaan lain = 404 "Data tidak ditemukan")
+  test("negatif: 404 saat membatalkan tampil 'Data tidak ditemukan'", async () => {
+    render(
+      <DetailPesanan
+        csrfToken="c"
+        id={ID}
+        klien={klien({ detail: () => ok(menunggu), batalkan: () => Promise.resolve(galat(404, amplopGalat(RC.tidakDitemukan))) })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Batalkan pesanan" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Batalkan pesanan" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeTruthy();
+  });
+
+  test("klien: POST /v1/corporate/orders/{id}/cancel lewat BFF dengan CSRF; kode 3133 dan 3005 diberi teks Layanan Pelanggan", async () => {
+    const dipanggil: string[] = [];
+    let kode: string | null = null;
+    const f = vi.fn((r: Request) => {
+      const u = new URL(r.url);
+      dipanggil.push(`${r.method} ${u.pathname} csrf=${r.headers.get("x-csrf-token") ?? ""}`);
+      return kode === null ? json(200, amplop(batal)) : json(409, amplopGalat(kode));
+    });
+    const k = buatKlienPesanan("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const h = await k.batalkan(ID);
+    expect(h.ok && h.data.status).toBe("cancelled");
+    expect(dipanggil).toEqual([`POST /bff/v1/corporate/orders/${ID}/cancel csrf=c`]);
+    kode = RC.pesananSudahDibayar;
+    expect(await k.batalkan(ID)).toMatchObject({ ok: false, status: 409, kode: "3133", pesan: PESAN_3133 });
+    kode = RC.konflikStatus;
+    expect(await k.batalkan(ID)).toMatchObject({ ok: false, status: 409, kode: "3005", pesan: PESAN_3005 });
+  });
+
+  test("aksesibilitas: dialog terbuka dan pesanan Dibatalkan tanpa pelanggaran", async () => {
+    const { unmount } = render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(menunggu) })} />, dalamMain);
+    fireEvent.click(await screen.findByRole("button", { name: "Batalkan pesanan" }));
+    expect(await pelanggaranA11y(document.body)).toEqual([]);
+    unmount();
+    const b = render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(batal) })} />, dalamMain);
+    await screen.findByRole("heading", { level: 2, name: "Pesanan pengganti" });
+    expect(await pelanggaranA11y(b.container)).toEqual([]);
   });
 });

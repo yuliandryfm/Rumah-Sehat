@@ -40,6 +40,21 @@ Berlaku sejak 2026-12-06 bersama §1a `[USER]`:
 4. Paket lebih besar: satu story utuh (atau seluruh sisa bagian satu task) per developer, selama tetap satu bidang dan satu reviewer sanggup membacanya.
 5. Register dokumen (`docs/backlog.md`, `docs/decision-log.md`, `docs/traceability.md`, `docs/sources.md`) ditulis orkestrator saat merge dari laporan developer (nomor yang dipesan, status, path). Developer hanya mengubah dokumen rancangan/kontrak yang langsung terkait kodenya, dan melaporkan baris register yang perlu ditambahkan.
 
+## 1c. Ruang disk adalah tugas orkestrator (KEPUTUSAN-1591)
+
+Berlaku sejak 2026-12-09 `[USER]` (Telegram: membersihkan cache build adalah tugas Claude, bukan user). Disk penuh pernah membuat verify merah tanpa kesalahan kode (2026-11-28, 2026-12-08).
+
+1. Orkestrator memeriksa `df -h /` dan `docker system df` di setiap laporan per jam dan sebelum menjalankan commit (verify).
+2. Bila disk terpakai > 85% atau sisa < 30 GB, orkestrator sendiri membersihkan, tanpa meminta user:
+   - `cargo clean --target-dir <worktree>/target` untuk worktree yang agent-nya sudah selesai atau sedang menunggu (bukan yang sedang build);
+   - `docker builder prune -af` (build demo berikutnya lebih lama);
+   - `docker volume prune -f` (hanya volume anonim; volume bernama demo tetap aman);
+   - hapus worktree dan branch agent yang sudah di-merge (`git worktree remove`, `git branch -D`).
+3. Yang tidak boleh dihapus: worktree yang ditandai jangan dihapus oleh user, `target/` milik agent yang sedang build, volume bernama, data demo, dan `secrets/`.
+4. Bila suatu perintah pembersihan ditolak izin, jangan disiasati: baru minta user menjalankannya, dengan perintah lengkap yang bisa disalin (termasuk `cd` ke repo).
+5. Agent developer memakai `target/` di worktree sendiri dan tidak membersihkan di luar worktree-nya; pembersihan lintas worktree hanya oleh orkestrator.
+6. Hasil pembersihan (GB yang dibebaskan, sisa disk) dicantumkan di laporan per jam berikutnya.
+
 ## 2. Kriteria blokir fact-checker
 
 Fact-checker dan reviewer hanya boleh memberi status **blokir** untuk:

@@ -134,6 +134,12 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan }: De
           Invoice ini digantikan oleh <Link href={ruteInvoice(data.replaced_by.b2b_invoice_id)}>{data.replaced_by.invoice_number}</Link>.
         </Alert>
       ) : null}
+      {data.status === "cancelled" && (data.replaced_by === null || data.replaced_by === undefined) ? (
+        <Alert variant="info" title="Invoice ini sudah dibatalkan">
+          Invoice ini tidak perlu dibayar. Pesanannya dibatalkan; lihat <Link href={rutePesanan(data.corporate_order_id)}>pesanan</Link>{" "}
+          untuk membuat pesanan pengganti.
+        </Alert>
+      ) : null}
       <div className="kp-dua-kolom">
         <div className="kp-kolom">
           <section aria-labelledby="judul-rincian-invoice" className="kp-panel">
@@ -225,7 +231,8 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan }: De
               <dd>{data.company.office_address}</dd>
             </dl>
           </section>
-          <RekeningTujuan rekening={data.bank_account} />
+          {/* Invoice Dibatalkan tidak dibayar: blok rekening tujuan tidak tampil (US-1920 AC9). */}
+          {data.status === "cancelled" ? null : <RekeningTujuan rekening={data.bank_account} />}
         </div>
       </div>
     </section>

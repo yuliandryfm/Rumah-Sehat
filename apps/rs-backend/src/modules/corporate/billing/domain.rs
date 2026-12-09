@@ -70,6 +70,10 @@ impl TransitionRules<InvoiceStatus> for InvoiceRules {
 pub(in crate::modules::corporate) enum InvoiceActorKind {
     /// HR perusahaan pemilik pesanan.
     CorporateAdmin,
+    /// HR perusahaan pemilik pesanan yang membatalkan pesanannya sebelum dibayar (US-1920 AC1, KEPUTUSAN-1434). Jenis
+    /// tersendiri supaya izin HR membatalkan invoice hanya berlaku di jalur pembatalan pesanan, bukan di jalur invoice
+    /// lain; hanya `billing::order_cancel` yang membentuk pelaku ini. Di database tetap `corporate_admin`.
+    CorporateAdminCancellingOrder,
     /// Admin Ruang Sehat (sub-peran diperiksa kebijakan rute dan [`may_cancel`]). Pelaku sistem (job lewat jatuh
     /// tempo) ditambah Paket 5b.
     RsAdmin,
@@ -78,7 +82,9 @@ pub(in crate::modules::corporate) enum InvoiceActorKind {
 /// Tabel pelaku per transisi invoice (KEPUTUSAN-1325), gagal-tertutup:
 /// - → Terbit: HR (invoice terbit saat HR mengonfirmasi, US-1906 AC2) atau admin Ruang Sehat (invoice pengganti yang
 ///   diterbitkan Keuangan, US-1909 AC2);
-/// - → Dibatalkan: hanya admin Ruang Sehat (Keuangan, `[USER]` 2026-12-06), bukan HR;
+/// - → Dibatalkan: admin Ruang Sehat (Keuangan, `[USER]` 2026-12-06), atau HR hanya lewat pembatalan pesanan
+///   ([`InvoiceActorKind::CorporateAdminCancellingOrder`], US-1920 AC1, perluasan oleh `[USER]` Q51-1 = A,
+///   KEPUTUSAN-1434); HR biasa tidak;
 /// - → Lunas: hanya admin Ruang Sehat (Keuangan/penyetuju orang kedua, US-1910 AC2, AC7).
 ///
 /// Kembali ke Terbit dari Lunas hanya admin Ruang Sehat; karena tujuannya sama dengan invoice baru, pelaku dibedakan
@@ -88,7 +94,9 @@ pub(in crate::modules::corporate) fn actor_may(to: InvoiceStatus, actor: Invoice
     use InvoiceStatus as S;
     matches!(
         (to, actor),
-        (S::Issued, A::CorporateAdmin | A::RsAdmin) | (S::Cancelled | S::Paid, A::RsAdmin)
+        (S::Issued, A::CorporateAdmin | A::RsAdmin)
+            | (S::Cancelled | S::Paid, A::RsAdmin)
+            | (S::Cancelled, A::CorporateAdminCancellingOrder)
     )
 }
 
@@ -135,15 +143,19 @@ pub(in crate::modules::corporate) enum CancelReason {
     BankAccountChange,
     /// Alasan lain.
     Other,
+    /// Pesanan dibatalkan HR sebelum dibayar, tanpa invoice pengganti (US-1920 AC1, KEPUTUSAN-1434). Tidak dapat
+    /// dipilih Keuangan (DTO pembatalan Keuangan tidak memuatnya).
+    OrderCancelled,
 }
 
 impl CancelReason {
     /// Semua alasan.
     #[cfg(test)]
-    const ALL: [Self; 3] = [
+    const ALL: [Self; 4] = [
         Self::CompanyDataCorrection,
         Self::BankAccountChange,
         Self::Other,
+        Self::OrderCancelled,
     ];
 
     /// Kode di database dan API.
@@ -152,6 +164,7 @@ impl CancelReason {
             Self::CompanyDataCorrection => "company_data_correction",
             Self::BankAccountChange => "bank_account_change",
             Self::Other => "other",
+            Self::OrderCancelled => "order_cancelled",
         }
     }
 }
@@ -249,7 +262,8 @@ mod tests {
         }
     }
 
-    // trace: US-1906 AC2 (HR menerbitkan lewat konfirmasi), US-1909 AC2 ([USER] 2026-12-06: hanya Keuangan membatalkan)
+    // trace: US-1906 AC2 (HR menerbitkan lewat konfirmasi), US-1909 AC2 ([USER] 2026-12-06: hanya Keuangan membatalkan),
+    // US-1920 AC1 (HR membatalkan hanya lewat pembatalan pesanan, KEPUTUSAN-1434)
     #[test]
     fn only_documented_actors_may_move_an_invoice() {
         use InvoiceActorKind as A;
@@ -258,10 +272,15 @@ mod tests {
             (S::Issued, A::CorporateAdmin),
             (S::Issued, A::RsAdmin),
             (S::Cancelled, A::RsAdmin),
+            (S::Cancelled, A::CorporateAdminCancellingOrder),
             (S::Paid, A::RsAdmin),
         ];
         for to in S::ALL {
-            for actor in [A::CorporateAdmin, A::RsAdmin] {
+            for actor in [
+                A::CorporateAdmin,
+                A::CorporateAdminCancellingOrder,
+                A::RsAdmin,
+            ] {
                 assert_eq!(
                     actor_may(to, actor),
                     allowed.contains(&(to, actor)),
@@ -290,13 +309,18 @@ mod tests {
         assert!(!may_cancel(CANCEL_APPROVAL, false));
     }
 
-    // trace: KEPUTUSAN-1326 (kode alasan pembatalan)
+    // trace: KEPUTUSAN-1326 (kode alasan pembatalan), KEPUTUSAN-1434 (`order_cancelled`, US-1920)
     #[test]
     fn cancel_reason_codes_are_closed() {
         let codes: Vec<&str> = CancelReason::ALL.iter().map(|r| r.as_str()).collect();
         assert_eq!(
             codes,
-            ["company_data_correction", "bank_account_change", "other"]
+            [
+                "company_data_correction",
+                "bank_account_change",
+                "other",
+                "order_cancelled"
+            ]
         );
     }
 

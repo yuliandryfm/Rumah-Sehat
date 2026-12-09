@@ -42,6 +42,7 @@ export const RC = {
   grupSudahDiubah: "3129",
   pesananPesertaBerubah: "3131",
   imporPesertaBerubah: "3132",
+  pesananSudahDibayar: "3133",
   mutasiSudahTercatat: "3140",
   alokasiMelebihiMutasi: "3141",
   alokasiMelebihiTagihan: "3142",

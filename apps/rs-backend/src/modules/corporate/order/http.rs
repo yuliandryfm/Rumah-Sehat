@@ -2,11 +2,13 @@
 //! `GET /v1/corporate/orders/{corporate_order_id}`, `POST /v1/corporate/order-quotes` (ringkasan), dan
 //! `POST /v1/corporate/orders` (konfirmasi dengan harga terkunci). CR-051 P4: `POST /v1/corporate/order-participant-previews`
 //! (pratinjau peserta pilihan grup) dan `GET /v1/corporate/orders/{corporate_order_id}/participants` (peserta beku
-//! pesanan). Kebijakan `policy::hr_orders` (HR perusahaan Aktif; perusahaan
+//! pesanan). CR-051 P6: `POST /v1/corporate/orders/{corporate_order_id}/cancel` (pembatalan sebelum dibayar, US-1920).
+//! Kebijakan `policy::hr_orders` (HR perusahaan Aktif; perusahaan
 //! Menunggu verifikasi/Ditolak `403`, Nonaktif `401` `2004`, token realm lain `401`, oleh middleware). Perusahaan selalu
 //! dari keanggotaan sesi. ID bukan UUID, tidak ada, atau milik perusahaan lain = `404` `3001`. Semua rute terdaftar di
 //! harness isolasi `tests/corporate_isolation.rs` (H-18). Respons `no-store` (data perusahaan).
 
+use super::cancel;
 use super::confirm::{self, ConfirmInput, ConfirmOutcome};
 use super::dto::{
     CorporateOrderConfirmRequest, CorporateOrderCreatedEnvelope, CorporateOrderDetailDto,
@@ -45,6 +47,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::hr_orders(), routes!(confirm_order))
         .routes(policy::hr_orders(), routes!(preview_participants))
         .routes(policy::hr_orders(), routes!(list_order_participants))
+        .routes(policy::hr_orders(), routes!(cancel_order))
 }
 
 fn body_error(e: &JsonRejection) -> CorporateError {
@@ -398,6 +401,46 @@ async fn list_order_participants(
         Ok((d, meta)) => {
             no_store(ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response())
         }
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Batalkan pesanan perusahaan Anda yang masih Menunggu pembayaran (US-1920 AC1): pesanan dan invoice berlakunya
+/// dibatalkan dalam satu transaksi beraudit, tanpa invoice pengganti, dan tidak dapat dikembalikan. Kiriman ulang atas
+/// pesanan yang sudah dibatalkan dijawab pesanan yang sama tanpa efek (`200`, KU-05). Pesanan perusahaan lain dijawab
+/// sama dengan pesanan yang tidak ada (US-1904 AC3, KU-03). Tanpa badan permintaan.
+#[utoipa::path(
+    post,
+    path = "/v1/corporate/orders/{corporate_order_id}/cancel",
+    tag = "corporate-orders",
+    operation_id = "corporate_order_cancel",
+    security(("bearer" = [])),
+    params(("corporate_order_id" = String, Path, description = "ID pesanan (UUID).")),
+    responses(
+        (status = 200, description = "Pesanan Dibatalkan (baru dibatalkan, atau sudah dibatalkan sebelumnya).", body = CorporateOrderEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak), atau keanggotaan HR berakhir saat permintaan diproses.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Pesanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: pesanan tidak lagi Menunggu pembayaran (Lunas, terjadwal, atau selesai) atau invoicenya baru saja diubah; hubungi Layanan Pelanggan. 3133: invoice pesanan sudah menerima pembayaran (termasuk sebagian); hubungi Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn cancel_order(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    scope: CorporateScope,
+    Path(raw): Path<String>,
+) -> Response {
+    let r = async {
+        let id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
+        let outcome = cancel::cancel(state.pool(), state.clock(), &scope, id).await?;
+        let v = service::detail(state.pool(), state.clock(), &scope, id).await?;
+        Ok::<_, CorporateError>((outcome, CorporateOrderDetailDto::from_view(v)?))
+    }
+    .await;
+    match r {
+        // Baru dibatalkan dan kiriman ulang dijawab sama (AC5, KU-05).
+        Ok((_, d)) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
         Err(e) => fail(&state, cid, e),
     }
 }

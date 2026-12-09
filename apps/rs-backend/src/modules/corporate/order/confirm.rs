@@ -84,6 +84,8 @@ pub(in crate::modules::corporate) static ORDER_POLICY: ObjectPolicy = ObjectPoli
         FieldRule::value("tax_rate_bp"),
         FieldRule::value("total_idr"),
         FieldRule::value("quote_id"),
+        // Kode alasan pembatalan pesanan oleh HR (US-1920, KEPUTUSAN-1434).
+        FieldRule::value("reason_code"),
     ],
 );
 
@@ -400,6 +402,7 @@ async fn confirm_in_tx(
         client_id,
         CorporateOrderStatus::AwaitingPayment,
         OrderActor::CorporateAdmin(account_id),
+        None,
         correlation_id,
     )
     .await

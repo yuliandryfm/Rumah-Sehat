@@ -438,6 +438,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/corporate/orders/{corporate_order_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Batalkan pesanan perusahaan Anda yang masih Menunggu pembayaran (US-1920 AC1): pesanan dan invoice berlakunya
+         *     dibatalkan dalam satu transaksi beraudit, tanpa invoice pengganti, dan tidak dapat dikembalikan. Kiriman ulang atas
+         *     pesanan yang sudah dibatalkan dijawab pesanan yang sama tanpa efek (`200`, KU-05). Pesanan perusahaan lain dijawab
+         *     sama dengan pesanan yang tidak ada (US-1904 AC3, KU-03). Tanpa badan permintaan.
+         */
+        post: operations["corporate_order_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/orders/{corporate_order_id}/participants": {
         parameters: {
             query?: never;
@@ -1251,6 +1273,12 @@ export interface components {
         };
         /** @description Detail pesanan: ringkasan, alamat on-site, dan linimasa status (versi terlama dulu). */
         CorporateOrderDetailDto: {
+            /**
+             * @description `catalog_item_id` paket yang dipesan; dipakai wizard untuk mengisi ulang pesanan pengganti (US-1920 AC2). Paket
+             *     itu bisa saja tidak lagi tersedia di katalog perusahaan.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8058
+             */
+            catalog_item_id: string;
             /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
             corporate_order_id: string;
             /** Format: date-time */
@@ -4130,6 +4158,74 @@ export interface operations {
             };
             /** @description Pesanan tidak ditemukan. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan (UUID). */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pesanan Dibatalkan (baru dibatalkan, atau sudah dibatalkan sebelumnya). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateOrderEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak), atau keanggotaan HR berakhir saat permintaan diproses. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: pesanan tidak lagi Menunggu pembayaran (Lunas, terjadwal, atau selesai) atau invoicenya baru saja diubah; hubungi Layanan Pelanggan. 3133: invoice pesanan sudah menerima pembayaran (termasuk sebagian); hubungi Layanan Pelanggan. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

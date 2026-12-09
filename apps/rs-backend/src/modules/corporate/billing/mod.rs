@@ -5,7 +5,8 @@
 //! detail HR (`read.rs`, `hr_http.rs`), unduhan PDF dengan E-12 (`document.rs`), daftar Keuangan (`http.rs`); status
 //! Lewat jatuh tempo diturunkan saat dibaca (KEPUTUSAN-1371, tanpa job). Jurnal tidak diposting (TD-130, TD-131,
 //! KEPUTUSAN-707; TD-442). CR-055: ringkasan invoice lewat jatuh tempo (`http.rs`, `read.rs`) dan angka antrean/keputusan
-//! persetujuan Keuangan untuk Beranda staf (`staff_home.rs`).
+//! persetujuan Keuangan untuk Beranda staf (`staff_home.rs`). CR-051 P6 (US-1920): sisi invoice pembatalan pesanan oleh HR
+//! (`order_cancel.rs`, dipanggil `order::cancel`).
 
 pub(super) mod config;
 mod document;
@@ -13,6 +14,7 @@ pub(super) mod domain;
 pub(super) mod dto;
 mod hr_http;
 mod http;
+pub(super) mod order_cancel;
 mod payment;
 pub(super) mod payment_domain;
 mod payment_dto;

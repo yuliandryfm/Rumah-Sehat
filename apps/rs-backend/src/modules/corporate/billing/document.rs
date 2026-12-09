@@ -299,10 +299,19 @@ pub(super) fn render(v: &InvoiceDetailView, made_at: OffsetDateTime) -> Vec<u8> 
     );
     w.row(11, &[(300, Font::Bold, "Total"), (470, Font::Bold, &total)]);
     w.gap(8);
-    w.text(12, Font::Bold, "Rekening tujuan");
-    w.pair("Bank", &v.bank_name);
-    w.pair("Atas nama", &v.bank_account_holder);
-    w.pair("Nomor rekening", &v.bank_account_number);
+    // Invoice Dibatalkan tidak dibayar: blok rekening tujuan tidak dicetak, sama dengan layar (US-1920 AC9).
+    if v.status == InvoiceStatus::Cancelled {
+        w.text(
+            10,
+            Font::Bold,
+            "Invoice ini sudah dibatalkan dan tidak perlu dibayar.",
+        );
+    } else {
+        w.text(12, Font::Bold, "Rekening tujuan");
+        w.pair("Bank", &v.bank_name);
+        w.pair("Atas nama", &v.bank_account_holder);
+        w.pair("Nomor rekening", &v.bank_account_number);
+    }
     w.gap(12);
     w.text(
         8,
@@ -473,6 +482,32 @@ mod tests {
         for banned in ["peserta:", "nik", "margin", "rekanan", "partner"] {
             assert!(!text.contains(banned), "{banned}");
         }
+    }
+
+    // trace: US-1920 AC9 (invoice Dibatalkan tanpa rekening tujuan, juga di berkas), skenario negatif
+    #[test]
+    fn cancelled_invoice_pdf_prints_no_destination_account() {
+        let mut v = view();
+        v.status = InvoiceStatus::Cancelled;
+        let pdf = render(&v, datetime!(2026-12-21 06:05:00 UTC));
+        assert!(contains(&pdf, "Dibatalkan"));
+        assert!(contains(
+            &pdf,
+            "Invoice ini sudah dibatalkan dan tidak perlu dibayar."
+        ));
+        for banned in [
+            "Rekening tujuan",
+            "Nomor rekening",
+            "Bank Contoh Uji",
+            "PT Ruang Sehat Uji",
+            "0000012345",
+        ] {
+            assert!(!contains(&pdf, banned), "{banned}");
+        }
+        // Invoice yang belum dibatalkan tetap memuat rekening tujuan.
+        let pdf = render(&view(), datetime!(2026-12-21 06:05:00 UTC));
+        assert!(contains(&pdf, "Rekening tujuan"));
+        assert!(!contains(&pdf, "tidak perlu dibayar"));
     }
 
     // trace: KEPUTUSAN-1370 (alamat panjang dibungkus dan halaman bertambah, tanpa teks hilang)

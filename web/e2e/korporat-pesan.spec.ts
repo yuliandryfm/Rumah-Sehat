@@ -10,6 +10,10 @@
 // di atas maksimal paket, grup perusahaan lain (404), anggota grup bertambah di tengah wizard (3131), tab peserta pesanan
 // perusahaan lain (404).
 //
+// CR-051 P6 (US-1920): PS-6 membatalkan pesanan yang sama lewat dialog (pesanan dan invoice Dibatalkan, ulangan tanpa
+// efek, HR perusahaan lain 404), PS-7 membuka wizard pesanan pengganti berisi isian pesanan itu. Cuplikan tinjauan visual
+// hanya bila E2E_CUPLIKAN_BATAL=<direktori lokal> diisi.
+//
 // Fixture (lib/katalog.ts): dua rekanan Aktif dengan jenis layanan kena PPN dan harga berlaku, satu DENGAN aturan margin
 // (10%), satu TANPA (margin default 5%), serta tarif PPN berlaku, dibuat lewat SQL superuser database uji (pola
 // KEPUTUSAN-970/974/976). Akun HR dan Verifikator lewat alur yang sama dengan korporat-pemulihan.spec.ts. Kode WhatsApp
@@ -26,6 +30,7 @@ import {
   aktivasiDariEmail,
   dataPerusahaan,
   daftarPerusahaan,
+  jeda,
   masuk,
   masukPertama,
   unggahDokumen,
@@ -447,4 +452,102 @@ test("PS-5: HR perusahaan lain tidak dapat membuka pesanan itu: halaman 'Data ti
   expect(peserta.teks).not.toContain(grupInti.nama);
   await halamanB.goto(`${E2E.korporat()}/pesanan`);
   await expect(halamanB.getByRole("heading", { level: 2, name: "Belum ada pesanan" })).toBeVisible();
+});
+
+/** Cuplikan halaman penuh di dua lebar untuk tinjauan visual US-1920 (pola korporat-profil.spec.ts); hanya bila
+ * E2E_CUPLIKAN_BATAL=<direktori lokal> diisi. Data seluruhnya sintetis. */
+async function foto(p: Page, nama: string): Promise<void> {
+  const dir = process.env["E2E_CUPLIKAN_BATAL"];
+  if (dir === undefined || dir === "") return;
+  await p.addStyleTag({ content: ':root{--f-sans:"Liberation Sans",Arial,sans-serif !important}' });
+  await p.evaluate(() => document.fonts.ready);
+  for (const l of [
+    { label: "desktop", width: 1440, height: 900 },
+    { label: "ponsel", width: 390, height: 844 },
+  ]) {
+    await p.setViewportSize({ width: l.width, height: l.height });
+    await p.evaluate(() => {
+      window.scrollTo(0, 0);
+    });
+    await jeda(500);
+    await p.screenshot({ path: `${dir}/${nama}-${l.label}.png`, fullPage: true });
+  }
+  await p.setViewportSize({ width: 1280, height: 720 });
+}
+
+test("PS-6: HR perusahaan lain tidak dapat membatalkan pesanan itu (404 sama dengan pesanan yang tidak ada); HR pemilik membatalkan lewat dialog, pesanan dan invoice Dibatalkan, ulangan tidak mengubah apa pun (US-1920 AC1, AC5, AC7, AC9)", async () => {
+  const jalurBatal = `/v1/corporate/orders/${idPesanan}/cancel`;
+  const lain = await bff(halamanB, "POST", jalurBatal);
+  expect(lain.status).toBe(404);
+  expect(lain.teks).not.toContain(paketDefault.namaLayanan);
+  const acak = await bff(halamanB, "POST", "/v1/corporate/orders/00000000-0000-7000-8000-000000000000/cancel");
+  expect(rc(lain.teks)).toBe(rc(acak.teks));
+  const statusDb = () =>
+    sql(
+      E2E.dbSuperuser(),
+      `SELECT o.status || ':' || i.status FROM app.corporate_order_state o JOIN app.b2b_invoice inv ON inv.corporate_order_id = o.corporate_order_id
+         JOIN app.b2b_invoice_state i ON i.b2b_invoice_id = inv.id WHERE o.corporate_order_id = :'pesanan'`,
+      { pesanan: idPesanan },
+    );
+  expect(statusDb()).toBe("awaiting_payment:issued");
+
+  await halamanA.goto(`${E2E.korporat()}/pesanan/${idPesanan}`);
+  await expect(halamanA.getByRole("heading", { level: 2, name: "Ubah pesanan" })).toBeVisible();
+  await foto(halamanA, "01-menunggu-pembayaran");
+  await halamanA.getByRole("button", { name: "Batalkan pesanan" }).click();
+  const dialog = halamanA.getByRole("alertdialog", { name: "Batalkan pesanan ini?" });
+  await expect(dialog).toContainText(`Invoice ${nomorInvoice} ikut dibatalkan dan pesanan tidak dapat dikembalikan.`);
+  await foto(halamanA, "02-dialog-konfirmasi");
+  await dialog.getByRole("button", { name: "Kembali" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(statusDb()).toBe("awaiting_payment:issued");
+
+  await halamanA.getByRole("button", { name: "Batalkan pesanan" }).click();
+  await dialog.getByRole("button", { name: "Batalkan pesanan" }).click();
+  await expect(halamanA.getByText("Pesanan dibatalkan", { exact: true })).toBeVisible();
+  await expect(halamanA.locator(".kp-baris-status")).toContainText("Dibatalkan");
+  await expect(halamanA.getByRole("list", { name: "Riwayat status pesanan" })).toContainText("Dibatalkan");
+  await expect(halamanA.getByRole("button", { name: "Batalkan pesanan" })).toHaveCount(0);
+  await expect(halamanA.getByRole("link", { name: "Buat pesanan pengganti" })).toBeVisible();
+  expect(statusDb()).toBe("cancelled:cancelled");
+  await foto(halamanA, "03-pesanan-dibatalkan");
+
+  // Ulangan (klik ganda, tab lain): 200 dengan pesanan yang sama, tanpa transisi atau audit tambahan.
+  const transisi = () =>
+    sql(
+      E2E.dbSuperuser(),
+      `SELECT (SELECT count(*) FROM app.corporate_order_status_event WHERE corporate_order_id = :'pesanan')
+          || ':' || (SELECT count(*) FROM app.b2b_invoice_status_event h JOIN app.b2b_invoice inv ON inv.id = h.b2b_invoice_id WHERE inv.corporate_order_id = :'pesanan')`,
+      { pesanan: idPesanan },
+    );
+  const sebelum = transisi();
+  const ulang = await bff(halamanA, "POST", jalurBatal);
+  expect(ulang.status).toBe(200);
+  expect(ulang.teks).toContain('"status":"cancelled"');
+  expect(transisi()).toBe(sebelum);
+
+  // Invoice ikut Dibatalkan, tidak perlu dibayar, rekening tujuan tidak tampil.
+  await halamanA.getByRole("link", { name: "Lihat invoice" }).click();
+  await expect(halamanA.getByText("Invoice ini sudah dibatalkan", { exact: true })).toBeVisible();
+  await expect(halamanA.getByRole("heading", { name: "Rekening tujuan" })).toHaveCount(0);
+  await foto(halamanA, "04-invoice-dibatalkan");
+  await halamanA.goto(`${E2E.korporat()}/pesanan`);
+  await expect(halamanA.getByRole("row").filter({ hasText: paketDefault.namaLayanan })).toContainText("Dibatalkan");
+});
+
+test("PS-7: 'Buat pesanan pengganti' membuka wizard berisi paket, lokasi on-site, alamat, dan grup pesanan yang dibatalkan (US-1920 AC2)", async () => {
+  await halamanA.goto(`${E2E.korporat()}/pesanan/${idPesanan}`);
+  await halamanA.getByRole("link", { name: "Buat pesanan pengganti" }).click();
+  await halamanA.waitForURL(/\/pesanan\/baru\?pengganti=[0-9a-f-]{36}$/);
+  await expect(halamanA.getByRole("heading", { level: 1, name: "Buat pesanan pengganti" })).toBeVisible();
+  await expect(halamanA.getByText("Isian dari pesanan yang dibatalkan", { exact: true })).toBeVisible();
+  await expect(halamanA.getByRole("button", { name: `Layanan terpilih ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` })).toBeVisible();
+  await foto(halamanA, "05-wizard-pengganti");
+  await halamanA.getByRole("button", { name: "Lanjut ke lokasi" }).click();
+  await expect(halamanA.getByLabel(/Di kantor perusahaan/)).toBeChecked();
+  await expect(halamanA.getByLabel("Alamat pelaksanaan")).toHaveValue("Jl. Kantor Sintetis No. 7, Jakarta");
+  await halamanA.getByRole("button", { name: "Lanjut ke peserta" }).click();
+  await expect(halamanA.getByRole("checkbox", { name: new RegExp(`^${grupInti.nama}`) })).toBeChecked();
+  await expect(halamanA.getByRole("checkbox", { name: new RegExp(`^${grupLain.nama}`) })).toBeChecked();
+  await expect(jumlahTerpilih(halamanA)).toHaveText(String(PESERTA));
 });

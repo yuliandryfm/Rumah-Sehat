@@ -56,6 +56,11 @@ export interface WizardPesananProps {
   readonly csrfToken: string;
   /** `catalog_item_id` dari `?paket=` (tidak dipercaya): paket katalog yang ada membuka langkah 2. Kosong = langkah 1. */
   readonly paketId: string;
+  /**
+   * ID pesanan Dibatalkan dari `?pengganti=` (tidak dipercaya; US-1920 AC2, KEPUTUSAN-1435): paket, lokasi, alamat, dan
+   * pilihan peserta pesanan itu diisikan sebagai awal dan dapat diubah. Kosong = wizard biasa.
+   */
+  readonly penggantiId?: string;
   /** Hanya untuk test. */
   readonly klienKatalog?: KlienKatalog;
   readonly klienPesanan?: KlienPesanan;
@@ -70,6 +75,19 @@ export const PESAN_ALAMAT = "Isi alamat pelaksanaan di kantor perusahaan.";
 export const PESAN_PILIH_PESERTA = "Pilih Semua peserta atau minimal satu grup.";
 export const PESAN_DI_ATAS_MAKSIMUM =
   "Jumlah peserta melebihi maksimum layanan. Kurangi grup yang dipilih, atau hubungi kami untuk pesanan yang lebih besar.";
+
+/** Isian awal dari pesanan Dibatalkan (US-1920 AC2). */
+interface IsianPengganti {
+  /** Nama paket pesanan asal (untuk teks pemberitahuan). */
+  readonly namaPaket: string;
+  /** Paket asal tidak ada lagi di katalog perusahaan: HR memilih paket lain. */
+  readonly paketHilang: boolean;
+  /** Sebagian grup pesanan asal sudah dihapus sehingga tidak dipilih. */
+  readonly grupHilang: boolean;
+}
+
+export const PESAN_PENGGANTI_GAGAL =
+  "Isian pesanan yang dibatalkan tidak dapat dimuat. Anda tetap dapat membuat pesanan dari awal.";
 
 /** Pilihan peserta di langkah 3: bawaan "Semua peserta" (U-13, KEPUTUSAN-1438), atau gabungan grup. */
 type Pilihan = { readonly semua: true } | { readonly semua: false; readonly grup: readonly string[] };
@@ -104,7 +122,15 @@ const kunciPratinjau = (paket: string, p: Pilihan): string => `${paket}|${p.semu
  * ulang. Tombol utama tidak dinonaktifkan untuk validasi (KEPUTUSAN-168, KEPUTUSAN-1440); konfirmasi terkunci
  * "Memproses..." selama permintaan (KU-05). Teks syarat masih dummy (TD-381).
  */
-export function WizardPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, klienGrup, arahkan }: WizardPesananProps) {
+export function WizardPesanan({
+  csrfToken,
+  paketId,
+  penggantiId = "",
+  klienKatalog,
+  klienPesanan,
+  klienGrup,
+  arahkan,
+}: WizardPesananProps) {
   const katalog = useMemo(() => klienKatalog ?? buatKlienKatalog(csrfToken), [klienKatalog, csrfToken]);
   const api = useMemo(() => klienPesanan ?? buatKlienPesanan(csrfToken), [klienPesanan, csrfToken]);
   const apiGrup = useMemo(() => klienGrup ?? buatKlienGrup(csrfToken), [klienGrup, csrfToken]);
@@ -133,6 +159,10 @@ export function WizardPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, 
   const kotakSetuju = useRef<HTMLDivElement>(null);
   const fokusSiap = useRef(false);
   const kunciAktif = useRef("");
+  const [pengganti, setPengganti] = useState<IsianPengganti | null>(null);
+  const [penggantiGagal, setPenggantiGagal] = useState(false);
+  /** Grup dari pesanan asal yang belum dicocokkan dengan daftar grup terkini (grup terhapus dibuang). */
+  const grupAsal = useRef<readonly string[] | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -142,6 +172,29 @@ export function WizardPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, 
         return;
       }
       setDaftarPaket(h.data);
+      if (penggantiId !== "") {
+        const asal = await api.detail(penggantiId);
+        if (!asal.ok || asal.data.status !== "cancelled") {
+          setPenggantiGagal(true);
+          return;
+        }
+        const o = asal.data;
+        const b = h.data.find((x) => x.catalog_item_id === o.catalog_item_id) ?? null;
+        setPaket(b);
+        const onsite = o.location_kind === "onsite" && (b === null || b.onsite_available);
+        setLokasi(onsite ? "onsite" : "partner_site");
+        setAlamat(onsite ? (o.onsite_address ?? "") : "");
+        const sel = o.participant_selection;
+        if (sel?.kind === "groups") {
+          const ids = sel.groups.map((g) => g.corporate_participant_group_id);
+          grupAsal.current = ids;
+          setPilihan({ semua: false, grup: ids });
+        } else {
+          setPilihan(SEMUA);
+        }
+        setPengganti({ namaPaket: o.service_name, paketHilang: b === null, grupHilang: false });
+        return;
+      }
       if (paketId === "") return;
       const dariTautan = h.data.find((b) => b.catalog_item_id === paketId);
       if (dariTautan === undefined) {
@@ -151,7 +204,20 @@ export function WizardPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, 
       setPaket(dariTautan);
       setLangkah(1);
     })();
-  }, [katalog, paketId]);
+  }, [katalog, api, paketId, penggantiId]);
+
+  useEffect(() => {
+    // Grup pesanan asal yang sudah dihapus tidak dipilih (pratinjau akan menolaknya); HR diberi tahu di langkah peserta.
+    const asal = grupAsal.current;
+    const daftar = semuaGrup.grup;
+    if (asal === null || daftar === null) return;
+    grupAsal.current = null;
+    const ada = new Set(daftar.map((g) => g.corporate_participant_group_id));
+    const tersisa = asal.filter((id) => ada.has(id));
+    if (tersisa.length === asal.length) return;
+    setPilihan({ semua: false, grup: tersisa });
+    setPengganti((p) => (p === null ? p : { ...p, grupHilang: true }));
+  }, [semuaGrup.grup]);
 
   useEffect(() => {
     // Fokus ke judul langkah setiap pindah langkah (bukan saat halaman pertama kali tampil).
@@ -356,7 +422,7 @@ export function WizardPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, 
   return (
     <section aria-labelledby="judul-buat-pesanan" className="kp-halaman kp-wizard">
       <PageHeader
-        title="Buat pesanan"
+        title={pengganti === null ? "Buat pesanan" : "Buat pesanan pengganti"}
         titleId="judul-buat-pesanan"
         description={DESKRIPSI[langkah]}
         actions={
@@ -378,6 +444,24 @@ export function WizardPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, 
               {galat.pesan}
             </Alert>
           )}
+          {penggantiGagal && langkah === 0 ? (
+            <Alert variant="warning" title="Isian pesanan lama tidak dimuat">
+              {PESAN_PENGGANTI_GAGAL}
+            </Alert>
+          ) : null}
+          {pengganti !== null && langkah === 0 ? (
+            <Alert variant="info" title="Isian dari pesanan yang dibatalkan">
+              {pengganti.paketHilang
+                ? `Layanan ${pengganti.namaPaket} tidak tersedia lagi untuk perusahaan Anda; pilih layanan lain. Lokasi dan pilihan peserta sudah diisikan.`
+                : `Layanan, lokasi, dan pilihan peserta diambil dari pesanan ${pengganti.namaPaket} yang dibatalkan.`}{" "}
+              Periksa dan ubah bila perlu; harga dan daftar peserta dihitung ulang.
+            </Alert>
+          ) : null}
+          {pengganti?.grupHilang === true && langkah === 2 ? (
+            <Alert variant="warning" title="Sebagian grup sudah dihapus">
+              Grup dari pesanan lama yang sudah dihapus tidak dipilih. Periksa pilihan peserta di bawah.
+            </Alert>
+          ) : null}
           {langkah === 0 ? (
             <LangkahPaket
               daftar={daftarPaket}

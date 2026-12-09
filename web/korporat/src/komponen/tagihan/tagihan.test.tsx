@@ -304,6 +304,20 @@ describe("DetailTagihan", () => {
     expect(screen.getByRole("link", { name: "IV-261201-DDDDDD" }).getAttribute("href")).toBe(`/tagihan/${ID_LAMA}`);
   });
 
+  // trace: US-1920 AC1, AC9 (invoice ikut Dibatalkan bersama pesanan, tanpa pengganti, tidak perlu dibayar)
+  test("invoice Dibatalkan karena pesanannya dibatalkan: tidak perlu dibayar, menaut ke pesanan, tanpa rekening tujuan", async () => {
+    const { container } = render(
+      <DetailTagihan csrfToken="c" rujukan={ID} klien={klien({ detail: () => ok(detail({ status: "cancelled", replaced_by: null })) })} />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Invoice ini sudah dibatalkan")).toBeTruthy();
+    expect(document.body.textContent).toContain("Invoice ini tidak perlu dibayar.");
+    expect(screen.getByRole("link", { name: "pesanan" }).getAttribute("href")).toBe(`/pesanan/${PESANAN}`);
+    expect(screen.queryByRole("heading", { name: "Rekening tujuan" })).toBeNull();
+    expect(document.body.textContent).not.toContain(REKENING);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
   test("unduh: satu permintaan dengan ID invoice, berkas diserahkan untuk disimpan; galat unduh tampil tanpa berkas", async () => {
     const berkas: BerkasInvoice = { isi: new Blob(["%PDF"]), namaBerkas: `invoice-${NOMOR}.pdf` };
     const unduh = vi.fn().mockReturnValueOnce(ok(berkas)).mockReturnValueOnce(gagal(503, "9003"));
@@ -336,6 +350,7 @@ describe("DetailTagihan", () => {
 describe("PesananDibuat (KR-24)", () => {
   const pesanan = (o: Partial<DetailPesanan> = {}): DetailPesanan => ({
     corporate_order_id: PESANAN,
+    catalog_item_id: ID,
     created_at: "2026-12-06T03:00:00Z",
     status: "awaiting_payment",
     service_name: "Paket MCU dasar",
@@ -355,6 +370,7 @@ describe("PesananDibuat (KR-24)", () => {
     konfirmasi: tidakDipakai,
     pratinjau: tidakDipakai,
     peserta: tidakDipakai,
+    batalkan: tidakDipakai,
   });
 
   test("status pesanan, invoice, langkah berikutnya, dan tombol Lihat invoice / Lihat peserta pesanan / Pesan lagi", async () => {

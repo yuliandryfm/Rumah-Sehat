@@ -120,6 +120,10 @@ pub(super) struct CorporateOrderStatusChangeDto {
 pub(super) struct CorporateOrderDetailDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     corporate_order_id: String,
+    /// `catalog_item_id` paket yang dipesan; dipakai wizard untuk mengisi ulang pesanan pengganti (US-1920 AC2). Paket
+    /// itu bisa saja tidak lagi tersedia di katalog perusahaan.
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8058")]
+    catalog_item_id: String,
     #[schema(format = DateTime)]
     created_at: String,
     status: CorporateOrderStatusDto,
@@ -481,6 +485,7 @@ impl CorporateOrderDetailDto {
         let o = v.order;
         Ok(Self {
             corporate_order_id: o.id.hyphenated().to_string(),
+            catalog_item_id: o.offer_id.hyphenated().to_string(),
             created_at: ts(o.created_at)?,
             status: o.status.into(),
             service_name: o.service_name,

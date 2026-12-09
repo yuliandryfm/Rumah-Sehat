@@ -80,6 +80,10 @@ pub use super::staff_home::{
 /// ([`OrderTransitionError::OrderNotFound`], nol baris), dan transisi yang menunggu PT-63
 /// ([`OrderTransitionError::NotAllowed`]). Sub-peran admin (Keuangan), aturan orang kedua, dan event audit tetap
 /// tanggung jawab use case pemanggil (TD-352).
+///
+/// Dibatalkan (US-1920) tidak dapat ditulis lewat jalur ini ([`OrderTransitionError::ActorNotAllowed`]): pembatalan
+/// wajib membatalkan invoice berlaku di transaksi yang sama, jadi hanya use case pembatalan pesanan modul ini yang
+/// menulisnya (KEPUTUSAN-1434).
 pub async fn record_corporate_order_status(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     order_id: Uuid,
@@ -88,8 +92,19 @@ pub async fn record_corporate_order_status(
     actor: OrderActor,
     correlation_id: foundation::CorrelationId,
 ) -> Result<status_flow::Step<CorporateOrderStatus>, OrderTransitionError> {
-    super::order::service::transition(tx, order_id, corporate_client_id, to, actor, correlation_id)
-        .await
+    if to == CorporateOrderStatus::Cancelled {
+        return Err(OrderTransitionError::ActorNotAllowed);
+    }
+    super::order::service::transition(
+        tx,
+        order_id,
+        corporate_client_id,
+        to,
+        actor,
+        None,
+        correlation_id,
+    )
+    .await
 }
 
 /// Pembaca keanggotaan aktif HR di atas pool role `rs_app`.

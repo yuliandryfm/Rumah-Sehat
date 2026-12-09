@@ -79,10 +79,13 @@ impl LocationKind {
 /// - Menunggu pembayaran → Lunas, menunggu jadwal (US-1910 AC2);
 /// - Lunas, menunggu jadwal → Terjadwal (US-1911 AC1);
 /// - Lunas, menunggu jadwal → Menunggu pembayaran: pembalik alokasi pembayaran yang disetujui orang kedua selama
-///   pesanan belum terjadwal (US-1910, jawaban user Q3 = A 2026-12-07; KEPUTUSAN-1549).
+///   pesanan belum terjadwal (US-1910, jawaban user Q3 = A 2026-12-07; KEPUTUSAN-1549);
+/// - Menunggu pembayaran → Dibatalkan: HR membatalkan pesanan yang belum dibayar (US-1920 AC1, `[USER]` Q51-1 = A,
+///   KEPUTUSAN-1430, KEPUTUSAN-1434). Dibatalkan final: tidak ada transisi keluar.
 ///
-/// Selesai, Dibatalkan, dan pembalikan status menunggu PT-63 (UP-80 "transisi lengkap setelah PT-63"; US-1906 AC6),
-/// jadi ditolak (gagal-tertutup, TD-350). Pelaku per transisi diperiksa use case pemanggil.
+/// Selesai, pembatalan setelah pembayaran (refund), dan pembalikan status lain menunggu PT-63 (UP-80 "transisi lengkap
+/// setelah PT-63"; US-1906 AC6, US-1920 AC3), jadi ditolak (gagal-tertutup, TD-350). Pelaku per transisi diperiksa use
+/// case pemanggil.
 pub(in crate::modules::corporate) struct OrderRules;
 
 impl TransitionRules<CorporateOrderStatus> for OrderRules {
@@ -94,6 +97,7 @@ impl TransitionRules<CorporateOrderStatus> for OrderRules {
                 | (Some(S::AwaitingPayment), S::PaidAwaitingSchedule)
                 | (Some(S::PaidAwaitingSchedule), S::Scheduled)
                 | (Some(S::PaidAwaitingSchedule), S::AwaitingPayment)
+                | (Some(S::AwaitingPayment), S::Cancelled)
         )
     }
 }
@@ -117,7 +121,9 @@ pub(in crate::modules::corporate) enum ActorKind {
 ///   ditegakkan use case pelunasan (Paket 6).
 /// - → Terjadwal: pihak yang menetapkan jadwal `[TIDAK DIKETAHUI]` (US-1911 AC1 "pihak dan cara konfirmasi rekanan:
 ///   PT-63"); tidak ada dokumen yang mengizinkan sistem atau rekanan, jadi hanya admin Ruang Sehat.
-/// - → Selesai, Dibatalkan: belum ada transisinya (PT-63, TD-350), jadi tidak ada pelaku yang boleh.
+/// - → Dibatalkan: hanya HR perusahaan pemilik (US-1920 AC1, KEPUTUSAN-1434: pembatalan sebelum dibayar oleh HR;
+///   pembatalan oleh Layanan Pelanggan atau Keuangan dan refund tidak ada di rilis ini, PT-63).
+/// - → Selesai: belum ada transisinya (PT-63, TD-350), jadi tidak ada pelaku yang boleh.
 /// - → Menunggu pembayaran dari Lunas, menunggu jadwal: hanya admin Ruang Sehat (Keuangan, pembalik alokasi yang
 ///   disetujui orang kedua, KEPUTUSAN-1549). Karena status tujuan sama dengan pesanan baru, pelaku untuk tujuan ini
 ///   dibedakan menurut status asal di [`actor_may_from`].
@@ -130,6 +136,7 @@ pub(in crate::modules::corporate) fn actor_may(to: CorporateOrderStatus, actor: 
             ActorKind::CorporateAdmin | ActorKind::RsAdmin
         ) | (S::PaidAwaitingSchedule, ActorKind::RsAdmin)
             | (S::Scheduled, ActorKind::RsAdmin)
+            | (S::Cancelled, ActorKind::CorporateAdmin)
     )
 }
 
@@ -188,7 +195,8 @@ mod tests {
         }
     }
 
-    // trace: US-1906 AC2, US-1910 AC2/AC6/AC7, US-1911 AC1 (PT-63 [TIDAK DIKETAHUI]); KEPUTUSAN-1164
+    // trace: US-1906 AC2, US-1910 AC2/AC6/AC7, US-1911 AC1 (PT-63 [TIDAK DIKETAHUI]); KEPUTUSAN-1164; US-1920 AC1
+    // (hanya HR membatalkan, KEPUTUSAN-1434)
     #[test]
     fn only_documented_actors_may_move_an_order() {
         use ActorKind as A;
@@ -198,6 +206,7 @@ mod tests {
             (S::AwaitingPayment, A::RsAdmin),
             (S::PaidAwaitingSchedule, A::RsAdmin),
             (S::Scheduled, A::RsAdmin),
+            (S::Cancelled, A::CorporateAdmin),
         ];
         for to in S::ALL {
             for actor in [A::CorporateAdmin, A::RsAdmin, A::System] {
@@ -210,7 +219,8 @@ mod tests {
         }
     }
 
-    // trace: UP-80 (transisi lengkap setelah PT-63), US-1906 AC2, US-1910 AC2, US-1911 AC1; KEPUTUSAN-1162, TD-350
+    // trace: UP-80 (transisi lengkap setelah PT-63), US-1906 AC2, US-1910 AC2, US-1911 AC1; KEPUTUSAN-1162, TD-350;
+    // US-1920 AC1, AC3 (hanya Menunggu pembayaran → Dibatalkan; Dibatalkan final)
     #[test]
     fn only_documented_transitions_are_allowed() {
         use CorporateOrderStatus as S;
@@ -219,6 +229,7 @@ mod tests {
             (Some(S::AwaitingPayment), S::PaidAwaitingSchedule),
             (Some(S::PaidAwaitingSchedule), S::Scheduled),
             (Some(S::PaidAwaitingSchedule), S::AwaitingPayment),
+            (Some(S::AwaitingPayment), S::Cancelled),
         ];
         let froms = std::iter::once(None).chain(S::ALL.into_iter().map(Some));
         for from in froms {
