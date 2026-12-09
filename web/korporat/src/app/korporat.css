@@ -280,6 +280,11 @@ h1, h2, h3 { font-family: var(--f-heading); }
 .kp-panel__kepala > h2 { font-family: var(--f-heading); font-size: var(--t-title-size); line-height: var(--t-title-line); font-weight: 700; margin: 0; }
 .kp-form-kontak { max-width: none; box-shadow: none; border: 1px solid var(--c-kp-garis); } /* formulir sebaris di dalam panel */
 .kp-form-kontak h3 { margin: 0; font-size: var(--t-body-size); font-weight: 700; }
+/* CR-054 P2 Bagian B: status pengajuan perubahan nama/NIB/NPWP (semua HR) dan dokumen pendukung di formulirnya. */
+.kp-pengajuan-data { display: flex; flex-direction: column; gap: var(--s3); padding-top: var(--s4); border-top: 1px solid var(--c-kp-garis); }
+.kp-pengajuan-data h3 { margin: 0; font-size: var(--t-body-size); font-weight: 700; }
+.kp-berkas-pengajuan { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--s3); }
+.kp-berkas-pengajuan legend { padding: 0; margin-bottom: var(--s2); font-weight: 700; }
 .kp-panel p { margin: 0; }
 /* DG §8: daftar/ringkasan + panel berdampingan di >= 1280 px; di bawahnya panel di bawah. */
 .kp-dua-kolom { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s6); align-items: start; }

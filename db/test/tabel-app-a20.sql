@@ -2261,3 +2261,163 @@ BEGIN
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-051 P5: tidak ada data uji tersisa (ROLLBACK)';
 END $$;
+
+-- 11. CR-054 paket 2 Bagian B (migrasi 20261209100000, adendum ADR-028 2026-12-09; Q3 KEPUTUSAN-1599, Q4 KEPUTUSAN-1600):
+-- corporate_legal_change_request, corporate_legal_change_document, corporate_legal_change_decision,
+-- corporate_super_admin_assignment (semuanya T) dan alasan riwayat peran 'verifier_assigned'. Aturan kelas T generik juga
+-- diperiksa kelas-app.sql.
+SELECT pg_temp.uji_nol('A20 CR-054 P2B: komentar kelas T (alias), tanpa kolom berkomentar',
+  ARRAY(SELECT format('%s: %s', t, coalesce(obj_description(to_regclass('app.' || t), 'pg_class'), '<tidak ada>'))
+          FROM (VALUES ('corporate_legal_change_request', 'class:T module:korporat alias:corp_legal_chg_req'),
+                       ('corporate_legal_change_document', 'class:T module:korporat alias:corp_legal_chg_doc'),
+                       ('corporate_legal_change_decision', 'class:T module:korporat alias:corp_legal_chg_dec'),
+                       ('corporate_super_admin_assignment', 'class:T module:korporat alias:corp_sa_assign')) v(t, k)
+         WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k
+        UNION ALL
+        SELECT format('kolom berkomentar %s.%s', attrelid::regclass, attname) FROM pg_attribute
+         WHERE attrelid IN ('app.corporate_legal_change_request'::regclass, 'app.corporate_legal_change_document'::regclass,
+                            'app.corporate_legal_change_decision'::regclass, 'app.corporate_super_admin_assignment'::regclass)
+           AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NOT NULL));
+SELECT pg_temp.uji_nol('A20 CR-054 P2B: hak persis rs_app S,I (Transaksi); tanpa pekerja privasi, relay, PUBLIC, hak per kolom; dua trigger penolak',
+  ARRAY(SELECT format('%s: %s', t, coalesce(a.k, '<kosong>'))
+          FROM (VALUES ('corporate_legal_change_request'), ('corporate_legal_change_document'),
+                       ('corporate_legal_change_decision'), ('corporate_super_admin_assignment')) v(t)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                              ',' ORDER BY 1) AS k
+              FROM pg_class c, aclexplode(c.relacl) x
+             WHERE c.oid = to_regclass('app.' || v.t) AND x.grantee <> c.relowner) a ON true
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('hak per kolom %s.%s', attrelid::regclass, attname) FROM pg_attribute
+         WHERE attrelid IN ('app.corporate_legal_change_request'::regclass, 'app.corporate_legal_change_document'::regclass,
+                            'app.corporate_legal_change_decision'::regclass, 'app.corporate_super_admin_assignment'::regclass)
+           AND attnum > 0 AND attacl IS NOT NULL
+        UNION ALL
+        SELECT format('trigger %s: %s', v.t, coalesce(s.x, '<kosong>'))
+          FROM (VALUES ('corporate_legal_change_request'), ('corporate_legal_change_document'),
+                       ('corporate_legal_change_decision'), ('corporate_super_admin_assignment')) v(t)
+          LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+                              WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) s ON true
+         WHERE s.x IS DISTINCT FROM format('tg_%s_reject_truncate,tg_%s_reject_ud', v.t, v.t)));
+SELECT pg_temp.uji_nol('A20 CR-054 P2B: FK tenant komposit persis tanpa CASCADE',
+  ARRAY(SELECT x FROM (VALUES
+      ('corporate_legal_change_request', 'fk_corp_legal_chg_req_member_account_client',
+       'FOREIGN KEY (corporate_member_id, created_by, corporate_client_id) REFERENCES app.corporate_member(id, account_id, corporate_client_id)'),
+      ('corporate_legal_change_document', 'fk_corp_legal_chg_doc_request_client',
+       'FOREIGN KEY (request_id, corporate_client_id) REFERENCES app.corporate_legal_change_request(id, corporate_client_id)'),
+      ('corporate_legal_change_decision', 'fk_corp_legal_chg_dec_request_client',
+       'FOREIGN KEY (request_id, corporate_client_id) REFERENCES app.corporate_legal_change_request(id, corporate_client_id)'),
+      ('corporate_super_admin_assignment', 'fk_corp_sa_assign_member_account_client',
+       'FOREIGN KEY (corporate_member_id, account_id, corporate_client_id) REFERENCES app.corporate_member(id, account_id, corporate_client_id)')) v(t, n, def),
+        LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
+                   FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = to_regclass('app.' || v.t)) z
+         WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a2f01', 'corporate_admin', 'korporat', 'sub-a20-lc-sa', 'a20-lc-sa@contoh.invalid', 'active', now()),
+         ('00000000-0000-7000-8000-0000000a2f02', 'corporate_admin', 'korporat', 'sub-a20-lc-hr', 'a20-lc-hr@contoh.invalid', 'active', now());
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name)
+  VALUES ('00000000-0000-7000-8000-0000000a2f03', 'rs_admin', 'admin', 'sub-a20-lc-ver', 'a20-lc-ver@contoh.invalid', 'active', now(),
+          'Verifikator Sintetis');
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin)
+  VALUES ('00000000-0000-7000-8000-0000000a2f11', 'PT Data Legal Sintetis', '9900000000301', '9900000000000301', 'Jl. Uji Legal', '0210000301',
+          'active', 'self_registered'),
+         ('00000000-0000-7000-8000-0000000a2f12', 'PT Legal Lain Sintetis', '9900000000302', '9900000000000302', 'Jl. Uji Lain', '0210000302',
+          'active', 'self_registered');
+INSERT INTO app.corporate_member (id, account_id, corporate_client_id, member_role)
+  VALUES ('00000000-0000-7000-8000-0000000a2f21', '00000000-0000-7000-8000-0000000a2f01', '00000000-0000-7000-8000-0000000a2f11', 'super_admin'),
+         ('00000000-0000-7000-8000-0000000a2f22', '00000000-0000-7000-8000-0000000a2f02', '00000000-0000-7000-8000-0000000a2f11', 'hr');
+INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at)
+  VALUES ('00000000-0000-7000-8000-0000000a2f31', 'license_document', 'uji/a20-lc-1', 'corporate_document', 'image/jpeg', 1024, '\x00', now()),
+         ('00000000-0000-7000-8000-0000000a2f32', 'license_document', 'uji/a20-lc-2', 'corporate_document', 'image/jpeg', 1024, '\x00', now());
+RESET ROLE;
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat pengajuan perubahan nama dan NPWP', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_request (id, created_by, corporate_member_id, corporate_client_id, new_legal_name, new_npwp) VALUES (''00000000-0000-7000-8000-0000000a2f41'', ''00000000-0000-7000-8000-0000000a2f01'', ''00000000-0000-7000-8000-0000000a2f21'', ''00000000-0000-7000-8000-0000000a2f11'', ''PT Nama Baru'', ''9900000000000399'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG pengajuan tanpa field yang berubah', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_request (id, created_by, corporate_member_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a2f42'', ''00000000-0000-7000-8000-0000000a2f01'', ''00000000-0000-7000-8000-0000000a2f21'', ''00000000-0000-7000-8000-0000000a2f11'')',
+  '23514', 'ck_corp_legal_chg_req_any_field');
+SELECT pg_temp.uji_tolak('A20 NEG NIB baru bukan 13 angka', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_request (id, created_by, corporate_member_id, corporate_client_id, new_nib) VALUES (''00000000-0000-7000-8000-0000000a2f42'', ''00000000-0000-7000-8000-0000000a2f01'', ''00000000-0000-7000-8000-0000000a2f21'', ''00000000-0000-7000-8000-0000000a2f11'', ''12345'')',
+  '23514', 'ck_corp_legal_chg_req_new_nib_format');
+SELECT pg_temp.uji_tolak('A20 NEG NPWP baru bukan 16 angka', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_request (id, created_by, corporate_member_id, corporate_client_id, new_npwp) VALUES (''00000000-0000-7000-8000-0000000a2f42'', ''00000000-0000-7000-8000-0000000a2f01'', ''00000000-0000-7000-8000-0000000a2f21'', ''00000000-0000-7000-8000-0000000a2f11'', ''99.000'')',
+  '23514', 'ck_corp_legal_chg_req_new_npwp_format');
+SELECT pg_temp.uji_tolak('A20 NEG pengajuan untuk perusahaan lain dari keanggotaan pengaju (FK komposit tenant)', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_request (id, created_by, corporate_member_id, corporate_client_id, new_legal_name) VALUES (''00000000-0000-7000-8000-0000000a2f42'', ''00000000-0000-7000-8000-0000000a2f01'', ''00000000-0000-7000-8000-0000000a2f21'', ''00000000-0000-7000-8000-0000000a2f12'', ''PT Bukan Milik'')',
+  '23503', 'fk_corp_legal_chg_req_member_account_client');
+SELECT pg_temp.uji_boleh('A20 rs_api melampirkan dokumen NPWP', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_document (id, created_by, request_id, corporate_client_id, document_kind, stored_file_id) VALUES (''00000000-0000-7000-8000-0000000a2f51'', ''00000000-0000-7000-8000-0000000a2f01'', ''00000000-0000-7000-8000-0000000a2f41'', ''00000000-0000-7000-8000-0000000a2f11'', ''npwp'', ''00000000-0000-7000-8000-0000000a2f31'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG dua dokumen sejenis di satu pengajuan', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_document (id, created_by, request_id, corporate_client_id, document_kind, stored_file_id) VALUES (''00000000-0000-7000-8000-0000000a2f52'', ''00000000-0000-7000-8000-0000000a2f01'', ''00000000-0000-7000-8000-0000000a2f41'', ''00000000-0000-7000-8000-0000000a2f11'', ''npwp'', ''00000000-0000-7000-8000-0000000a2f32'')',
+  '23505', 'uq_corp_legal_chg_doc_request_id_document_kind');
+SELECT pg_temp.uji_tolak('A20 NEG dokumen menunjuk perusahaan lain dari pengajuannya', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_document (id, created_by, request_id, corporate_client_id, document_kind, stored_file_id) VALUES (''00000000-0000-7000-8000-0000000a2f52'', ''00000000-0000-7000-8000-0000000a2f01'', ''00000000-0000-7000-8000-0000000a2f41'', ''00000000-0000-7000-8000-0000000a2f12'', ''nib'', ''00000000-0000-7000-8000-0000000a2f32'')',
+  '23503', 'fk_corp_legal_chg_doc_request_client');
+SELECT pg_temp.uji_tolak('A20 NEG jenis dokumen di luar daftar', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_document (id, created_by, request_id, corporate_client_id, document_kind, stored_file_id) VALUES (''00000000-0000-7000-8000-0000000a2f52'', ''00000000-0000-7000-8000-0000000a2f01'', ''00000000-0000-7000-8000-0000000a2f41'', ''00000000-0000-7000-8000-0000000a2f11'', ''akta'', ''00000000-0000-7000-8000-0000000a2f32'')',
+  '23514', 'ck_corp_legal_chg_doc_document_kind');
+SELECT pg_temp.uji_tolak('A20 NEG penolakan tanpa kode alasan', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_decision (id, created_by, request_id, corporate_client_id, decision) VALUES (''00000000-0000-7000-8000-0000000a2f61'', ''00000000-0000-7000-8000-0000000a2f03'', ''00000000-0000-7000-8000-0000000a2f41'', ''00000000-0000-7000-8000-0000000a2f11'', ''rejected'')',
+  '23514', 'ck_corp_legal_chg_dec_reason');
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat persetujuan dengan nilai lama (NPWP hanya 4 digit)', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_decision (id, created_by, request_id, corporate_client_id, decision, previous_legal_name, previous_npwp_last4) VALUES (''00000000-0000-7000-8000-0000000a2f61'', ''00000000-0000-7000-8000-0000000a2f03'', ''00000000-0000-7000-8000-0000000a2f41'', ''00000000-0000-7000-8000-0000000a2f11'', ''approved'', ''PT Data Legal Sintetis'', ''0301'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG keputusan kedua untuk pengajuan yang sama (keputusan pertama menang)', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_decision (id, created_by, request_id, corporate_client_id, decision, reason_code) VALUES (''00000000-0000-7000-8000-0000000a2f62'', ''00000000-0000-7000-8000-0000000a2f03'', ''00000000-0000-7000-8000-0000000a2f41'', ''00000000-0000-7000-8000-0000000a2f11'', ''rejected'', ''company_data_mismatch'')',
+  '23505', 'uq_corp_legal_chg_dec_request_id');
+SELECT pg_temp.uji_tolak('A20 NEG NPWP lama lebih dari 4 karakter di keputusan', 'rs_api',
+  'INSERT INTO app.corporate_legal_change_decision (id, created_by, request_id, corporate_client_id, decision, previous_npwp_last4) VALUES (''00000000-0000-7000-8000-0000000a2f62'', ''00000000-0000-7000-8000-0000000a2f03'', ''00000000-0000-7000-8000-0000000a2f41'', ''00000000-0000-7000-8000-0000000a2f11'', ''approved'', ''9900000000000301'')',
+  '23514', 'ck_corp_legal_chg_dec_prev_npwp_last4');
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat penetapan Super Admin oleh Verifikator', 'rs_api',
+  'INSERT INTO app.corporate_super_admin_assignment (id, created_by, corporate_member_id, account_id, corporate_client_id, reason_code, evidence_stored_file_id) VALUES (''00000000-0000-7000-8000-0000000a2f71'', ''00000000-0000-7000-8000-0000000a2f03'', ''00000000-0000-7000-8000-0000000a2f22'', ''00000000-0000-7000-8000-0000000a2f02'', ''00000000-0000-7000-8000-0000000a2f11'', ''super_admin_unreachable'', ''00000000-0000-7000-8000-0000000a2f32'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG penetapan oleh akun yang ditetapkan sendiri', 'rs_api',
+  'INSERT INTO app.corporate_super_admin_assignment (id, created_by, corporate_member_id, account_id, corporate_client_id, reason_code, evidence_stored_file_id) VALUES (''00000000-0000-7000-8000-0000000a2f72'', ''00000000-0000-7000-8000-0000000a2f02'', ''00000000-0000-7000-8000-0000000a2f22'', ''00000000-0000-7000-8000-0000000a2f02'', ''00000000-0000-7000-8000-0000000a2f11'', ''super_admin_unreachable'', ''00000000-0000-7000-8000-0000000a2f31'')',
+  '23514', 'ck_corp_sa_assign_not_self');
+SELECT pg_temp.uji_tolak('A20 NEG alasan penetapan di luar daftar', 'rs_api',
+  'INSERT INTO app.corporate_super_admin_assignment (id, created_by, corporate_member_id, account_id, corporate_client_id, reason_code, evidence_stored_file_id) VALUES (''00000000-0000-7000-8000-0000000a2f72'', ''00000000-0000-7000-8000-0000000a2f03'', ''00000000-0000-7000-8000-0000000a2f22'', ''00000000-0000-7000-8000-0000000a2f02'', ''00000000-0000-7000-8000-0000000a2f11'', ''other'', ''00000000-0000-7000-8000-0000000a2f31'')',
+  '23514', 'ck_corp_sa_assign_reason_code');
+SELECT pg_temp.uji_tolak('A20 NEG berkas bukti dipakai dua penetapan', 'rs_api',
+  'INSERT INTO app.corporate_super_admin_assignment (id, created_by, corporate_member_id, account_id, corporate_client_id, reason_code, evidence_stored_file_id) VALUES (''00000000-0000-7000-8000-0000000a2f72'', ''00000000-0000-7000-8000-0000000a2f03'', ''00000000-0000-7000-8000-0000000a2f22'', ''00000000-0000-7000-8000-0000000a2f02'', ''00000000-0000-7000-8000-0000000a2f11'', ''no_active_super_admin'', ''00000000-0000-7000-8000-0000000a2f32'')',
+  '23505', 'uq_corp_sa_assign_evidence_stored_file_id');
+SELECT pg_temp.uji_tolak('A20 NEG penetapan menunjuk perusahaan lain dari keanggotaan (FK komposit tenant)', 'rs_api',
+  'INSERT INTO app.corporate_super_admin_assignment (id, created_by, corporate_member_id, account_id, corporate_client_id, reason_code, evidence_stored_file_id) VALUES (''00000000-0000-7000-8000-0000000a2f72'', ''00000000-0000-7000-8000-0000000a2f03'', ''00000000-0000-7000-8000-0000000a2f22'', ''00000000-0000-7000-8000-0000000a2f02'', ''00000000-0000-7000-8000-0000000a2f12'', ''super_admin_unreachable'', ''00000000-0000-7000-8000-0000000a2f31'')',
+  '23503', 'fk_corp_sa_assign_member_account_client');
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat riwayat peran verifier_assigned (hr -> super_admin, berpelaku)', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, created_by, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2f81'', ''00000000-0000-7000-8000-0000000a2f03'', ''00000000-0000-7000-8000-0000000a2f22'', ''00000000-0000-7000-8000-0000000a2f02'', ''00000000-0000-7000-8000-0000000a2f11'', ''hr'', ''super_admin'', ''verifier_assigned'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG verifier_assigned tanpa pelaku', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2f82'', ''00000000-0000-7000-8000-0000000a2f22'', ''00000000-0000-7000-8000-0000000a2f02'', ''00000000-0000-7000-8000-0000000a2f11'', ''hr'', ''super_admin'', ''verifier_assigned'')',
+  '23514', 'ck_corp_member_role_event_reason');
+SELECT pg_temp.uji_tolak('A20 NEG verifier_assigned menurunkan peran', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, created_by, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2f82'', ''00000000-0000-7000-8000-0000000a2f03'', ''00000000-0000-7000-8000-0000000a2f21'', ''00000000-0000-7000-8000-0000000a2f01'', ''00000000-0000-7000-8000-0000000a2f11'', ''super_admin'', ''hr'', ''verifier_assigned'')',
+  '23514', 'ck_corp_member_role_event_reason');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE pengajuan (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_legal_change_request SET new_legal_name = ''PT X''', '42501', 'permission denied for table corporate_legal_change_request');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE keputusan', 'rs_api',
+  'DELETE FROM app.corporate_legal_change_decision', '42501', 'permission denied for table corporate_legal_change_decision');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE penetapan', 'rs_api',
+  'DELETE FROM app.corporate_super_admin_assignment', '42501', 'permission denied for table corporate_super_admin_assignment');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik UPDATE pengajuan ditolak trigger', 'rs_migration',
+  'UPDATE app.corporate_legal_change_request SET new_legal_name = ''PT X''', '42501', '^immutable_violation: UPDATE on app\.corporate_legal_change_request rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik DELETE dokumen ditolak trigger', 'rs_migration',
+  'DELETE FROM app.corporate_legal_change_document', '42501', '^immutable_violation: DELETE on app\.corporate_legal_change_document rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik UPDATE keputusan ditolak trigger', 'rs_migration',
+  'UPDATE app.corporate_legal_change_decision SET decision = ''rejected''', '42501', '^immutable_violation: UPDATE on app\.corporate_legal_change_decision rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik TRUNCATE penetapan ditolak trigger', 'rs_migration',
+  'TRUNCATE app.corporate_super_admin_assignment', '42501', '^immutable_violation: TRUNCATE on app\.corporate_super_admin_assignment rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca pengajuan (NPWP baru)', 'rs_privacy_worker_login',
+  'SELECT id FROM app.corporate_legal_change_request', '42501', 'permission denied for table corporate_legal_change_request');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca pengajuan', 'rs_audit_relay_login',
+  'SELECT id FROM app.corporate_legal_change_request', '42501', 'permission denied for table corporate_legal_change_request');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_legal_change_request) OR EXISTS (SELECT 1 FROM app.corporate_legal_change_document)
+     OR EXISTS (SELECT 1 FROM app.corporate_legal_change_decision) OR EXISTS (SELECT 1 FROM app.corporate_super_admin_assignment)
+     OR EXISTS (SELECT 1 FROM app.corporate_client) OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-054 P2B: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-054 P2B: tidak ada data uji tersisa (ROLLBACK)';
+END $$;

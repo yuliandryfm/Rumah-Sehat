@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT document_kind, stored_file_id FROM app.corporate_legal_change_document WHERE request_id = $1 ORDER BY document_kind",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "document_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_document",
+            "name": "document_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "stored_file_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_document",
+            "name": "stored_file_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "70b2428783fb76c498695831439def7734fc243a64ec8c25122aa03605fc2c73"
+}

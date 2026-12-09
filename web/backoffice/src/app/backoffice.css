@@ -509,3 +509,11 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
   .bo-titik::after { animation: none; }
   .bo-q, .bo-q:hover { transition: none; transform: none; }
 }
+
+/* CR-054 paket 2 Bagian B: daftar dokumen/hasil cari dan tabel pembanding data lama vs diajukan. */
+.bo-dokumen { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.bo-dokumen li { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--c-bo4h-garis); border-radius: 12px; }
+.bo-tabel--banding caption { text-align: left; font-weight: 700; padding: var(--s3) var(--s4) var(--s2); }
+/* Isi grid/fieldset boleh menyempit: tabel lebar menggulir di dalam bungkusnya, bukan melebarkan halaman ponsel. */
+.bo-verif-antrean, .bo-pilih-hr { min-width: 0; }
+.bo-tabel--banding td, .bo-tabel--banding th { overflow-wrap: anywhere; }

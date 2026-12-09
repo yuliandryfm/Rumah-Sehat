@@ -106,6 +106,13 @@ pub(super) fn hr_company_contact() -> Policy {
     Policy::corporate_super_admin()
 }
 
+/// Pengajuan perubahan nama badan usaha, NIB, dan NPWP beserta slot unggah dokumennya
+/// (`/v1/corporate/company-profile/legal-change-*`, CR-054 paket 2 Bagian B, Q4): Super Admin HR perusahaan **Aktif**
+/// (HR biasa dan perusahaan belum Aktif `403`, Nonaktif `401`).
+pub(super) fn hr_legal_change() -> Policy {
+    Policy::corporate_super_admin()
+}
+
 /// Ringkasan Beranda (`GET /v1/corporate/home-summary`, KEPUTUSAN-1439): HR perusahaan **Aktif** (perusahaan Menunggu
 /// verifikasi atau Ditolak `403`, Nonaktif `401`).
 pub(super) fn hr_home() -> Policy {

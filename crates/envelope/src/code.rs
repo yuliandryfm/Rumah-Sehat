@@ -376,6 +376,14 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Super Admin HR aktif terakhir perusahaan tidak dapat diturunkan atau dinonaktifkan",
     );
+    /// Super Admin HR mengajukan perubahan nama badan usaha, NIB, atau NPWP padahal perusahaannya masih punya pengajuan
+    /// yang belum diputuskan Verifikator (CR-054 P2 Bagian B, Q4 KEPUTUSAN-1600); diperiksa di transaksi yang mengunci
+    /// baris perusahaan, tanpa efek.
+    pub const CORPORATE_LEGAL_CHANGE_OPEN: ResponseCode = ResponseCode::new(
+        "3135",
+        StatusCode::CONFLICT,
+        "Masih ada pengajuan perubahan data perusahaan yang menunggu pemeriksaan",
+    );
     /// Mutasi bank dengan kunci (rekening tujuan, tanggal valuta, referensi bank) yang sama sudah tercatat dan belum ditolak atau
     /// dibalik (US-1910 AC5, KEPUTUSAN-1542); tanpa efek.
     pub const BANK_STATEMENT_ENTRY_DUPLICATE: ResponseCode = ResponseCode::new(
@@ -507,7 +515,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 53] = [
+    pub const MODULE: [ResponseCode; 54] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -542,6 +550,7 @@ pub mod codes {
         CORPORATE_PARTICIPANT_IMPORT_CHANGED,
         CORPORATE_ORDER_HAS_PAYMENT,
         LAST_CORPORATE_SUPER_ADMIN,
+        CORPORATE_LEGAL_CHANGE_OPEN,
         BANK_STATEMENT_ENTRY_DUPLICATE,
         PAYMENT_ALLOCATION_EXCEEDS_ENTRY,
         PAYMENT_ALLOCATION_EXCEEDS_INVOICE,

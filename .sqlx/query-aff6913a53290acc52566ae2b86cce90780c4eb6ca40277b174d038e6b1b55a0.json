@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM app.corporate_super_admin_assignment\n           WHERE id = $1 AND corporate_member_id = $2 AND reason_code = 'super_admin_unreachable'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "aff6913a53290acc52566ae2b86cce90780c4eb6ca40277b174d038e6b1b55a0"
+}

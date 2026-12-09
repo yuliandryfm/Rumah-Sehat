@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM app.corporate_legal_change_request r WHERE r.corporate_client_id = $1 AND NOT EXISTS (SELECT 1 FROM app.corporate_legal_change_decision d WHERE d.request_id = r.id)) AS \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b8be184615a4da3cc8e6d63ea45f3b9b756793485942d8281e3e8718ba991b7f"
+}

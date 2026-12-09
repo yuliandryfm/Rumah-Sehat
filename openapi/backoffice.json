@@ -4857,6 +4857,83 @@
       }
     },
     "/backoffice/v1/corporate-clients": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Mencari perusahaan berdasarkan NIB persis (13 angka) untuk penetapan Super Admin HR.",
+        "operationId": "corporate_client_lookup",
+        "parameters": [
+          {
+            "name": "nib",
+            "in": "query",
+            "description": "NIB tepat 13 angka.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{13}$"
+            },
+            "example": "9120000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Perusahaan hidup ber-NIB itu (paling banyak 10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateClientRefListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "NIB tidak tepat 13 angka.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "corporate-verification"
@@ -4946,6 +5023,240 @@
           },
           "422": {
             "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/hr-members": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Daftar HR perusahaan (nama atau email tersamar, peran, status akun) untuk penetapan Super Admin. Dicatat E-05.",
+        "operationId": "corporate_client_hr_members",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Perusahaan dan HR-nya.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateHrMembersEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tanpa data).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/super-admin-assignments": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Menetapkan HR perusahaan sebagai Super Admin HR setelah Verifikator memeriksa bukti kewenangan (pemulihan akses, Q3).\nSuper Admin lama tidak diturunkan. Email dikirim ke semua HR aktif.",
+        "operationId": "corporate_super_admin_assign",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuperAdminAssignmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Super Admin HR ditetapkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuperAdminAssignmentEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ada, atau HR bukan anggota hidup perusahaan ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: perusahaan tidak Aktif. 3117: email akun Anda sama dengan email akun HR yang ditetapkan (pemisahan tugas).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Berkas melebihi batas, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis berkas menurut isinya bukan JPG, PNG, atau PDF aman, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid, berkas bukti tidak ditemukan, HR sudah Super Admin, atau akun HR tidak aktif.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5275,6 +5586,639 @@
           },
           "422": {
             "description": "Alasan pembatalan tidak valid atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-legal-change-requests": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Antrean pengajuan perubahan nama badan usaha, NIB, dan NPWP yang menunggu pemeriksaan, terlama lebih dulu.",
+        "operationId": "corporate_legal_change_queue",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,19}\\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Antrean.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalChangeQueueEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-legal-change-requests/{legal_change_request_id}": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Detail pengajuan: data lama dan data baru (NIB dan NPWP lengkap), dokumen, dan pengaju. Pembukaan dicatat E-05.",
+        "operationId": "corporate_legal_change_get",
+        "parameters": [
+          {
+            "name": "legal_change_request_id",
+            "in": "path",
+            "description": "ID pengajuan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail pengajuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalChangeDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tanpa data).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-legal-change-requests/{legal_change_request_id}/approve": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Menyetujui pengajuan: nama badan usaha, NIB, dan/atau NPWP perusahaan diganti dan email dikirim ke semua HR aktif.",
+        "operationId": "corporate_legal_change_approve",
+        "parameters": [
+          {
+            "name": "legal_change_request_id",
+            "in": "path",
+            "description": "ID pengajuan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Disetujui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalChangeDecisionEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: pengajuan sudah diputuskan atau perusahaan tidak lagi Aktif. 3116: NIB baru sudah dipakai perusahaan Aktif lain. 3117: email akun Anda sama dengan email akun HR pengaju (pemisahan tugas).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-legal-change-requests/{legal_change_request_id}/documents/{document_kind}/download-url": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "URL unduh dokumen pendukung pengajuan berumur pendek (ADR-018 butir 3). E-05 tercatat sebelum URL terbit.",
+        "operationId": "corporate_legal_change_document_url",
+        "parameters": [
+          {
+            "name": "legal_change_request_id",
+            "in": "path",
+            "description": "ID pengajuan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "document_kind",
+            "in": "path",
+            "description": "Jenis dokumen: nib, npwp, atau authority_proof.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan, jenis dokumen, atau berkas tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tanpa URL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-legal-change-requests/{legal_change_request_id}/reject": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Menolak pengajuan dengan kode alasan dari daftar alasan penolakan perusahaan; data perusahaan tidak berubah dan email\ndikirim ke semua HR aktif.",
+        "operationId": "corporate_legal_change_reject",
+        "parameters": [
+          {
+            "name": "legal_change_request_id",
+            "in": "path",
+            "description": "ID pengajuan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalChangeRejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ditolak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalChangeDecisionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: pengajuan sudah diputuskan. 3117: email akun Anda sama dengan email akun HR pengaju (pemisahan tugas).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Kode alasan tidak ada di daftar atau tidak aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-super-admin-evidence-upload-slots": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Slot unggah berkas bukti kewenangan untuk penetapan Super Admin HR (JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB).",
+        "operationId": "corporate_super_admin_evidence_upload_slot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateUploadSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran yang dinyatakan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis berkas tidak didukung.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak slot unggah dalam satu jam.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9627,6 +10571,138 @@
           }
         }
       },
+      "CorporateClientRefDto": {
+        "type": "object",
+        "description": "Perusahaan hasil pencarian.",
+        "required": [
+          "corporate_client_id",
+          "legal_name",
+          "status"
+        ],
+        "properties": {
+          "corporate_client_id": {
+            "type": "string"
+          },
+          "legal_name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateStatusDto"
+          }
+        }
+      },
+      "CorporateClientRefList": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateClientRefDto"
+            }
+          }
+        }
+      },
+      "CorporateClientRefListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pencarian perusahaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateClientRefList"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateHrMemberDto": {
+        "type": "object",
+        "description": "Satu HR perusahaan untuk Verifikator (email tersamar).",
+        "required": [
+          "corporate_member_id",
+          "display_name",
+          "email_masked",
+          "role",
+          "account_active"
+        ],
+        "properties": {
+          "account_active": {
+            "type": "boolean",
+            "description": "Akun HR aktif (sudah aktivasi, tidak nonaktif)."
+          },
+          "corporate_member_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Nama akun, atau email tersamar bila nama kosong."
+          },
+          "email_masked": {
+            "type": "string",
+            "description": "Email tersamar.",
+            "example": "s***@contoh.co.id"
+          },
+          "role": {
+            "$ref": "#/components/schemas/CorporateHrRoleDto"
+          }
+        }
+      },
+      "CorporateHrMembersDto": {
+        "type": "object",
+        "description": "Perusahaan beserta HR-nya.",
+        "required": [
+          "company",
+          "active_super_admins",
+          "members"
+        ],
+        "properties": {
+          "active_super_admins": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah Super Admin HR dengan akun aktif."
+          },
+          "company": {
+            "$ref": "#/components/schemas/CorporateClientRefDto"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateHrMemberDto"
+            }
+          }
+        }
+      },
+      "CorporateHrMembersEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar HR perusahaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateHrMembersDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateHrRoleDto": {
+        "type": "string",
+        "description": "Peran HR di dalam perusahaan.",
+        "enum": [
+          "hr",
+          "super_admin"
+        ]
+      },
       "CorporateInvoiceStatusDto": {
         "type": "string",
         "description": "Status invoice B2B (UP-80).",
@@ -9635,6 +10711,24 @@
           "paid",
           "overdue",
           "cancelled"
+        ]
+      },
+      "CorporateLegalChangeStatusDto": {
+        "type": "string",
+        "description": "Status pengajuan perubahan data legal.",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected"
+        ]
+      },
+      "CorporateLegalFieldDto": {
+        "type": "string",
+        "description": "Field data legal yang diajukan berubah.",
+        "enum": [
+          "legal_name",
+          "nib",
+          "npwp"
         ]
       },
       "CorporateNameValueDto": {
@@ -10669,6 +11763,260 @@
         "properties": {
           "reason_code": {
             "$ref": "#/components/schemas/InvoiceCancelReasonDto"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LegalChangeDecisionDto": {
+        "type": "object",
+        "description": "Hasil keputusan.",
+        "required": [
+          "legal_change_request_id",
+          "status",
+          "decided_at"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "legal_change_request_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateLegalChangeStatusDto"
+          }
+        }
+      },
+      "LegalChangeDecisionEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons keputusan pengajuan perubahan data legal.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LegalChangeDecisionDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "LegalChangeDetailDto": {
+        "type": "object",
+        "description": "Detail pengajuan untuk Verifikator: data lama dan baru (NIB dan NPWP lengkap). `Debug` manual tanpa NPWP.",
+        "required": [
+          "legal_change_request_id",
+          "corporate_client_id",
+          "company_status",
+          "status",
+          "current_legal_name",
+          "current_nib",
+          "current_npwp",
+          "documents",
+          "submitted_at",
+          "submitted_by",
+          "nib_in_use_by_active_company",
+          "can_decide",
+          "submitted_by_related_staff"
+        ],
+        "properties": {
+          "can_decide": {
+            "type": "boolean",
+            "description": "Pemanggil boleh memutuskan sekarang: menunggu, perusahaan Aktif, dan bukan orang yang sama dengan pengaju."
+          },
+          "company_status": {
+            "$ref": "#/components/schemas/CorporateStatusDto"
+          },
+          "corporate_client_id": {
+            "type": "string"
+          },
+          "current_legal_name": {
+            "type": "string",
+            "description": "Nama badan usaha yang berlaku."
+          },
+          "current_nib": {
+            "type": "string",
+            "description": "NIB yang berlaku."
+          },
+          "current_npwp": {
+            "type": "string",
+            "description": "NPWP yang berlaku (lengkap, Terbatas)."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentKindDto"
+            },
+            "description": "Jenis dokumen pendukung."
+          },
+          "legal_change_request_id": {
+            "type": "string"
+          },
+          "new_legal_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama yang diajukan; kosong bila tidak diubah."
+          },
+          "new_nib": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NIB yang diajukan; kosong bila tidak diubah."
+          },
+          "new_npwp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NPWP yang diajukan (lengkap, Terbatas); kosong bila tidak diubah."
+          },
+          "nib_in_use_by_active_company": {
+            "type": "boolean",
+            "description": "NIB yang diajukan sudah dipakai perusahaan Aktif lain (persetujuan akan ditolak `3116`)."
+          },
+          "rejection_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan penolakan; kosong bila tidak ditolak."
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateLegalChangeStatusDto"
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "submitted_by": {
+            "type": "string",
+            "description": "Pengaju: nama akun HR, atau email tersamar bila nama kosong."
+          },
+          "submitted_by_related_staff": {
+            "type": "boolean",
+            "description": "Email akun pemanggil sama dengan email akun pengaju (pemisahan tugas, `3117`)."
+          }
+        }
+      },
+      "LegalChangeDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail pengajuan perubahan data legal.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LegalChangeDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "LegalChangeQueueData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegalChangeQueueItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "LegalChangeQueueEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons antrean pengajuan perubahan data legal.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LegalChangeQueueData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "LegalChangeQueueItemDto": {
+        "type": "object",
+        "description": "Satu pengajuan di antrean (tanpa NIB/NPWP).",
+        "required": [
+          "legal_change_request_id",
+          "corporate_client_id",
+          "legal_name",
+          "changed_fields",
+          "submitted_at"
+        ],
+        "properties": {
+          "changed_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateLegalFieldDto"
+            },
+            "description": "Field yang diajukan berubah."
+          },
+          "corporate_client_id": {
+            "type": "string"
+          },
+          "legal_change_request_id": {
+            "type": "string"
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Nama badan usaha yang berlaku saat ini."
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LegalChangeRejectRequest": {
+        "type": "object",
+        "description": "Penolakan pengajuan.",
+        "required": [
+          "reason_code"
+        ],
+        "properties": {
+          "reason_code": {
+            "type": "string",
+            "description": "Kode alasan dari `GET /backoffice/v1/corporate-verification-reasons`.",
+            "example": "company_data_mismatch",
+            "maxLength": 64
           }
         },
         "additionalProperties": false
@@ -12774,6 +14122,75 @@
             "pattern": "^[0-9]{4}$"
           }
         }
+      },
+      "SuperAdminAssignmentDto": {
+        "type": "object",
+        "description": "Hasil penetapan.",
+        "required": [
+          "assignment_id",
+          "corporate_member_id",
+          "assigned_at"
+        ],
+        "properties": {
+          "assigned_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "assignment_id": {
+            "type": "string"
+          },
+          "corporate_member_id": {
+            "type": "string"
+          }
+        }
+      },
+      "SuperAdminAssignmentEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons penetapan Super Admin.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SuperAdminAssignmentDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "SuperAdminAssignmentReasonDto": {
+        "type": "string",
+        "description": "Alasan penetapan Super Admin oleh Verifikator.",
+        "enum": [
+          "super_admin_unreachable",
+          "super_admin_left_company",
+          "no_active_super_admin"
+        ]
+      },
+      "SuperAdminAssignmentRequest": {
+        "type": "object",
+        "description": "Penetapan Super Admin HR.",
+        "required": [
+          "corporate_member_id",
+          "reason_code",
+          "upload_slot_id"
+        ],
+        "properties": {
+          "corporate_member_id": {
+            "type": "string",
+            "description": "Keanggotaan HR perusahaan ini yang ditetapkan."
+          },
+          "reason_code": {
+            "$ref": "#/components/schemas/SuperAdminAssignmentReasonDto"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "ID slot dari `POST /backoffice/v1/corporate-super-admin-evidence-upload-slots` berisi bukti kewenangan."
+          }
+        },
+        "additionalProperties": false
       },
       "TaxTreatment": {
         "type": "string",

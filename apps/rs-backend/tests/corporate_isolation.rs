@@ -145,6 +145,24 @@ const PRODUCTION_CASES: &[Case] = &[
             body: Some(contact_body),
         },
     },
+    // CR-054 P2 Bagian B: pengajuan perubahan nama/NIB/NPWP (Super Admin HR) dan slot unggah dokumennya. Tanpa parameter
+    // path; perusahaan selalu dari keanggotaan pemanggil dan isian ID yang diselipkan harness ditolak
+    // (`deny_unknown_fields`, 422). Pembanding positif slot menerbitkan slot milik akun B; pengajuan memakai ID slot bukan
+    // UUID (422 sebelum object storage disentuh). Alur lengkap, HR biasa, dan audit di `corporate_legal_change.rs`.
+    Case {
+        method: "POST",
+        path: "/v1/corporate/company-profile/legal-change-upload-slots",
+        probe: Probe::Hr {
+            body: Some(document_slot_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/company-profile/legal-change-requests",
+        probe: Probe::Hr {
+            body: Some(legal_change_body),
+        },
+    },
     // F1-T107 sisa: undang HR lain. Perusahaan selalu dari keanggotaan pemanggil; isian ID perusahaan/keanggotaan
     // yang diselipkan harness ditolak (`deny_unknown_fields`, 422) tanpa efek pada perusahaan B.
     Case {
@@ -536,6 +554,12 @@ fn role_body(_t: &Tenant) -> Value {
 /// Isi ubah kontak kantor sah, alamat unik per panggilan (CR-054 P2).
 fn contact_body(_t: &Tenant) -> Value {
     json!({ "office_address": format!("Jl. Harness No. {}", random_hex(4)) })
+}
+
+/// Isi pengajuan perubahan data legal: ID slot sengaja bukan UUID (422 di validasi), supaya pembanding positif
+/// membuktikan sesi Super Admin HR lolos middleware tanpa menyentuh object storage (CR-054 P2 Bagian B).
+fn legal_change_body(_t: &Tenant) -> Value {
+    json!({ "legal_name": "PT Harness Baru", "documents": [{ "document_kind": "nib", "upload_slot_id": "bukan-uuid" }] })
 }
 
 /// Isi undangan sah dengan email sintetis unik per panggilan.

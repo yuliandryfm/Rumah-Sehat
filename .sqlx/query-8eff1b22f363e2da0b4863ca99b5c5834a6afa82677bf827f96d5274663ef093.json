@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_legal_change_decision (id, created_at, created_by, request_id, corporate_client_id, decision, reason_code, previous_legal_name, previous_nib_last4, previous_npwp_last4) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT ON CONSTRAINT uq_corp_legal_chg_dec_request_id DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8eff1b22f363e2da0b4863ca99b5c5834a6afa82677bf827f96d5274663ef093"
+}

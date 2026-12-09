@@ -463,7 +463,9 @@ mod tests {
         //   keputusan mutasi, pembalik mutasi, alokasi, keputusan alokasi, pembalik alokasi, antrean persetujuan,
         //   invoice teralokasikan, detail invoice Keuangan)
         // + 3 Beranda staf (CR-055: ringkasan antrean kerja, ringkasan keputusan sendiri, ringkasan invoice lewat tempo)
-        assert_eq!(entries.len(), 76);
+        // + 9 perubahan data legal dan penetapan Super Admin HR khusus Verifikator (CR-054 P2 Bagian B: antrean, detail,
+        //   URL dokumen, setujui, tolak, cari perusahaan per NIB, daftar HR, slot bukti, tetapkan)
+        assert_eq!(entries.len(), 85);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -629,6 +631,8 @@ mod tests {
             } else if path.starts_with("/backoffice/v1/identity-verification")
                 || path.starts_with("/backoffice/v1/corporate-verification")
                 || path.starts_with("/backoffice/v1/corporate-clients")
+                || path.starts_with("/backoffice/v1/corporate-legal-change-requests")
+                || path.starts_with("/backoffice/v1/corporate-super-admin-")
             {
                 authz::AdminSubRole::Verifier
             } else {
@@ -723,8 +727,9 @@ mod tests {
         // member area HR dan ringkasan Beranda (TD-500, KEPUTUSAN-1439), + pratinjau peserta pesanan dan daftar
         // peserta beku pesanan (CR-051 P4, US-1906), + pratinjau dan konfirmasi impor peserta CSV (CR-051 P5, US-1907),
         // + Profil perusahaan (CR-054 paket 1), + pembatalan pesanan oleh HR (CR-051 P6, US-1920), + ubah peran HR dan
-        // ubah kontak kantor (CR-054 paket 2, Super Admin HR)
-        assert_eq!(entries.len(), 43);
+        // ubah kontak kantor (CR-054 paket 2, Super Admin HR), + slot dan pengajuan perubahan data legal (CR-054 P2
+        // Bagian B, Super Admin HR)
+        assert_eq!(entries.len(), 45);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -732,7 +737,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 43);
+        assert_eq!(corporate_endpoints().len(), 45);
     }
 
     #[test]

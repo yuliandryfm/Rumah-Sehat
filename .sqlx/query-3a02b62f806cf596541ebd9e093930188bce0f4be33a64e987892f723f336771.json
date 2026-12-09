@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM app.corporate_member_role_event\n           WHERE corporate_member_id = $1 AND reason = 'verifier_assigned' AND previous_role = 'hr'\n             AND new_role = 'super_admin' AND created_by IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3a02b62f806cf596541ebd9e093930188bce0f4be33a64e987892f723f336771"
+}

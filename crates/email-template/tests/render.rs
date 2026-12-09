@@ -393,3 +393,20 @@ fn catalog_subjects_fit_in_encoded_words() {
         assert_eq!(decoded_subject(&s), n.subject());
     }
 }
+
+// trace: CR-054 P2 Bagian B (Q3/Q4 KEPUTUSAN-1599/1600: email ke semua HR aktif tanpa NPWP)
+#[test]
+fn company_data_emails_never_mention_tax_or_business_numbers() {
+    for n in [
+        catalog::corporate_legal_change_decision(true),
+        catalog::corporate_legal_change_decision(false),
+        catalog::corporate_super_admin_assigned(),
+    ] {
+        let r = render(&n, &Recipient::anonymous(), &branding());
+        let hay = format!("{} {} {}", n.subject(), r.text, r.html).to_lowercase();
+        for banned in ["npwp", "nib", "nomor induk"] {
+            assert!(!hay.contains(banned), "{banned}");
+        }
+        assert_eq!(n.button_label(), catalog::CORPORATE_BUTTON_LABEL);
+    }
+}

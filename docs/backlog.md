@@ -1420,6 +1420,9 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-608 | CR-054 P2: tanya pemilik apakah J3 boleh memakai nomor kantor yang diubah Super Admin tanpa pemeriksaan Verifikator sesudah lewat 30 hari; Prettier memperingatkan `lib/hr/model.ts`, `korporat.css`, `korporat-cr021.spec.ts` (tidak diperiksa verify) | Agent CR-054 P2 | Terbuka |
 | TD-609 | Penanda versi aset Keycloak: `sumber_tema` di keycloak_check.py tidak menolak `..` pada path URL (kode test, tanpa dampak); `rsFotoPanel` tidak diperbaiki otomatis oleh `--perbarui` (tetap dipindai) | Review kode + keamanan | Terbuka |
 | TD-610 | US-1918: `active_order_count` dibaca saat detail peserta dimuat (sesudah commit, di luar transaksi), tidak disegarkan saat dialog hapus dibuka; segarkan bila halaman dibiarkan lama. Test TD-530 mengandalkan hapus selalu 200; pantau bila menjadi flaky | Agent US-1918 + review kode | Terbuka |
+| TD-611 | CR-054 B: tab dan Beranda Back Office belum menampilkan jumlah antrean perubahan data perusahaan; halaman `/verifikasi-perusahaan` kemungkinan melebar di ponsel (grid `1fr` tanpa `min-width: 0`) | Agent CR-054 B | Terbuka |
+| TD-612 | CR-054 B: belum ada test paralel dua pengajuan/dua keputusan (perlindungan lewat kunci baris + UQ); kode alasan penetapan tidak dicocokkan dengan keadaan nyata (mis. `no_active_super_admin` saat masih ada Super Admin); cek NIB dipakai perusahaan Aktif lain saat persetujuan hanya mengunci baris sendiri (pola sejak CR-035) | Review kode + keamanan | Terbuka |
+| TD-613 | CR-054 B: daftar kode alasan penetapan di CHECK DB berisi dua usulan menunggu pemilik (perubahan butuh migrasi DROP/ADD CHECK); teks email menunggu persetujuan pemilik (TD-420); test 401 token realm lain untuk rute Back Office baru belum terlihat eksplisit | Review DBA + kode | Terbuka |
 
 _Belum ada._
 
@@ -1445,7 +1448,7 @@ Dampak: T1 (pembayaran, harga dan margin, jurnal, refund, invoice B2B, isolasi t
 
 ### CR-054: Profil Perusahaan dan peran Super Admin HR (web korporat)
 
-Diajukan: `[USER]` KEPUTUSAN-1473; rincian Q1–Q5 dijawab pemilik Telegram 2026-12-08 ("A" untuk kelimanya). Status: Berjalan. Paket 1 (profil baca-saja) masuk 3a03dec (KEPUTUSAN-1585). Paket 2 Bagian A (peran Super Admin HR, ubah alamat/telepon kantor) masuk (P2 Bagian A di `7851eae`, belum di demo) (KEPUTUSAN-1586, 1587, 1599–1607; TD-604–608). Bagian B berikutnya: pengajuan perubahan nama/NIB/NPWP + dokumen ke antrean Verifikator, penetapan Super Admin baru oleh Verifikator lewat pemulihan akses, email ke semua HR aktif tanpa NPWP. Pertanyaan terbuka ke pemilik: email untuk perubahan alamat/telepon (TD-605).
+Diajukan: `[USER]` KEPUTUSAN-1473; rincian Q1–Q5 dijawab pemilik Telegram 2026-12-08 ("A" untuk kelimanya). Status: Berjalan. Paket 1 (profil baca-saja) masuk 3a03dec (KEPUTUSAN-1585). Paket 2 Bagian A (peran Super Admin HR, ubah alamat/telepon kantor) masuk (P2 Bagian A di `7851eae`, belum di demo) (KEPUTUSAN-1586, 1587, 1599–1607; TD-604–608). Bagian B masuk (pengajuan perubahan nama/NIB/NPWP + dokumen ke antrean Verifikator Back Office, penetapan Super Admin oleh Verifikator, email tanpa NPWP; KEPUTUSAN-1612–1617; TD-611–613). Email perubahan alamat/telepon disetujui pemilik (KEPUTUSAN-1618), dikerjakan sebagai tambahan (TD-605). Pertanyaan pemilik berikutnya: dokumen wajib per jenis perubahan, daftar alasan penetapan, penurunan Super Admin lama, teks email, pembatalan pengajuan oleh HR.
 
 Dampak: T1 (otorisasi, isolasi tenant, migrasi). US-1904 AC2 berubah (hanya Super Admin yang mengundang/menonaktifkan HR).
 

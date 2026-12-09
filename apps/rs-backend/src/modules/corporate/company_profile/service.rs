@@ -69,6 +69,8 @@ pub(super) struct ProfileView {
     pub(super) active_since: Option<OffsetDateTime>,
     pub(super) documents: Vec<DocumentView>,
     pub(super) hr_active_count: i64,
+    /// Pengajuan perubahan data legal terakhir (CR-054 P2 Bagian B); `None` bila belum pernah.
+    pub(super) legal_change: Option<crate::modules::corporate::legal_change::HrRequestView>,
 }
 
 fn db(_: sqlx::Error) -> CorporateError {
@@ -154,6 +156,8 @@ pub(super) async fn profile(
     let hr_active = active_corporate_hr_accounts(&mut conn, &members)
         .await
         .map_err(|_| CorporateError::Database)?;
+    let legal_change =
+        crate::modules::corporate::legal_change::latest_for_profile(&mut conn, client).await?;
 
     Ok(ProfileView {
         active_since: active_since(status, origin, row.approved_at, row.created_at),
@@ -168,6 +172,7 @@ pub(super) async fn profile(
         documents: documents(&docs)?,
         hr_active_count: i64::try_from(hr_active.len())
             .map_err(|_| CorporateError::Internal("hr_count"))?,
+        legal_change,
     })
 }
 

@@ -90,6 +90,11 @@ pub enum CorporateError {
     CrossCompanyUnacknowledged,
     /// Penyetuju sama dengan pengaju (409 `3147`, US-1910 AC7, KEPUTUSAN-1540).
     PaymentSeparationOfDuties,
+    /// Pengajuan perubahan data legal perusahaan masih menunggu keputusan Verifikator (409 `3135`, CR-054 P2 Bagian B).
+    LegalChangeOpen,
+    /// Petugas tidak boleh memproses aksi ini: email akun petugas sama dengan email akun HR pengaju atau sasaran setelah
+    /// dinormalisasi (409 `3117`, pola KEPUTUSAN-940; CR-054 P2 Bagian B).
+    SeparationOfDuties,
     /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
     StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
@@ -146,6 +151,8 @@ impl fmt::Display for CorporateError {
                 f.write_str("alokasi lintas perusahaan belum dikonfirmasi")
             }
             Self::PaymentSeparationOfDuties => f.write_str("pemisahan tugas pembayaran"),
+            Self::LegalChangeOpen => f.write_str("pengajuan perubahan data masih terbuka"),
+            Self::SeparationOfDuties => f.write_str("pemisahan tugas"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
@@ -201,6 +208,8 @@ impl ApiError for CorporateError {
             Self::PaymentLiveAllocations => codes::PAYMENT_LIVE_ALLOCATIONS,
             Self::CrossCompanyUnacknowledged => codes::PAYMENT_CROSS_COMPANY_UNACKNOWLEDGED,
             Self::PaymentSeparationOfDuties => codes::PAYMENT_SEPARATION_OF_DUTIES,
+            Self::LegalChangeOpen => codes::CORPORATE_LEGAL_CHANGE_OPEN,
+            Self::SeparationOfDuties => codes::RECOVERY_SEPARATION_OF_DUTIES,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
@@ -266,6 +275,8 @@ mod tests {
             (CorporateError::PaymentLiveAllocations, "3145"),
             (CorporateError::CrossCompanyUnacknowledged, "3146"),
             (CorporateError::PaymentSeparationOfDuties, "3147"),
+            (CorporateError::LegalChangeOpen, "3135"),
+            (CorporateError::SeparationOfDuties, "3117"),
             (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),

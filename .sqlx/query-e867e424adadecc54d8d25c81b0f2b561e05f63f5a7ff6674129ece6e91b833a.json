@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.created_at, r.created_by, r.corporate_client_id, r.new_legal_name, r.new_nib, r.new_npwp, d.decision AS \"decision?\", d.reason_code AS \"reason_code?\", d.created_at AS \"decided_at?\" FROM app.corporate_legal_change_request r LEFT JOIN app.corporate_legal_change_decision d ON d.request_id = r.id WHERE r.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_request",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_request",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_request",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_request",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "new_legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_request",
+            "name": "new_legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "new_nib",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_request",
+            "name": "new_nib"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "new_npwp",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_request",
+            "name": "new_npwp"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "decision?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_decision",
+            "name": "decision"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "reason_code?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_decision",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "decided_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_legal_change_decision",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "e867e424adadecc54d8d25c81b0f2b561e05f63f5a7ff6674129ece6e91b833a"
+}

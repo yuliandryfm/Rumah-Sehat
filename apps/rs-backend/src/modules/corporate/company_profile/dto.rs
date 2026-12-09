@@ -7,6 +7,7 @@ use crate::modules::corporate::documents_http::DocumentKindDto;
 use crate::modules::corporate::domain::DocumentKind;
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::home::dto::CorporateCompanyStatusDto;
+use crate::modules::corporate::legal_change::dto::CorporateLegalChangeDto;
 use crate::openapi::envelope_schema;
 use authz::CorporateClientStatus;
 use serde::{Deserialize, Serialize};
@@ -85,6 +86,10 @@ pub(super) struct CorporateCompanyProfileDto {
     /// HR dengan keanggotaan dan akun aktif (tidak termasuk undangan yang belum diaktivasi).
     #[schema(minimum = 0, example = 3)]
     hr_active_count: i64,
+    /// Pengajuan perubahan nama badan usaha, NIB, atau NPWP terakhir (CR-054 P2 Bagian B); `null` bila belum pernah.
+    /// Selama `pending` data di atas tetap berlaku.
+    #[schema(required)]
+    legal_change_request: Option<CorporateLegalChangeDto>,
 }
 
 impl CorporateCompanyProfileDto {
@@ -118,6 +123,10 @@ impl CorporateCompanyProfileDto {
                 .map(CorporateCompanyProfileDocumentDto::from_view)
                 .collect::<Result<Vec<_>, _>>()?,
             hr_active_count: v.hr_active_count,
+            legal_change_request: v
+                .legal_change
+                .map(CorporateLegalChangeDto::from_view)
+                .transpose()?,
         })
     }
 }

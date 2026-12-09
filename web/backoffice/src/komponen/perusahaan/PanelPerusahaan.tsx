@@ -41,7 +41,7 @@ const KODE_DOKUMEN_BERUBAH = RC.dokumenBerubah;
  * tidak dicatat, `referrerPolicy="no-referrer"`, dan dilepas saat kedaluwarsa atau panel ditutup. Gambar tampil
  * inline; tipe lain (misalnya PDF) hanya lewat tautan tab baru tanpa referrer.
  */
-function DokumenView({ dok, jenis, onKedaluwarsa }: { dok: DokumenUrl; jenis: JenisDokumen; onKedaluwarsa: () => void }) {
+export function DokumenView({ dok, jenis, onKedaluwarsa }: { dok: DokumenUrl; jenis: JenisDokumen; onKedaluwarsa: () => void }) {
   const [gagalMuat, setGagalMuat] = useState(false);
   const kedaluwarsa = useRef(onKedaluwarsa);
   kedaluwarsa.current = onKedaluwarsa;

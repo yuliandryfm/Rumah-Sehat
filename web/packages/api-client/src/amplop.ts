@@ -44,6 +44,7 @@ export const RC = {
   imporPesertaBerubah: "3132",
   pesananSudahDibayar: "3133",
   superAdminHrTerakhir: "3134",
+  pengajuanDataLegalTerbuka: "3135",
   mutasiSudahTercatat: "3140",
   alokasiMelebihiMutasi: "3141",
   alokasiMelebihiTagihan: "3142",

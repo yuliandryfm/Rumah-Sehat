@@ -55,16 +55,30 @@ pub(super) const KEY_CORPORATE_CLIENT: &str = "corporate_client_id";
 pub enum CorporateNotificationEvent {
     /// Invoice pesanan korporat terbit (US-1909 AC7, US-1906 AC2): dijadwalkan di transaksi yang menerbitkan invoice.
     InvoiceIssued,
+    /// Pengajuan perubahan data legal perusahaan disetujui Verifikator (CR-054 P2 Bagian B, Q4).
+    LegalChangeApproved,
+    /// Pengajuan perubahan data legal perusahaan ditolak Verifikator (CR-054 P2 Bagian B, Q4).
+    LegalChangeRejected,
+    /// Super Admin HR ditetapkan Verifikator dari Back Office (CR-054 P2 Bagian B, Q3).
+    SuperAdminAssigned,
 }
 
 impl CorporateNotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 1] = [Self::InvoiceIssued];
+    pub const ALL: [Self; 4] = [
+        Self::InvoiceIssued,
+        Self::LegalChangeApproved,
+        Self::LegalChangeRejected,
+        Self::SuperAdminAssigned,
+    ];
 
     /// Kode tetap di payload dan kunci deduplikasi.
     pub fn code(self) -> &'static str {
         match self {
             Self::InvoiceIssued => "corporate_invoice_issued",
+            Self::LegalChangeApproved => "corporate_legal_change_approved",
+            Self::LegalChangeRejected => "corporate_legal_change_rejected",
+            Self::SuperAdminAssigned => "corporate_super_admin_assigned",
         }
     }
 
@@ -77,6 +91,9 @@ impl CorporateNotificationEvent {
     pub(super) fn template(self) -> Notification {
         match self {
             Self::InvoiceIssued => catalog::corporate_invoice_issued(),
+            Self::LegalChangeApproved => catalog::corporate_legal_change_decision(true),
+            Self::LegalChangeRejected => catalog::corporate_legal_change_decision(false),
+            Self::SuperAdminAssigned => catalog::corporate_super_admin_assigned(),
         }
     }
 }

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_legal_change_request (id, created_at, created_by, corporate_member_id, corporate_client_id, new_legal_name, new_nib, new_npwp) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "35783a82256ed2ed87087fce14e0fa7c5627cd6f1ae097da464969db0b00bf88"
+}

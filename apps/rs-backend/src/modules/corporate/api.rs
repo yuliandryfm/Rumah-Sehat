@@ -181,6 +181,8 @@ pub enum RoleChangeReason {
     Demoted,
     /// Super Admin menurunkan dirinya sendiri (mundur, Q2).
     Resigned,
+    /// Ditetapkan Verifikator dari Back Office (Q3 KEPUTUSAN-1599, CR-054 P2 Bagian B).
+    VerifierAssigned,
 }
 
 impl RoleChangeReason {
@@ -193,6 +195,7 @@ impl RoleChangeReason {
             Self::Promoted => "promoted",
             Self::Demoted => "demoted",
             Self::Resigned => "resigned",
+            Self::VerifierAssigned => "verifier_assigned",
         }
     }
 }

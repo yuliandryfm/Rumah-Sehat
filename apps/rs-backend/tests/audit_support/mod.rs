@@ -334,6 +334,79 @@ pub fn assert_corporate_contact_events_clean(
     }
 }
 
+/// Aksi perubahan data legal (CR-054 P2 Bagian B) yang boleh membawa nilai data perusahaan: pengajuan dan keputusannya
+/// (nama baru sebagai teks, NIB/NPWP baru `last4`) serta perubahan data perusahaan saat disetujui.
+pub const CORPORATE_LEGAL_CHANGE_ACTIONS: &[&str] = &[
+    "corporate_legal_change_requested",
+    "corporate_legal_change_approved",
+    "corporate_legal_change_rejected",
+    "corporate_client_legal_data_changed",
+];
+/// Field teks yang boleh bernilai di event [`CORPORATE_LEGAL_CHANGE_ACTIONS`].
+pub const CORPORATE_LEGAL_CHANGE_TEXT_FIELDS: &[&str] = &["legal_name", "new_legal_name"];
+/// Field nomor yang hanya boleh berbentuk `{"last4": "dddd"}` di event [`CORPORATE_LEGAL_CHANGE_ACTIONS`].
+pub const CORPORATE_LEGAL_CHANGE_LAST4_FIELDS: &[&str] = &["nib", "npwp", "new_nib", "new_npwp"];
+/// Field kode/angka yang boleh bernilai di event [`CORPORATE_LEGAL_CHANGE_ACTIONS`] (diperiksa penuh).
+pub const CORPORATE_LEGAL_CHANGE_VALUE_FIELDS: &[&str] =
+    &["documents_count", "decision", "reason_code"];
+
+/// Pemeriksa event korporat yang memuat event perubahan data legal (CR-054 P2 Bagian B), pola sama dengan
+/// [`assert_corporate_correction_events_clean`]: hanya untuk aksi [`CORPORATE_LEGAL_CHANGE_ACTIONS`], nama sebagai teks
+/// (deret angka < 4, disaring pustaka) dikeluarkan dari pemeriksaan nilai mentah, NIB/NPWP hanya `last4`, field lain
+/// menggagalkan test. Sisa payload (termasuk `last4`) diperiksa penuh oleh [`assert_corporate_events_clean`].
+pub fn assert_corporate_legal_change_events_clean(
+    payloads: &[Value],
+    expected_codes: &[&str],
+    tenant: &str,
+    raw_values: &[&str],
+) {
+    assert!(!payloads.is_empty(), "tidak ada event audit korporat");
+    for p in payloads {
+        let mut stripped = p.clone();
+        let action = p["action_name"].as_str().unwrap_or("");
+        if CORPORATE_LEGAL_CHANGE_ACTIONS.contains(&action) {
+            for key in ["before_values", "after_values"] {
+                let Some(values) = p[key].as_object() else {
+                    assert!(p[key].is_null(), "{key} bukan objek: {p}");
+                    continue;
+                };
+                for (field, v) in values {
+                    let f = field.as_str();
+                    if CORPORATE_LEGAL_CHANGE_LAST4_FIELDS.contains(&f) {
+                        if v.is_null() {
+                            continue;
+                        }
+                        let obj = v
+                            .as_object()
+                            .unwrap_or_else(|| panic!("{f} bukan last4: {p}"));
+                        assert_eq!(obj.len(), 1, "{f} memuat lebih dari last4: {p}");
+                        let last4 = obj["last4"].as_str().unwrap_or_else(|| panic!("{f}: {p}"));
+                        assert!(
+                            last4.len() == 4 && last4.bytes().all(|b| b.is_ascii_digit()),
+                            "{f} bukan 4 digit terakhir: {p}"
+                        );
+                    } else if CORPORATE_LEGAL_CHANGE_TEXT_FIELDS.contains(&f) {
+                        let text = v.as_str().unwrap_or_else(|| panic!("{f} bukan teks: {p}"));
+                        assert!(longest_digit_run(text) < 4, "{f} memuat deret angka: {p}");
+                        stripped[key][f] = Value::Null;
+                    } else {
+                        assert!(
+                            CORPORATE_LEGAL_CHANGE_VALUE_FIELDS.contains(&f),
+                            "field {f} tidak boleh bernilai di event data legal: {p}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_corporate_events_clean(
+            std::slice::from_ref(&stripped),
+            expected_codes,
+            Some(tenant),
+            raw_values,
+        );
+    }
+}
+
 /// UUID perusahaan lain untuk self-test tenant salah.
 const OTHER_TENANT: &str = "0190f5c2-0000-7000-8000-000000000001";
 

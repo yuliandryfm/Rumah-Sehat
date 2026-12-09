@@ -146,6 +146,47 @@ export interface paths {
         patch: operations["corporate_company_contact_change"];
         trace?: never;
     };
+    "/v1/corporate/company-profile/legal-change-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mengajukan perubahan nama badan usaha, NIB, dan/atau NPWP perusahaan Anda beserta dokumen pendukung baru (Super Admin
+         *     HR perusahaan Aktif). Data diperiksa Verifikator Ruang Sehat; selama menunggu perusahaan tetap Aktif dan data lama
+         *     berlaku. Satu pengajuan terbuka per perusahaan. Invoice yang sudah terbit tidak berubah.
+         */
+        post: operations["corporate_legal_change_request_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/company-profile/legal-change-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Slot unggah dokumen pendukung pengajuan perubahan data perusahaan (Super Admin HR perusahaan Aktif). JPG/PNG paling
+         *     besar 5.242.880 byte atau PDF paling besar 10.485.760 byte; isi diperiksa saat pengajuan dikirim.
+         */
+        post: operations["corporate_legal_change_upload_slot_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/document-download-urls": {
         parameters: {
             query?: never;
@@ -915,6 +956,7 @@ export interface components {
              * @example 3
              */
             hr_active_count: number;
+            legal_change_request: components["schemas"]["CorporateLegalChangeDto"] | null;
             /**
              * @description Nama badan usaha.
              * @example PT Sinar Contoh Nusantara
@@ -1275,6 +1317,80 @@ export interface components {
          * @enum {string}
          */
         CorporateInvoiceTaxTreatmentDto: "taxable" | "exempt";
+        /** @description Satu dokumen pendukung yang sudah diunggah lewat slot. */
+        CorporateLegalChangeDocumentInput: {
+            document_kind: components["schemas"]["DocumentKindDto"];
+            /**
+             * @description ID slot dari `POST /v1/corporate/company-profile/legal-change-upload-slots` yang berkasnya sudah diunggah.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            upload_slot_id: string;
+        };
+        /** @description Pengajuan perubahan data legal untuk HR (NPWP baru tersamar). */
+        CorporateLegalChangeDto: {
+            /**
+             * Format: date-time
+             * @description Waktu diputuskan Verifikator; kosong selama menunggu.
+             */
+            decided_at?: string | null;
+            /** @description Jenis dokumen pendukung yang dilampirkan. */
+            documents: components["schemas"]["DocumentKindDto"][];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            legal_change_request_id: string;
+            /** @description Nama badan usaha yang diajukan; kosong bila tidak diubah. */
+            new_legal_name?: string | null;
+            /** @description NIB yang diajukan; kosong bila tidak diubah. */
+            new_nib?: string | null;
+            /**
+             * @description NPWP yang diajukan, tersamar `************` + 4 karakter terakhir; kosong bila tidak diubah.
+             * @example ************0099
+             */
+            new_npwp_masked?: string | null;
+            /**
+             * @description Kode alasan penolakan (daftar alasan penolakan perusahaan); kosong bila tidak ditolak.
+             * @example company_data_mismatch
+             */
+            rejection_reason?: string | null;
+            status: components["schemas"]["CorporateLegalChangeStatusDto"];
+            /**
+             * Format: date-time
+             * @description Waktu diajukan.
+             */
+            submitted_at: string;
+        };
+        /** @description Bentuk dokumentasi respons pengajuan perubahan data legal. */
+        CorporateLegalChangeEnvelope: {
+            data: components["schemas"]["CorporateLegalChangeDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Pengajuan perubahan nama badan usaha, NIB, dan/atau NPWP. Field yang tidak dikirim tidak diubah; minimal satu field
+         *     dan satu dokumen.
+         */
+        CorporateLegalChangeRequestBody: {
+            /** @description Dokumen pendukung baru: 1-3, satu per jenis. */
+            documents: components["schemas"]["CorporateLegalChangeDocumentInput"][];
+            /**
+             * @description Nama badan usaha baru (1-200 karakter setelah dipangkas).
+             * @example PT Sinar Contoh Sejahtera
+             */
+            legal_name?: string | null;
+            /**
+             * @description NIB baru: tepat 13 angka.
+             * @example 9120000000099
+             */
+            nib?: string | null;
+            /**
+             * @description NPWP badan baru: tepat 16 angka. Tidak pernah dikembalikan utuh.
+             * @example 0000000000000099
+             */
+            npwp?: string | null;
+        };
+        /**
+         * @description Status pengajuan perubahan data legal.
+         * @enum {string}
+         */
+        CorporateLegalChangeStatusDto: "pending" | "approved" | "rejected";
         /** @description Perusahaan pemanggil untuk kartu perusahaan di navigasi samping. */
         CorporateMeCompanyDto: {
             /**
@@ -3088,6 +3204,216 @@ export interface operations {
             };
             /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_legal_change_request_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateLegalChangeRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Pengajuan tercatat dan menunggu pemeriksaan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateLegalChangeEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif, atau pemanggil bukan Super Admin HR (`2003`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Slot unggah tidak ada, kedaluwarsa, sudah dipakai, atau milik akun lain (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3135: masih ada pengajuan perubahan data perusahaan yang menunggu pemeriksaan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Berkas melebihi batas, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas menurut isinya bukan JPG, PNG, atau PDF aman, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid, tanpa dokumen, atau sama dengan data tersimpan (`no_change`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_legal_change_upload_slot_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah diterbitkan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateUploadSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif, atau pemanggil bukan Super Admin HR (`2003`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran melebihi batas, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis bukan image/jpeg, image/png, atau application/pdf, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Kuota slot unggah per akun terlampaui (1006). */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

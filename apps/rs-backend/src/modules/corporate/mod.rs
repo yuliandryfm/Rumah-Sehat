@@ -26,6 +26,7 @@
 //! CR-055 (Beranda staf backoffice): angka antrean dan keputusan per sub-peran (`staff_home.rs`, dipanggil modul
 //! `identity` lewat `api`) dan ringkasan invoice lewat jatuh tempo (`/backoffice/v1/overdue-invoice-summary`, `billing/`).
 //! CR-054 paket 1: submodul `company_profile/` Profil perusahaan hanya baca (`/v1/corporate/company-profile`).
+//! CR-054 paket 2 Bagian B: submodul `legal_change/` pengajuan perubahan data legal dan penetapan Super Admin HR.
 
 mod admin_create;
 mod admin_create_http;
@@ -40,6 +41,7 @@ mod dto;
 mod error;
 mod home;
 mod http;
+mod legal_change;
 mod order;
 mod participant;
 mod policy;
@@ -82,6 +84,7 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
         .merge(billing::corporate_router())
         .merge(home::router())
         .merge(company_profile::router())
+        .merge(legal_change::corporate_router())
 }
 
 /// Rute backoffice verifikasi perusahaan (`/backoffice/v1`, realm `admin`, sub-peran Verifikator).
@@ -90,4 +93,5 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(admin_create_http::router())
         .merge(recovery_staff_http::router())
         .merge(billing::backoffice_router())
+        .merge(legal_change::backoffice_router())
 }

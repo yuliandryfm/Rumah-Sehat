@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_client SET legal_name = COALESCE($2, legal_name), nib = COALESCE($3, nib), npwp = COALESCE($4, npwp), updated_at = $6, updated_by = $5 WHERE id = $1 AND status = 'active' AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "df4354a2e5a45dd29de40724438ebe5a5787ad34b23a4e59675b672248d19773"
+}

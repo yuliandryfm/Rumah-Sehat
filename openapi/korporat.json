@@ -640,6 +640,258 @@
         ]
       }
     },
+    "/v1/corporate/company-profile/legal-change-requests": {
+      "post": {
+        "tags": [
+          "corporate-company-profile"
+        ],
+        "summary": "Mengajukan perubahan nama badan usaha, NIB, dan/atau NPWP perusahaan Anda beserta dokumen pendukung baru (Super Admin\nHR perusahaan Aktif). Data diperiksa Verifikator Ruang Sehat; selama menunggu perusahaan tetap Aktif dan data lama\nberlaku. Satu pengajuan terbuka per perusahaan. Invoice yang sudah terbit tidak berubah.",
+        "operationId": "corporate_legal_change_request_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateLegalChangeRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Pengajuan tercatat dan menunggu pemeriksaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateLegalChangeEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif, atau pemanggil bukan Super Admin HR (`2003`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Slot unggah tidak ada, kedaluwarsa, sudah dipakai, atau milik akun lain (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3135: masih ada pengajuan perubahan data perusahaan yang menunggu pemeriksaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Berkas melebihi batas, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis berkas menurut isinya bukan JPG, PNG, atau PDF aman, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid, tanpa dokumen, atau sama dengan data tersimpan (`no_change`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/company-profile/legal-change-upload-slots": {
+      "post": {
+        "tags": [
+          "corporate-company-profile"
+        ],
+        "summary": "Slot unggah dokumen pendukung pengajuan perubahan data perusahaan (Super Admin HR perusahaan Aktif). JPG/PNG paling\nbesar 5.242.880 byte atau PDF paling besar 10.485.760 byte; isi diperiksa saat pengajuan dikirim.",
+        "operationId": "corporate_legal_change_upload_slot_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateUploadSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif, atau pemanggil bukan Super Admin HR (`2003`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran melebihi batas, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis bukan image/jpeg, image/png, atau application/pdf, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Kuota slot unggah per akun terlampaui (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/document-download-urls": {
       "post": {
         "tags": [
@@ -4787,7 +5039,8 @@
           "registration_origin",
           "submitted_at",
           "documents",
-          "hr_active_count"
+          "hr_active_count",
+          "legal_change_request"
         ],
         "properties": {
           "active_since": {
@@ -4812,6 +5065,17 @@
             "description": "HR dengan keanggotaan dan akun aktif (tidak termasuk undangan yang belum diaktivasi).",
             "example": 3,
             "minimum": 0
+          },
+          "legal_change_request": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateLegalChangeDto",
+                "description": "Pengajuan perubahan nama badan usaha, NIB, atau NPWP terakhir (CR-054 P2 Bagian B); `null` bila belum pernah.\nSelama `pending` data di atas tetap berlaku."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "legal_name": {
             "type": "string",
@@ -5487,6 +5751,166 @@
         "enum": [
           "taxable",
           "exempt"
+        ]
+      },
+      "CorporateLegalChangeDocumentInput": {
+        "type": "object",
+        "description": "Satu dokumen pendukung yang sudah diunggah lewat slot.",
+        "required": [
+          "document_kind",
+          "upload_slot_id"
+        ],
+        "properties": {
+          "document_kind": {
+            "$ref": "#/components/schemas/DocumentKindDto"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "ID slot dari `POST /v1/corporate/company-profile/legal-change-upload-slots` yang berkasnya sudah diunggah.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorporateLegalChangeDto": {
+        "type": "object",
+        "description": "Pengajuan perubahan data legal untuk HR (NPWP baru tersamar).",
+        "required": [
+          "legal_change_request_id",
+          "status",
+          "submitted_at",
+          "documents"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu diputuskan Verifikator; kosong selama menunggu."
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentKindDto"
+            },
+            "description": "Jenis dokumen pendukung yang dilampirkan."
+          },
+          "legal_change_request_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "new_legal_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama badan usaha yang diajukan; kosong bila tidak diubah."
+          },
+          "new_nib": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NIB yang diajukan; kosong bila tidak diubah."
+          },
+          "new_npwp_masked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NPWP yang diajukan, tersamar `************` + 4 karakter terakhir; kosong bila tidak diubah.",
+            "example": "************0099"
+          },
+          "rejection_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan penolakan (daftar alasan penolakan perusahaan); kosong bila tidak ditolak.",
+            "example": "company_data_mismatch"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateLegalChangeStatusDto"
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu diajukan."
+          }
+        }
+      },
+      "CorporateLegalChangeEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pengajuan perubahan data legal.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateLegalChangeDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateLegalChangeRequestBody": {
+        "type": "object",
+        "description": "Pengajuan perubahan nama badan usaha, NIB, dan/atau NPWP. Field yang tidak dikirim tidak diubah; minimal satu field\ndan satu dokumen.",
+        "required": [
+          "documents"
+        ],
+        "properties": {
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateLegalChangeDocumentInput"
+            },
+            "description": "Dokumen pendukung baru: 1-3, satu per jenis.",
+            "maxItems": 3,
+            "minItems": 1
+          },
+          "legal_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama badan usaha baru (1-200 karakter setelah dipangkas).",
+            "example": "PT Sinar Contoh Sejahtera",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "nib": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NIB baru: tepat 13 angka.",
+            "example": "9120000000099",
+            "pattern": "^[0-9]{13}$"
+          },
+          "npwp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NPWP badan baru: tepat 16 angka. Tidak pernah dikembalikan utuh.",
+            "example": "0000000000000099",
+            "pattern": "^[0-9]{16}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorporateLegalChangeStatusDto": {
+        "type": "string",
+        "description": "Status pengajuan perubahan data legal.",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected"
         ]
       },
       "CorporateMeCompanyDto": {

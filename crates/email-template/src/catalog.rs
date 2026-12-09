@@ -40,11 +40,48 @@ pub fn corporate_invoice_issued() -> Notification {
     )
 }
 
+/// Pengajuan perubahan nama badan usaha, NIB, atau NPWP diputuskan Verifikator (CR-054 P2 Bagian B; jawaban pemilik Q4,
+/// KEPUTUSAN-1600: email ke semua HR aktif tanpa NPWP). Kalimat tidak memuat nama, NIB, NPWP, atau alasan; rinciannya
+/// dibaca di Profil perusahaan member area. Teks DRAF netral; wajib diganti teks yang disetujui user sebelum production
+/// (TD-420).
+pub fn corporate_legal_change_decision(approved: bool) -> Notification {
+    if approved {
+        Notification::with_button(
+            "Perubahan data perusahaan Anda disetujui",
+            "Perubahan data perusahaan disetujui",
+            "Pengajuan perubahan data perusahaan Anda sudah disetujui tim Ruang Sehat dan data baru sudah berlaku. Invoice yang sudah terbit tetap memakai data lama. Rinciannya dapat dilihat di Profil perusahaan pada member area korporat Ruang Sehat.",
+            CORPORATE_BUTTON_LABEL,
+        )
+    } else {
+        Notification::with_button(
+            "Perubahan data perusahaan Anda belum dapat disetujui",
+            "Perubahan data perusahaan belum dapat disetujui",
+            "Pengajuan perubahan data perusahaan Anda belum dapat disetujui tim Ruang Sehat, sehingga data perusahaan tidak berubah. Alasannya dapat dilihat di Profil perusahaan pada member area korporat Ruang Sehat.",
+            CORPORATE_BUTTON_LABEL,
+        )
+    }
+}
+
+/// Super Admin HR baru ditetapkan tim Ruang Sehat lewat pemulihan akses (CR-054 P2 Bagian B; jawaban pemilik Q3,
+/// KEPUTUSAN-1599: email ke semua HR). Tanpa nama atau email HR yang ditetapkan; daftarnya dibaca di menu Tim HR. Teks
+/// DRAF netral (TD-420).
+pub fn corporate_super_admin_assigned() -> Notification {
+    Notification::with_button(
+        "Super Admin HR perusahaan Anda diperbarui",
+        "Super Admin HR diperbarui",
+        "Tim Ruang Sehat telah menetapkan Super Admin HR baru untuk perusahaan Anda setelah memeriksa bukti kewenangan. Daftar Super Admin HR dapat dilihat di menu Tim HR pada member area korporat Ruang Sehat. Bila Anda tidak mengenali perubahan ini, hubungi Layanan Pelanggan Ruang Sehat.",
+        CORPORATE_BUTTON_LABEL,
+    )
+}
+
 /// Seluruh templat katalog (untuk test lintas templat).
 pub fn all() -> Vec<Notification> {
     vec![
         identity_decision(true),
         identity_decision(false),
         corporate_invoice_issued(),
+        corporate_legal_change_decision(true),
+        corporate_legal_change_decision(false),
+        corporate_super_admin_assigned(),
     ]
 }

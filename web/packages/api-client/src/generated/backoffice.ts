@@ -740,13 +740,51 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Mencari perusahaan berdasarkan NIB persis (13 angka) untuk penetapan Super Admin HR. */
+        get: operations["corporate_client_lookup"];
         put?: never;
         /**
          * Membuat perusahaan Aktif dan mengundang HR pertama (US-1903 AC1-AC4). Perusahaan langsung Aktif tanpa
          *     antrean verifikasi; HR menerima tautan aktivasi (password dan TOTP) berlaku 24 jam dan sekali pakai.
          */
         post: operations["corporate_client_create_by_admin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/hr-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar HR perusahaan (nama atau email tersamar, peran, status akun) untuk penetapan Super Admin. Dicatat E-05. */
+        get: operations["corporate_client_hr_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/super-admin-assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Menetapkan HR perusahaan sebagai Super Admin HR setelah Verifikator memeriksa bukti kewenangan (pemulihan akses, Q3).
+         *     Super Admin lama tidak diturunkan. Email dikirim ke semua HR aktif.
+         */
+        post: operations["corporate_super_admin_assign"];
         delete?: never;
         options?: never;
         head?: never;
@@ -811,6 +849,111 @@ export interface paths {
          *     pemberitahuan. Baris invoice lama tidak diubah.
          */
         post: operations["corporate_invoice_replace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-legal-change-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Antrean pengajuan perubahan nama badan usaha, NIB, dan NPWP yang menunggu pemeriksaan, terlama lebih dulu. */
+        get: operations["corporate_legal_change_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-legal-change-requests/{legal_change_request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail pengajuan: data lama dan data baru (NIB dan NPWP lengkap), dokumen, dan pengaju. Pembukaan dicatat E-05. */
+        get: operations["corporate_legal_change_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-legal-change-requests/{legal_change_request_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Menyetujui pengajuan: nama badan usaha, NIB, dan/atau NPWP perusahaan diganti dan email dikirim ke semua HR aktif. */
+        post: operations["corporate_legal_change_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-legal-change-requests/{legal_change_request_id}/documents/{document_kind}/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** URL unduh dokumen pendukung pengajuan berumur pendek (ADR-018 butir 3). E-05 tercatat sebelum URL terbit. */
+        post: operations["corporate_legal_change_document_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-legal-change-requests/{legal_change_request_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Menolak pengajuan dengan kode alasan dari daftar alasan penolakan perusahaan; data perusahaan tidak berubah dan email
+         *     dikirim ke semua HR aktif.
+         */
+        post: operations["corporate_legal_change_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-super-admin-evidence-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Slot unggah berkas bukti kewenangan untuk penetapan Super Admin HR (JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB). */
+        post: operations["corporate_super_admin_evidence_upload_slot"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2014,11 +2157,70 @@ export interface components {
             data: components["schemas"]["CorporateClientCreatedDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Perusahaan hasil pencarian. */
+        CorporateClientRefDto: {
+            corporate_client_id: string;
+            legal_name: string;
+            status: components["schemas"]["CorporateStatusDto"];
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        CorporateClientRefList: {
+            items: components["schemas"]["CorporateClientRefDto"][];
+        };
+        /** @description Bentuk dokumentasi respons pencarian perusahaan. */
+        CorporateClientRefListEnvelope: {
+            data: components["schemas"]["CorporateClientRefList"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu HR perusahaan untuk Verifikator (email tersamar). */
+        CorporateHrMemberDto: {
+            /** @description Akun HR aktif (sudah aktivasi, tidak nonaktif). */
+            account_active: boolean;
+            corporate_member_id: string;
+            /** @description Nama akun, atau email tersamar bila nama kosong. */
+            display_name: string;
+            /**
+             * @description Email tersamar.
+             * @example s***@contoh.co.id
+             */
+            email_masked: string;
+            role: components["schemas"]["CorporateHrRoleDto"];
+        };
+        /** @description Perusahaan beserta HR-nya. */
+        CorporateHrMembersDto: {
+            /**
+             * Format: int64
+             * @description Jumlah Super Admin HR dengan akun aktif.
+             */
+            active_super_admins: number;
+            company: components["schemas"]["CorporateClientRefDto"];
+            members: components["schemas"]["CorporateHrMemberDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar HR perusahaan. */
+        CorporateHrMembersEnvelope: {
+            data: components["schemas"]["CorporateHrMembersDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Peran HR di dalam perusahaan.
+         * @enum {string}
+         */
+        CorporateHrRoleDto: "hr" | "super_admin";
         /**
          * @description Status invoice B2B (UP-80).
          * @enum {string}
          */
         CorporateInvoiceStatusDto: "issued" | "paid" | "overdue" | "cancelled";
+        /**
+         * @description Status pengajuan perubahan data legal.
+         * @enum {string}
+         */
+        CorporateLegalChangeStatusDto: "pending" | "approved" | "rejected";
+        /**
+         * @description Field data legal yang diajukan berubah.
+         * @enum {string}
+         */
+        CorporateLegalFieldDto: "legal_name" | "nib" | "npwp";
         /**
          * @description Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah
          *     (rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).
@@ -2522,6 +2724,90 @@ export interface components {
         /** @description Permintaan pembatalan invoice dan penerbitan pengganti. */
         InvoiceReplacementRequest: {
             reason_code: components["schemas"]["InvoiceCancelReasonDto"];
+        };
+        /** @description Hasil keputusan. */
+        LegalChangeDecisionDto: {
+            /** Format: date-time */
+            decided_at: string;
+            legal_change_request_id: string;
+            status: components["schemas"]["CorporateLegalChangeStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons keputusan pengajuan perubahan data legal. */
+        LegalChangeDecisionEnvelope: {
+            data: components["schemas"]["LegalChangeDecisionDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Detail pengajuan untuk Verifikator: data lama dan baru (NIB dan NPWP lengkap). `Debug` manual tanpa NPWP. */
+        LegalChangeDetailDto: {
+            /** @description Pemanggil boleh memutuskan sekarang: menunggu, perusahaan Aktif, dan bukan orang yang sama dengan pengaju. */
+            can_decide: boolean;
+            company_status: components["schemas"]["CorporateStatusDto"];
+            corporate_client_id: string;
+            /** @description Nama badan usaha yang berlaku. */
+            current_legal_name: string;
+            /** @description NIB yang berlaku. */
+            current_nib: string;
+            /** @description NPWP yang berlaku (lengkap, Terbatas). */
+            current_npwp: string;
+            /** Format: date-time */
+            decided_at?: string | null;
+            /** @description Jenis dokumen pendukung. */
+            documents: components["schemas"]["DocumentKindDto"][];
+            legal_change_request_id: string;
+            /** @description Nama yang diajukan; kosong bila tidak diubah. */
+            new_legal_name?: string | null;
+            /** @description NIB yang diajukan; kosong bila tidak diubah. */
+            new_nib?: string | null;
+            /** @description NPWP yang diajukan (lengkap, Terbatas); kosong bila tidak diubah. */
+            new_npwp?: string | null;
+            /** @description NIB yang diajukan sudah dipakai perusahaan Aktif lain (persetujuan akan ditolak `3116`). */
+            nib_in_use_by_active_company: boolean;
+            /** @description Kode alasan penolakan; kosong bila tidak ditolak. */
+            rejection_reason?: string | null;
+            status: components["schemas"]["CorporateLegalChangeStatusDto"];
+            /** Format: date-time */
+            submitted_at: string;
+            /** @description Pengaju: nama akun HR, atau email tersamar bila nama kosong. */
+            submitted_by: string;
+            /** @description Email akun pemanggil sama dengan email akun pengaju (pemisahan tugas, `3117`). */
+            submitted_by_related_staff: boolean;
+        };
+        /** @description Bentuk dokumentasi respons detail pengajuan perubahan data legal. */
+        LegalChangeDetailEnvelope: {
+            data: components["schemas"]["LegalChangeDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        LegalChangeQueueData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["LegalChangeQueueItemDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Bentuk dokumentasi respons antrean pengajuan perubahan data legal. */
+        LegalChangeQueueEnvelope: {
+            data: components["schemas"]["LegalChangeQueueData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu pengajuan di antrean (tanpa NIB/NPWP). */
+        LegalChangeQueueItemDto: {
+            /** @description Field yang diajukan berubah. */
+            changed_fields: components["schemas"]["CorporateLegalFieldDto"][];
+            corporate_client_id: string;
+            legal_change_request_id: string;
+            /** @description Nama badan usaha yang berlaku saat ini. */
+            legal_name: string;
+            /** Format: date-time */
+            submitted_at: string;
+        };
+        /** @description Penolakan pengajuan. */
+        LegalChangeRejectRequest: {
+            /**
+             * @description Kode alasan dari `GET /backoffice/v1/corporate-verification-reasons`.
+             * @example company_data_mismatch
+             */
+            reason_code: string;
         };
         /**
          * @description Tujuan tautan banner (`ck_cms_content_link_target_type`).
@@ -3394,6 +3680,31 @@ export interface components {
              * @example 0000
              */
             rc: string;
+        };
+        /** @description Hasil penetapan. */
+        SuperAdminAssignmentDto: {
+            /** Format: date-time */
+            assigned_at: string;
+            assignment_id: string;
+            corporate_member_id: string;
+        };
+        /** @description Bentuk dokumentasi respons penetapan Super Admin. */
+        SuperAdminAssignmentEnvelope: {
+            data: components["schemas"]["SuperAdminAssignmentDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Alasan penetapan Super Admin oleh Verifikator.
+         * @enum {string}
+         */
+        SuperAdminAssignmentReasonDto: "super_admin_unreachable" | "super_admin_left_company" | "no_active_super_admin";
+        /** @description Penetapan Super Admin HR. */
+        SuperAdminAssignmentRequest: {
+            /** @description Keanggotaan HR perusahaan ini yang ditetapkan. */
+            corporate_member_id: string;
+            reason_code: components["schemas"]["SuperAdminAssignmentReasonDto"];
+            /** @description ID slot dari `POST /backoffice/v1/corporate-super-admin-evidence-upload-slots` berisi bukti kewenangan. */
+            upload_slot_id: string;
         };
         /**
          * @description Perlakuan PPN satu jenis layanan (`service_type.tax_treatment`, CHECK `ck_service_type_tax_treatment`), diatur
@@ -7225,6 +7536,68 @@ export interface operations {
             };
         };
     };
+    corporate_client_lookup: {
+        parameters: {
+            query: {
+                /**
+                 * @description NIB tepat 13 angka.
+                 * @example 9120000000001
+                 */
+                nib: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Perusahaan hidup ber-NIB itu (paling banyak 10). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateClientRefListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NIB tidak tepat 13 angka. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_client_create_by_admin: {
         parameters: {
             query?: never;
@@ -7302,6 +7675,191 @@ export interface operations {
                 };
             };
             /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_client_hr_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID perusahaan (UUID). */
+                corporate_client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Perusahaan dan HR-nya. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateHrMembersEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (tanpa data). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_super_admin_assign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID perusahaan (UUID). */
+                corporate_client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuperAdminAssignmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Super Admin HR ditetapkan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuperAdminAssignmentEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ada, atau HR bukan anggota hidup perusahaan ini. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: perusahaan tidak Aktif. 3117: email akun Anda sama dengan email akun HR yang ditetapkan (pemisahan tugas). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Berkas melebihi batas, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas menurut isinya bukan JPG, PNG, atau PDF aman, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid, berkas bukti tidak ditemukan, HR sudah Super Admin, atau akun HR tidak aktif. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7545,6 +8103,495 @@ export interface operations {
             };
             /** @description Alasan pembatalan tidak valid atau field tidak dikenal. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_legal_change_queue: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Antrean. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegalChangeQueueEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_legal_change_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pengajuan (UUID). */
+                legal_change_request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail pengajuan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegalChangeDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (tanpa data). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_legal_change_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pengajuan (UUID). */
+                legal_change_request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disetujui. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegalChangeDecisionEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: pengajuan sudah diputuskan atau perusahaan tidak lagi Aktif. 3116: NIB baru sudah dipakai perusahaan Aktif lain. 3117: email akun Anda sama dengan email akun HR pengaju (pemisahan tugas). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_legal_change_document_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pengajuan (UUID). */
+                legal_change_request_id: string;
+                /** @description Jenis dokumen: nib, npwp, atau authority_proof. */
+                document_kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh berumur pendek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan, jenis dokumen, atau berkas tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (tanpa URL). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_legal_change_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pengajuan (UUID). */
+                legal_change_request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegalChangeRejectRequest"];
+            };
+        };
+        responses: {
+            /** @description Ditolak. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegalChangeDecisionEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: pengajuan sudah diputuskan. 3117: email akun Anda sama dengan email akun HR pengaju (pemisahan tugas). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Kode alasan tidak ada di daftar atau tidak aktif. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_super_admin_evidence_upload_slot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateUploadSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran yang dinyatakan melebihi batas. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas tidak didukung. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak slot unggah dalam satu jam. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

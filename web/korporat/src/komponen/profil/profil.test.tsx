@@ -5,8 +5,17 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { galat } from "../../lib/hr/klien.ts";
-import { buatKlienProfil, type KlienProfil, type ProfilPerusahaan as Profil } from "../../lib/profil/klien.ts";
-import { hitungDokumenTersimpan, labelAsal, labelStatusPerusahaan, tampilNpwpTersamar } from "../../lib/profil/model.ts";
+import { buatKlienProfil, galatPengajuan, type KlienProfil, type ProfilPerusahaan as Profil } from "../../lib/profil/klien.ts";
+import {
+  daftarPerubahan,
+  hitungDokumenTersimpan,
+  labelAsal,
+  labelStatusPengajuan,
+  labelStatusPerusahaan,
+  pengajuanTerbuka,
+  periksaPengajuan,
+  tampilNpwpTersamar,
+} from "../../lib/profil/model.ts";
 import { ProfilPerusahaan } from "./ProfilPerusahaan.tsx";
 
 beforeAll(() => {
@@ -44,14 +53,20 @@ const profil = (o: Partial<Profil> = {}): Profil => ({
     { kind: "authority_proof", uploaded_at: null },
   ],
   hr_active_count: 3,
+  legal_change_request: null,
   ...o,
 });
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const gagal = (status: number, kode: string) => Promise.resolve(galat(status, amplopGalat(kode)));
-const klien = (profil: KlienProfil["profil"], ubahKontak: KlienProfil["ubahKontak"] = () => Promise.resolve(galat(500, {}))): KlienProfil => ({
+const klien = (
+  profil: KlienProfil["profil"],
+  ubahKontak: KlienProfil["ubahKontak"] = () => Promise.resolve(galat(500, {})),
+  ajukanPerubahan: KlienProfil["ajukanPerubahan"] = () => Promise.resolve(galatPengajuan(500, {})),
+): KlienProfil => ({
   profil,
   ubahKontak,
+  ajukanPerubahan,
 });
 
 const json = (status: number, badan: unknown) =>
@@ -247,5 +262,175 @@ describe("ubah kontak kantor (CR-054 P2, Super Admin HR)", () => {
     await screen.findByRole("region", { name: "Data perusahaan" });
     expect(screen.queryByRole("button", { name: "Ubah kontak kantor" })).toBeNull();
     expect(screen.getByText(/Alamat dan telepon kantor diubah oleh Super Admin HR/)).toBeDefined();
+  });
+});
+
+describe("pengajuan perubahan nama, NIB, atau NPWP (CR-054 P2 Bagian B)", () => {
+  const pengajuan = (o: Partial<NonNullable<Profil["legal_change_request"]>> = {}): NonNullable<Profil["legal_change_request"]> => ({
+    legal_change_request_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+    status: "pending",
+    submitted_at: "2026-12-09T02:00:00Z",
+    decided_at: null,
+    rejection_reason: null,
+    new_legal_name: "PT Sinar Contoh Sejahtera",
+    new_nib: null,
+    new_npwp_masked: "************0099",
+    documents: ["npwp"],
+    ...o,
+  });
+  const berkas = (nama: string, jenis = "image/jpeg", ukuran = 1024) => new File([new Uint8Array(ukuran)], nama, { type: jenis });
+
+  test("model: label status, daftar perubahan (NPWP tersamar), pemeriksaan isian", () => {
+    expect(labelStatusPengajuan("pending").label).toBe("Sedang diperiksa");
+    expect(labelStatusPengajuan("approved").tone).toBe("success");
+    expect(labelStatusPengajuan("lain")).toEqual({ label: "Status belum diketahui", tone: "neutral" });
+    expect(daftarPerubahan(pengajuan())).toEqual([
+      { label: "Nama badan usaha", nilai: "PT Sinar Contoh Sejahtera", angka: false },
+      { label: "NPWP", nilai: "•••• 0099", angka: true },
+    ]);
+    expect(pengajuanTerbuka(profil({ legal_change_request: pengajuan() }))).toBe(true);
+    expect(pengajuanTerbuka(profil({ legal_change_request: pengajuan({ status: "rejected" }) }))).toBe(false);
+    expect(periksaPengajuan({ nama: "PT A", nib: "9120000000001", npwp: "", jumlahDokumen: 1 })).toEqual({});
+    expect(periksaPengajuan({ nama: "PT A", nib: "9120000000001", npwp: "0000.0000.0000.0099", jumlahDokumen: 1 })).toEqual({});
+    expect(Object.keys(periksaPengajuan({ nama: " ", nib: "123", npwp: "12", jumlahDokumen: 0 })).sort()).toEqual([
+      "documents",
+      "legal_name",
+      "nib",
+      "npwp",
+    ]);
+  });
+
+  test("HR biasa melihat status pengajuan yang sedang diperiksa; data lama tetap tampil, tanpa tombol", async () => {
+    const p = profil({ legal_change_request: pengajuan() });
+    const { container } = render(<ProfilPerusahaan csrfToken="c" superAdmin={false} klien={klien(() => ok(p))} />, dalamMain);
+    const status = await screen.findByRole("region", { name: "Pengajuan perubahan data" });
+    expect(within(status).getByText("Sedang diperiksa")).toBeDefined();
+    expect(within(status).getByText(/data di atas tetap berlaku dan perusahaan Anda tetap Aktif/)).toBeDefined();
+    expect(within(status).getByText("PT Sinar Contoh Sejahtera")).toBeDefined();
+    expect(within(status).getByText("•••• 0099")).toBeDefined();
+    expect(screen.getByText("PT Sinar Contoh Nusantara")).toBeDefined();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("ditolak: alasan berlabel (bukan kode); Super Admin dapat mengajukan lagi", async () => {
+    const p = profil({
+      legal_change_request: pengajuan({ status: "rejected", rejection_reason: "company_data_mismatch", decided_at: "2026-12-09T05:00:00Z" }),
+    });
+    render(<ProfilPerusahaan csrfToken="c" superAdmin klien={klien(() => ok(p))} />, dalamMain);
+    const status = await screen.findByRole("region", { name: "Pengajuan perubahan data" });
+    expect(within(status).getByText(/Data perusahaan tidak sesuai dengan dokumen/)).toBeDefined();
+    expect(status.textContent).not.toContain("company_data_mismatch");
+    expect(screen.getByRole("button", { name: "Ajukan perubahan nama, NIB, atau NPWP" })).toBeDefined();
+  });
+
+  test("Super Admin dengan pengajuan terbuka: tombol ajukan tidak tampil", async () => {
+    render(<ProfilPerusahaan csrfToken="c" superAdmin klien={klien(() => ok(profil({ legal_change_request: pengajuan() })))} />, dalamMain);
+    await screen.findByRole("region", { name: "Pengajuan perubahan data" });
+    expect(screen.queryByRole("button", { name: "Ajukan perubahan nama, NIB, atau NPWP" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Ubah kontak kantor" })).toBeDefined();
+  });
+
+  test("Super Admin mengajukan: hanya field berubah + dokumen dikirim, status tampil", async () => {
+    const ajukan = vi.fn((isi: Parameters<KlienProfil["ajukanPerubahan"]>[0]) =>
+      ok(pengajuan({ new_legal_name: isi.legal_name ?? null, new_npwp_masked: "************0099", documents: ["npwp"] })),
+    );
+    const { container } = render(<ProfilPerusahaan csrfToken="c" superAdmin klien={klien(() => ok(profil()), undefined, ajukan)} />, dalamMain);
+    fireEvent.click(await screen.findByRole("button", { name: "Ajukan perubahan nama, NIB, atau NPWP" }));
+    const form = await screen.findByRole("form", { name: "Ajukan perubahan data perusahaan" });
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    // Tanpa dokumen: ditolak di klien.
+    fireEvent.click(within(form).getByRole("button", { name: "Kirim pengajuan" }));
+    expect(await within(form).findByText("Lampirkan minimal satu dokumen pendukung.")).toBeDefined();
+    fireEvent.change(within(form).getByLabelText("Nama badan usaha"), { target: { value: " PT Sinar Contoh Sejahtera " } });
+    fireEvent.change(within(form).getByLabelText("NPWP baru (opsional)"), { target: { value: "0000.0000.0000.0099" } });
+    const f = berkas("npwp-baru.jpg");
+    fireEvent.change(within(form).getByLabelText("Dokumen NPWP"), { target: { files: [f] } });
+    fireEvent.click(within(form).getByRole("button", { name: "Kirim pengajuan" }));
+    expect(await screen.findByText("Pengajuan terkirim")).toBeDefined();
+    expect(ajukan).toHaveBeenCalledWith({
+      legal_name: "PT Sinar Contoh Sejahtera",
+      npwp: "0000000000000099",
+      dokumen: [{ jenis: "npwp", berkas: f }],
+    });
+    expect(await screen.findByRole("region", { name: "Pengajuan perubahan data" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Ajukan perubahan nama, NIB, atau NPWP" })).toBeNull();
+  });
+
+  test("negatif: berkas jenis tidak didukung ditolak di klien; 409 pengajuan terbuka → pesan terkendali", async () => {
+    const ajukan = vi.fn(() => Promise.resolve(galatPengajuan(409, amplopGalat(RC.pengajuanDataLegalTerbuka))));
+    render(<ProfilPerusahaan csrfToken="c" superAdmin klien={klien(() => ok(profil()), undefined, ajukan)} />, dalamMain);
+    fireEvent.click(await screen.findByRole("button", { name: "Ajukan perubahan nama, NIB, atau NPWP" }));
+    const form = await screen.findByRole("form", { name: "Ajukan perubahan data perusahaan" });
+    fireEvent.change(within(form).getByLabelText("Dokumen NIB"), { target: { files: [berkas("a.gif", "image/gif")] } });
+    expect(await within(form).findByText(/Jenis berkas tidak didukung/)).toBeDefined();
+    fireEvent.change(within(form).getByLabelText("NIB"), { target: { value: "9120000000777" } });
+    fireEvent.change(within(form).getByLabelText("Dokumen NIB"), { target: { files: [berkas("nib.png", "image/png")] } });
+    fireEvent.click(within(form).getByRole("button", { name: "Kirim pengajuan" }));
+    expect(await within(form).findByText(/Masih ada pengajuan perubahan data yang sedang diperiksa/)).toBeDefined();
+    expect(ajukan).toHaveBeenCalledTimes(1);
+  });
+
+  test("klien: slot → unggah langsung tanpa cookie → pengajuan dengan ID slot", async () => {
+    const dipanggil: string[] = [];
+    const f = vi.fn(async (r: Request) => {
+      const path = new URL(r.url).pathname;
+      dipanggil.push(`${r.method} ${path} csrf=${r.headers.get("x-csrf-token") ?? "-"}`);
+      if (path.endsWith("legal-change-upload-slots")) {
+        return json(
+          201,
+          amplop({
+            upload_slot_id: "slot-1",
+            method: "post",
+            url: "https://storage.invalid/up",
+            fields: [{ name: "key", value: "k" }],
+            headers: [],
+            expires_at: "2026-12-09T03:00:00Z",
+            max_size_bytes: 5242880,
+          }),
+        );
+      }
+      const badan = (await r.clone().json()) as Record<string, unknown>;
+      expect(badan).toEqual({ nib: "9120000000777", documents: [{ document_kind: "nib", upload_slot_id: "slot-1" }] });
+      return json(201, amplop(pengajuan({ new_nib: "9120000000777", new_legal_name: null, new_npwp_masked: null })));
+    });
+    const unggah = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      expect(init?.credentials).toBe("omit");
+      expect(init?.referrerPolicy).toBe("no-referrer");
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const h = await buatKlienProfil("c", {
+      fetch: f as unknown as typeof fetch,
+      fetchUnggah: unggah as unknown as typeof fetch,
+      basis: "http://bff.invalid/bff",
+    }).ajukanPerubahan({ nib: "9120000000777", dokumen: [{ jenis: "nib", berkas: berkas("nib.jpg") }] });
+    expect(h.ok).toBe(true);
+    expect(unggah).toHaveBeenCalledTimes(1);
+    expect(dipanggil).toEqual([
+      "POST /bff/v1/corporate/company-profile/legal-change-upload-slots csrf=c",
+      "POST /bff/v1/corporate/company-profile/legal-change-requests csrf=c",
+    ]);
+  });
+
+  test("klien negatif: storage menolak → status 0 tanpa pengajuan; 422 no_change → pesan jelas", async () => {
+    const f = vi.fn((r: Request) =>
+      new URL(r.url).pathname.endsWith("legal-change-upload-slots")
+        ? json(
+            201,
+            amplop({ upload_slot_id: "s", method: "post", url: "https://storage.invalid/up", fields: [], headers: [], expires_at: "2026-12-09T03:00:00Z", max_size_bytes: 1 }),
+          )
+        : json(422, { metadata: { rc: RC.dataTidakValid, message: "x", errors: [{ field: "$", code: "no_change", message: "sama" }] }, data: {} }),
+    );
+    const opsi = (status: number) => ({
+      fetch: f as unknown as typeof fetch,
+      fetchUnggah: (() => Promise.resolve(new Response(null, { status }))) as unknown as typeof fetch,
+      basis: "http://bff.invalid/bff",
+    });
+    const tolak = await buatKlienProfil("c", opsi(403)).ajukanPerubahan({ nib: "9120000000777", dokumen: [{ jenis: "nib", berkas: berkas("a.jpg") }] });
+    expect(tolak).toMatchObject({ ok: false, status: 0 });
+    expect(f).toHaveBeenCalledTimes(1);
+    const sama = await buatKlienProfil("c", opsi(204)).ajukanPerubahan({ nib: "9120000000777", dokumen: [{ jenis: "nib", berkas: berkas("a.jpg") }] });
+    expect(sama).toMatchObject({ ok: false, status: 422 });
+    expect(!sama.ok && sama.pesan).toContain("sama dengan data tersimpan");
   });
 });

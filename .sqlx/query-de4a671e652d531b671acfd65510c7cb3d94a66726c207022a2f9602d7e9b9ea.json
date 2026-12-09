@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_invoice\n             (id, created_by, invoice_number, corporate_client_id, corporate_order_id, issued_at, issue_date,\n              payment_term_days, due_date, company_legal_name, company_npwp, company_office_address, bank_name,\n              bank_account_holder, bank_account_number, subtotal_idr, tax_treatment, tax_rate_bp, tax_idr, total_idr)\n           SELECT $1, $2, 'IV-' || to_char(d.day, 'YYMMDD') || '-' || $3, c.id, $4, now(), d.day, 14, d.day + 14,\n                  c.legal_name, c.npwp, c.office_address, 'Bank Contoh Legal', 'PT Ruang Sehat Legal',\n                  '0000054321', 1100000, 'taxable', 1100, 121000, 1221000\n           FROM app.corporate_client c, (SELECT (now() AT TIME ZONE 'Asia/Jakarta')::date AS day) d\n           WHERE c.id = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de4a671e652d531b671acfd65510c7cb3d94a66726c207022a2f9602d7e9b9ea"
+}

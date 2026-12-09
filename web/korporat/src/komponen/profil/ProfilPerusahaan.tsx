@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState, type SyntheticEvent } from "react";
 import {
   buatKlienProfil,
   type Gagal,
+  type GagalPengajuan,
+  type IsiPengajuan,
   type KlienProfil,
   type ProfilPerusahaan as Profil,
   type UbahKontak,
@@ -17,12 +19,14 @@ import {
   labelAsal,
   labelJenisDokumen,
   labelStatusPerusahaan,
+  pengajuanTerbuka,
   tampilNpwpTersamar,
 } from "../../lib/profil/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { KepalaHero } from "../KepalaHero.tsx";
 import { useSaya } from "../KonteksSaya.tsx";
+import { FormPengajuan, StatusPengajuan } from "./PengajuanDataLegal.tsx";
 
 /** Batas panjang kontak kantor di kontrak (`maxLength`), sama dengan pendaftaran. */
 const ALAMAT_MAKS = 500;
@@ -41,9 +45,10 @@ export interface ProfilPerusahaanProps {
  * Halaman Profil perusahaan (CR-054 paket 1, hanya baca): data perusahaan yang tercatat saat pendaftaran dan
  * verifikasi, status dan sejak kapan Aktif, dokumen verifikasi (jenis dan waktu unggah, tanpa unduhan), serta jumlah
  * HR aktif. NPWP selalu tersamar dari server. CR-054 paket 2 (jawaban pemilik Q4): Super Admin HR perusahaan Aktif
- * mengubah alamat dan telepon kantor langsung dari sini (`PATCH /v1/corporate/company-profile/contact`); nama badan
- * usaha, NIB, dan NPWP belum dapat diubah (pengajuan perubahan, Bagian B). HR biasa hanya membaca. Tombol ubah hanya
- * tampilan: API Rust tetap menolak HR biasa (403). Isolasi data perusahaan ditegakkan API Rust (ADR-028).
+ * mengubah alamat dan telepon kantor langsung dari sini (`PATCH /v1/corporate/company-profile/contact`). Bagian B:
+ * nama badan usaha, NIB, dan NPWP diubah lewat pengajuan berdokumen yang diperiksa Verifikator
+ * (`POST /v1/corporate/company-profile/legal-change-requests`); status pengajuan terakhir tampil untuk semua HR. HR biasa
+ * hanya membaca. Tombol hanya tampilan: API Rust tetap menolak HR biasa (403). Isolasi data ditegakkan API Rust (ADR-028).
  */
 export function ProfilPerusahaan({ csrfToken, klien, arahkan, superAdmin }: ProfilPerusahaanProps) {
   const api = useMemo(() => klien ?? buatKlienProfil(csrfToken), [klien, csrfToken]);
@@ -86,6 +91,11 @@ export function ProfilPerusahaan({ csrfToken, klien, arahkan, superAdmin }: Prof
             if (h.ok) setProfil({ ...profil, office_address: h.data.office_address, office_phone: h.data.office_phone });
             return h.ok ? null : h;
           }}
+          ajukan={async (isi) => {
+            const h = await api.ajukanPerubahan(isi);
+            if (h.ok) setProfil({ ...profil, legal_change_request: h.data });
+            return h.ok ? null : h;
+          }}
         />
       )}
     </section>
@@ -96,13 +106,19 @@ function IsiProfil({
   p,
   bolehUbah,
   simpan,
+  ajukan,
 }: {
   readonly p: Profil;
   readonly bolehUbah: boolean;
   readonly simpan: (isi: UbahKontak) => Promise<Gagal | null>;
+  readonly ajukan: (isi: IsiPengajuan) => Promise<GagalPengajuan | null>;
 }) {
   const [ubah, setUbah] = useState(false);
   const [berhasil, setBerhasil] = useState(false);
+  const [formPengajuan, setFormPengajuan] = useState(false);
+  const [terkirim, setTerkirim] = useState(false);
+  const bolehAjukan = bolehUbah && !pengajuanTerbuka(p);
+  const pengajuan = p.legal_change_request;
   const status = labelStatusPerusahaan(p.status);
   const tersimpan = hitungDokumenTersimpan(p.documents);
   const npwpTampil = tampilNpwpTersamar(p.npwp_masked);
@@ -122,7 +138,7 @@ function IsiProfil({
           <section aria-labelledby="judul-data-perusahaan" className="kp-panel">
             <div className="kp-panel__kepala">
               <h2 id="judul-data-perusahaan">Data perusahaan</h2>
-              {bolehUbah && !ubah ? (
+              {bolehUbah && !ubah && !formPengajuan ? (
                 <Button
                   id="tombol-ubah-kontak"
                   variant="secondary"
@@ -161,6 +177,23 @@ function IsiProfil({
                 </>
               )}
             </dl>
+            {terkirim ? (
+              <Alert variant="success" title="Pengajuan terkirim">
+                Tim Ruang Sehat akan memeriksa data dan dokumen Anda. Semua HR aktif menerima email saat pengajuan diputuskan.
+              </Alert>
+            ) : null}
+            {pengajuan === null || formPengajuan ? null : <StatusPengajuan pengajuan={pengajuan} />}
+            {formPengajuan ? (
+              <FormPengajuan
+                p={p}
+                kirim={ajukan}
+                selesai={(ok) => {
+                  setFormPengajuan(false);
+                  setTerkirim(ok);
+                  queueMicrotask(() => document.getElementById(ok ? "judul-pengajuan-data" : "tombol-ajukan-data")?.focus());
+                }}
+              />
+            ) : null}
             {ubah ? (
               <FormKontak
                 p={p}
@@ -174,12 +207,27 @@ function IsiProfil({
               />
             ) : null}
             <p className="kp-catatan">
-              Data ini diisi saat pendaftaran dan diperiksa tim Ruang Sehat. NPWP ditampilkan tersamar. Nama badan usaha,
-              NIB, dan NPWP belum dapat diubah dari member area.{" "}
+              Data ini diisi saat pendaftaran dan diperiksa tim Ruang Sehat. NPWP ditampilkan tersamar.{" "}
               {bolehUbah
-                ? "Sebagai Super Admin HR, Anda dapat mengubah alamat dan telepon kantor."
-                : "Alamat dan telepon kantor diubah oleh Super Admin HR perusahaan Anda."}
+                ? "Sebagai Super Admin HR, Anda dapat mengubah alamat dan telepon kantor, serta mengajukan perubahan nama badan usaha, NIB, atau NPWP dengan dokumen pendukung."
+                : "Alamat dan telepon kantor diubah oleh Super Admin HR perusahaan Anda, yang juga dapat mengajukan perubahan nama badan usaha, NIB, atau NPWP."}
             </p>
+            {bolehAjukan && !formPengajuan && !ubah ? (
+              <div className="kp-baris-aksi kp-kiri">
+                <Button
+                  id="tombol-ajukan-data"
+                  variant="secondary"
+                  onClick={() => {
+                    setTerkirim(false);
+                    setBerhasil(false);
+                    setFormPengajuan(true);
+                  }}
+                >
+                  <Icon name="description" />
+                  Ajukan perubahan nama, NIB, atau NPWP
+                </Button>
+              </div>
+            ) : null}
           </section>
           <section aria-labelledby="judul-dokumen-profil" className="kp-panel">
             <h2 id="judul-dokumen-profil">Dokumen verifikasi</h2>

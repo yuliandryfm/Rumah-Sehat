@@ -70,6 +70,32 @@ tests = [
   "apps/rs-backend/tests/corporate_hr_super_admin.rs::super_admin_changes_office_contact_with_history_and_clean_audit",
 ]
 
+# CR-054 P2 Bagian B (adendum ADR-028 2026-12-09): E-10 pengajuan perubahan nama/NIB/NPWP oleh Super Admin HR (sukses
+# dan penolakan aturan); E-05 detail/dokumen dan E-10 keputusan + perubahan data perusahaan oleh Verifikator; E-05 daftar
+# HR dan E-11 penetapan Super Admin HR oleh Verifikator. Nama sebagai teks dan NIB/NPWP hanya `last4` diperiksa
+# `assert_corporate_legal_change_events_clean` (bermuara di `assert_corporate_events_clean`).
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/legal_change/hr.rs"
+codes = ["E10"]
+tests = [
+  "apps/rs-backend/tests/corporate_legal_change.rs::super_admin_request_keeps_old_data_until_verifier_approves",
+]
+
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/legal_change/staff.rs"
+codes = ["E05", "E10"]
+tests = [
+  "apps/rs-backend/tests/corporate_legal_change.rs::super_admin_request_keeps_old_data_until_verifier_approves",
+  "apps/rs-backend/tests/corporate_legal_change.rs::verifier_rules_reject_without_changing_company_data",
+]
+
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/legal_change/assign.rs"
+codes = ["E05", "E11"]
+tests = [
+  "apps/rs-backend/tests/corporate_legal_change.rs::verifier_assigns_super_admin_with_evidence_and_history",
+]
+
 # E-10/E-11 perusahaan dibuatkan Verifikator (F1-T105, US-1903 AC1, AC3, AC4): perusahaan dibuat, akun HR diundang,
 # keanggotaan diberikan, dan penolakan NIB/email ganda (E-10 gagal).
 [[emitter]]
