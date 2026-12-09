@@ -19,12 +19,13 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { SeniLayanan } from "../Ilustrasi.tsx";
+import { FilterLayanan } from "../katalog/FilterLayanan.tsx";
 import { KartuPaket } from "../katalog/KartuPaket.tsx";
 import { useSemuaGrup } from "../peserta/useSemuaGrup.ts";
 import { buatKlienGrup, type Grup, type KlienGrup } from "../../lib/grup/klien.ts";
 import { RUTE_DAFTAR_GRUP } from "../../lib/grup/model.ts";
 import { buatKlienKatalog, type ButirKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
-import { formatRupiah, kelompokkan, teksKapasitas } from "../../lib/katalog/model.ts";
+import { SARINGAN_KOSONG, formatRupiah, kelompokkan, saring, teksKapasitas, type SaringanLayanan } from "../../lib/katalog/model.ts";
 import {
   KODE_PESERTA_BERUBAH,
   KODE_RINGKASAN_BERUBAH,
@@ -64,11 +65,11 @@ export interface WizardPesananProps {
 
 /** Galat kotak centang syarat bila konfirmasi ditekan tanpa centang (DG §5.3: menyebut cara memperbaiki). */
 export const PESAN_WAJIB_SETUJU = "Centang persetujuan syarat pemesanan untuk melanjutkan konfirmasi.";
-export const PESAN_PILIH_PAKET = "Pilih satu paket untuk melanjutkan.";
+export const PESAN_PILIH_PAKET = "Pilih satu layanan untuk melanjutkan.";
 export const PESAN_ALAMAT = "Isi alamat pelaksanaan di kantor perusahaan.";
 export const PESAN_PILIH_PESERTA = "Pilih Semua peserta atau minimal satu grup.";
 export const PESAN_DI_ATAS_MAKSIMUM =
-  "Jumlah peserta melebihi maksimum paket. Kurangi grup yang dipilih, atau hubungi kami untuk pesanan yang lebih besar.";
+  "Jumlah peserta melebihi maksimum layanan. Kurangi grup yang dipilih, atau hubungi kami untuk pesanan yang lebih besar.";
 
 /** Pilihan peserta di langkah 3: bawaan "Semua peserta" (U-13, KEPUTUSAN-1438), atau gabungan grup. */
 type Pilihan = { readonly semua: true } | { readonly semua: false; readonly grup: readonly string[] };
@@ -346,7 +347,7 @@ export function WizardPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, 
   const tombolLanjut =
     langkah === 0 ? "Lanjut ke lokasi" : langkah === 1 ? "Lanjut ke peserta" : langkah === 2 ? "Lanjut ke ringkasan" : null;
   const DESKRIPSI = [
-    "Pilih paket layanan untuk karyawan Anda.",
+    "Pilih layanan untuk karyawan Anda. Saring menurut provider atau jenis layanan.",
     "Pilih tempat pemeriksaan dilaksanakan.",
     "Pilih semua peserta atau kelompok karyawan yang akan ikut. Peserta yang ada di lebih dari satu grup dihitung sekali.",
     "Periksa pesanan dan rincian harga, lalu konfirmasi.",
@@ -370,7 +371,7 @@ export function WizardPesanan({ csrfToken, paketId, klienKatalog, klienPesanan, 
       <div className={langkah === 0 ? "kp-wizard__isi kp-wizard__isi--penuh" : "kp-wizard__isi"}>
         <div className="kp-panel kp-wizard__utama">
           <h2 ref={judulLangkah} tabIndex={-1} className="kp-wizard__judul">
-            {["Pilih paket", "Lokasi pelaksanaan", "Peserta", "Ringkasan dan konfirmasi"][langkah]}
+            {["Pilih layanan", "Lokasi pelaksanaan", "Peserta", "Ringkasan dan konfirmasi"][langkah]}
           </h2>
           {galat === null ? null : (
             <Alert variant="danger" title={langkah === 3 ? "Pesanan belum dibuat" : "Belum dapat melanjutkan"}>
@@ -500,27 +501,49 @@ function LangkahPaket({
   readonly galat: string | undefined;
   readonly pilih: (b: ButirKatalog) => void;
 }) {
-  if (galatMuat !== null) return <Alert variant="danger" title="Paket tidak dapat dimuat">{galatMuat.pesan}</Alert>;
+  const [saringan, setSaringan] = useState<SaringanLayanan>(SARINGAN_KOSONG);
+  if (galatMuat !== null) return <Alert variant="danger" title="Layanan tidak dapat dimuat">{galatMuat.pesan}</Alert>;
   if (daftar === null) return <Skeleton lines={4} />;
-  const kelompok = kelompokkan(daftar);
+  const hasil = saring(daftar, saringan);
+  const kelompok = kelompokkan(hasil);
   return (
     <>
       {tautanHilang ? (
-        <Alert variant="warning" title="Paket dari tautan tidak tersedia">
-          Paket itu tidak tersedia untuk perusahaan Anda. Pilih paket lain di bawah.
+        <Alert variant="warning" title="Layanan dari tautan tidak tersedia">
+          Layanan itu tidak tersedia untuk perusahaan Anda. Pilih layanan lain di bawah.
         </Alert>
       ) : null}
       {galat === undefined ? null : (
-        <Alert variant="danger" title="Belum ada paket yang dipilih">
+        <Alert variant="danger" title="Belum ada layanan yang dipilih">
           {galat}
         </Alert>
       )}
-      {kelompok.length === 0 ? (
+      {daftar.length === 0 ? (
         <EmptyState
-          title="Belum ada paket yang tersedia"
+          title="Belum ada layanan yang tersedia"
           headingLevel={3}
           icon="storefront"
-          description="Paket akan tampil di sini setelah layanan dan harganya siap."
+          description="Layanan akan tampil di sini setelah layanan dan harganya siap."
+        />
+      ) : (
+        <FilterLayanan semua={daftar} nilai={saringan} ubah={setSaringan} jumlahHasil={hasil.length} />
+      )}
+      {daftar.length > 0 && hasil.length === 0 ? (
+        <EmptyState
+          title="Tidak ada layanan yang cocok"
+          headingLevel={3}
+          icon="search"
+          description="Coba ganti provider atau jenis layanan, atau tampilkan semua layanan."
+          action={
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setSaringan(SARINGAN_KOSONG);
+              }}
+            >
+              Tampilkan semua layanan
+            </Button>
+          }
         />
       ) : null}
       <div className="kp-wizard__katalog">
@@ -551,12 +574,12 @@ function LangkahPaket({
                         <Button
                           variant={dipilih ? "secondary" : "primary"}
                           className="kp-kartu-paket__aksi"
-                          aria-label={`${dipilih ? "Paket terpilih" : "Pilih paket"} ${b.service_name} di ${b.partner_name}`}
+                          aria-label={`${dipilih ? "Layanan terpilih" : "Pilih layanan"} ${b.service_name} di ${b.partner_name}`}
                           onClick={() => {
                             pilih(b);
                           }}
                         >
-                          {dipilih ? "Dipilih, lanjutkan" : "Pilih paket"}
+                          {dipilih ? "Dipilih, lanjutkan" : "Pilih layanan"}
                         </Button>
                       }
                     />
@@ -612,7 +635,7 @@ function LangkahLokasi({
           />
         ) : null}
       </RadioCardGroup>
-      {paket.onsite_available ? null : <p className="kp-catatan">Paket ini hanya dapat dilaksanakan di lokasi rekanan.</p>}
+      {paket.onsite_available ? null : <p className="kp-catatan">Layanan ini hanya dapat dilaksanakan di lokasi rekanan.</p>}
       {lokasi === "onsite" ? (
         <TextField
           label="Alamat pelaksanaan"
@@ -868,12 +891,12 @@ function LangkahRingkasan({
   return (
     <>
       {hargaBerubah ? (
-        <Alert variant="warning" title="Harga atau ketersediaan paket berubah">
+        <Alert variant="warning" title="Harga atau ketersediaan layanan berubah">
           Ringkasan di bawah memakai nilai terbaru. Tinjau lalu konfirmasi ulang bila sudah sesuai.
         </Alert>
       ) : null}
       <dl className="kp-profil">
-        <dt>Paket</dt>
+        <dt>Layanan</dt>
         <dd>{r.service_name}</dd>
         <dt>Rekanan</dt>
         <dd>{r.partner_name}</dd>
@@ -893,7 +916,7 @@ function LangkahRingkasan({
       </dl>
       {r.billed_at_minimum ? (
         <Alert variant="info" title="Ditagih sebanyak peserta minimum">
-          Jumlah peserta kurang dari minimum paket ({teksJumlahPeserta(r.min_participants)}), sehingga tagihan dihitung untuk{" "}
+          Jumlah peserta kurang dari minimum layanan ({teksJumlahPeserta(r.min_participants)}), sehingga tagihan dihitung untuk{" "}
           {teksJumlahPeserta(r.billed_participants)}.
         </Alert>
       ) : null}
@@ -974,7 +997,7 @@ function PanelPilihan({
       <h2 id="judul-panel-pilihan">Ringkasan pesanan</h2>
       <dl>
         <div>
-          <dt>Paket {tombolUbah(0, "paket")}</dt>
+          <dt>Layanan {tombolUbah(0, "paket")}</dt>
           <dd>{paket?.service_name ?? "-"}</dd>
         </div>
         <div>
@@ -989,7 +1012,7 @@ function PanelPilihan({
           </dd>
         </div>
         <div>
-          <dt>Batas peserta paket</dt>
+          <dt>Batas peserta layanan</dt>
           <dd>{paket === null ? "-" : teksKapasitas(paket)}</dd>
         </div>
         {jumlah === null ? null : (

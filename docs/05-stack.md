@@ -29,7 +29,7 @@ Bahasa backend dipilih user: Rust untuk backend Ruang Sehat dan backend RME mini
 | Middleware HTTP | tower-http | 0.7.1 | MIT | Lapisan middleware untuk axum | `[SRC-164]` |
 | Akses database | sqlx (PostgreSQL) | 0.9.1 | MIT OR Apache-2.0 | SQL eksplisit dengan query diperiksa saat compile, tanpa DSL. Metadata mode offline `.sqlx` di-commit, dan `cargo sqlx prepare --check` dijalankan di CI. MSRV 1.94.0 | `[SRC-165]` `[SRC-166]` `[KEPUTUSAN-74]` |
 | Migrasi skema | sqlx-cli | 0.9.1 | MIT OR Apache-2.0 | Migrasi SQL murni, maju saja (forward-only), pola *expand/contract* (ADR-019). Perintah migrasinya diverifikasi Tahap 8 Fase 1 | `[SRC-182]` `[KEPUTUSAN-74]` |
-| Serialisasi | serde | 1.0.229 | MIT OR Apache-2.0 | Standar ekosistem | `[SRC-167]` |
+| Serialisasi | serde | 1.0.230 | MIT OR Apache-2.0 | Standar ekosistem | `[SRC-167]` `[SRC-1942]` |
 | Klien HTTP keluar | reqwest | 0.13.5 | MIT OR Apache-2.0 | Adaptor payment gateway, kurir, email, SATUSEHAT | `[SRC-170]` |
 | Pembangkit OpenAPI | utoipa | 6.0.0 | MIT OR Apache-2.0 | Menghasilkan OpenAPI 3.1 dari kode (ADR-022) | `[SRC-168]` `[KEPUTUSAN-83]` |
 | Validasi JWT | jsonwebtoken | 12.0.0 | MIT | Validasi token Keycloak dengan daftar izin algoritma, issuer per realm, dan audience sesuai RFC 8725. JWKS realm diambil dari Keycloak dan di-cache. Fungsi pustaka untuk ketiga pemeriksaan diverifikasi Tahap 8 Fase 1 | `[SRC-169]` `[SRC-79]` `[KEPUTUSAN-74]` |

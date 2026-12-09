@@ -102,7 +102,7 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
           <section aria-labelledby="judul-ringkasan-pesanan" className="kp-panel">
             <h2 id="judul-ringkasan-pesanan">Ringkasan</h2>
             <dl className="kp-profil">
-              <dt>Paket</dt>
+              <dt>Layanan</dt>
               <dd>{data.service_name}</dd>
               <dt>Rekanan</dt>
               <dd>{data.partner_name}</dd>

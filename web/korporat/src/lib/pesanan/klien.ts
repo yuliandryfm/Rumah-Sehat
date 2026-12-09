@@ -51,16 +51,16 @@ export const KODE_PESERTA_BERUBAH = RC.pesananPesertaBerubah;
 /** Teks per kode, dipilih dari kode (bukan isi respons mentah). */
 const PESAN_KODE_PESANAN: Record<string, string> = {
   [KODE_MELEBIHI_MAKSIMAL]:
-    "Jumlah peserta melebihi maksimal paket. Hubungi kami untuk pesanan dengan peserta lebih banyak.",
+    "Jumlah peserta melebihi maksimal layanan. Hubungi kami untuk pesanan dengan peserta lebih banyak.",
   [KODE_TARIF_PAJAK_BELUM_DIATUR]: "Pesanan belum dapat dibuat karena tarif pajak belum diatur. Hubungi kami.",
-  [KODE_RINGKASAN_BERUBAH]: "Harga atau ketersediaan paket berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang.",
+  [KODE_RINGKASAN_BERUBAH]: "Harga atau ketersediaan layanan berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang.",
   [KODE_RINGKASAN_SUDAH_DIPAKAI]: "Ringkasan ini sudah dipakai untuk pesanan lain. Lihat ringkasan baru lalu konfirmasi.",
   [KODE_PESERTA_BERUBAH]: "Daftar peserta berubah sejak Anda melihatnya. Tinjau daftar peserta terbaru lalu lanjutkan.",
   [RC.konflikStatus]: "Pesanan sedang diproses. Coba lagi sebentar lagi.",
 };
 
 const PESAN_STATUS_PESANAN: Record<number, string> = {
-  404: "Paket atau grup peserta ini tidak tersedia lagi. Pilih ulang paket atau grup.",
+  404: "Layanan atau grup peserta ini tidak tersedia lagi. Pilih ulang layanan atau grup.",
   422: "Periksa isian yang ditandai lalu coba lagi.",
 };
 

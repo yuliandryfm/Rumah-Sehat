@@ -245,12 +245,20 @@ test("C-4b: wizard pesanan dengan grup (CR-051 P4), pesanan dibuat, daftar, deta
   test.setTimeout(600_000);
   await hr.goto(`${E2E.korporat()}/pesanan/baru`);
   await foto(hr, "21-wizard-1-paket", hr.getByRole("article"));
-  await hr.getByRole("button", { name: `Pilih paket ${namaLayananMcu} di Klinik Pratama Contoh Sudirman` }).click();
+  // CR-056: filter per provider dan jenis layanan (dua filter aktif), lalu kembali ke semua layanan.
+  const saring = hr.getByRole("group", { name: "Saring layanan" });
+  await saring.getByRole("combobox", { name: "Provider" }).selectOption("Klinik Pratama Contoh Sudirman");
+  await saring.getByRole("button", { name: "Vaksinasi" }).click();
+  await expect(saring.getByRole("status")).toContainText(/Menampilkan 1 dari \d+ layanan/);
+  await foto(hr, "cr056-wizard-1-layanan-filter", saring);
+  await saring.getByRole("button", { name: "Atur ulang filter" }).click();
+  await expect(saring.getByRole("status")).toContainText(/Menampilkan (\d+) dari \1 layanan/);
+  await hr.getByRole("button", { name: `Pilih layanan ${namaLayananMcu} di Klinik Pratama Contoh Sudirman` }).click();
   await foto(hr, "21-wizard-2-lokasi", hr.getByRole("heading", { level: 2, name: "Lokasi pelaksanaan" }));
   // Kartu terpilih di langkah 1 (tinjauan FE Director P4): kembali, foto, lalu lanjut lagi lewat kartu yang sama.
   await hr.getByRole("button", { name: "Kembali" }).click();
   await foto(hr, "21-wizard-1-paket-terpilih", hr.getByText("Dipilih", { exact: true }));
-  await hr.getByRole("button", { name: `Paket terpilih ${namaLayananMcu} di Klinik Pratama Contoh Sudirman` }).click();
+  await hr.getByRole("button", { name: `Layanan terpilih ${namaLayananMcu} di Klinik Pratama Contoh Sudirman` }).click();
   await expect(hr.getByRole("heading", { level: 2, name: "Lokasi pelaksanaan" })).toBeVisible();
   await hr.getByLabel(/Di kantor perusahaan/).check();
   await hr.getByLabel("Alamat pelaksanaan").fill("Jl. Contoh Raya No. 12, Jakarta Selatan");

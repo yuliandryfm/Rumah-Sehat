@@ -55,9 +55,9 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
       {butir !== null && galat === null && kelompok.length === 0 ? (
         <div className="kp-panel">
           <EmptyState
-            title="Belum ada paket yang tersedia"
+            title="Belum ada layanan yang tersedia"
             icon="storefront"
-            description="Paket akan tampil di sini setelah layanan dan harganya siap."
+            description="Layanan akan tampil di sini setelah layanan dan harganya siap."
           />
         </div>
       ) : null}
@@ -74,9 +74,9 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
                       className="rs-btn rs-btn--primary kp-kartu-paket__aksi"
                       href={ruteBuatPesanan(b.catalog_item_id)}
                       prefetch={false}
-                      aria-label={`Pilih paket ${b.service_name} di ${b.partner_name}`}
+                      aria-label={`Pilih layanan ${b.service_name} di ${b.partner_name}`}
                     >
-                      Pilih paket
+                      Pilih layanan
                     </Link>
                   }
                 />

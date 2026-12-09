@@ -1404,6 +1404,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-594 | Beranda staf backend: indeks parsial `identity_verification_request_status_event(actor_account_id, created_at)` saat volume naik (butuh DBA + DD); test positif hitungan tahap persetujuan pemulihan (verified); TD-571 juga berlaku untuk `overdue_total_idr` (pembayaran sebagian belum dikurangi); label UI antrean perusahaan = "siap diverifikasi"; asersi security log di test negatif tiga rute; test overdue bergantung data tertua di DB bersama | Agent BO backend + review kode/keamanan | Terbuka |
 | TD-595 | Profil perusahaan: ilustrasi hero khusus profil; unduh dokumen untuk perusahaan Aktif; tinjau konsistensi NPWP penuh di `/verifikasi`; `masked_last4` membuka nilai ≤4 karakter (data lama); tiga akuisisi koneksi terpisah; test kunci JSON eksplisit (bukan substring "url") | Agent CR-054 + review kode/keamanan | Terbuka |
 | TD-596 | Beranda Back Office opsi B: kartu Pemulihan akses HR menghitung `new`+`awaiting_verification` tetapi berlabel "tab Baru" yang hanya memuat `new` (samakan label atau saringan); muat ulang hitungan setelah keputusan pemulihan akses HR; `DaftarInvoiceKorporat` tanpa token muat saat `status` berubah; jam "Data diperbarui" memakai waktu peramban; sebaran "pekerjaan menunggu" mencampur 4 antrean; garis atas ganda sel Keuangan layout tiga kartu | Agent BO web + review kode N1–N2 | Terbuka |
+| TD-597 | CR-056: sesuaikan istilah "paket" → "layanan" di docs/03-prd.md US-1905/US-1906; filter yang sama untuk halaman `/katalog` (komponen `FilterLayanan` siap); tampilkan catatan bila layanan terpilih tersembunyi filter (+ test); filter provider per `partner_name` menyatukan nama sama beda kota; tombol "Atur ulang filter" di dalam region `role=status` | Agent CR-056 + review kode N1–N5 | Terbuka |
 
 _Belum ada._
 
@@ -1413,8 +1414,16 @@ Diajukan: 2026-12-07 `[USER]` Telegram 03:04 UTC: "pembagian fase pada runbook i
 
 ### CR-055: Redesign Back Office (login sampai semua halaman sesudahnya)
 
-Diajukan: 2026-12-08 `[USER]` Telegram 01:38 UTC: "saya juga mau redesign back office, mulai dari login hingga setelahnya. konsepnya mirip web korporat, tetapi haru ada yg beda biar tidak membingungkan". Status: Diajukan; arah desain menunggu pilihan pemilik.
+Diajukan: 2026-12-08 `[USER]` Telegram 01:38 UTC: "saya juga mau redesign back office, mulai dari login hingga setelahnya. konsepnya mirip web korporat, tetapi haru ada yg beda biar tidak membingungkan". Status: Berjalan; arah Arah 4 hijau dipilih (KEPUTUSAN-1576), paket 1 dan Beranda opsi B masuk (3a03dec, 165e5a0; KEPUTUSAN-1583, 1584, 1588); paket 2 tema login berjalan pemilik.
 
 Isi: arah desain di `docs/design/backoffice-2026-12/`: putaran 1 Arah 1 "Konsol malam" dan Arah 2 "Meja kerja terang" DITOLAK pemilik (`[USER]` 2026-12-08 05:28 UTC "buat konsep lain, saya mau yg terlihat dinamis, professional dan modern"); putaran 2 Arah 3 "Aurora" dan Arah 4 "Cakrawala" menunggu pilihan, serumpun dengan web korporat (huruf, keluarga warna, bentuk komponen) dengan pembeda yang jelas (warna shell, label BACK OFFICE, tata letak login, konten padat). Kontras 56 pasangan lulus AA. Nomor CR-054 dicadangkan untuk Profil perusahaan + Super Admin HR.
 
 Dampak: tanpa backend; dua paket (token/shell/halaman `web/backoffice`; tema login Keycloak realm `admin` = modul T1, review penuh + security, `keycloak_check.py`). Fitur perilaku baru di mockup (pintasan keyboard, buka pengajuan berikutnya otomatis, hitungan antrean di menu) di luar restyle sampai diputuskan pemilik.
+
+### CR-056: Istilah "Layanan" dan filter provider/jenis di menu Pesanan Web Korporat
+
+Diajukan: 2026-12-08 `[USER]` Telegram 14:08 UTC: "label paket pada menu pesanan di Web Korporat, diubah menjadi layanan. Kemudian saat pilih layanan diberikan juga filter per provider atau per jenis layanan. pada card layanannya pun perlu diberi informasi providernya siapa, misal prodia atau kimia farma". Status: Selesai bagian menu Pesanan (KEPUTUSAN-1589); cakupan hanya menu Pesanan ([USER] Telegram 2026-12-08 23:01 UTC "b"): menu Tagihan tetap "Paket" dan istilah "rekanan" tidak diubah
+
+Isi: label UI "Paket" menjadi "Layanan" di wizard, ringkasan, daftar/detail pesanan, katalog, dan Beranda (nama field API dan `?paket=` tetap); filter jenis layanan (`package_kind`) dan provider (`partner_name`) di langkah pilih layanan, sisi klien karena `GET /v1/corporate/catalog` tidak berpaginasi; kartu menampilkan provider dan kota. Nama provider berasal dari data katalog (integrasi rekanan); merek nyata tidak dipakai di data demo tanpa konfirmasi kemitraan.
+
+Dampak: web saja, T2; tanpa backend. Dokumen PRD US-1905/US-1906 perlu penyesuaian istilah (TD-597).

@@ -159,9 +159,9 @@ describe("DasborBeranda: perusahaan Aktif dengan data (KEPUTUSAN-1439, ringkasan
   test("tiga kartu layanan menaut ke kelompok jenis paket di katalog", async () => {
     tampil(klien());
     await screen.findByText("Rp30.525.000", { selector: ".kp-ubin__nilai" });
-    expect(screen.getByRole("link", { name: "Pilih paket Medical check-up" }).getAttribute("href")).toBe("/katalog#jenis-mass_mcu");
-    expect(screen.getByRole("link", { name: "Pilih paket Vaksinasi karyawan" }).getAttribute("href")).toBe("/katalog#jenis-mass_vaccination");
-    expect(screen.getByRole("link", { name: "Pilih paket Pemeriksaan lab" }).getAttribute("href")).toBe("/katalog#jenis-mass_lab");
+    expect(screen.getByRole("link", { name: "Pilih layanan Medical check-up" }).getAttribute("href")).toBe("/katalog#jenis-mass_mcu");
+    expect(screen.getByRole("link", { name: "Pilih layanan Vaksinasi karyawan" }).getAttribute("href")).toBe("/katalog#jenis-mass_vaccination");
+    expect(screen.getByRole("link", { name: "Pilih layanan Pemeriksaan lab" }).getAttribute("href")).toBe("/katalog#jenis-mass_lab");
   });
 
   test("tanpa data kesehatan (BR-143): tidak ada hasil pemeriksaan, diagnosis, atau kehadiran", async () => {

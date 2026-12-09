@@ -223,22 +223,58 @@ describe("model dan klien pesanan (CR-051 P4)", () => {
 });
 
 describe("WizardPesanan", () => {
-  test("tanpa paket: langkah 1 kartu paket dengan seni layanan; Lanjut tanpa pilihan menampilkan galat; Pilih paket ke langkah 2", async () => {
+  test("tanpa paket: langkah 1 kartu paket dengan seni layanan; Lanjut tanpa pilihan menampilkan galat; Pilih layanan ke langkah 2", async () => {
     const { container } = renderWizard(pesanan({}), { paketId: "" });
-    expect(await judulLangkah("Pilih paket")).toBeTruthy();
+    expect(await judulLangkah("Pilih layanan")).toBeTruthy();
     expect(container.querySelector(".kp-kartu-paket__media .kp-seni-layanan")).not.toBeNull();
-    expect(screen.getByRole("list", { name: "Langkah pembuatan pesanan" }).textContent).toContain("Paket");
+    expect(screen.getByRole("list", { name: "Langkah pembuatan pesanan" }).textContent).toContain("Layanan");
     lanjut("Lanjut ke lokasi");
     expect(screen.getByText(PESAN_PILIH_PAKET)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Pilih paket Paket MCU dasar di Klinik Sehat Sentosa" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pilih layanan Paket MCU dasar di Klinik Sehat Sentosa" }));
     expect(await judulLangkah("Lokasi pelaksanaan")).toBeTruthy();
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 
+  test("CR-056: filter provider dan jenis dikombinasikan; jumlah hasil diumumkan; kosong punya reset; kartu menampilkan provider", async () => {
+    const items = [
+      butir(),
+      butir({ catalog_item_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a91", package_kind: "mass_lab", service_name: "Panel lab dasar", partner_name: "Lab Uji Nusantara", partner_city: "Bandung", partner_province: "Jawa Barat" }),
+      butir({ catalog_item_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a92", package_kind: "mass_vaccination", service_name: "Vaksin influenza", partner_name: "Klinik Sehat Sentosa" }),
+    ];
+    const { container } = renderWizard(pesanan({}), { paketId: "", items });
+    await judulLangkah("Pilih layanan");
+    const grupFilter = screen.getByRole("group", { name: "Saring layanan" });
+    const status = within(grupFilter).getByRole("status");
+    expect(status.textContent).toContain("Menampilkan 3 dari 3 layanan.");
+    // Kartu menampilkan provider dan kota.
+    const kartu = screen.getByRole("article", { name: "Panel lab dasar" });
+    expect(within(kartu).getByText("Lab Uji Nusantara")).toBeTruthy();
+    expect(within(kartu).getByText("Bandung, Jawa Barat")).toBeTruthy();
+    // Provider.
+    fireEvent.change(within(grupFilter).getByRole("combobox", { name: "Provider" }), { target: { value: "Klinik Sehat Sentosa" } });
+    expect(status.textContent).toContain("Menampilkan 2 dari 3 layanan.");
+    expect(screen.queryByRole("article", { name: "Panel lab dasar" })).toBeNull();
+    // Kombinasi provider + jenis.
+    const tombolVaksin = within(grupFilter).getByRole("button", { name: "Vaksinasi" });
+    fireEvent.click(tombolVaksin);
+    expect(tombolVaksin.getAttribute("aria-pressed")).toBe("true");
+    expect(status.textContent).toContain("Menampilkan 1 dari 3 layanan.");
+    expect(screen.getByRole("article", { name: "Vaksin influenza" })).toBeTruthy();
+    // Kombinasi tanpa hasil: keadaan kosong dengan reset.
+    fireEvent.click(within(grupFilter).getByRole("button", { name: "Pemeriksaan lab" }));
+    expect(status.textContent).toContain("Tidak ada layanan yang cocok.");
+    expect(screen.getByText("Tidak ada layanan yang cocok", { selector: "h3" })).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan semua layanan" }));
+    expect(status.textContent).toContain("Menampilkan 3 dari 3 layanan.");
+    expect(within(grupFilter).getByRole("button", { name: "Semua" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(grupFilter).getByRole<HTMLSelectElement>("combobox", { name: "Provider" }).value).toBe("");
+  });
+
   test("negatif: paket dari tautan yang tidak ada tetap di langkah 1 dengan pemberitahuan", async () => {
     renderWizard(pesanan({}), { paketId: "0193a1b2-c3d4-7e5f-8a6b-000000000000" });
-    expect(await screen.findByText("Paket dari tautan tidak tersedia")).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 2, name: "Pilih paket" })).toBeTruthy();
+    expect(await screen.findByText("Layanan dari tautan tidak tersedia")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Pilih layanan" })).toBeTruthy();
   });
 
   test("paket dari katalog membuka langkah 2; on-site wajib alamat; isian tetap saat Kembali", async () => {
@@ -265,7 +301,7 @@ describe("WizardPesanan", () => {
     await screen.findByText("Budi Santoso");
     expect(pratinjauFn).toHaveBeenLastCalledWith(expect.objectContaining({ catalog_item_id: PAKET, all_participants: true }));
     expect(screen.getByRole<HTMLInputElement>("radio", { name: /Semua peserta/ }).checked).toBe(true);
-    expect(screen.getAllByText("Kurang dari minimum paket").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Kurang dari minimum layanan").length).toBeGreaterThan(0);
     expect(screen.getByText("b***@contoh.co.id")).toBeTruthy();
     const kosong = screen.getByRole<HTMLInputElement>("checkbox", { name: /Magang/ });
     expect(kosong.disabled).toBe(true);
@@ -274,7 +310,7 @@ describe("WizardPesanan", () => {
     await waitFor(() => {
       expect(pratinjauFn).toHaveBeenLastCalledWith(expect.objectContaining({ participant_group_ids: [GRUP_A] }));
     });
-    expect((await screen.findAllByText("Sesuai batas paket")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Sesuai batas layanan")).length).toBeGreaterThan(0);
     expect(screen.getByRole<HTMLInputElement>("radio", { name: /Semua peserta/ }).checked).toBe(false);
     expect(await pelanggaranA11y(container)).toEqual([]);
   });

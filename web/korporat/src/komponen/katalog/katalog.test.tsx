@@ -85,11 +85,12 @@ describe("KatalogKorporat", () => {
     expect(within(mcu).getByText("Paket MCU dasar")).toBeTruthy();
     expect(within(mcu).getByText("Rp110.000")).toBeTruthy();
     expect(within(mcu).getByText("10–50 peserta")).toBeTruthy();
-    expect(within(mcu).getByText("Lab Uji, Jakarta Selatan, DKI Jakarta")).toBeTruthy();
+    expect(within(mcu).getByText("Lab Uji")).toBeTruthy();
+    expect(within(mcu).getByText("Jakarta Selatan, DKI Jakarta")).toBeTruthy();
     expect(within(mcu).getByRole("heading", { level: 3, name: "Paket MCU dasar" })).toBeTruthy();
-    const pilih = within(mcu).getByRole("link", { name: "Pilih paket Paket MCU dasar di Lab Uji" });
+    const pilih = within(mcu).getByRole("link", { name: "Pilih layanan Paket MCU dasar di Lab Uji" });
     expect(pilih.getAttribute("href")).toMatch(/^\/pesanan\/baru\?paket=/);
-    expect(pilih.textContent).toBe("Pilih paket");
+    expect(pilih.textContent).toBe("Pilih layanan");
     const vaksin = screen.getByRole("region", { name: "Vaksinasi" });
     expect(within(vaksin).getByText("Rp57.500")).toBeTruthy();
     expect(vaksin.textContent).toContain("Dapat di kantor perusahaan");
@@ -103,7 +104,7 @@ describe("KatalogKorporat", () => {
   });
   test("katalog kosong menjelaskan keadaannya", async () => {
     render(<KatalogKorporat csrfToken="c" klien={klien(() => ok([]))} />);
-    expect(await screen.findByText("Belum ada paket yang tersedia")).toBeTruthy();
+    expect(await screen.findByText("Belum ada layanan yang tersedia")).toBeTruthy();
   });
   test("perusahaan belum Aktif (403) menampilkan layar akses, bukan data", async () => {
     render(<KatalogKorporat csrfToken="c" klien={klien(() => Promise.resolve(galat(403, amplopGalat(RC.tidakDiizinkan))))} />);
@@ -130,22 +131,23 @@ describe("KatalogKorporat", () => {
 
 describe("KartuPaket", () => {
   test("tanpa gambar: panel pengganti dengan ikon jenis paket (dekoratif); nama, rekanan, fakta, harga per peserta, aksi", () => {
-    const { container } = render(<KartuPaket butir={butir({ onsite_available: true })} aksi={<a href="/x">Pilih paket</a>} />);
+    const { container } = render(<KartuPaket butir={butir({ onsite_available: true })} aksi={<a href="/x">Pilih layanan</a>} />);
     const kartu = screen.getByRole("article", { name: "Paket MCU dasar" });
     const media = container.querySelector(".kp-kartu-paket__media");
     expect(media?.getAttribute("data-gambar")).toBe("pengganti");
     expect(media?.querySelector("img")).toBeNull();
     expect(media?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
-    expect(within(kartu).getByText("Lab Uji, Jakarta Selatan, DKI Jakarta")).toBeTruthy();
-    const fakta = within(kartu).getByRole("list", { name: "Keterangan paket" });
+    expect(within(kartu).getByText("Lab Uji")).toBeTruthy();
+    expect(within(kartu).getByText("Jakarta Selatan, DKI Jakarta")).toBeTruthy();
+    const fakta = within(kartu).getByRole("list", { name: "Keterangan layanan" });
     expect(within(fakta).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["10–50 peserta"]);
     // Chip gaya OTA di atas gambar: jenis paket (kiri atas) dan on-site (kiri bawah), terbaca lengkap oleh pembaca layar.
-    expect(media?.querySelector(".kp-kartu-paket__chip--jenis")?.textContent).toBe("Jenis paket: MCU");
+    expect(media?.querySelector(".kp-kartu-paket__chip--jenis")?.textContent).toBe("Jenis layanan: MCU");
     expect(media?.querySelector(".kp-kartu-paket__chip--onsite")?.textContent).toBe("Dapat di kantor perusahaan");
     expect(media?.querySelector(".kp-kartu-paket__pola")?.getAttribute("aria-hidden")).toBe("true");
     expect(within(kartu).getByText("Harga per peserta")).toBeTruthy();
     expect(within(kartu).getByText("Rp110.000")).toBeTruthy();
-    expect(within(kartu).getByRole("link", { name: "Pilih paket" })).toBeTruthy();
+    expect(within(kartu).getByRole("link", { name: "Pilih layanan" })).toBeTruthy();
     expect(kartu.textContent).not.toMatch(/margin|Harga per paket/i);
   });
 
@@ -158,7 +160,7 @@ describe("KartuPaket", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Paket MCU dasar" })).toBeTruthy();
     expect(container.querySelector(".kp-kartu-paket__chip--onsite")).toBeNull();
     expect(container.querySelector(".kp-kartu-paket__pola")).toBeNull();
-    expect(container.querySelector(".kp-kartu-paket__chip--jenis")?.textContent).toBe("Jenis paket: MCU");
+    expect(container.querySelector(".kp-kartu-paket__chip--jenis")?.textContent).toBe("Jenis layanan: MCU");
   });
 
   test("setiap jenis paket punya ikon pengganti", () => {

@@ -209,15 +209,15 @@ test("PS-1: katalog menampilkan dua paket dengan harga hitungan server; margin d
   // Harga dan margin rekanan tidak pernah sampai ke layar (AB-13); hanya satu angka per peserta.
   await expect(d).not.toContainText(rupiah(HARGA_REKANAN));
   await expect(m).not.toContainText(rupiah(HARGA_REKANAN));
-  await expect(halamanA.getByRole("link", { name: `Pilih paket ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` })).toBeVisible();
+  await expect(halamanA.getByRole("link", { name: `Pilih layanan ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` })).toBeVisible();
   // Perusahaan lain melihat katalog yang sama (katalog bukan data tenant).
   await halamanB.goto(`${E2E.korporat()}/katalog`);
   await expect(barisKatalog(halamanB, paketDefault)).toContainText(rupiah(hargaDefault));
 });
 
-test("PS-2: 'Pilih paket' membuka wizard di langkah 2; grup di atas maksimal paket ditandai dan tidak dapat lanjut ke ringkasan, tanpa pesanan (US-1906 AC1a, AC1e, CR-051 U-8a)", async () => {
+test("PS-2: 'Pilih layanan' membuka wizard di langkah 2; grup di atas maksimal paket ditandai dan tidak dapat lanjut ke ringkasan, tanpa pesanan (US-1906 AC1a, AC1e, CR-051 U-8a)", async () => {
   await halamanA.goto(`${E2E.korporat()}/katalog`);
-  await halamanA.getByRole("link", { name: `Pilih paket ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` }).click();
+  await halamanA.getByRole("link", { name: `Pilih layanan ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` }).click();
   await halamanA.waitForURL(/\/pesanan\/baru\?paket=/);
   await expect(halamanA.getByRole("heading", { level: 1, name: "Buat pesanan" })).toBeVisible();
   await expect(halamanA.getByRole("heading", { level: 2, name: "Lokasi pelaksanaan" })).toBeVisible();
@@ -231,9 +231,9 @@ test("PS-2: 'Pilih paket' membuka wizard di langkah 2; grup di atas maksimal pak
   await expect(jumlahTerpilih(halamanA)).toHaveText(String(semua));
   await pilihGrup(halamanA, [grupBesar.nama]);
   await expect(jumlahTerpilih(halamanA)).toHaveText(String(paketDefault.maks + 1));
-  await expect(halamanA.locator(".kp-jumlah-terpilih")).toContainText("Melebihi maksimum paket");
+  await expect(halamanA.locator(".kp-jumlah-terpilih")).toContainText("Melebihi maksimum layanan");
   await halamanA.getByRole("button", { name: "Lanjut ke ringkasan" }).click();
-  await expect(halamanA.getByText("Jumlah peserta melebihi maksimum paket.", { exact: false })).toBeVisible();
+  await expect(halamanA.getByText("Jumlah peserta melebihi maksimum layanan.", { exact: false })).toBeVisible();
   await expect(halamanA.getByRole("heading", { level: 2, name: "Ringkasan dan konfirmasi" })).toHaveCount(0);
   const daftar = await bff(halamanA, "GET", "/v1/corporate/orders");
   expect(daftar.status).toBe(200);

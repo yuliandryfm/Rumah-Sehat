@@ -12,7 +12,7 @@ publish = false
 #   diverifikasi ke source 12.0.0: docs/sources.md SRC-530.
 # - Klien JWKS memakai hyper langsung seperti crates/crypto (reqwest ditolak lisensi, [SRC-489]): hyper 1.12.0,
 #   hyper-util 0.1.21, http-body-util 0.1.5, bytes 1.12.2 [SRC-484]; http 1.5.0 [SRC-334].
-# - axum 0.8.9 [SRC-163]; tokio 1.54.1 [SRC-162]; serde 1.0.229 [SRC-167]; serde_json 1.0.157 [SRC-1931];
+# - axum 0.8.9 [SRC-163]; tokio 1.54.1 [SRC-162]; serde 1.0.230 [SRC-167]; serde_json 1.0.157 [SRC-1931];
 #   time 0.3.55 [SRC-177]; base64 0.23.1 [SRC-483]; tracing 0.1.44 [SRC-174].
 [dependencies]
 foundation = { path = "../foundation" }
@@ -25,7 +25,7 @@ http = "=1.5.0"
 http-body-util = { version = "=0.1.5", default-features = false }
 hyper = { version = "=1.12.0", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
-serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
+serde = { version = "=1.0.230", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 time = { version = "=0.3.55", default-features = false, features = ["std"] }
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "net", "time", "sync"] }

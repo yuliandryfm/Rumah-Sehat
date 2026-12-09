@@ -152,7 +152,7 @@ describe("DaftarPesanan", () => {
     const tabel = await screen.findByRole("table", { name: "Pesanan perusahaan Anda, terbaru di atas" });
     // Paket dan rekanan satu sel dua baris (mockup yang disetujui user 2026-12-07, audit desain korporat #8).
     expect(within(tabel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Paket dan rekanan",
+      "Layanan dan rekanan",
       "Lokasi",
       "Jumlah peserta",
       "Status pesanan",

@@ -102,7 +102,7 @@ test.afterAll(async () => {
 
 test("TG-1: konfirmasi pesanan membuka layar KR-24 dengan status, nomor invoice, langkah berikutnya, dan tombol Lihat invoice / Lihat peserta pesanan / Pesan lagi (US-1906 AC2, TD-382, CR-051 P4)", async () => {
   await halamanA.goto(`${E2E.korporat()}/katalog`);
-  await halamanA.getByRole("link", { name: `Pilih paket ${paket.namaLayanan} di ${paket.namaRekanan}` }).click();
+  await halamanA.getByRole("link", { name: `Pilih layanan ${paket.namaLayanan} di ${paket.namaRekanan}` }).click();
   await halamanA.waitForURL(/\/pesanan\/baru\?paket=/);
   await halamanA.getByRole("button", { name: "Lanjut ke peserta" }).click();
   await pilihGrup(halamanA, [grupA.nama]);

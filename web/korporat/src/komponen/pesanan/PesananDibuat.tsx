@@ -83,7 +83,7 @@ export function PesananDibuat({ csrfToken, id, klien, arahkan }: PesananDibuatPr
       </Alert>
       <div className="kp-panel">
         <dl className="kp-profil">
-          <dt>Paket</dt>
+          <dt>Layanan</dt>
           <dd>{data.service_name}</dd>
           <dt>Status pesanan</dt>
           <dd>

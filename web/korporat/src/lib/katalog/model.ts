@@ -41,3 +41,26 @@ export function teksPeserta(b: ButirKatalog): string {
 export function teksKapasitas(b: ButirKatalog): string {
   return `${String(b.min_participants)}–${String(b.max_participants)} peserta`;
 }
+
+/** Pilihan saring langkah Layanan (CR-056): kosong berarti semua. Provider = `partner_name` persis dari katalog. */
+export interface SaringanLayanan {
+  readonly provider: string;
+  readonly jenis: JenisPaket | "";
+}
+
+export const SARINGAN_KOSONG: SaringanLayanan = { provider: "", jenis: "" };
+
+/** Nama provider unik dari data katalog (tanpa nama karangan), urut abjad. */
+export function daftarProvider(butir: readonly ButirKatalog[]): readonly string[] {
+  return [...new Set(butir.map((b) => b.partner_name))].sort((a, b) => a.localeCompare(b, "id"));
+}
+
+/** Jenis layanan yang ada di data, mengikuti urutan [`JENIS_PAKET`]. */
+export function daftarJenis(butir: readonly ButirKatalog[]): readonly { readonly kunci: JenisPaket; readonly label: string }[] {
+  return JENIS_PAKET.filter((j) => butir.some((b) => b.package_kind === j.kunci));
+}
+
+/** Menerapkan saringan provider dan jenis sekaligus (kombinasi AND). */
+export function saring(butir: readonly ButirKatalog[], s: SaringanLayanan): readonly ButirKatalog[] {
+  return butir.filter((b) => (s.provider === "" || b.partner_name === s.provider) && (s.jenis === "" || b.package_kind === s.jenis));
+}

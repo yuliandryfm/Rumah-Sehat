@@ -91,7 +91,7 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
         <DataTable caption="Pesanan perusahaan Anda, terbaru di atas">
           <thead>
             <tr>
-              <th scope="col">Paket dan rekanan</th>
+              <th scope="col">Layanan dan rekanan</th>
               <th scope="col">Lokasi</th>
               <th scope="col" className="rs-dt__num">
                 Jumlah peserta

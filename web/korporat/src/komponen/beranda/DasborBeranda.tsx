@@ -211,7 +211,7 @@ function PesananTerbaru({ pesanan, galat }: { readonly pesanan: readonly Ringkas
         <DataTable caption="Pesanan terbaru perusahaan Anda" framed={false}>
           <thead>
             <tr>
-              <th scope="col">Paket dan rekanan</th>
+              <th scope="col">Layanan dan rekanan</th>
               <th scope="col" className="rs-dt__num">
                 Peserta
               </th>
@@ -415,7 +415,7 @@ export function DasborBeranda({ csrfToken, klien, sekarang, arahkan }: DasborBer
         <div className="kp-dasbor__kepala-bagian">
           <h2 id="judul-layanan">Pesan layanan untuk karyawan</h2>
           <Link href="/katalog" prefetch={false}>
-            Lihat semua paket
+            Lihat semua layanan
           </Link>
         </div>
         <ul className="kp-layanan-grid">
@@ -427,8 +427,8 @@ export function DasborBeranda({ csrfToken, klien, sekarang, arahkan }: DasborBer
               <div className="kp-layanan__teks">
                 <h3>{l.judul}</h3>
                 <p>{l.kalimat}</p>
-                <Link className="kp-ubin__tautan" href={`/katalog#jenis-${l.jenis}`} prefetch={false} aria-label={`Pilih paket ${l.judul}`}>
-                  Pilih paket
+                <Link className="kp-ubin__tautan" href={`/katalog#jenis-${l.jenis}`} prefetch={false} aria-label={`Pilih layanan ${l.judul}`}>
+                  Pilih layanan
                   <Icon name="chevron_right" size={16} />
                 </Link>
               </div>

@@ -62,7 +62,7 @@ export function KartuPaket({ butir, aksi, imageUrl, pengganti, headingLevel = 3 
           </>
         )}
         <span className="kp-kartu-paket__chip kp-kartu-paket__chip--jenis">
-          <span className="rs-sr-only">Jenis paket: </span>
+          <span className="rs-sr-only">Jenis layanan: </span>
           {LABEL_CHIP_JENIS[butir.package_kind]}
         </span>
         {butir.onsite_available ? (
@@ -79,15 +79,19 @@ export function KartuPaket({ butir, aksi, imageUrl, pengganti, headingLevel = 3 
           {butir.service_name}
         </Judul>
         <p className="kp-kartu-paket__penyedia">
-          <Icon name="location_on" size={16} />
+          <Icon name="storefront" size={16} />
           <span>
-            {butir.partner_name}, {butir.partner_city}, {butir.partner_province}
+            <span className="rs-sr-only">Provider: </span>
+            <strong className="kp-kartu-paket__provider">{butir.partner_name}</strong>
+            <span className="kp-kartu-paket__lokasi">
+              {butir.partner_city}, {butir.partner_province}
+            </span>
           </span>
         </p>
         {butir.service_description === null || butir.service_description === undefined || butir.service_description === "" ? null : (
           <p className="kp-kartu-paket__deskripsi">{butir.service_description}</p>
         )}
-        <ul className="kp-kartu-paket__fakta" aria-label="Keterangan paket">
+        <ul className="kp-kartu-paket__fakta" aria-label="Keterangan layanan">
           <li>
             <Icon name="group" size={16} />
             <span>{teksKapasitas(butir)}</span>
