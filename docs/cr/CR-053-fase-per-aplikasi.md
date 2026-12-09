@@ -22,8 +22,8 @@ Tingkat ketelitian: T2 (dokumen perencanaan).
 - **Struktur baru:** sembilan jalur, yaitu delapan aplikasi (Situs + CMS, Web Korporat, Backoffice, Aplikasi Pasien, Aplikasi Nakes, Portal Rekanan, Web RME, Partner Integration API) ditambah **Fondasi** bersama. Setiap jalur punya fase berkode (S1, K1–K3, B1–B5, P1–P4, N1–N2, R1, M1–M3, I1–I2) `[KEPUTUSAN-1490]`. Struktur Fase 1/2/3 di phase plan v0.5 tidak berlaku lagi untuk Tahap 8 (riwayatnya tetap).
 - **Rilis 2027-03-01** `[KEPUTUSAN-1474]`–`[KEPUTUSAN-1476]`, `[KEPUTUSAN-1478]`: Situs, Web Korporat, Backoffice, Portal Rekanan, Aplikasi Pasien, dan **Aplikasi Nakes** (kedua aplikasi mobile dikerjakan di repositori terpisah; Nakes mulai Januari 2027), dengan **seluruh backend aplikasi mobile siap**. Web RME menyusul kecuali rekanan pertama tidak punya sistem rekam medis. Antrean, home visit, dan produk di luar rilis ini.
 - **Konsekuensi `[KEPUTUSAN-1478]`:** backend Nakes yang dibutuhkan untuk memulai layar (realm `nakes`, kontrak `nakes.json`, butir D-09 rencana mobile) harus siap **sebelum 2027-01-01**, di fase Fondasi FD-D1 jalur backend mobile (§4.10, §6.3a).
-- **Audit status (definisi ketat §2.2): 2 dari 120 butir Selesai**: US-1801 (Situs) dan US-1504 (Fondasi). 32 butir Berjalan, 86 Belum (§3, §4). Sel status backlog yang tertinggal dikoreksi dengan bukti (§4.11).
-- **Yang sedang dikerjakan:** Web Korporat US-1918 (CR-051 P1 backend `f21e18d` di cabang, sedang di-merge). Backoffice tidak punya story aktif; berikutnya US-1910 sesudah CR-051.
+- **Audit status (definisi ketat §2.2): 5 dari 120 butir Selesai** (audit ulang 2026-12-09 @ `1c60de1`, KEPUTUSAN-1609, hanya Web Korporat dan Backoffice; jalur lain disalin dari audit 2026-12-07): US-1801 (Situs), US-1504 (Fondasi), US-1906, US-1920 (Web Korporat), US-1910 (Backoffice). 34 butir Berjalan (2 siap ditutup), 80 Belum, 1 Dibatalkan (§3, §4). Riwayat audit 2026-12-07 @ `ee09732`: 2 Selesai, 32 Berjalan, 86 Belum. Sel status backlog yang tertinggal dikoreksi dengan bukti (§4.11).
+- **Yang sedang dikerjakan (audit 2026-12-09):** Web Korporat tidak punya story aktif tercatat; berikutnya penutupan US-1919, US-1918 AC10, vonis review US-1905. Backoffice: US-1910 Selesai; tidak ada story aktif. (Riwayat audit 2026-12-07: Web Korporat US-1918 P1 backend `f21e18d`; Backoffice berikutnya US-1910.)
 - **Gerbang 2027-01-15** tetap untuk alur korporat ujung ke ujung dan Backoffice inti. Bila laju di titik pantau 2026-12-11 di bawah ±20 jam-task per hari, B4 dan B5 pindah ke jadwal rilis aplikasi pasien, tetap sebelum 2027-03-01 `[KEPUTUSAN-1477]`.
 - **Risiko utama jadwal:** Aplikasi Nakes hanya punya ±2 bulan (2027-01-01 sampai go-live 2027-03-01; ±6 minggu sampai batas pengajuan toko 2027-02-12) untuk 11 butir, termasuk konsultasi chat dan video. Konsultasi pasien (P2) bergantung padanya: bila Aplikasi Nakes terlambat, layanan konsultasi di aplikasi pasien tidak dapat dibuka pada 1 Maret (§6.5). Kapasitas mobile (siapa membangun, berapa orang) `[TIDAK DIKETAHUI]` (Q53-6).
 - **Laporan per jam** memakai x/y per aplikasi. Penghitung "Fase 1 90/104" dihentikan (§7.2, §7.3).
@@ -94,22 +94,22 @@ Butir **tanpa layar** (aktor sistem atau Auditor tanpa antarmuka): syarat 2 dan 
 
 ---
 
-## 3. Status per aplikasi (audit 2026-12-07)
+## 3. Status per aplikasi (audit 2026-12-09 untuk K dan B; jalur lain disalin dari audit 2026-12-07)
 
 | Jalur | Butir | Selesai | Berjalan (siap ditutup) | Belum | Butir yang sedang dikerjakan / berikutnya |
 | --- | --- | --- | --- | --- | --- |
 | S Situs + CMS | 3 | 1 | 2 (0) | 0 | Berikutnya: penutupan US-1802 dan US-1101 (sisa test dan renderer pratinjau, §4.1) |
-| K Web Korporat | 15 | 0 | 7 (1) | 8 | **Sedang: US-1918** Kelola peserta perusahaan (CR-051 P1 backend `f21e18d` di cabang; P2 web berikutnya) |
-| B Backoffice | 28 | 0 | 11 (0) | 17 | Tidak ada yang aktif. Berikutnya: US-1910 sesudah CR-051 (D-2), CR-052 dibatalkan (`[KEPUTUSAN-1559]`) |
+| K Web Korporat | 15 | 2 | 9 (2) | 4 | Selesai US-1906, US-1920. Tidak ada story aktif tercatat; berikutnya US-1919 penutupan, US-1918 AC10, US-1905 vonis review (audit 2026-12-09; riwayat 2026-12-07: 0/15, sedang US-1918 P1) |
+| B Backoffice | 28 | 1 | 11 (0) | 16 (termasuk 1 Dibatalkan = CR-052) | Selesai US-1910. Tidak ada story aktif; CR-052 dibatalkan (`[KEPUTUSAN-1559]`). Tanpa CR-052: 1/27 (audit 2026-12-09; riwayat 2026-12-07: 0/28) |
 | P Aplikasi Pasien | 38 | 0 | 9 (0) | 29 | Backend P1 sebagian besar ada; layar menunggu repositori mobile (mulai 2026-12-07 oleh mobile developer terpisah `[KEPUTUSAN-1488]`) |
 | N Aplikasi Nakes | 11 | 0 | 0 | 11 | Layar mulai Januari 2027 `[USER]` Q53-5a, target 2027-03-01 `[KEPUTUSAN-1478]`; prasyarat FD-D1 (realm `nakes`, `nakes.json`, D-09) sebelum 2027-01-01 |
 | R Portal Rekanan | 5 | 0 | 0 | 5 | Prasyarat EN-20 (FD-D2) dan US-206 (B4) |
 | M Web RME (menyusul) | 9 | 0 | 0 | 9 | Bersyarat PT-05 `[KEPUTUSAN-1475]` |
 | I Partner Integration API | 6 | 0 | 0 | 6 | US-1401, US-901 (prasyarat K3 dan P3) |
 | F Fondasi | 5 | 1 | 3 (0) | 1 | US-803 irisan 3–5 (diparkir, prasyarat US-1910) |
-| **Total** | **120** | **2** | **32 (1)** | **86** | |
+| **Total** | **120** | **5** | **34 (2)** | **81 (termasuk 1 Dibatalkan)** | |
 
-Dalam rilis 2027-03-01 (S, K, B, P, N, R, I, F = 111 butir): 2 Selesai. Di luar (bersyarat): M 9.
+Dalam rilis 2027-03-01 (S, K, B, P, N, R, I, F = 111 butir): 5 Selesai. Di luar (bersyarat): M 9.
 
 ---
 
@@ -147,7 +147,7 @@ Kolom "Bukti" menyebut hash `[DOK: git]`, berkas E2E, dan build demo. "Sisa" ada
 | | US-1912 Rekap kehadiran | Belum | | Sumber kehadiran PT-64 |
 | | US-1914 Ringkasan hasil untuk HR | Belum | | US-1913 (P3), US-901 dan US-1917 (I); PT-65 |
 
-**K: 0/15** (1 siap ditutup).
+**K: 0/15** (1 siap ditutup; hitungan audit 2026-12-07, audit ulang 2026-12-09: 2/15, lihat §3).
 
 ### 4.3 B Backoffice
 
@@ -171,7 +171,7 @@ Kolom "Bukti" menyebut hash `[DOK: git]`, berkas E2E, dan build demo. "Sisa" ada
 | | US-203, US-204, US-206, US-207 (+AC5), US-110 bagian backoffice, US-1003 bagian admin | Belum (6 butir) | | US-203 bergantung backend US-202 (FD-D1); US-206 bergantung EN-20 (FD-D2) |
 | B5 Keuangan lanjutan dan kepatuhan | US-807, US-808, US-810, US-811, US-1405, US-1603, US-1701 | Belum (7 butir) | | US-808 PT-36; US-1405 EN-21; US-1603 sebagian PT-24; US-1701 paling akhir |
 
-**B: 0/28.**
+**B: 0/28** (hitungan audit 2026-12-07; audit ulang 2026-12-09: 1/28, lihat §3).
 
 ### 4.4 P Aplikasi Pasien
 
@@ -464,7 +464,7 @@ Menunggu user
 - <Qxx> <pertanyaan singkat dengan uraian dan batas waktu>
 ```
 
-Contoh isi per audit ini: Situs 1/3 · Web Korporat 0/15 (sedang US-1918, P1 backend) · Backoffice 0/28 · Aplikasi Pasien 0/38 · Nakes 0/11 · Portal 0/5 · Integrasi 0/6 · Fondasi 1/5 · RME 0/9; rilis 1 Maret 2/111; semua 2/120.
+Contoh isi per audit 2026-12-09: Situs 1/3 · Web Korporat 2/15 · Backoffice 1/28 · Aplikasi Pasien 0/38 · Nakes 0/11 · Portal 0/5 · Integrasi 0/6 · Fondasi 1/5 · RME 0/9; rilis 1 Maret 5/111; semua 5/120. (Contoh audit 2026-12-07: Web Korporat 0/15, Backoffice 0/28; rilis 2/111; semua 2/120.)
 
 ### 7.3 Penghitung "Fase 1 90/104"
 
