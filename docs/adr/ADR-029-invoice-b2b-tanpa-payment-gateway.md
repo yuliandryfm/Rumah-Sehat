@@ -1,6 +1,6 @@
 # ADR-029: Penagihan korporat lewat invoice B2B tanpa payment gateway, dengan harga terkunci saat konfirmasi dan jurnal berpasangan
 
-Status: **Diusulkan; keputusan inti menunggu PT-59** (penerima dana invoice), L-21, dan keputusan user atas UP-84 (CR-021, 2026-11-19; revisi setelah review keamanan putaran 1 B-05, `docs/review/CR-021-security.md`)
+Status: **Sebagian digantikan ADR-036** (CR-057, 2026-12-09): butir 3 (mutasi bank dan alokasi) dan butir 5 (tanpa adaptor payment gateway) tidak berlaku lagi untuk pesanan korporat baru; butir 4 diubah titik posting jurnalnya (tanpa jurnal saat terbit, ADR-036 butir 10); butir 6 dijawab dengan split settlement ke rekening klinik (ADR-036 butir 1; PT-59 terjawab `[USER]` `[KEPUTUSAN-1610]`). Butir 1 (invoice sebagai entitas transaksi) dan butir 2 (harga terkunci saat konfirmasi) tetap berlaku. Kode dan data jalur US-1910 tetap ada tanpa jalur penulisan baru (ADR-036 butir 11). Status sebelumnya: Diusulkan; keputusan inti menunggu PT-59 (penerima dana invoice), L-21, dan keputusan user atas UP-84 (CR-021, 2026-11-19; revisi setelah review keamanan putaran 1 B-05, `docs/review/CR-021-security.md`)
 Merevisi bila diterima: ADR-015 (konteks "semua layanan lewat payment gateway", daftar akun jurnal)
 Tanggal: 2026-11-19
 

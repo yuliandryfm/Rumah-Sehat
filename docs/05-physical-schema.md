@@ -1,7 +1,7 @@
 # Skema Fisik PostgreSQL: Ruang Sehat
 
 Tanggal: 2026-11-18
-Versi: 1.1 (2026-11-21, F1-T62, `[KEPUTUSAN-294]`: blind index NIK staf `app.account.staff_nik_bidx` + `staff_nik_bidx_key_version` di §4.3 dan §7.2; migrasi `20261123310000_identity_account_staff_nik_bidx.sql`). Versi 1.0, disetujui di gate Tahap 5, 2026-11-18 `[USER] T5-G4`
+Versi: 1.2 draf (2026-12-09, CR-057 Paket 0: §8 baris `KP-YYMMDD-XXXXXX`, §16 rancangan fisik pembayaran invoice korporat dan penutupan manual pesanan, belum dimigrasi; menunggu review DBA dan gate). Sebelumnya 1.1 (2026-11-21, F1-T62, `[KEPUTUSAN-294]`: blind index NIK staf `app.account.staff_nik_bidx` + `staff_nik_bidx_key_version` di §4.3 dan §7.2; migrasi `20261123310000_identity_account_staff_nik_bidx.sql`). Versi 1.0, disetujui di gate Tahap 5, 2026-11-18 `[USER] T5-G4`
 Penyusun: Claude (persona DBA senior + Principal Engineer)
 Tingkat ketelitian: **T1 Kritis** (model data, migrasi, hak role, RLS, audit, enkripsi)
 Target: PostgreSQL 18.7, dijalankan sendiri `[SRC-118]` `[KEPUTUSAN-77]`
@@ -1248,6 +1248,7 @@ Dasar: `text` unik, format ditetapkan Tahap 5 `[KEPUTUSAN-57]` `[DOK: DD §0.2]`
 | `complaint_ticket.ticket_number` | `TK-YYMMDD-XXXXXX` | `TK-270301-2HQ8WN` | sama |
 | `data_subject_request.request_number` | `DS-YYMMDD-XXXXXX` | `DS-270301-B7R1KC` | sama |
 | `b2b_invoice.invoice_number` | `IV-YYMMDD-XXXXXX` | `IV-270301-01Z0ZJ` | sama; tanggal = tanggal terbit WIB (CR-047 Paket 5a, `[KEPUTUSAN-1320]`) |
+| `b2b_payment_attempt.gateway_order_ref` (rancangan CR-057, §16) | `KP-YYMMDD-XXXXXX` | `KP-270301-5M8RTQ` | sama; dikirim sebagai `order.invoice_number` DOKU (16 karakter, di bawah batas 30 bila kanal kartu aktif `[SRC-1124]`); awalan `KP-` dipakai job notifikasi untuk memilah pembayaran korporat (ADR-036 butir 6, 7) |
 | `appointment.check_in_code` | `XXXXXXXX` (8 karakter, tanpa tanggal; ditampilkan `XXXX-XXXX`) | `7K3Q-XP2M` | 32⁸ ≈ 1,1 × 10¹² |
 
 Ketentuan:
@@ -1533,3 +1534,42 @@ Dicatat orkestrator di `docs/decision-log.md`. Semua bertanda (V8) di badan doku
 | KEPUTUSAN-157 | Prosedur `audit.pr_archive_detach(...)` dan `audit.pr_archive_drop_detached(...)` milik pemilik skema audit, `EXECUTE` dicabut dari semua role, kodenya ikut migrasi; memeriksa parameter bulan adalah awal bulan, umur partisi, verifikasi `match` terakhir, jumlah baris `audit_event` dan `audit_event_subject`, rentang `seq`, `boundary_event_hash`, lalu detach + manifest + pindah skema; dipanggil pemilik dinamis lewat bastion dengan orang kedua; prefiks nama `pr_` | Rangkaian SQL manual di bastion; detach di berkas migrasi | Langkah manusia sempit dan terperiksa; migrasi tetap sama di semua lingkungan; F-P07 |
 | KEPUTUSAN-158 | Pemeriksaan teks `verify.sh` menolak berkas migrasi yang memuat `DISABLE TRIGGER` atau `DROP TRIGGER` atas trigger penjaga (T-23), ditambah T-08 memastikan trigger ada dan aktif; event trigger di skema `audit` dievaluasi Tahap 8 | Hanya checklist review | Larangan DBA5-B02 ditegakkan mesin |
 | KEPUTUSAN-159 | Trigger `BEFORE INSERT` `fn_effective_row_no_backdate` di semua tabel pola berlaku-mulai: `effective_from >= now()` kecuali oleh pemilik skema (seed migrasi); perubahan segera memakai `now()` server | Tanpa larangan; toleransi waktu | Nilai yang berlaku pada instan lampau tidak dapat diubah lewat baris baru (AB-17, DD §0.8); review N07 |
+
+---
+
+## 16. Rancangan fisik pembayaran invoice korporat (CR-057, belum dimigrasi)
+
+Status: **rancangan untuk review DBA**, tanpa berkas migrasi (CR-057 Paket 0, 2026-12-09). Isi logis di DD A22 (termasuk perubahan A20 status pesanan), A5.4, A5.5, A6.4; keputusan di ADR-036. Semua butir bertanda (V8) wajib dibuktikan test katalog dan test negatif di paket implementasinya (T1: review code-reviewer, keamanan, DBA).
+
+### 16.1 Urutan migrasi per paket
+
+| Paket | Migrasi (direktori `db/migrations/app`) | Isi |
+| --- | --- | --- |
+| 1A | `partner_bank_account`, `partner_bank_account_decision` | Tabel A5.4/A5.5 dengan tambahan CR-057; wadah kunci `partner_bank_account` sudah ada di CHECK `data_key` |
+| 1B | `partner_tax_profile`, `platform_tax_profile`, `corporate_fee_tax_treatment`, `corporate_order_tax_lock` | Pola berlaku-mulai §4 dan trigger `fn_effective_row_no_backdate` (KEPUTUSAN-159); tabel T 1:1 harga terkunci |
+| 1C | `payment_method_fee` | Kolom `segment` (DDL `ADD COLUMN ... NOT NULL DEFAULT 'patient'`, lalu CHECK konsistensi `charged_to`) dan penggantian UQp |
+| 3A | `b2b_payment_attempt`, `b2b_payment_attempt_gateway_ref`, `b2b_payment_attempt_status_event`, `b2b_payment_attempt_state`, `b2b_fund_split_instruction_line`; penggantian isi fungsi `app.fn_b2b_inv_state_payment_guard()` (trigger `tg_b2b_inv_state_payment_guard`, migrasi `20261207950000_bank_statement_allocation.sql`) | Kelas T/R/P standar; isi fungsi diganti lewat `CREATE OR REPLACE FUNCTION` di migrasi baru tanpa `DROP TRIGGER` atas trigger penjaga (KEPUTUSAN-158). Cabang lama (Lunas bila alokasi Berlaku = total, `ck_b2b_inv_state_paid_allocations`; batal ditolak bila ada alokasi aktif, `ck_b2b_inv_state_cancel_allocations`) dipertahankan; cabang baru: Lunas bila ada tangkapan = total, batal ditolak bila ada percobaan aktif (`ck_b2b_inv_state_cancel_attempt`) |
+| 3B | `b2b_payment_receipt`, `b2b_payment_capture`; kode tujuan jurnal baru | CHECK kode tujuan jurnal diperluas lewat expand/contract (§11) |
+| 4A | `b2b_invoice_issuer`, `b2b_invoice_tax_invoice_ref`; kolom rekening `b2b_invoice` menjadi opsional | `ALTER COLUMN ... DROP NOT NULL` hanya bersama penguatan trigger `tg_b2b_invoice_from_price_lock` di migrasi yang sama: rekening wajib terisi bila tanpa baris issuer dan wajib NULL bila invoice kanal payment gateway (pemeriksaan baris issuer di trigger `AFTER INSERT ... DEFERRABLE INITIALLY DEFERRED`, keputusan DBA) |
+| 5A | `b2b_fund_split_report_line` | Setelah PT-36 menyebut sumber dan format laporan |
+| 5B | `b2b_manual_settlement_note`, `b2b_manual_settlement_note_decision`, `corporate_order_manual_closure`, `corporate_order_manual_closure_decision`; perluasan CHECK status pesanan korporat dengan `closed_manually` | Kolom teks bebas terenkripsi (wadah baru `manual_settlement_note` dan `order_manual_closure`, CHECK `data_key` diperluas). CHECK status di `corporate_order_status_event` dan `corporate_order_state` diganti lewat `DROP CONSTRAINT` + `ADD CONSTRAINT ... NOT VALID` lalu `VALIDATE CONSTRAINT` di migrasi yang sama (tabel T/R tidak di-UPDATE, ADR-004; §11.3). Trigger `BEFORE INSERT` baru di riwayat status pesanan untuk `closed_manually` (asal status, pelaku, keputusan cocok, terminal) |
+
+### 16.2 Constraint kunci (V8)
+
+- `ck_b2b_pay_attempt_amount`: `invoice_amount_idr + fee_idr = amount_idr`, semua `BETWEEN 0 AND 999999999999`, `amount_idr > 0`.
+- `ck_b2b_pay_attempt_qris_fee`: metode QRIS → `fee_idr = 0` (HR tidak dikenai biaya, `[USER]` Q1 = B).
+- `uqp_b2b_pay_attempt_state_active`: `UNIQUE (b2b_invoice_id) WHERE status IN ('created','instruction_issued')` di proyeksi; pembuatan percobaan mengunci `b2b_invoice_state` `FOR UPDATE` lebih dulu (urutan kunci sama dengan pembatalan pesanan dan invoice pengganti, supaya tidak deadlock).
+- `uq_b2b_pay_capture_invoice`: `UNIQUE (b2b_invoice_id)`; `uq_b2b_pay_receipt_gateway_tx`: `UNIQUE (gateway_transaction_ref)`.
+- `ck_b2b_split_line_value`: `value_idr > 0`; FK komposit `(b2b_payment_attempt_id, amount_idr)` ke percobaan dengan CHECK `value_idr <= attempt_amount_idr` lewat kolom salinan.
+- `ck_pba_decision_four_eyes`: `created_by <> entered_by` (A5.5); `ck_pba_decision_gateway_checked`.
+- `ck_co_manual_closure_decision_four_eyes`: `decided_by <> requested_by`; `ck_co_status_event_closed_manually` (dinaikkan trigger, `check_violation`): asal `paid_awaiting_schedule`/`scheduled`, pelaku `rs_admin` = penyetuju keputusan `approved` yang cocok; `ck_co_status_event_after_closed_manually`: tidak ada versi sesudah `closed_manually` (KEPUTUSAN-1639).
+- `ck_b2b_inv_state_paid_capture` (pengganti `ck_b2b_inv_state_paid_allocations` untuk kanal baru): diperiksa trigger penjaga dengan nama constraint tetap agar kode aplikasi dapat memetakan galat (pola US-1910).
+- Hak: T dan R `rs_app` S, I; P `rs_app` S, I, U; trigger penolak UPDATE/DELETE/TRUNCATE (KEPUTUSAN-95); `rs_privacy_worker` tanpa hak kecuali kolom terenkripsi `summary_enc` (shred lewat DEK).
+
+### 16.3 Butir yang diputuskan DBA saat paket
+
+- `corporate_order_tax_lock` sebagai tabel anak 1:1 (rekomendasi) atau kolom baru di `corporate_order_price_lock` (baris lama tanpa nilai).
+- Penegakan "kolom rekening `b2b_invoice` NULL ⇔ ada `b2b_invoice_issuer`" lewat trigger tertunda atau kolom penanda kanal di `b2b_invoice`.
+- Penyimpanan URL Checkout: terenkripsi per wadah atau tidak disimpan (diambil ulang lewat cek status).
+- Nama alias tabel ≤ 60 byte untuk nama constraint (KEPUTUSAN-90): usulan `b2b_pay_attempt`, `b2b_pay_attempt_ref`, `b2b_split_line`, `b2b_pay_receipt`, `b2b_pay_capture`, `b2b_inv_issuer`, `b2b_inv_tax_ref`, `b2b_manual_note`, `co_tax_lock`, `co_manual_closure`, `co_manual_closure_dec`.
+- Bentuk "satu pengajuan penutupan menunggu per pesanan": UQ parsial atas proyeksi status pengajuan atau penjaga di transaksi yang mengunci `corporate_order_state` `FOR UPDATE`.

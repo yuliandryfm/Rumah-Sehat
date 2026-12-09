@@ -3,6 +3,7 @@
 Status: **Diterima** (2026-12-01, KEPUTUSAN-677, `[USER]` Telegram 2026-12-01 12:42 "A"): opsi A ditambah cek status wajib. Rute belum dibangun (slice 2, TD-126).
 Mengubah: ADR-012 butir 3 (ditambah satu alasan publik, `PublicReason::PaymentGatewayNotification`).
 Tidak mengubah: ADR-015 butir 5 (notifikasi diverifikasi, disimpan unik, lalu diproses job), ADR-014 (khusus Partner Integration API).
+Catatan 2026-12-09 (CR-057, ADR-036 butir 7): rute yang sama juga dipakai untuk pembayaran invoice korporat. Tidak ada rute publik baru; job pemroses memilah notifikasi menurut referensi DOKU (awalan `KP-` ke tabel `b2b_payment_*`, selain itu ke pembayaran pasien). Syarat Lunas korporat sama: tanda tangan sah, cek status wajib (butir 10), nominal cocok.
 Tanggal: 2026-12-01 (direvisi 2026-12-01 sesudah review keamanan)
 Tingkat ketelitian: T1 (otorisasi, pembayaran)
 

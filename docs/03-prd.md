@@ -1,7 +1,7 @@
 # PRD (Product Requirements Document): Ruang Sehat
 
 Tanggal: 2026-11-18
-Versi: **1.3** (CR-021, 2026-11-19): situs web company profile dan layanan korporat; EP-18 dan EP-19 baru (US-1801, US-1802, US-1901–US-1917), AB-80–AB-87, PB-23–PB-25, E-18, UP-79–UP-87, perubahan §1.1, §1.2, §2.1, §2.2, §3.1, AB-13, AB-17, AB-20, NFR-SEC-02/04/06/08, NFR-PERF-04, NFR-COMP-03, §8.1, §12.3, §12.6; keputusan user `[USER] C21-P0–P4` (`docs/cr/CR-021-wawancara.md`), BRD v1.4. Rincian di §14. Versi **1.2 final** (Checkpoint 2, 2026-11-18): revisi CR-013 (pajak) disetujui `[USER] C2-B15`; klarifikasi AC Fase 1 diterapkan; MFA wajib untuk pasien (CR-018) `[USER] C2-Q9`; ubah password saat login (CR-017) `[USER] C2-B14`; story baru US-110 "Perangkat dan sesi aktif" `[USER] C2-Q10`. Rincian per bagian ada di §14 Riwayat versi. Versi 1.2 draf (Tahap 7, 2026-11-18): revisi CR-013, pajak dihitung dari harga rekanan + margin dan ditambahkan ke total, arah rumus disetujui user `[USER] T5-Q11, T5-Q11a`. Bagian yang berubah ditandai "CR-013": AB-10a, AB-11, AB-13, AB-17, AB-21, AB-27, §3.5 definisi, PB-21, US-801 AC1, US-804 AC2, US-811 AC1, US-812 AC4, §12.4. Versi 1.1 (revisi CR-007: login Google/Apple, push, dan WhatsApp dihapus; disetujui user 2026-11-18 `[USER] T4-Q2`; revisi CR-008: verifikasi keaslian resep oleh apotek, disetujui user 2026-11-18 `[USER] T4-Q5`; revisi CR-009: kunci aplikasi tenaga kesehatan, `[USER] T4-Q6`; revisi CR-010: penjelasan AB-36, `[USER] T4-G3`; disetujui di gate Tahap 4, 2026-11-18 `[USER] T4-G5`). Versi 1.0 disetujui di gate Tahap 3, 2026-11-17 `[USER] T3-Gate` (catatan gate di `docs/03-catatan-prd.md`)
+Versi: **1.5 draf** (CR-057, 2026-12-09): pembayaran invoice korporat lewat payment gateway dari menu Tagihan dengan dana dibagi langsung ke klinik, invoice atas nama klinik, pajak per pihak dapat diatur, transfer manual dinonaktifkan untuk korporat; AB-12, AB-13, AB-17, AB-20, AB-21, AB-22, AB-80–AB-83, PB-26, PB-27, US-1905, US-1906, US-1909, US-1910, US-1911, US-1920 diubah, US-1921–US-1929 baru, UP-80 (status "Ditutup manual"), §12.3 L-21, §12.6 PT-59, PT-73, PT-80–PT-82; keputusan pemilik `[USER]` P1–P8, Q1–Q6 (KEPUTUSAN-1610, KEPUTUSAN-1619, KEPUTUSAN-1622–1624, KEPUTUSAN-1637, KEPUTUSAN-1638, KEPUTUSAN-1640), ADR-036, BRD v1.6 draf; menunggu persetujuan di gate. Rincian di §14. Versi **1.3** (CR-021, 2026-11-19): situs web company profile dan layanan korporat; EP-18 dan EP-19 baru (US-1801, US-1802, US-1901–US-1917), AB-80–AB-87, PB-23–PB-25, E-18, UP-79–UP-87, perubahan §1.1, §1.2, §2.1, §2.2, §3.1, AB-13, AB-17, AB-20, NFR-SEC-02/04/06/08, NFR-PERF-04, NFR-COMP-03, §8.1, §12.3, §12.6; keputusan user `[USER] C21-P0–P4` (`docs/cr/CR-021-wawancara.md`), BRD v1.4. Rincian di §14. Versi **1.2 final** (Checkpoint 2, 2026-11-18): revisi CR-013 (pajak) disetujui `[USER] C2-B15`; klarifikasi AC Fase 1 diterapkan; MFA wajib untuk pasien (CR-018) `[USER] C2-Q9`; ubah password saat login (CR-017) `[USER] C2-B14`; story baru US-110 "Perangkat dan sesi aktif" `[USER] C2-Q10`. Rincian per bagian ada di §14 Riwayat versi. Versi 1.2 draf (Tahap 7, 2026-11-18): revisi CR-013, pajak dihitung dari harga rekanan + margin dan ditambahkan ke total, arah rumus disetujui user `[USER] T5-Q11, T5-Q11a`. Bagian yang berubah ditandai "CR-013": AB-10a, AB-11, AB-13, AB-17, AB-21, AB-27, §3.5 definisi, PB-21, US-801 AC1, US-804 AC2, US-811 AC1, US-812 AC4, §12.4. Versi 1.1 (revisi CR-007: login Google/Apple, push, dan WhatsApp dihapus; disetujui user 2026-11-18 `[USER] T4-Q2`; revisi CR-008: verifikasi keaslian resep oleh apotek, disetujui user 2026-11-18 `[USER] T4-Q5`; revisi CR-009: kunci aplikasi tenaga kesehatan, `[USER] T4-Q6`; revisi CR-010: penjelasan AB-36, `[USER] T4-G3`; disetujui di gate Tahap 4, 2026-11-18 `[USER] T4-G5`). Versi 1.0 disetujui di gate Tahap 3, 2026-11-17 `[USER] T3-Gate` (catatan gate di `docs/03-catatan-prd.md`)
 Penyusun: Claude (persona Product Manager + Tech Lead). Review acceptance criteria oleh subagent `qa-engineer`, review kepatuhan CR-006 oleh `compliance-reviewer`, dan pemeriksaan fakta oleh `fact-checker`
 Pemilik dan penyetuju: user (project manager, meneruskan ke CEO dan CTO) `[DOK: 00-project-brief.md]`
 Dasar: BRD v1.3 `[DOK: 02-brd.md]` (v1.2 disetujui bersama PRD v1.0 di gate Tahap 3; v1.3 revisi CR-007).
@@ -182,20 +182,20 @@ Konsultasi online dokter dan psikolog dipertahankan paling akhir `[USER] T3-Q2`.
 | AB-10a | **CR-013.** Pajak PPN dihitung satu kali per pesanan dari jumlah (harga rekanan + margin) semua layanan atau barang di pesanan yang kena PPN, tanpa ongkos kirim dan biaya lain, ditambahkan ke total yang dibayar pasien, dan tampil sebagai baris terpisah di rincian harga `[KEPUTUSAN-673]` `[KEPUTUSAN-776]`. Tanda kena atau bebas PPN per layanan diatur Keuangan, dan layanan tanpa tanda tidak dapat dipesan `[KEPUTUSAN-674]`. Tarif pajak adalah parameter berlaku-mulai yang diatur Keuangan (PB-21); bila tarif belum diatur, pesanan ditolak `[KEPUTUSAN-673]`. Pembulatan ke rupiah terdekat `[KEPUTUSAN-676]`; pembagian pemungutan mitra dan Ruang Sehat `[KEPUTUSAN-675]`. Apakah biaya transaksi pembayaran termasuk "biaya lain" `[TIDAK DIKETAHUI]` (sisa PT-28) | BR-042 `[USER] T5-Q11, T5-Q11a` (baris terpisah); `[DOK: backlog.md CR-013]` (tarif berlaku-mulai diatur Keuangan); `[KEPUTUSAN-776]` (dasar) |
 | AB-11 | Untuk produk, total = jumlah harga produk (harga rekanan + margin, per unit dikali jumlah) + pajak (AB-10a, CR-013) + ongkos kirim | BR-034, BR-042 `[USER] T5-Q11a` (CR-013) |
 | AB-11a | Margin dihitung per unit layanan atau produk atas harga rekanan per unit. Margin persen dibulatkan per unit ke Rupiah penuh terdekat (setengah ke atas), lalu dikalikan jumlah. Margin nominal berlaku per unit. Margin tidak dikenakan pada ongkos kirim dan biaya transaksi | `[UP-51]` |
-| AB-12 | Untuk metode pembayaran non-QRIS, biaya transaksi ditambahkan ke total dan ditampilkan sebelum pasien membayar. Untuk QRIS, pasien tidak dikenai biaya transaksi, dan MDR dipotong dari bagian rekanan. Pembebanan per metode menunggu L-12 | BR-044 `[SRC-24]` |
-| AB-13 | Pasien melihat harga layanan sebagai **satu angka** (harga rekanan + margin). Pajak (CR-013), ongkos kirim, dan biaya transaksi tampil sebagai baris terpisah. Margin tidak ditampilkan sebagai baris tersendiri. Berlaku juga untuk katalog dan invoice korporat (AB-80), kecuali bila L-21 membuat penagihan korporat memakai dua tagihan (K-02 opsi b): margin lalu tampil terpisah bagi perusahaan sebagai pengecualian korporat | `[UP-07]` (sejalan dengan T2-Q20); baris pajak `[USER] T5-Q11a` (CR-013); keterbukaan rincian harga menunggu L-14; pengecualian korporat `[USER] C21-P4` |
+| AB-12 | Untuk metode pembayaran non-QRIS, biaya transaksi ditambahkan ke total dan ditampilkan sebelum pasien membayar. Untuk QRIS, pasien tidak dikenai biaya transaksi, dan MDR dipotong dari bagian rekanan. Pembebanan per metode menunggu L-12. **Varian korporat (CR-057):** biaya metode non-QRIS ditampilkan dan ditambahkan ke tagihan saat HR memilih metode di menu Tagihan, sedangkan nominal invoice tetap; untuk QRIS, HR tidak dikenai biaya dan MDR dipotong dari bagian klinik (wajib dimuat perjanjian klinik) | BR-044 `[SRC-24]`; korporat `[USER]` P4 `[KEPUTUSAN-1619]`, Q1 = B `[KEPUTUSAN-1622]` |
+| AB-13 | Pasien melihat harga layanan sebagai **satu angka** (harga rekanan + margin). Pajak (CR-013), ongkos kirim, dan biaya transaksi tampil sebagai baris terpisah. Margin tidak ditampilkan sebagai baris tersendiri. Katalog korporat juga satu angka (AB-80). **Pengecualian korporat (CR-057, menggantikan pengecualian dua tagihan):** ringkasan konfirmasi pesanan dan invoice korporat merinci harga klinik dan margin Ruang Sehat ("Biaya platform Ruang Sehat") sebagai baris terpisah, dengan angka yang sama karena keduanya dibangun dari harga yang dikunci di saat konfirmasi (AB-81) | `[UP-07]` (sejalan dengan T2-Q20); baris pajak `[USER] T5-Q11a` (CR-013); keterbukaan rincian harga menunggu L-14; pengecualian korporat `[USER]` CR-057 P2 `[KEPUTUSAN-1610]`, Q3 = A `[KEPUTUSAN-1624]` |
 | AB-14 | Informasi biaya MCU dan lab menampilkan harga yang sama dengan harga bayar di aplikasi | BR-023 `[USER] T2-Q20` |
 | AB-15 | Sebelum pembayaran dibuat, harga dan ketersediaan (slot atau stok) diperiksa ulang ke sistem rekanan. Kalau berbeda, pasien diberi tahu nilai terbaru dan harus menyetujuinya sebelum membayar | `[UP-25]` |
 | AB-16 | Layar ringkasan pesanan klinik, lab, dan home visit menyatakan bahwa harga hanya mencakup layanan yang tercantum, dan tindakan tambahan diselesaikan serta dibayar di luar aplikasi | BR-024 (L-14) |
-| AB-17 | Harga (harga rekanan atau tarif + margin), tarif dan nominal pajak (CR-013), dan nilai parameter bisnis yang berlaku untuk suatu pesanan dikunci saat pembayaran dibuat di payment gateway. Perubahan sesudahnya tidak memengaruhi pesanan itu, walaupun pembayaran diselesaikan setelah perubahan berlaku. Perubahan margin atau tarif antara ringkasan harga dan pembuatan pembayaran ditangani seperti AB-15. Pesanan korporat tanpa payment gateway mengunci harga saat konfirmasi (AB-81) | ADR-004 `[UP-32]` |
+| AB-17 | Harga (harga rekanan atau tarif + margin), tarif dan nominal pajak (CR-013), dan nilai parameter bisnis yang berlaku untuk suatu pesanan dikunci saat pembayaran dibuat di payment gateway. Perubahan sesudahnya tidak memengaruhi pesanan itu, walaupun pembayaran diselesaikan setelah perubahan berlaku. Perubahan margin atau tarif antara ringkasan harga dan pembuatan pembayaran ditangani seperti AB-15. Pesanan korporat mengunci harga dan pajak saat konfirmasi (AB-81), bukan saat pembayaran dibuat; biaya metode pembayaran korporat dikunci saat percobaan pembayaran dibuat (CR-057, US-1921) | ADR-004 `[UP-32]`; korporat ADR-036 |
 
 ### 3.4 Pembayaran dan pembagian dana (T1)
 
 | ID | Aturan | Sumber |
 | --- | --- | --- |
-| AB-20 | Semua layanan yang dipesan di aplikasi dibayar di aplikasi lewat payment gateway berizin Bank Indonesia. Pengecualian: pesanan korporat lewat invoice B2B (AB-82) | BR-040, BR-115, BR-141 |
-| AB-21 | Setiap pembayaran dibagi langsung oleh payment gateway: bagian rekanan ke rekening rekanan, margin ke rekening PT. Arunika. PT. Arunika tidak menampung bagian rekanan. Penerima dan cara penyaluran komponen pajak (CR-013) dalam pembagian dana `[TIDAK DIKETAHUI]` (sisa PT-28) | BR-041 |
-| AB-22 | Bagian rekanan = harga rekanan, dikurangi MDR bila dibayar dengan QRIS | BR-041, BR-044 |
+| AB-20 | Semua layanan yang dipesan di aplikasi dibayar di aplikasi lewat payment gateway berizin Bank Indonesia. Pesanan korporat juga dibayar lewat payment gateway, dari menu Tagihan setelah invoice terbit (AB-82; pengecualian CR-021 dicabut CR-057) | BR-040, BR-115, BR-141 |
+| AB-21 | Setiap pembayaran dibagi langsung oleh payment gateway: bagian rekanan ke rekening rekanan, margin ke rekening PT. Arunika. PT. Arunika tidak menampung bagian rekanan. Penerima dan cara penyaluran komponen pajak (CR-013) dalam pembagian dana `[TIDAK DIKETAHUI]` (sisa PT-28). **Korporat (CR-057):** bagian klinik dikirim sebagai nominal tetap ke rekening settlement klinik yang terverifikasi; PPN bagian klinik ikut bagian klinik, PPN bagian Ruang Sehat ikut sisa ke PT. Arunika (ADR-036 butir 1) | BR-041 |
+| AB-22 | Bagian rekanan = harga rekanan, dikurangi MDR bila dibayar dengan QRIS. **Korporat (CR-057):** bagian klinik = harga klinik per peserta × jumlah ditagih + PPN bagian klinik, dikurangi MDR QRIS menurut tarif berlaku bila dibayar dengan QRIS | BR-041, BR-044; korporat `[USER]` Q1 = B `[KEPUTUSAN-1622]` |
 | AB-23 | Penerima dana ongkos kirim (outlet atau kurir) dan cara penyalurannya dalam pembagian dana `[TIDAK DIKETAHUI]` (PT-31). Ditetapkan di Tahap 4–5 bersama pemilihan kurir dan payment gateway | BR-034, BR-041 |
 | AB-24 | Cara penagihan biaya rekanan (dipotong dari pembagian dana atau ditagih terpisah) `[TIDAK DIKETAHUI]` (PT-17). Rilis 1 menyediakan pengaturan dan perhitungan tagihannya | BR-043 |
 | AB-25 | Metode pembayaran yang tersedia mengikuti payment gateway terpilih (Tahap 4–5) `[TIDAK DIKETAHUI]` | BR-071 |
@@ -388,6 +388,8 @@ Parameter diatur di backoffice. Setiap perubahan dicatat di audit trail sebagai 
 | PB-23 | Batas berkas unggahan peserta: ukuran dan jumlah baris per berkas (CR-021) | Awal 2.000 baris dan 2 MB (2.097.152 byte) per berkas `[KEPUTUSAN-782]` | Super Admin | `[UP-82]` |
 | PB-24 | Masa berlaku tautan undangan peserta (CR-021) | `[TIDAK DIKETAHUI]` | Super Admin | `[UP-83]` |
 | PB-25 | Jatuh tempo invoice B2B bawaan (CR-021) | 14 hari; hari kalender atau hari kerja `[TIDAK DIKETAHUI]` (PT-63) | Keuangan | `[USER] C21-P3-3` |
+| PB-26 | Masa berlaku instruksi pembayaran invoice korporat (CR-057) | Selama yang diizinkan DOKU untuk metode itu, dan tidak pernah melewati akhir hari jatuh tempo invoice (WIB). Batas maksimum DOKU per metode `[TIDAK DIKETAHUI]` (PT-36); sampai diketahui, nilai konfigurasi divalidasi di sandbox (TD-125) | Super Admin | `[USER]` Q2 = A `[KEPUTUSAN-1623]` `[SRC-1947]` |
+| PB-27 | Batas nominal per transaksi per metode pembayaran korporat (CR-057) | `[TIDAK DIKETAHUI]` (PT-36); metode yang batasnya terlampaui tidak ditawarkan | Keuangan | ADR-036 butir 2 |
 
 "Hari kerja" mengikuti kalender hari kerja yang diatur Super Admin. Batas berbasis hari kerja (PB-05, PB-16, PB-20) dihitung dari waktu kejadian dan berakhir pukul 23.59 WIB pada hari kerja ke-N setelah hari kejadian; hari libur tidak dihitung `[UP-37]`.
 
@@ -437,10 +439,10 @@ Parameter diatur di backoffice. Setiap perubahan dicatat di audit trail sebagai 
 
 | ID | Aturan | Sumber |
 | --- | --- | --- |
-| AB-80 | Harga paket korporat yang dibayar perusahaan = harga rekanan + margin Ruang Sehat, dihitung server per satuan dengan pembulatan AB-11a. Pajak mengikuti AB-10a. Harga rekanan masuk lewat integrasi (K-04 opsi a) | BR-138 `[USER] C21-P3-1, C21-P4` |
-| AB-81 | Harga, margin, tarif pajak, dan parameter yang berlaku untuk pesanan korporat dikunci saat HR mengonfirmasi pesanan (saat invoice terbit) | BR-142 `[UP-81]` |
-| AB-82 | Pesanan korporat tidak memakai payment gateway. Pelunasan dicatat dari mutasi bank oleh Keuangan, dengan pemisahan tugas UP-84. Arah dana menunggu L-21 (PT-59) | BR-141 `[USER] C21-P1-4, C21-P4` |
-| AB-83 | Layanan korporat hanya dapat dijadwalkan setelah invoice lunas | BR-142 `[USER] C21-P3-3` |
+| AB-80 | Harga paket korporat yang dibayar perusahaan = harga rekanan + margin Ruang Sehat, dihitung server per satuan dengan pembulatan AB-11a. Pajak mengikuti AB-10a, dengan PPN per pihak sejak CR-057 (AB-81). Harga rekanan masuk lewat integrasi (K-04 opsi a). Katalog menampilkan satu angka; ringkasan konfirmasi dan invoice merinci harga klinik dan margin (AB-13 pengecualian korporat) | BR-138 `[USER] C21-P3-1, C21-P4`; rincian `[USER]` Q3 = A `[KEPUTUSAN-1624]` |
+| AB-81 | Harga, margin, tarif pajak, dan parameter yang berlaku untuk pesanan korporat dikunci saat HR mengonfirmasi pesanan (saat invoice terbit). **Ditambah CR-057:** PPN dihitung per pihak (PPN bagian klinik atas harga klinik, PPN bagian Ruang Sehat atas margin) dari pengaturan pajak berlaku-mulai yang diisi Keuangan (status PKP dan NPWP klinik, status PKP Ruang Sehat, perlakuan PPN per jenis biaya, tarif PB-21), lalu dikunci bersama harga. Pengaturan yang belum lengkap menolak ringkasan dan konfirmasi; tidak pernah dihitung 0% diam-diam | BR-142 `[UP-81]`; pajak per pihak `[USER]` P8 `[KEPUTUSAN-1619]` |
+| AB-82 | **Diubah CR-057.** Pesanan korporat dibayar lewat payment gateway dari menu Tagihan setelah invoice terbit: HR memilih satu metode (virtual account, QRIS, kartu kredit), biaya metode dikunci pada percobaan pembayaran, dan satu invoice paling banyak punya satu instruksi pembayaran aktif. Dana dibagi langsung: bagian klinik ke rekening klinik terverifikasi, sisanya ke PT. Arunika (AB-21, AB-22). Invoice Lunas hanya dari notifikasi payment gateway yang sah, dikonfirmasi cek status, dan nominalnya sama. Transfer manual (pencatatan mutasi bank) tidak dipakai untuk korporat. Tidak ada pembatalan sesudah bayar di aplikasi; kasus khusus diselesaikan di luar aplikasi dan dicatat dengan persetujuan orang kedua | BR-141 `[USER]` CR-057 P1, P3–P6 `[KEPUTUSAN-1610]` `[KEPUTUSAN-1619]` |
+| AB-83 | Layanan korporat hanya dapat dijadwalkan setelah invoice lunas (lunas menurut AB-82) | BR-142 `[USER] C21-P3-3` |
 | AB-84 | HR tidak pernah dapat mengakses hasil lengkap (nilai, PDF, catatan pemeriksa). Ringkasan hanya dapat dibaca HR selama persetujuan peserta untuk pesanan itu aktif | BR-143, BR-144 `[USER] C21-P2-4` |
 | AB-85 | Peserta ditautkan ke akun pasien hanya oleh peserta sendiri, lewat tautan undangan yang dibuka setelah masuk di aplikasi pasien, dan hanya bila email terverifikasi akun sama dengan email undangan (UP-83). Tidak ada penautan otomatis berdasarkan kecocokan email | BR-140 `[UP-83]` `[KEPUTUSAN-255]` `[KEPUTUSAN-267]` |
 | AB-86 | Setiap HR hanya dapat mengakses data perusahaannya. ID perusahaan diambil dari sesi, bukan dari parameter permintaan | BR-145 `[KEPUTUSAN-254]` |
@@ -1856,6 +1858,15 @@ HR memakai member area web (`web/korporat`, realm Keycloak `korporat`, ADR-027).
 | US-1918 | Kelola peserta perusahaan (CR-051) | BR-139, BR-145 | Must |
 | US-1919 | Kelola grup peserta (CR-051) | BR-139, BR-145 | Must |
 | US-1920 | Batalkan pesanan sebelum dibayar (CR-051) | BR-135, BR-141, BR-142 | Must |
+| US-1921 | Pilih metode dan bayar invoice (CR-057) | BR-141, BR-044 | Must |
+| US-1922 | Pelunasan otomatis dari payment gateway (CR-057) | BR-141, BR-142 | Must |
+| US-1923 | Rekening settlement klinik terverifikasi (CR-057) | BR-041, BR-141 | Must |
+| US-1924 | Rekonsiliasi harian pembayaran korporat (CR-057) | BR-041, BR-141 | Must |
+| US-1925 | Catatan penyelesaian kasus khusus dan penutupan manual pesanan (CR-057) | BR-141 | Must |
+| US-1926 | Pengaturan pajak dan nomor faktur pajak (CR-057) | BR-142 | Must |
+| US-1927 | Tarif biaya layanan pembayaran korporat (CR-057) | BR-044, BR-141 | Must |
+| US-1928 | Bukti pembayaran dan bea meterai (CR-057) | BR-142 | Could |
+| US-1929 | Input nomor faktur pajak oleh admin klinik di portal rekanan (CR-057, rilis berikutnya) | BR-142 | Could |
 
 #### US-1901 Pendaftaran perusahaan mandiri (T1)
 
@@ -1912,7 +1923,7 @@ Sebagai HR perusahaan aktif, saya ingin melihat paket vaksinasi, MCU, dan lab ma
 Rujukan: BR-133, BR-137, BR-138, AB-80 · Audit: tidak ada aksi sensitif
 
 - AC1. Given perusahaan Aktif, When HR membuka katalog, Then paket tampil per jenis dan rekanan pelaksana, dengan isi paket, lokasi yang tersedia, dan harga sebagai satu angka (AB-13). Satuan harga dan jumlah peserta minimum `[TIDAK DIKETAHUI]` (PT-62).
-- AC2. Given harga rekanan dan aturan margin berlaku, When harga tampil, Then dihitung server sesuai AB-80, dan margin tidak tampil sebagai baris tersendiri (kecuali pengecualian AB-13 bila L-21 memilih dua tagihan).
+- AC2. Given harga rekanan dan aturan margin berlaku, When harga tampil di katalog, Then dihitung server sesuai AB-80, dan margin tidak tampil sebagai baris tersendiri. (CR-057) Rincian harga klinik dan margin hanya tampil di ringkasan konfirmasi pesanan (US-1906 AC1) dan invoice (US-1909 AC1), sesuai pengecualian korporat AB-13 `[USER]` Q3 = A (KEPUTUSAN-1624).
 - AC3. Given paket dihapus rekanan atau rekanan nonaktif, When katalog dibuka, Then paket tidak tampil (KU-04); data yang tidak dapat dikonfirmasi mengikuti KU-08.
 - AC4. (negatif) Given perusahaan Menunggu verifikasi, Ditolak, atau Nonaktif, When HR memanggil endpoint katalog, Then ditolak.
 - AC5. Given rekanan mengirim paket dan harga lewat Partner Integration API, When diterima, Then katalog diperbarui; harga tidak dapat diisi lewat portal rekanan (K-04 opsi a `[USER] C21-P4`).
@@ -1922,13 +1933,14 @@ Rujukan: BR-133, BR-137, BR-138, AB-80 · Audit: tidak ada aksi sensitif
 Sebagai HR, saya ingin memesan paket lewat langkah-langkah berurutan dengan memilih lokasi dan grup peserta, agar pesanan mudah dibuat dan pesertanya tidak salah (CR-051).
 Rujukan: BR-135, BR-137, BR-142, AB-81, US-1918, US-1919, CR-051 `[USER]` (`docs/cr/CR-051-peserta-grup-wizard.md`) · Audit: E-09
 
-- AC1. (CR-051) Given HR memilih paket, lokasi (on-site dengan alamat kantor, atau di rekanan), dan satu grup peserta atau lebih, When membuka ringkasan, Then rincian tampil: harga per satuan, jumlah peserta, pajak sebagai baris terpisah (AB-10a), dan total. Jumlah peserta = jumlah orang unik dari gabungan anggota aktif grup terpilih, dihitung server; orang yang ada di dua grup dihitung sekali `[USER]` (Q2 = A, KEPUTUSAN-1413). Jumlah di bawah minimal paket tetap diterima dan ditagih sebesar minimal dengan peringatan (KEPUTUSAN-737); di atas maksimal ditolak `3121` (KEPUTUSAN-576, KEPUTUSAN-1143).
+- AC1. (CR-051) Given HR memilih paket, lokasi (on-site dengan alamat kantor, atau di rekanan), dan satu grup peserta atau lebih, When membuka ringkasan, Then rincian tampil: harga per satuan, jumlah peserta, pajak sebagai baris terpisah (AB-10a), dan total. Jumlah peserta = jumlah orang unik dari gabungan anggota aktif grup terpilih, dihitung server; orang yang ada di dua grup dihitung sekali `[USER]` (Q2 = A, KEPUTUSAN-1413). Jumlah di bawah minimal paket tetap diterima dan ditagih sebesar minimal dengan peringatan (KEPUTUSAN-737); di atas maksimal ditolak `3121` (KEPUTUSAN-576, KEPUTUSAN-1143). **(CR-057)** Rincian ringkasan sama dengan invoice yang akan terbit (US-1909 AC1): harga klinik per peserta, biaya platform Ruang Sehat (margin) per peserta, jumlah ditagih, PPN bagian klinik dan PPN bagian Ruang Sehat sebagai baris terpisah (atau label "Dibebaskan"), dan total; nama klinik pelaksana tampil sebagai penerbit invoice `[USER]` Q3 = A (KEPUTUSAN-1624), AB-13 pengecualian korporat. Biaya metode pembayaran tidak termasuk ringkasan karena dipilih kemudian di menu Tagihan (US-1921).
+- AC1f. (CR-057, negatif) Given pengaturan pajak yang berlaku belum lengkap (profil pajak klinik pelaksana, profil pajak Ruang Sehat, perlakuan PPN jenis biaya, atau tarif PB-21), When HR meminta ringkasan atau mengonfirmasi, Then ditolak `3122` tanpa efek dan PPN tidak pernah dihitung 0% (AB-81, US-1926 AC3).
 - AC1a. (CR-051) Given HR menekan "Buat pesanan", When wizard terbuka, Then pesanan dibuat dalam empat langkah (1 Paket, 2 Lokasi, 3 Peserta, 4 Ringkasan dan konfirmasi) dengan penanda langkah, tombol Kembali dan Lanjut di setiap langkah, dan isian tetap saat kembali ke langkah sebelumnya. Given HR menekan tombol pesan di katalog, When wizard terbuka, Then wizard mulai di langkah 2 dengan paket itu terpilih `[USER]` (KEPUTUSAN-1417).
 - AC1b. (CR-051) Given HR memilih grup di langkah Peserta, When menekan Lanjut, Then pratinjau daftar gabungan tampil sebelum ringkasan: nama, kontak tersamar sebagian, grup asal, dan total peserta; total ditandai bila di bawah minimal atau di atas maksimal paket `[USER]` (KEPUTUSAN-1414, KEPUTUSAN-1422).
 - AC1c. (CR-051, negatif) Given grup milik perusahaan lain, When dipakai di pratinjau, ringkasan, atau konfirmasi, Then seluruh permintaan dijawab 404 tanpa efek (US-1904 AC3). Given grup sudah dihapus, When dipakai, Then dijawab 404 dan HR diminta memilih ulang (KU-04). Given grup tanpa anggota aktif, When langkah Peserta tampil, Then grup itu tidak dapat dipilih; gabungan nol peserta ditolak (KEPUTUSAN-1424).
 - AC1e. (CR-051) Given HR memilih "Semua peserta" di langkah Peserta, When menekan Lanjut, Then peserta pesanan = semua peserta aktif perusahaan (belum dihapus), tanpa duplikat, dihitung server, dengan pratinjau AC1b dan pemeriksaan minimal/maksimal AC1 yang sama; himpunan dihitung ulang saat konfirmasi (AC4). Pilihan ini tidak tersedia bila perusahaan belum punya peserta aktif `[USER]` (Q51-3 = B, KEPUTUSAN-1438).
 - AC1d. (CR-051, negatif) Given klien mengirim jumlah peserta, When ringkasan atau konfirmasi diminta, Then permintaan ditolak sebagai isian tidak dikenal tanpa efek; jumlah peserta hanya dihitung server (KEPUTUSAN-1423).
-- AC2. (CR-051) Given HR mengonfirmasi, When disimpan, Then harga, margin, dan tarif pajak dikunci (AB-81), pesanan berstatus "Menunggu pembayaran", invoice terbit (US-1909), dan daftar peserta serta nama grup terpilih dibekukan sebagai snapshot di transaksi yang sama. Perubahan grup atau data peserta sesudahnya tidak mengubah pesanan terkonfirmasi maupun invoice-nya `[USER]` (Q3 = A, KEPUTUSAN-1415). Status pesanan: Menunggu pembayaran, Lunas–menunggu jadwal, Terjadwal, Selesai, Dibatalkan `[UP-80]`; transisi lengkap setelah PT-63.
+- AC2. (CR-051) Given HR mengonfirmasi, When disimpan, Then harga, margin, dan tarif pajak dikunci (AB-81; sejak CR-057 termasuk perlakuan PPN, status PKP, dan nominal PPN per pihak yang sama dengan ringkasan), pesanan berstatus "Menunggu pembayaran", invoice terbit atas nama klinik pelaksana (US-1909), dan daftar peserta serta nama grup terpilih dibekukan sebagai snapshot di transaksi yang sama. Perubahan grup atau data peserta sesudahnya tidak mengubah pesanan terkonfirmasi maupun invoice-nya `[USER]` (Q3 = A, KEPUTUSAN-1415). Status pesanan: Menunggu pembayaran, Lunas–menunggu jadwal, Terjadwal, Selesai, Dibatalkan `[UP-80]`; transisi lengkap setelah PT-63.
 - AC3. (negatif) Given konfirmasi terkirim dua kali, When diterima server, Then hanya satu pesanan dan satu invoice dibuat (KU-05).
 - AC4. (CR-051, negatif) Given harga atau ketersediaan berubah antara ringkasan dan konfirmasi, When HR mengonfirmasi, Then nilai terbaru ditampilkan dan harus disetujui ulang (pola AB-15). Given anggota grup terpilih berubah antara pratinjau atau ringkasan dan konfirmasi, When HR mengonfirmasi, Then konfirmasi ditolak tanpa efek, pratinjau terbaru ditampilkan, dan HR harus menyetujui ulang (KEPUTUSAN-1423).
 - AC5. Given alamat on-site di luar area layanan rekanan, When dipilih, Then perilakunya `[TIDAK DIKETAHUI]` (PT-74).
@@ -1976,16 +1988,18 @@ Catatan CR-051 (tanpa perubahan AC): undangan dikirim ke daftar peserta beku pes
 
 #### US-1909 Invoice B2B (T1, penagihan)
 
-Sebagai HR, saya ingin menerima invoice saat pesanan dikonfirmasi, agar perusahaan dapat membayar lewat transfer.
-Rujukan: BR-141, BR-142, AB-81, AB-82, PB-25, ADR-029 (Diusulkan) · Audit: E-08, E-12
+Sebagai HR, saya ingin menerima invoice saat pesanan dikonfirmasi, agar perusahaan dapat membayarnya lewat payment gateway di menu Tagihan (CR-057).
+Rujukan: BR-141, BR-142, AB-13, AB-81, AB-82, PB-25, ADR-029 (sebagian digantikan), ADR-036 butir 3 · Audit: E-08, E-12
 
-- AC1. Given HR mengonfirmasi pesanan, When invoice terbit, Then memuat nomor unik, data perusahaan, paket, harga per satuan, jumlah, pajak (sisa PT-28), total, tanggal terbit, jatuh tempo PB-25, dan rekening tujuan (PT-59, L-21).
+- AC1. (diubah CR-057) Given HR mengonfirmasi pesanan, When invoice terbit, Then invoice diterbitkan untuk dan atas nama klinik pelaksana dan memuat: identitas klinik sebagai penyedia jasa dan penerbit (nama badan, alamat, NPWP bila ada, disalin saat terbit); Ruang Sehat sebagai platform dan penagih lewat payment gateway; data perusahaan; nomor unik, tanggal terbit, dan jatuh tempo PB-25; baris layanan (harga klinik per peserta × jumlah ditagih); baris "Biaya platform Ruang Sehat" (margin dirinci, AB-13 pengecualian korporat); PPN bagian klinik dan PPN bagian Ruang Sehat sesuai pengaturan yang dikunci, atau label "Dibebaskan"; total; keterangan "Dokumen ini bukan Faktur Pajak"; dan rujukan nomor faktur pajak klinik bila sudah dicatat (US-1926 AC4). Invoice **tidak memuat rekening tujuan** `[USER]` P2, P7, P8 (KEPUTUSAN-1610, KEPUTUSAN-1619). Format akhir menunggu konsultan pajak (PT-73) sebelum production.
 - AC2. Given invoice terbit, When perlu koreksi, Then invoice lama dibatalkan dan invoice pengganti terbit; baris tidak pernah diubah atau dihapus (ADR-004).
 - AC3. Given HR mengunduh invoice, When berkas dibuat, Then hanya berisi data perusahaannya dan E-12 tercatat.
 - AC4. (negatif, isolasi) Given HR perusahaan lain, When membuka invoice dengan ID atau nomornya, Then 404.
 - AC5. Given jatuh tempo lewat tanpa pelunasan, When dicek, Then invoice berstatus "Lewat jatuh tempo" `[UP-80]`; akibatnya bagi pesanan `[TIDAK DIKETAHUI]` (PT-63).
 - AC6. (negatif, kanal turunan) Given layanan tambahan yang muncul karena hasil seorang peserta (ada atau tidaknya PT-63), When invoice terbit, Then baris invoice tidak menyebut peserta dan tidak dapat dikaitkan ke peserta tanpa persetujuan aktif (AB-87).
-- AC7. Given rekening tujuan invoice, When ditampilkan, Then berasal dari konfigurasi yang perubahannya tercatat E-14 dan disetujui orang kedua (UP-84); email invoice tanpa lampiran dan mengarah ke member area.
+- AC7. (diubah CR-057) Given invoice terbit, When ditampilkan, diunduh, atau diberitahukan lewat email, Then tidak ada rekening tujuan di invoice maupun email; pembayaran hanya lewat menu Tagihan (US-1921); email invoice tetap tanpa lampiran, tanpa nominal, dan mengarah ke member area. Rekening dari konfigurasi (TD-440) tidak lagi dipakai untuk invoice korporat baru.
+- AC8. (CR-057, negatif) Given invoice punya instruksi pembayaran aktif (US-1921), When Keuangan membatalkan invoice dan menerbitkan pengganti, Then ditolak `3152` tanpa efek sampai instruksi kedaluwarsa atau dinyatakan gagal oleh payment gateway (ADR-036 butir 11).
+- AC9. (CR-057) Given invoice sudah lewat jatuh tempo, When HR membuka detailnya, Then tombol "Bayar" tidak tersedia karena instruksi pembayaran tidak boleh melewati jatuh tempo (PB-26) dan HR diarahkan ke Layanan Pelanggan; Keuangan dapat menerbitkan invoice pengganti dengan jatuh tempo baru (AC2). Akibat lain bagi pesanan tetap `[TIDAK DIKETAHUI]` (PT-63).
 
 Catatan CR-051 (tanpa perubahan AC): selain koreksi oleh Keuangan (AC2), invoice juga dibatalkan **tanpa invoice pengganti** sebagai akibat pembatalan pesanan oleh HR (US-1920).
 
@@ -1993,6 +2007,8 @@ Catatan CR-051 (tanpa perubahan AC): selain koreksi oleh Keuangan (AC2), invoice
 
 Sebagai Keuangan, saya ingin mencatat transfer masuk dan mengalokasikannya ke invoice, agar pesanan dapat dijadwalkan dan pembukuan seimbang.
 Rujukan: BR-141, AB-82, ADR-015 butir 4, ADR-029 butir 3 `[UP-84]` · Audit: E-08
+
+**Status CR-057: dinonaktifkan untuk korporat, prioritas Won't untuk rilis ini** `[USER]` P5 (KEPUTUSAN-1619), ADR-036 butir 11. Rute backoffice mutasi dan alokasi tidak dipasang selama flag `CORPORATE_MANUAL_TRANSFER_ENABLED` mati (bawaan mati di semua lingkungan), layar Mutasi bank disembunyikan, dan test memastikan rute tidak terpasang. Kode, tabel, dan data yang sudah ada tidak dihapus (ADR-004). AC di bawah tetap sebagai catatan perilaku kode yang sudah dibangun; pelunasan korporat berasal dari US-1922.
 
 - AC1. Given Keuangan mencatat satu transfer masuk (rekening tujuan, tanggal valuta, referensi bank, nominal, bukti), When disimpan, Then mutasi tercatat immutable dengan kunci unik global `[KEPUTUSAN-268]`. Komposisi kunci ditetapkan DBA saat task (catatan R2-01 di data dictionary A20).
 - AC1a. Given mutasi tercatat, When dialokasikan ke satu atau beberapa invoice, Then alokasi tercatat immutable dan jurnal berpasangan seimbang terbentuk; jumlah alokasi dari satu mutasi tidak pernah melebihi nominal mutasi, ditegakkan di aplikasi dan database.
@@ -2007,11 +2023,12 @@ Rujukan: BR-141, AB-82, ADR-015 butir 4, ADR-029 butir 3 `[UP-84]` · Audit: E-0
 #### US-1911 Penjadwalan setelah lunas
 
 Sebagai HR, saya ingin layanan dijadwalkan setelah invoice lunas, agar peserta tahu kapan dan di mana layanan berlangsung.
-Rujukan: BR-142, BR-135, AB-83 · Audit: E-09
+Rujukan: BR-142, BR-135, AB-83, ADR-014 butir 2, ADR-036 butir 7 · Audit: E-09
 
-- AC1. Given invoice Lunas, When jadwal ditetapkan (pihak dan cara konfirmasi rekanan: PT-63), Then pesanan Terjadwal, dan HR serta peserta tertaut melihat tanggal, jam (zona waktu lokasi, AB-40), dan lokasi.
+- AC1. Given invoice Lunas (sejak CR-057 hanya dari pelunasan otomatis US-1922), When jadwal ditetapkan (pihak dan cara konfirmasi rekanan: PT-63), Then pesanan Terjadwal, dan HR serta peserta tertaut melihat tanggal, jam (zona waktu lokasi, AB-40), dan lokasi.
 - AC2. (negatif) Given invoice belum Lunas, When jadwal ditetapkan, Then ditolak (AB-83).
 - AC3. Given peserta tertaut, When membuka aplikasi pasien, Then jadwal layanan korporatnya tampil.
+- AC4. (CR-057) Given invoice menjadi Lunas (US-1922 AC1), When transaksi pelunasan tersimpan, Then event "pesanan terbayar" untuk klinik pelaksana tertulis di outbox dalam transaksi yang sama dan dikirim sesuai ADR-014 (tanda tangan, idempotensi, percobaan ulang), sebelum penjadwalan. Isi event mengikuti US-1917 (PT-74).
 
 #### US-1912 Rekap kehadiran untuk HR (T1, data karyawan)
 
@@ -2128,6 +2145,111 @@ Rujukan: BR-135, BR-141, BR-142, AB-81, ADR-004, ADR-029 (Diusulkan), US-1906 AC
 - AC7. (negatif, isolasi) Given HR perusahaan A, When membatalkan pesanan perusahaan B dengan ID-nya, Then dijawab 404 tanpa efek dan percobaan tercatat gagal (KU-03, US-1904 AC3).
 - AC8. (negatif) Given perusahaan Menunggu verifikasi, Ditolak, Nonaktif, atau sudah dihapus, When HR membatalkan, Then ditolak tanpa efek (US-1905 AC4; pola `3125`).
 - AC9. Given pesanan dibatalkan, When HR membuka daftar atau detail pesanan dan invoice, Then status "Dibatalkan" tampil di keduanya, blok cara membayar tidak tampil, dan undangan peserta tidak dikirim untuk pesanan itu (catatan US-1908).
+- AC10. (CR-057, negatif, instruksi aktif) Given invoice berlaku pesanan punya instruksi pembayaran aktif (US-1921), When HR membatalkan, Then ditolak `3152` tanpa efek dan layar menampilkan sisa waktu instruksi; setelah instruksi kedaluwarsa atau dinyatakan gagal oleh payment gateway, pembatalan dapat dilakukan (ADR-036 butir 11). Pembatalan dan pembuatan percobaan yang bersamaan diputuskan kunci invoice: yang lebih dulu berhasil, yang lain ditolak tanpa efek. Dana yang tetap masuk sesudah pembatalan tidak mengubah status dan mengikuti US-1922 AC4. Sejak CR-057 syarat "belum punya alokasi pembayaran" di AC1 dan AC4 berlaku untuk data jalur transfer manual lama; pesanan yang sudah Lunas lewat payment gateway mengikuti AC3.
+
+#### US-1921 Pilih metode dan bayar invoice (T1, uang; CR-057)
+
+Sebagai HR, saya ingin memilih metode pembayaran dan membayar invoice dari menu Tagihan, agar pesanan lunas tanpa transfer manual.
+Rujukan: BR-141, BR-044, AB-12, AB-82, PB-26, PB-27, ADR-036 butir 1, 2, 5, 6, 12 `[USER]` P3, P4, Q1, Q2 (KEPUTUSAN-1610, KEPUTUSAN-1619, KEPUTUSAN-1622, KEPUTUSAN-1623) · Audit: E-08; E-17 bila data HR dikirim ke DOKU
+
+- AC1. Given invoice Terbit yang belum lewat jatuh tempo milik perusahaan sesi dan pesanannya "Menunggu pembayaran", When HR menekan "Bayar" di detail tagihan, Then metode yang aktif tampil (virtual account per bank, QRIS, kartu kredit, sesuai yang tersedia di DOKU dan bertarif berlaku), masing-masing dengan biaya layanan pembayaran dan total yang dihitung server; nominal invoice tidak berubah; QRIS tampil dengan biaya Rp0 (AB-12 varian korporat).
+- AC2. Given HR memilih satu metode lalu mengonfirmasi, When diproses, Then percobaan, biaya terkunci, kunci idempotensi, dan instruksi split tercatat sebelum DOKU dipanggil; HR diarahkan ke halaman instruksi DOKU yang hanya menampilkan metode terpilih; masa berlaku instruksi mengikuti PB-26 dan sisa waktunya tampil di detail tagihan.
+- AC3. (negatif, kiriman ganda) Given konfirmasi terkirim dua kali dengan kunci idempotensi yang sama, When diterima server, Then hanya satu percobaan dan satu instruksi DOKU yang ada (Request-Id sama) dan permintaan kedua dijawab dengan percobaan yang sama; kunci sama dengan isi berbeda dijawab `3006` (KU-05).
+- AC4. (negatif, status dan isolasi) Given invoice Lunas, Dibatalkan, atau lewat jatuh tempo, atau pesanannya Dibatalkan, When HR meminta daftar metode atau membuat percobaan, Then ditolak `3153` tanpa efek. Given invoice perusahaan lain, When diminta dengan ID atau nomornya, Then dijawab 404 `3001` tanpa efek dan percobaan tercatat gagal (KU-03, US-1904 AC3).
+- AC5. (negatif, manipulasi) Given klien mengirim nominal, biaya, bagian klinik, atau rekening, When percobaan diminta, Then ditolak sebagai isian tidak dikenal `1001` tanpa efek; semua nilai uang hanya dihitung server.
+- AC6. (negatif, instruksi aktif) Given invoice sudah punya instruksi aktif, When HR memilih metode lain, Then ditolak `3152`; layar menampilkan instruksi aktif beserta sisa waktunya, dan metode lain baru dapat dipilih setelah instruksi itu kedaluwarsa atau dinyatakan gagal oleh DOKU. Given dua permintaan bersamaan untuk invoice yang sama, When diproses, Then paling banyak satu percobaan aktif terbentuk.
+- AC7. (negatif, penyedia) Given DOKU habis waktu atau mengembalikan galat, When percobaan dibuat, Then HR menerima `4001` atau `4002`, tidak ada instruksi yang ditampilkan, dan percobaan ulang dengan kunci yang sama memeriksa status lebih dulu sehingga tidak membuat instruksi kedua di DOKU.
+- AC8. (negatif, gagal-tertutup) Given klinik tanpa rekening settlement Aktif, bagian klinik tidak muat dalam Net Settlement, jumlah rekening tujuan melebihi batas DOKU, atau nominal melebihi batas metode (PB-27), When daftar metode atau percobaan diminta, Then metode yang terkena tidak ditawarkan (`3150`) atau pembayaran ditolak `3151` tanpa panggilan DOKU; Keuangan menerima peringatan; HR melihat pesan umum tanpa sebab internal (ADR-036 butir 2).
+- AC9. (negatif, biaya berubah) Given tarif metode berubah setelah daftar metode tampil, When HR mengonfirmasi, Then ditolak `3155` tanpa efek, biaya terbaru ditampilkan, dan HR harus menyetujui ulang (pola AB-15).
+- AC10. (negatif, perusahaan) Given perusahaan Menunggu verifikasi, Ditolak, Nonaktif, atau sudah dihapus, When HR memanggil endpoint pembayaran, Then ditolak seperti US-1905 AC4. URL instruksi DOKU tidak pernah tercatat di log aplikasi.
+
+#### US-1922 Pelunasan otomatis dari payment gateway (T1, uang; CR-057)
+
+Sebagai HR, saya ingin invoice berstatus Lunas otomatis setelah pembayaran berhasil, agar pesanan dapat dijadwalkan tanpa menunggu pencatatan manual.
+Rujukan: BR-141, BR-142, AB-82, AB-83, ADR-014 butir 2, ADR-033, ADR-036 butir 7 dan 10 · Audit: E-08, E-09
+
+- AC1. Given notifikasi DOKU sah untuk percobaan korporat, cek status DOKU menyatakan berhasil, dan nominal sama dengan `amount_idr` percobaan, When job pemroses berjalan, Then dalam satu transaksi beraudit penerimaan dan tangkapan tercatat, invoice Lunas (pelaku sistem), pesanan "Lunas, menunggu jadwal", jurnal seimbang terbentuk (ADR-036 butir 10), event "pesanan terbayar" ditulis ke outbox (US-1911 AC4), dan email dikirim ke HR aktif perusahaan; E-08 dan E-09 tercatat bertenant perusahaan.
+- AC2. (negatif, berulang) Given notifikasi yang sama atau notifikasi lain untuk transaksi DOKU yang sama diterima lagi, When diproses, Then status, jurnal, outbox, dan email tidak berulang.
+- AC3. (negatif, keaslian) Given tanda tangan tidak ada atau salah, path lain, atau stempel waktu di luar toleransi, When notifikasi diterima, Then ditolak tanpa diproses dan dicatat di security log (ADR-033).
+- AC4. (negatif, dana tidak sesuai) Given nominal berbeda dari percobaan, dana kedua untuk invoice yang sudah Lunas, atau dana untuk invoice atau pesanan Dibatalkan, When diproses, Then penerimaan tercatat, status invoice dan pesanan tidak berubah, dan kasus masuk antrean Keuangan (US-1925).
+- AC5. (negatif, cek status) Given cek status gagal, tidak cocok, atau DOKU tidak terjangkau, When diproses, Then invoice tidak Lunas dan job mencoba ulang dengan jeda; setelah batas percobaan, kasus masuk antrean Keuangan.
+- AC6. (negatif) Given notifikasi berstatus gagal atau tidak dikenal, When diproses, Then disimpan sebagai bukti saja tanpa mengubah status invoice; percobaan ditandai gagal sehingga HR dapat memilih metode lagi.
+- AC7. (negatif, database) Given penulisan status Lunas tanpa satu tangkapan yang nominal invoicenya sama dengan total invoice, atau perubahan Lunas → Terbit, When ditulis ke database, Then ditolak trigger penjaga (ADR-036 butir 7).
+
+#### US-1923 Rekening settlement klinik terverifikasi (T1, uang; CR-057)
+
+Sebagai Verifikator, saya ingin rekening settlement klinik baru aktif setelah diperiksa orang kedua, agar bagian klinik tidak dapat dialihkan ke rekening lain.
+Rujukan: BR-041, US-205 AC5, US-1202 AC3, ADR-013, ADR-036 butir 9 · Audit: E-10, E-14
+
+- AC1. Given admin Ruang Sehat memasukkan bank, nama pemilik, nomor rekening, dan ID settlement DOKU (`bank_account_settlement_id`) untuk klinik, When disimpan, Then rekening berstatus Menunggu persetujuan, nomornya terenkripsi dan hanya tampil 4 digit terakhir, dan E-10 tercatat tanpa nomor lengkap.
+- AC2. Given Verifikator lain sudah mencocokkan status Verified di DOKU Back Office, 4 digit terakhir, dan nama pemilik, When menyetujui, Then rekening Aktif, rekening Aktif sebelumnya menjadi `superseded`, dan klinik hanya punya satu rekening Aktif, termasuk saat dua persetujuan terjadi bersamaan.
+- AC3. (negatif, pemisahan tugas) Given penyetuju sama dengan pemasuk data, When menyetujui atau menolak, Then ditolak `3154` tanpa efek dan tercatat di security log. Given akun tanpa sub-peran Verifikator, When memutuskan, Then ditolak 403 `2003` dan tercatat.
+- AC4. (negatif) Given nama pemilik berbeda dari nama badan klinik, When disetujui tanpa alasan, Then ditolak `1001`; dengan alasan, persetujuan tercatat beserta alasannya.
+- AC5. Given rekening klinik berganti, When ada percobaan pembayaran yang sudah dibuat, Then percobaan itu tetap memakai snapshot instruksinya; percobaan baru memakai rekening Aktif yang baru.
+- AC6. (negatif) Given klinik belum punya rekening Aktif, When HR membayar invoice klinik itu, Then mengikuti US-1921 AC8. Dokumen kepemilikan rekening yang wajib `[TIDAK DIKETAHUI]` (PT-82).
+
+#### US-1924 Rekonsiliasi harian pembayaran korporat (T1, uang; CR-057)
+
+Sebagai Keuangan, saya ingin rekonsiliasi harian pembayaran korporat, agar selisih nominal, split yang gagal, dan dana tanpa notifikasi terdeteksi.
+Rujukan: BR-041, ADR-015 butir 9, ADR-036 butir 8 · Audit: E-08
+
+- AC1. Given job harian berjalan, When ada percobaan yang belum final, Then cek status DOKU dipanggil, tangkapan dicocokkan dengan jurnal, dan selisih ditandai untuk Keuangan.
+- AC2. (negatif) Given dana masuk tanpa notifikasi dan ditemukan lewat cek status, When diproses, Then diproses idempoten per ID transaksi DOKU seperti US-1922, tanpa pelunasan ganda.
+- AC3. (negatif) Given laporan split tidak sesuai instruksi (split tidak dijalankan, rekening atau nominal berbeda), When dibandingkan, Then peringatan tinggi dikirim ke Keuangan dan Super Admin. Sumber laporan split `[TIDAK DIKETAHUI]` (PT-36); AC ini aktif setelah sumbernya diketahui.
+- AC4. Given biaya aktual DOKU berbeda dari tarif yang dikunci, When dibandingkan, Then selisih tampil di laporan rekonsiliasi tanpa mengubah tagihan HR maupun bagian klinik yang sudah dikirim.
+
+#### US-1925 Catatan penyelesaian kasus khusus dan penutupan manual pesanan (T1, uang; CR-057)
+
+Sebagai Keuangan, saya ingin mencatat penyelesaian kasus khusus yang dikerjakan di luar aplikasi dan menutup pesanan yang sudah diselesaikan manual, agar setiap penyelesaian punya jejak dan diperiksa orang kedua.
+Rujukan: BR-141, AB-82, UP-80, ADR-018, ADR-036 butir 8 `[USER]` P6, Q5 = A (KEPUTUSAN-1619, KEPUTUSAN-1638) · Audit: E-08, E-09, E-05
+
+- AC1. Given kasus dari antrean Keuangan (dana ganda, nominal berbeda, dana sesudah batal, split gagal, atau penyelesaian sesudah bayar), When Keuangan mencatat jenis kasus, nominal, pihak terkait, ringkasan penyelesaian di luar aplikasi, dan bukti, Then catatan immutable tersimpan dengan status menunggu persetujuan orang kedua; status invoice dan pesanan tidak berubah dan aplikasi tidak memindahkan uang.
+- AC2. (negatif) Given penyetuju sama dengan pencatat, When memutuskan, Then ditolak `3147` tanpa efek. Given akun tanpa sub-peran Keuangan, When mencatat atau memutuskan, Then ditolak 403 dan tercatat.
+- AC3. Given bukti dibuka, When diminta, Then hanya Keuangan yang dapat membuka lewat URL berumur pendek (ADR-018), pembukaan tercatat E-05, dan isinya tidak masuk log maupun audit trail.
+- AC4. Given catatan perlu dikoreksi, When dikoreksi, Then berupa catatan pembalik yang merujuk catatan asal (ADR-004).
+- AC5. Given pesanan berstatus "Lunas, menunggu jadwal" atau "Terjadwal" yang kasusnya sudah diselesaikan di luar aplikasi, When Keuangan mengajukan penutupan manual dengan alasan (boleh merujuk catatan penyelesaian AC1), Then pengajuan tersimpan menunggu persetujuan orang kedua, E-08 tercatat, dan status pesanan belum berubah `[USER]` Q5 = A (KEPUTUSAN-1638).
+- AC6. Given pengajuan penutupan menunggu, When Keuangan lain yang bukan pengaju menyetujui, Then dalam satu transaksi beraudit pesanan berstatus "Ditutup manual" (pelaku penyetuju), E-08 dan E-09 tercatat, invoice tetap Lunas tanpa refund, pembalik, atau jurnal, klinik pelaksana diberi tahu lewat saluran penerusan pesanan (US-1917), dan HR aktif perusahaan menerima email tanpa nominal. Given penyetuju menolak, When diputuskan, Then status pesanan tidak berubah dan penolakan tercatat E-08.
+- AC7. (negatif) Given alasan kosong atau lebih dari 1.000 karakter, When pengajuan dikirim, Then ditolak `1001` tanpa efek. Given penyetuju sama dengan pengaju, When memutuskan, Then ditolak `3147` tanpa efek dan tercatat di security log. Given akun tanpa sub-peran Keuangan, When mengajukan atau memutuskan, Then ditolak 403 dan tercatat.
+- AC8. (negatif, status) Given pesanan Menunggu pembayaran, Selesai, Dibatalkan, atau sudah Ditutup manual, When penutupan diajukan atau disetujui, Then ditolak `3156` tanpa efek; status yang berubah di antara pengajuan dan persetujuan juga ditolak saat persetujuan. Given pesanan sudah punya pengajuan penutupan yang menunggu, When pengajuan kedua dikirim, Then ditolak `3157` tanpa efek. Given penulisan status "Ditutup manual" tanpa keputusan persetujuan yang cocok, atau event status sesudah "Ditutup manual", When ditulis ke database, Then ditolak trigger penjaga.
+- AC9. Given pesanan "Ditutup manual", When HR atau Keuangan membuka daftar dan detail pesanan, Then label "Ditutup manual" tampil, pesanan tidak dapat dijadwalkan atau dibatalkan, dan undangan peserta baru tidak dikirim. HR tidak melihat alasan internal Keuangan.
+
+#### US-1926 Pengaturan pajak dan nomor faktur pajak (T1, harga; CR-057)
+
+Sebagai Keuangan, saya ingin mengatur status PKP dan perlakuan PPN per jenis biaya serta mencatat nomor faktur pajak klinik, agar PPN di ringkasan dan invoice sesuai pengaturan yang berlaku.
+Rujukan: BR-142, AB-81, PB-21, ADR-036 butir 4 `[USER]` P8 (KEPUTUSAN-1619) · Audit: E-14, E-08
+
+- AC1. Given Keuangan mengubah status PKP dan NPWP klinik atau Ruang Sehat, atau perlakuan PPN per jenis biaya (layanan klinik per jenis layanan, biaya platform, biaya layanan pembayaran), When disimpan, Then nilai berlaku-mulai (segera atau tanggal mendatang, tanpa tanggal lampau) dan E-14 tercatat dengan nilai lama dan baru; NPWP di audit hanya 4 digit terakhir.
+- AC2. Given HR mengonfirmasi pesanan, When harga dikunci, Then perlakuan, status PKP, dasar, dan nominal PPN per pihak dikunci dari pengaturan yang berlaku saat itu; perubahan pengaturan sesudahnya tidak mengubah pesanan maupun invoicenya (AB-81).
+- AC3. (negatif) Given pengaturan klinik, Ruang Sehat, atau jenis biaya belum lengkap, When ringkasan atau konfirmasi diminta, Then ditolak `3122` tanpa efek (US-1906 AC1f).
+- AC4. Given invoice Lunas dan klinik sudah menerbitkan faktur pajaknya di luar aplikasi, When tim Keuangan Ruang Sehat mencatat nomor faktur pajak klinik di Back Office, Then nomor tampil di invoice (layar HR dan unduhan), pencatatan tercatat E-08, dan koreksinya berupa baris pembalik; aplikasi tidak menerbitkan faktur pajak DJP `[USER]` P8, Q4 = A (KEPUTUSAN-1619, KEPUTUSAN-1637). Input oleh admin klinik lewat portal rekanan tidak tersedia di rilis ini (US-1929).
+- AC5. (negatif) Given invoice belum Lunas, When nomor faktur dicatat, Then ditolak `3005` tanpa efek. Given akun tanpa sub-peran Keuangan (termasuk admin klinik di portal rekanan dan HR), When mengubah pengaturan atau mencatat nomor faktur, Then ditolak 403 dan tercatat.
+
+#### US-1927 Tarif biaya layanan pembayaran korporat (T1, uang; CR-057)
+
+Sebagai Keuangan, saya ingin mengatur tarif biaya layanan pembayaran per metode untuk korporat, agar biaya yang tampil ke HR dan potongan MDR QRIS bagian klinik sesuai tarif.
+Rujukan: BR-044, AB-12, AB-22, ADR-015 butir 8, ADR-036 butir 5 `[USER]` P4, Q1 = B (KEPUTUSAN-1619, KEPUTUSAN-1622) · Audit: E-14
+
+- AC1. Given Keuangan menyimpan tarif berlaku-mulai per metode untuk segmen korporat, When disimpan, Then tarif dipakai untuk percobaan baru, percobaan yang sudah dibuat tetap memakai biaya terkuncinya, dan E-14 tercatat.
+- AC2. (negatif) Given tarif QRIS segmen korporat diisi dengan pembebanan ke pembayar, When disimpan, Then ditolak `1001`; QRIS hanya dapat dibebankan ke bagian klinik `[SRC-24]`.
+- AC3. (negatif) Given metode tanpa tarif berlaku untuk segmen korporat, When HR membuka daftar metode, Then metode itu tidak ditawarkan.
+- AC4. Given tarif QRIS berlaku, When HR membayar dengan QRIS, Then HR membayar total invoice tanpa biaya tambahan dan bagian klinik dikurangi MDR menurut tarif itu (AB-22).
+
+#### US-1928 Bukti pembayaran dan bea meterai (Could; CR-057)
+
+Sebagai HR, saya ingin mengunduh bukti pembayaran invoice yang sudah Lunas, agar perusahaan punya dokumen penerimaan.
+Rujukan: BR-142, ADR-036 (konteks regulasi) `[SRC-1950]` · Audit: E-12
+
+- AC1. Given invoice Lunas, When HR mengunduh bukti pembayaran, Then berkas hanya berisi data perusahaannya dan E-12 tercatat. Penerbit bukti (klinik atau Ruang Sehat), isinya, dan perlakuan bea meterai untuk nominal di atas Rp5.000.000 `[TIDAK DIKETAHUI]` (konsultan pajak, PT-73); story ditahan sampai dijawab.
+- AC2. (negatif, isolasi) Given HR perusahaan lain, When membuka bukti dengan ID invoice, Then 404 tanpa efek.
+
+#### US-1929 Input nomor faktur pajak oleh admin klinik (Could, rilis berikutnya; CR-057)
+
+Sebagai admin klinik, saya ingin mencatat sendiri nomor faktur pajak atas invoice korporat klinik saya di portal rekanan, agar Keuangan Ruang Sehat tidak perlu memasukkannya.
+Rujukan: BR-142, US-1926 AC4, ADR-036 butir 4 `[USER]` Q4 = A (KEPUTUSAN-1637) · Audit: E-08
+
+- AC1. Given invoice Lunas yang penerbitnya klinik admin itu, When admin klinik mencatat nomor faktur pajak di portal rekanan, Then nomor tampil di invoice dengan pola yang sama dengan US-1926 AC4 (append-only, koreksi lewat pembalik).
+- AC2. (negatif, isolasi) Given invoice klinik lain, When admin klinik mencoba mencatat atau melihatnya, Then 404 tanpa efek.
+- Catatan: tidak dikerjakan di rilis pertama `[USER]` Q4 = A; dirinci ulang saat masuk rencana rilis berikutnya.
 
 ## 6. Kebutuhan non-fungsional (NFR)
 
@@ -2511,7 +2633,7 @@ Usulan ini mengisi detail produk yang belum diputuskan user. **Seluruhnya disetu
 | UP | Usulan | Alasan |
 | --- | --- | --- |
 | UP-79 | Formulir pendaftaran perusahaan: nama badan usaha, NIB, NPWP, alamat kantor, telepon kantor; data HR: nama, jabatan, email, password (ditambah bukti kewenangan, PT-79) | Data minimal untuk verifikasi |
-| UP-80 | Status pesanan korporat: Menunggu pembayaran, Lunas–menunggu jadwal, Terjadwal, Selesai, Dibatalkan; status invoice: Terbit, Lunas, Lewat jatuh tempo, Dibatalkan | Turunan BR-142; transisi lengkap setelah PT-63 |
+| UP-80 | Status pesanan korporat: Menunggu pembayaran, Lunas–menunggu jadwal, Terjadwal, Selesai, Dibatalkan; status invoice: Terbit, Lunas, Lewat jatuh tempo, Dibatalkan. **CR-057:** ditambah status pesanan "Ditutup manual" (dari Lunas–menunggu jadwal atau Terjadwal, oleh Keuangan dengan orang kedua, US-1925 AC5–AC9) `[USER]` Q5 = A (KEPUTUSAN-1638) | Turunan BR-142; transisi lengkap setelah PT-63 |
 | UP-81 | Harga dikunci saat konfirmasi pesanan (AB-81) | Tanpa payment gateway, titik "pembayaran dibuat" AB-17 tidak ada |
 | UP-82 | Impor dua langkah: pratinjau validasi, lalu impor baris valid setelah HR mengonfirmasi | Data rusak tidak tersimpan tanpa sepengetahuan HR |
 | UP-83 | Syarat keamanan: undangan hanya dapat diterima akun pasien yang email terverifikasinya sama dengan email undangan | Mencegah tautan yang diteruskan atau disadap menautkan peserta ke akun lain (KOR-12) |
@@ -2562,7 +2684,7 @@ Pemilik dan tenggat adalah usulan penyusun yang dimintakan persetujuan di gate.
 | L-18 (CR-021) | Persetujuan berbagi ringkasan (US-1913, US-1914); klasifikasi keikutsertaan dan kehadiran (§3.1, US-1912); benturan BR-143 dengan pelaporan hasil pemeriksaan tenaga kerja `[SRC-441]` | Menunggu tim legal |
 | L-19 (CR-021) | Vaksinasi massal dan layanan on-site (US-1905 isi katalog) | Menunggu tim legal; sebelum katalog berisi layanan nyata |
 | L-20 (CR-021) | PSE situs dan member area; teks kebijakan privasi situs (US-1801 AC4) dan persetujuan HR (US-1901 AC1) | Menunggu tim legal |
-| L-21 (CR-021) | Invoice B2B tanpa payment gateway dan arah dana (US-1909, US-1910, AB-82, pengecualian AB-13) | Menunggu tim legal; sebelum penagihan korporat (Fase 3) |
+| L-21 (CR-021, diubah CR-057) | Sisa setelah CR-057: kuasa penerbitan invoice atas nama klinik, keterbukaan harga klinik dan margin kepada perusahaan, dana klinik yang mendarat di rekening PT. Arunika karena split gagal (US-1909, US-1921, US-1925, AB-13, AB-82); L-12 diperluas ke korporat (US-1921, US-1927) | Menunggu tim legal; sebelum penagihan korporat aktif di production (G-25) |
 
 ### 12.4 Ketergantungan lain
 
@@ -2583,7 +2705,7 @@ Rincian dan opsi di `docs/cr/CR-021-analisis.md` §13.1.
 
 | # | Pertanyaan | Story | Pemilik | Tenggat |
 | --- | --- | --- | --- | --- |
-| PT-59 | Arah dana invoice B2B (K-02; menunggu L-21) | US-1909, US-1910 | User + CEO + legal | Sebelum penagihan (Fase 3) |
+| PT-59 | **Terjawab (CR-057):** dana invoice korporat dibagi payment gateway, bagian klinik langsung ke rekening klinik, margin ke Ruang Sehat `[USER]` P1 (KEPUTUSAN-1610, ADR-036). Sisa legal di L-21 | US-1909, US-1921 | — | Selesai |
 | PT-60 | **Terjawab:** peserta memakai aplikasi pasien `[USER] C21-P4` (K-01 opsi a) | — | — | Selesai |
 | PT-61 | **Terjawab:** harga paket lewat integrasi `[USER] C21-P4` (K-04 opsi a) | — | — | Selesai |
 | PT-62 | Besaran margin korporat, satuan harga, peserta minimum | US-1905, US-1906 | CEO | Sebelum Fase 3 |
@@ -2597,13 +2719,16 @@ Rincian dan opsi di `docs/cr/CR-021-analisis.md` §13.1.
 | PT-70 | Isi company profile, rekanan yang boleh tampil, formulir kontak, domain | US-1801 | User | Sebelum UAT |
 | PT-71 | Data peserta tak tertaut, hasil untuk peserta tak tertaut, satu email di beberapa perusahaan, kategori retensi | US-1908, US-1915 | User + legal | Sebelum Fase 3 |
 | PT-72 | **Terjawab:** NIB terdaftar ditolak `[USER] C21-P4` (US-1901 AC7). Cabang perusahaan masih terbuka | US-1901 | User | — |
-| PT-73 | Faktur dan pemotongan pajak invoice B2B | US-1909 | CEO | Sebelum Fase 3 |
+| PT-73 | Faktur dan pemotongan pajak invoice B2B. **Terjawab sebagian (CR-057):** pengaturan pajak dapat diisi Keuangan dan aplikasi tidak menerbitkan faktur pajak DJP `[USER]` P8 (KEPUTUSAN-1619). Terbuka untuk konsultan pajak: format invoice atas nama klinik (penomoran, tanda tangan, satu dokumen memuat jasa dua pihak), PPN atas margin dan biaya metode, status PPN jasa pelayanan kesehatan medis per jenis layanan, bea meterai bukti lunas | US-1909, US-1926, US-1928 | CEO + konsultan pajak | Sebelum penagihan korporat aktif di production (G-25) |
 | PT-74 | Area on-site rekanan; rekanan pengguna RME dan pesanan korporat (BR-126) | US-1906, US-1917 | User | Sebelum Fase 3 |
 | PT-75 | **Terjawab:** K-05 dan K-10 sesuai tafsiran `[USER] C21-P4` | — | — | Selesai |
 | PT-76 | Kanal hak subjek data peserta tak tertaut dan teks pemberitahuan undangan | US-1908 | User + legal | G-26 |
 | PT-77 | Peserta di bawah batas usia anak | US-1907 AC13 | User + legal | Sebelum Fase 3 |
 | PT-78 | Konfirmasi tanggal lahir saat menerima undangan (belum diputuskan; kontrol tambahan KOR-12) | US-1908 AC4a | User | Sebelum Fase 3 |
 | PT-79 | **Terjawab:** bukti kewenangan pendaftar wajib `[USER] C21-P4`; bentuk bukti dikonfirmasi user | US-1901, US-1902 | User | Sebelum F1-T101 |
+| PT-80 | **Terjawab (CR-057):** nomor faktur pajak klinik dimasukkan tim Keuangan Ruang Sehat di Back Office pada rilis pertama; input admin klinik lewat portal rekanan menyusul (US-1929, Could) `[USER]` Q4 = A Telegram 2026-12-09 12:23 UTC (KEPUTUSAN-1637) | US-1926 AC4, US-1929 | — | Selesai |
+| PT-81 | (CR-057) Bolehkah Keuangan menutup status pesanan yang diselesaikan manual sesudah bayar, dengan alasan dan persetujuan orang kedua? **Terjawab** `[USER]` Q5 = A Telegram 2026-12-09 12:34 UTC (KEPUTUSAN-1638): boleh, status baru "Ditutup manual", wajib alasan, disetujui orang kedua yang bukan pengaju, tercatat audit, tanpa refund di sistem | US-1925 AC5–AC9 | User | Terjawab |
+| PT-82 | (CR-057) Perjanjian klinik: kuasa penerbitan invoice atas nama klinik, harga klinik terlihat oleh perusahaan, potongan MDR QRIS dari bagian klinik, dokumen kepemilikan rekening settlement, penanggung kasus khusus. **Kedudukan terjawab** `[USER]` Q6 = B Telegram 2026-12-09 12:36 UTC (KEPUTUSAN-1640): perjanjian yang ditandatangani menjadi prasyarat production, pengembangan dan demo jalan terus. Isi klausul tetap `[TIDAK DIKETAHUI]` sampai disusun legal; bahan: `docs/cr057-butir-perjanjian-klinik.md` | US-1909, US-1921, US-1923, US-1925 | Legal | Sebelum penagihan korporat aktif di production (G-25) |
 
 ## 13. Keterlacakan
 
@@ -2620,6 +2745,7 @@ Pemetaan lengkap BR → story ada di `docs/traceability.md`. Setiap story di PRD
 | 1.3 | 2026-11-19 | **CR-021.** (1) EP-18 Situs web (US-1801, US-1802) dan EP-19 Layanan korporat (US-1901–US-1917) dengan AC termasuk negatif isolasi antar-perusahaan, akses HR tanpa persetujuan, kanal turunan, unggahan rusak/ganda, transfer ganda. (2) §3.12 AB-80–AB-87; PB-23–PB-25; E-18; UP-79–UP-87 disetujui. (3) §1.1 komponen situs dan member area; §1.2 peran HR, peserta, Verifikator untuk perusahaan; §2.1 S-20, S-21; §2.2 Won't (vaksinasi korporat vs CR-015, web peserta, agregat, harga lewat portal). (4) §3.1 matriks CR-021 (keikutsertaan dan kehadiran perlu konfirmasi legal, diperlakukan sensitif); AB-13 pengecualian korporat bila dua tagihan; AB-17, AB-20 catatan. (5) NFR-PERF-04, NFR-SEC-02, NFR-SEC-04, NFR-SEC-06, NFR-SEC-08, NFR-COMP-03. (6) US-1101 juga kanal situs dan dibangun di Fase 1. (7) §8.1 entitas, §12.3 L-16–L-21, §12.6 PT-59–PT-79 | `[USER] C21-P0–P4` (`docs/cr/CR-021-wawancara.md`); `docs/cr/CR-021-analisis.md` v0.3; ADR-027, ADR-028 (Diterima), ADR-029 (Diusulkan); review `docs/review/CR-021-security.md`, `docs/review/CR-021-kepatuhan.md`; fact-check `docs/fact-check/CR-021.md` |
 | 1.2 final (koreksi orkestrator) | 2026-11-18 | US-201 AC8 baru: Verifikator tidak dapat memutuskan pengajuan identitas akunnya sendiri (klarifikasi T-19 butir d, usulan default UP-76, PT-56). US-207 AC5: pemula reset MFA pasien hanya Layanan Pelanggan (review keamanan B-01) | `[USER]` checkpoint-2 butir 7 (delegasi); `docs/review/checkpoint-2-security.md` |
 | 1.4 | 2026-11-20 | CR-024: istilah "markup" diganti "margin" di seluruh PRD (AB-10, AB-11, AB-13, AB-17, AB-80, PB-11, US-809, dan lainnya); definisi ditambahkan di AB-10. Hanya istilah, rumus tetap | `[USER]` Telegram (CR-024) |
+| 1.5 draf | 2026-12-09 | **CR-057.** (1) AB-12 varian korporat (QRIS tanpa biaya bagi HR, MDR dipotong dari bagian klinik); AB-13 pengecualian korporat diganti (ringkasan konfirmasi dan invoice merinci harga klinik dan margin, katalog satu angka); AB-17, AB-20, AB-21, AB-22, AB-80, AB-81 (PPN per pihak), AB-82 (diganti: bayar lewat payment gateway dari menu Tagihan), AB-83. (2) PB-26 masa berlaku instruksi, PB-27 batas nominal per metode. (3) Story baru US-1921–US-1928 dan US-1929 (Could, rilis berikutnya); US-1905 AC2, US-1906 AC1, AC1f, AC2, US-1909 (narasi, AC1, AC7, AC8, AC9 baru), US-1910 dinonaktifkan untuk korporat (Won't), US-1911 AC1 dan AC4, US-1920 AC10. (4) §12.3 L-21; §12.6 PT-59 terjawab, PT-73 terjawab sebagian, PT-80 terjawab (Q4 = A), PT-81 terjawab (Q5 = A: status pesanan "Ditutup manual", UP-80, US-1925 AC5–AC9), PT-82 baru, kedudukannya terjawab (Q6 = B: perjanjian ditandatangani = prasyarat production) | `[USER]` Telegram 2026-12-09 P1–P8, Q1 = B, Q2 = A, Q3 = A, Q4 = A, Q5 = A, Q6 = B (KEPUTUSAN-1610, KEPUTUSAN-1619, KEPUTUSAN-1622–1624, KEPUTUSAN-1637, KEPUTUSAN-1638, KEPUTUSAN-1640); ADR-036; BRD v1.6 draf |
 | 1.3 (koreksi) | 2026-11-20 | US-103 AC3: hitungan gagal kembali nol setelah login berhasil atau 12 jam tanpa kegagalan (perilaku Keycloak), bukan saat masa kunci berakhir | `[USER]` Telegram "K"; review keamanan F1-T31 |
 | 1.4 (koreksi) | 2026-11-30 | US-103 AC6: isian password lama digantikan autentikasi ulang wajib (password saat ini + TOTP atau kode pemulihan) sebelum formulir password baru; mekanisme Keycloak realm `pasien`/`admin` tercatat (F1-T76). Story tidak ditulis ulang | `[USER]` Telegram 2026-11-30 10:53 "A"; KEPUTUSAN-585, KEPUTUSAN-630 |
 | 1.4 (koreksi) | 2026-12-07 | US-105 AC4f (pemberitahuan ke email lama sebelum perubahan, alamat baru tersamar; merevisi KEPUTUSAN-200) dan AC4g (masa tenang 72 jam pemulihan nomor WhatsApp lewat email sesudah ubah email) ditambahkan. Story tidak ditulis ulang | `[USER]` Telegram 2026-12-07 15:49 UTC "A"; review keamanan T1 F1-T57 |

@@ -3,6 +3,7 @@
 Status: Diterima (2026-11-19, `[USER]` Telegram "1S3 2Y 3Y 4aV 4bY4cT"; review keamanan dan kepatuhan CR-021 LULUS DENGAN CATATAN; fact-check menyusul)
 Merevisi bila diterima: ADR-012 butir 1 dan butir 2, ADR-013 butir 3 (wadah data), ADR-018 (jenis berkas)
 Tanggal: 2026-11-19
+Catatan 2026-12-09 (CR-057, ADR-036 butir 12): harness isolasi butir 1 mencakup endpoint pembayaran invoice korporat (daftar metode dan biaya, buat percobaan, status percobaan, URL instruksi DOKU), dan tabel `b2b_payment_*` membawa `corporate_client_id` dengan FK komposit ke invoice (tanpa RLS, konsisten dengan butir 1).
 
 ## Konteks
 

@@ -2,6 +2,7 @@
 
 Status: Diterima (gate Tahap 4, 2026-11-18 `[USER] T4-G5`)
 Tanggal: 2026-11-18
+Catatan 2026-12-09 (CR-057, ADR-036 butir 7): event keluar "Pesanan terbayar" (butir 2) juga dikirim untuk pesanan korporat yang invoicenya Lunas lewat payment gateway, ditulis ke outbox di transaksi pelunasan yang sama, sebelum penjadwalan (US-1911 AC4). Isi minimal: pesanan, paket, lokasi, jumlah peserta ditagih, dan status lunas; data peserta yang diteruskan ke rekanan mengikuti US-1917 (PT-74, L-17). Bentuk payload ditetapkan saat story dirinci; prinsip kontrak dan versi butir 1 tetap berlaku.
 
 ## Konteks
 

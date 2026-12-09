@@ -4,6 +4,7 @@ Status: Diterima (gate Tahap 4, 2026-11-18 `[USER] T4-G5`)
 Tanggal: 2026-11-18
 Revisi 2026-11-20 (CR-024): istilah "markup" diganti "margin" (hanya istilah, keputusan tidak berubah). **Definisi: margin = persentase dari harga rekanan (bukan dari harga jual); harga ke pasien = harga rekanan × (1 + margin%) [CR-024].**
 Revisi 2026-12-01 (EN-24, KEPUTUSAN-669, `[USER]` Telegram 09:46 "A"): tabel parameter tarif pajak (`tax_rate`) **tanpa nilai** diizinkan sebelum sisa PT-28 terjawab. Kolom pajak di tabel transaksi (termasuk harga terkunci, data dictionary A8) dan akun jurnal pajak tetap tidak ditambahkan sampai ketentuannya jelas. Tarif, jenis pajak, pembulatan, dan dasar perhitungan tetap `[TIDAK DIKETAHUI]`.
+Revisi 2026-12-09 (CR-057, ADR-036): pesanan korporat **kembali memakai payment gateway** (DOKU Checkout dengan split settlement ke rekening klinik), sehingga pengecualian korporat ADR-029 butir 5 dicabut untuk pesanan korporat baru. Butir 2, 5, 8, dan 9 berlaku untuk korporat dengan tabel sendiri berawalan `b2b_` (ADR-036 butir 6). Butir 8 diberi segmen tarif `corporate`: biaya metode non-QRIS dibebankan ke HR, QRIS Rp0 bagi HR dan MDR-nya dipotong dari bagian klinik `[USER]` Q1 = B `[KEPUTUSAN-1622]`. Akun jurnal ditambah untuk korporat: kliring dana korporat di payment gateway, bagian rekanan per klinik, pendapatan margin korporat, pemulihan biaya metode, PPN bagian Ruang Sehat; tanpa jurnal saat invoice terbit (ADR-036 butir 10). Butir 6 (refund) tidak berlaku untuk korporat di rilis ini `[USER]` P6.
 
 ## Konteks
 
