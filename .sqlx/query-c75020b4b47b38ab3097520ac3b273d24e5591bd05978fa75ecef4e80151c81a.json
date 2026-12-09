@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT dedupe_key AS \"dedupe_key!\", payload AS \"payload!\" FROM app.job\n           WHERE job_type = 'notification_corporate_email'\n             AND dedupe_key LIKE 'notification_corporate_email:corporate_office_contact_changed:%'\n             AND payload ->> 'corporate_client_id' = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "dedupe_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job",
+            "name": "dedupe_key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "payload!",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "job",
+            "name": "payload"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "c75020b4b47b38ab3097520ac3b273d24e5591bd05978fa75ecef4e80151c81a"
+}

@@ -61,15 +61,18 @@ pub enum CorporateNotificationEvent {
     LegalChangeRejected,
     /// Super Admin HR ditetapkan Verifikator dari Back Office (CR-054 P2 Bagian B, Q3).
     SuperAdminAssigned,
+    /// Alamat/telepon kantor diubah Super Admin HR (CR-054 P2 Bagian A, KEPUTUSAN-1618, TD-605).
+    OfficeContactChanged,
 }
 
 impl CorporateNotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::InvoiceIssued,
         Self::LegalChangeApproved,
         Self::LegalChangeRejected,
         Self::SuperAdminAssigned,
+        Self::OfficeContactChanged,
     ];
 
     /// Kode tetap di payload dan kunci deduplikasi.
@@ -79,6 +82,7 @@ impl CorporateNotificationEvent {
             Self::LegalChangeApproved => "corporate_legal_change_approved",
             Self::LegalChangeRejected => "corporate_legal_change_rejected",
             Self::SuperAdminAssigned => "corporate_super_admin_assigned",
+            Self::OfficeContactChanged => "corporate_office_contact_changed",
         }
     }
 
@@ -94,6 +98,7 @@ impl CorporateNotificationEvent {
             Self::LegalChangeApproved => catalog::corporate_legal_change_decision(true),
             Self::LegalChangeRejected => catalog::corporate_legal_change_decision(false),
             Self::SuperAdminAssigned => catalog::corporate_super_admin_assigned(),
+            Self::OfficeContactChanged => catalog::corporate_office_contact_changed(),
         }
     }
 }
@@ -114,6 +119,10 @@ mod tests {
         assert_eq!(
             CorporateNotificationEvent::InvoiceIssued.template(),
             catalog::corporate_invoice_issued()
+        );
+        assert_eq!(
+            CorporateNotificationEvent::OfficeContactChanged.template(),
+            catalog::corporate_office_contact_changed()
         );
         assert_ne!(JOB_CORPORATE_EMAIL, JOB_EMAIL);
     }

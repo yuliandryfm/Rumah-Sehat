@@ -401,6 +401,7 @@ fn company_data_emails_never_mention_tax_or_business_numbers() {
         catalog::corporate_legal_change_decision(true),
         catalog::corporate_legal_change_decision(false),
         catalog::corporate_super_admin_assigned(),
+        catalog::corporate_office_contact_changed(),
     ] {
         let r = render(&n, &Recipient::anonymous(), &branding());
         let hay = format!("{} {} {}", n.subject(), r.text, r.html).to_lowercase();
@@ -409,4 +410,24 @@ fn company_data_emails_never_mention_tax_or_business_numbers() {
         }
         assert_eq!(n.button_label(), catalog::CORPORATE_BUTTON_LABEL);
     }
+}
+
+// trace: CR-054 P2 Bagian A (KEPUTUSAN-1618, TD-605: email ubah kontak kantor ke semua HR aktif tanpa alamat, telepon,
+// nama perusahaan, NIB, NPWP; arahan ke Layanan Pelanggan bila bukan perubahan sah)
+#[test]
+fn office_contact_email_is_static_and_points_to_customer_service() {
+    let n = catalog::corporate_office_contact_changed();
+    assert!(catalog::all().contains(&n));
+    let r = render(&n, &Recipient::anonymous(), &branding());
+    let hay = format!("{} {} {}", n.subject(), r.text, r.html).to_lowercase();
+    assert!(hay.contains("super admin"));
+    assert!(hay.contains("layanan pelanggan"));
+    assert!(hay.contains("bukan perubahan yang sah"));
+    // Tanpa nilai kontak atau identitas perusahaan: tidak ada angka (telepon), penanda alamat, atau nama badan usaha.
+    let plain = format!("{} {}", n.subject(), r.text).to_lowercase();
+    assert!(!plain.chars().any(|c| c.is_ascii_digit()));
+    for banned in ["jl.", "jalan ", "pt ", "cv ", "npwp", "nib"] {
+        assert!(!plain.contains(banned), "{banned}");
+    }
+    assert_eq!(n.button_label(), catalog::CORPORATE_BUTTON_LABEL);
 }

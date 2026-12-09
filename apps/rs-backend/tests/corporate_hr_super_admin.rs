@@ -8,7 +8,9 @@
 //! peran sama `422`; HR biasa `403` `2003` untuk ubah peran dan ubah kontak; keanggotaan perusahaan lain `404` `3001`;
 //! dua Super Admin saling menurunkan bersamaan menyisakan tepat satu Super Admin; ubah alamat/telepon kantor oleh Super
 //! Admin (baris `corporate_client_contact_change`, E-10 `corporate_client_contact_changed` tanpa NIB/NPWP/email),
-//! perusahaan belum Aktif `403`, isian kosong/sama/tak dikenal `422`.
+//! perusahaan belum Aktif `403`, isian kosong/sama/tak dikenal `422`; email ubah kontak ke semua HR aktif perusahaan
+//! (KEPUTUSAN-1618, TD-605), tidak ke HR belum aktif/nonaktif atau perusahaan lain, tidak saat ditolak atau tanpa
+//! perubahan.
 //!
 //! Isolasi lintas perusahaan untuk kedua endpoint juga dijalankan harness `corporate_isolation.rs`; undangan "jadikan
 //! Super Admin" di `corporate_hr_invite.rs`; penolakan J3 setelah ubah telepon di `corporate_access_recovery_staff.rs`.
@@ -89,15 +91,20 @@ struct Hr {
 }
 
 async fn insert_member(pool: &PgPool, client_id: Uuid, role: &str) -> Hr {
+    insert_member_with_status(pool, client_id, role, "active").await
+}
+
+async fn insert_member_with_status(pool: &PgPool, client_id: Uuid, role: &str, status: &str) -> Hr {
     let account_id = new_id();
     let subject = format!("hr-{}", random_hex(8));
     let email = format!("{subject}@example.com");
     sqlx::query!(
         "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
-         VALUES ($1, 'corporate_admin', 'korporat', $2, $3, 'active', now())",
+         VALUES ($1, 'corporate_admin', 'korporat', $2, $3, $4, now())",
         account_id,
         subject,
         email,
+        status,
     )
     .execute(pool)
     .await
@@ -262,6 +269,31 @@ impl World {
         .map(|r| (r.previous_office_address, r.previous_office_phone, r.created_by))
         .collect()
     }
+}
+
+/// Job email ubah kontak kantor perusahaan `client`: (ID baris perubahan dari kunci dedupe, ID akun penerima, payload
+/// utuh), urut akun. Satu job per HR aktif per perubahan (KEPUTUSAN-1618).
+async fn contact_mail_jobs(pool: &PgPool, client: Uuid) -> Vec<(String, String, Value)> {
+    let mut rows: Vec<(String, String, Value)> = sqlx::query!(
+        r#"SELECT dedupe_key AS "dedupe_key!", payload AS "payload!" FROM app.job
+           WHERE job_type = 'notification_corporate_email'
+             AND dedupe_key LIKE 'notification_corporate_email:corporate_office_contact_changed:%'
+             AND payload ->> 'corporate_client_id' = $1"#,
+        client.to_string(),
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|r| {
+        let parts: Vec<&str> = r.dedupe_key.split(':').collect();
+        assert_eq!(parts.len(), 4, "{}", r.dedupe_key);
+        assert_eq!(parts[3], r.payload["account_id"].as_str().unwrap());
+        (parts[2].to_string(), parts[3].to_string(), r.payload)
+    })
+    .collect();
+    rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    rows
 }
 
 fn code(r: &Resp) -> String {
@@ -677,5 +709,100 @@ async fn contact_change_is_rejected_for_regular_hr_unverified_company_and_invali
     );
     assert!(w.contact_changes(client).await.is_empty());
     assert!(w.contact_changes(pending).await.is_empty());
+    assert!(
+        contact_mail_jobs(&w.app, client).await.is_empty(),
+        "penolakan tanpa email"
+    );
+    assert!(contact_mail_jobs(&w.app, pending).await.is_empty());
     common::assert_gagal("PATCH", "/v1/corporate/company-profile/contact");
+}
+
+// trace: CR-054 P2 Bagian A (KEPUTUSAN-1618, TD-605: ubah alamat/telepon kantor mengirim email ke semua HR aktif
+// perusahaan termasuk pengubah, di transaksi yang sama; HR belum aktif/nonaktif dan perusahaan lain tidak; tanpa
+// perubahan tidak ada email; job hanya memuat kode kejadian dan ID)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn office_contact_change_emails_every_active_hr_of_the_company_only() {
+    let w = world().await;
+    let (client, nib, npwp) = insert_client(&w.app, "active").await;
+    let a = admin(&w.app, client).await;
+    let b = regular(&w.app, client).await;
+    let pending = insert_member_with_status(&w.app, client, "hr", "pending_activation").await;
+    let inactive = insert_member_with_status(&w.app, client, "hr", "inactive").await;
+    let (other, _, _) = insert_client(&w.app, "active").await;
+    let o = admin(&w.app, other).await;
+
+    let r = w
+        .patch_contact(
+            &a,
+            &json!({ "office_address": "Jl. Notifikasi No. 7, Jakarta", "office_phone": "0215550123" }),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let changes: Vec<String> = sqlx::query_scalar!(
+        "SELECT id FROM app.corporate_client_contact_change WHERE corporate_client_id = $1 ORDER BY created_at, id",
+        client
+    )
+    .fetch_all(&w.app)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|id| id.to_string())
+    .collect();
+    assert_eq!(changes.len(), 1);
+    let mut expected = vec![a.account_id.to_string(), b.account_id.to_string()];
+    expected.sort();
+    let jobs = contact_mail_jobs(&w.app, client).await;
+    assert_eq!(
+        jobs.iter().map(|j| j.1.clone()).collect::<Vec<_>>(),
+        expected,
+        "semua HR aktif termasuk pengubah; belum aktif/nonaktif tidak"
+    );
+    for (subject, account, payload) in &jobs {
+        assert_eq!(subject, &changes[0], "dedupe per baris perubahan");
+        assert_ne!(account, &pending.account_id.to_string());
+        assert_ne!(account, &inactive.account_id.to_string());
+        assert_eq!(
+            payload,
+            &json!({
+                "event": "corporate_office_contact_changed",
+                "account_id": account,
+                "corporate_client_id": client.to_string(),
+            })
+        );
+        let raw = payload.to_string();
+        for leak in ["Notifikasi", "0215550123", nib.as_str(), npwp.as_str(), "@"] {
+            assert!(!raw.contains(leak), "{leak}");
+        }
+    }
+    assert!(
+        contact_mail_jobs(&w.app, other).await.is_empty(),
+        "perusahaan lain"
+    );
+    assert!(
+        !jobs.iter().any(|j| j.1 == o.account_id.to_string()),
+        "HR perusahaan lain"
+    );
+
+    // Tanpa perubahan (isian sama dengan data tersimpan): 422, tanpa baris dan tanpa email baru.
+    let r = w
+        .patch_contact(&a, &json!({ "office_phone": "0215550123" }))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(contact_mail_jobs(&w.app, client).await.len(), 2);
+
+    // Perubahan berikutnya (oleh Super Admin lain pun sama) = kejadian baru, email baru ke semua HR aktif.
+    let r = w
+        .patch_contact(&a, &json!({ "office_phone": "0215550124" }))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let jobs = contact_mail_jobs(&w.app, client).await;
+    assert_eq!(jobs.len(), 4);
+    assert_eq!(
+        jobs.iter()
+            .map(|j| j.0.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        2,
+        "satu set job per perubahan"
+    );
 }

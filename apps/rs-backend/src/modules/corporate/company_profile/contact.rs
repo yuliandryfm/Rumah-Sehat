@@ -12,12 +12,17 @@
 //!   sama dengan `UPDATE` (penjaga KEPUTUSAN-930 diperluas: aturan J3 pemulihan akses membaca tabel ini), dan E-10
 //!   `corporate_client_contact_changed` dengan nilai sebelum/sesudah teks menurut [`CONTACT_POLICY`] (pola KEPUTUSAN-416;
 //!   pustaka audit menyamarkan deret angka 4 digit atau lebih). Penolakan aturan tercatat E-10 hasil gagal.
+//! - **Email** (keputusan pemilik KEPUTUSAN-1618, TD-605): di transaksi yang sama, email templat statis
+//!   `corporate_office_contact_changed` ke semua HR aktif perusahaan termasuk pengubah (`notification::enqueue_corporate`,
+//!   dedupe per baris `corporate_client_contact_change` dan akun). Tanpa perubahan (isian sama) ditolak `422` sebelum
+//!   ada baris maupun email; kegagalan menjadwalkan membatalkan seluruh perubahan.
 //! - **Invoice**: invoice yang sudah terbit menyalin alamat saat terbit (KEPUTUSAN-1323), jadi tidak berubah; invoice
 //!   berikutnya memakai data baru.
 
 use super::repo;
 use crate::modules::corporate::admin_create::{ADDRESS_MAX, PHONE_MAX, field, text};
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::notification::api::{CorporateNotificationEvent, enqueue_corporate};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
@@ -257,10 +262,11 @@ pub(super) async fn change_contact(
                 // Tidak mungkin di bawah kunci baris (status sudah diperiksa); batalkan seluruhnya.
                 return Err(Work::Corporate(CorporateError::Database));
             }
+            let change_id = new_id();
             repo::insert_contact_change(
                 conn,
                 &repo::NewContactChange {
-                    id: new_id(),
+                    id: change_id,
                     created_by: actor,
                     corporate_client_id: client,
                     previous_office_address: prev_address.as_deref(),
@@ -269,6 +275,19 @@ pub(super) async fn change_contact(
                 },
             )
             .await?;
+            // KEPUTUSAN-1618: semua HR aktif, termasuk pengubah; subjek dedupe = baris perubahan (per kejadian).
+            let job_clock = foundation::FixedClock::new(now);
+            enqueue_corporate(
+                &mut *conn,
+                CorporateNotificationEvent::OfficeContactChanged,
+                client,
+                change_id,
+                &job_clock,
+            )
+            .await
+            .map_err(|_| {
+                Work::Corporate(CorporateError::Internal("contact_change_notification"))
+            })?;
             let mut event =
                 base_event(&tx_scope, &tx_ctx, Outcome::success()).map_err(Work::Corporate)?;
             if let Some(old) = &prev_address {

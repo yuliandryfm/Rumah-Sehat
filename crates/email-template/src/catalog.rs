@@ -74,6 +74,19 @@ pub fn corporate_super_admin_assigned() -> Notification {
     )
 }
 
+/// Alamat dan/atau telepon kantor perusahaan diubah Super Admin HR (CR-054 P2 Bagian A, TD-605; keputusan pemilik
+/// KEPUTUSAN-1618: email ke semua HR aktif, termasuk pengubah, karena telepon kantor dipakai aturan J3 pemulihan akses).
+/// Kalimat tidak memuat alamat, telepon, nama perusahaan, NIB, NPWP, atau nama pengubah; data terbaru dibaca di Profil
+/// perusahaan member area. Teks DRAF netral; wajib diganti teks yang disetujui user sebelum production (TD-420).
+pub fn corporate_office_contact_changed() -> Notification {
+    Notification::with_button(
+        "Kontak kantor perusahaan Anda diubah",
+        "Kontak kantor perusahaan diubah",
+        "Alamat atau telepon kantor perusahaan Anda di Ruang Sehat telah diubah oleh Super Admin HR. Data terbaru dapat dilihat di Profil perusahaan pada member area korporat Ruang Sehat. Bila ini bukan perubahan yang sah, segera hubungi Layanan Pelanggan Ruang Sehat.",
+        CORPORATE_BUTTON_LABEL,
+    )
+}
+
 /// Seluruh templat katalog (untuk test lintas templat).
 pub fn all() -> Vec<Notification> {
     vec![
@@ -83,5 +96,6 @@ pub fn all() -> Vec<Notification> {
         corporate_legal_change_decision(true),
         corporate_legal_change_decision(false),
         corporate_super_admin_assigned(),
+        corporate_office_contact_changed(),
     ]
 }
