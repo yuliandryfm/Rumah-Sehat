@@ -40,7 +40,7 @@ export const KOLOM_BERKAS: readonly { readonly nama: string; readonly wajib: str
   { nama: "nama", wajib: "Wajib", ket: "Nama lengkap karyawan." },
   { nama: "email", wajib: "Email atau nomor HP", ket: "Salah satu dari email atau nomor HP wajib diisi." },
   { nama: "nomor_hp", wajib: "Email atau nomor HP", ket: "Contoh 081234567890 atau +6281234567890." },
-  { nama: "tanggal_lahir", wajib: "Wajib", ket: "Format TTTT-BB-HH, contoh 1990-05-17." },
+  { nama: "tanggal_lahir", wajib: "Wajib", ket: "Format TTTT-BB-HH, contoh 1990-05-17. Di Excel boleh berupa sel tanggal." },
   { nama: "nomor_induk_karyawan", wajib: "Opsional", ket: "Nomor induk dari sistem HR Anda." },
 ];
 
@@ -110,13 +110,19 @@ export function teksBeda(fields: readonly string[]): string | null {
   return `Berbeda dari data tersimpan (${nama.join(", ")}); data tersimpan tidak diubah`;
 }
 
-/** Pemeriksaan berkas di browser sebelum dikirim (bukan kontrol keamanan: server memeriksa ulang). */
+/** Jenis media XLSX yang dikirim ke API (jenis sebenarnya tetap diperiksa server dari isi berkas). */
+export const JENIS_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+/** Pemeriksaan berkas di browser sebelum dikirim (bukan kontrol keamanan: server memeriksa ulang dari isi). */
 export function periksaBerkas(berkas: { readonly name: string; readonly size: number }): string | null {
   const nama = berkas.name.toLowerCase();
-  if (nama.endsWith(".xlsx") || nama.endsWith(".xls")) {
-    return "Berkas Excel belum didukung. Di Excel, pilih Simpan Sebagai lalu \"CSV UTF-8 (dipisahkan koma)\".";
+  if (nama.endsWith(".xls")) {
+    return "Format Excel lama (.xls) tidak didukung. Di Excel, pilih Simpan Sebagai lalu \"Buku Kerja Excel (.xlsx)\".";
   }
-  if (!nama.endsWith(".csv")) return "Pilih berkas berakhiran .csv.";
+  if (nama.endsWith(".xlsm") || nama.endsWith(".xlsb")) {
+    return "Berkas Excel bermakro atau biner tidak didukung. Di Excel, pilih Simpan Sebagai lalu \"Buku Kerja Excel (.xlsx)\".";
+  }
+  if (!nama.endsWith(".csv") && !nama.endsWith(".xlsx")) return "Pilih berkas berakhiran .xlsx atau .csv.";
   if (berkas.size === 0) return "Berkas kosong. Isi data peserta di templat lalu pilih lagi.";
   if (berkas.size > UKURAN_BERKAS_MAKS) return "Berkas lebih dari 2 MB. Bagi menjadi beberapa berkas berisi paling banyak 2.000 peserta.";
   return null;

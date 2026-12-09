@@ -17,6 +17,7 @@ import {
 } from "../../lib/impor/klien.ts";
 import {
   BARIS_MAKS,
+  JENIS_XLSX,
   KOLOM_BERKAS,
   LABEL_STATUS,
   NADA_STATUS,
@@ -55,7 +56,7 @@ interface Pratinjau {
 }
 
 /**
- * Impor peserta dari berkas CSV (CR-051 P5, US-1907; KR-30-KR-32 disesuaikan ke daftar peserta perusahaan, KEPUTUSAN-1431).
+ * Impor peserta dari berkas Excel (.xlsx) atau CSV (CR-051 P5, US-1907; KR-30-KR-32 disesuaikan ke daftar peserta perusahaan, KEPUTUSAN-1431).
  * Tiga langkah: pilih berkas (templat, grup tujuan opsional) → periksa hasil per baris (ringkasan baru/sudah terdaftar/
  * perlu diperbaiki/ganda, galat per baris tanpa isi sel) → selesai. Pratinjau tidak menyimpan apa pun; konfirmasi
  * mengirim ulang berkas yang sama bersama `preview_version`. Data berubah sejak pratinjau (`3132`) memuat pratinjau baru
@@ -116,7 +117,7 @@ export function ImporPeserta({ csrfToken, klien, klienGrup, arahkan, buatId = uu
     if (sibuk) return;
     setPeringatan(null);
     if (berkas === null) {
-      setGalatBerkas(galatBerkas ?? "Pilih berkas CSV berisi data peserta.");
+      setGalatBerkas(galatBerkas ?? "Pilih berkas Excel (.xlsx) atau CSV berisi data peserta.");
       return;
     }
     setSibuk(true);
@@ -173,7 +174,7 @@ export function ImporPeserta({ csrfToken, klien, klienGrup, arahkan, buatId = uu
   };
 
   const DESKRIPSI = [
-    "Tambahkan banyak karyawan sekaligus dari berkas CSV. Tidak ada data yang tersimpan sebelum Anda mengonfirmasi.",
+    "Tambahkan banyak karyawan sekaligus dari berkas Excel (.xlsx) atau CSV. Tidak ada data yang tersimpan sebelum Anda mengonfirmasi.",
     "Periksa hasil per baris. Hanya baris yang benar yang diimpor; peserta yang sudah terdaftar tidak digandakan.",
     "Peserta yang diimpor sudah ada di daftar peserta dan dapat dipilih untuk pesanan.",
   ] as const;
@@ -341,8 +342,8 @@ function LangkahBerkas({ berkas, galatBerkas, ditolakServer, grupId, semuaGrup, 
           <div>
             <p className="kp-impor__urutan-judul">Isi data karyawan</p>
             <p className="kp-catatan">
-              Satu baris untuk satu karyawan, paling banyak {angka(BARIS_MAKS)} baris. Di Excel, simpan dengan{" "}
-              <strong>Simpan Sebagai → CSV UTF-8 (dipisahkan koma)</strong>.
+              Satu baris untuk satu karyawan, paling banyak {angka(BARIS_MAKS)} baris. Data dibaca dari lembar pertama. Di Excel,
+              simpan sebagai <strong>Buku Kerja Excel (.xlsx)</strong> atau <strong>CSV UTF-8</strong>.
             </p>
           </div>
         </li>
@@ -350,7 +351,7 @@ function LangkahBerkas({ berkas, galatBerkas, ditolakServer, grupId, semuaGrup, 
           <span className="kp-impor__nomor" aria-hidden="true">3</span>
           <div className="kp-impor__unggah">
             <label className="kp-impor__urutan-judul" htmlFor={idBerkas}>
-              Pilih berkas CSV
+              Pilih berkas Excel atau CSV
             </label>
             <div
               className="kp-impor__zona"
@@ -372,7 +373,7 @@ function LangkahBerkas({ berkas, galatBerkas, ditolakServer, grupId, semuaGrup, 
                 <div className="kp-impor__zona-teks">
                   <p className="kp-impor__zona-judul">Tarik berkas ke sini, atau</p>
                   <p className="kp-catatan" id={idBantu}>
-                    Berkas .csv, paling besar 2 MB
+                    Berkas .xlsx atau .csv, paling besar 2 MB
                   </p>
                 </div>
               ) : (
@@ -388,7 +389,7 @@ function LangkahBerkas({ berkas, galatBerkas, ditolakServer, grupId, semuaGrup, 
                 id={idBerkas}
                 className="kp-impor__input"
                 type="file"
-                accept=".csv,text/csv"
+                accept={`.xlsx,.csv,text/csv,${JENIS_XLSX}`}
                 disabled={nonaktif}
                 aria-invalid={galatBerkas === null ? undefined : true}
                 aria-describedby={galatBerkas === null ? idBantu : `${idGalat} ${idBantu}`}
@@ -468,8 +469,8 @@ function PanduanKolom() {
         ))}
       </dl>
       <p className="kp-kecil kp-impor__catatan-kolom">
-        Urutan kolom bebas. Kolom lain, termasuk NIK, diabaikan dan tidak disimpan. Pemisah koma atau titik koma
-        sama-sama diterima.
+        Urutan kolom bebas. Kolom lain, termasuk NIK, diabaikan dan tidak disimpan. Untuk CSV, pemisah koma atau titik
+        koma sama-sama diterima.
       </p>
     </aside>
   );

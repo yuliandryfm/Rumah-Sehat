@@ -1,5 +1,6 @@
 import { RC, bacaData, bacaGalat, type KorporatComponents } from "@rs/api-client";
 import { BASIS_BFF, galat, type Gagal, type OpsiKlien } from "../hr/klien.ts";
+import { JENIS_XLSX } from "./model.ts";
 
 type S = KorporatComponents["schemas"];
 
@@ -34,7 +35,7 @@ const PESAN_KODE: Record<string, string> = {
 const PESAN_STATUS: Record<number, string> = {
   404: "Grup tujuan tidak ditemukan atau sudah dihapus. Pilih grup lain atau impor tanpa grup.",
   413: "Berkas lebih dari 2 MB. Bagi menjadi beberapa berkas berisi paling banyak 2.000 peserta.",
-  415: "Berkas harus CSV. Berkas Excel belum didukung: di Excel, pilih Simpan Sebagai lalu \"CSV UTF-8 (dipisahkan koma)\".",
+  415: "Format berkas tidak didukung. Gunakan Buku Kerja Excel (.xlsx) tanpa password, atau CSV UTF-8. Berkas .xls lama, .xlsb, dan .ods tidak diterima.",
   422: "Berkas tidak dapat diproses. Periksa berkas lalu coba lagi.",
 };
 
@@ -56,7 +57,17 @@ export interface KlienImpor {
 }
 
 /**
- * Klien dari browser lewat BFF. Badan = berkas CSV apa adanya (`Content-Type: text/csv`), parameter di query; token
+ * Jenis media dari isi berkas, bukan nama: tanda tangan ZIP (`PK\x03\x04`) = XLSX, selain itu CSV. Server tetap
+ * menentukan jenis dari isi; label ini hanya gerbang jenis media API.
+ */
+export async function jenisMedia(berkas: Blob): Promise<string> {
+  const awal = new Uint8Array(await berkas.slice(0, 4).arrayBuffer());
+  const zip = awal.length === 4 && awal[0] === 0x50 && awal[1] === 0x4b && awal[2] === 0x03 && awal[3] === 0x04;
+  return zip ? JENIS_XLSX : "text/csv; charset=utf-8";
+}
+
+/**
+ * Klien dari browser lewat BFF. Badan = berkas CSV atau XLSX apa adanya (`Content-Type` dari [`jenisMedia`]), parameter di query; token
  * CSRF sesi di `X-CSRF-Token`; `cache: "no-store"`. Berkas tidak pernah disimpan di `localStorage`/`sessionStorage`.
  */
 export function buatKlienImpor(csrfToken: string, opsi: OpsiKlien = {}): KlienImpor {
@@ -67,9 +78,10 @@ export function buatKlienImpor(csrfToken: string, opsi: OpsiKlien = {}): KlienIm
     let r: Response;
     let badan: unknown;
     try {
+      const jenis = await jenisMedia(berkas);
       r = await ambil(`${basis}${path}${q === "" ? "" : `?${q}`}`, {
         method: "POST",
-        headers: { "content-type": "text/csv; charset=utf-8", "x-csrf-token": csrfToken, accept: "application/json" },
+        headers: { "content-type": jenis, "x-csrf-token": csrfToken, accept: "application/json" },
         body: berkas,
         cache: "no-store",
         credentials: "same-origin",

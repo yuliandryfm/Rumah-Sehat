@@ -9,8 +9,10 @@
 //! - Semua nilai yang belum diputuskan diberikan pemanggil dan TIDAK punya bawaan: batas (PB-23
 //!   `[TIDAK DIKETAHUI]`), nama header, format tanggal, pemisah, batas umur (KEPUTUSAN-721).
 //! - Galat dan `Debug` hanya memuat nomor baris, nomor kolom, field, dan kode alasan; tidak pernah isi sel (AC12).
-//! - Seluruh berkas ditolak bila rusak, melebihi batas, atau header tidak dikenali (AC3). XLSX dikenali dari isi
-//!   dan ditolak eksplisit (KEPUTUSAN-720).
+//! - Seluruh berkas ditolak bila rusak, melebihi batas, atau header tidak dikenali (AC3). Jenis berkas dikenali dari
+//!   isi: ZIP = XLSX (lembar pertama, dibaca calamine setelah arsip diperiksa dengan [`ArchiveLimits`], AC11), wadah
+//!   OLE (XLS lama atau XLSX terkunci password) ditolak, selain itu CSV UTF-8. Baris XLSX melewati validasi yang sama
+//!   dengan CSV; nomor baris XLSX = nomor baris lembar.
 //! - Spasi putih (termasuk tab, CR, LF) di tepi nama dibuang; karakter kontrol di dalam nama menolak baris
 //!   (KEPUTUSAN-774). Sesudah itu berlaku aturan nama pasien US-105 AC1a (KEPUTUSAN-775): awalan `=`, `+`, `@`
 //!   menolak baris; awalan tanda hubung diterima sebagai teks dan dinetralkan saat ekspor lewat
@@ -30,6 +32,7 @@ mod entry;
 mod fields;
 mod parse;
 mod scan;
+mod xlsx;
 
 pub use entry::{EMPLOYEE_NUMBER_MAX_CHARS, Entry, EntryInput, employee_number, validate_entry};
 pub use parse::parse;
@@ -49,8 +52,37 @@ pub struct Limits {
     pub max_rows: NonZeroUsize,
     /// Jumlah kolom per baris, termasuk yang dibuang.
     pub max_columns: NonZeroUsize,
-    /// Panjang satu sel (byte UTF-8 di berkas; kutip yang digandakan dihitung dua).
+    /// Panjang satu sel (CSV: byte UTF-8 di berkas, kutip yang digandakan dihitung dua; XLSX: byte UTF-8 teks sel).
     pub max_cell_bytes: NonZeroUsize,
+    /// Batas arsip XLSX, diperiksa sebelum isi diurai (AC11).
+    pub archive: ArchiveLimits,
+}
+
+/// Batas arsip ZIP berkas XLSX (US-1907 AC11); diisi pemanggil, tanpa `Default`.
+#[derive(Debug, Clone, Copy)]
+pub struct ArchiveLimits {
+    /// Jumlah entri di direktori pusat ZIP.
+    pub max_entries: NonZeroUsize,
+    /// Total byte setelah semua entri diurai (zip bomb); dihitung dari hasil urai nyata, bukan klaim header.
+    pub max_unpacked_bytes: NonZeroUsize,
+    /// Rasio byte terurai per byte terkompresi, per entri dan untuk seluruh arsip terhadap ukuran berkas; hanya bila
+    /// terurai 64 KiB atau lebih.
+    pub max_ratio: NonZeroUsize,
+    /// Byte terurai satu entri (termasuk lembar), selain dua bagian di bawah.
+    pub max_entry_bytes: NonZeroUsize,
+    /// Byte terurai `sharedStrings.xml` (dimuat utuh ke memori saat buku kerja dibuka).
+    pub max_shared_strings_bytes: NonZeroUsize,
+    /// Byte terurai `styles.xml`.
+    pub max_styles_bytes: NonZeroUsize,
+    /// Nilai atribut terpanjang di `styles.xml` (kode format angka, nama font, dan lainnya).
+    pub max_style_attribute_bytes: NonZeroUsize,
+    /// Jumlah paling banyak setiap jenis rekaman gaya: `xf`, `numFmt`, `font`, `fill`, `border`.
+    pub max_style_records: NonZeroUsize,
+    /// Perkiraan atas byte yang disalin calamine untuk gaya: `jumlah xf x (bentang font + fill + border terpanjang +
+    /// atribut terpanjang)`.
+    pub max_style_copy_bytes: NonZeroUsize,
+    /// Total byte teks sel yang disimpan dari lembar (teks bersama dapat dirujuk banyak sel).
+    pub max_cell_text_bytes: NonZeroUsize,
 }
 
 /// Nama header yang diterima per field; dicocokkan setelah spasi tepi dibuang, tanpa membedakan huruf besar ASCII.
@@ -198,8 +230,8 @@ pub enum Outcome {
 /// Satu baris data.
 #[derive(Debug)]
 pub struct Row {
-    /// Nomor record di berkas (bukan baris fisik: sel berkutip dapat memuat baris baru), header = 1, record kosong
-    /// ikut dihitung.
+    /// CSV: nomor record di berkas (bukan baris fisik: sel berkutip dapat memuat baris baru), header = 1, record
+    /// kosong ikut dihitung. XLSX: nomor baris lembar (header = baris 1).
     pub number: usize,
     pub outcome: Outcome,
 }
@@ -230,9 +262,19 @@ pub enum FileError {
     InvalidRules,
     TooLarge,
     Empty,
-    /// Arsip ZIP (XLSX, XLSM, atau lain): belum didukung (KEPUTUSAN-720).
-    XlsxNotSupported,
-    /// Wadah OLE.
+    /// ZIP atau XLSX rusak, atau isi lembar tidak wajar (posisi sel ganda atau mundur, tanpa lembar).
+    XlsxMalformed,
+    /// ZIP yang bukan buku kerja XLSX (XLSB, ODS, dokumen Office lain), entri terenkripsi, atau metode kompresi selain
+    /// stored/deflate.
+    XlsxUnsupported,
+    /// Buku kerja bermakro (XLSM, XLTM, XLAM, atau `vbaProject.bin`).
+    XlsxMacro,
+    /// Melebihi [`ArchiveLimits`]: jumlah entri, byte terurai (total, per entri, teks bersama, gaya), rasio kompresi,
+    /// entri tumpang, batas gaya, atau total teks sel.
+    ArchiveLimit,
+    /// Bagian XML memuat DTD atau deklarasi entitas.
+    XmlDtd,
+    /// Wadah OLE: XLS lama, atau XLSX terkunci password (dienkripsi di dalam wadah OLE).
     OleContainer,
     /// Bukan UTF-8.
     InvalidEncoding,
@@ -264,7 +306,11 @@ impl FileError {
             Self::InvalidRules => "invalid_rules",
             Self::TooLarge => "too_large",
             Self::Empty => "empty",
-            Self::XlsxNotSupported => "xlsx_not_supported",
+            Self::XlsxMalformed => "xlsx_malformed",
+            Self::XlsxUnsupported => "xlsx_unsupported",
+            Self::XlsxMacro => "xlsx_macro",
+            Self::ArchiveLimit => "archive_limit",
+            Self::XmlDtd => "xml_dtd",
             Self::OleContainer => "ole_container",
             Self::InvalidEncoding => "invalid_encoding",
             Self::NulByte => "nul_byte",

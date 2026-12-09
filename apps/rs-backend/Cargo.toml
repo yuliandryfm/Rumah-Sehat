@@ -84,6 +84,8 @@ time = { version = "=0.3.55", default-features = false, features = ["std", "macr
 # produksi kelak memasang ledger-store di [dependencies] TANPA fitur itu.
 ledger = { path = "../../crates/ledger" }
 ledger-store = { path = "../../crates/ledger-store", features = ["testing"] }
+# Membangun buku kerja XLSX uji impor peserta (US-1907); versi dan fitur sama dengan crates/participant-import.
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 
 # Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
 [lints]

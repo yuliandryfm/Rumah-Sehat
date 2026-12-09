@@ -1,6 +1,7 @@
 //! Pemeriksaan berkas, pengenalan header, validasi baris, dan duplikat dalam berkas.
 
 use crate::scan::Scanner;
+use crate::xlsx;
 use crate::{
     Counts, Field, FileError, Issue, Limits, NikPolicy, Outcome, ParsedUpload, Participant,
     ParticipantNik, Reason, Row, Rules, fields,
@@ -34,34 +35,57 @@ struct Seen {
     employee_number: HashMap<String, usize>,
 }
 
-/// Mengurai dan memvalidasi satu berkas (US-1907 AC3, AC4, AC5 dalam berkas, AC6, AC10, AC12).
+/// Mengurai dan memvalidasi satu berkas CSV atau XLSX (US-1907 AC3, AC4, AC5 dalam berkas, AC6, AC10, AC11, AC12).
 pub fn parse(bytes: &[u8], limits: &Limits, rules: &Rules<'_>) -> Result<ParsedUpload, FileError> {
     if !rules_ok(rules) {
         return Err(FileError::InvalidRules);
     }
-    let text = checked_text(bytes, limits)?;
+    if bytes.len() > limits.max_bytes.get() {
+        return Err(FileError::TooLarge);
+    }
+    if xlsx::is_zip(bytes) {
+        let sheet = xlsx::read(bytes, limits, rules.date_format)?;
+        let columns = recognize(&sheet.header, rules)?;
+        let mut rows = sheet.rows.into_iter();
+        return collect(columns, limits, rules, |cells| {
+            Ok(rows.next().map(|(number, row)| {
+                *cells = row;
+                number
+            }))
+        });
+    }
+    let text = checked_text(bytes)?;
     let (mut scanner, columns) = open(text, limits, rules)?;
+    collect(columns, limits, rules, |cells| {
+        Ok(scanner.read(cells)?.then_some(scanner.row))
+    })
+}
+
+/// Memvalidasi setiap baris data dari `next` (mengisi sel, mengembalikan nomor baris; `None` = habis).
+fn collect<'a>(
+    columns: Columns,
+    limits: &Limits,
+    rules: &Rules<'_>,
+    mut next: impl FnMut(&mut Vec<Cow<'a, str>>) -> Result<Option<usize>, FileError>,
+) -> Result<ParsedUpload, FileError> {
     let mut seen = Seen::default();
     let mut cells = Vec::new();
     let mut rows = Vec::new();
     let mut counts = Counts::default();
-    while scanner.read(&mut cells)? {
+    while let Some(number) = next(&mut cells)? {
         if cells.iter().all(|c| fields::blank(c)) {
             continue;
         }
         if rows.len() >= limits.max_rows.get() {
             return Err(FileError::TooManyRows);
         }
-        let outcome = validate(&cells, &columns, rules, &mut seen, scanner.row)?;
+        let outcome = validate(&cells, &columns, rules, &mut seen, number)?;
         match outcome {
             Outcome::Valid(_) => counts.valid += 1,
             Outcome::Invalid(_) => counts.invalid += 1,
             Outcome::Duplicate(_) => counts.duplicate += 1,
         }
-        rows.push(Row {
-            number: scanner.row,
-            outcome,
-        });
+        rows.push(Row { number, outcome });
     }
     if rows.is_empty() {
         return Err(FileError::NoRows);
@@ -106,15 +130,9 @@ fn rules_ok(rules: &Rules<'_>) -> bool {
     all.len() == total && !has_empty && !rules.delimiters.is_empty()
 }
 
-/// Ukuran diperiksa sebelum isi; jenis ditentukan dari isi, bukan ekstensi (ADR-028 butir 6).
-fn checked_text<'a>(bytes: &'a [u8], limits: &Limits) -> Result<&'a str, FileError> {
-    if bytes.len() > limits.max_bytes.get() {
-        return Err(FileError::TooLarge);
-    }
-    let zip: [&[u8]; 3] = [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"];
-    if zip.iter().any(|m| bytes.starts_with(m)) {
-        return Err(FileError::XlsxNotSupported);
-    }
+/// Teks CSV. Ukuran sudah diperiksa dan ZIP sudah dipisahkan; jenis ditentukan dari isi, bukan ekstensi (ADR-028
+/// butir 6).
+fn checked_text(bytes: &[u8]) -> Result<&str, FileError> {
     if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
         return Err(FileError::OleContainer);
     }

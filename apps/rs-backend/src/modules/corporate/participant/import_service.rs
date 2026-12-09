@@ -38,17 +38,21 @@ use super::service::{
 };
 use crate::modules::corporate::billing::domain::wib_date;
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::platform::api::FileError as PlatformFileError;
 use audit::{
     AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule, ObjectPolicy, ObjectRef,
     Outcome, Value, in_audited_tx,
 };
 use authz::CorporateScope;
+use axum::body::Bytes;
 use envelope::FieldError;
 use foundation::{Clock, Uuid, new_id};
-use participant_import::FileError;
+use participant_import::{FileError, ParsedUpload};
 use sqlx::PgPool;
 use std::collections::HashSet;
-use time::OffsetDateTime;
+use std::time::Duration;
+use time::{Date, OffsetDateTime};
+use tokio::sync::Semaphore;
 
 /// Pola rute (security log).
 pub(super) const PREVIEW_ROUTE: &str = "/v1/corporate/participant-import-previews";
@@ -106,11 +110,12 @@ fn group_param(raw: Option<&str>) -> Result<Option<Uuid>, FieldError> {
     .transpose()
 }
 
-/// Galat seluruh berkas (AC3) tanpa isi: terlalu besar `413`, XLSX/OLE `415`, sisanya `422` per isian `file`.
+/// Galat seluruh berkas (AC3, AC11) tanpa isi: terlalu besar `413`; XLS lama atau XLSX terkunci password (wadah OLE)
+/// dan ZIP yang bukan buku kerja XLSX `415`; sisanya `422` per isian `file`.
 fn file_error(e: FileError) -> CorporateError {
     let msg: String = match e {
         FileError::TooLarge => return CorporateError::PayloadTooLarge,
-        FileError::XlsxNotSupported | FileError::OleContainer => {
+        FileError::OleContainer | FileError::XlsxUnsupported => {
             return CorporateError::UnsupportedMediaType;
         }
         FileError::InvalidRules | FileError::NikIndex => {
@@ -118,12 +123,16 @@ fn file_error(e: FileError) -> CorporateError {
         }
         FileError::Empty | FileError::NoRows => "Berkas tidak berisi baris peserta".into(),
         FileError::InvalidEncoding => {
-            "Berkas harus berupa teks CSV UTF-8. Di Excel, simpan sebagai \"CSV UTF-8\"".into()
+            "Berkas harus berupa teks CSV UTF-8 atau Excel .xlsx. Di Excel, simpan sebagai \"CSV UTF-8\" atau \"Buku Kerja Excel\"".into()
         }
         FileError::NulByte => "Berkas bukan teks CSV".into(),
         FileError::Malformed { row } => {
             format!("Berkas rusak di baris {row}: tanda kutip atau akhir baris tidak sah")
         }
+        FileError::XlsxMalformed => "Berkas Excel rusak atau tidak dapat dibaca. Simpan ulang sebagai Buku Kerja Excel (.xlsx)".into(),
+        FileError::XlsxMacro => "Berkas Excel bermakro tidak diterima. Simpan sebagai Buku Kerja Excel (.xlsx) tanpa makro".into(),
+        FileError::ArchiveLimit => "Isi berkas Excel terlalu besar setelah dibuka, atau formatnya terlalu banyak. Salin data peserta ke buku kerja baru (tempel nilai saja), atau simpan sebagai CSV".into(),
+        FileError::XmlDtd => "Berkas Excel memuat bagian yang tidak diizinkan. Salin data peserta ke buku kerja baru".into(),
         FileError::CellTooLong { row } => {
             format!("Ada sel lebih dari 1.024 byte di baris {row}")
         }
@@ -139,20 +148,54 @@ fn file_error(e: FileError) -> CorporateError {
     CorporateError::Validation(vec![FieldError::new("file", e.code(), msg)])
 }
 
+/// Penguraian berkas impor yang boleh berjalan bersamaan per proses (TD-143, review keamanan US-1907): puncak memori
+/// satu penguraian XLSX dibatasi batas arsip (32 MiB terurai ditambah salinan calamine), jadi dua slot menahan
+/// puncak gabungan. Menunggu slot paling lama [`PARSE_QUEUE_WAIT`]; lebih dari itu `503` `9003`.
+const PARSE_SLOTS: usize = 2;
+const PARSE_QUEUE_WAIT: Duration = Duration::from_secs(5);
+/// Batas waktu tunggu hasil penguraian. Thread blocking tidak dapat dihentikan dari luar: bila lewat, permintaan
+/// dijawab `503` `9003` dan slot tetap dipegang thread itu sampai selesai, sehingga penguraian yang macet tidak
+/// menambah beban baru.
+const PARSE_TIMEOUT: Duration = Duration::from_secs(20);
+static PARSE_PERMITS: Semaphore = Semaphore::const_new(PARSE_SLOTS);
+
+/// Mengurai berkas CSV atau XLSX di thread blocking dengan slot dan batas waktu (XLSX: dekompresi dan XML sampai batas
+/// arsip), supaya runtime async tidak tertahan. Batas memori per penguraian di tingkat OS belum ada (TD-143).
+async fn parse_file(bytes: &Bytes, today_wib: Date) -> Result<ParsedUpload, CorporateError> {
+    let busy = || CorporateError::File(PlatformFileError::Busy);
+    let permit = match tokio::time::timeout(PARSE_QUEUE_WAIT, PARSE_PERMITS.acquire()).await {
+        Ok(Ok(p)) => p,
+        Ok(Err(_)) => return Err(CorporateError::Internal("participant_import_permit")),
+        Err(_) => {
+            tracing::warn!("participant_import_queue_timeout");
+            return Err(busy());
+        }
+    };
+    let bytes = bytes.clone();
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        participant_import::parse(&bytes, &import_limits(), &import_rules(today_wib))
+    });
+    match tokio::time::timeout(PARSE_TIMEOUT, task).await {
+        Ok(joined) => joined
+            .map_err(|_| CorporateError::Internal("participant_import_task"))?
+            .map_err(file_error),
+        Err(_) => {
+            tracing::warn!("participant_import_parse_timeout");
+            Err(busy())
+        }
+    }
+}
+
 /// Mengurai berkas dan mencocokkan dengan peserta tersimpan (di luar transaksi; pratinjau).
 async fn build(
     pool: &PgPool,
     clock: &dyn Clock,
     client_id: Uuid,
     group_id: Option<Uuid>,
-    bytes: &[u8],
+    bytes: &Bytes,
 ) -> Result<ImportPlan, CorporateError> {
-    let parsed = participant_import::parse(
-        bytes,
-        &import_limits(),
-        &import_rules(wib_date(clock.now())),
-    )
-    .map_err(file_error)?;
+    let parsed = parse_file(bytes, wib_date(clock.now())).await?;
     let keys = import_domain::keys(&parsed);
     let stored = repo::matching(pool, client_id, &keys).await.map_err(db)?;
     let members: HashSet<Uuid> = match group_id {
@@ -207,7 +250,7 @@ pub(super) async fn preview(
     clock: &dyn Clock,
     scope: &CorporateScope,
     raw_group_id: Option<&str>,
-    bytes: &[u8],
+    bytes: &Bytes,
 ) -> Result<Preview, CorporateError> {
     require_active(scope)?;
     let group_id = checked_group(pool, scope, PREVIEW_ROUTE, raw_group_id).await?;
@@ -340,7 +383,7 @@ pub(super) async fn confirm(
     clock: &dyn Clock,
     scope: &CorporateScope,
     input: &ConfirmInput<'_>,
-    bytes: &[u8],
+    bytes: &Bytes,
 ) -> Result<ConfirmOutcome, CorporateError> {
     require_active(scope)?;
     let mut errors = Vec::new();
@@ -368,12 +411,7 @@ pub(super) async fn confirm(
     }
     let group_id = checked_group(pool, scope, CONFIRM_ROUTE, input.participant_group_id).await?;
     // Urai di luar transaksi (tanpa I/O); pencocokan diulang di transaksi dengan kunci.
-    let parsed = participant_import::parse(
-        bytes,
-        &import_limits(),
-        &import_rules(wib_date(clock.now())),
-    )
-    .map_err(file_error)?;
+    let parsed = parse_file(bytes, wib_date(clock.now())).await?;
     let keys = import_domain::keys(&parsed);
     let ip = client_ip(scope, CONFIRM_ROUTE)?;
     let tx_actor = actor(scope)?;

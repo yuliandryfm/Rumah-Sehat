@@ -6,7 +6,7 @@ import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { Grup, HalamanApi, KlienGrup } from "../../lib/grup/klien.ts";
 import { buatKlienImpor, galatImpor, type KlienImpor, type PratinjauImpor } from "../../lib/impor/klien.ts";
-import { TEMPLAT_CSV, periksaBerkas, teksBeda, teksGalatBaris, unduhTemplat } from "../../lib/impor/model.ts";
+import { JENIS_XLSX, TEMPLAT_CSV, periksaBerkas, teksBeda, teksGalatBaris, unduhTemplat } from "../../lib/impor/model.ts";
 import { ImporPeserta } from "./ImporPeserta.tsx";
 
 beforeAll(() => {
@@ -119,7 +119,7 @@ const pratinjau = (o: Partial<PratinjauImpor> = {}): PratinjauImpor => ({
 const berkasCsv = (isi = "nama,email\r\nBudi,b@contoh.co.id\r\n", nama = "peserta.csv") => new File([isi], nama, { type: "text/csv" });
 
 function pilih(f: File) {
-  fireEvent.change(screen.getByLabelText("Pilih berkas CSV"), { target: { files: [f] } });
+  fireEvent.change(screen.getByLabelText("Pilih berkas Excel atau CSV"), { target: { files: [f] } });
 }
 
 describe("klien impor (BFF)", () => {
@@ -160,6 +160,20 @@ describe("klien impor (BFF)", () => {
     expect([q.get("participant_import_id"), q.get("preview_version"), q.get("participant_group_id")]).toEqual([ID1, VERSI, GID]);
   });
 
+  test("berkas XLSX dikirim dengan jenis media XLSX dari isi berkas (tanda tangan ZIP), bukan dari nama", async () => {
+    const jenis: (string | null)[] = [];
+    const fetchUji = vi.fn((input: string, init?: RequestInit) => {
+      jenis.push(new Request(new URL(input, "https://korporat.contoh.invalid"), init).headers.get("content-type"));
+      return Promise.resolve(new Response(JSON.stringify({ metadata: { rc: "0000", message: "Berhasil" }, data: pratinjau() }), { status: 200 }));
+    });
+    const k = buatKlienImpor("c", { fetch: fetchUji as unknown as typeof fetch });
+    const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+    await k.pratinjau(new File([zip], "peserta.csv"), null);
+    await k.pratinjau(new File(["nama\r\n"], "peserta.xlsx"), null);
+    await k.pratinjau(new File(["PK"], "pendek.xlsx"), null);
+    expect(jenis).toEqual([JENIS_XLSX, "text/csv; charset=utf-8", "text/csv; charset=utf-8"]);
+  });
+
   test("negatif: galat berkas 422 memakai pesan dan kode isian file; 3132/3006/404/413/415 dari kode; jaringan putus 503", async () => {
     const g = galatImpor(422, amplopGalat(RC.dataTidakValid, [{ field: "file", code: "malformed", message: "Berkas rusak di baris 7: tanda kutip atau akhir baris tidak sah" }]));
     expect([g.status, g.kodeBerkas, g.pesan]).toEqual([422, "malformed", "Berkas rusak di baris 7: tanda kutip atau akhir baris tidak sah"]);
@@ -167,7 +181,7 @@ describe("klien impor (BFF)", () => {
     expect(galatImpor(409, amplopGalat(RC.kunciIdempotensiDipakai)).pesan).toMatch(/sudah tercatat/);
     expect(galatImpor(404, amplopGalat(RC.tidakDitemukan)).pesan).toMatch(/Grup tujuan tidak ditemukan/);
     expect(galatImpor(413, amplopGalat("1005")).pesan).toMatch(/lebih dari 2 MB/);
-    expect(galatImpor(415, amplopGalat(RC.jenisBerkasTidakDidukung)).pesan).toMatch(/Excel belum didukung/);
+    expect(galatImpor(415, amplopGalat(RC.jenisBerkasTidakDidukung)).pesan).toMatch(/\.xls lama/);
     const putus = buatKlienImpor("c", { fetch: (() => Promise.reject(new TypeError("putus"))) as unknown as typeof fetch });
     const r = await putus.pratinjau(berkasCsv(), null);
     expect(r.ok ? 0 : r.status).toBe(503);
@@ -175,9 +189,13 @@ describe("klien impor (BFF)", () => {
 });
 
 describe("model impor", () => {
-  test("pemeriksaan berkas di browser: Excel, bukan CSV, kosong, lebih dari 2 MB", () => {
-    expect(periksaBerkas({ name: "Data.XLSX", size: 10 })).toMatch(/Excel belum didukung/);
-    expect(periksaBerkas({ name: "data.txt", size: 10 })).toMatch(/\.csv/);
+  test("pemeriksaan berkas di browser: XLSX dan CSV diterima; XLS lama, bermakro, jenis lain, kosong, lebih dari 2 MB ditolak", () => {
+    expect(periksaBerkas({ name: "Data.XLSX", size: 10 })).toBeNull();
+    expect(periksaBerkas({ name: "data.xls", size: 10 })).toMatch(/Excel lama/);
+    expect(periksaBerkas({ name: "data.XLSM", size: 10 })).toMatch(/bermakro/);
+    expect(periksaBerkas({ name: "data.xlsb", size: 10 })).toMatch(/bermakro atau biner/);
+    expect(periksaBerkas({ name: "data.txt", size: 10 })).toMatch(/\.xlsx atau \.csv/);
+    expect(periksaBerkas({ name: "data.xlsx", size: 2_097_153 })).toMatch(/2 MB/);
     expect(periksaBerkas({ name: "data.csv", size: 0 })).toMatch(/kosong/);
     expect(periksaBerkas({ name: "data.csv", size: 2_097_153 })).toMatch(/2 MB/);
     expect(periksaBerkas({ name: "data.csv", size: 2_097_152 })).toBeNull();
@@ -274,16 +292,16 @@ describe("ImporPeserta (US-1907)", () => {
     await screen.findByRole("heading", { name: "Pilih berkas peserta" });
   });
 
-  test("negatif: tanpa berkas atau berkas Excel tidak dikirim; galat berkas server ditampilkan di langkah 1", async () => {
+  test("negatif: tanpa berkas atau berkas Excel lama tidak dikirim; galat berkas server ditampilkan di langkah 1", async () => {
     const pratinjauFn = vi.fn<KlienImpor["pratinjau"]>(() =>
       Promise.resolve(galatImpor(422, amplopGalat(RC.dataTidakValid, [{ field: "file", code: "header_not_recognized", message: "Baris pertama harus berisi kolom nama. Pakai templat" }]))),
     );
     render(<ImporPeserta csrfToken="c" klien={{ pratinjau: pratinjauFn, konfirmasi: tidakDipakai }} klienGrup={klienGrup([])} />, dalamMain);
     fireEvent.click(screen.getByRole("button", { name: /Periksa berkas/ }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Pilih berkas CSV berisi data peserta.");
-    pilih(new File(["PK"], "peserta.xlsx"));
-    expect(screen.getByRole("alert").textContent).toMatch(/Excel belum didukung/);
-    expect(screen.getByLabelText("Pilih berkas CSV").getAttribute("aria-invalid")).toBe("true");
+    expect((await screen.findByRole("alert")).textContent).toBe("Pilih berkas Excel (.xlsx) atau CSV berisi data peserta.");
+    pilih(new File(["\xD0\xCF"], "peserta.xls"));
+    expect(screen.getByRole("alert").textContent).toMatch(/Excel lama/);
+    expect(screen.getByLabelText("Pilih berkas Excel atau CSV").getAttribute("aria-invalid")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: /Periksa berkas/ }));
     expect(pratinjauFn).not.toHaveBeenCalled();
     pilih(berkasCsv("kolom1\r\nx\r\n"));

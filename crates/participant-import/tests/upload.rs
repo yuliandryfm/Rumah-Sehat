@@ -29,6 +29,18 @@ fn limits() -> Limits {
         max_rows: n(5),
         max_columns: n(8),
         max_cell_bytes: n(100),
+        archive: ArchiveLimits {
+            max_entries: n(64),
+            max_unpacked_bytes: n(1_000_000),
+            max_ratio: n(100),
+            max_entry_bytes: n(1_000_000),
+            max_shared_strings_bytes: n(1_000_000),
+            max_styles_bytes: n(100_000),
+            max_style_attribute_bytes: n(255),
+            max_style_records: n(1_000),
+            max_style_copy_bytes: n(1_000_000),
+            max_cell_text_bytes: n(1_000_000),
+        },
     }
 }
 
@@ -426,8 +438,9 @@ fn unknown_columns_are_dropped_and_reported_by_position() {
 // trace: US-1907 AC3
 #[test]
 fn binary_containers_are_rejected_by_content() {
+    // ZIP dikenali dari isi lalu diperiksa sebagai XLSX: potongan tanda tangan saja = rusak.
     for zip in [&b"PK\x03\x04xx"[..], b"PK\x05\x06", b"PK\x07\x08"] {
-        assert_eq!(fail(zip), FileError::XlsxNotSupported);
+        assert_eq!(fail(zip), FileError::XlsxMalformed);
     }
     assert_eq!(
         fail(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1rest"),

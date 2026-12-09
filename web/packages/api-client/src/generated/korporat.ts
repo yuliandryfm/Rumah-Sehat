@@ -5827,9 +5827,10 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        /** @description Berkas CSV UTF-8 (boleh dengan BOM), pemisah koma atau titik koma, baris pertama header `nama`, `email`, `nomor_hp`, `tanggal_lahir` (`YYYY-MM-DD`), `nomor_induk_karyawan` (opsional). Paling banyak 2.000 baris dan 2.097.152 byte. */
+        /** @description Berkas CSV UTF-8 (boleh dengan BOM, pemisah koma atau titik koma) atau Excel .xlsx (lembar pertama; rumus dibaca sebagai nilai tersimpan; tanpa makro). Baris pertama header `nama`, `email`, `nomor_hp`, `tanggal_lahir` (`YYYY-MM-DD`, atau sel tanggal Excel), `nomor_induk_karyawan` (opsional). Paling banyak 2.000 baris dan 2.097.152 byte; jenis berkas dikenali dari isi. */
         requestBody: {
             content: {
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                 "text/csv": string;
             };
         };
@@ -5888,7 +5889,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan bukan `text/csv`, atau isi berkas berupa XLSX/ZIP atau dokumen Office lama (belum didukung). */
+            /** @description Badan bukan `text/csv` atau XLSX, atau isi berkas berupa dokumen Office lama (.xls), Excel terkunci password, atau ZIP yang bukan buku kerja XLSX (mis. .xlsb, .ods). */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -5897,7 +5898,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Parameter tidak valid, atau seluruh berkas ditolak (isian `file`: bukan UTF-8, rusak, header tidak dikenali, tanpa baris, lebih dari 2.000 baris). */
+            /** @description Parameter tidak valid, atau seluruh berkas ditolak (isian `file`: bukan UTF-8, rusak, Excel rusak atau bermakro, isi Excel terlalu besar setelah dibuka, DTD, header tidak dikenali, tanpa baris, lebih dari 2.000 baris). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5935,9 +5936,10 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        /** @description Berkas CSV yang sama persis dengan pratinjau. */
+        /** @description Berkas CSV atau XLSX yang sama persis dengan pratinjau. */
         requestBody: {
             content: {
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                 "text/csv": string;
             };
         };
@@ -6014,7 +6016,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan bukan `text/csv`, atau isi berkas berupa XLSX/ZIP atau dokumen Office lama (belum didukung). */
+            /** @description Badan bukan `text/csv` atau XLSX, atau isi berkas berupa dokumen Office lama (.xls), Excel terkunci password, atau ZIP yang bukan buku kerja XLSX (mis. .xlsb, .ods). */
             415: {
                 headers: {
                     [name: string]: unknown;

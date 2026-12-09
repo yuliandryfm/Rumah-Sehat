@@ -1,4 +1,4 @@
-// CR-051 P5: uji ujung ke ujung impor peserta CSV web korporat di peramban sungguhan, dari sisi HR (US-1907 slice 2;
+// CR-051 P5: uji ujung ke ujung impor peserta CSV dan XLSX web korporat di peramban sungguhan, dari sisi HR (US-1907 slice 2;
 // KR-30-KR-32 ke daftar peserta perusahaan, KEPUTUSAN-1431, KEPUTUSAN-1433).
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh korporat-impor.spec.ts` (stack sekali pakai yang sama dengan
@@ -14,6 +14,7 @@ import { bff, rc } from "./lib/bff.ts";
 import { buatAdmin, emailAcak, passwordAcak, uuidv7 } from "./lib/fixture.ts";
 import { E2E } from "./lib/lingkungan.ts";
 import { akunBaru } from "./lib/mfa.ts";
+import { bukuKerja, serialExcel, type Sel } from "./lib/xlsx.ts";
 
 test.describe.configure({ mode: "serial" });
 
@@ -124,8 +125,35 @@ function berkasUtama(): string {
   );
 }
 
+const JENIS_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
 const pilihBerkas = (p: Page, nama: string, isi: string | Buffer) =>
-  p.getByLabel("Pilih berkas CSV").setInputFiles({ name: nama, mimeType: "text/csv", buffer: typeof isi === "string" ? Buffer.from(isi, "utf8") : isi });
+  p.getByLabel("Pilih berkas Excel atau CSV").setInputFiles({
+    name: nama,
+    mimeType: nama.endsWith(".xlsx") ? JENIS_XLSX : "text/csv",
+    buffer: typeof isi === "string" ? Buffer.from(isi, "utf8") : isi,
+  });
+
+/** Panggilan BFF berbadan biner (XLSX) dari halaman; isi dikirim sebagai base64 lalu didekode di peramban. */
+async function bffBerkas(p: Page, jalur: string, isi: Buffer, contentType = JENIS_XLSX): Promise<{ status: number; teks: string }> {
+  return p.evaluate(
+    async ({ jalur, b64, contentType }) => {
+      const sesi = (await (await fetch("/auth/session", { credentials: "same-origin" })).json()) as { data?: { csrf_token?: string } };
+      const biner = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const r = await fetch(`/bff${jalur}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "x-csrf-token": sesi.data?.csrf_token ?? "", "content-type": contentType },
+        body: biner,
+      });
+      return { status: r.status, teks: await r.text() };
+    },
+    { jalur, b64: isi.toString("base64"), contentType },
+  );
+}
+
+const t = (teks: string): Sel => ({ teks });
+const HEADER_XLSX: Sel[] = [t("nama"), t("email"), t("nomor_hp"), t("tanggal_lahir"), t("nomor_induk_karyawan")];
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(900_000);
@@ -161,10 +189,10 @@ test("IM-1: tombol 'Impor dari berkas' di Peserta membuka wizard; langkah 1 beri
   await halamanA.getByRole("button", { name: "Unduh templat CSV" }).click();
   const d = await unduhan;
   expect(d.suggestedFilename()).toBe("templat-peserta-ruang-sehat.csv");
-  // Berkas Excel ditolak di layar tanpa permintaan.
-  await pilihBerkas(halamanA, "peserta.xlsx", Buffer.from("PK\u0003\u0004"));
-  await expect(halamanA.locator(".rs-field__error")).toContainText("Excel belum didukung");
-  await foto(halamanA, "1b-berkas-excel-ditolak");
+  // Excel lama (.xls) ditolak di layar tanpa permintaan; .xlsx diterima.
+  await pilihBerkas(halamanA, "peserta.xls", Buffer.from([0xd0, 0xcf, 0x11, 0xe0]));
+  await expect(halamanA.locator(".rs-field__error")).toContainText("Format Excel lama (.xls) tidak didukung");
+  await foto(halamanA, "1b-berkas-xls-ditolak");
 });
 
 test("IM-2: pratinjau berkas BOM + titik koma: ringkasan, galat per baris tanpa isi sel, NIK dibuang; konfirmasi ke grup (AC1-AC6, AC10, AC12)", async () => {
@@ -255,4 +283,81 @@ test("IM-5: negatif lewat BFF: grup perusahaan lain 404 3001; bukan CSV 415; leb
   await halamanA.getByRole("button", { name: "Periksa berkas" }).click();
   await expect(halamanA.getByText(/Baris pertama harus berisi kolom nama/)).toBeVisible();
   await foto(halamanA, "6-galat-berkas");
+});
+
+test("IM-6: impor dari Excel .xlsx lewat layar: lembar pertama, tanggal sel Excel, nomor baris lembar, galat tanpa isi sel (AC1, AC2, AC4, AC12)", async () => {
+  await halamanA.goto(`${E2E.korporat()}/peserta/impor`);
+  await expect(halamanA.getByText("Berkas .xlsx atau .csv, paling besar 2 MB")).toBeVisible();
+  const sebelum = await jumlahPeserta(halamanA);
+  const emailHana = emailAcak("impor-hana");
+  const buku = bukuKerja([
+    HEADER_XLSX,
+    [t("Hana Pertiwi Uji"), t(emailHana), t("081234567791"), { tanggal: serialExcel(1990, 1, 1) }, t("KRY-301")],
+    [],
+    [t("Indra Uji"), t("bukan-email-xlsx"), null, { tanggal: serialExcel(1991, 2, 3) }, null],
+    [t("Joko Uji"), t(emailAcak("impor-joko")), null, t("1992-03-04"), { angka: 87654 }],
+  ]);
+  await pilihBerkas(halamanA, "karyawan.xlsx", buku);
+  await expect(halamanA.getByText("karyawan.xlsx")).toBeVisible();
+  await halamanA.getByRole("button", { name: "Periksa berkas" }).click();
+  const ringkas = halamanA.getByRole("list", { name: "Ringkasan hasil pemeriksaan" });
+  await expect(ringkas.getByRole("listitem")).toHaveText([/Peserta baru\s*2/, /Sudah terdaftar\s*0/, /Perlu diperbaiki\s*1/, /Ganda\s*0/]);
+  const tabel = halamanA.getByRole("table", { name: "Hasil pemeriksaan per baris berkas" });
+  // Baris lembar 4 (baris 3 kosong) disebut dengan nomor lembarnya.
+  await expect(tabel.getByRole("row").filter({ hasText: "Email formatnya tidak sesuai" })).toContainText("4");
+  const isi = (await halamanA.locator("main").textContent()) ?? "";
+  expect(isi).not.toContain("bukan-email-xlsx");
+  await foto(halamanA, "7-xlsx-periksa-hasil");
+  await halamanA.getByRole("button", { name: "Impor 2 peserta baru" }).click();
+  await expect(halamanA.getByRole("heading", { name: "Impor selesai" })).toBeVisible();
+  expect(await jumlahPeserta(halamanA)).toBe(sebelum + 2);
+  // Tanggal sel Excel tersimpan sebagai tanggal yang benar, nomor induk angka utuh (detail peserta).
+  const r = await bff(halamanA, "GET", "/v1/corporate/participants?limit=100");
+  const daftar = (JSON.parse(r.teks) as { data: { items: { corporate_participant_id: string; full_name: string }[] } }).data.items;
+  const detail = async (nama: string) => {
+    const id = daftar.find((x) => x.full_name === nama)?.corporate_participant_id ?? "";
+    const d = await bff(halamanA, "GET", `/v1/corporate/participants/${id}`);
+    expect(d.status, d.teks).toBe(200);
+    return (JSON.parse(d.teks) as { data: { birth_date: string; phone: string | null; employee_number: string | null } }).data;
+  };
+  const hana = await detail("Hana Pertiwi Uji");
+  expect([hana.birth_date, hana.phone, hana.employee_number]).toEqual(["1990-01-01", "+6281234567791", "KRY-301"]);
+  expect((await detail("Joko Uji")).employee_number).toBe("87654");
+});
+
+test("IM-7: negatif XLSX: rusak, zip bomb kecil, amplifikasi gaya, bermakro 422 file; lebih dari 2 MB 413; XLS lama 415; pesan galat tampil di layar (AC3, AC11)", async () => {
+  const sebelum = await jumlahPeserta(halamanA);
+  const baris = [HEADER_XLSX, [t("Kiki Uji"), t(emailAcak("impor-kiki")), null, t("1990-01-01"), null]];
+  const sah = bukuKerja(baris);
+  const pratinjau = "/v1/corporate/participant-import-previews";
+  const kode = (teks: string) => (JSON.parse(teks) as { metadata: { errors?: { field: string; code: string }[] } }).metadata.errors ?? [];
+
+  let r = await bffBerkas(halamanA, pratinjau, sah.subarray(0, Math.floor(sah.length / 2)));
+  expect([r.status, rc(r.teks)]).toEqual([422, RC.dataTidakValid]);
+  expect(kode(r.teks)).toEqual([expect.objectContaining({ field: "file", code: "xlsx_malformed" })]);
+  // 64 MiB nol terkompresi menjadi puluhan KB: ditolak sebelum lembar diurai.
+  const bom = bukuKerja(baris, [{ nama: "xl/media/bom.bin", isi: Buffer.alloc(64 * 1024 * 1024) }]);
+  expect(bom.length).toBeLessThan(200_000);
+  r = await bffBerkas(halamanA, pratinjau, bom);
+  expect([r.status, ...kode(r.teks).map((e) => e.code)]).toEqual([422, "archive_limit"]);
+  // Amplifikasi gaya (review keamanan US-1907): kode format angka panjang dirujuk 20.000 `<xf>`, berkas kecil.
+  const gaya = `<?xml version="1.0"?><styleSheet><numFmts><numFmt numFmtId="164" formatCode="${"Ab9".repeat(20_000)}"/></numFmts><cellXfs>${'<xf numFmtId="164"/>'.repeat(20_000)}</cellXfs></styleSheet>`;
+  r = await bffBerkas(halamanA, pratinjau, bukuKerja(baris, [{ nama: "lain/styles.xml", isi: Buffer.from(gaya) }]));
+  expect([r.status, ...kode(r.teks).map((e) => e.code)]).toEqual([422, "archive_limit"]);
+  r = await bffBerkas(halamanA, pratinjau, bukuKerja(baris, [{ nama: "xl/vbaProject.bin", isi: Buffer.from("vba") }]));
+  expect([r.status, ...kode(r.teks).map((e) => e.code)]).toEqual([422, "xlsx_macro"]);
+  const besar = Buffer.concat([sah, Buffer.alloc(2_097_152)]);
+  r = await bffBerkas(halamanA, pratinjau, besar);
+  expect(r.status).toBe(413);
+  r = await bffBerkas(halamanA, pratinjau, Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]));
+  expect([r.status, rc(r.teks)]).toEqual([415, RC.jenisBerkasTidakDidukung]);
+  expect(await jumlahPeserta(halamanA)).toBe(sebelum);
+
+  // Zip bomb lewat layar: pesan server tampil di langkah 1, tidak ada yang tersimpan.
+  await halamanA.goto(`${E2E.korporat()}/peserta/impor`);
+  await pilihBerkas(halamanA, "bom.xlsx", bom);
+  await halamanA.getByRole("button", { name: "Periksa berkas" }).click();
+  await expect(halamanA.getByText(/Isi berkas Excel terlalu besar setelah dibuka/)).toBeVisible();
+  await foto(halamanA, "8-xlsx-zip-bomb");
+  expect(await jumlahPeserta(halamanA)).toBe(sebelum);
 });

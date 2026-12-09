@@ -4,7 +4,8 @@
 //! (`scripts/db-ephemeral.sh`, role runtime `rs_api`). Tanpa variabel `RS_TEST_DB_*` test GAGAL. Data sintetis.
 //!
 //! Negatif yang dicakup: grup tujuan perusahaan lain, terhapus, atau tidak ada `404` sebelum berkas diproses dan tanpa
-//! efek (AC8, AC14); jenis media salah, XLSX, wadah OLE `415`; berkas lebih dari 2 MiB `413`; bukan UTF-8, kutip
+//! efek (AC8, AC14); jenis media salah, wadah OLE (XLS lama), ZIP bukan XLSX `415`; XLSX rusak, bermakro, zip bomb,
+//! DTD `422` (AC11); berkas lebih dari 2 MiB `413`; bukan UTF-8, kutip
 //! rusak, header tidak dikenali, tanpa baris, lebih dari 2.000 baris `422` seluruh berkas (AC3); baris galat dan ganda
 //! (dalam berkas dan terhadap peserta tersimpan, termasuk satu baris yang menunjuk dua peserta) tidak diimpor (AC4,
 //! AC5, KEPUTUSAN-1433); sel berawalan rumus ditolak dan tidak pernah digemakan (AC6, AC12); pratinjau basi atau sidik
@@ -651,7 +652,11 @@ async fn malformed_oversize_and_unsupported_files_are_rejected_whole() {
     let mut xlsx = b"PK\x03\x04".to_vec();
     xlsx.extend_from_slice(&[0; 64]);
     let r = w.csv(&a.hr, PREVIEWS, &xlsx).await;
-    assert_eq!((r.status, rc(&r)), (415, "1004".into()), "{}", r.body);
+    assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{}", r.body);
+    assert_eq!(
+        field_codes(&r),
+        [("file".to_string(), "xlsx_malformed".to_string())]
+    );
     let r = w
         .csv(
             &a.hr,
@@ -972,4 +977,194 @@ async fn inactive_companies_and_missing_tokens_are_rejected() {
         assert_eq!(w.participants(client).await, 0);
         assert_eq!(w.batches(client).await, 0);
     }
+}
+
+const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const SHEET_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
+
+/// Buku kerja satu lembar dari XML `sheetData` (sel teks sebaris atau serial bergaya tanggal `s="1"`), ditambah
+/// entri lain dan tipe konten buku kerja yang dapat diganti (makro, XLSB).
+fn workbook(sheet_data: &str, workbook_type: &str, extra: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write as _;
+    use zip::write::SimpleFileOptions;
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let o = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let pkg = "http://schemas.openxmlformats.org/package/2006";
+    let parts: Vec<(String, String)> = vec![
+        (
+            "[Content_Types].xml".into(),
+            format!(
+                r#"<?xml version="1.0"?><Types xmlns="{pkg}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{workbook_type}"/></Types>"#
+            ),
+        ),
+        (
+            "_rels/.rels".into(),
+            format!(
+                r#"<?xml version="1.0"?><Relationships xmlns="{pkg}/relationships"><Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
+            ),
+        ),
+        (
+            "xl/workbook.xml".into(),
+            format!(
+                r#"<?xml version="1.0"?><workbook xmlns="{ns}" xmlns:r="{rel}"><sheets><sheet name="Peserta" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+            ),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels".into(),
+            format!(
+                r#"<?xml version="1.0"?><Relationships xmlns="{pkg}/relationships"><Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{rel}/styles" Target="styles.xml"/></Relationships>"#
+            ),
+        ),
+        (
+            "xl/styles.xml".into(),
+            format!(
+                r#"<?xml version="1.0"?><styleSheet xmlns="{ns}"><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>"#
+            ),
+        ),
+        (
+            "xl/worksheets/sheet1.xml".into(),
+            format!(
+                r#"<?xml version="1.0"?><worksheet xmlns="{ns}"><sheetData>{sheet_data}</sheetData></worksheet>"#
+            ),
+        ),
+    ];
+    for (name, data) in parts
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_bytes()))
+        .chain(extra.iter().copied())
+    {
+        z.start_file(name, o).unwrap();
+        z.write_all(data).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+fn text_cell(r: &str, t: &str) -> String {
+    format!(r#"<c r="{r}" t="inlineStr"><is><t>{t}</t></is></c>"#)
+}
+
+fn header_row() -> String {
+    format!(
+        r#"<row r="1">{}{}{}{}</row>"#,
+        text_cell("A1", "nama"),
+        text_cell("B1", "email"),
+        text_cell("C1", "nomor_hp"),
+        text_cell("D1", "tanggal_lahir")
+    )
+}
+
+// trace: US-1907 AC1, AC2 (XLSX lembar pertama, tanggal Excel, nomor baris lembar), AC3, AC11 (XLSX rusak, bermakro,
+// zip bomb, DTD, XLSB, XLS lama ditolak seluruhnya tanpa efek), AC12
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn xlsx_is_previewed_and_confirmed_and_dangerous_workbooks_are_rejected() {
+    let w = world().await;
+    let a = w.company("Excel").await;
+    // Baris 2 dan 4 (baris 3 kosong); tanggal sel Excel serial 32874 bergaya tanggal = 1990-01-01; nomor HP teks.
+    let sheet = format!(
+        r#"{}<row r="2">{}{}{}<c r="D2" s="1"><v>32874</v></c></row><row r="4">{}{}{}</row>"#,
+        header_row(),
+        text_cell("A2", "Hana Pertiwi"),
+        text_cell("B2", "hana@contoh.co.id"),
+        text_cell("C2", "081234567790"),
+        text_cell("A4", "=HYPERLINK(1)"),
+        text_cell("B4", "rumus@contoh.co.id"),
+        text_cell("D4", "1990-01-01"),
+    );
+    let book = workbook(&sheet, SHEET_TYPE, &[]);
+    let r = w.raw(&a.hr, PREVIEWS, XLSX, &book).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let p = r.json()["data"].clone();
+    assert_eq!(statuses(&p), ["new", "invalid"]);
+    let rows = p["rows"].as_array().unwrap();
+    assert_eq!(rows[0]["row_number"], 2);
+    assert_eq!(rows[0]["phone_masked"], "****7790");
+    assert_eq!(rows[1]["row_number"], 4);
+    assert!(!r.body.contains("HYPERLINK"));
+    // Jenis dikenali dari isi: berkas yang sama berlabel text/csv tetap XLSX, sidiknya sama.
+    let same = w.preview(&a.hr, None, &book).await;
+    assert_eq!(same["preview_version"], p["preview_version"]);
+    let version = p["preview_version"].as_str().unwrap().to_string();
+    let r = w
+        .raw(
+            &a.hr,
+            &confirm_path(&new_id().to_string(), &version, None),
+            XLSX,
+            &book,
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(w.participants(a.client).await, 1);
+    // Tanggal Excel tersimpan sebagai tanggal yang benar, nomor HP utuh.
+    let saved: (String, Option<String>) = sqlx::query_as(
+        "SELECT birth_date::text, phone FROM app.corporate_participant WHERE corporate_client_id = $1",
+    )
+    .bind(a.client)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        saved,
+        ("1990-01-01".to_string(), Some("+6281234567790".to_string()))
+    );
+
+    let bomb = vec![0u8; 40 * 1024 * 1024];
+    let dtd: &[u8] =
+        br#"<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>"#;
+    let macro_type = "application/vnd.ms-excel.sheet.macroEnabled.main+xml";
+    // Amplifikasi gaya (review keamanan, PoC c.xlsx): kode format angka panjang dirujuk banyak `<xf>`. Diletakkan di
+    // folder lain dengan akhiran `styles.xml`: tetap diperiksa sebelum calamine membuka buku kerja.
+    let style_bomb = format!(
+        r#"<?xml version="1.0"?><styleSheet><numFmts><numFmt numFmtId="164" formatCode="{}"/></numFmts><cellXfs>{}</cellXfs></styleSheet>"#,
+        "Ab9".repeat(20_000),
+        r#"<xf numFmtId="164"/>"#.repeat(20_000)
+    );
+    let rejected: Vec<(Vec<u8>, &str)> = vec![
+        (
+            workbook(&sheet, SHEET_TYPE, &[("xl/vbaProject.bin", b"vba")]),
+            "xlsx_macro",
+        ),
+        (workbook(&sheet, macro_type, &[]), "xlsx_macro"),
+        (
+            workbook(&sheet, SHEET_TYPE, &[("xl/media/bom.bin", &bomb)]),
+            "archive_limit",
+        ),
+        (
+            workbook(&sheet, SHEET_TYPE, &[("xl/lain.xml", dtd)]),
+            "xml_dtd",
+        ),
+        (
+            workbook(
+                &sheet,
+                SHEET_TYPE,
+                &[("lain/Styles.xml", style_bomb.as_bytes())],
+            ),
+            "archive_limit",
+        ),
+        (book[..book.len() / 2].to_vec(), "xlsx_malformed"),
+        (workbook(&header_row(), SHEET_TYPE, &[]), "no_rows"),
+    ];
+    for (bytes, code) in rejected {
+        assert!(bytes.len() < 2_097_152, "{code}");
+        let r = w.raw(&a.hr, PREVIEWS, XLSX, &bytes).await;
+        assert_eq!(
+            (r.status, rc(&r)),
+            (422, "1001".into()),
+            "{code}: {}",
+            r.body
+        );
+        assert_eq!(field_codes(&r), [("file".to_string(), code.to_string())]);
+    }
+    // XLSB (ZIP bukan buku kerja XLSX) dan XLS lama / XLSX terkunci password (wadah OLE): 415.
+    let xlsb_type = "application/vnd.ms-excel.sheet.binary.macroEnabled.main";
+    let ole = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0];
+    for bytes in [workbook(&sheet, xlsb_type, &[]), ole] {
+        let r = w.raw(&a.hr, PREVIEWS, XLSX, &bytes).await;
+        assert_eq!((r.status, rc(&r)), (415, "1004".into()), "{}", r.body);
+    }
+    // Tidak ada efek dari berkas yang ditolak.
+    assert_eq!(w.participants(a.client).await, 1);
+    assert_eq!(w.batches(a.client).await, 1);
 }

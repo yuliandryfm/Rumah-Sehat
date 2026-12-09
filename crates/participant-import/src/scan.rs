@@ -136,6 +136,18 @@ mod tests {
             max_rows: n,
             max_columns: n,
             max_cell_bytes: n,
+            archive: crate::ArchiveLimits {
+                max_entries: n,
+                max_unpacked_bytes: n,
+                max_ratio: n,
+                max_entry_bytes: n,
+                max_shared_strings_bytes: n,
+                max_styles_bytes: n,
+                max_style_attribute_bytes: n,
+                max_style_records: n,
+                max_style_copy_bytes: n,
+                max_cell_text_bytes: n,
+            },
         };
         let text = "\"A \"\"B\"\"\",\"x,\r\ny\",\"\",z\n\"\"\"\"\r\nakhir,";
         let mut s = Scanner::new(text, Delimiter::Comma, limits);

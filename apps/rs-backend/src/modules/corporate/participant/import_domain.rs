@@ -6,7 +6,8 @@
 //! - Aturan berkas (KEPUTUSAN-721 usulan, KEPUTUSAN-782, KEPUTUSAN-1429): header `nama`, `email`, `nomor_hp`,
 //!   `tanggal_lahir`, `nomor_induk_karyawan` (opsional), `nik` (dibuang sampai PT-66, KEPUTUSAN-1428); pemisah koma
 //!   atau titik koma (yang pertama membuat header dikenali); tanggal `YYYY-MM-DD`; umur maksimum 120 tahun (US-105
-//!   AC1a); paling banyak 2.000 baris dan 2.097.152 byte (PB-23). Kolom dan sel dibatasi [`IMPORT_LIMITS`].
+//!   AC1a); paling banyak 2.000 baris dan 2.097.152 byte (PB-23). Kolom dan sel dibatasi [`import_limits`]. Berkas CSV
+//!   atau XLSX (lembar pertama), dikenali dari isi; XLSX tunduk pada batas arsip (AC11).
 //! - Pencocokan dengan peserta tersimpan (KEPUTUSAN-1431, KEPUTUSAN-1433): semua pengenal yang terisi di baris (email,
 //!   nomor HP, nomor induk karyawan tanpa beda huruf) harus menunjuk satu peserta aktif yang sama. Tidak menunjuk siapa
 //!   pun = peserta baru; satu = "sudah terdaftar" (data tersimpan tidak diubah, field yang berbeda hanya disebut
@@ -20,8 +21,8 @@
 use super::domain::{ParticipantData, mask_email, mask_phone};
 use foundation::Uuid;
 use participant_import::{
-    DateFormat, Delimiter, Field, HeaderNames, Limits, NikPolicy, Outcome, ParsedUpload, Reason,
-    Rules,
+    ArchiveLimits, DateFormat, Delimiter, Field, HeaderNames, Limits, NikPolicy, Outcome,
+    ParsedUpload, Reason, Rules,
 };
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -35,6 +36,26 @@ pub(super) const MAX_FILE_BYTES: usize = 2_097_152;
 pub(super) const MAX_ROWS: usize = 2_000;
 const MAX_COLUMNS: usize = 32;
 const MAX_CELL_BYTES: usize = 1_024;
+/// Batas arsip XLSX (AC11), batas teknis bukan angka bisnis (usulan agent, belum diukur pada berkas HR nyata): buku
+/// kerja Excel biasa berisi belasan entri, 256 memberi ruang untuk gambar, komentar, dan tema; 32 MiB terurai berada
+/// jauh di atas XML 2.000 baris berkolom skema (perkiraan beberapa MiB) tetapi menahan zip bomb; rasio 100 (hanya
+/// mulai 64 KiB terurai) menolak berkas yang hampir seluruhnya berulang. Per entri 16 MiB (lembar), teks bersama
+/// 8 MiB (dimuat utuh), dan `styles.xml` 1 MiB.
+const MAX_ARCHIVE_ENTRIES: usize = 256;
+const MAX_UNPACKED_BYTES: usize = 33_554_432;
+const MAX_COMPRESSION_RATIO: usize = 100;
+const MAX_ENTRY_BYTES: usize = 16_777_216;
+const MAX_SHARED_STRINGS_BYTES: usize = 8_388_608;
+const MAX_STYLES_BYTES: usize = 1_048_576;
+/// Gaya (review keamanan US-1907, amplifikasi `read_styles` calamine): atribut 255 byte (batas panjang kode format
+/// angka di Excel, nama font jauh lebih pendek); 4.096 rekaman per jenis (`xf`, `numFmt`, `font`, `fill`, `border`;
+/// buku kerja biasa memakai puluhan sampai ratusan); perkiraan salinan gaya 8 MiB.
+const MAX_STYLE_ATTRIBUTE_BYTES: usize = 255;
+const MAX_STYLE_RECORDS: usize = 4_096;
+const MAX_STYLE_COPY_BYTES: usize = 8_388_608;
+/// Total teks sel yang disimpan dari lembar: 8 MiB (CSV dibatasi 2 MiB oleh ukuran berkas; teks bersama XLSX dapat
+/// dirujuk banyak sel).
+const MAX_CELL_TEXT_BYTES: usize = 8_388_608;
 /// US-105 AC1a.
 const MAX_AGE_YEARS: u16 = 120;
 
@@ -56,6 +77,18 @@ pub(super) fn import_limits() -> Limits {
         max_rows: n(MAX_ROWS),
         max_columns: n(MAX_COLUMNS),
         max_cell_bytes: n(MAX_CELL_BYTES),
+        archive: ArchiveLimits {
+            max_entries: n(MAX_ARCHIVE_ENTRIES),
+            max_unpacked_bytes: n(MAX_UNPACKED_BYTES),
+            max_ratio: n(MAX_COMPRESSION_RATIO),
+            max_entry_bytes: n(MAX_ENTRY_BYTES),
+            max_shared_strings_bytes: n(MAX_SHARED_STRINGS_BYTES),
+            max_styles_bytes: n(MAX_STYLES_BYTES),
+            max_style_attribute_bytes: n(MAX_STYLE_ATTRIBUTE_BYTES),
+            max_style_records: n(MAX_STYLE_RECORDS),
+            max_style_copy_bytes: n(MAX_STYLE_COPY_BYTES),
+            max_cell_text_bytes: n(MAX_CELL_TEXT_BYTES),
+        },
     }
 }
 

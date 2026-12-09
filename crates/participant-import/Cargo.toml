@@ -4,9 +4,13 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Pengurai unggahan daftar peserta (US-1907 slice 1, T1; ADR-028 butir 6). Murni, tanpa I/O; tanpa dependensi luar
-# baru (time 0.3.55 [SRC-177] sudah ada di Cargo.lock). XLSX belum didukung (KEPUTUSAN-720).
+# Pengurai unggahan daftar peserta (US-1907, T1; ADR-028 butir 6). Murni, tanpa I/O jaringan atau berkas; time 0.3.55
+# [SRC-177]. XLSX dibaca calamine (persetujuan user "excel A", fitur bawaan kosong: tanpa chrono dan picture); zip
+# dipakai langsung untuk pemeriksaan arsip sebelum calamine membuka berkas (batas entri, ukuran terurai, rasio, DTD,
+# makro), versi sama dengan yang ditarik calamine.
 [dependencies]
+calamine = { version = "=0.40.0", default-features = false }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 crypto = { path = "../crypto" }
 csv-safe = { path = "../csv-safe" }
 foundation = { path = "../foundation" }
