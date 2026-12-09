@@ -440,3 +440,40 @@ codes = ["E18"]
 tests = [
   "apps/rs-backend/tests/corporate_participant_imports.rs::hr_imports_csv_into_master_list_and_group_with_clean_audit",
 ]
+
+# US-1908: undangan peserta korporat. E-18 antre/terkirim/gagal kirim/dibatalkan/kirim ulang, E-13 jawaban peserta
+# (diterima, ditolak, ditolak karena email berbeda), E-10 penautan akun pasien ke peserta. Bertenant perusahaan dan
+# bersubjek peserta (dan penerima layanan pemilik akun untuk jawaban); tanpa email, token, atau tautan.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/invitation/audit.rs"
+codes = ["E10", "E13"]
+tests = [
+  "apps/rs-backend/tests/corporate_invitations.rs::invitation_is_sent_after_payment_and_accepting_links_the_patient_account",
+  "apps/rs-backend/tests/corporate_invitations.rs::refusals_are_neutral_and_never_link",
+  "apps/rs-backend/tests/corporate_invitations.rs::hr_resend_follows_status_rate_limit_and_tenant_rules",
+]
+
+# US-1908: pemancar status undangan memakai pembentuk event `invitation/audit.rs` dengan kodenya sendiri: jawaban
+# peserta (E-13), kirim ulang HR (E-18), dispatcher dan pengirim email (E-18).
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/invitation/patient.rs"
+codes = ["E13"]
+tests = [
+  "apps/rs-backend/tests/corporate_invitations.rs::invitation_is_sent_after_payment_and_accepting_links_the_patient_account",
+  "apps/rs-backend/tests/corporate_invitations.rs::refusals_are_neutral_and_never_link",
+]
+
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/invitation/service.rs"
+codes = ["E18"]
+tests = [
+  "apps/rs-backend/tests/corporate_invitations.rs::hr_resend_follows_status_rate_limit_and_tenant_rules",
+]
+
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/invitation/worker.rs"
+codes = ["E18"]
+tests = [
+  "apps/rs-backend/tests/corporate_invitations.rs::invitation_is_sent_after_payment_and_accepting_links_the_patient_account",
+  "apps/rs-backend/tests/corporate_invitations.rs::delivery_failures_are_retried_then_marked_send_failed",
+]

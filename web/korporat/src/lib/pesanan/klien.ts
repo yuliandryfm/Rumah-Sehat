@@ -27,6 +27,8 @@ export type PesertaPratinjau = S["CorporateOrderPreviewParticipantDto"];
 export type StatusJumlah = S["CorporateOrderCountStatusDto"];
 export type PesertaPesanan = S["CorporateOrderParticipantDto"];
 export type PilihanPesertaPesanan = S["CorporateOrderParticipantSelectionDto"];
+export type UndanganPeserta = S["CorporateInvitationDto"];
+export type StatusUndangan = S["CorporateInvitationStatusDto"];
 
 /** Galat ringkasan/konfirmasi: galat umum ditambah pesan per isian dari server (`errors[]`, ADR-034). */
 export interface GagalPesanan extends Gagal {
@@ -72,6 +74,20 @@ const PESAN_KODE_BATAL: Record<string, string> = {
     "Pesanan ini tidak lagi menunggu pembayaran atau invoicenya baru saja diubah, sehingga tidak dapat dibatalkan di sini. Hubungi Layanan Pelanggan.",
   [KODE_SUDAH_DIBAYAR]:
     "Pesanan ini sudah menerima pembayaran sehingga tidak dapat dibatalkan di sini. Hubungi Layanan Pelanggan.",
+};
+
+/**
+ * Teks galat kirim ulang undangan (US-1908 AC1b), dipilih dari kode. `503` = pengaturan undangan belum lengkap atau
+ * layanan sedang tidak tersedia.
+ */
+const PESAN_KODE_UNDANGAN: Record<string, string> = {
+  [RC.batasKirimUlangUndangan]: "Batas kirim ulang undangan hari ini sudah tercapai. Coba lagi besok.",
+  [RC.undanganTidakDapatDikirimUlang]:
+    "Undangan peserta ini tidak dapat dikirim ulang saat ini. Muat ulang halaman untuk melihat status terbaru.",
+};
+const PESAN_STATUS_UNDANGAN: Record<number, string> = {
+  404: "Peserta ini tidak ada di daftar pesanan.",
+  503: "Kirim ulang undangan belum tersedia. Coba lagi nanti atau hubungi Layanan Pelanggan.",
 };
 
 const PESAN_STATUS_PESANAN: Record<number, string> = {
@@ -121,6 +137,11 @@ export interface KlienPesanan {
    * sudah dibatalkan dijawab pesanan yang sama (KU-05). Mengembalikan detail pesanan terbaru.
    */
   batalkan(id: string): Promise<Hasil<DetailPesanan>>;
+  /**
+   * Kirim ulang undangan satu peserta pesanan (US-1908 AC1b): undangan terbuka dibatalkan dan undangan baru dikirim ke
+   * email peserta di daftar pesanan. Mengembalikan status undangan terbaru.
+   */
+  kirimUlangUndangan(id: string, pesertaId: string): Promise<Hasil<UndanganPeserta>>;
 }
 
 /** Klien dari browser lewat BFF; token CSRF sesi di `X-CSRF-Token` (token OIDC tidak ada di browser). */
@@ -165,7 +186,28 @@ export function buatKlienPesanan(csrfToken: string, opsi: OpsiKlien = {}): Klien
     }
     return { ok: true, data: bacaData(r.data) as DetailPesanan };
   };
+  const undang = async (p: Promise<Respons>): Promise<Hasil<UndanganPeserta>> => {
+    let r: Respons;
+    try {
+      r = await p;
+    } catch {
+      return galat(503, null);
+    }
+    if (!r.response.ok) {
+      const umum = galat(r.response.status, r.error);
+      const pesan =
+        (umum.kode === null ? undefined : PESAN_KODE_UNDANGAN[umum.kode]) ?? PESAN_STATUS_UNDANGAN[umum.status];
+      return pesan === undefined ? umum : { ...umum, pesan };
+    }
+    return { ok: true, data: bacaData(r.data) as UndanganPeserta };
+  };
   return {
+    kirimUlangUndangan: (id, pesertaId) =>
+      undang(
+        c.POST("/v1/corporate/orders/{corporate_order_id}/participants/{corporate_participant_id}/invitation-resends", {
+          params: { path: { corporate_order_id: id, corporate_participant_id: pesertaId } },
+        }),
+      ),
     batalkan: (id) =>
       batal(c.POST("/v1/corporate/orders/{corporate_order_id}/cancel", { params: { path: { corporate_order_id: id } } })),
     ringkas: (isian) =>

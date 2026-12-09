@@ -95,6 +95,14 @@ pub enum CorporateError {
     /// Petugas tidak boleh memproses aksi ini: email akun petugas sama dengan email akun HR pengaju atau sasaran setelah
     /// dinormalisasi (409 `3117`, pola KEPUTUSAN-940; CR-054 P2 Bagian B).
     SeparationOfDuties,
+    /// Tautan undangan peserta tidak berlaku (409 `3136`, US-1908 AC5): satu jawaban untuk semua sebab.
+    InvitationInvalid,
+    /// Email akun pasien berbeda dari email undangan (409 `3137`, US-1908 AC4, UP-83).
+    InvitationEmailMismatch,
+    /// Batas kirim ulang undangan per peserta atau per perusahaan per hari tercapai (429 `3138`, US-1908 AC1b).
+    InvitationResendLimited,
+    /// Undangan peserta tidak dapat dikirim ulang saat ini (409 `3139`, US-1908 AC1b).
+    InvitationNotResendable,
     /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
     StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
@@ -153,6 +161,10 @@ impl fmt::Display for CorporateError {
             Self::PaymentSeparationOfDuties => f.write_str("pemisahan tugas pembayaran"),
             Self::LegalChangeOpen => f.write_str("pengajuan perubahan data masih terbuka"),
             Self::SeparationOfDuties => f.write_str("pemisahan tugas"),
+            Self::InvitationInvalid => f.write_str("undangan tidak berlaku"),
+            Self::InvitationEmailMismatch => f.write_str("email undangan berbeda"),
+            Self::InvitationResendLimited => f.write_str("batas kirim ulang undangan"),
+            Self::InvitationNotResendable => f.write_str("undangan tidak dapat dikirim ulang"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
@@ -210,6 +222,10 @@ impl ApiError for CorporateError {
             Self::PaymentSeparationOfDuties => codes::PAYMENT_SEPARATION_OF_DUTIES,
             Self::LegalChangeOpen => codes::CORPORATE_LEGAL_CHANGE_OPEN,
             Self::SeparationOfDuties => codes::RECOVERY_SEPARATION_OF_DUTIES,
+            Self::InvitationInvalid => codes::CORPORATE_INVITATION_INVALID,
+            Self::InvitationEmailMismatch => codes::CORPORATE_INVITATION_EMAIL_MISMATCH,
+            Self::InvitationResendLimited => codes::CORPORATE_INVITATION_RESEND_LIMITED,
+            Self::InvitationNotResendable => codes::CORPORATE_INVITATION_NOT_RESENDABLE,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
@@ -277,6 +293,10 @@ mod tests {
             (CorporateError::PaymentSeparationOfDuties, "3147"),
             (CorporateError::LegalChangeOpen, "3135"),
             (CorporateError::SeparationOfDuties, "3117"),
+            (CorporateError::InvitationInvalid, "3136"),
+            (CorporateError::InvitationEmailMismatch, "3137"),
+            (CorporateError::InvitationResendLimited, "3138"),
+            (CorporateError::InvitationNotResendable, "3139"),
             (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),

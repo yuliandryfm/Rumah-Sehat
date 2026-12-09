@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.corporate_order_id, p.corporate_client_id, p.corporate_participant_id FROM app.corporate_order_state o JOIN app.corporate_order_participant p ON p.corporate_order_id = o.corporate_order_id AND p.corporate_client_id = o.corporate_client_id WHERE o.status = ANY($1) AND p.email IS NOT NULL AND NOT EXISTS ( SELECT 1 FROM app.corporate_invitation_state s WHERE s.corporate_order_id = p.corporate_order_id AND s.corporate_participant_id = p.corporate_participant_id AND s.corporate_client_id = p.corporate_client_id AND s.status <> 'cancelled') ORDER BY p.corporate_order_id, p.corporate_participant_id LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "corporate_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "corporate_participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "corporate_participant_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5a60e78874b820b78e9397966de09e9dd235a7c9986a5045de1f1a8983b13725"
+}

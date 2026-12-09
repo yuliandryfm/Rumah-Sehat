@@ -132,7 +132,9 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('corporate_participant', 'tg_corporate_participant_identity_immutable'),  -- CR-051 P1, identitas dan tenant peserta tetap, hapus lunak tidak dibalik (KEPUTUSAN-1426)
                                              ('corporate_participant_group', 'tg_corporate_participant_group_identity_immutable'),  -- CR-051 P3, identitas dan tenant grup tetap, hapus lunak tidak dibalik
                                              ('corporate_participant_group_member', 'tg_corporate_participant_group_member_identity_immutable'),  -- CR-051 P3, grup, peserta, dan tenant keanggotaan tetap, hapus lunak tidak dibalik
-                                             ('participant_import_batch', 'tg_participant_import_batch_server_time'))));  -- CR-051 P5, jam server konfirmasi impor (acuan retensi)
+                                             ('participant_import_batch', 'tg_participant_import_batch_server_time'),  -- CR-051 P5, jam server konfirmasi impor (acuan retensi)
+                                             ('corporate_invitation_status_event', 'tg_corp_inv_status_event_version_chain'),  -- US-1908, rantai versi riwayat undangan peserta
+                                             ('corporate_invitation_state', 'tg_corp_inv_state_forward_only'))));  -- US-1908, proyeksi undangan maju saja
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;

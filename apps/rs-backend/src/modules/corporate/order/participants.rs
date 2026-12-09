@@ -18,10 +18,14 @@ use super::selection::{self, CountStatus, Member, Selection};
 use super::service::{db_error, require_active};
 use crate::modules::catalog::api as catalog;
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::corporate::invitation::domain::InvitationSettings;
+use crate::modules::corporate::invitation::service::{
+    self as invitation_service, HrInvitationView,
+};
 use crate::modules::corporate::participant::domain::{mask_email, mask_phone};
 use authz::{CorporateScope, corporate_object};
 use envelope::{FieldError, Meta};
-use foundation::Uuid;
+use foundation::{Clock, Uuid};
 use sqlx::{PgConnection, PgPool};
 
 /// Pola rute pratinjau (security log; bukan URL berisi ID).
@@ -354,6 +358,8 @@ pub(super) struct OrderParticipantItem {
     pub(super) email_masked: Option<String>,
     pub(super) phone_masked: Option<String>,
     pub(super) employee_number: Option<String>,
+    /// Status undangan peserta (US-1908 AC6-AC8), tanpa data akun pasien.
+    pub(super) invitation: HrInvitationView,
 }
 
 /// Daftar peserta beku pesanan `order_id` milik perusahaan pemanggil (US-1906 AC2, tab Peserta). Pesanan perusahaan
@@ -361,6 +367,8 @@ pub(super) struct OrderParticipantItem {
 /// query.
 pub(super) async fn order_participants(
     pool: &PgPool,
+    clock: &dyn Clock,
+    invitations: &InvitationSettings,
     scope: &CorporateScope,
     order_id: Uuid,
     page: Result<(Option<&str>, Option<i64>), CorporateError>,
@@ -396,16 +404,29 @@ pub(super) async fn order_participants(
     } else {
         None
     };
+    let keys: Vec<(Uuid, bool)> = rows
+        .iter()
+        .map(|r| (r.corporate_participant_id, r.email.is_some()))
+        .collect();
+    let mut views =
+        invitation_service::hr_views(pool, clock.now(), invitations, client_id, order_id, &keys)
+            .await?;
     let items = rows
         .into_iter()
-        .map(|r| OrderParticipantItem {
-            participant_id: r.corporate_participant_id,
-            email_masked: r.email.as_deref().map(mask_email),
-            phone_masked: r.phone.as_deref().map(mask_phone),
-            full_name: r.full_name,
-            employee_number: r.employee_number,
+        .map(|r| {
+            let invitation = views
+                .remove(&r.corporate_participant_id)
+                .ok_or(CorporateError::Internal("participant_invitation_missing"))?;
+            Ok(OrderParticipantItem {
+                participant_id: r.corporate_participant_id,
+                email_masked: r.email.as_deref().map(mask_email),
+                phone_masked: r.phone.as_deref().map(mask_phone),
+                full_name: r.full_name,
+                employee_number: r.employee_number,
+                invitation,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, CorporateError>>()?;
     Ok((
         items,
         Meta {

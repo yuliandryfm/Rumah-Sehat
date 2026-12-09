@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_invitation (id, created_at, corporate_client_id, corporate_order_id, corporate_participant_id, expires_at) VALUES ($1, now() - interval '2 days', $2, $3, $4, now() - interval '1 day')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5059e842c9450919b89324d0e6a7d282a640f3de4dbb69eda09abb279cb19fe8"
+}

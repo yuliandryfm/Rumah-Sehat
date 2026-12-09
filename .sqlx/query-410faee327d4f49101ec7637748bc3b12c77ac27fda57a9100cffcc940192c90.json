@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id, s.status FROM app.corporate_invitation i\n               JOIN app.corporate_invitation_state s ON s.corporate_invitation_id = i.id\n               WHERE i.corporate_order_id = $1 AND i.corporate_participant_id = $2\n               ORDER BY i.created_at, i.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "410faee327d4f49101ec7637748bc3b12c77ac27fda57a9100cffcc940192c90"
+}

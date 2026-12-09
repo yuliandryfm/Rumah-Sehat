@@ -552,11 +552,33 @@ export interface paths {
         };
         /**
          * Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.
+         *     Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien.
          *     Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.
          */
         get: operations["corporate_order_participant_list"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/orders/{corporate_order_id}/participants/{corporate_participant_id}/invitation-resends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Kirim ulang undangan satu peserta pesanan perusahaan Anda (US-1908 AC1b). Undangan yang masih terbuka dibatalkan
+         *     (tautan lamanya tidak berlaku lagi), lalu undangan baru dikirim ke email peserta di daftar pesanan. Isi email tetap
+         *     (tanpa teks bebas). Tanpa badan permintaan.
+         */
+        post: operations["corporate_invitation_resend"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1142,6 +1164,32 @@ export interface components {
              */
             total_idr: number;
         };
+        /** @description Undangan satu peserta pesanan untuk HR. Tanpa akun pasien, email akun, atau penerima layanan (AC8). */
+        CorporateInvitationDto: {
+            /**
+             * @description Batas berlaku undangan terbaru (RFC 3339).
+             * @example 2026-12-12T03:00:00Z
+             */
+            expires_at?: string | null;
+            /**
+             * @description Waktu undangan terbaru dibuat (RFC 3339); `null` bila belum ada undangan.
+             * @example 2026-12-09T03:00:00Z
+             */
+            invited_at?: string | null;
+            /** @description Kirim ulang dapat diminta (batas laju diperiksa saat diminta). */
+            resend_available: boolean;
+            status: components["schemas"]["CorporateInvitationStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons kirim ulang undangan. */
+        CorporateInvitationEnvelope: {
+            data: components["schemas"]["CorporateInvitationDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status undangan peserta untuk HR (US-1908 AC6-AC8).
+         * @enum {string}
+         */
+        CorporateInvitationStatusDto: "not_sent" | "no_email" | "queued" | "sent" | "expired" | "send_failed" | "accepted" | "declined" | "cancelled";
         /** @description Rekening tujuan pembayaran (salinan saat terbit, KEPUTUSAN-1323; arah dana menunggu PT-59/L-21). */
         CorporateInvoiceBankAccountDto: {
             /** @example PT Contoh Penerima */
@@ -1639,6 +1687,8 @@ export interface components {
             employee_number?: string | null;
             /** @example Budi Santoso */
             full_name: string;
+            /** @description Status undangan peserta (US-1908). Tanpa data akun pasien. */
+            invitation: components["schemas"]["CorporateInvitationDto"];
             /** @example ****7788 */
             phone_masked?: string | null;
         };
@@ -4970,6 +5020,85 @@ export interface operations {
                 };
             };
             /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invitation_resend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan (UUID). */
+                corporate_order_id: string;
+                /** @description ID peserta (UUID). */
+                corporate_participant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Undangan baru menunggu dikirim. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateInvitationEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pesanan atau peserta pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3139: undangan tidak dapat dikirim ulang (sudah diterima, masih menunggu dikirim, peserta tanpa email, atau pesanan belum/tidak lagi memenuhi syarat pengiriman). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3138: batas kirim ulang per peserta atau per perusahaan dalam 24 jam tercapai. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia, termasuk pengaturan undangan belum lengkap. */
             503: {
                 headers: {
                     [name: string]: unknown;

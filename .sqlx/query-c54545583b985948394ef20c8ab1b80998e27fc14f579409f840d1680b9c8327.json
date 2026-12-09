@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_invitation_state (corporate_invitation_id, status, version, corporate_client_id, corporate_order_id, corporate_participant_id) SELECT i.id, $2, 1, i.corporate_client_id, i.corporate_order_id, i.corporate_participant_id FROM app.corporate_invitation i WHERE i.id = $1 AND i.corporate_client_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c54545583b985948394ef20c8ab1b80998e27fc14f579409f840d1680b9c8327"
+}

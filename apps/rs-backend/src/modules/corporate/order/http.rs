@@ -349,6 +349,7 @@ async fn preview_participants(
 }
 
 /// Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.
+/// Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien.
 /// Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.
 #[utoipa::path(
     get,
@@ -388,12 +389,19 @@ async fn list_order_participants(
                     "Parameter tidak valid",
                 )])
             });
-        let (items, meta) =
-            participants::order_participants(state.pool(), &scope, id, page).await?;
-        let items: Vec<_> = items
+        let (items, meta) = participants::order_participants(
+            state.pool(),
+            state.clock(),
+            state.corporate_invitations().settings(),
+            &scope,
+            id,
+            page,
+        )
+        .await?;
+        let items = items
             .into_iter()
             .map(CorporateOrderParticipantDto::from_item)
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         Ok::<_, CorporateError>((items, meta))
     }
     .await;

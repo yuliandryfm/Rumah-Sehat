@@ -131,6 +131,13 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3133": { http: 409, message: "Pesanan sudah menerima pembayaran sehingga tidak dapat dibatalkan. Hubungi Layanan Pelanggan" },
   "3134": { http: 409, message: "Super Admin HR aktif terakhir perusahaan tidak dapat diturunkan atau dinonaktifkan" },
   "3135": { http: 409, message: "Masih ada pengajuan perubahan data perusahaan yang menunggu pemeriksaan" },
+  "3136": { http: 409, message: "Undangan tidak berlaku. Minta HR perusahaan Anda mengirim ulang undangan" },
+  "3137": {
+    http: 409,
+    message: "Undangan ini dikirim ke email lain. Minta HR perusahaan Anda mengirim ulang undangan ke email akun Anda",
+  },
+  "3138": { http: 429, message: "Batas kirim ulang undangan tercapai. Coba lagi besok" },
+  "3139": { http: 409, message: "Undangan peserta ini tidak dapat dikirim ulang saat ini" },
   "3140": { http: 409, message: "Mutasi dengan rekening tujuan, tanggal valuta, dan referensi ini sudah tercatat" },
   "3141": { http: 409, message: "Total alokasi melebihi sisa mutasi yang belum dialokasikan" },
   "3142": { http: 409, message: "Nominal alokasi melebihi sisa tagihan invoice. Kelebihan tetap di mutasi" },

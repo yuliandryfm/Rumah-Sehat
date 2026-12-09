@@ -10,6 +10,7 @@ use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderView};
 use crate::modules::catalog::api::{PackageKind, TaxTreatment};
 use crate::modules::corporate::billing::dto::CorporateOrderInvoiceDto;
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::corporate::invitation::dto::CorporateInvitationDto;
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -341,6 +342,8 @@ pub(super) struct CorporateOrderParticipantDto {
     phone_masked: Option<String>,
     #[schema(example = "KRY-001")]
     employee_number: Option<String>,
+    /// Status undangan peserta (US-1908). Tanpa data akun pasien.
+    invitation: CorporateInvitationDto,
 }
 
 /// Isian konfirmasi pesanan (US-1906 AC2-AC4): isian ringkasan yang sama ditambah rujukan dan versi ringkasan yang
@@ -612,13 +615,14 @@ impl CorporateOrderParticipantPreviewDto {
 }
 
 impl CorporateOrderParticipantDto {
-    pub(super) fn from_item(i: OrderParticipantItem) -> Self {
-        Self {
+    pub(super) fn from_item(i: OrderParticipantItem) -> Result<Self, CorporateError> {
+        Ok(Self {
             corporate_participant_id: i.participant_id.hyphenated().to_string(),
             full_name: i.full_name,
             email_masked: i.email_masked,
             phone_masked: i.phone_masked,
             employee_number: i.employee_number,
-        }
+            invitation: CorporateInvitationDto::from_view(i.invitation)?,
+        })
     }
 }

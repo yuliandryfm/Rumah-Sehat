@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_invitation_state SET status = $3, version = $4, updated_at = now() WHERE corporate_invitation_id = $1 AND corporate_client_id = $2 AND version = $4 - 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "31ac3dea0bda38bf0556c6a10109823cc1d7a8d5440fc7f329f96c8393707b67"
+}

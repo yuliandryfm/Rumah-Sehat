@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.status AS \"status?\", s.version AS \"version?\"\n               FROM app.corporate_invitation i\n               LEFT JOIN app.corporate_invitation_state s\n                 ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id\n               WHERE i.id = $1 AND i.corporate_client_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation_state",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "b4f27617472f8da4b25f19a6d6d730fc85e746cd832affae5de0474793764e51"
+}

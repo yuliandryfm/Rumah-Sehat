@@ -2013,7 +2013,9 @@ SELECT pg_temp.uji_nol('A20 snapshot peserta pesanan: index persis (pk, satu ora
     'CREATE INDEX ix_co_participant_corporate_order_id_full_name ON app.corporate_order_participant USING btree (corporate_order_id, lower(full_name), corporate_participant_id)',
     'CREATE INDEX ix_co_participant_corporate_participant_id ON app.corporate_order_participant USING btree (corporate_participant_id)',
     'CREATE UNIQUE INDEX pk_corporate_order_participant ON app.corporate_order_participant USING btree (id)',
-    'CREATE UNIQUE INDEX uq_co_participant_order_id_participant_id ON app.corporate_order_participant USING btree (corporate_order_id, corporate_participant_id)'])));
+    'CREATE UNIQUE INDEX uq_co_participant_order_id_participant_id ON app.corporate_order_participant USING btree (corporate_order_id, corporate_participant_id)',
+    -- US-1908 (migrasi 20261209400000): sasaran FK komposit undangan -> peserta beku dengan tenant yang sama.
+    'CREATE UNIQUE INDEX uq_co_participant_order_participant_client ON app.corporate_order_participant USING btree (corporate_order_id, corporate_participant_id, corporate_client_id)'])));
 SELECT pg_temp.uji_nol('A20 snapshot grup pesanan: index persis (pk, satu grup sekali per pesanan, FK grup)',
   ARRAY(SELECT pg_temp.uji_indeks('app.corporate_order_group_snapshot', ARRAY[
     'CREATE INDEX ix_co_group_snap_corporate_participant_group_id ON app.corporate_order_group_snapshot USING btree (corporate_participant_group_id)',
@@ -2420,4 +2422,133 @@ BEGIN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-054 P2B: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-054 P2B: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
+
+-- 12. US-1908 (migrasi 20261209400000; ADR-028 butir 2, KEPUTUSAN-1415/1416): undangan peserta dan penautan akun pasien.
+-- Struktur umum (kelas T/R/P, hak, trigger penolak) dijaga kelas-app.sql; di sini perilaku: FK komposit tenant ke
+-- snapshot, satu undangan hidup per peserta pesanan, rantai versi riwayat, jawaban hanya oleh pasien, proyeksi maju
+-- saja, hash token 32 byte unik, jawaban sekali per undangan, dan baris T/R tidak dapat diubah.
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a3f01', 'corporate_admin', 'korporat', 'sub-a20-inv-hr', 'a20-inv-hr@contoh.invalid', 'active', now()),
+         ('00000000-0000-7000-8000-0000000a3f02', 'patient', 'pasien', 'sub-a20-inv-pt', 'a@contoh.invalid', 'active', now());
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin)
+  VALUES ('00000000-0000-7000-8000-0000000a3f03', 'PT Undangan Sintetis A', '9900000000911', '9900000000000911', 'Jl. Uji A', '0210000911', 'active', 'self_registered'),
+         ('00000000-0000-7000-8000-0000000a3f04', 'PT Undangan Sintetis B', '9900000000912', '9900000000000912', 'Jl. Uji B', '0210000912', 'active', 'self_registered');
+INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a3f05', 'PT Klinik Undangan Sintetis', 'Klinik Undangan', 'clinic', 'Jl. Uji 3', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', 'own_system', 'active', 'active', now());
+INSERT INTO app.service_type (id, code, name, package_kind)
+  VALUES ('00000000-0000-7000-8000-0000000a3f06', 'mcu_undangan_uji', 'MCU undangan uji', 'mass_mcu');
+INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available)
+  VALUES ('00000000-0000-7000-8000-0000000a3f07', '00000000-0000-7000-8000-0000000a3f05', '00000000-0000-7000-8000-0000000a3f06', false);
+INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count)
+  VALUES ('00000000-0000-7000-8000-0000000a3f08', '00000000-0000-7000-8000-0000000a3f01', '00000000-0000-7000-8000-0000000a3f03',
+          '00000000-0000-7000-8000-0000000a3f07', '00000000-0000-7000-8000-0000000a3f05', 'partner_site', 2);
+INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date)
+  VALUES ('00000000-0000-7000-8000-0000000a3f11', '00000000-0000-7000-8000-0000000a3f03', 'Peserta A', 'a@contoh.invalid', DATE '1990-01-01'),
+         ('00000000-0000-7000-8000-0000000a3f12', '00000000-0000-7000-8000-0000000a3f03', 'Peserta A2', 'a2@contoh.invalid', DATE '1990-01-01');
+INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date)
+  VALUES ('00000000-0000-7000-8000-0000000a3f13', '00000000-0000-7000-8000-0000000a3f08', '00000000-0000-7000-8000-0000000a3f03', '00000000-0000-7000-8000-0000000a3f11', 'Peserta A', 'a@contoh.invalid', DATE '1990-01-01'),
+         ('00000000-0000-7000-8000-0000000a3f14', '00000000-0000-7000-8000-0000000a3f08', '00000000-0000-7000-8000-0000000a3f03', '00000000-0000-7000-8000-0000000a3f12', 'Peserta A2', 'a2@contoh.invalid', DATE '1990-01-01');
+RESET ROLE;
+-- Undangan 21 (peserta 11) lalu riwayat queued -> sent dan proyeksinya.
+SELECT pg_temp.uji_boleh('A20 rs_api membuat undangan peserta beku pesanan perusahaan sendiri', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation (id, corporate_client_id, corporate_order_id, corporate_participant_id, expires_at) VALUES ('00000000-0000-7000-8000-0000000a3f21', '00000000-0000-7000-8000-0000000a3f03', '00000000-0000-7000-8000-0000000a3f08', '00000000-0000-7000-8000-0000000a3f11', now() + interval '3 days')$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG undangan memakai perusahaan lain dari snapshot (FK komposit tenant)', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation (id, corporate_client_id, corporate_order_id, corporate_participant_id, expires_at) VALUES ('00000000-0000-7000-8000-0000000a3f29', '00000000-0000-7000-8000-0000000a3f04', '00000000-0000-7000-8000-0000000a3f08', '00000000-0000-7000-8000-0000000a3f11', now() + interval '3 days')$q$,
+  '23503', 'fk_corp_inv_order_participant_client');
+SELECT pg_temp.uji_tolak('A20 NEG undangan dengan batas berlaku tidak sesudah dibuat', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation (id, corporate_client_id, corporate_order_id, corporate_participant_id, created_at, expires_at) VALUES ('00000000-0000-7000-8000-0000000a3f29', '00000000-0000-7000-8000-0000000a3f03', '00000000-0000-7000-8000-0000000a3f08', '00000000-0000-7000-8000-0000000a3f11', now(), now())$q$,
+  '23514', 'ck_corp_inv_expires_at');
+SELECT pg_temp.uji_tolak('A20 NEG riwayat undangan versi 1 bukan queued', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, to_status, actor_type, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a3f31', '00000000-0000-7000-8000-0000000a3f21', 1, 'sent', 'system', gen_random_uuid())$q$,
+  '23514', 'ck_corp_inv_status_event_version_initial');
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat riwayat undangan versi 1 queued (sistem)', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, to_status, actor_type, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a3f31', '00000000-0000-7000-8000-0000000a3f21', 1, 'queued', 'system', gen_random_uuid())$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG proyeksi undangan lahir di versi 2', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_state (corporate_invitation_id, status, version, corporate_client_id, corporate_order_id, corporate_participant_id) VALUES ('00000000-0000-7000-8000-0000000a3f21', 'queued', 2, '00000000-0000-7000-8000-0000000a3f03', '00000000-0000-7000-8000-0000000a3f08', '00000000-0000-7000-8000-0000000a3f11')$q$,
+  '23514', 'ck_corp_inv_state_forward_only');
+SELECT pg_temp.uji_boleh('A20 rs_api menulis proyeksi undangan versi 1', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_state (corporate_invitation_id, status, version, corporate_client_id, corporate_order_id, corporate_participant_id) VALUES ('00000000-0000-7000-8000-0000000a3f21', 'queued', 1, '00000000-0000-7000-8000-0000000a3f03', '00000000-0000-7000-8000-0000000a3f08', '00000000-0000-7000-8000-0000000a3f11')$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG riwayat undangan melompati versi', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, from_status, to_status, actor_type, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a3f32', '00000000-0000-7000-8000-0000000a3f21', 3, 'queued', 'sent', 'system', gen_random_uuid())$q$,
+  '23514', 'ck_corp_inv_status_event_version_chain');
+SELECT pg_temp.uji_tolak('A20 NEG jawaban undangan oleh sistem (hanya peserta)', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, from_status, to_status, actor_type, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a3f32', '00000000-0000-7000-8000-0000000a3f21', 2, 'queued', 'accepted', 'system', gen_random_uuid())$q$,
+  '23514', 'ck_corp_inv_status_event_patient_answer');
+SELECT pg_temp.uji_tolak('A20 NEG pasien melakukan transisi selain menjawab', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a3f32', '00000000-0000-7000-8000-0000000a3f21', 2, 'queued', 'cancelled', 'patient', '00000000-0000-7000-8000-0000000a3f02', gen_random_uuid())$q$,
+  '23514', 'ck_corp_inv_status_event_patient_answer');
+SELECT pg_temp.uji_tolak('A20 NEG riwayat HR tanpa akun pelaku', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, from_status, to_status, actor_type, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a3f32', '00000000-0000-7000-8000-0000000a3f21', 2, 'queued', 'cancelled', 'corporate_admin', gen_random_uuid())$q$,
+  '23514', 'ck_corp_inv_status_event_actor_account');
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat queued -> sent', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, from_status, to_status, actor_type, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a3f32', '00000000-0000-7000-8000-0000000a3f21', 2, 'queued', 'sent', 'system', gen_random_uuid())$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG proyeksi undangan pindah peserta', 'rs_api',
+  $q$UPDATE app.corporate_invitation_state SET status = 'sent', version = 2, corporate_participant_id = '00000000-0000-7000-8000-0000000a3f12' WHERE corporate_invitation_id = '00000000-0000-7000-8000-0000000a3f21'$q$,
+  '23514', 'ck_corp_inv_state_forward_only');
+SELECT pg_temp.uji_boleh('A20 rs_api memajukan proyeksi undangan ke sent versi 2', 'rs_api',
+  $q$UPDATE app.corporate_invitation_state SET status = 'sent', version = 2, updated_at = now() WHERE corporate_invitation_id = '00000000-0000-7000-8000-0000000a3f21'$q$, 1);
+-- Undangan kedua yang hidup untuk peserta pesanan yang sama ditolak indeks unik (AC1b, KEPUTUSAN-1415).
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.corporate_invitation (id, corporate_client_id, corporate_order_id, corporate_participant_id, expires_at)
+  VALUES ('00000000-0000-7000-8000-0000000a3f22', '00000000-0000-7000-8000-0000000a3f03', '00000000-0000-7000-8000-0000000a3f08', '00000000-0000-7000-8000-0000000a3f11', now() + interval '3 days');
+INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, to_status, actor_type, actor_account_id, correlation_id)
+  VALUES ('00000000-0000-7000-8000-0000000a3f33', '00000000-0000-7000-8000-0000000a3f22', 1, 'queued', 'corporate_admin', '00000000-0000-7000-8000-0000000a3f01', gen_random_uuid());
+RESET ROLE;
+SELECT pg_temp.uji_tolak('A20 NEG dua undangan hidup untuk satu peserta pesanan', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_state (corporate_invitation_id, status, version, corporate_client_id, corporate_order_id, corporate_participant_id) VALUES ('00000000-0000-7000-8000-0000000a3f22', 'queued', 1, '00000000-0000-7000-8000-0000000a3f03', '00000000-0000-7000-8000-0000000a3f08', '00000000-0000-7000-8000-0000000a3f11')$q$,
+  '23505', 'uqp_corp_inv_state_live');
+-- Token: hash 32 byte, unik, tenant sama dengan undangan.
+SELECT pg_temp.uji_boleh('A20 rs_api menyimpan hash token undangan', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_token (id, corporate_invitation_id, corporate_client_id, token_hash) VALUES ('00000000-0000-7000-8000-0000000a3f41', '00000000-0000-7000-8000-0000000a3f21', '00000000-0000-7000-8000-0000000a3f03', decode(repeat('ab', 32), 'hex'))$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG hash token undangan dipakai dua kali', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_token (id, corporate_invitation_id, corporate_client_id, token_hash) VALUES ('00000000-0000-7000-8000-0000000a3f42', '00000000-0000-7000-8000-0000000a3f21', '00000000-0000-7000-8000-0000000a3f03', decode(repeat('ab', 32), 'hex'))$q$,
+  '23505', 'uq_corp_inv_token_token_hash');
+SELECT pg_temp.uji_tolak('A20 NEG hash token bukan 32 byte (token mentah)', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_token (id, corporate_invitation_id, corporate_client_id, token_hash) VALUES ('00000000-0000-7000-8000-0000000a3f42', '00000000-0000-7000-8000-0000000a3f21', '00000000-0000-7000-8000-0000000a3f03', convert_to(repeat('A', 43), 'UTF8'))$q$,
+  '23514', 'ck_corp_inv_token_token_hash');
+SELECT pg_temp.uji_tolak('A20 NEG token undangan dengan perusahaan lain', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_token (id, corporate_invitation_id, corporate_client_id, token_hash) VALUES ('00000000-0000-7000-8000-0000000a3f42', '00000000-0000-7000-8000-0000000a3f21', '00000000-0000-7000-8000-0000000a3f04', decode(repeat('cd', 32), 'hex'))$q$,
+  '23503', 'fk_corp_inv_token_invitation_client');
+-- Jawaban: diterima wajib penerima layanan; sekali per undangan.
+SELECT pg_temp.uji_tolak('A20 NEG jawaban diterima tanpa penerima layanan (penautan wajib)', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_response (id, corporate_invitation_id, corporate_client_id, decision, account_id) VALUES ('00000000-0000-7000-8000-0000000a3f51', '00000000-0000-7000-8000-0000000a3f21', '00000000-0000-7000-8000-0000000a3f03', 'accepted', '00000000-0000-7000-8000-0000000a3f02')$q$,
+  '23514', 'ck_corp_inv_response_care_recipient');
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat jawaban ditolak tanpa penautan', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_response (id, corporate_invitation_id, corporate_client_id, decision, account_id) VALUES ('00000000-0000-7000-8000-0000000a3f51', '00000000-0000-7000-8000-0000000a3f21', '00000000-0000-7000-8000-0000000a3f03', 'declined', '00000000-0000-7000-8000-0000000a3f02')$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG jawaban kedua atas undangan yang sama', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_response (id, corporate_invitation_id, corporate_client_id, decision, account_id) VALUES ('00000000-0000-7000-8000-0000000a3f52', '00000000-0000-7000-8000-0000000a3f21', '00000000-0000-7000-8000-0000000a3f03', 'declined', '00000000-0000-7000-8000-0000000a3f02')$q$,
+  '23505', 'uq_corp_inv_response_invitation_id');
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat sent -> declined oleh peserta', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a3f34', '00000000-0000-7000-8000-0000000a3f21', 3, 'sent', 'declined', 'patient', '00000000-0000-7000-8000-0000000a3f02', gen_random_uuid())$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG transisi dari status final (sekali pakai)', 'rs_api',
+  $q$INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a3f35', '00000000-0000-7000-8000-0000000a3f21', 4, 'declined', 'accepted', 'patient', '00000000-0000-7000-8000-0000000a3f02', gen_random_uuid())$q$,
+  '23514', 'ck_corp_inv_status_event_from_status_value');
+-- T/R tidak dapat diubah atau dihapus; proyeksi tanpa DELETE.
+SELECT pg_temp.uji_tolak('A20 NEG rs_api mengubah undangan (T)', 'rs_api',
+  $q$UPDATE app.corporate_invitation SET expires_at = expires_at + interval '1 day'$q$, '42501', 'permission denied for table corporate_invitation');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api menghapus riwayat undangan (R)', 'rs_api',
+  $q$DELETE FROM app.corporate_invitation_status_event$q$, '42501', 'permission denied for table corporate_invitation_status_event');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api menghapus proyeksi undangan (P)', 'rs_api',
+  $q$DELETE FROM app.corporate_invitation_state$q$, '42501', 'permission denied for table corporate_invitation_state');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api mengubah hash token', 'rs_api',
+  $q$UPDATE app.corporate_invitation_token SET token_hash = token_hash$q$, '42501', 'permission denied for table corporate_invitation_token');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api mengubah jawaban peserta', 'rs_api',
+  $q$UPDATE app.corporate_invitation_response SET decision = 'accepted'$q$, '42501', 'permission denied for table corporate_invitation_response');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca hash token undangan', 'rs_privacy_worker_login',
+  $q$SELECT id FROM app.corporate_invitation_token$q$, '42501', 'permission denied for table corporate_invitation_token');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca jawaban peserta', 'rs_audit_relay_login',
+  $q$SELECT id FROM app.corporate_invitation_response$q$, '42501', 'permission denied for table corporate_invitation_response');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_invitation) OR EXISTS (SELECT 1 FROM app.corporate_invitation_state)
+     OR EXISTS (SELECT 1 FROM app.corporate_invitation_response) OR EXISTS (SELECT 1 FROM app.corporate_order)
+     OR EXISTS (SELECT 1 FROM app.corporate_client) OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 US-1908: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 US-1908: tidak ada data uji tersisa (ROLLBACK)';
 END $$;

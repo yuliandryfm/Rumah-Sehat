@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT email FROM app.corporate_order_participant WHERE corporate_order_id = $1 AND corporate_client_id = $2 AND corporate_participant_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "email"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "7fa6384e0564cc5106f4507a60a0be930bcab22f24574fd5cb7e5477cdd00fd0"
+}

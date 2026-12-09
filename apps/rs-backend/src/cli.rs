@@ -441,6 +441,8 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let email_change_notices = config.email_change_notices.clone();
     let recovery_timings = config.corporate_recovery_timings;
     let corporate_notification = config.notice_email.clone();
+    let invitation_email = config.notice_email.clone();
+    let invitation_worker = config.corporate_invitation_worker.clone();
     let expiry = config.registration_expiry;
     let recovery_settings = crate::modules::corporate::api::RecoveryWorkerSettings::new(
         config.corporate_recovery_enabled,
@@ -673,6 +675,52 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 return false;
             }
         };
+        // Email undangan peserta korporat (US-1908): mati bila NOTICE_EMAIL_FROM, masa berlaku tautan (PB-24),
+        // CORPORATE_INVITATION_LINK_URL, atau NOTICE_SUPPORT_CONTACT tidak diisi (gagal-tertutup, undangan tidak dibuat).
+        // Gagal memuat kunci SES tidak menghentikan worker lain (dicoba lagi tiap 60 detik).
+        let invitation_pool_url = directory_url.clone();
+        let invitation_clock = Arc::clone(&clock);
+        let invitation_loop = async move {
+            let (Some(cfg), Some(settings)) = (invitation_email, invitation_worker) else {
+                tracing::warn!("corporate_invitation_worker_disabled");
+                std::future::pending::<()>().await;
+                return;
+            };
+            let Ok(pool) = PgPoolOptions::new()
+                .max_connections(2)
+                .acquire_timeout(Duration::from_secs(5))
+                .connect_lazy(invitation_pool_url.expose())
+            else {
+                tracing::error!("corporate_invitation_database_url_invalid");
+                std::future::pending::<()>().await;
+                return;
+            };
+            loop {
+                match notice_ses_client(&cfg).await {
+                    Ok(ses_client) => {
+                        let sender: Arc<dyn crate::modules::identity::api::NoticeSender> =
+                            Arc::new(crate::modules::identity::api::SesNoticeSender::new(
+                                ses_client,
+                                cfg.from_address.clone(),
+                                cfg.from_header(),
+                                Arc::clone(&invitation_clock),
+                            ));
+                        crate::modules::corporate::api::run_invitation_worker(
+                            pool,
+                            Arc::clone(&invitation_clock),
+                            sender,
+                            settings,
+                        )
+                        .await;
+                        return;
+                    }
+                    Err(stage) => {
+                        tracing::error!(stage, "corporate_invitation_worker_start_failed_retrying");
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                    }
+                }
+            }
+        };
         let poll = idp_config.poll_interval();
         let idp_loop = async move {
             match idp {
@@ -689,6 +737,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = expiry_loop => {}
             () = recovery_loop => {}
             () = recovery_notice_loop => {}
+            () = invitation_loop => {}
             () = shutdown_signal() => {}
         }
         true
@@ -1195,6 +1244,15 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         "corporate_billing_loaded"
     );
     let state = state.with_corporate_billing(config.corporate_billing.clone());
+    // US-1908: pengaturan undangan peserta; masa berlaku dan batas laju tanpa nilai bawaan (kirim ulang `503` bila
+    // tidak diisi). Hanya status aktif dan syarat kirim yang dicatat.
+    tracing::info!(
+        resend_active = config.corporate_invitations.validity().is_some(),
+        "corporate_invitations_loaded"
+    );
+    let state = state.with_corporate_invitations(
+        crate::modules::corporate::api::CorporateInvitations::new(config.corporate_invitations),
+    );
     let state = match audit_reader {
         Some(reader) => state.with_audit_log(reader),
         None => state,

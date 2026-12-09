@@ -102,6 +102,12 @@ tables = [
   "corporate_order_group_snapshot",
   # Catatan impor peserta yang dikonfirmasi HR (CR-051 P5, US-1907, submodul corporate/participant).
   "participant_import_batch",
+  # Undangan peserta dan penautan akun pasien (US-1908, ADR-028 butir 2, submodul corporate/invitation).
+  "corporate_invitation",
+  "corporate_invitation_token",
+  "corporate_invitation_status_event",
+  "corporate_invitation_state",
+  "corporate_invitation_response",
 ]
 
 # A5.1 partner, A6.1 margin_rule, A7.8-A7.10 service_type, partner_service_offer, partner_service_price (CR-047 C8,

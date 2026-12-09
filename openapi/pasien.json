@@ -1090,6 +1090,364 @@
         }
       }
     },
+    "/patient/v1/corporate-invitation-acceptances": {
+      "post": {
+        "tags": [
+          "corporate-invitation"
+        ],
+        "summary": "Terima undangan (AC3): akun pasien ini tertaut ke peserta pesanan perusahaan, sehingga layanan dapat dijadwalkan.\nPenautan hanya lewat aksi ini. Akun tanpa data pasien = `404`.",
+        "operationId": "corporate_invitation_accept",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateInvitationTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Undangan diterima; akun tertaut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateInvitationAnswerEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3136: undangan tidak berlaku (termasuk sudah dijawab). 3137: undangan dikirim ke email lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Token tidak diisi atau bertipe salah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas penggunaan tercapai (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/corporate-invitation-declines": {
+      "post": {
+        "tags": [
+          "corporate-invitation"
+        ],
+        "summary": "Tolak undangan (AC6): tanpa alasan dan tanpa penautan; HR melihat status Ditolak.",
+        "operationId": "corporate_invitation_decline",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateInvitationTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Undangan ditolak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateInvitationAnswerEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3136: undangan tidak berlaku (termasuk sudah dijawab). 3137: undangan dikirim ke email lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Token tidak diisi atau bertipe salah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas penggunaan tercapai (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/corporate-invitation-previews": {
+      "post": {
+        "tags": [
+          "corporate-invitation"
+        ],
+        "summary": "Pratinjau undangan perusahaan dari tautan email, sesudah login (AC2): nama perusahaan dan layanan, tanpa efek. Token\ntidak dikenal, sudah dipakai, dibatalkan, kedaluwarsa, atau pesanan tidak lagi memenuhi syarat dijawab `3136` yang\nsama tanpa nama perusahaan (AC5). Email akun berbeda dari email undangan = `3137` (AC4).",
+        "operationId": "corporate_invitation_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateInvitationTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Undangan sah untuk akun ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateInvitationPreviewEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3136: undangan tidak berlaku. 3137: undangan dikirim ke email lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Token tidak diisi atau bertipe salah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas penggunaan tercapai (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/email-change-confirmations": {
       "post": {
         "tags": [
@@ -2389,6 +2747,97 @@
           }
         }
       },
+      "CorporateInvitationAnswerDto": {
+        "type": "object",
+        "description": "Hasil jawaban peserta.",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "`accepted` atau `declined`.",
+            "example": "accepted"
+          }
+        }
+      },
+      "CorporateInvitationAnswerEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons jawaban undangan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateInvitationAnswerDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateInvitationPreviewDto": {
+        "type": "object",
+        "description": "Pratinjau undangan yang sah untuk peserta (AC2).",
+        "required": [
+          "company_name",
+          "expires_at"
+        ],
+        "properties": {
+          "company_name": {
+            "type": "string",
+            "description": "Nama perusahaan pengundang.",
+            "example": "PT Sehat Sentosa"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "Batas berlaku undangan (RFC 3339).",
+            "example": "2026-12-12T03:00:00Z"
+          },
+          "service_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama layanan yang dipesan perusahaan.",
+            "example": "MCU Karyawan Dasar"
+          }
+        }
+      },
+      "CorporateInvitationPreviewEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pratinjau undangan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateInvitationPreviewDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateInvitationTokenRequest": {
+        "type": "object",
+        "description": "Token undangan dari tautan email (fragmen `#t=`), dikirim aplikasi pasien sesudah login.",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Token undangan dari fragmen tautan email (base64url, 43 karakter). Tidak pernah dicatat.",
+            "maxLength": 43,
+            "minLength": 43,
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateComplaintRequest": {
         "type": "object",
         "description": "Pengajuan tiket (US-1103 AC1). Pesanan terkait dan lampiran foto belum didukung (AC bertahap).",
@@ -3369,6 +3818,10 @@
     {
       "name": "complaint",
       "description": "Tiket keluhan pasien (US-1103)"
+    },
+    {
+      "name": "corporate-invitation",
+      "description": "Undangan peserta korporat: pratinjau, terima (penautan akun), tolak (US-1908)"
     }
   ]
 }

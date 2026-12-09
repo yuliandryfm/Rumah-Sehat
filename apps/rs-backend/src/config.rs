@@ -4,7 +4,8 @@ use crate::http_support::TrustedProxies;
 use crate::modules::content_support::api::ComplaintLimits;
 use crate::modules::corporate::api::{
     BankAccount, BankAccountError, CancelUrl, CorporateBilling, DEFAULT_PAYMENT_TERM_DAYS,
-    MAX_PAYMENT_TERM_DAYS, RecoveryTimings,
+    InvitationConfigError, InvitationLinkUrl, InvitationSettings, InvitationSupportContact,
+    InvitationWorkerSettings, MAX_PAYMENT_TERM_DAYS, RecoveryTimings, SendAfter,
 };
 use crate::modules::identity::api::{
     ExpirySettings, IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings,
@@ -101,6 +102,13 @@ pub struct ApiConfig {
     /// ditolak di `DEPLOY_ENV=production`. `CORPORATE_INVOICE_PAYMENT_TERM_DAYS` (bawaan 14 hari kalender, 1..=365;
     /// `[USER]` 2026-12-06). Perubahan rekening lewat deploy, belum E-14 + orang kedua (US-1909 AC7, TD-440).
     pub corporate_billing: CorporateBilling,
+    /// Undangan peserta korporat (US-1908): `CORPORATE_INVITATION_SEND_AFTER` (`paid` bawaan gagal-tertutup, atau
+    /// `confirmed`; PT-63), `CORPORATE_INVITATION_VALIDITY_HOURS` (1..=8760; PB-24), dan
+    /// `CORPORATE_INVITATION_RESEND_PER_PARTICIPANT_PER_DAY` (1..=100) serta
+    /// `CORPORATE_INVITATION_RESEND_PER_COMPANY_PER_DAY` (1..=1000000). Masa berlaku dan batas laju belum diputuskan
+    /// pemilik sehingga tanpa nilai bawaan: tidak diisi = kirim ulang HR `503` dan pengiriman mati. Nilai tidak sah =
+    /// start gagal tanpa mencetak nilai.
+    pub corporate_invitations: InvitationSettings,
 }
 
 /// Konfigurasi validasi token satu realm. Alamat JWKS dikonfigurasi terpisah dari issuer dan tidak
@@ -266,6 +274,7 @@ impl ApiConfig {
             corporate_recovery_enabled: env.optional_or("CORPORATE_RECOVERY_ENABLED", false)?,
             corporate_recovery_timings: load_recovery_timings(env)?,
             corporate_billing: load_corporate_billing(env, deploy_env)?,
+            corporate_invitations: load_invitation_settings(env)?,
             audit_reader_database_url: match env.required_secret("API_AUDIT_READER_DATABASE_URL") {
                 Ok(url) => Some(url),
                 Err(e) if e.kind() == ConfigErrorKind::Missing => None,
@@ -302,6 +311,60 @@ fn optional_text(env: &EnvSource, name: &str) -> Result<Option<String>, ConfigEr
         Err(e) if matches!(e.kind(), ConfigErrorKind::Missing | ConfigErrorKind::Empty) => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+/// Undangan peserta korporat (US-1908). Lihat [`ApiConfig::corporate_invitations`].
+fn load_invitation_settings(env: &EnvSource) -> Result<InvitationSettings, ConfigError> {
+    const SEND_AFTER: &str = "CORPORATE_INVITATION_SEND_AFTER";
+    const VALIDITY: &str = "CORPORATE_INVITATION_VALIDITY_HOURS";
+    const PER_PARTICIPANT: &str = "CORPORATE_INVITATION_RESEND_PER_PARTICIPANT_PER_DAY";
+    const PER_COMPANY: &str = "CORPORATE_INVITATION_RESEND_PER_COMPANY_PER_DAY";
+    let send_after = match optional_text(env, SEND_AFTER)? {
+        None => SendAfter::Paid,
+        Some(v) => SendAfter::parse(&v).ok_or_else(|| ConfigError::invalid(SEND_AFTER))?,
+    };
+    let number = |name: &str| -> Result<Option<u32>, ConfigError> {
+        optional_text(env, name)?
+            .map(|v| v.parse::<u32>().map_err(|_| ConfigError::invalid(name)))
+            .transpose()
+    };
+    InvitationSettings::new(
+        send_after,
+        number(VALIDITY)?,
+        number(PER_PARTICIPANT)?,
+        number(PER_COMPANY)?,
+    )
+    .map_err(|e| {
+        ConfigError::invalid(match e {
+            InvitationConfigError::Validity => VALIDITY,
+            InvitationConfigError::PerParticipant => PER_PARTICIPANT,
+            InvitationConfigError::PerCompany => PER_COMPANY,
+        })
+    })
+}
+
+/// Pekerja email undangan (US-1908): pengaturan [`load_invitation_settings`] ditambah `CORPORATE_INVITATION_LINK_URL`
+/// (URL dasar halaman App Links/Universal Links, `<url>#t=<token>`; `https://` wajib di luar `local`; domain
+/// `[TIDAK DIKETAHUI]`, TD-549) dan `NOTICE_SUPPORT_CONTACT` (ASCII). `None` bila masa berlaku, URL, atau kontak tidak
+/// diisi (pengiriman mati, gagal-tertutup). URL tidak sah = start gagal tanpa mencetak nilai.
+fn load_invitation_worker(
+    env: &EnvSource,
+) -> Result<Option<InvitationWorkerSettings>, ConfigError> {
+    const LINK: &str = "CORPORATE_INVITATION_LINK_URL";
+    let settings = load_invitation_settings(env)?;
+    let link_url = match optional_text(env, LINK)? {
+        None => None,
+        Some(v) => {
+            let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+            Some(
+                InvitationLinkUrl::parse(&v, deploy_env == DeployEnv::Local)
+                    .map_err(|_| ConfigError::invalid(LINK))?,
+            )
+        }
+    };
+    let support = optional_text(env, "NOTICE_SUPPORT_CONTACT")?
+        .and_then(|v| InvitationSupportContact::parse(&v));
+    Ok(InvitationWorkerSettings::new(settings, link_url, support))
 }
 
 /// Penagihan korporat (KEPUTUSAN-1321, -1322, -1324). Lihat [`ApiConfig::corporate_billing`].
@@ -1037,6 +1100,8 @@ pub struct WorkerConfig {
     /// `https://` wajib di luar `local`) dan `NOTICE_SUPPORT_CONTACT` versi ASCII untuk pemberitahuan ke email lama.
     /// Yang tidak diisi = jenis job email itu tidak diambil (gagal-tertutup, job tetap antre).
     pub email_change_notices: crate::modules::identity::api::EmailChangeNoticeSettings,
+    /// Pekerja email undangan peserta korporat (US-1908, lihat `load_invitation_worker`). `None` = pengiriman mati.
+    pub corporate_invitation_worker: Option<InvitationWorkerSettings>,
 }
 
 impl WorkerConfig {
@@ -1056,6 +1121,7 @@ impl WorkerConfig {
             corporate_recovery_timings: load_recovery_timings(env)?,
             corporate_recovery_cancel_url: recovery_cancel_url(env)?,
             email_change_notices: email_change_notices(env)?,
+            corporate_invitation_worker: load_invitation_worker(env)?,
         })
     }
 }

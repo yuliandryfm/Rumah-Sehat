@@ -32,6 +32,15 @@ pub use super::billing::config::{
 pub use super::correction::CompanyCorrectionInput;
 pub use super::domain::QueueCursor;
 pub use super::error::CorporateError;
+/// Undangan peserta korporat (US-1908): pengaturan dari konfigurasi, dependensi API, dan pekerja email.
+pub use super::invitation::domain::{
+    InvalidInvitationLinkUrl, InvitationConfigError, InvitationLinkUrl, InvitationSettings,
+    InvitationSupportContact, SendAfter,
+};
+pub use super::invitation::worker::{
+    InvitationRoundReport, InvitationWorkerSettings, invitation_round, run_invitation_worker,
+};
+pub use super::invitation::{CorporateInvitations, INVITATION_ANSWER_BUDGET};
 pub use super::order::domain::CorporateOrderStatus;
 pub use super::order::repo::OrderActor;
 pub use super::order::service::OrderTransitionError;

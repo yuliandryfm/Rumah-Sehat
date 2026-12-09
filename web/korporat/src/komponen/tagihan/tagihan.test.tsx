@@ -371,6 +371,7 @@ describe("PesananDibuat (KR-24)", () => {
     pratinjau: tidakDipakai,
     peserta: tidakDipakai,
     batalkan: tidakDipakai,
+    kirimUlangUndangan: tidakDipakai,
   });
 
   test("status pesanan, invoice, langkah berikutnya, dan tombol Lihat invoice / Lihat peserta pesanan / Pesan lagi", async () => {

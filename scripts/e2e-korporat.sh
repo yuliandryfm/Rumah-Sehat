@@ -498,6 +498,11 @@ proses_api() {
   # ditolak 3124. Jangka jatuh tempo memakai bawaan 14 hari kalender (KEPUTUSAN-1322).
   export CORPORATE_BILLING_BANK_NAME="Bank Uji Sintetis" CORPORATE_BILLING_ACCOUNT_HOLDER="PT Uji Sintetis Ruang Sehat" \
     CORPORATE_BILLING_ACCOUNT_NUMBER="0000000000"
+  # Undangan peserta (US-1908, korporat-pesan PS-8): nilai UJI, bukan keputusan bisnis (PT-63, PB-24, batas kirim ulang
+  # belum dijawab pemilik). Hanya proses `api` (kirim ulang HR); `worker` tidak diberi pengaturan undangan, jadi tidak
+  # ada email undangan dan status undangan di E2E deterministik.
+  export CORPORATE_INVITATION_SEND_AFTER=paid CORPORATE_INVITATION_VALIDITY_HOURS=72 \
+    CORPORATE_INVITATION_RESEND_PER_PARTICIPANT_PER_DAY=3 CORPORATE_INVITATION_RESEND_PER_COMPANY_PER_DAY=50
   exec "$BIN" api
 }
 proses_worker() {

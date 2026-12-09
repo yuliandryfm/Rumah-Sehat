@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT corporate_invitation_id FROM app.corporate_invitation_state WHERE corporate_order_id = $1 AND corporate_client_id = $2 AND corporate_participant_id = $3 AND status IN ('queued','sent','send_failed') ORDER BY corporate_invitation_id FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "corporate_invitation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation_state",
+            "name": "corporate_invitation_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3c5a4123b5edc5d9018a0db2fdee42aa20a3db599821fd0de7f8e4f28090a244"
+}

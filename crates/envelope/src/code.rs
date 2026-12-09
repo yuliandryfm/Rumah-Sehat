@@ -384,6 +384,34 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Masih ada pengajuan perubahan data perusahaan yang menunggu pemeriksaan",
     );
+    /// Tautan undangan peserta korporat tidak berlaku: tidak dikenal, kedaluwarsa, sudah dipakai, dibatalkan (digantikan
+    /// kirim ulang), atau pesanannya tidak lagi memenuhi syarat; satu kode seragam tanpa nama perusahaan atau pesanan
+    /// (US-1908 AC5).
+    pub const CORPORATE_INVITATION_INVALID: ResponseCode = ResponseCode::new(
+        "3136",
+        StatusCode::CONFLICT,
+        "Undangan tidak berlaku. Minta HR perusahaan Anda mengirim ulang undangan",
+    );
+    /// Email terverifikasi akun pasien berbeda dari email undangan peserta korporat (US-1908 AC4, UP-83, KEPUTUSAN-267);
+    /// pesan netral tanpa alamat undangan.
+    pub const CORPORATE_INVITATION_EMAIL_MISMATCH: ResponseCode = ResponseCode::new(
+        "3137",
+        StatusCode::CONFLICT,
+        "Undangan ini dikirim ke email lain. Minta HR perusahaan Anda mengirim ulang undangan ke email akun Anda",
+    );
+    /// Batas kirim ulang undangan per peserta atau per perusahaan per hari tercapai (US-1908 AC1b); tanpa efek.
+    pub const CORPORATE_INVITATION_RESEND_LIMITED: ResponseCode = ResponseCode::new(
+        "3138",
+        StatusCode::TOO_MANY_REQUESTS,
+        "Batas kirim ulang undangan tercapai. Coba lagi besok",
+    );
+    /// Undangan peserta tidak dapat dikirim ulang: sudah diterima, masih menunggu dikirim, peserta tanpa email, atau
+    /// pesanan belum/tidak lagi memenuhi syarat pengiriman undangan (US-1908 AC1b); tanpa efek.
+    pub const CORPORATE_INVITATION_NOT_RESENDABLE: ResponseCode = ResponseCode::new(
+        "3139",
+        StatusCode::CONFLICT,
+        "Undangan peserta ini tidak dapat dikirim ulang saat ini",
+    );
     /// Mutasi bank dengan kunci (rekening tujuan, tanggal valuta, referensi bank) yang sama sudah tercatat dan belum ditolak atau
     /// dibalik (US-1910 AC5, KEPUTUSAN-1542); tanpa efek.
     pub const BANK_STATEMENT_ENTRY_DUPLICATE: ResponseCode = ResponseCode::new(
@@ -515,7 +543,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 54] = [
+    pub const MODULE: [ResponseCode; 58] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -551,6 +579,10 @@ pub mod codes {
         CORPORATE_ORDER_HAS_PAYMENT,
         LAST_CORPORATE_SUPER_ADMIN,
         CORPORATE_LEGAL_CHANGE_OPEN,
+        CORPORATE_INVITATION_INVALID,
+        CORPORATE_INVITATION_EMAIL_MISMATCH,
+        CORPORATE_INVITATION_RESEND_LIMITED,
+        CORPORATE_INVITATION_NOT_RESENDABLE,
         BANK_STATEMENT_ENTRY_DUPLICATE,
         PAYMENT_ALLOCATION_EXCEEDS_ENTRY,
         PAYMENT_ALLOCATION_EXCEEDS_INVOICE,

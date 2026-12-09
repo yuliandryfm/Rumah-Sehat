@@ -304,6 +304,15 @@ const PRODUCTION_CASES: &[Case] = &[
     // query ditolak `deny_unknown_fields`, 422); detail dan unduhan PDF dengan `{b2b_invoice_id}` milik kedua perusahaan
     // fixture (invoice perusahaan lain `404` `3001`, tanpa berkas). Pencarian dengan nomor invoice dan pemeriksaan E-12
     // di `corporate_order_confirm.rs`.
+    // US-1908 AC1b: kirim ulang undangan dengan `{corporate_order_id}` dan `{corporate_participant_id}` milik kedua
+    // perusahaan fixture (peserta fixture ada di snapshot pesanan fixture). Pesanan perusahaan lain `404` `3001` tanpa
+    // efek. Pesanan fixture Menunggu pembayaran, jadi pembanding positif dijawab `409` `3139` tanpa mengubah data.
+    // Skenario lain (batas laju, status, peserta di luar snapshot, audit) di `corporate_invitations.rs`.
+    Case {
+        method: "POST",
+        path: "/v1/corporate/orders/{corporate_order_id}/participants/{corporate_participant_id}/invitation-resends",
+        probe: Probe::Hr { body: None },
+    },
     Case {
         method: "GET",
         path: "/v1/corporate/invoices",
@@ -727,10 +736,9 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
             "b2b_invoice_id",
             seed_invoice(pool, client_id, account_id, order).await,
         );
-        ids.insert(
-            "corporate_participant_id",
-            seed_participant(pool, client_id, account_id).await,
-        );
+        let participant = seed_participant(pool, client_id, account_id).await;
+        seed_order_snapshot(pool, client_id, order, participant).await;
+        ids.insert("corporate_participant_id", participant);
         let member = seed_participant(pool, client_id, account_id).await;
         ids.insert(GROUP_PARTICIPANT_KEY, member);
         ids.insert(
@@ -790,6 +798,23 @@ async fn seed_participant(pool: &PgPool, client_id: Uuid, account_id: Uuid) -> U
     .await
     .unwrap();
     id
+}
+
+/// US-1908: peserta fixture di snapshot pesanan fixture (sasaran kirim ulang undangan). Data sintetis.
+async fn seed_order_snapshot(pool: &PgPool, client_id: Uuid, order: Uuid, participant: Uuid) {
+    sqlx::query!(
+        "INSERT INTO app.corporate_order_participant \
+           (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) \
+         VALUES ($1, $2, $3, $4, 'Peserta Fixture', $5, DATE '1990-01-01')",
+        new_id(),
+        order,
+        client_id,
+        participant,
+        format!("fixture-{}@example.com", participant.simple()),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 /// CR-051 P3: satu grup (versi 1) untuk `{corporate_participant_group_id}` dengan `member` sebagai anggota. Data sintetis.
@@ -1374,6 +1399,18 @@ fn app_state(pool: &PgPool) -> AppState {
             ),
             false,
             rs_backend::modules::corporate::api::RecoveryTimings::MINIMUM,
+        ),
+    )
+    // US-1908: pengaturan undangan lengkap (nilai uji), supaya kirim ulang mencapai pemeriksaan pesanan.
+    .with_corporate_invitations(
+        rs_backend::modules::corporate::api::CorporateInvitations::new(
+            rs_backend::modules::corporate::api::InvitationSettings::new(
+                rs_backend::modules::corporate::api::SendAfter::Paid,
+                Some(72),
+                Some(3),
+                Some(50),
+            )
+            .unwrap(),
         ),
     )
 }

@@ -119,6 +119,19 @@ pub(super) fn hr_home() -> Policy {
     Policy::corporate_hr()
 }
 
+/// Kirim ulang undangan peserta (`POST /v1/corporate/orders/{id}/participants/{id}/invitation-resends`, US-1908 AC1b):
+/// HR perusahaan **Aktif** (perusahaan Menunggu verifikasi atau Ditolak `403`, Nonaktif `401`); pesanan perusahaan
+/// lain `404` (tercatat).
+pub(super) fn hr_invitations() -> Policy {
+    Policy::corporate_hr()
+}
+
+/// Jawaban peserta atas undangan (`/patient/v1/corporate-invitation-*`, US-1908 AC2-AC6): hanya akun berjenis pasien
+/// (realm `pasien`). Token undangan diperiksa per permintaan di service; tanpa token sah tidak ada data perusahaan.
+pub(super) fn patient_invitations() -> Policy {
+    Policy::patient()
+}
+
 /// Pembatalan invoice B2B dan invoice pengganti (`/backoffice/v1/corporate-invoices/*`, CR-047 Paket 5a): hanya
 /// Keuangan (`[USER]` 2026-12-06, KEPUTUSAN-1327). Sub-peran lain termasuk Super Admin `403`.
 pub(super) fn finance_invoices() -> Policy {

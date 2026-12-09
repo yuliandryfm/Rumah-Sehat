@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.status, i.expires_at\n           FROM app.corporate_invitation i\n           JOIN app.corporate_invitation_state s\n             ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           WHERE i.corporate_order_id = $1 AND i.corporate_client_id = $2 AND i.corporate_participant_id = $3\n           ORDER BY i.created_at DESC, i.id DESC\n           LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "d90476bebc38e384119e48cf3208e209b37914c0b55990716580bc07254ccdcf"
+}

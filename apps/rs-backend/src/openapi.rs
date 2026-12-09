@@ -182,7 +182,8 @@ pub struct BackofficeApiDoc;
         (name = "identity", description = "NIK dan foto KTP (US-106)"),
         (name = "profile", description = "Profil data diri dan alamat (US-105)"),
         (name = "consent", description = "Teks persetujuan pemrosesan data tanpa login (US-104)"),
-        (name = "complaint", description = "Tiket keluhan pasien (US-1103)")
+        (name = "complaint", description = "Tiket keluhan pasien (US-1103)"),
+        (name = "corporate-invitation", description = "Undangan peserta korporat: pratinjau, terima (penautan akun), tolak (US-1908)")
     ),
     modifiers(&BearerAuth)
 )]
@@ -221,7 +222,8 @@ pub struct PublicApiDoc;
         (name = "corporate-catalog", description = "Katalog paket korporat (US-1905)"),
         (name = "corporate-orders", description = "Pesanan korporat: daftar dan detail (US-1906, CR-047 Paket 2)"),
         (name = "corporate-participants", description = "Peserta perusahaan: daftar, tambah, detail, ubah, hapus (US-1918, CR-051)"),
-        (name = "corporate-participant-groups", description = "Grup peserta perusahaan: daftar, buat, ganti nama, hapus, anggota (US-1919, CR-051)")
+        (name = "corporate-participant-groups", description = "Grup peserta perusahaan: daftar, buat, ganti nama, hapus, anggota (US-1919, CR-051)"),
+        (name = "corporate-invitations", description = "Undangan peserta pesanan: kirim ulang (US-1908)")
     ),
     modifiers(&BearerAuth)
 )]

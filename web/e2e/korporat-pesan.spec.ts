@@ -13,6 +13,9 @@
 // CR-051 P6 (US-1920): PS-6 membatalkan pesanan yang sama lewat dialog (pesanan dan invoice Dibatalkan, ulangan tanpa
 // efek, HR perusahaan lain 404), PS-7 membuka wizard pesanan pengganti berisi isian pesanan itu. Cuplikan tinjauan visual
 // hanya bila E2E_CUPLIKAN_BATAL=<direktori lokal> diisi.
+// US-1908: PS-8 memeriksa status undangan per peserta di tab Peserta pesanan baru (dibuat lewat API), kirim undangan oleh
+// HR sesudah lunas (fixture transisi sistem), isolasi HR lain, dan E-18 bertenant. Pengiriman email sungguhan diuji di
+// apps/rs-backend/tests/corporate_invitations.rs (pengirim tiruan). Cuplikan bila E2E_CUPLIKAN_UNDANGAN diisi.
 //
 // Fixture (lib/katalog.ts): dua rekanan Aktif dengan jenis layanan kena PPN dan harga berlaku, satu DENGAN aturan margin
 // (10%), satu TANPA (margin default 5%), serta tarif PPN berlaku, dibuat lewat SQL superuser database uji (pola
@@ -36,6 +39,7 @@ import {
   unggahDokumen,
   type DataPerusahaan,
 } from "./lib/alur.ts";
+import { RC } from "../packages/api-client/src/amplop.ts";
 import { bff, rc } from "./lib/bff.ts";
 import { buatAdmin, emailAcak, passwordAcak, sql } from "./lib/fixture.ts";
 import { bulatSetengahKeAtas, buatPaket, pasangTarifPpn, rupiah, type PaketUji } from "./lib/katalog.ts";
@@ -455,9 +459,9 @@ test("PS-5: HR perusahaan lain tidak dapat membuka pesanan itu: halaman 'Data ti
 });
 
 /** Cuplikan halaman penuh di dua lebar untuk tinjauan visual US-1920 (pola korporat-profil.spec.ts); hanya bila
- * E2E_CUPLIKAN_BATAL=<direktori lokal> diisi. Data seluruhnya sintetis. */
-async function foto(p: Page, nama: string): Promise<void> {
-  const dir = process.env["E2E_CUPLIKAN_BATAL"];
+ * E2E_CUPLIKAN_BATAL=<direktori lokal> (US-1908: E2E_CUPLIKAN_UNDANGAN) diisi. Data seluruhnya sintetis. */
+async function foto(p: Page, nama: string, variabel = "E2E_CUPLIKAN_BATAL"): Promise<void> {
+  const dir = process.env[variabel];
   if (dir === undefined || dir === "") return;
   await p.addStyleTag({ content: ':root{--f-sans:"Liberation Sans",Arial,sans-serif !important}' });
   await p.evaluate(() => document.fonts.ready);
@@ -550,4 +554,108 @@ test("PS-7: 'Buat pesanan pengganti' membuka wizard berisi paket, lokasi on-site
   await expect(halamanA.getByRole("checkbox", { name: new RegExp(`^${grupInti.nama}`) })).toBeChecked();
   await expect(halamanA.getByRole("checkbox", { name: new RegExp(`^${grupLain.nama}`) })).toBeChecked();
   await expect(jumlahTerpilih(halamanA)).toHaveText(String(PESERTA));
+});
+
+test("PS-8: status undangan per peserta di tab Peserta; belum lunas tanpa aksi, sesudah lunas HR mengirim undangan (antre + job + E-18 bertenant); HR lain 404 sama dengan yang tidak ada; tanpa data akun pasien (US-1908 AC1, AC1b, AC8, AC9)", async () => {
+  test.setTimeout(180_000);
+  const grup = buatGrupPeserta(perusahaanA.nib, hrA.email, "Undangan E2E", 3);
+  const pratinjau = await bff(halamanA, "POST", "/v1/corporate/order-participant-previews", {
+    catalog_item_id: paketAturan.idPaket,
+    participant_group_ids: [grup.id],
+    limit: 50,
+  });
+  expect(pratinjau.status).toBe(200);
+  const isian = {
+    catalog_item_id: paketAturan.idPaket,
+    location_kind: "partner_site",
+    participant_group_ids: [grup.id],
+    participant_set_version: (JSON.parse(pratinjau.teks) as { data: { participant_set_version: string } }).data.participant_set_version,
+  };
+  const ringkasan = await bff(halamanA, "POST", "/v1/corporate/order-quotes", isian);
+  expect(ringkasan.status).toBe(200);
+  const q = (JSON.parse(ringkasan.teks) as { data: { quote_id: string; quote_version: number } }).data;
+  const dibuat = await bff(halamanA, "POST", "/v1/corporate/orders", { ...isian, quote_id: q.quote_id, quote_version: q.quote_version });
+  expect(dibuat.status).toBe(201);
+  const pesanan = (JSON.parse(dibuat.teks) as { data: { corporate_order_id: string } }).data.corporate_order_id;
+  const target = grup.peserta[0] ?? "";
+  const jalur = `/v1/corporate/orders/${pesanan}/participants/${target}/invitation-resends`;
+
+  // Menunggu pembayaran (PT-63, bawaan "sesudah lunas"): semua "Belum dikirim", tanpa tombol; kirim ulang ditolak 3139.
+  await halamanA.goto(`${E2E.korporat()}/pesanan/${pesanan}/peserta`);
+  const tabel = halamanA.getByRole("table", { name: "Peserta pesanan" });
+  await expect(tabel.locator("tbody tr")).toHaveCount(3);
+  await expect(tabel.getByText("Belum dikirim", { exact: true })).toHaveCount(3);
+  await expect(tabel.getByText("Dikirim otomatis setelah pesanan lunas")).toHaveCount(3);
+  await expect(tabel.getByRole("button")).toHaveCount(0);
+  await foto(halamanA, "01-belum-lunas", "E2E_CUPLIKAN_UNDANGAN");
+  const awal = await bff(halamanA, "POST", jalur);
+  expect(awal.status).toBe(409);
+  expect(rc(awal.teks)).toBe(RC.undanganTidakDapatDikirimUlang);
+
+  // Lunas: pencatatan pembayaran B2B diuji di backoffice-mutasi; di sini lewat fixture transisi sistem (pola lib/mutasi.ts).
+  sql(
+    E2E.dbSuperuser(),
+    `BEGIN;
+     INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, from_status, to_status, actor_type, correlation_id)
+       VALUES (uuidv7(), :'pesanan'::uuid, 2, 'awaiting_payment', 'paid_awaiting_schedule', 'system', uuidv7());
+     UPDATE app.corporate_order_state SET status = 'paid_awaiting_schedule', version = 2, updated_at = now() WHERE corporate_order_id = :'pesanan'::uuid;
+     COMMIT;`,
+    { pesanan },
+  );
+
+  // HR perusahaan lain: 404 dengan kode sama seperti pesanan yang tidak ada (KU-03), tanpa undangan tercipta.
+  const lain = await bff(halamanB, "POST", jalur);
+  const acak = await bff(halamanB, "POST", `/v1/corporate/orders/00000000-0000-7000-8000-000000000000/participants/${target}/invitation-resends`);
+  expect(lain.status).toBe(404);
+  expect(rc(lain.teks)).toBe(rc(acak.teks));
+  const jumlahUndangan = () =>
+    sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.corporate_invitation WHERE corporate_order_id = :'pesanan'::uuid", { pesanan });
+  expect(jumlahUndangan()).toBe("0");
+
+  // Pekerja undangan E2E tidak diberi pengaturan undangan, jadi status tetap deterministik ("Sedang disiapkan").
+  await halamanA.reload();
+  await expect(tabel.getByRole("button", { name: /^Kirim undangan untuk / })).toHaveCount(3);
+  await expect(tabel.getByText("Sedang disiapkan")).toHaveCount(3);
+  const baris = tabel.getByRole("row").filter({ hasText: "Undangan E2E 1" });
+  await baris.getByRole("button", { name: "Kirim undangan untuk Peserta Undangan E2E 1" }).click();
+  await expect(halamanA.getByText("Undangan sedang dikirim", { exact: true })).toBeVisible();
+  // Kiriman pertama: tidak ada tautan sebelumnya yang perlu disebut tidak berlaku.
+  await expect(halamanA.getByText(/sebelumnya tidak berlaku/)).toHaveCount(0);
+  await expect(baris).toContainText("Menunggu dikirim");
+  await expect(baris.getByRole("button")).toHaveCount(0);
+  await foto(halamanA, "02-sesudah-kirim", "E2E_CUPLIKAN_UNDANGAN");
+  await halamanA.reload();
+  await expect(baris).toContainText("Menunggu dikirim");
+  expect(jumlahUndangan()).toBe("1");
+  // Token baru dibuat pekerja saat mengirim (hanya hash yang disimpan); satu job kirim per undangan.
+  expect(
+    sql(
+      E2E.dbSuperuser(),
+      `SELECT (SELECT count(*) FROM app.corporate_invitation_token t JOIN app.corporate_invitation i ON i.id = t.corporate_invitation_id
+                WHERE i.corporate_order_id = :'pesanan'::uuid)
+          || ':' || (SELECT count(*) FROM app.job j JOIN app.corporate_invitation i ON j.payload->>'invitation_id' = i.id::text
+                WHERE j.job_type = 'corporate_invitation_send' AND i.corporate_order_id = :'pesanan'::uuid)`,
+      { pesanan },
+    ),
+  ).toBe("0:1");
+  expect(await halamanA.locator("main").innerText()).not.toMatch(/e2e-[0-9a-f]{32}@/);
+
+  let sisa = "";
+  for (let i = 0; i < 30; i += 1) {
+    sisa = sql(E2E.dbRelay(), "SELECT count(*) FROM app.audit_outbox");
+    if (sisa === "0") break;
+    await jeda(1_000);
+  }
+  expect(sisa).toBe("0");
+  const idA = sql(E2E.dbSuperuser(), "SELECT id::text FROM app.corporate_client WHERE nib = :'nib' AND deleted_at IS NULL", {
+    nib: perusahaanA.nib,
+  });
+  expect(
+    sql(
+      E2E.dbAudit(),
+      `SELECT count(*) FROM audit.audit_event
+        WHERE event_code = 'e_18' AND action_name = 'corporate_invitation_resent' AND outcome = 'success' AND tenant_id = :'tenant'`,
+      { tenant: idA },
+    ),
+  ).toBe("1");
 });

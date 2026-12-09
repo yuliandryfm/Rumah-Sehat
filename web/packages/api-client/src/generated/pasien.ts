@@ -186,6 +186,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/corporate-invitation-acceptances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Terima undangan (AC3): akun pasien ini tertaut ke peserta pesanan perusahaan, sehingga layanan dapat dijadwalkan.
+         *     Penautan hanya lewat aksi ini. Akun tanpa data pasien = `404`.
+         */
+        post: operations["corporate_invitation_accept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/corporate-invitation-declines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tolak undangan (AC6): tanpa alasan dan tanpa penautan; HR melihat status Ditolak. */
+        post: operations["corporate_invitation_decline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/corporate-invitation-previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pratinjau undangan perusahaan dari tautan email, sesudah login (AC2): nama perusahaan dan layanan, tanpa efek. Token
+         *     tidak dikenal, sudah dipakai, dibatalkan, kedaluwarsa, atau pesanan tidak lagi memenuhi syarat dijawab `3136` yang
+         *     sama tanpa nama perusahaan (AC5). Email akun berbeda dari email undangan = `3137` (AC4).
+         */
+        post: operations["corporate_invitation_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/email-change-confirmations": {
         parameters: {
             query?: never;
@@ -551,6 +609,47 @@ export interface components {
         ConsentTextEnvelope: {
             data: components["schemas"]["ConsentTextDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Hasil jawaban peserta. */
+        CorporateInvitationAnswerDto: {
+            /**
+             * @description `accepted` atau `declined`.
+             * @example accepted
+             */
+            decision: string;
+        };
+        /** @description Bentuk dokumentasi respons jawaban undangan. */
+        CorporateInvitationAnswerEnvelope: {
+            data: components["schemas"]["CorporateInvitationAnswerDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Pratinjau undangan yang sah untuk peserta (AC2). */
+        CorporateInvitationPreviewDto: {
+            /**
+             * @description Nama perusahaan pengundang.
+             * @example PT Sehat Sentosa
+             */
+            company_name: string;
+            /**
+             * @description Batas berlaku undangan (RFC 3339).
+             * @example 2026-12-12T03:00:00Z
+             */
+            expires_at: string;
+            /**
+             * @description Nama layanan yang dipesan perusahaan.
+             * @example MCU Karyawan Dasar
+             */
+            service_name?: string | null;
+        };
+        /** @description Bentuk dokumentasi respons pratinjau undangan. */
+        CorporateInvitationPreviewEnvelope: {
+            data: components["schemas"]["CorporateInvitationPreviewDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Token undangan dari tautan email (fragmen `#t=`), dikirim aplikasi pasien sesudah login. */
+        CorporateInvitationTokenRequest: {
+            /** @description Token undangan dari fragmen tautan email (base64url, 43 karakter). Tidak pernah dicatat. */
+            token: string;
         };
         /** @description Pengajuan tiket (US-1103 AC1). Pesanan terkait dan lampiran foto belum didukung (AC bertahap). */
         CreateComplaintRequest: {
@@ -1833,6 +1932,303 @@ export interface operations {
                 };
             };
             /** @description Belum ada versi teks yang berlaku atau layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invitation_accept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateInvitationTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Undangan diterima; akun tertaut. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateInvitationAnswerEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki data pasien. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3136: undangan tidak berlaku (termasuk sudah dijawab). 3137: undangan dikirim ke email lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Token tidak diisi atau bertipe salah. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas penggunaan tercapai (1006). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invitation_decline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateInvitationTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Undangan ditolak. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateInvitationAnswerEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3136: undangan tidak berlaku (termasuk sudah dijawab). 3137: undangan dikirim ke email lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Token tidak diisi atau bertipe salah. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas penggunaan tercapai (1006). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invitation_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateInvitationTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Undangan sah untuk akun ini. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateInvitationPreviewEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3136: undangan tidak berlaku. 3137: undangan dikirim ke email lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Token tidak diisi atau bertipe salah. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas penggunaan tercapai (1006). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;

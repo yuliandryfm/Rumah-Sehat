@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id AS invitation_id, i.corporate_client_id, i.corporate_order_id, i.corporate_participant_id,\n                  s.status, i.expires_at, p.email, o.status AS order_status, c.legal_name AS company_name,\n                  l.service_name AS \"service_name?\"\n           FROM app.corporate_invitation_token t\n           JOIN app.corporate_invitation i\n             ON i.id = t.corporate_invitation_id AND i.corporate_client_id = t.corporate_client_id\n           JOIN app.corporate_invitation_state s\n             ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_participant p\n             ON p.corporate_order_id = i.corporate_order_id AND p.corporate_participant_id = i.corporate_participant_id\n            AND p.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_state o\n             ON o.corporate_order_id = i.corporate_order_id AND o.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_client c ON c.id = i.corporate_client_id\n           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = i.corporate_order_id\n           WHERE t.token_hash = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "invitation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "corporate_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "corporate_participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "corporate_participant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_participant",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "order_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "company_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_client",
+            "name": "legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "service_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "service_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f1b5bc15b38b2293b24d431dd82dbb340daa0377ca71d15e0c2f2741747a2ba7"
+}

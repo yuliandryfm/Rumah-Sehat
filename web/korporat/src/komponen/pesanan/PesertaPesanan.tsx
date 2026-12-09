@@ -12,6 +12,7 @@ import {
   type PesertaPesanan as Peserta,
 } from "../../lib/pesanan/klien.ts";
 import { labelStatusPesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
+import { keteranganUndangan, labelStatusUndangan, teksTombolUndangan } from "../../lib/pesanan/undangan.ts";
 import { TabPesanan } from "./TabPesanan.tsx";
 
 export interface PesertaPesananProps {
@@ -35,7 +36,8 @@ export function teksPilihanPeserta(d: DetailPesanan): string | null {
  * Tab Peserta detail pesanan (KR-26, US-1906 AC2, CR-051 §6.3): daftar peserta yang dibekukan saat konfirmasi, urut nama,
  * kontak tersamar (KEPUTUSAN-1422), beserta pilihan grup saat konfirmasi. Perubahan data atau anggota grup sesudah
  * konfirmasi tidak mengubah daftar ini. Pesanan perusahaan lain tampil sama dengan yang tidak ada (KU-03). Pesanan
- * sebelum CR-051 tidak punya daftar peserta (KEPUTUSAN-1427): tampil kosong dengan penjelasan.
+ * sebelum CR-051 tidak punya daftar peserta (KEPUTUSAN-1427): tampil kosong dengan penjelasan. US-1908: status undangan
+ * per peserta (terkirim, diterima, ditolak, gagal kirim, kedaluwarsa) dan aksi kirim ulang; tanpa data akun pasien (AC8).
  */
 export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesananProps) {
   const api = useMemo(() => klien ?? buatKlienPesanan(csrfToken), [klien, csrfToken]);
@@ -44,6 +46,11 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
   const [lanjut, setLanjut] = useState<string | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [memuat, setMemuat] = useState(false);
+  /** Peserta yang undangannya sedang dikirim ulang (satu per satu). */
+  const [mengirim, setMengirim] = useState<string | null>(null);
+  /** Pemberitahuan sesudah kirim berhasil: nama peserta dan apakah ada undangan sebelumnya yang kini tidak berlaku. */
+  const [terkirim, setTerkirim] = useState<{ readonly nama: string; readonly ulang: boolean } | null>(null);
+  const [galatUndangan, setGalatUndangan] = useState<Gagal | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -105,6 +112,27 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
     setLanjut(h.data.hasMore ? h.data.nextCursor : null);
   };
 
+  const kirimUlang = async (p: Peserta) => {
+    if (mengirim !== null) return;
+    setMengirim(p.corporate_participant_id);
+    setTerkirim(null);
+    setGalatUndangan(null);
+    const h = await api.kirimUlangUndangan(id, p.corporate_participant_id);
+    setMengirim(null);
+    if (!h.ok) {
+      if (adalahGalatAkses(h)) {
+        setGalat(h);
+        return;
+      }
+      setGalatUndangan(h);
+      return;
+    }
+    setButir((b) =>
+      (b ?? []).map((x) => (x.corporate_participant_id === p.corporate_participant_id ? { ...x, invitation: h.data } : x)),
+    );
+    setTerkirim({ nama: p.full_name, ulang: p.invitation.status !== "not_sent" });
+  };
+
   const status = labelStatusPesanan(detail.status);
   const pilihan = teksPilihanPeserta(detail);
   return (
@@ -123,7 +151,22 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
       <section aria-labelledby="judul-daftar-peserta-pesanan" className="kp-panel">
         <h2 id="judul-daftar-peserta-pesanan">Peserta ({teksJumlahPeserta(detail.participant_count)})</h2>
         {pilihan === null ? null : <p className="kp-catatan">{pilihan}. Daftar ini dibekukan saat pesanan dikonfirmasi.</p>}
+        <p className="kp-catatan">
+          Undangan dikirim ke email peserta setelah pesanan lunas. Peserta menautkan akun Ruang Sehat miliknya sendiri;
+          Anda hanya melihat status undangan.
+        </p>
         {galat === null ? null : <Alert variant="danger" title="Peserta pesanan tidak dapat dimuat">{galat.pesan}</Alert>}
+        {galatUndangan === null ? null : (
+          <Alert variant="danger" title="Undangan tidak dapat dikirim">
+            {galatUndangan.pesan}
+          </Alert>
+        )}
+        {terkirim === null ? null : (
+          <Alert variant="success" title="Undangan sedang dikirim">
+            Undangan untuk {terkirim.nama} segera dikirim ke email peserta.
+            {terkirim.ulang ? " Tautan undangan sebelumnya tidak berlaku lagi." : null}
+          </Alert>
+        )}
         {butir !== null && butir.length === 0 ? (
           <EmptyState
             title="Belum ada daftar peserta"
@@ -138,20 +181,43 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
               <thead>
                 <tr>
                   <th scope="col">Nama</th>
+                  <th scope="col">Undangan</th>
                   <th scope="col">Email</th>
                   <th scope="col">Nomor HP</th>
                   <th scope="col">Nomor induk karyawan</th>
                 </tr>
               </thead>
               <tbody>
-                {butir.map((p) => (
-                  <tr key={p.corporate_participant_id}>
-                    <th scope="row">{p.full_name}</th>
-                    <td>{p.email_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
-                    <td>{p.phone_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
-                    <td>{p.employee_number ?? <span className="kp-tanpa-nilai">-</span>}</td>
-                  </tr>
-                ))}
+                {butir.map((p) => {
+                  const u = labelStatusUndangan(p.invitation.status);
+                  const ket = keteranganUndangan(p.invitation, detail.status);
+                  return (
+                    <tr key={p.corporate_participant_id}>
+                      <th scope="row">{p.full_name}</th>
+                      <td>
+                        <div className="kp-undangan">
+                          <Badge tone={u.tone}>{u.label}</Badge>
+                          {ket === null ? null : <span className="kp-undangan__ket">{ket}</span>}
+                          {p.invitation.resend_available ? (
+                            <Button
+                              variant="text"
+                              className="kp-undangan__aksi"
+                              loading={mengirim === p.corporate_participant_id}
+                              disabled={mengirim !== null && mengirim !== p.corporate_participant_id}
+                              aria-label={`${teksTombolUndangan(p.invitation)} untuk ${p.full_name}`}
+                              onClick={() => void kirimUlang(p)}
+                            >
+                              {teksTombolUndangan(p.invitation)}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td>{p.email_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                      <td>{p.phone_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                      <td>{p.employee_number ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </DataTable>
             <div className="kp-wizard__kaki-tabel">

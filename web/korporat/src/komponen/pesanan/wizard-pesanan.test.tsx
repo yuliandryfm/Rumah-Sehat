@@ -159,6 +159,7 @@ const pesanan = (o: Partial<KlienPesanan>): KlienPesanan => ({
   pratinjau: tidakDipakai,
   peserta: tidakDipakai,
   batalkan: tidakDipakai,
+  kirimUlangUndangan: tidakDipakai,
   ...o,
 });
 
@@ -423,8 +424,8 @@ describe("Detail pesanan: tab Ringkasan dan Peserta", () => {
       ok({
         items: [
           cursor === undefined
-            ? { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b01", full_name: "Budi Santoso", email_masked: "b***@contoh.co.id", phone_masked: null, employee_number: "KRY-001" }
-            : { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b02", full_name: "Dewi Lestari", email_masked: null, phone_masked: "****2051", employee_number: null },
+            ? { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b01", full_name: "Budi Santoso", email_masked: "b***@contoh.co.id", phone_masked: null, employee_number: "KRY-001", invitation: { status: "sent" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: true } }
+            : { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b02", full_name: "Dewi Lestari", email_masked: null, phone_masked: "****2051", employee_number: null, invitation: { status: "accepted" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: false } },
         ],
         hasMore: cursor === undefined,
         nextCursor: cursor === undefined ? "k1" : null,
@@ -454,6 +455,67 @@ describe("Detail pesanan: tab Ringkasan dan Peserta", () => {
     );
     expect(await screen.findByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeTruthy();
     expect(screen.queryByText("Budi Santoso")).toBeNull();
+  });
+});
+
+describe("Tab Peserta: status undangan dan kirim ulang (US-1908)", () => {
+  const P1 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c01";
+  const P2 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c02";
+  const P3 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c03";
+  const items = [
+    { corporate_participant_id: P1, full_name: "Andi Wijaya", email_masked: "a***@contoh.co.id", phone_masked: null, employee_number: null, invitation: { status: "send_failed" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: true } },
+    { corporate_participant_id: P2, full_name: "Budi Santoso", email_masked: "b***@contoh.co.id", phone_masked: null, employee_number: null, invitation: { status: "accepted" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: false } },
+    { corporate_participant_id: P3, full_name: "Citra Dewi", email_masked: null, phone_masked: "****2051", employee_number: null, invitation: { status: "no_email" as const, invited_at: null, expires_at: null, resend_available: false } },
+  ];
+  const lunas = () => detail({ status: "paid_awaiting_schedule" });
+  const halamanPeserta = () => ok({ items, hasMore: false, nextCursor: null });
+
+  test("status bersimbol per peserta; tombol hanya bila dapat dikirim ulang; sukses memperbarui status tanpa data akun pasien", async () => {
+    const kirim = vi.fn<KlienPesanan["kirimUlangUndangan"]>(() =>
+      ok({ status: "queued" as const, invited_at: "2026-12-09T03:00:00Z", expires_at: "2026-12-12T03:00:00Z", resend_available: false }),
+    );
+    const { container } = render(
+      <PesertaPesanan csrfToken="c" id={PESANAN} klien={pesanan({ detail: () => ok(lunas()), peserta: halamanPeserta, kirimUlangUndangan: kirim })} />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Gagal kirim")).toBeTruthy();
+    expect(screen.getByText("Diterima")).toBeTruthy();
+    expect(screen.getByText("Tanpa email")).toBeTruthy();
+    expect(screen.getByText("Akun peserta sudah tertaut")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /Kirim ulang untuk/ })).toHaveLength(1);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Kirim ulang untuk Andi Wijaya" }));
+    expect(await screen.findByText("Undangan sedang dikirim")).toBeTruthy();
+    expect(screen.getByText(/Tautan undangan sebelumnya tidak berlaku lagi/)).toBeTruthy();
+    expect(kirim).toHaveBeenCalledWith(PESANAN, P1);
+    expect(screen.getByText("Menunggu dikirim")).toBeTruthy();
+    expect(screen.queryByText("Gagal kirim")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Kirim ulang untuk/ })).toBeNull();
+  });
+
+  test("negatif: batas harian (3138) dan status tidak dapat dikirim ulang (3139) menjadi pesan terkendali; status tidak berubah", async () => {
+    const kasus = [
+      [RC.batasKirimUlangUndangan, 429, "Batas kirim ulang undangan hari ini sudah tercapai"],
+      [RC.undanganTidakDapatDikirimUlang, 409, "tidak dapat dikirim ulang saat ini"],
+    ] as const;
+    for (const [kode, status, teks] of kasus) {
+      const fetchBff = vi.fn((r: Request) => (r.method === "POST" ? json(status, amplopGalat(kode, undefined, "<b>mentah</b>")) : json(405, {})));
+      const api = buatKlienPesanan("csrf", { fetch: fetchBff as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+      render(
+        <PesertaPesanan csrfToken="c" id={PESANAN} klien={pesanan({ detail: () => ok(lunas()), peserta: halamanPeserta, kirimUlangUndangan: (a, b) => api.kirimUlangUndangan(a, b) })} />,
+        dalamMain,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Kirim ulang untuk Andi Wijaya" }));
+      const alert = await screen.findByText("Undangan tidak dapat dikirim");
+      expect(alert).toBeTruthy();
+      expect(screen.getByText(new RegExp(teks))).toBeTruthy();
+      expect(screen.queryByText("<b>mentah</b>")).toBeNull();
+      expect(screen.getByText("Gagal kirim")).toBeTruthy();
+      const req = fetchBff.mock.calls[0]?.[0];
+      expect(req?.method).toBe("POST");
+      expect(new URL(req?.url ?? "http://x").pathname).toBe(`/bff/v1/corporate/orders/${PESANAN}/participants/${P1}/invitation-resends`);
+      cleanup();
+    }
   });
 });
 

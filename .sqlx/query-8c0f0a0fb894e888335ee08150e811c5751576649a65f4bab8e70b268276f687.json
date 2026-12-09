@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT attempt_count FROM app.job WHERE job_type = 'corporate_invitation_send' AND status = 'queued' AND payload ->> 'invitation_id' = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "attempt_count",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "job",
+            "name": "attempt_count"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8c0f0a0fb894e888335ee08150e811c5751576649a65f4bab8e70b268276f687"
+}

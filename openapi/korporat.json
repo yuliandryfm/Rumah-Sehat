@@ -2734,7 +2734,7 @@
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.\nPesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.",
+        "summary": "Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.\nSetiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien.\nPesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.",
         "operationId": "corporate_order_participant_list",
         "parameters": [
           {
@@ -2821,6 +2821,112 @@
           },
           "503": {
             "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/orders/{corporate_order_id}/participants/{corporate_participant_id}/invitation-resends": {
+      "post": {
+        "tags": [
+          "corporate-invitations"
+        ],
+        "summary": "Kirim ulang undangan satu peserta pesanan perusahaan Anda (US-1908 AC1b). Undangan yang masih terbuka dibatalkan\n(tautan lamanya tidak berlaku lagi), lalu undangan baru dikirim ke email peserta di daftar pesanan. Isi email tetap\n(tanpa teks bebas). Tanpa badan permintaan.",
+        "operationId": "corporate_invitation_resend",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "corporate_participant_id",
+            "in": "path",
+            "description": "ID peserta (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Undangan baru menunggu dikirim.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateInvitationEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan atau peserta pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3139: undangan tidak dapat dikirim ulang (sudah diterima, masih menunggu dikirim, peserta tanpa email, atau pesanan belum/tidak lagi memenuhi syarat pengiriman).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "3138: batas kirim ulang per peserta atau per perusahaan dalam 24 jam tercapai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia, termasuk pengaturan undangan belum lengkap.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5393,6 +5499,70 @@
           }
         }
       },
+      "CorporateInvitationDto": {
+        "type": "object",
+        "description": "Undangan satu peserta pesanan untuk HR. Tanpa akun pasien, email akun, atau penerima layanan (AC8).",
+        "required": [
+          "status",
+          "resend_available"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Batas berlaku undangan terbaru (RFC 3339).",
+            "example": "2026-12-12T03:00:00Z"
+          },
+          "invited_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Waktu undangan terbaru dibuat (RFC 3339); `null` bila belum ada undangan.",
+            "example": "2026-12-09T03:00:00Z"
+          },
+          "resend_available": {
+            "type": "boolean",
+            "description": "Kirim ulang dapat diminta (batas laju diperiksa saat diminta)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateInvitationStatusDto"
+          }
+        }
+      },
+      "CorporateInvitationEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons kirim ulang undangan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateInvitationDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateInvitationStatusDto": {
+        "type": "string",
+        "description": "Status undangan peserta untuk HR (US-1908 AC6-AC8).",
+        "enum": [
+          "not_sent",
+          "no_email",
+          "queued",
+          "sent",
+          "expired",
+          "send_failed",
+          "accepted",
+          "declined",
+          "cancelled"
+        ]
+      },
       "CorporateInvoiceBankAccountDto": {
         "type": "object",
         "description": "Rekening tujuan pembayaran (salinan saat terbit, KEPUTUSAN-1323; arah dana menunggu PT-59/L-21).",
@@ -6416,7 +6586,8 @@
         "description": "Satu peserta di daftar beku pesanan; kontak tersamar.",
         "required": [
           "corporate_participant_id",
-          "full_name"
+          "full_name",
+          "invitation"
         ],
         "properties": {
           "corporate_participant_id": {
@@ -6440,6 +6611,10 @@
           "full_name": {
             "type": "string",
             "example": "Budi Santoso"
+          },
+          "invitation": {
+            "$ref": "#/components/schemas/CorporateInvitationDto",
+            "description": "Status undangan peserta (US-1908). Tanpa data akun pasien."
           },
           "phone_masked": {
             "type": [
@@ -8813,6 +8988,10 @@
     {
       "name": "corporate-participant-groups",
       "description": "Grup peserta perusahaan: daftar, buat, ganti nama, hapus, anggota (US-1919, CR-051)"
+    },
+    {
+      "name": "corporate-invitations",
+      "description": "Undangan peserta pesanan: kirim ulang (US-1908)"
     }
   ]
 }

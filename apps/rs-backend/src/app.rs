@@ -8,9 +8,9 @@ use crate::modules::catalog;
 use crate::modules::content_support;
 use crate::modules::content_support::api::ComplaintServices;
 use crate::modules::corporate;
-use crate::modules::corporate::api::CorporateBilling;
 use crate::modules::corporate::api::CorporateDirectory;
 use crate::modules::corporate::api::CorporateRecoveryServices;
+use crate::modules::corporate::api::{CorporateBilling, CorporateInvitations};
 use crate::modules::identity;
 use crate::modules::identity::api::{AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard};
 use crate::modules::platform;
@@ -105,6 +105,7 @@ pub struct AppState {
     admin_accounts: Option<Arc<AdminAccounts>>,
     corporate_recovery: Option<Arc<CorporateRecoveryServices>>,
     corporate_billing: Arc<CorporateBilling>,
+    corporate_invitations: Arc<CorporateInvitations>,
 }
 
 /// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
@@ -137,6 +138,7 @@ impl AppState {
             admin_accounts: None,
             corporate_recovery: None,
             corporate_billing: Arc::new(CorporateBilling::inactive()),
+            corporate_invitations: Arc::new(CorporateInvitations::inactive()),
         }
     }
 
@@ -152,6 +154,14 @@ impl AppState {
     #[must_use]
     pub fn with_corporate_billing(mut self, billing: CorporateBilling) -> Self {
         self.corporate_billing = Arc::new(billing);
+        self
+    }
+
+    /// Memasang pengaturan undangan peserta korporat (US-1908). Tanpa pemasangan kirim ulang HR menjawab `503`
+    /// (gagal-tertutup) dan undangan dinilai dengan syarat kirim bawaan sesudah lunas.
+    #[must_use]
+    pub fn with_corporate_invitations(mut self, invitations: CorporateInvitations) -> Self {
+        self.corporate_invitations = Arc::new(invitations);
         self
     }
 
@@ -246,6 +256,10 @@ impl AppState {
         &self.corporate_billing
     }
 
+    pub(crate) fn corporate_invitations(&self) -> &CorporateInvitations {
+        &self.corporate_invitations
+    }
+
     pub(crate) fn files(&self) -> &FileStorage {
         &self.services.files
     }
@@ -316,6 +330,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(privacy::patient_router())
         .merge(content_support::patient_router())
         .merge(identity::patient_router())
+        .merge(corporate::patient_router())
 }
 
 /// Router API publik tanpa login (`openapi/public.json`, awalan `/v1/public/`: konten situs dan pendaftaran
@@ -651,7 +666,8 @@ mod tests {
         // + 2 pendaftaran dan kirim ulang verifikasi tanpa login (US-101) + 1 konfirmasi data diri (US-101 AC1d)
         // + 4 tiket keluhan (US-1103: buat, daftar, detail, balas)
         // + 3 ubah email (US-105 AC4 / F1-T57: ajukan, tukar tautan, status pengajuan terakhir)
-        assert_eq!(entries.len(), 21);
+        // + 3 undangan peserta korporat (US-1908: pratinjau, terima, tolak)
+        assert_eq!(entries.len(), 24);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
@@ -728,8 +744,8 @@ mod tests {
         // peserta beku pesanan (CR-051 P4, US-1906), + pratinjau dan konfirmasi impor peserta CSV (CR-051 P5, US-1907),
         // + Profil perusahaan (CR-054 paket 1), + pembatalan pesanan oleh HR (CR-051 P6, US-1920), + ubah peran HR dan
         // ubah kontak kantor (CR-054 paket 2, Super Admin HR), + slot dan pengajuan perubahan data legal (CR-054 P2
-        // Bagian B, Super Admin HR)
-        assert_eq!(entries.len(), 45);
+        // Bagian B, Super Admin HR), + kirim ulang undangan peserta pesanan (US-1908)
+        assert_eq!(entries.len(), 46);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -737,7 +753,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 45);
+        assert_eq!(corporate_endpoints().len(), 46);
     }
 
     #[test]
