@@ -1423,6 +1423,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-611 | CR-054 B: tab dan Beranda Back Office belum menampilkan jumlah antrean perubahan data perusahaan; halaman `/verifikasi-perusahaan` kemungkinan melebar di ponsel (grid `1fr` tanpa `min-width: 0`) | Agent CR-054 B | Terbuka |
 | TD-612 | CR-054 B: belum ada test paralel dua pengajuan/dua keputusan (perlindungan lewat kunci baris + UQ); kode alasan penetapan tidak dicocokkan dengan keadaan nyata (mis. `no_active_super_admin` saat masih ada Super Admin); cek NIB dipakai perusahaan Aktif lain saat persetujuan hanya mengunci baris sendiri (pola sejak CR-035) | Review kode + keamanan | Terbuka |
 | TD-613 | CR-054 B: daftar kode alasan penetapan di CHECK DB berisi dua usulan menunggu pemilik (perubahan butuh migrasi DROP/ADD CHECK); teks email menunggu persetujuan pemilik (TD-420); test 401 token realm lain untuk rute Back Office baru belum terlihat eksplisit | Review DBA + kode | Terbuka |
+| TD-614 | Logout aplikasi pasien: tambah kasus negatif `post_logout_redirect_uri` terdaftar tanpa `client_id`/`id_token_hint` (harus 400) di `cek_logout_aplikasi`; cek drift atribut post logout di Keycloak hidup untuk semua klien, bukan hanya `rs-pasien-mobile` | Review keamanan KEPUTUSAN-1620 | Terbuka |
 
 _Belum ada._
 

@@ -89,7 +89,7 @@ Fungsi berikut berjalan di halaman Keycloak bertema Ruang Sehat, bukan lewat API
 
 Rujukan: `[DOK: infra/keycloak/README.md]` "Isi kedua realm", "MFA pasien"; `[DOK: 03-prd.md]` US-101 AC5, US-103 AC1–AC4e.
 
-Saat keluar, aplikasi memanggil logout Keycloak. Worker backend lalu mencatat pencabutan sesi dari event `LOGOUT`. Karena itu tidak perlu endpoint backend baru untuk keluar `[DOK: adr/ADR-011-target-asvs-autentikasi-sesi-mfa.md]` butir 8; `[DOK: infra/keycloak/README.md]` "Atur ulang password: sesi dan pemberitahuan" butir 2.
+Saat keluar, aplikasi memanggil logout Keycloak. Worker backend lalu mencatat pencabutan sesi dari event `LOGOUT`. Karena itu tidak perlu endpoint backend baru untuk keluar `[DOK: adr/ADR-011-target-asvs-autentikasi-sesi-mfa.md]` butir 8; `[DOK: infra/keycloak/README.md]` "Atur ulang password: sesi dan pemberitahuan" butir 2. Agar browser sistem kembali ke aplikasi sesudah keluar, panggilan logout memakai `post_logout_redirect_uri` = redirect login yang sama (`RS_KC_PASIEN_MOBILE_REDIRECT_URI`, di demo `id.ruangsehat.patient://callback`) beserta `id_token_hint` dan `state`; nilai lain ditolak Keycloak `[DOK: infra/keycloak/README.md]` "Redirect sesudah keluar aplikasi pasien".
 
 ### 2.3 Perbedaan wireframe dan PRD
 

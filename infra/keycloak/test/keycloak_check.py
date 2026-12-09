@@ -124,6 +124,9 @@ KLIEN_LAIN = {
     "pasien": [],
     "korporat": [],
 }
+# Post logout redirect eksplisit (permintaan pemilik, Telegram 2026-12-09 08:10 UTC): aplikasi pasien kembali ke aplikasi
+# sesudah RP-initiated logout. Keycloak 26.8.2 menyimpannya di atribut klien `post.logout.redirect.uris` (pemisah `##`).
+POST_LOGOUT = {"rs-pasien-mobile": KLIEN["pasien"]["redirect"]}
 # korporat: idle 30 menit (US-1904 AC6, NFR-SEC-04), mutlak 12 jam (F1-T85). pasien: 30 hari idle / 90 hari mutlak
 # (ADR-011 butir 7, ditegaskan KEPUTUSAN-1348; tempat ubah = ssoSession* di infra/keycloak/realms/pasien.json).
 SESI = {"pasien": (2592000, 7776000), "admin": (1800, 43200), "korporat": (1800, 43200)}
@@ -575,6 +578,10 @@ def cek_konfigurasi(realm):
               and c.get("redirectUris") == [redirect] and c.get("serviceAccountsEnabled") is False
               and c.get("fullScopeAllowed") is False)
         periksa(ok, f"[{realm}] klien {cid}: {'publik' if publik else 'rahasia'}, Authorization Code + PKCE S256, redirect tepat satu")
+        if cid in POST_LOGOUT:
+            nilai = ((c or {}).get("attributes") or {}).get("post.logout.redirect.uris")
+            periksa(nilai == POST_LOGOUT[cid] and "##" not in (nilai or "") and "*" not in (nilai or ""),
+                    f"[{realm}] klien {cid}: post logout redirect tepat satu, sama dengan redirect login, tanpa wildcard", str(nilai))
         if c is not None and not publik:
             s = ADMIN.get(f"{realm}/clients/{c['id']}/client-secret")
             want = os.environ.get("RS_KC_" + cid.replace("rs-", "").replace("-", "_").upper() + "_SECRET")
@@ -619,6 +626,52 @@ def cek_pkce_wajib(realm):
         loc = r.location or ""
         periksa(r.status in (302, 303) and "error=invalid_request" in loc and "code=" not in loc,
                 f"[{realm}] klien {cid}: permintaan otorisasi tanpa PKCE ditolak", f"HTTP {r.status}")
+
+
+def _logout(realm, b, **q):
+    """GET end_session_endpoint (RP-initiated logout) dari browser uji; redirect di dalam Keycloak diikuti."""
+    return ikuti(b, b.open(f"{BASE}/realms/{realm}/protocol/openid-connect/logout?" + urllib.parse.urlencode(q)))
+
+
+def _logout_ditolak(r, lain):
+    return r.status == 400 and not (r.location or "").startswith(lain)
+
+
+def cek_logout_aplikasi(realm):
+    """RP-initiated logout aplikasi pasien (OIDC RP-Initiated Logout 1.0): hanya post_logout_redirect_uri yang terdaftar
+    (sama persis dengan redirect login) yang diikuti; nilai lain ditolak 400 dan sesi tidak diakhiri."""
+    print(f"== [{realm}] logout aplikasi: post_logout_redirect_uri")
+    cid = KLIEN[realm]["client_id"]
+    tujuan = POST_LOGOUT[cid]
+    lain = ["https://contoh.invalid/keluar", tujuan + "x", tujuan + "/lain", "http://127.0.0.1/keluar"]
+    for uri in lain:
+        r = _logout(realm, k.Browser(BASE), client_id=cid, post_logout_redirect_uri=uri)
+        periksa(_logout_ditolak(r, uri), f"[{realm}] logout {cid} dengan post_logout_redirect_uri tak terdaftar ditolak: {uri}",
+                f"HTTP {r.status} {r.location or ''}")
+    state = secrets.token_hex(8)
+    r = _logout(realm, k.Browser(BASE), client_id=cid, post_logout_redirect_uri=tujuan, state=state)
+    periksa(r.status in (302, 303) and r.location == f"{tujuan}?state={state}",
+            f"[{realm}] logout {cid} tanpa sesi dengan post_logout_redirect_uri terdaftar kembali ke aplikasi", f"HTTP {r.status} {r.location}")
+    if realm in REALM_WA and not WA_AKTIF:
+        print(f"== [{realm}] logout aplikasi dengan sesi: butuh otp-relay (mode ephemeral, atau compose profil otp)")
+        return
+    user = UserUji(realm, "logout")
+    tok = login_mfa_lengkap(realm, user)
+    if not periksa(tok is not None and "id_token" in tok, f"[{realm}] login untuk uji logout aplikasi menerbitkan ID token"):
+        return
+    # Negatif dengan id_token_hint sah: tujuan lain tetap ditolak dan sesi tetap hidup.
+    r = _logout(realm, k.Browser(BASE), id_token_hint=tok["id_token"], post_logout_redirect_uri=lain[0], state=state)
+    sesi = ADMIN.get(f"{realm}/users/{user.id}/sessions")
+    periksa(_logout_ditolak(r, lain[0]) and len(sesi) == 1,
+            f"[{realm}] logout dengan id_token_hint sah dan post_logout_redirect_uri lain ditolak, sesi tidak diakhiri",
+            f"HTTP {r.status} sesi={len(sesi)}")
+    r = _logout(realm, k.Browser(BASE), id_token_hint=tok["id_token"], post_logout_redirect_uri=tujuan, state=state)
+    periksa(r.status in (302, 303) and r.location == f"{tujuan}?state={state}",
+            f"[{realm}] logout dengan id_token_hint dan post_logout_redirect_uri terdaftar kembali ke aplikasi", f"HTTP {r.status} {r.location}")
+    sesi = ADMIN.get(f"{realm}/users/{user.id}/sessions")
+    rr = segarkan(realm, tok["refresh_token"])
+    periksa(not sesi and rr.status == 400 and (rr.json() or {}).get("error") == "invalid_grant",
+            f"[{realm}] sesudah logout aplikasi sesi berakhir dan token penyegar ditolak", f"sesi={len(sesi)} HTTP {rr.status}")
 
 
 def cek_mfa_dan_token(realm):
@@ -5072,6 +5125,8 @@ def main():
             print(f"== [{realm}] pendaftaran, PKCE")
             jalankan(f"[{realm}] pendaftaran mati", cek_pendaftaran_mati, realm)
             jalankan(f"[{realm}] PKCE wajib", cek_pkce_wajib, realm)
+            if KLIEN[realm]["client_id"] in POST_LOGOUT:
+                jalankan(f"[{realm}] logout aplikasi", cek_logout_aplikasi, realm)
             wa = realm in REALM_WA
             # Mode compose: email skenario kode WhatsApp (tautan aktivasi, pemulihan, pemberitahuan) ditangkap penangkap
             # SMTP selama blok ini; mode ephemeral tetap lewat relay email sungguhan (smtp_ke_penangkap = None).

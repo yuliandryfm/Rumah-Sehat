@@ -67,6 +67,33 @@ describe("redirect klien rs-pasien-mobile (D-02)", () => {
     expect(k?.webOrigins).toEqual([]);
   });
 
+  it("realm pasien: post logout redirect = redirect login yang sama, tepat satu, tanpa wildcard", () => {
+    // Permintaan pemilik (Telegram 2026-12-09 08:10 UTC): RP-initiated logout aplikasi kembali ke aplikasi.
+    // Keycloak 26.8.2: atribut `post.logout.redirect.uris`, beberapa nilai dipisah `##`, "+" = sertakan semua
+    // redirectUris, "-" = tidak ada; atribut kosong = jatuh ke redirectUris (OIDCAdvancedConfigWrapper).
+    // Dikunci eksplisit ke variabel yang sama agar tidak bergantung pada perilaku jatuh-ke-redirectUris itu.
+    const k = klien("pasien").find((c) => c.clientId === "rs-pasien-mobile");
+    const nilai = k?.attributes?.["post.logout.redirect.uris"];
+    expect(nilai).toBe(`$(env:${VAR})`);
+    expect(nilai).not.toContain("##");
+    expect(nilai).not.toContain("*");
+    expect(nilai).not.toMatch(/^[+-]$/);
+  });
+
+  it("tidak ada klien dengan post logout redirect berwildcard, '+', atau http di semua realm", () => {
+    for (const realm of ["pasien", "admin", "korporat"]) {
+      for (const c of klien(realm)) {
+        const nilai = c.attributes?.["post.logout.redirect.uris"];
+        if (nilai === undefined) continue;
+        for (const uri of nilai.split("##")) {
+          expect(uri, `${realm}/${c.clientId}`).not.toContain("*");
+          expect(uri.trim(), `${realm}/${c.clientId}`).not.toBe("+");
+          expect(uri, `${realm}/${c.clientId}`).not.toMatch(/^http:/i);
+        }
+      }
+    }
+  });
+
   it("variabel redirect pasien hanya dipakai klien rs-pasien-mobile di semua realm", () => {
     for (const realm of ["pasien", "admin", "korporat"]) {
       for (const c of klien(realm)) {
