@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\"\n           FROM app.corporate_order_participant cp\n           JOIN app.corporate_order_state s\n             ON s.corporate_order_id = cp.corporate_order_id AND s.corporate_client_id = cp.corporate_client_id\n           WHERE cp.corporate_client_id = $1 AND cp.corporate_participant_id = $2\n             AND s.status IN ('awaiting_payment', 'paid_awaiting_schedule', 'scheduled')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "935070e6eb6111d4d4a5c25697b65643c18e6da4ef4ef51737d922e548e81583"
+}

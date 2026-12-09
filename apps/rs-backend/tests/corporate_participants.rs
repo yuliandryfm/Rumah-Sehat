@@ -940,3 +940,203 @@ async fn list_searches_and_pages_in_name_order() {
         .await;
     assert_eq!(names(&r).len(), 3);
 }
+
+impl World {
+    /// Satu pesanan perusahaan `client` berstatus `status` dengan snapshot `participants` (fixture langsung ke tabel;
+    /// versi 1 Menunggu pembayaran, bila `status` lain ditambah satu peristiwa versi 2 oleh sistem).
+    async fn order_with(&self, client: Uuid, status: &str, participants: &[&str]) -> Uuid {
+        let (partner, st, offer, order) = (new_id(), new_id(), new_id(), new_id());
+        sqlx::query!(
+            "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, \
+                                      city_name, time_zone, system_source, lifecycle_status, integration_status, \
+                                      integration_status_changed_at) \
+             VALUES ($1, $2, $2, 'clinic', 'Jl. Uji No. 3', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', \
+                     'own_system', 'active', 'active', now())",
+            partner,
+            format!("Klinik Hitung {}", random_hex(4)),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.service_type (id, code, name, package_kind) VALUES ($1, $2, $3, 'mass_lab')",
+            st,
+            format!("lab_{}", random_hex(4)),
+            format!("Paket Lab Hitung {}", random_hex(4)),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES ($1, $2, $3)",
+            offer,
+            partner,
+            st,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_order (id, corporate_client_id, partner_service_offer_id, partner_id, \
+                                              location_kind, participant_count) \
+             VALUES ($1, $2, $3, $4, 'partner_site', $5)",
+            order,
+            client,
+            offer,
+            partner,
+            i32::try_from(participants.len()).unwrap(),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_order_status_event \
+                 (id, corporate_order_id, version, to_status, actor_type, correlation_id) \
+             VALUES ($1, $2, 1, 'awaiting_payment', 'system', $3)",
+            new_id(),
+            order,
+            new_id(),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id) \
+             VALUES ($1, 'awaiting_payment', 1, $2)",
+            order,
+            client,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        if status != "awaiting_payment" {
+            sqlx::query!(
+                "INSERT INTO app.corporate_order_status_event \
+                     (id, corporate_order_id, version, from_status, to_status, actor_type, correlation_id) \
+                 VALUES ($1, $2, 2, 'awaiting_payment', $3, 'system', $4)",
+                new_id(),
+                order,
+                status,
+                new_id(),
+            )
+            .execute(&self.app)
+            .await
+            .unwrap();
+            sqlx::query!(
+                "UPDATE app.corporate_order_state SET status = $2, version = 2 WHERE corporate_order_id = $1",
+                order,
+                status,
+            )
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
+        for p in participants {
+            let p: Uuid = p.parse().unwrap();
+            sqlx::query!(
+                "INSERT INTO app.corporate_order_participant \
+                     (id, corporate_order_id, corporate_client_id, corporate_participant_id, full_name, email, birth_date) \
+                 SELECT $1, $2, $3, p.id, p.full_name, p.email, p.birth_date \
+                   FROM app.corporate_participant p WHERE p.id = $4",
+                new_id(),
+                order,
+                client,
+                p,
+            )
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
+        order
+    }
+}
+
+// trace: US-1918 AC10 (dialog hapus menyebut jumlah pesanan aktif yang memuat peserta; pesanan tidak berubah,
+// KEPUTUSAN-1426), KEPUTUSAN-1611 (aktif = Menunggu pembayaran, Lunas-menunggu jadwal, Terjadwal), AC11 (isolasi
+// tenant), ADR-004 (snapshot tidak berubah oleh hapus)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn detail_counts_only_active_orders_of_own_company_and_delete_leaves_snapshots() {
+    let w = world().await;
+    let a = w.company("Hitung A").await;
+    let b = w.company("Hitung B").await;
+    let (p, q) = (new_id(), new_id());
+    w.create(
+        &a.hr,
+        &person(p, "Hitung Satu", Some("h1@contoh.co.id"), None),
+    )
+    .await;
+    w.create(
+        &a.hr,
+        &person(q, "Hitung Dua", Some("h2@contoh.co.id"), None),
+    )
+    .await;
+    let pq = [p.to_string(), q.to_string()];
+    let pq_refs = [pq[0].as_str(), pq[1].as_str()];
+    let count = |r: &Resp| r.json()["data"]["active_order_count"].as_i64().unwrap();
+
+    // Belum ada pesanan: nol.
+    let r = w.get(&a.hr, &detail_path(&p.to_string())).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(count(&r), 0);
+
+    // P ada di lima pesanan (tiga aktif, dua selesai/batal); Q hanya di satu aktif; B punya pesanan sendiri.
+    for (status, who) in [
+        ("awaiting_payment", &pq_refs[..1]),
+        ("paid_awaiting_schedule", &pq_refs[..]),
+        ("scheduled", &pq_refs[..1]),
+        ("completed", &pq_refs[..1]),
+        ("cancelled", &pq_refs[..1]),
+    ] {
+        w.order_with(a.client, status, who).await;
+    }
+    let pb = new_id();
+    w.create(
+        &b.hr,
+        &person(pb, "Hitung Lain", Some("h3@contoh.co.id"), None),
+    )
+    .await;
+    w.order_with(b.client, "scheduled", &[pb.to_string().as_str()])
+        .await;
+
+    let r = w.get(&a.hr, &detail_path(&p.to_string())).await;
+    assert_eq!(count(&r), 3, "{}", r.body);
+    let r = w.get(&a.hr, &detail_path(&q.to_string())).await;
+    assert_eq!(count(&r), 1, "{}", r.body);
+
+    // Isolasi: HR A tidak dapat membaca peserta B (404), jadi hitungan B tidak bocor.
+    let r = w.get(&a.hr, &detail_path(&pb.to_string())).await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert!(!r.body.contains("active_order_count"), "{}", r.body);
+
+    // Hapus peserta tidak mengubah snapshot maupun status pesanan.
+    let snapshots = || async {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.corporate_order_participant WHERE corporate_participant_id = $1"#,
+            p,
+        )
+        .fetch_one(&w.app)
+        .await
+        .unwrap()
+    };
+    assert_eq!(snapshots().await, 5);
+    let r = w
+        .send(
+            &a.hr,
+            "POST",
+            &delete_path(&p.to_string()),
+            &json!({"delete_reason": "Pindah perusahaan"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(snapshots().await, 5);
+    let active = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.corporate_order_state s
+           JOIN app.corporate_order_participant cp ON cp.corporate_order_id = s.corporate_order_id
+           WHERE cp.corporate_participant_id = $1 AND s.status IN ('awaiting_payment','paid_awaiting_schedule','scheduled')"#,
+        p,
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(active, 3);
+}

@@ -153,6 +153,31 @@ where
     .await
 }
 
+/// Jumlah pesanan aktif perusahaan `client_id` yang memuat peserta `id` lewat snapshot (US-1918 AC10, KEPUTUSAN-1611):
+/// status Menunggu pembayaran, Lunas-menunggu jadwal, atau Terjadwal; Selesai dan Dibatalkan tidak dihitung. Hanya
+/// dibaca; snapshot pesanan tidak pernah diubah (ADR-004).
+pub(super) async fn active_order_count<'e, E>(
+    executor: E,
+    client_id: Uuid,
+    id: Uuid,
+) -> Result<i64, sqlx::Error>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!"
+           FROM app.corporate_order_participant cp
+           JOIN app.corporate_order_state s
+             ON s.corporate_order_id = cp.corporate_order_id AND s.corporate_client_id = cp.corporate_client_id
+           WHERE cp.corporate_client_id = $1 AND cp.corporate_participant_id = $2
+             AND s.status IN ('awaiting_payment', 'paid_awaiting_schedule', 'scheduled')"#,
+        client_id,
+        id,
+    )
+    .fetch_one(executor)
+    .await
+}
+
 /// Mengakhiri semua keanggotaan aktif peserta `id` (hapus peserta, US-1918 AC10, KEPUTUSAN-1426); jumlah yang berakhir.
 pub(super) async fn end_memberships_of_participant(
     conn: &mut PgConnection,

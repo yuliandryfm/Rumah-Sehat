@@ -22,6 +22,7 @@ import { bff, rc } from "./lib/bff.ts";
 import { buatAdmin, emailAcak, passwordAcak, uuidv7 } from "./lib/fixture.ts";
 import { E2E } from "./lib/lingkungan.ts";
 import { akunBaru } from "./lib/mfa.ts";
+import { jumlahSnapshotPeserta, pesananBerisiPeserta } from "./lib/peserta-pesanan.ts";
 
 test.describe.configure({ mode: "serial" });
 
@@ -306,12 +307,42 @@ test("PE-8: negatif isolasi: HR perusahaan lain mendapat 'Data tidak ditemukan' 
   await expect(halamanA.getByRole("heading", { level: 1 })).toHaveText(BUDI.nama);
 });
 
+/** Cuplikan dialog untuk tinjauan visual (1440 dan 390); hanya bila E2E_CUPLIKAN_AC10 diisi (direktori lokal, data sintetis). */
+async function fotoAc10(p: Page, nama: string): Promise<void> {
+  const dir = process.env["E2E_CUPLIKAN_AC10"];
+  if (dir === undefined || dir === "") return;
+  // Di dalam image Playwright `system-ui` jatuh ke font tanpa huruf tebal; khusus cuplikan, pakai Liberation Sans.
+  await p.addStyleTag({ content: '*{font-family:"Liberation Sans",Arial,sans-serif !important}' });
+  for (const l of [
+    { label: "desktop", width: 1440, height: 900 },
+    { label: "ponsel", width: 390, height: 844 },
+  ]) {
+    await p.setViewportSize({ width: l.width, height: l.height });
+    await p.screenshot({ path: `${dir}/${nama}-${String(l.width)}.png` });
+  }
+  await p.setViewportSize({ width: 1440, height: 900 });
+}
+
 test("PE-9: hapus lewat dialog dengan alasan wajib: alasan kosong ditolak; sesudah dihapus peserta hilang dari daftar dan detailnya 404 (AC10, KEPUTUSAN-1453)", async () => {
   await halamanA.goto(`${E2E.korporat()}/peserta/${idBudi}`);
   const pemicu = halamanA.getByRole("button", { name: "Hapus peserta" });
   await pemicu.click();
   const dialog = halamanA.getByRole("alertdialog", { name: `Hapus ${BUDI.nama}?` });
-  await expect(dialog).toContainText("Pesanan yang sudah dikonfirmasi tidak berubah.");
+  // Belum ada pesanan yang memuat Budi: dialog tidak menyebut angka (AC10).
+  await expect(dialog).toContainText("Tidak ada pesanan aktif yang memuat peserta ini.");
+  await halamanA.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  // Budi masuk tiga pesanan: dua aktif (Menunggu pembayaran, Terjadwal) dan satu Dibatalkan yang tidak dihitung
+  // (KEPUTUSAN-1611); snapshot hanya milik perusahaannya.
+  pesananBerisiPeserta(idBudi, "awaiting_payment");
+  pesananBerisiPeserta(idBudi, "scheduled");
+  pesananBerisiPeserta(idBudi, "cancelled");
+  expect(jumlahSnapshotPeserta(idBudi)).toBe(3);
+  await halamanA.reload();
+  await pemicu.click();
+  await expect(dialog).toContainText("Peserta ini ada di 2 pesanan aktif.");
+  await expect(dialog).toContainText("Pesanan itu tidak berubah");
+  await fotoAc10(halamanA, "dialog-hapus-peserta");
   const alasan = dialog.getByLabel("Alasan penghapusan");
   await expect(alasan).toBeFocused();
   await dialog.getByRole("button", { name: "Hapus peserta" }).click();
@@ -329,6 +360,8 @@ test("PE-9: hapus lewat dialog dengan alasan wajib: alasan kosong ditolak; sesud
   await expect(tabelPeserta(halamanA)).toContainText(DEWI.nama);
   const r = await bff(halamanA, "GET", `/v1/corporate/participants/${idBudi}`);
   expect(r.status).toBe(404);
+  // Snapshot pesanan tidak tersentuh hapus (AC10, ADR-004).
+  expect(jumlahSnapshotPeserta(idBudi)).toBe(3);
   // Peserta perusahaan B dengan email yang sama tidak ikut terhapus.
   await halamanB.goto(`${E2E.korporat()}/peserta`);
   await expect(tabelPeserta(halamanB)).toContainText("Budi Santoso Uji");

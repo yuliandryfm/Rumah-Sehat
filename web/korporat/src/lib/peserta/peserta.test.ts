@@ -45,6 +45,7 @@ const detail = {
   birth_date: "1990-05-17",
   employee_number: "KRY-001",
   nik_last4: null,
+  active_order_count: 0,
   version: 3,
   created_at: "2026-12-07T03:00:00Z",
   updated_at: "2026-12-07T04:00:00Z",

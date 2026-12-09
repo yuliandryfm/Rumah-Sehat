@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\"\n               FROM app.corporate_participant_group_member m\n               JOIN app.corporate_participant_group g ON g.id = m.corporate_participant_group_id\n               JOIN app.corporate_participant p ON p.id = m.corporate_participant_id\n               WHERE m.corporate_client_id = $1 AND m.deleted_at IS NULL\n                 AND (g.deleted_at IS NOT NULL OR p.deleted_at IS NOT NULL)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "891d3f5a57e532df5a54645fc5d426c9fae582484c3cf926f8f5a7773faa2f92"
+}

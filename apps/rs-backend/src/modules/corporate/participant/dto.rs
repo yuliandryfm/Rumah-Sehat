@@ -199,6 +199,10 @@ pub(super) struct CorporateParticipantDto {
     nik_last4: Option<String>,
     /// Grup aktif peserta, urut nama.
     groups: Vec<CorporateParticipantGroupRefDto>,
+    /// Jumlah pesanan aktif (Menunggu pembayaran, Lunas-menunggu jadwal, Terjadwal) yang memuat peserta ini di
+    /// snapshotnya; untuk dialog hapus (US-1918 AC10).
+    #[schema(minimum = 0, example = 2)]
+    active_order_count: i64,
     /// Versi untuk ubah berikutnya.
     #[schema(minimum = 1, example = 1)]
     version: i32,
@@ -250,6 +254,7 @@ impl CorporateParticipantDto {
             employee_number: r.employee_number,
             nik_last4: r.nik_last4,
             groups: group_refs(v.groups),
+            active_order_count: v.active_order_count,
             version: r.version,
             created_at: ts(r.created_at)?,
             updated_at: ts(r.updated_at)?,

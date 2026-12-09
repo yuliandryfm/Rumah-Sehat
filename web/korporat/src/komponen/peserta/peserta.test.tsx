@@ -65,6 +65,7 @@ const detail = (o: Partial<Detail> = {}): Detail => ({
   birth_date: "1990-05-17",
   employee_number: "KRY-001",
   nik_last4: null,
+  active_order_count: 0,
   version: 2,
   created_at: "2026-12-07T03:00:00Z",
   updated_at: "2026-12-07T04:00:00Z",
@@ -538,6 +539,24 @@ describe("DetailPeserta (US-1918 AC7-AC11)", () => {
       expect(arahkan).toHaveBeenCalledWith("/peserta?dihapus=1");
     });
     expect(hapus).toHaveBeenCalledWith(ID, "Karyawan sudah tidak bekerja di perusahaan");
+  });
+
+  test("hapus (AC10): dialog menyebut jumlah pesanan aktif yang memuat peserta dan bahwa pesanan itu tidak berubah; nol = tanpa angka", async () => {
+    const { unmount } = render(
+      <DetailPeserta csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ active_order_count: 3 })) })} />,
+      dalamMain,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Hapus peserta" }));
+    let dialog = screen.getByRole("alertdialog", { name: "Hapus Budi Santoso?" });
+    expect(dialog.textContent).toContain("Peserta ini ada di 3 pesanan aktif.");
+    expect(dialog.textContent).toContain("Pesanan itu tidak berubah");
+    expect(dialog.textContent).not.toContain("menunggu snapshot");
+    unmount();
+    render(<DetailPeserta csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ active_order_count: 0 })) })} />, dalamMain);
+    fireEvent.click(await screen.findByRole("button", { name: "Hapus peserta" }));
+    dialog = screen.getByRole("alertdialog", { name: "Hapus Budi Santoso?" });
+    expect(dialog.textContent).toContain("Tidak ada pesanan aktif yang memuat peserta ini.");
+    expect(dialog.textContent).not.toMatch(/ada di \d+ pesanan aktif/);
   });
 
   test("hapus: Escape menutup tanpa permintaan dan fokus kembali ke tombol pemicu; 404 = 'Data tidak ditemukan'", async () => {

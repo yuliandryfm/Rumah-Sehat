@@ -1854,6 +1854,13 @@ export interface components {
         /** @description Detail peserta (kontak lengkap). */
         CorporateParticipantDto: {
             /**
+             * Format: int64
+             * @description Jumlah pesanan aktif (Menunggu pembayaran, Lunas-menunggu jadwal, Terjadwal) yang memuat peserta ini di
+             *     snapshotnya; untuk dialog hapus (US-1918 AC10).
+             * @example 2
+             */
+            active_order_count: number;
+            /**
              * Format: date
              * @example 1990-05-17
              */

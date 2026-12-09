@@ -81,6 +81,8 @@ pub(super) struct GroupTag {
 pub(super) struct ParticipantView {
     pub(super) row: ParticipantRow,
     pub(super) groups: Vec<GroupTag>,
+    /// Pesanan aktif yang memuat peserta (snapshot; US-1918 AC10, KEPUTUSAN-1611).
+    pub(super) active_order_count: i64,
 }
 
 /// Satu peserta di daftar: kontak tersamar (KEPUTUSAN-1422).
@@ -329,7 +331,14 @@ async fn view(
         .await?
         .pop()
         .unwrap_or_default();
-    Ok(ParticipantView { row, groups })
+    let active_order_count = repo::active_order_count(pool, client_id, row.id)
+        .await
+        .map_err(db)?;
+    Ok(ParticipantView {
+        row,
+        groups,
+        active_order_count,
+    })
 }
 
 /// Daftar peserta aktif perusahaan pemanggil, urut nama, berhalaman kursor (US-1918 AC1, AC2; US-1919 AC8).

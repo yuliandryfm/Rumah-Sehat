@@ -1225,3 +1225,92 @@ async fn inactive_companies_and_missing_tokens_are_rejected() {
         assert_eq!(n, 0, "{label}");
     }
 }
+
+impl World {
+    /// Jumlah keanggotaan aktif perusahaan `client` yang menunjuk grup atau peserta yang sudah terhapus (harus nol).
+    async fn orphan_memberships(&self, client: Uuid) -> i64 {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!"
+               FROM app.corporate_participant_group_member m
+               JOIN app.corporate_participant_group g ON g.id = m.corporate_participant_group_id
+               JOIN app.corporate_participant p ON p.id = m.corporate_participant_id
+               WHERE m.corporate_client_id = $1 AND m.deleted_at IS NULL
+                 AND (g.deleted_at IS NOT NULL OR p.deleted_at IS NOT NULL)"#,
+            client,
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+}
+
+/// Huruf `A`-`Z` untuk angka kecil (nama peserta tidak boleh berisi angka, US-105 AC1a).
+fn letter(n: usize) -> char {
+    char::from(b'A' + u8::try_from(n % 26).unwrap())
+}
+
+// trace: TD-530 (uji konkurensi tambah anggota vs hapus grup/hapus peserta), US-1919 AC5, AC7, US-1918 AC10,
+// KEPUTUSAN-1426 (keanggotaan berakhir di transaksi yang sama), KEPUTUSAN-1501 (kunci grup lalu peserta)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_member_changes_never_leave_active_memberships_on_deleted_rows() {
+    let w = world().await;
+    let a = w.company("Konkuren").await;
+    let reason = json!({"delete_reason": "Uji konkurensi"});
+    for round in 0..12 {
+        let gid = w.group(&a.hr, &format!("Grup konkuren {round}")).await;
+        let mut ps = Vec::new();
+        for i in 0..3 {
+            ps.push(
+                w.participant(
+                    &a.hr,
+                    &format!("Peserta Konkuren {}{}", letter(round), letter(i)),
+                    &format!("konkuren-{round}-{i}-{}@contoh.co.id", random_hex(3)),
+                    &[],
+                )
+                .await,
+            );
+        }
+        let refs: Vec<&str> = ps.iter().map(String::as_str).collect();
+        let new_id_p = new_id().to_string();
+        let new_person = json!({
+            "corporate_participant_id": new_id_p,
+            "full_name": format!("Peserta Baru {}", letter(round)),
+            "email": format!("baru-{round}-{}@contoh.co.id", random_hex(3)),
+            "birth_date": "1990-05-17",
+            "group_ids": [gid],
+        });
+        let (members_a, members_b) = (members(&refs[..2]), members(&refs[1..]));
+        let (members_path, group_delete_path) = (path(&gid, "/members"), path(&gid, "/delete"));
+        let participant_delete_path = format!("{PARTICIPANTS}/{}/delete", ps[1]);
+        let (add_a, add_b, del_group, del_participant, create) = tokio::join!(
+            w.send(&a.hr, "POST", &members_path, &members_a),
+            w.send(&a.hr, "POST", &members_path, &members_b),
+            w.send(&a.hr, "POST", &group_delete_path, &reason),
+            w.send(&a.hr, "POST", &participant_delete_path, &reason),
+            w.send(&a.hr, "POST", PARTICIPANTS, &new_person),
+        );
+        for (name, r) in [
+            ("tambah A", &add_a),
+            ("tambah B", &add_b),
+            ("hapus grup", &del_group),
+            ("hapus peserta", &del_participant),
+            ("buat peserta", &create),
+        ] {
+            assert!(
+                matches!(r.status, 200 | 201 | 404),
+                "ronde {round} {name}: status {} (bukan 5xx/kebuntuan): {}",
+                r.status,
+                r.body
+            );
+        }
+        // Hapus menang selalu (tidak ada yang menolaknya karena kunci).
+        assert_eq!(del_group.status, 200, "{}", del_group.body);
+        assert_eq!(del_participant.status, 200, "{}", del_participant.body);
+        assert_eq!(
+            w.orphan_memberships(a.client).await,
+            0,
+            "ronde {round}: keanggotaan aktif pada grup atau peserta terhapus"
+        );
+        assert_eq!(w.active_memberships(&gid).await, 0, "ronde {round}");
+    }
+}

@@ -6730,11 +6730,19 @@
           "full_name",
           "birth_date",
           "groups",
+          "active_order_count",
           "version",
           "created_at",
           "updated_at"
         ],
         "properties": {
+          "active_order_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah pesanan aktif (Menunggu pembayaran, Lunas-menunggu jadwal, Terjadwal) yang memuat peserta ini di\nsnapshotnya; untuk dialog hapus (US-1918 AC10).",
+            "example": 2,
+            "minimum": 0
+          },
           "birth_date": {
             "type": "string",
             "format": "date",

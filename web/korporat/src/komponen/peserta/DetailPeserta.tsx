@@ -61,7 +61,9 @@ const atauTidakDiisi = (v: string | null | undefined): string => (v === null || 
  * Ubah: formulir yang sama dengan tambah, berisi data tersimpan, dikirim bersama `version` (KEPUTUSAN-1450); `3127`
  * berarti HR lain sudah mengubah data, layar meminta memuat ulang (AC9). Ganda (`3126`) dan validasi (`1001`) tampil
  * per isian tanpa menghapus isian lain (AC4, AC5). Hapus: dialog `alertdialog` dengan alasan wajib 1-500 karakter
- * (ADR-003, KEPUTUSAN-1453); jumlah pesanan aktif yang memuat peserta belum ada sampai snapshot pesanan P4 (TD-512).
+ * (ADR-003, KEPUTUSAN-1453); dialog menyebut jumlah pesanan aktif yang memuat peserta
+ * (`active_order_count`: Menunggu pembayaran, Lunas-menunggu jadwal, Terjadwal; US-1918 AC10, KEPUTUSAN-1611) dan bahwa
+ * pesanan itu tidak berubah (snapshot).
  * Peserta perusahaan lain tampil sama persis dengan yang tidak ada: "Data tidak ditemukan" (AC11, KU-03), termasuk bila
  * 404 baru datang saat memuat ulang, menyimpan, atau menghapus (peserta dihapus HR lain di tengah jalan).
  * Jejak halaman memuat nama peserta, dan di mode ubah "Peserta › {nama} › Ubah data" (KEPUTUSAN-1510).
@@ -400,7 +402,19 @@ export function DetailPeserta({ csrfToken, id, klien, klienGrup, arahkan }: Deta
         open={hapusTerbuka}
         role="alertdialog"
         title={`Hapus ${data.full_name}?`}
-        description="Peserta tidak tampil lagi di daftar dan tidak dapat dipilih untuk pesanan baru. Pesanan yang sudah dikonfirmasi tidak berubah."
+        description={
+          <>
+            Peserta tidak tampil lagi di daftar dan tidak dapat dipilih untuk pesanan baru.{" "}
+            {data.active_order_count > 0 ? (
+              <>
+                <strong data-pesanan-aktif="">Peserta ini ada di {String(data.active_order_count)} pesanan aktif.</strong> Pesanan itu tidak berubah:
+                data peserta di dalamnya tetap seperti saat pesanan dikonfirmasi.
+              </>
+            ) : (
+              "Tidak ada pesanan aktif yang memuat peserta ini. Pesanan yang sudah dikonfirmasi tidak berubah."
+            )}
+          </>
+        }
         dismissible={!sibukHapus}
         onClose={tutupHapus}
         initialFocusRef={isianAlasan}

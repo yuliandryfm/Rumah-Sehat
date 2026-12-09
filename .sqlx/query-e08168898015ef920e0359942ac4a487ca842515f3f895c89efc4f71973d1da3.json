@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_order (id, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count) VALUES ($1, $2, $3, $4, 'partner_site', $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e08168898015ef920e0359942ac4a487ca842515f3f895c89efc4f71973d1da3"
+}
