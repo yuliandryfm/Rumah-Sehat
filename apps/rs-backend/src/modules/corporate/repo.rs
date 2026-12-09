@@ -11,6 +11,8 @@ pub(super) struct MembershipRow {
     pub(super) corporate_member_id: Uuid,
     pub(super) corporate_client_id: Uuid,
     pub(super) client_status: String,
+    /// `corporate_member.member_role` (CR-054 P2).
+    pub(super) member_role: String,
 }
 
 /// Keanggotaan aktif akun `account_id`: baris `corporate_member` yang belum dihapus lunak (paling banyak
@@ -22,7 +24,7 @@ pub(super) async fn active_membership(
 ) -> Result<Option<MembershipRow>, sqlx::Error> {
     sqlx::query_as!(
         MembershipRow,
-        "SELECT m.id AS corporate_member_id, m.corporate_client_id, c.status AS client_status \
+        "SELECT m.id AS corporate_member_id, m.corporate_client_id, c.status AS client_status, m.member_role \
          FROM app.corporate_member m \
          JOIN app.corporate_client c ON c.id = m.corporate_client_id \
          WHERE m.account_id = $1 AND m.deleted_at IS NULL AND c.deleted_at IS NULL",
@@ -365,6 +367,8 @@ pub(super) struct MemberRow {
     pub(super) id: Uuid,
     pub(super) account_id: Uuid,
     pub(super) job_title: Option<String>,
+    /// `member_role` (CR-054 P2).
+    pub(super) member_role: String,
 }
 
 /// Mengunci tabel `corporate_member` mode `SHARE ROW EXCLUSIVE` sampai akhir transaksi (pola
@@ -384,7 +388,7 @@ pub(super) async fn active_members(
 ) -> Result<Vec<MemberRow>, sqlx::Error> {
     sqlx::query_as!(
         MemberRow,
-        "SELECT id, account_id, job_title FROM app.corporate_member \
+        "SELECT id, account_id, job_title, member_role FROM app.corporate_member \
          WHERE corporate_client_id = $1 AND deleted_at IS NULL ORDER BY id",
         client_id,
     )
@@ -494,16 +498,85 @@ pub(super) async fn insert_member(
     account_id: Uuid,
     by: Uuid,
     now: OffsetDateTime,
+    member_role: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "INSERT INTO app.corporate_member \
-           (id, created_at, created_by, updated_at, updated_by, account_id, corporate_client_id) \
-         VALUES ($1, $5, $4, $5, $4, $3, $2)",
+           (id, created_at, created_by, updated_at, updated_by, account_id, corporate_client_id, member_role) \
+         VALUES ($1, $5, $4, $5, $4, $3, $2, $6)",
         id,
         corporate_client_id,
         account_id,
         by,
         now,
+        member_role,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Mengubah peran keanggotaan hidup `member_id` milik `client_id` dari `from` ke `to` (CR-054 P2, adendum ADR-028
+/// 2026-12-08). Dipanggil di transaksi pemanggil setelah [`lock_members`]; `false` bila baris tidak lagi pada keadaan
+/// yang diperiksa (dicabut, perusahaan lain, atau peran sudah berubah).
+pub(super) async fn update_member_role(
+    conn: &mut PgConnection,
+    member_id: Uuid,
+    client_id: Uuid,
+    from: &str,
+    to: &str,
+    by: Uuid,
+    now: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE app.corporate_member SET member_role = $4, updated_at = $6, updated_by = $5 \
+         WHERE id = $1 AND corporate_client_id = $2 AND member_role = $3 AND deleted_at IS NULL",
+        member_id,
+        client_id,
+        from,
+        to,
+        by,
+        now,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Satu baris riwayat peran (`corporate_member_role_event`, T, CR-054 P2).
+pub(super) struct NewRoleEvent<'a> {
+    pub(super) id: Uuid,
+    /// Kosong hanya untuk backfill migrasi (sistem).
+    pub(super) created_by: Option<Uuid>,
+    pub(super) corporate_member_id: Uuid,
+    pub(super) account_id: Uuid,
+    pub(super) corporate_client_id: Uuid,
+    pub(super) previous_role: Option<&'a str>,
+    pub(super) new_role: &'a str,
+    pub(super) reason: &'a str,
+    pub(super) now: OffsetDateTime,
+}
+
+/// Menyisipkan riwayat peran (hanya `INSERT`, ADR-004). CHECK `ck_corp_member_role_event_reason` dan FK komposit
+/// keanggotaan menjadi penjaga terakhir.
+pub(super) async fn insert_role_event(
+    conn: &mut PgConnection,
+    e: &NewRoleEvent<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.corporate_member_role_event \
+           (id, created_at, created_by, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, \
+            reason) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        e.id,
+        e.now,
+        e.created_by,
+        e.corporate_member_id,
+        e.account_id,
+        e.corporate_client_id,
+        e.previous_role,
+        e.new_role,
+        e.reason,
     )
     .execute(conn)
     .await?;
@@ -778,7 +851,7 @@ pub(super) async fn insert_document(
     Ok(())
 }
 
-/// Menyisipkan keanggotaan HR pendaftar beserta jabatannya (US-1901 AC1).
+/// Menyisipkan keanggotaan HR pendaftar beserta jabatannya (US-1901 AC1), berperan Super Admin (KEPUTUSAN-1586 Q1 butir 1).
 pub(super) async fn insert_member_with_title(
     conn: &mut PgConnection,
     id: Uuid,
@@ -789,8 +862,8 @@ pub(super) async fn insert_member_with_title(
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "INSERT INTO app.corporate_member \
-           (id, created_at, created_by, updated_at, updated_by, account_id, corporate_client_id, job_title) \
-         VALUES ($1, $5, $3, $5, $3, $3, $2, $4)",
+           (id, created_at, created_by, updated_at, updated_by, account_id, corporate_client_id, job_title, member_role) \
+         VALUES ($1, $5, $3, $5, $3, $3, $2, $4, 'super_admin')",
         id,
         corporate_client_id,
         account_id,

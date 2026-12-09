@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_client SET office_address = COALESCE($2, office_address), office_phone = COALESCE($3, office_phone), updated_at = $5, updated_by = $4 WHERE id = $1 AND status = 'active' AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dc525456e226c38147e416acf0dc5e687cef36330862e1d23ab8a503462e5f92"
+}

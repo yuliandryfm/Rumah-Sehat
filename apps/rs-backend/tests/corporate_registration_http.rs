@@ -367,7 +367,7 @@ async fn corporate_registration_creates_pending_company_hr_account_consent_and_c
     assert_eq!(acc.full_name.as_deref(), Some("Sari Pendaftar Sintetis"));
     assert_eq!(c.created_by, Some(acc.id));
     let m = sqlx::query!(
-        r#"SELECT corporate_client_id, job_title FROM app.corporate_member
+        r#"SELECT id, corporate_client_id, job_title, member_role FROM app.corporate_member
            WHERE account_id = $1 AND deleted_at IS NULL"#,
         acc.id
     )
@@ -376,6 +376,26 @@ async fn corporate_registration_creates_pending_company_hr_account_consent_and_c
     .unwrap();
     assert_eq!(m.corporate_client_id, client);
     assert_eq!(m.job_title.as_deref(), Some("Manajer SDM Sintetis"));
+    // CR-054 P2 (KEPUTUSAN-1586 Q1): pendaftar menjadi Super Admin HR pertama, dengan riwayat peran `registrant`.
+    assert_eq!(m.member_role, "super_admin");
+    let hist = sqlx::query!(
+        r#"SELECT previous_role, new_role AS "new_role!", reason AS "reason!", created_by
+           FROM app.corporate_member_role_event WHERE corporate_member_id = $1"#,
+        m.id
+    )
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(hist.len(), 1);
+    assert_eq!(
+        (
+            hist[0].previous_role.as_deref(),
+            hist[0].new_role.as_str(),
+            hist[0].reason.as_str()
+        ),
+        (None, "super_admin", "registrant")
+    );
+    assert_eq!(hist[0].created_by, Some(acc.id));
 
     // Satu niat create_user (hr_self_registration, menunggu) dan satu job berisi ID niat saja.
     let intents = sqlx::query!(

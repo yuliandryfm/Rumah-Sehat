@@ -6,6 +6,9 @@ export type AnggotaHr = S["HrMemberDto"];
 export type StatusHr = S["HrStatusDto"];
 export type HasilNonaktif = S["HrDeactivatedDto"];
 export type HasilUndangan = S["HrInvitationAcceptedDto"];
+/** Peran HR di perusahaan (CR-054 P2): `hr` atau `super_admin`. */
+export type PeranHr = S["HrRoleDto"];
+export type HasilUbahPeran = S["HrRoleChangedDto"];
 
 export interface Gagal {
   readonly ok: false;
@@ -26,6 +29,10 @@ export const KODE_AKTIVASI_DIPROSES = RC.aktivasiDiproses;
 export const KODE_HR_DIRI_SENDIRI = RC.aksiAkunSendiri;
 export const KODE_HR_AKTIF_TERAKHIR = RC.hrAktifTerakhir;
 export const KODE_SUDAH_NONAKTIF = RC.konflikStatus;
+/** Kode 409 Super Admin HR aktif terakhir tidak dapat diturunkan atau mundur (CR-054 P2). */
+export const KODE_SUPER_ADMIN_TERAKHIR = RC.superAdminHrTerakhir;
+/** Kode 403 kebijakan rute: pemanggil bukan Super Admin HR (atau perusahaan belum Aktif). */
+export const KODE_TIDAK_DIIZINKAN = RC.tidakDiizinkan;
 /** Kode 403 BFF untuk penolakan CSRF/Origin (`web/packages/bff-auth/src/http.ts`): bukan status perusahaan. */
 export const KODE_CSRF_DITOLAK = RC.csrfDitolak;
 
@@ -34,6 +41,8 @@ const PESAN_KODE: Record<string, string> = {
   [KODE_HR_AKTIF_TERAKHIR]: "HR aktif terakhir tidak dapat dinonaktifkan.",
   [KODE_HR_DIRI_SENDIRI]: "Anda tidak dapat menonaktifkan akun Anda sendiri.",
   [KODE_SUDAH_NONAKTIF]: "Akun HR ini sudah nonaktif.",
+  [KODE_SUPER_ADMIN_TERAKHIR]:
+    "Perusahaan harus tetap punya minimal satu Super Admin HR aktif. Jadikan HR lain Super Admin terlebih dahulu.",
   [KODE_CSRF_DITOLAK]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
 };
 
@@ -58,7 +67,9 @@ export interface KlienHr {
   daftar(): Promise<Hasil<readonly AnggotaHr[]>>;
   nonaktifkan(id: string): Promise<Hasil<HasilNonaktif>>;
   /** Jawaban 202 selalu `{status: processing}`, juga untuk email yang sudah terdaftar (anti-enumerasi, KEPUTUSAN-306). */
-  undang(email: string): Promise<Hasil<HasilUndangan>>;
+  undang(email: string, jadikanSuperAdmin?: boolean): Promise<Hasil<HasilUndangan>>;
+  /** Ubah peran HR lain, atau mundur dari Super Admin bila `id` keanggotaan sendiri (CR-054 P2). */
+  ubahPeran(id: string, peran: PeranHr): Promise<Hasil<HasilUbahPeran>>;
 }
 
 export interface OpsiKlien {
@@ -97,7 +108,18 @@ export function buatKlienHr(csrfToken: string, opsi: OpsiKlien = {}): KlienHr {
         c.POST("/v1/corporate/members/{corporate_member_id}/deactivate", { params: { path: { corporate_member_id: id } } }),
         (d) => d as HasilNonaktif,
       ),
-    undang: (email) =>
-      kerjakan(c.POST("/v1/corporate/member-invitations", { body: { email } }), (d) => d as HasilUndangan),
+    undang: (email, jadikanSuperAdmin = false) =>
+      kerjakan(
+        c.POST("/v1/corporate/member-invitations", { body: { email, make_super_admin: jadikanSuperAdmin } }),
+        (d) => d as HasilUndangan,
+      ),
+    ubahPeran: (id, peran) =>
+      kerjakan(
+        c.PUT("/v1/corporate/members/{corporate_member_id}/role", {
+          params: { path: { corporate_member_id: id } },
+          body: { role: peran },
+        }),
+        (d) => d as HasilUbahPeran,
+      ),
   };
 }

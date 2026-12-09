@@ -1,8 +1,9 @@
-//! Penjaga Q-10 (KEPUTUSAN-930, A32-T13b): `corporate_client.office_phone` hanya berubah bersama baris
-//! `corporate_client_correction`, karena aturan J3 "nomor kantor yang dikoreksi < 30 hari tidak dipakai" (3118,
-//! KEPUTUSAN-918) membaca riwayat koreksi itu. Pemindaian statis kode non-test: satu-satunya `UPDATE
-//! app.corporate_client` yang menyentuh `office_phone` adalah `repo::resubmit_client`, dan setiap pemanggilnya juga
-//! memanggil `repo::insert_correction` sesudahnya di fungsi yang sama. Penulis baru tanpa baris koreksi = merah.
+//! Penjaga Q-10 (KEPUTUSAN-930, A32-T13b): `corporate_client.office_phone` hanya berubah bersama baris riwayat yang
+//! dibaca aturan J3 "nomor kantor yang diubah < 30 hari tidak dipakai" (3118, KEPUTUSAN-918). Pemindaian statis kode
+//! non-test: `UPDATE app.corporate_client` yang menyentuh `office_phone` hanya ada di `repo::resubmit_client` (koreksi
+//! saat Ditolak, baris `corporate_client_correction`) dan `company_profile::repo::update_contact` (CR-054 P2, ubah
+//! kontak oleh Super Admin HR, baris `corporate_client_contact_change`), dan setiap pemanggilnya juga memanggil
+//! penyisip riwayatnya sesudahnya di fungsi yang sama. Penulis baru tanpa baris riwayat = merah.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -43,9 +44,24 @@ fn function_body(text: &str, start: usize) -> &str {
     &text[start..end]
 }
 
-// trace: KEPUTUSAN-930 (Q-10), KEPUTUSAN-918: nomor kantor hanya berubah bersama baris koreksi
+/// Penulis `office_phone` yang sah: (berkas relatif `src/`, nama fungsi penulis, penyisip riwayat yang wajib dipanggil
+/// sesudahnya oleh setiap pemanggil).
+const WRITERS: &[(&str, &str, &str)] = &[
+    (
+        "modules/corporate/company_profile/repo.rs",
+        "update_contact",
+        "insert_contact_change(",
+    ),
+    (
+        "modules/corporate/repo.rs",
+        "resubmit_client",
+        "insert_correction(",
+    ),
+];
+
+// trace: KEPUTUSAN-930 (Q-10), KEPUTUSAN-918, CR-054 P2: nomor kantor hanya berubah bersama baris riwayat
 #[test]
-fn office_phone_changes_only_together_with_a_correction_row() {
+fn office_phone_changes_only_together_with_a_history_row() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     rust_files(&src, &mut files);
@@ -62,42 +78,46 @@ fn office_phone_changes_only_together_with_a_correction_row() {
             }
         }
     }
+    writers.sort();
+    let expected: Vec<PathBuf> = WRITERS.iter().map(|(f, _, _)| PathBuf::from(f)).collect();
     assert_eq!(
-        writers,
-        [PathBuf::from("modules/corporate/repo.rs")],
-        "office_phone hanya boleh diubah repo::resubmit_client"
+        writers, expected,
+        "office_phone hanya boleh diubah repo::resubmit_client dan company_profile::repo::update_contact"
     );
 
-    let repo = std::fs::read_to_string(src.join("modules/corporate/repo.rs")).unwrap();
-    let def = repo
-        .find("pub(super) async fn resubmit_client(")
-        .expect("repo::resubmit_client ada");
-    assert!(
-        flat(function_body(&repo, def)).contains("office_phone"),
-        "UPDATE office_phone berada di resubmit_client"
-    );
+    for (file, writer, history) in WRITERS {
+        let repo = std::fs::read_to_string(src.join(file)).unwrap();
+        let def = repo
+            .find(&format!("pub(super) async fn {writer}("))
+            .unwrap_or_else(|| panic!("{file}: {writer} ada"));
+        assert!(
+            flat(function_body(&repo, def)).contains("office_phone"),
+            "UPDATE office_phone berada di {writer}"
+        );
 
-    let mut callers = 0;
-    for f in &files {
-        let text = std::fs::read_to_string(f).unwrap();
-        for (i, _) in text.match_indices("resubmit_client(") {
-            if text[..i].ends_with("async fn ") {
-                continue;
+        let mut callers = 0;
+        let needle = format!("{writer}(");
+        for f in &files {
+            let text = std::fs::read_to_string(f).unwrap();
+            for (i, _) in text.match_indices(&needle) {
+                if text[..i].ends_with("async fn ") {
+                    continue;
+                }
+                callers += 1;
+                let fn_start = ["\npub", "\nasync fn ", "\nfn "]
+                    .iter()
+                    .filter_map(|m| text[..i].rfind(m))
+                    .max()
+                    .unwrap();
+                let body = function_body(&text, fn_start);
+                let call = i - fn_start;
+                assert!(
+                    body[call..].contains(history),
+                    "{}: pemanggil {writer} wajib memanggil {history} sesudahnya",
+                    f.display()
+                );
             }
-            callers += 1;
-            let fn_start = ["\npub", "\nasync fn ", "\nfn "]
-                .iter()
-                .filter_map(|m| text[..i].rfind(m))
-                .max()
-                .unwrap();
-            let body = function_body(&text, fn_start);
-            let call = i - fn_start;
-            assert!(
-                body[call..].contains("insert_correction("),
-                "{}: pemanggil resubmit_client wajib memanggil insert_correction sesudahnya",
-                f.display()
-            );
         }
+        assert!(callers >= 1, "pemanggil {writer} ditemukan");
     }
-    assert!(callers >= 1, "pemanggil resubmit_client ditemukan");
 }

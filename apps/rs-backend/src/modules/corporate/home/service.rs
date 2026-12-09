@@ -46,6 +46,8 @@ pub(super) struct ShellView {
     pub(super) status: ShellCompanyStatus,
     /// Nama HR pemanggil; kosong bila belum diisi.
     pub(super) hr_full_name: Option<Sensitive<String>>,
+    /// Peran HR pemanggil di perusahaan (CR-054 P2), dari keanggotaan sesi.
+    pub(super) member_role: authz::CorporateMemberRole,
 }
 
 /// Jumlah pesanan per status UP-80.
@@ -170,6 +172,7 @@ pub(super) async fn shell(
         legal_name,
         status,
         hr_full_name,
+        member_role: scope.member_role(),
     })
 }
 

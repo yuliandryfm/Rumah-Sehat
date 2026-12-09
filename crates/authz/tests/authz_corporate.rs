@@ -18,9 +18,10 @@ use authn::{
 };
 use authz::{
     AccountRecord, AccountStatus, AccountType, AdminSubRole, CorporateClientStatus,
-    CorporateMembership, CorporateScope, CorporateScopeResolver, DenialSink, Enforcement,
-    MembershipFuture, Policy, PolicyRouter, PolicySetupError, Principal, PrincipalResolver,
-    PublicReason, ResolveError, ResolveFuture, RevocationFuture, SessionGuard, corporate_object,
+    CorporateMemberRole, CorporateMembership, CorporateScope, CorporateScopeResolver, DenialSink,
+    Enforcement, MembershipFuture, Policy, PolicyRouter, PolicySetupError, Principal,
+    PrincipalResolver, PublicReason, ResolveError, ResolveFuture, RevocationFuture, SessionGuard,
+    corporate_object,
 };
 use axum::extract::Path;
 use axum::http::header::CONTENT_TYPE;
@@ -99,6 +100,16 @@ async fn whoami(p: Principal) -> String {
     format!("{}:{}", p.account_type(), p.account_id())
 }
 
+/// Endpoint khusus Super Admin HR (adendum ADR-028 2026-12-08).
+#[utoipa::path(post, path = "/v1/corporate/team-admin", responses((status = 200)))]
+async fn team_admin(scope: CorporateScope) -> String {
+    format!(
+        "team-admin:{}:{}",
+        scope.corporate_client_id(),
+        scope.member_role()
+    )
+}
+
 #[utoipa::path(get, path = "/patient/v1/me", responses((status = 200)))]
 async fn patient_me(p: Principal) -> String {
     p.account_type().to_string()
@@ -167,12 +178,23 @@ impl Directory {
     }
 
     fn set_membership(&self, account_id: Uuid, client: Uuid, status: CorporateClientStatus) {
+        self.set_membership_role(account_id, client, status, CorporateMemberRole::Hr);
+    }
+
+    fn set_membership_role(
+        &self,
+        account_id: Uuid,
+        client: Uuid,
+        status: CorporateClientStatus,
+        role: CorporateMemberRole,
+    ) {
         self.memberships.lock().unwrap().insert(
             account_id,
             CorporateMembership {
                 corporate_member_id: uuid(account_id.as_u128() & 0xFFFF | 0x1_0000),
                 corporate_client_id: client,
                 client_status: status,
+                member_role: role,
             },
         );
     }
@@ -260,6 +282,7 @@ fn app_router() -> PolicyRouter {
         )
         .routes(Policy::corporate_hr(), routes!(member))
         .routes(Policy::corporate_hr(), routes!(whoami))
+        .routes(Policy::corporate_super_admin(), routes!(team_admin))
         .routes(
             Policy::Public(PublicReason::PublicContent),
             routes!(corporate_public),
@@ -318,9 +341,13 @@ impl Resp {
 }
 
 async fn call(addr: SocketAddr, path: &str, bearer: Option<&str>) -> Resp {
+    call_method(addr, "GET", path, bearer).await
+}
+
+async fn call_method(addr: SocketAddr, method: &str, path: &str, bearer: Option<&str>) -> Resp {
     let mut s = TcpStream::connect(addr).await.unwrap();
     let mut req = format!(
-        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\nX-Correlation-Id: {CID}\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\nX-Correlation-Id: {CID}\r\n"
     );
     if let Some(t) = bearer {
         req.push_str(&format!("Authorization: Bearer {t}\r\n"));
@@ -839,6 +866,99 @@ async fn membership_and_company_status_are_enforced_on_every_request() {
         let r = call(addr, path, Some(&a)).await;
         assert_eq!((r.status, r.code()), (503, json!("9003")), "{path}");
     }
+}
+
+// trace: CR-054 P2 (adendum ADR-028 2026-12-08, KEPUTUSAN-1587): endpoint Super Admin menolak HR biasa 403 setelah status
+// perusahaan diperiksa; peran dibaca di setiap permintaan (tanpa cache)
+#[tokio::test(flavor = "current_thread")]
+async fn super_admin_policy_rejects_regular_hr_after_company_checks_on_every_request() {
+    let (sec_log, _guard) = capture();
+    let keys = keys();
+    let dir = Arc::new(Directory::default());
+    hr(
+        &dir,
+        "hr-a",
+        uuid(0x21),
+        company_a(),
+        CorporateClientStatus::Active,
+    );
+    let addr = spawn(&keys, &dir).await;
+    let a = token(&keys.korporat, "korporat", "hr-a");
+    let path = "/v1/corporate/team-admin";
+
+    // HR biasa: 403 2003 + security log; endpoint HR biasa tetap 200.
+    let r = call_method(addr, "POST", path, Some(&a)).await;
+    assert_eq!((r.status, r.code()), (403, json!("2003")));
+    assert_eq!(
+        call(addr, "/v1/corporate/whoami", Some(&a)).await.status,
+        200
+    );
+    assert!(
+        eventually(|| sec_log
+            .text()
+            .lines()
+            .any(|l| l.contains("\"event_type\":\"access_denied\"")
+                && l.contains("role_not_allowed")))
+        .await
+    );
+
+    // Diangkat Super Admin: permintaan berikutnya lolos dengan cakupan dan peran dari keanggotaan.
+    dir.set_membership_role(
+        uuid(0x21),
+        company_a(),
+        CorporateClientStatus::Active,
+        CorporateMemberRole::SuperAdmin,
+    );
+    let r = call_method(addr, "POST", path, Some(&a)).await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.body, format!("team-admin:{}:super_admin", company_a()));
+
+    // Super Admin perusahaan yang belum Aktif tetap 403; perusahaan Nonaktif 401 2004 (status lebih dulu).
+    for status in [
+        CorporateClientStatus::PendingVerification,
+        CorporateClientStatus::Rejected,
+    ] {
+        dir.set_membership_role(
+            uuid(0x21),
+            company_a(),
+            status,
+            CorporateMemberRole::SuperAdmin,
+        );
+        let r = call_method(addr, "POST", path, Some(&a)).await;
+        assert_eq!((r.status, r.code()), (403, json!("2003")), "{status}");
+    }
+    dir.set_membership_role(
+        uuid(0x21),
+        company_a(),
+        CorporateClientStatus::Inactive,
+        CorporateMemberRole::SuperAdmin,
+    );
+    let r = call_method(addr, "POST", path, Some(&a)).await;
+    assert_eq!((r.status, r.code()), (401, json!("2004")));
+
+    // Diturunkan: permintaan berikutnya langsung 403 (tanpa cache).
+    dir.set_membership_role(
+        uuid(0x21),
+        company_a(),
+        CorporateClientStatus::Active,
+        CorporateMemberRole::SuperAdmin,
+    );
+    assert_eq!(call_method(addr, "POST", path, Some(&a)).await.status, 200);
+    dir.set_membership(uuid(0x21), company_a(), CorporateClientStatus::Active);
+    let r = call_method(addr, "POST", path, Some(&a)).await;
+    assert_eq!((r.status, r.code()), (403, json!("2003")));
+
+    // Token realm lain dan tanpa token tetap 401 sebelum peran diperiksa.
+    dir.add_account(
+        Realm::Pasien,
+        "pasien-x",
+        uuid(0x22),
+        AccountType::Patient,
+        AccountStatus::Active,
+    );
+    let p = token(&keys.pasien, "pasien", "pasien-x");
+    assert_eq!(call_method(addr, "POST", path, Some(&p)).await.status, 401);
+    assert_eq!(call_method(addr, "POST", path, None).await.status, 401);
 }
 
 // trace: ADR-028 butir 1 (cakupan hanya untuk endpoint HR)

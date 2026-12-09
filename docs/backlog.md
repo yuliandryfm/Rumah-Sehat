@@ -1411,6 +1411,11 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-601 | US-1920 di ponsel: tombol "Buat pesanan pengganti" hanya di bawah halaman; pasang juga di peringatan "Pesanan dibatalkan". Cuplikan 01/02 us1920-batal diambil sebelum kata "paket"→"layanan" di kartu "Ubah pesanan" | Agent US-1920 | Terbuka |
 | TD-602 | Satukan `rsKodeAngka.js` (tema `ruang-sehat-admin`, angka) dengan `rsKodeKotak.js` (korporat, huruf besar): kini duplikat dengan alfabet berbeda | Agent login BO | Terbuka |
 | TD-603 | Tema login Back Office: halaman pendaftaran TOTP pertama, kode pemulihan, Lupa password, dan ubah password masih markup Patternfly bawaan yang dirapikan CSS; perlu desain bila pemilik menghendaki. Isian username memakai `type="email"` (form `novalidate`); cek bila ada akun admin tanpa username email | Agent login BO + review keamanan | Terbuka |
+| TD-604 | CR-054 P2: backfill `member_role` hanya diuji pada database kosong; tambah fixture data sebelum migrasi. Perusahaan yang dibuat di jendela deploy (kode lama + skema baru) bisa tanpa Super Admin: ulangi backfill idempoten di migrasi berikutnya atau fallback di kode | Agent CR-054 P2 + review DBA | Terbuka |
+| TD-605 | CR-054 P2: email notifikasi perubahan peran dan perubahan alamat/telepon ke semua HR aktif belum dibuat (menunggu jawaban pemilik untuk alamat/telepon; Q4 untuk nama/NIB/NPWP di Bagian B) | Agent CR-054 P2 | Terbuka |
+| TD-606 | CR-054 P2: penolakan 3134 lewat penonaktifan tidak terjangkau dari API (pelaku harus Super Admin aktif yang bukan dirinya); hanya teruji unit test. Penonaktifan akun Super Admin lewat jalur lain (Back Office/Keycloak) tidak memakai `lock_members` sehingga perusahaan bisa tanpa Super Admin; perlu jalur pemulihan (Bagian B) | Agent CR-054 P2 + review keamanan | Terbuka |
+| TD-607 | CR-054 P2: Super Admin dapat mengubah telepon kantor berulang sehingga jalur J3 pemulihan akses pendaftar terus terblokir 30 hari (penolakan layanan, bukan eskalasi; tercatat E-10). `corporate_client_contact_change.created_by` hanya FK ke `account` (pola sama dengan `corporate_client_correction`) | Review keamanan + DBA | Terbuka |
+| TD-608 | CR-054 P2: tanya pemilik apakah J3 boleh memakai nomor kantor yang diubah Super Admin tanpa pemeriksaan Verifikator sesudah lewat 30 hari; Prettier memperingatkan `lib/hr/model.ts`, `korporat.css`, `korporat-cr021.spec.ts` (tidak diperiksa verify) | Agent CR-054 P2 | Terbuka |
 
 _Belum ada._
 
@@ -1425,6 +1430,12 @@ Diajukan: 2026-12-08 `[USER]` Telegram 01:38 UTC: "saya juga mau redesign back o
 Isi: arah desain di `docs/design/backoffice-2026-12/`: putaran 1 Arah 1 "Konsol malam" dan Arah 2 "Meja kerja terang" DITOLAK pemilik (`[USER]` 2026-12-08 05:28 UTC "buat konsep lain, saya mau yg terlihat dinamis, professional dan modern"); putaran 2 Arah 3 "Aurora" dan Arah 4 "Cakrawala" menunggu pilihan, serumpun dengan web korporat (huruf, keluarga warna, bentuk komponen) dengan pembeda yang jelas (warna shell, label BACK OFFICE, tata letak login, konten padat). Kontras 56 pasangan lulus AA. Nomor CR-054 dicadangkan untuk Profil perusahaan + Super Admin HR.
 
 Dampak: tanpa backend; dua paket (token/shell/halaman `web/backoffice`; tema login Keycloak realm `admin` = modul T1, review penuh + security, `keycloak_check.py`). Fitur perilaku baru di mockup (pintasan keyboard, buka pengajuan berikutnya otomatis, hitungan antrean di menu) di luar restyle sampai diputuskan pemilik.
+
+### CR-054: Profil Perusahaan dan peran Super Admin HR (web korporat)
+
+Diajukan: `[USER]` KEPUTUSAN-1473; rincian Q1–Q5 dijawab pemilik Telegram 2026-12-08 ("A" untuk kelimanya). Status: Berjalan. Paket 1 (profil baca-saja) masuk 3a03dec (KEPUTUSAN-1585). Paket 2 Bagian A (peran Super Admin HR, ubah alamat/telepon kantor) masuk (KEPUTUSAN-1586, 1587, 1599–1607; TD-604–608). Bagian B berikutnya: pengajuan perubahan nama/NIB/NPWP + dokumen ke antrean Verifikator, penetapan Super Admin baru oleh Verifikator lewat pemulihan akses, email ke semua HR aktif tanpa NPWP. Pertanyaan terbuka ke pemilik: email untuk perubahan alamat/telepon (TD-605).
+
+Dampak: T1 (otorisasi, isolasi tenant, migrasi). US-1904 AC2 berubah (hanya Super Admin yang mengundang/menonaktifkan HR).
 
 ### CR-056: Istilah "Layanan" dan filter provider/jenis di menu Pesanan Web Korporat
 

@@ -133,7 +133,7 @@ SELECT pg_temp.uji_nol('A20 corporate_member: komentar kelas M modul korporat; k
             FROM pg_attribute WHERE attrelid = 'app.corporate_member'::regclass AND attnum > 0 AND NOT attisdropped
              AND col_description(attrelid, attnum) = 'anonymize') s
          WHERE x <> 'kolom anonymize job_title'));
-SELECT pg_temp.uji_nol('A20 corporate_member: kolom persis (STD-M + account_id, corporate_client_id, job_title, anonymized_at, recorded_at jam server KEPUTUSAN-966)',
+SELECT pg_temp.uji_nol('A20 corporate_member: kolom persis (STD-M + account_id, corporate_client_id, job_title, anonymized_at, recorded_at jam server KEPUTUSAN-966, member_role CR-054 P2)',
   ARRAY(SELECT format('kolom %s', x) FROM (
           SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
                             ',' ORDER BY attnum) AS x
@@ -141,7 +141,8 @@ SELECT pg_temp.uji_nol('A20 corporate_member: kolom persis (STD-M + account_id, 
          WHERE x IS DISTINCT FROM
            'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,updated_at:timestamp with time zone:nn,'
            || 'updated_by:uuid:n,deleted_at:timestamp with time zone:n,deleted_by:uuid:n,delete_reason:text:n,'
-           || 'account_id:uuid:nn,corporate_client_id:uuid:nn,job_title:text:n,anonymized_at:timestamp with time zone:n,recorded_at:timestamp with time zone:nn'));
+           || 'account_id:uuid:nn,corporate_client_id:uuid:nn,job_title:text:n,anonymized_at:timestamp with time zone:n,recorded_at:timestamp with time zone:nn,'
+           || 'member_role:text:nn'));
 SELECT pg_temp.uji_nol('A20 corporate_member: hak tabel persis (rs_app S,I,U + pekerja privasi S) dan U per kolom pekerja privasi persis',
   ARRAY(SELECT format('corporate_member: %s', coalesce(a.k, '<kosong>'))
           FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
@@ -580,6 +581,197 @@ BEGIN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-040: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-040: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
+
+-- 3b. CR-054 paket 2 (migrasi 20261208500000, adendum ADR-028 2026-12-08): corporate_member.member_role,
+-- corporate_member_role_event (T), corporate_client_contact_change (T). Aturan kelas T generik juga diperiksa
+-- kelas-app.sql. Backfill Super Admin (Q1 butir 3) berjalan pada database kosong di sini (nol baris); logikanya
+-- ditinjau DBA (usulan TD: fixture data sebelum migrasi).
+SELECT pg_temp.uji_nol('A20 corporate_member.member_role: CHECK hr|super_admin, bawaan hr',
+  ARRAY(SELECT format('ck: %s', coalesce(pg_get_constraintdef(k.oid), '<tidak ada>'))
+          FROM (SELECT 1) d LEFT JOIN pg_constraint k
+            ON k.conname = 'ck_corporate_member_member_role' AND k.conrelid = 'app.corporate_member'::regclass
+         WHERE pg_get_constraintdef(k.oid) IS DISTINCT FROM
+               'CHECK ((member_role = ANY (ARRAY[''hr''::text, ''super_admin''::text])))'
+        UNION ALL
+        SELECT format('bawaan %s', coalesce(pg_get_expr(d.adbin, d.adrelid), '<tidak ada>'))
+          FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+         WHERE a.attrelid = 'app.corporate_member'::regclass AND a.attname = 'member_role'
+           AND pg_get_expr(d.adbin, d.adrelid) IS DISTINCT FROM '''hr''::text'));
+SELECT pg_temp.uji_nol('A20 CR-054: komentar kelas T (alias), kolom persis, tanpa kolom berkomentar',
+  ARRAY(SELECT format('%s: %s', t, coalesce(obj_description(to_regclass('app.' || t), 'pg_class'), '<tidak ada>'))
+          FROM (VALUES ('corporate_member_role_event', 'class:T module:korporat alias:corp_member_role_event'),
+                       ('corporate_client_contact_change', 'class:T module:korporat alias:corp_client_contact_chg')) v(t, k)
+         WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM k
+        UNION ALL
+        SELECT format('%s: %s', v.t, coalesce(s.x, '<kosong>'))
+          FROM (VALUES
+            ('corporate_member_role_event',
+             'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,corporate_member_id:uuid:nn,'
+             || 'account_id:uuid:nn,corporate_client_id:uuid:nn,previous_role:text:n,new_role:text:nn,reason:text:nn'),
+            ('corporate_client_contact_change',
+             'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:nn,corporate_client_id:uuid:nn,'
+             || 'previous_office_address:text:n,previous_office_phone:text:n')) v(t, k)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                              ',' ORDER BY attnum) AS x
+              FROM pg_attribute WHERE attrelid = to_regclass('app.' || v.t) AND attnum > 0 AND NOT attisdropped) s ON true
+         WHERE s.x IS DISTINCT FROM v.k
+        UNION ALL
+        SELECT format('kolom berkomentar %s.%s', attrelid::regclass, attname) FROM pg_attribute
+         WHERE attrelid IN ('app.corporate_member_role_event'::regclass, 'app.corporate_client_contact_change'::regclass)
+           AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NOT NULL));
+SELECT pg_temp.uji_nol('A20 CR-054: hak persis rs_app S,I (Transaksi); tanpa pekerja privasi, relay, PUBLIC, hak per kolom',
+  ARRAY(SELECT format('%s: %s', t, coalesce(a.k, '<kosong>'))
+          FROM (VALUES ('corporate_member_role_event'), ('corporate_client_contact_change')) v(t)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                              ',' ORDER BY 1) AS k
+              FROM pg_class c, aclexplode(c.relacl) x
+             WHERE c.oid = to_regclass('app.' || v.t) AND x.grantee <> c.relowner) a ON true
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('hak per kolom %s.%s', attrelid::regclass, attname) FROM pg_attribute
+         WHERE attrelid IN ('app.corporate_member_role_event'::regclass, 'app.corporate_client_contact_change'::regclass)
+           AND attnum > 0 AND attacl IS NOT NULL));
+SELECT pg_temp.uji_nol('A20 CR-054: index persis (pk, pelayan FK komposit, riwayat per perusahaan; pk, J3 per perusahaan)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.corporate_member_role_event', ARRAY[
+    'CREATE UNIQUE INDEX pk_corporate_member_role_event ON app.corporate_member_role_event USING btree (id)',
+    'CREATE INDEX ix_corporate_member_role_event_corporate_member_id ON app.corporate_member_role_event USING btree (corporate_member_id)',
+    'CREATE INDEX ix_corporate_member_role_event_corporate_client_id ON app.corporate_member_role_event USING btree (corporate_client_id, created_at)'])
+        UNION ALL
+        SELECT pg_temp.uji_indeks('app.corporate_client_contact_change', ARRAY[
+    'CREATE UNIQUE INDEX pk_corporate_client_contact_change ON app.corporate_client_contact_change USING btree (id)',
+    'CREATE INDEX ix_corp_client_contact_chg_corporate_client_id ON app.corporate_client_contact_change USING btree (corporate_client_id, created_at)'])));
+SELECT pg_temp.uji_nol('A20 CR-054: FK persis tanpa CASCADE (FK komposit tenant keanggotaan), CHECK ada, dua trigger penolak per tabel',
+  ARRAY(SELECT x FROM (VALUES
+      ('corporate_member_role_event', 'fk_corporate_member_role_event_created_by', 'FOREIGN KEY (created_by) REFERENCES app.account(id)'),
+      ('corporate_member_role_event', 'fk_corp_member_role_event_member_account_client',
+       'FOREIGN KEY (corporate_member_id, account_id, corporate_client_id) REFERENCES app.corporate_member(id, account_id, corporate_client_id)'),
+      ('corporate_client_contact_change', 'fk_corporate_client_contact_change_created_by', 'FOREIGN KEY (created_by) REFERENCES app.account(id)'),
+      ('corporate_client_contact_change', 'fk_corp_client_contact_chg_corporate_client_id', 'FOREIGN KEY (corporate_client_id) REFERENCES app.corporate_client(id)'),
+      ('corporate_client_contact_change', 'ck_corp_client_contact_chg_any_field', 'CHECK ((num_nonnulls(previous_office_address, previous_office_phone) >= 1))')) v(t, n, def),
+        LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
+                   FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = to_regclass('app.' || v.t)) z
+         WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)
+        UNION ALL
+        SELECT format('CHECK hilang %s', n) FROM unnest(ARRAY[
+            'ck_corp_member_role_event_previous_role', 'ck_corp_member_role_event_new_role',
+            'ck_corp_member_role_event_changed', 'ck_corp_member_role_event_reason']) n
+         WHERE NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = n AND conrelid = 'app.corporate_member_role_event'::regclass)
+        UNION ALL
+        SELECT format('CHECK hilang %s', n) FROM unnest(ARRAY[
+            'ck_corp_client_contact_chg_prev_office_address_length', 'ck_corp_client_contact_chg_prev_office_phone_length']) n
+         WHERE NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = n AND conrelid = 'app.corporate_client_contact_change'::regclass)
+        UNION ALL
+        SELECT format('jumlah FK %s %s', conrelid::regclass, count(*)) FROM pg_constraint
+         WHERE conrelid IN ('app.corporate_member_role_event'::regclass, 'app.corporate_client_contact_change'::regclass)
+           AND contype = 'f' GROUP BY conrelid HAVING count(*) <> 2
+        UNION ALL
+        SELECT format('trigger %s: %s', v.t, coalesce(s.x, '<kosong>'))
+          FROM (VALUES ('corporate_member_role_event'), ('corporate_client_contact_change')) v(t)
+          LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+                              WHERE tgrelid = to_regclass('app.' || v.t) AND NOT tgisinternal) s ON true
+         WHERE s.x IS DISTINCT FROM format('tg_%s_reject_truncate,tg_%s_reject_ud', v.t, v.t)));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a2e01', 'corporate_admin', 'korporat', 'sub-a20-sa', 'a20-sa@contoh.invalid', 'active', now()),
+         ('00000000-0000-7000-8000-0000000a2e02', 'corporate_admin', 'korporat', 'sub-a20-sa2', 'a20-sa2@contoh.invalid', 'active', now());
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin)
+  VALUES ('00000000-0000-7000-8000-0000000a2e11', 'PT Super Admin Sintetis', '9900000000201', '9900000000000201', 'Jl. Uji SA', '0210000201',
+          'active', 'self_registered'),
+         ('00000000-0000-7000-8000-0000000a2e12', 'PT Lain Sintetis', '9900000000202', '9900000000000202', 'Jl. Uji Lain', '0210000202',
+          'active', 'self_registered');
+RESET ROLE;
+SELECT pg_temp.uji_boleh('A20 rs_api menyisipkan keanggotaan tanpa peran (bawaan hr, kompatibel kode lama)', 'rs_api',
+  'INSERT INTO app.corporate_member (id, account_id, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a2e21'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'')', 1);
+SELECT pg_temp.uji_nol('A20 keanggotaan baru berperan hr',
+  ARRAY(SELECT member_role FROM app.corporate_member WHERE id = '00000000-0000-7000-8000-0000000a2e21' AND member_role <> 'hr'));
+SELECT pg_temp.uji_tolak('A20 NEG peran keanggotaan di luar hr|super_admin', 'rs_api',
+  'UPDATE app.corporate_member SET member_role = ''owner'' WHERE id = ''00000000-0000-7000-8000-0000000a2e21''',
+  '23514', 'ck_corporate_member_member_role');
+SELECT pg_temp.uji_boleh('A20 rs_api menaikkan peran (UPDATE kolom member_role diizinkan, M)', 'rs_api',
+  'UPDATE app.corporate_member SET member_role = ''super_admin'' WHERE id = ''00000000-0000-7000-8000-0000000a2e21''', 1);
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat riwayat naik peran', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, created_by, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2e31'', ''00000000-0000-7000-8000-0000000a2e02'', ''00000000-0000-7000-8000-0000000a2e21'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'', ''hr'', ''super_admin'', ''promoted'')', 1);
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat pemberian awal pendaftar (previous_role NULL)', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, created_by, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2e32'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e21'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'', NULL, ''super_admin'', ''registrant'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG riwayat peran menunjuk perusahaan lain dari keanggotaannya (FK komposit tenant)', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, created_by, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2e33'', ''00000000-0000-7000-8000-0000000a2e02'', ''00000000-0000-7000-8000-0000000a2e21'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e12'', ''hr'', ''super_admin'', ''promoted'')',
+  '23503', 'fk_corp_member_role_event_member_account_client');
+SELECT pg_temp.uji_tolak('A20 NEG riwayat peran tanpa perubahan', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, created_by, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2e33'', ''00000000-0000-7000-8000-0000000a2e02'', ''00000000-0000-7000-8000-0000000a2e21'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'', ''hr'', ''hr'', ''demoted'')',
+  '23514', 'ck_corp_member_role_event_(changed|reason)');
+SELECT pg_temp.uji_tolak('A20 NEG naik peran tanpa pelaku (hanya migrasi boleh created_by NULL)', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2e33'', ''00000000-0000-7000-8000-0000000a2e21'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'', ''hr'', ''super_admin'', ''promoted'')',
+  '23514', 'ck_corp_member_role_event_reason');
+SELECT pg_temp.uji_tolak('A20 NEG alasan turun peran dengan arah naik', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, created_by, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2e33'', ''00000000-0000-7000-8000-0000000a2e02'', ''00000000-0000-7000-8000-0000000a2e21'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'', ''hr'', ''super_admin'', ''demoted'')',
+  '23514', 'ck_corp_member_role_event_reason');
+SELECT pg_temp.uji_tolak('A20 NEG pemberian awal hr (HR biasa tanpa baris riwayat)', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, created_by, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2e33'', ''00000000-0000-7000-8000-0000000a2e02'', ''00000000-0000-7000-8000-0000000a2e21'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'', NULL, ''hr'', ''registrant'')',
+  '23514', 'ck_corp_member_role_event_reason');
+SELECT pg_temp.uji_tolak('A20 NEG peran riwayat di luar hr|super_admin', 'rs_api',
+  'INSERT INTO app.corporate_member_role_event (id, created_by, corporate_member_id, account_id, corporate_client_id, previous_role, new_role, reason) VALUES (''00000000-0000-7000-8000-0000000a2e33'', ''00000000-0000-7000-8000-0000000a2e02'', ''00000000-0000-7000-8000-0000000a2e21'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'', ''hr'', ''owner'', ''promoted'')',
+  '23514', 'ck_corp_member_role_event_(new_role|reason)');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE riwayat peran (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_member_role_event SET reason = ''promoted''', '42501', 'permission denied for table corporate_member_role_event');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE riwayat peran', 'rs_api',
+  'DELETE FROM app.corporate_member_role_event', '42501', 'permission denied for table corporate_member_role_event');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik UPDATE riwayat peran ditolak trigger', 'rs_migration',
+  'UPDATE app.corporate_member_role_event SET reason = ''promoted''', '42501', '^immutable_violation: UPDATE on app\.corporate_member_role_event rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik DELETE riwayat peran ditolak trigger', 'rs_migration',
+  'DELETE FROM app.corporate_member_role_event', '42501', '^immutable_violation: DELETE on app\.corporate_member_role_event rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik TRUNCATE riwayat peran ditolak trigger', 'rs_migration',
+  'TRUNCATE app.corporate_member_role_event', '42501', '^immutable_violation: TRUNCATE on app\.corporate_member_role_event rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca riwayat peran', 'rs_privacy_worker_login',
+  'SELECT id FROM app.corporate_member_role_event', '42501', 'permission denied for table corporate_member_role_event');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca riwayat peran', 'rs_audit_relay_login',
+  'SELECT id FROM app.corporate_member_role_event', '42501', 'permission denied for table corporate_member_role_event');
+
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat nilai sebelumnya telepon kantor (Super Admin)', 'rs_api',
+  'INSERT INTO app.corporate_client_contact_change (id, created_by, corporate_client_id, previous_office_phone) VALUES (''00000000-0000-7000-8000-0000000a2e41'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'', ''0210000201'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG ubah kontak tanpa field yang berubah', 'rs_api',
+  'INSERT INTO app.corporate_client_contact_change (id, created_by, corporate_client_id) VALUES (''00000000-0000-7000-8000-0000000a2e42'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'')',
+  '23514', 'ck_corp_client_contact_chg_any_field');
+SELECT pg_temp.uji_tolak('A20 NEG ubah kontak tanpa pelaku', 'rs_api',
+  'INSERT INTO app.corporate_client_contact_change (id, corporate_client_id, previous_office_phone) VALUES (''00000000-0000-7000-8000-0000000a2e42'', ''00000000-0000-7000-8000-0000000a2e11'', ''0210000201'')',
+  '23502', 'created_by');
+SELECT pg_temp.uji_tolak('A20 NEG telepon sebelumnya kosong', 'rs_api',
+  'INSERT INTO app.corporate_client_contact_change (id, created_by, corporate_client_id, previous_office_phone) VALUES (''00000000-0000-7000-8000-0000000a2e42'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'', ''  '')',
+  '23514', 'ck_corp_client_contact_chg_prev_office_phone_length');
+SELECT pg_temp.uji_tolak('A20 NEG alamat sebelumnya melebihi 500 karakter', 'rs_api',
+  'INSERT INTO app.corporate_client_contact_change (id, created_by, corporate_client_id, previous_office_address) VALUES (''00000000-0000-7000-8000-0000000a2e42'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000a2e11'', repeat(''x'', 501))',
+  '23514', 'ck_corp_client_contact_chg_prev_office_address_length');
+SELECT pg_temp.uji_tolak('A20 NEG ubah kontak untuk perusahaan yang tidak ada', 'rs_api',
+  'INSERT INTO app.corporate_client_contact_change (id, created_by, corporate_client_id, previous_office_phone) VALUES (''00000000-0000-7000-8000-0000000a2e42'', ''00000000-0000-7000-8000-0000000a2e01'', ''00000000-0000-7000-8000-0000000affff'', ''0210000201'')',
+  '23503', 'fk_corp_client_contact_chg_corporate_client_id');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE riwayat kontak (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_client_contact_change SET previous_office_phone = ''x''', '42501', 'permission denied for table corporate_client_contact_change');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE riwayat kontak (penjaga J3)', 'rs_api',
+  'DELETE FROM app.corporate_client_contact_change', '42501', 'permission denied for table corporate_client_contact_change');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik UPDATE riwayat kontak ditolak trigger', 'rs_migration',
+  'UPDATE app.corporate_client_contact_change SET previous_office_phone = ''x''', '42501', '^immutable_violation: UPDATE on app\.corporate_client_contact_change rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik DELETE riwayat kontak ditolak trigger', 'rs_migration',
+  'DELETE FROM app.corporate_client_contact_change', '42501', '^immutable_violation: DELETE on app\.corporate_client_contact_change rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik TRUNCATE riwayat kontak ditolak trigger', 'rs_migration',
+  'TRUNCATE app.corporate_client_contact_change', '42501', '^immutable_violation: TRUNCATE on app\.corporate_client_contact_change rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca riwayat kontak', 'rs_privacy_worker_login',
+  'SELECT id FROM app.corporate_client_contact_change', '42501', 'permission denied for table corporate_client_contact_change');
+SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca riwayat kontak', 'rs_audit_relay_login',
+  'SELECT id FROM app.corporate_client_contact_change', '42501', 'permission denied for table corporate_client_contact_change');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_member_role_event) OR EXISTS (SELECT 1 FROM app.corporate_client_contact_change)
+     OR EXISTS (SELECT 1 FROM app.corporate_member) OR EXISTS (SELECT 1 FROM app.corporate_client)
+     OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-054 P2: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 CR-054 P2: tidak ada data uji tersisa (ROLLBACK)';
 END $$;
 
 -- 4. CR-047 Paket 2 (migrasi 20261206200000, KEPUTUSAN-1160–1163): corporate_order (T), corporate_order_status_event (R),

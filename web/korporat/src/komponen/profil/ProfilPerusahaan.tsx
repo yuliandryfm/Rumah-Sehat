@@ -1,9 +1,15 @@
 "use client";
 
-import { Alert, Icon, PageHeader, Skeleton, StatusBadge } from "@rs/ui";
+import { Alert, Button, Icon, PageHeader, Skeleton, StatusBadge, TextField } from "@rs/ui";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { buatKlienProfil, type Gagal, type KlienProfil, type ProfilPerusahaan as Profil } from "../../lib/profil/klien.ts";
+import { useEffect, useMemo, useState, type SyntheticEvent } from "react";
+import {
+  buatKlienProfil,
+  type Gagal,
+  type KlienProfil,
+  type ProfilPerusahaan as Profil,
+  type UbahKontak,
+} from "../../lib/profil/klien.ts";
 import {
   belumAktif,
   teksAktifKosong,
@@ -16,22 +22,33 @@ import {
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { KepalaHero } from "../KepalaHero.tsx";
+import { useSaya } from "../KonteksSaya.tsx";
+
+/** Batas panjang kontak kantor di kontrak (`maxLength`), sama dengan pendaftaran. */
+const ALAMAT_MAKS = 500;
+const TELEPON_MAKS = 32;
 
 export interface ProfilPerusahaanProps {
   readonly csrfToken: string;
   /** Hanya untuk test. */
   readonly klien?: KlienProfil;
   readonly arahkan?: (url: string) => void;
+  /** Hanya untuk test: peran pemanggil. Di aplikasi dibaca dari data kerangka (`GET /v1/corporate/me`). */
+  readonly superAdmin?: boolean;
 }
 
 /**
  * Halaman Profil perusahaan (CR-054 paket 1, hanya baca): data perusahaan yang tercatat saat pendaftaran dan
  * verifikasi, status dan sejak kapan Aktif, dokumen verifikasi (jenis dan waktu unggah, tanpa unduhan), serta jumlah
- * HR aktif. NPWP selalu tersamar dari server. Ubah data perusahaan belum tersedia (menunggu keputusan pemilik soal
- * peran Super Admin HR, KEPUTUSAN-1473). Isolasi data perusahaan ditegakkan API Rust (ADR-028), bukan layar ini.
+ * HR aktif. NPWP selalu tersamar dari server. CR-054 paket 2 (jawaban pemilik Q4): Super Admin HR perusahaan Aktif
+ * mengubah alamat dan telepon kantor langsung dari sini (`PATCH /v1/corporate/company-profile/contact`); nama badan
+ * usaha, NIB, dan NPWP belum dapat diubah (pengajuan perubahan, Bagian B). HR biasa hanya membaca. Tombol ubah hanya
+ * tampilan: API Rust tetap menolak HR biasa (403). Isolasi data perusahaan ditegakkan API Rust (ADR-028).
  */
-export function ProfilPerusahaan({ csrfToken, klien, arahkan }: ProfilPerusahaanProps) {
+export function ProfilPerusahaan({ csrfToken, klien, arahkan, superAdmin }: ProfilPerusahaanProps) {
   const api = useMemo(() => klien ?? buatKlienProfil(csrfToken), [klien, csrfToken]);
+  const saya = useSaya();
+  const bolehUbah = superAdmin ?? (saya.jenis === "ada" && saya.saya.hr.member_role === "super_admin");
   const [profil, setProfil] = useState<Profil | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
 
@@ -60,12 +77,32 @@ export function ProfilPerusahaan({ csrfToken, klien, arahkan }: ProfilPerusahaan
         </Alert>
       )}
       {profil === null && galat === null ? <Skeleton lines={6} /> : null}
-      {profil === null ? null : <IsiProfil p={profil} />}
+      {profil === null ? null : (
+        <IsiProfil
+          p={profil}
+          bolehUbah={bolehUbah && !belumAktif(profil)}
+          simpan={async (isi) => {
+            const h = await api.ubahKontak(isi);
+            if (h.ok) setProfil({ ...profil, office_address: h.data.office_address, office_phone: h.data.office_phone });
+            return h.ok ? null : h;
+          }}
+        />
+      )}
     </section>
   );
 }
 
-function IsiProfil({ p }: { readonly p: Profil }) {
+function IsiProfil({
+  p,
+  bolehUbah,
+  simpan,
+}: {
+  readonly p: Profil;
+  readonly bolehUbah: boolean;
+  readonly simpan: (isi: UbahKontak) => Promise<Gagal | null>;
+}) {
+  const [ubah, setUbah] = useState(false);
+  const [berhasil, setBerhasil] = useState(false);
   const status = labelStatusPerusahaan(p.status);
   const tersimpan = hitungDokumenTersimpan(p.documents);
   const npwpTampil = tampilNpwpTersamar(p.npwp_masked);
@@ -83,7 +120,28 @@ function IsiProfil({ p }: { readonly p: Profil }) {
       <div className="kp-dua-kolom">
         <div className="kp-kolom">
           <section aria-labelledby="judul-data-perusahaan" className="kp-panel">
-            <h2 id="judul-data-perusahaan">Data perusahaan</h2>
+            <div className="kp-panel__kepala">
+              <h2 id="judul-data-perusahaan">Data perusahaan</h2>
+              {bolehUbah && !ubah ? (
+                <Button
+                  id="tombol-ubah-kontak"
+                  variant="secondary"
+                  onClick={() => {
+                    setBerhasil(false);
+                    setUbah(true);
+                  }}
+                >
+                  <Icon name="edit" />
+                  Ubah kontak kantor
+                </Button>
+              ) : null}
+            </div>
+            {berhasil ? (
+              <Alert variant="success" title="Kontak kantor diperbarui">
+                Alamat dan telepon kantor baru dipakai untuk pesanan dan invoice berikutnya. Invoice yang sudah terbit tidak
+                berubah.
+              </Alert>
+            ) : null}
             <dl className="kp-profil">
               <dt>Nama badan usaha</dt>
               <dd className="kp-profil__utama">{p.legal_name}</dd>
@@ -94,14 +152,33 @@ function IsiProfil({ p }: { readonly p: Profil }) {
                 <span aria-hidden="true">{npwpTampil}</span>
                 <span className="rs-sr-only">{`Tersamar, berakhiran ${ekorNpwp}`}</span>
               </dd>
-              <dt>Alamat kantor</dt>
-              <dd>{p.office_address}</dd>
-              <dt>Telepon kantor</dt>
-              <dd className="kp-angka">{p.office_phone}</dd>
+              {ubah ? null : (
+                <>
+                  <dt>Alamat kantor</dt>
+                  <dd>{p.office_address}</dd>
+                  <dt>Telepon kantor</dt>
+                  <dd className="kp-angka">{p.office_phone}</dd>
+                </>
+              )}
             </dl>
+            {ubah ? (
+              <FormKontak
+                p={p}
+                simpan={simpan}
+                selesai={(ok) => {
+                  setUbah(false);
+                  setBerhasil(ok);
+                  // Fokus kembali ke tombol pemicu setelah formulir tertutup.
+                  queueMicrotask(() => document.getElementById("tombol-ubah-kontak")?.focus());
+                }}
+              />
+            ) : null}
             <p className="kp-catatan">
-              Data ini diisi saat pendaftaran dan diperiksa tim Ruang Sehat. NPWP ditampilkan tersamar. Perubahan data
-              perusahaan belum dapat dilakukan dari member area.
+              Data ini diisi saat pendaftaran dan diperiksa tim Ruang Sehat. NPWP ditampilkan tersamar. Nama badan usaha,
+              NIB, dan NPWP belum dapat diubah dari member area.{" "}
+              {bolehUbah
+                ? "Sebagai Super Admin HR, Anda dapat mengubah alamat dan telepon kantor."
+                : "Alamat dan telepon kantor diubah oleh Super Admin HR perusahaan Anda."}
             </p>
           </section>
           <section aria-labelledby="judul-dokumen-profil" className="kp-panel">
@@ -163,5 +240,110 @@ function IsiProfil({ p }: { readonly p: Profil }) {
         </div>
       </div>
     </>
+  );
+}
+
+/** Formulir ubah alamat/telepon kantor (Super Admin HR). Hanya field yang berubah yang dikirim. */
+function FormKontak({
+  p,
+  simpan,
+  selesai,
+}: {
+  readonly p: Profil;
+  readonly simpan: (isi: UbahKontak) => Promise<Gagal | null>;
+  readonly selesai: (berhasil: boolean) => void;
+}) {
+  const [alamat, setAlamat] = useState(p.office_address);
+  const [telepon, setTelepon] = useState(p.office_phone);
+  const [galatAlamat, setGalatAlamat] = useState<string | null>(null);
+  const [galatTelepon, setGalatTelepon] = useState<string | null>(null);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+
+  const kirim = async (e: SyntheticEvent) => {
+    e.preventDefault();
+    if (sibuk) return;
+    setGalat(null);
+    setInfo(null);
+    const a = alamat.trim();
+    const t = telepon.trim();
+    const gA = a === "" ? "Alamat kantor wajib diisi." : a.length > ALAMAT_MAKS ? `Maksimal ${String(ALAMAT_MAKS)} karakter.` : null;
+    const gT = t === "" ? "Telepon kantor wajib diisi." : t.length > TELEPON_MAKS ? `Maksimal ${String(TELEPON_MAKS)} karakter.` : null;
+    setGalatAlamat(gA);
+    setGalatTelepon(gT);
+    if (gA !== null || gT !== null) return;
+    const isi: UbahKontak = {
+      ...(a === p.office_address ? {} : { office_address: a }),
+      ...(t === p.office_phone ? {} : { office_phone: t }),
+    };
+    if (Object.keys(isi).length === 0) {
+      setInfo("Tidak ada perubahan untuk disimpan.");
+      return;
+    }
+    setSibuk(true);
+    const g = await simpan(isi);
+    setSibuk(false);
+    if (g === null) selesai(true);
+    else setGalat(g);
+  };
+
+  return (
+    <form className="kp-konfirmasi kp-form-kontak" aria-labelledby="judul-ubah-kontak" noValidate onSubmit={(e) => void kirim(e)}>
+      <h3 id="judul-ubah-kontak">Ubah kontak kantor</h3>
+      <TextField
+        label="Alamat kantor"
+        name="office_address"
+        autoComplete="street-address"
+        autoFocus
+        maxLength={ALAMAT_MAKS}
+        required
+        value={alamat}
+        {...(galatAlamat === null ? {} : { error: galatAlamat })}
+        onChange={(e) => {
+          setAlamat(e.target.value);
+          setGalatAlamat(null);
+        }}
+      />
+      <TextField
+        label="Telepon kantor"
+        name="office_phone"
+        type="tel"
+        inputMode="tel"
+        autoComplete="tel"
+        maxLength={TELEPON_MAKS}
+        required
+        value={telepon}
+        {...(galatTelepon === null ? {} : { error: galatTelepon })}
+        onChange={(e) => {
+          setTelepon(e.target.value);
+          setGalatTelepon(null);
+        }}
+      />
+      <p className="kp-catatan">
+        Perubahan berlaku langsung dan tercatat di jejak audit. Invoice yang sudah terbit tetap memakai data lama.
+      </p>
+      {info === null ? null : <Alert variant="info" title="Belum disimpan">{info}</Alert>}
+      {galat === null ? null : (
+        <Alert variant="danger" title="Kontak kantor tidak dapat disimpan">
+          {galat.pesan}
+        </Alert>
+      )}
+      <div className="kp-baris-aksi">
+        <Button
+          variant="secondary"
+          type="button"
+          disabled={sibuk}
+          onClick={() => {
+            selesai(false);
+          }}
+        >
+          Batal
+        </Button>
+        <Button variant="primary" type="submit" loading={sibuk} loadingLabel="Menyimpan...">
+          Simpan
+        </Button>
+      </div>
+    </form>
   );
 }

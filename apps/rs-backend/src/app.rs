@@ -722,8 +722,9 @@ mod tests {
         // daftar, buat, detail, ganti nama, hapus, daftar/tambah/keluarkan anggota (CR-051 P3, US-1919), + kerangka
         // member area HR dan ringkasan Beranda (TD-500, KEPUTUSAN-1439), + pratinjau peserta pesanan dan daftar
         // peserta beku pesanan (CR-051 P4, US-1906), + pratinjau dan konfirmasi impor peserta CSV (CR-051 P5, US-1907),
-        // + Profil perusahaan (CR-054 paket 1), + pembatalan pesanan oleh HR (CR-051 P6, US-1920)
-        assert_eq!(entries.len(), 41);
+        // + Profil perusahaan (CR-054 paket 1), + pembatalan pesanan oleh HR (CR-051 P6, US-1920), + ubah peran HR dan
+        // ubah kontak kantor (CR-054 paket 2, Super Admin HR)
+        assert_eq!(entries.len(), 43);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -731,7 +732,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 41);
+        assert_eq!(corporate_endpoints().len(), 43);
     }
 
     #[test]

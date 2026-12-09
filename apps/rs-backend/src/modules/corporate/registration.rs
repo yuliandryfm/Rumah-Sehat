@@ -356,6 +356,23 @@ pub(super) async fn register(
             )
             .await
             .map_err(db_error)?;
+            // 3b. HR pendaftar = Super Admin pertama (KEPUTUSAN-1586 Q1 butir 1), riwayat append-only.
+            repo::insert_role_event(
+                conn,
+                &repo::NewRoleEvent {
+                    id: new_id(),
+                    created_by: Some(hr.account_id),
+                    corporate_member_id: member_id,
+                    account_id: hr.account_id,
+                    corporate_client_id: client_id,
+                    previous_role: None,
+                    new_role: "super_admin",
+                    reason: "registrant",
+                    now,
+                },
+            )
+            .await
+            .map_err(db_error)?;
             // 4. Bukti persetujuan + event E-13 per butir.
             let mut events = record_granted_consent(
                 conn,
@@ -442,6 +459,11 @@ pub(super) async fn register(
                 "corporate_client_id",
                 None,
                 Some(Value::Uuid(client_id)),
+            ))
+            .change(FieldChange::new(
+                "member_role",
+                None,
+                Some(code_value("super_admin")?),
             ));
             events.extend([registered, account, created, granted]);
             Ok(((), events))

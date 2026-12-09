@@ -1,6 +1,7 @@
 //! DTO Profil perusahaan (`openapi/korporat.json`, CR-054 paket 1). Tanpa ID perusahaan/akun, tanpa email, tanpa
 //! NPWP penuh (Terbatas, DD A20), tanpa berkas atau URL dokumen.
 
+use super::contact::ContactView;
 use super::service::{DocumentView, Origin, ProfileView};
 use crate::modules::corporate::documents_http::DocumentKindDto;
 use crate::modules::corporate::domain::DocumentKind;
@@ -8,7 +9,8 @@ use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::home::dto::CorporateCompanyStatusDto;
 use crate::openapi::envelope_schema;
 use authz::CorporateClientStatus;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::fmt;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
@@ -119,6 +121,56 @@ impl CorporateCompanyProfileDto {
         })
     }
 }
+
+/// Ubah alamat dan/atau telepon kantor (CR-054 paket 2). Minimal satu field; field yang tidak dikirim tidak diubah.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorporateCompanyContactRequest {
+    /// Alamat kantor baru (1-500 karakter setelah dipangkas).
+    #[schema(
+        example = "Jl. Contoh Raya No. 2, Jakarta Selatan",
+        min_length = 1,
+        max_length = 500
+    )]
+    pub(super) office_address: Option<String>,
+    /// Telepon kantor baru (1-32 karakter setelah dipangkas).
+    #[schema(example = "0215550199", min_length = 1, max_length = 32)]
+    pub(super) office_phone: Option<String>,
+}
+
+impl fmt::Debug for CorporateCompanyContactRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CorporateCompanyContactRequest")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Kontak kantor setelah perubahan.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateCompanyContactDto {
+    /// Alamat kantor.
+    #[schema(example = "Jl. Contoh Raya No. 2, Jakarta Selatan")]
+    office_address: String,
+    /// Telepon kantor.
+    #[schema(example = "0215550199")]
+    office_phone: String,
+}
+
+impl CorporateCompanyContactDto {
+    pub(super) fn from_view(v: ContactView) -> Self {
+        Self {
+            office_address: v.office_address,
+            office_phone: v.office_phone,
+        }
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons ubah kontak kantor.
+    CorporateCompanyContactEnvelope {
+        data: CorporateCompanyContactDto
+    }
+);
 
 envelope_schema!(
     /// Bentuk dokumentasi respons Profil perusahaan.

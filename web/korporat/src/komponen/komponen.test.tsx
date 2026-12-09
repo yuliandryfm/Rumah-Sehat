@@ -195,7 +195,7 @@ describe("KerangkaKorporat", () => {
     ["pending_verification", "Menunggu verifikasi"],
     ["rejected", "Ditolak"],
   ] as const)("TD-500: kartu perusahaan (%s) dan nama HR dimuat sekali dari GET /v1/corporate/me", async (status, label) => {
-    const saya = vi.fn(() => Promise.resolve({ ok: true as const, data: { company: { legal_name: "PT Contoh Sintetis", status }, hr: { full_name: "Rina Kartika" } } }));
+    const saya = vi.fn(() => Promise.resolve({ ok: true as const, data: { company: { legal_name: "PT Contoh Sintetis", status }, hr: { full_name: "Rina Kartika", member_role: "hr" as const } } }));
     const { container } = render(
       <KerangkaKorporat csrfToken="t" klienSaya={{ saya }}>
         <p>isi</p>
@@ -221,7 +221,7 @@ describe("KerangkaKorporat", () => {
     expect(container.querySelector(".kp-pengguna")).toBeNull();
     expect(container.querySelector(".kp-perusahaan")).toBeNull();
     unmount();
-    const tanpaNama = () => Promise.resolve({ ok: true as const, data: { company: { legal_name: "PT Contoh Sintetis", status: "active" as const }, hr: { full_name: null } } });
+    const tanpaNama = () => Promise.resolve({ ok: true as const, data: { company: { legal_name: "PT Contoh Sintetis", status: "active" as const }, hr: { full_name: null, member_role: "hr" as const } } });
     const r = render(
       <KerangkaKorporat csrfToken="t" klienSaya={{ saya: tanpaNama }}>
         <p>isi</p>

@@ -9,6 +9,7 @@ const hr = (o: Partial<AnggotaHr>): AnggotaHr => ({
   job_title: null,
   status: "active",
   is_self: false,
+  role: "hr",
   ...o,
 });
 

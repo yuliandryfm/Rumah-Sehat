@@ -15,6 +15,9 @@
 //! - Objek milik perusahaan lain dijawab `404` identik dengan objek tidak ada ([`corporate_object`],
 //!   US-1904 AC3, KU-03), dan percobaannya dicatat di latar belakang (security log `access_denied`
 //!   `foreign_resource_id`).
+//! - Peran HR di dalam perusahaan ([`CorporateMemberRole`], adendum ADR-028 2026-12-08, CR-054 paket 2): dibaca
+//!   bersama keanggotaan di setiap permintaan. Endpoint [`crate::Policy::corporate_super_admin`] menolak HR biasa
+//!   `403` `2003` (security log `role_not_allowed`), setelah status perusahaan diperiksa.
 //! - Namespace API korporat [`CORPORATE_PATH_PREFIX`]: endpoint HR hanya di namespace ini, dan endpoint
 //!   terautentikasi di namespace ini hanya untuk HR (ADR-027 butir 2). Ditegakkan saat start oleh
 //!   [`crate::PolicyRouter::finish`].
@@ -84,6 +87,41 @@ impl fmt::Display for CorporateClientStatus {
     }
 }
 
+/// Peran HR di dalam perusahaan (`corporate_member.member_role`, `ck_corporate_member_member_role`; adendum ADR-028
+/// 2026-12-08, KEPUTUSAN-1587).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CorporateMemberRole {
+    /// HR biasa: semua menu kerja dan Profil perusahaan baca-saja.
+    Hr,
+    /// Super Admin HR: juga mengundang dan menonaktifkan HR, mengubah peran, dan mengubah alamat/telepon kantor.
+    SuperAdmin,
+}
+
+impl CorporateMemberRole {
+    /// Kode di database.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hr => "hr",
+            Self::SuperAdmin => "super_admin",
+        }
+    }
+
+    /// Mengurai kode database; kode tidak dikenal = `None` (ditolak).
+    pub fn parse(code: &str) -> Option<Self> {
+        match code {
+            "hr" => Some(Self::Hr),
+            "super_admin" => Some(Self::SuperAdmin),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for CorporateMemberRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Keanggotaan aktif satu akun HR, dibaca resolver dari database aplikasi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CorporateMembership {
@@ -93,6 +131,8 @@ pub struct CorporateMembership {
     pub corporate_client_id: Uuid,
     /// `corporate_client.status`.
     pub client_status: CorporateClientStatus,
+    /// `corporate_member.member_role`.
+    pub member_role: CorporateMemberRole,
 }
 
 /// Future hasil [`CorporateScopeResolver::active_membership`].
@@ -127,6 +167,7 @@ pub struct CorporateScope {
     corporate_member_id: Uuid,
     corporate_client_id: Uuid,
     client_status: CorporateClientStatus,
+    member_role: CorporateMemberRole,
 }
 
 impl CorporateScope {
@@ -143,6 +184,12 @@ impl CorporateScope {
     /// Status perusahaan saat permintaan diperiksa.
     pub fn client_status(&self) -> CorporateClientStatus {
         self.client_status
+    }
+
+    /// Peran keanggotaan pemanggil saat permintaan diperiksa. Use case yang mengubah data tetap membaca ulang peran di
+    /// transaksi berkunci (peran dapat berubah sesudah middleware).
+    pub fn member_role(&self) -> CorporateMemberRole {
+        self.member_role
     }
 
     /// `account.id` akun HR pemanggil.
@@ -163,6 +210,7 @@ impl fmt::Debug for CorporateScope {
             .field("corporate_member_id", &self.corporate_member_id)
             .field("corporate_client_id", &self.corporate_client_id)
             .field("client_status", &self.client_status)
+            .field("member_role", &self.member_role)
             .finish()
     }
 }
@@ -179,6 +227,7 @@ pub(crate) fn decide(
     principal: Principal,
     membership: Option<CorporateMembership>,
     access: CorporateAccess,
+    super_admin_required: bool,
 ) -> Result<CorporateScope, ScopeRejection> {
     let Some(m) = membership else {
         return Err(ScopeRejection {
@@ -202,11 +251,22 @@ pub(crate) fn decide(
         | (
             CorporateClientStatus::PendingVerification | CorporateClientStatus::Rejected,
             CorporateAccess::AnyVerificationState,
+        ) if super_admin_required && m.member_role != CorporateMemberRole::SuperAdmin => {
+            Err(ScopeRejection {
+                reason: "corporate_role_not_allowed",
+                error: CommonError::Forbidden,
+            })
+        }
+        (CorporateClientStatus::Active, _)
+        | (
+            CorporateClientStatus::PendingVerification | CorporateClientStatus::Rejected,
+            CorporateAccess::AnyVerificationState,
         ) => Ok(CorporateScope {
             principal,
             corporate_member_id: m.corporate_member_id,
             corporate_client_id: m.corporate_client_id,
             client_status: m.client_status,
+            member_role: m.member_role,
         }),
     }
 }
@@ -268,6 +328,18 @@ mod tests {
         }
         assert_eq!(CorporateClientStatus::parse("Active"), None);
         assert_eq!(CorporateClientStatus::parse(""), None);
+    }
+
+    #[test]
+    fn member_role_codes_match_database_check_constraint() {
+        assert_eq!(CorporateMemberRole::Hr.as_str(), "hr");
+        assert_eq!(CorporateMemberRole::SuperAdmin.as_str(), "super_admin");
+        for r in [CorporateMemberRole::Hr, CorporateMemberRole::SuperAdmin] {
+            assert_eq!(CorporateMemberRole::parse(r.as_str()), Some(r));
+        }
+        assert_eq!(CorporateMemberRole::parse("Super_Admin"), None);
+        assert_eq!(CorporateMemberRole::parse("admin"), None);
+        assert_eq!(CorporateMemberRole::parse(""), None);
     }
 
     #[test]

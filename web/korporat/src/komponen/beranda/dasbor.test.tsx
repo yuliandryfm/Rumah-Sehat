@@ -22,7 +22,7 @@ const SELAMANYA = () => new Promise<never>(() => undefined);
 /** Senin 7 Desember 2026, 08.30 WIB. */
 const PAGI = () => new Date("2026-12-07T01:30:00Z");
 
-const SAYA: Saya = { company: { legal_name: "PT Contoh Sintetis", status: "active" }, hr: { full_name: "Rina Kusuma" } };
+const SAYA: Saya = { company: { legal_name: "PT Contoh Sintetis", status: "active" }, hr: { full_name: "Rina Kusuma", member_role: "super_admin" } };
 
 const KOSONG: RingkasanBeranda = {
   as_of_date: "2026-12-07",

@@ -17,6 +17,7 @@ import {
   unggahDokumen,
   type DataPerusahaan,
 } from "./lib/alur.ts";
+import { RC } from "../packages/api-client/src/amplop.ts";
 import { bff } from "./lib/bff.ts";
 import { buatAdmin, passwordAcak } from "./lib/fixture.ts";
 import { E2E } from "./lib/lingkungan.ts";
@@ -47,7 +48,8 @@ async function konteksBaru(browser: Browser, unggah = false): Promise<Page> {
 async function foto(p: Page, nama: string): Promise<void> {
   const dir = process.env["E2E_CUPLIKAN_PROFIL"];
   if (dir === undefined || dir === "") return;
-  await p.addStyleTag({ content: ':root{--f-sans:"Liberation Sans",Arial,sans-serif !important}' });
+  // Konteks tanpa bypassCSP menolak gaya sisipan (CSP nonce); cuplikan tetap diambil dengan fon bawaan halaman.
+  await p.addStyleTag({ content: ':root{--f-sans:"Liberation Sans",Arial,sans-serif !important}' }).catch(() => undefined);
   await p.evaluate(() => document.fonts.ready);
   for (const l of LEBAR) {
     await p.setViewportSize({ width: l.width, height: l.height });
@@ -121,7 +123,7 @@ test("PR-1: menu Profil perusahaan terbuka saat Menunggu verifikasi; NPWP tersam
   await foto(halamanA, "31-profil-menunggu");
 });
 
-test("PR-2: setelah disetujui: status Aktif, Aktif sejak terisi, tautan Kelola Tim HR; tanpa tombol ubah atau unduh", async () => {
+test("PR-2: setelah disetujui: status Aktif, Aktif sejak terisi, tautan Kelola Tim HR; HR pendaftar (Super Admin) hanya punya tombol ubah kontak, tanpa unduh", async () => {
   await setujui(dataA);
   await halamanA.goto(`${E2E.korporat()}/profil-perusahaan`);
   const status = halamanA.getByRole("region", { name: "Status perusahaan" });
@@ -130,7 +132,9 @@ test("PR-2: setelah disetujui: status Aktif, Aktif sejak terisi, tautan Kelola T
   await expect(halamanA.getByText("Perusahaan Anda belum aktif")).toHaveCount(0);
   const tim = halamanA.getByRole("region", { name: "Tim HR" });
   await expect(tim.getByRole("link", { name: "Kelola Tim HR" })).toHaveAttribute("href", "/kelola-hr");
-  await expect(halamanA.getByRole("main").getByRole("button")).toHaveCount(0);
+  // CR-054 P2: pendaftar = Super Admin HR pertama (KEPUTUSAN-1586); satu-satunya tombol adalah ubah kontak kantor.
+  await expect(halamanA.getByRole("main").getByRole("button")).toHaveCount(1);
+  await expect(halamanA.getByRole("button", { name: "Ubah kontak kantor" })).toBeVisible();
   await expect(halamanA.getByRole("main").getByText(/Unduh|Ubah data/)).toHaveCount(0);
   await foto(halamanA, "30-profil-aktif");
 });
@@ -149,4 +153,69 @@ test("PR-3: isolasi: setiap HR hanya melihat perusahaannya; ID perusahaan lain d
   await halamanB.goto(`${E2E.korporat()}/profil-perusahaan`);
   await expect(halamanB.getByRole("region", { name: "Data perusahaan" }).getByText(dataB.namaBadan)).toBeVisible();
   expect(await halamanB.content()).not.toContain(dataA.namaBadan);
+});
+
+// CR-054 paket 2 (Super Admin HR, adendum ADR-028 2026-12-08): pendaftar perusahaan B Super Admin; ubah telepon kantor
+// langsung; Tim HR menampilkan peran dan aksi pengelolaan; HR biasa yang diundang hanya melihat.
+test("SA-1: Super Admin mengubah telepon kantor; tampilan dan API memuat nilai baru; HR perusahaan lain tidak terpengaruh", async () => {
+  await halamanB.goto(`${E2E.korporat()}/profil-perusahaan`);
+  await halamanB.getByRole("button", { name: "Ubah kontak kantor" }).click();
+  const form = halamanB.getByRole("form", { name: "Ubah kontak kantor" });
+  await expect(form.getByLabel("Alamat kantor")).toHaveValue(dataB.alamat);
+  const baru = `021${String(Date.now()).slice(-7)}`;
+  await form.getByLabel("Telepon kantor").fill(baru);
+  await foto(halamanB, "41-profil-ubah-kontak");
+  await form.getByRole("button", { name: "Simpan" }).click();
+  await expect(halamanB.getByText("Kontak kantor diperbarui")).toBeVisible();
+  await expect(halamanB.getByRole("region", { name: "Data perusahaan" }).getByText(baru)).toBeVisible();
+  await foto(halamanB, "42-profil-kontak-diperbarui");
+  const r = await bff(halamanB, "GET", "/v1/corporate/company-profile");
+  expect(r.teks).toContain(baru);
+  const a = await bff(halamanA, "GET", "/v1/corporate/company-profile");
+  expect(a.teks).not.toContain(baru);
+});
+
+test("SA-2: Tim HR Super Admin: peran tampil, tombol Undang dengan opsi 'Jadikan Super Admin HR'", async () => {
+  await halamanB.goto(`${E2E.korporat()}/kelola-hr`);
+  const tabel = halamanB.getByRole("table");
+  const diri = tabel.getByRole("row", { name: new RegExp(dataB.emailHr) });
+  await expect(diri).toContainText("Super Admin HR");
+  // Super Admin satu-satunya: tombol Mundur tidak ditawarkan (tanpa jalan buntu), alasannya tampil sebagai teks.
+  await expect(diri.getByRole("button", { name: "Mundur dari Super Admin HR" })).toHaveCount(0);
+  await expect(diri).toContainText("Super Admin satu-satunya");
+  await foto(halamanB, "40-tim-hr-super-admin");
+  await halamanB.getByRole("button", { name: "Undang rekan HR" }).click();
+  await expect(halamanB.getByRole("checkbox", { name: "Jadikan Super Admin HR" })).not.toBeChecked();
+  await foto(halamanB, "43-tim-hr-undang");
+  await halamanB.getByRole("button", { name: "Batal" }).click();
+  // Super Admin aktif satu-satunya tidak dapat mundur: 409 3134 tanpa efek.
+  const daftar = await bff(halamanB, "GET", "/v1/corporate/members");
+  const anggota = (JSON.parse(daftar.teks) as { data: { items: { corporate_member_id: string; is_self: boolean }[] } }).data.items;
+  const id = anggota.find((x) => x.is_self)?.corporate_member_id ?? "";
+  const mundur = await bff(halamanB, "PUT", `/v1/corporate/members/${id}/role`, { role: "hr" });
+  expect(mundur.status, mundur.teks).toBe(409);
+  expect(mundur.teks).toContain(RC.superAdminHrTerakhir);
+});
+
+test("SA-3: HR biasa yang diundang hanya melihat Tim HR dan profil; API menolak 403", async ({ browser }) => {
+  const biasa = akunBaru(`hr-biasa-${String(Date.now())}@uji.invalid`, passwordAcak());
+  await halamanB.goto(`${E2E.korporat()}/kelola-hr`);
+  await halamanB.getByRole("button", { name: "Undang rekan HR" }).click();
+  await halamanB.getByLabel("Email HR yang diundang").fill(biasa.email);
+  await halamanB.getByRole("button", { name: "Kirim undangan" }).click();
+  await expect(halamanB.locator(".rs-alert__title", { hasText: "Undangan diproses" })).toBeVisible();
+  const p = await konteksBaru(browser);
+  await aktivasiDariEmail(p, biasa, emailTerpakai);
+  await masukPertama(p, E2E.korporat(), biasa);
+  await p.goto(`${E2E.korporat()}/kelola-hr`);
+  await expect(p.getByText("Tim HR dikelola Super Admin HR")).toBeVisible();
+  await expect(p.getByRole("button", { name: "Undang rekan HR" })).toHaveCount(0);
+  await expect(p.getByRole("table").getByRole("button")).toHaveCount(0);
+  await foto(p, "44-tim-hr-biasa");
+  await p.goto(`${E2E.korporat()}/profil-perusahaan`);
+  await expect(p.getByRole("region", { name: "Data perusahaan" }).getByText(dataB.namaBadan)).toBeVisible();
+  await expect(p.getByRole("button", { name: "Ubah kontak kantor" })).toHaveCount(0);
+  await foto(p, "45-profil-hr-biasa");
+  const tolak = await bff(p, "POST", "/v1/corporate/member-invitations", { email: "x@uji.invalid" });
+  expect(tolak.status, tolak.teks).toBe(403);
 });

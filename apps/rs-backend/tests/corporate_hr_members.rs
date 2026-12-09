@@ -86,6 +86,15 @@ struct Hr {
 }
 
 async fn insert_hr(pool: &PgPool, client_id: Uuid, status: &str) -> Hr {
+    insert_member(pool, client_id, status, "hr").await
+}
+
+/// Super Admin HR (CR-054 P2): hanya Super Admin yang menonaktifkan HR lain.
+async fn insert_admin(pool: &PgPool, client_id: Uuid, status: &str) -> Hr {
+    insert_member(pool, client_id, status, "super_admin").await
+}
+
+async fn insert_member(pool: &PgPool, client_id: Uuid, status: &str, role: &str) -> Hr {
     let account_id = new_id();
     let subject = format!("hr-{}", random_hex(8));
     let email = format!("{subject}@example.com");
@@ -102,10 +111,11 @@ async fn insert_hr(pool: &PgPool, client_id: Uuid, status: &str) -> Hr {
     .unwrap();
     let member_id = new_id();
     sqlx::query!(
-        "INSERT INTO app.corporate_member (id, account_id, corporate_client_id) VALUES ($1, $2, $3)",
+        "INSERT INTO app.corporate_member (id, account_id, corporate_client_id, member_role) VALUES ($1, $2, $3, $4)",
         member_id,
         account_id,
         client_id,
+        role,
     )
     .execute(pool)
     .await
@@ -238,6 +248,8 @@ async fn list_shows_only_own_company_members_including_invites() {
         .unwrap();
     assert_eq!(me["is_self"], true);
     assert_eq!(me["status"], "active");
+    // CR-054 P2: daftar memuat peran; HR biasa tetap dapat melihat daftar.
+    assert_eq!(me["role"], "hr");
     assert_eq!(me["email"], a.email);
     let inv = data
         .iter()
@@ -255,7 +267,7 @@ async fn list_shows_only_own_company_members_including_invites() {
 async fn deactivating_another_hr_revokes_access_immediately_and_is_audited() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let b = insert_hr(&w.app, client, "active").await;
 
     // Sesi B terbuka dan berfungsi sebelum dinonaktifkan.
@@ -352,7 +364,7 @@ async fn deactivating_another_hr_revokes_access_immediately_and_is_audited() {
 async fn self_deactivation_is_rejected_without_side_effects() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let _b = insert_hr(&w.app, client, "active").await;
 
     let r = w.deactivate(&a, a.member_id).await;
@@ -384,7 +396,7 @@ async fn self_deactivation_is_rejected_without_side_effects() {
 async fn only_active_hr_stays_and_invited_hr_can_be_deactivated() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let invited = insert_hr(&w.app, client, "pending_activation").await;
 
     let r = w.deactivate(&a, invited.member_id).await;
@@ -405,8 +417,8 @@ async fn concurrent_mutual_deactivation_leaves_exactly_one_active_hr() {
     let w = Arc::new(world().await);
     for _ in 0..5 {
         let client = insert_client(&w.app, "active").await;
-        let a = insert_hr(&w.app, client, "active").await;
-        let b = insert_hr(&w.app, client, "active").await;
+        let a = insert_admin(&w.app, client, "active").await;
+        let b = insert_admin(&w.app, client, "active").await;
         let (w1, w2) = (Arc::clone(&w), Arc::clone(&w));
         let (a1, b1, a2, b2) = (a.clone(), b.clone(), a.clone(), b.clone());
         let t1 = tokio::spawn(async move { w1.deactivate(&a1, b1.member_id).await });
@@ -438,7 +450,7 @@ async fn concurrent_mutual_deactivation_leaves_exactly_one_active_hr() {
 async fn foreign_unknown_or_malformed_member_is_not_found() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let other = insert_client(&w.app, "active").await;
     let victim = insert_hr(&w.app, other, "active").await;
     let _victim_peer = insert_hr(&w.app, other, "active").await;
@@ -462,16 +474,16 @@ async fn foreign_unknown_or_malformed_member_is_not_found() {
 async fn every_endpoint_rejects_missing_tokens_other_realms_inactive_and_unverified_companies() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let b = insert_hr(&w.app, client, "active").await;
     let endpoints = [
         ("GET", LIST.to_string()),
         ("POST", deactivate_path(b.member_id)),
     ];
     let pending_client = insert_client(&w.app, "pending_verification").await;
-    let pending_hr = insert_hr(&w.app, pending_client, "active").await;
+    let pending_hr = insert_admin(&w.app, pending_client, "active").await;
     let pending_peer = insert_hr(&w.app, pending_client, "active").await;
-    let inactive_hr = insert_hr(&w.app, client, "inactive").await;
+    let inactive_hr = insert_admin(&w.app, client, "inactive").await;
 
     let expired = {
         let now = SystemClock.now().unix_timestamp();
@@ -516,4 +528,47 @@ async fn every_endpoint_rejects_missing_tokens_other_realms_inactive_and_unverif
     }
     assert_eq!(w.account_status(&b).await, "active");
     assert_eq!(w.account_status(&pending_peer).await, "active");
+}
+
+// trace: CR-054 P2 (KEPUTUSAN-1587: HR biasa ditolak menonaktifkan HR lain; 403 dari kebijakan rute, tanpa efek)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn regular_hr_cannot_deactivate_anyone() {
+    let w = world().await;
+    let client = insert_client(&w.app, "active").await;
+    let _admin = insert_admin(&w.app, client, "active").await;
+    let regular = insert_hr(&w.app, client, "active").await;
+    let peer = insert_hr(&w.app, client, "active").await;
+
+    let r = w.deactivate(&regular, peer.member_id).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (403, "2003".to_string()),
+        "{}",
+        r.body
+    );
+    assert_eq!(w.account_status(&peer).await, "active");
+    assert!(w.member_active(&peer).await);
+    assert!(w.events(peer.account_id).await.is_empty());
+}
+
+// trace: CR-054 P2 (Super Admin menonaktifkan Super Admin lain; Super Admin aktif lain tetap ada)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn super_admin_can_deactivate_another_super_admin() {
+    let w = world().await;
+    let client = insert_client(&w.app, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
+    let b = insert_admin(&w.app, client, "active").await;
+    let r = w.deactivate(&a, b.member_id).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(w.account_status(&b).await, "inactive");
+    let remaining: i64 = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.corporate_member m JOIN app.account a ON a.id = m.account_id
+           WHERE m.corporate_client_id = $1 AND m.deleted_at IS NULL AND a.status = 'active'
+             AND m.member_role = 'super_admin'"#,
+        client
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 1);
 }

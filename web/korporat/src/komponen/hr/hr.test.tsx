@@ -20,10 +20,12 @@ const hr = (o: Partial<AnggotaHr> & Pick<AnggotaHr, "corporate_member_id">): Ang
   job_title: null,
   status: "active",
   is_self: false,
+  role: "hr",
   ...o,
 });
+// Pemanggil (Sari) Super Admin HR: semua aksi pengelolaan tampil (CR-054 P2).
 const DAFTAR: AnggotaHr[] = [
-  hr({ corporate_member_id: ID_A, full_name: "Sari", is_self: true }),
+  hr({ corporate_member_id: ID_A, full_name: "Sari", is_self: true, role: "super_admin" }),
   hr({ corporate_member_id: ID_B, full_name: "Budi", email: "budi@perusahaan.example" }),
   hr({ corporate_member_id: ID_C, full_name: null, email: "rina@perusahaan.example", status: "pending_activation" }),
   hr({ corporate_member_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e", full_name: "Dewi", email: "dewi@perusahaan.example", status: "inactive" }),
@@ -37,6 +39,7 @@ function klien(o: Partial<KlienHr> = {}): KlienHr {
     daftar: () => ok(DAFTAR),
     nonaktifkan: (id) => ok({ corporate_member_id: id, status: "inactive" as const, identity_provider_synced: true }),
     undang: () => ok({ status: "processing" }),
+    ubahPeran: (id, role) => ok({ corporate_member_id: id, role }),
     ...o,
   };
 }
@@ -53,18 +56,33 @@ describe("KelolaHr", () => {
     expect(document.body.textContent).not.toContain("Kelola HR");
   });
 
-  test("daftar: status dengan teks, diri sendiri tanpa tombol, nonaktif tanpa tombol, tombol Undang HR aktif", async () => {
+  test("daftar (Super Admin): peran dan status dengan teks, diri sendiri tanpa Nonaktifkan, nonaktif tanpa tombol, tombol Undang HR aktif", async () => {
     render(<KelolaHr csrfToken="t" klien={klien()} />);
     const tabel = await screen.findByRole("table");
     const baris = within(tabel).getAllByRole("row").slice(1) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
     expect(baris).toHaveLength(4);
     expect(within(baris[0]).getByText("Sari (Anda)")).toBeDefined();
-    expect(within(baris[0]).queryByRole("button")).toBeNull();
-    expect(within(baris[0]).getByText("Tidak dapat menonaktifkan akun sendiri")).toBeDefined();
+    expect(within(baris[0]).queryByRole("button", { name: /Nonaktifkan/ })).toBeNull();
+    // Super Admin satu-satunya: tanpa tombol Mundur (pasti ditolak server), alasannya tampil sebagai teks.
+    expect(within(baris[0]).queryByRole("button", { name: "Mundur dari Super Admin HR" })).toBeNull();
+    expect(within(baris[0]).getByText(/Super Admin satu-satunya/)).toBeDefined();
+    expect(within(baris[0]).getAllByText("Super Admin HR")).toHaveLength(2); // kolom layar lebar + lencana ponsel
+    // Nama dan email satu sel dua baris (tanpa kolom Email terpisah).
+    expect(within(tabel).getByRole("columnheader", { name: "Nama dan email" })).toBeDefined();
+    expect(within(tabel).queryByRole("columnheader", { name: "Email" })).toBeNull();
+    const selNama = within(baris[1]).getAllByRole("cell")[0];
+    expect(selNama?.textContent).toMatch(/^Budibudi@perusahaan\.example/);
+    // Ponsel: lencana peran dan status di sel nama; kolom Peran dan Status hanya untuk layar lebar (CSS < 600 px).
+    expect(selNama?.querySelector(".kp-hr-lencana-ponsel")).not.toBeNull();
+    for (const judul of ["Peran", "Status"]) {
+      expect(within(tabel).getByRole("columnheader", { name: judul }).classList.contains("kp-hr-kolom-lebar")).toBe(true);
+    }
     expect(within(baris[1]).getByRole("button", { name: "Nonaktifkan Budi" })).toBeDefined();
-    expect(within(baris[2]).getAllByText("rina@perusahaan.example")).toHaveLength(2); // tanpa nama: email jadi nama tampil
-    expect(within(baris[2]).getByText("Menunggu aktivasi")).toBeDefined();
-    expect(within(baris[3]).getByText("Nonaktif")).toBeDefined();
+    expect(within(baris[1]).getByRole("button", { name: "Jadikan Super Admin Budi" })).toBeDefined();
+    expect(within(baris[1]).getAllByText("HR")).toHaveLength(2); // kolom layar lebar + lencana ponsel
+    expect(within(baris[2]).getAllByText("rina@perusahaan.example")).toHaveLength(1); // tanpa nama: email jadi nama tampil, tidak diulang
+    expect(within(baris[2]).getAllByText("Menunggu aktivasi")).toHaveLength(2); // kolom layar lebar + lencana ponsel
+    expect(within(baris[3]).getAllByText("Nonaktif")).toHaveLength(2); // kolom layar lebar + lencana ponsel
     expect(within(baris[3]).queryByRole("button")).toBeNull();
     const undang = screen.getByRole("button", { name: "Undang rekan HR" });
     expect(undang.hasAttribute("disabled")).toBe(false);
@@ -315,10 +333,13 @@ describe("Undang HR (US-1904 AC2)", () => {
     expect(arahkan).not.toHaveBeenCalled();
   });
 
-  test("403 perusahaan belum aktif dan 503 → layar akses / alert galat; email tidak muncul di console", async () => {
-    render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(403) })} />);
+  test("403 saat undang (peran baru dicabut, CR-054 P2) → pesan Super Admin dan daftar dimuat ulang; 503 → alert; email tidak di console", async () => {
+    const daftar = vi.fn(() => ok(DAFTAR));
+    render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(403, RC.tidakDiizinkan), daftar })} />);
     await isiDanKirim(EMAIL);
-    expect(await screen.findByRole("heading", { level: 1, name: "Menu ini belum dapat dipakai" })).toBeDefined();
+    expect((await screen.findByRole("alert")).textContent).toContain("Hanya Super Admin HR yang dapat melakukan ini");
+    expect(screen.queryByRole("heading", { level: 1, name: "Menu ini belum dapat dipakai" })).toBeNull();
+    expect(daftar).toHaveBeenCalledTimes(2);
     cleanup();
     render(<KelolaHr csrfToken="t" klien={klien({ undang: () => gagal(503) })} />);
     await isiDanKirim(EMAIL);
@@ -354,7 +375,7 @@ describe("Undang HR (US-1904 AC2)", () => {
     expect(dipanggil[0]?.method).toBe("POST");
     expect(dipanggil[0]?.url).toBe("http://localhost/bff/v1/corporate/member-invitations");
     expect(dipanggil[0]?.headers.get("x-csrf-token")).toBe("csrf-uji");
-    expect(JSON.parse(badan[0] ?? "{}")).toEqual({ email: EMAIL });
+    expect(JSON.parse(badan[0] ?? "{}")).toEqual({ email: EMAIL, make_super_admin: false });
   });
 });
 
@@ -396,5 +417,127 @@ describe("klien HR", () => {
 describe("halaman", () => {
   test("rute Beranda dan Tim HR mengekspor halaman server (tanpa sesi → login lewat wajibSesi)", () => {
     expect(typeof halamanKelola.default).toBe("function");
+  });
+});
+
+describe("Super Admin HR (CR-054 P2, KEPUTUSAN-1587)", () => {
+  const BIASA: AnggotaHr[] = DAFTAR.map((a) => (a.is_self ? { ...a, role: "hr" as const } : a.corporate_member_id === ID_B ? { ...a, role: "super_admin" as const } : a));
+
+  test("HR biasa: tanpa tombol Undang, tanpa kolom Aksi dan tombol apa pun di tabel; info siapa pengelola; peran tetap terlihat", async () => {
+    render(<KelolaHr csrfToken="t" klien={klien({ daftar: () => ok(BIASA) })} />);
+    const tabel = await screen.findByRole("table");
+    expect(screen.queryByRole("button", { name: "Undang rekan HR" })).toBeNull();
+    expect(within(tabel).queryAllByRole("button")).toHaveLength(0);
+    expect(within(tabel).queryByRole("columnheader", { name: "Aksi" })).toBeNull();
+    expect(screen.getByText("Tim HR dikelola Super Admin HR")).toBeDefined();
+    const budi = within(tabel).getByText("Budi").closest("tr");
+    if (budi === null) throw new Error("baris Budi tidak ada");
+    expect(within(budi).getAllByText("Super Admin HR")).toHaveLength(2); // kolom layar lebar + lencana ponsel
+  });
+
+  test("perusahaan tanpa Super Admin HR aktif (keadaan sah): daftar tetap tampil tanpa aksi, peringatan menggantikan info pengelola", async () => {
+    const TANPA_SA: AnggotaHr[] = DAFTAR.map((a) => ({ ...a, role: "hr" as const }));
+    render(<KelolaHr csrfToken="t" klien={klien({ daftar: () => ok(TANPA_SA) })} />);
+    const tabel = await screen.findByRole("table");
+    expect(within(tabel).getByText("Budi")).toBeDefined();
+    expect(within(tabel).queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Undang rekan HR" })).toBeNull();
+    expect(screen.getByText("Belum ada Super Admin HR aktif")).toBeDefined();
+    expect(screen.queryByText("Tim HR dikelola Super Admin HR")).toBeNull();
+  });
+
+  test("jadikan Super Admin: konfirmasi, memanggil PUT peran dengan super_admin, memuat ulang, mengumumkan hasil", async () => {
+    const ubahPeran = vi.fn((id: string, role: "hr" | "super_admin") => ok({ corporate_member_id: id, role }));
+    const daftar = vi.fn(() => ok(DAFTAR));
+    render(<KelolaHr csrfToken="t" klien={klien({ ubahPeran, daftar })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Jadikan Super Admin Budi" }));
+    const dlg = await screen.findByRole("alertdialog", { name: "Jadikan Budi Super Admin HR?" });
+    expect(within(dlg).getByText(/mengubah alamat dan telepon kantor/)).toBeDefined();
+    fireEvent.click(within(dlg).getByRole("button", { name: "Jadikan Super Admin" }));
+    expect(await screen.findByText("Budi kini Super Admin HR.")).toBeDefined();
+    expect(ubahPeran).toHaveBeenCalledWith(ID_B, "super_admin");
+    expect(daftar).toHaveBeenCalledTimes(2);
+  });
+
+  test("cabut Super Admin HR lain memanggil PUT peran hr; Batal tidak memanggil API", async () => {
+    const lain = DAFTAR.map((a) => (a.corporate_member_id === ID_B ? { ...a, role: "super_admin" as const } : a));
+    const ubahPeran = vi.fn((id: string, role: "hr" | "super_admin") => ok({ corporate_member_id: id, role }));
+    render(<KelolaHr csrfToken="t" klien={klien({ ubahPeran, daftar: () => ok(lain) })} />);
+    const tombol = await screen.findByRole("button", { name: "Cabut Super Admin Budi" });
+    fireEvent.click(tombol);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Batal" }));
+    expect(ubahPeran).not.toHaveBeenCalled();
+    fireEvent.click(tombol);
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Cabut peran Super Admin Budi?" })).getByRole("button", { name: "Cabut peran" }));
+    expect(await screen.findByText(/Peran Super Admin Budi dicabut/)).toBeDefined();
+    expect(ubahPeran).toHaveBeenCalledWith(ID_B, "hr");
+  });
+
+  test("mundur ditawarkan bila ada Super Admin aktif lain; Super Admin undangan yang belum aktivasi tidak dihitung", async () => {
+    const DUA_SA = DAFTAR.map((a) => (a.corporate_member_id === ID_B ? { ...a, role: "super_admin" as const } : a));
+    render(<KelolaHr csrfToken="t" klien={klien({ daftar: () => ok(DUA_SA) })} />);
+    expect(await screen.findByRole("button", { name: "Mundur dari Super Admin HR" })).toBeDefined();
+    cleanup();
+    const SA_UNDANGAN = DAFTAR.map((a) => (a.corporate_member_id === ID_C ? { ...a, role: "super_admin" as const } : a));
+    render(<KelolaHr csrfToken="t" klien={klien({ daftar: () => ok(SA_UNDANGAN) })} />);
+    await screen.findByRole("table");
+    expect(screen.queryByRole("button", { name: "Mundur dari Super Admin HR" })).toBeNull();
+    expect(screen.getByText(/Super Admin satu-satunya/)).toBeDefined();
+  });
+
+  test("negatif: balapan, Super Admin lain dicabut sesaat sebelumnya → mundur ditolak 409 3134, pesan jelas, tanpa pesan berhasil", async () => {
+    const DUA_SA = DAFTAR.map((a) => (a.corporate_member_id === ID_B ? { ...a, role: "super_admin" as const } : a));
+    render(<KelolaHr csrfToken="t" klien={klien({ daftar: () => ok(DUA_SA), ubahPeran: () => gagal(409, RC.superAdminHrTerakhir) })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Mundur dari Super Admin HR" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Mundur dari Super Admin HR?" })).getByRole("button", { name: "Mundur" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Tidak dapat mundur dari Super Admin HR");
+    expect(alert.textContent).toContain("minimal satu Super Admin HR aktif");
+    expect(screen.queryByText("Berhasil")).toBeNull();
+  });
+
+  test("negatif: 403 saat ubah peran (peran pemanggil baru dicabut) → pesan, daftar dimuat ulang, bukan layar perusahaan belum aktif", async () => {
+    const daftar = vi.fn(() => ok(DAFTAR));
+    render(<KelolaHr csrfToken="t" klien={klien({ ubahPeran: () => gagal(403, RC.tidakDiizinkan), daftar })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Jadikan Super Admin Budi" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Jadikan Super Admin" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Hanya Super Admin HR yang dapat melakukan ini");
+    expect(screen.queryByRole("heading", { level: 1, name: "Menu ini belum dapat dipakai" })).toBeNull();
+    await waitFor(() => { expect(daftar).toHaveBeenCalledTimes(2); });
+  });
+
+  test("undang dengan centang 'Jadikan Super Admin HR' → undang(email, true); tanpa centang → undang(email)", async () => {
+    const undang = vi.fn(() => ok({ status: "processing" }));
+    render(<KelolaHr csrfToken="t" klien={klien({ undang })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Undang rekan HR" }));
+    const kotak = await screen.findByRole("checkbox", { name: "Jadikan Super Admin HR" });
+    expect((kotak as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(kotak);
+    fireEvent.change(screen.getByLabelText("Email HR yang diundang"), { target: { value: "sa@perusahaan.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Kirim undangan" }));
+    expect(await screen.findByText(PESAN_UNDANGAN_DIPROSES)).toBeDefined();
+    expect(undang).toHaveBeenCalledWith("sa@perusahaan.example", true);
+  });
+
+  test("klien: PUT /bff/v1/corporate/members/{id}/role dengan body role dan X-CSRF-Token; undang mengirim make_super_admin", async () => {
+    const dipanggil: Request[] = [];
+    const badan: string[] = [];
+    const fetchTiruan = vi.fn(async (r: Request) => {
+      dipanggil.push(r);
+      badan.push(await r.clone().text());
+      return new Response(JSON.stringify(amplop(r.method === "PUT" ? { corporate_member_id: ID_B, role: "super_admin" } : { status: "processing" })), {
+        status: r.method === "PUT" ? 200 : 202,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const api = buatKlienHr("csrf-uji", { basis: "http://localhost/bff", fetch: fetchTiruan as unknown as typeof fetch });
+    expect(await api.ubahPeran(ID_B, "super_admin")).toEqual({ ok: true, data: { corporate_member_id: ID_B, role: "super_admin" } });
+    await api.undang("x@perusahaan.example", true);
+    expect(dipanggil[0]?.method).toBe("PUT");
+    expect(dipanggil[0]?.url).toBe(`http://localhost/bff/v1/corporate/members/${ID_B}/role`);
+    expect(dipanggil[0]?.headers.get("x-csrf-token")).toBe("csrf-uji");
+    expect(JSON.parse(badan[0] ?? "{}")).toEqual({ role: "super_admin" });
+    expect(JSON.parse(badan[1] ?? "{}")).toEqual({ email: "x@perusahaan.example", make_super_admin: true });
+    expect(galat(409, amplopGalat(RC.superAdminHrTerakhir)).pesan).toContain("minimal satu Super Admin HR aktif");
   });
 });

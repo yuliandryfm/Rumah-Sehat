@@ -89,7 +89,17 @@ struct Hr {
     email: String,
 }
 
+/// HR biasa (CR-054 P2): tidak boleh mengundang.
 async fn insert_hr(pool: &PgPool, client_id: Uuid, status: &str) -> Hr {
+    insert_member(pool, client_id, status, "hr").await
+}
+
+/// Super Admin HR (CR-054 P2, KEPUTUSAN-1587): hanya Super Admin yang mengundang dan menonaktifkan HR lain.
+async fn insert_admin(pool: &PgPool, client_id: Uuid, status: &str) -> Hr {
+    insert_member(pool, client_id, status, "super_admin").await
+}
+
+async fn insert_member(pool: &PgPool, client_id: Uuid, status: &str, role: &str) -> Hr {
     let account_id = new_id();
     let subject = format!("hr-{}", random_hex(8));
     let email = format!("{subject}@example.com");
@@ -106,10 +116,11 @@ async fn insert_hr(pool: &PgPool, client_id: Uuid, status: &str) -> Hr {
     .unwrap();
     let member_id = new_id();
     sqlx::query!(
-        "INSERT INTO app.corporate_member (id, account_id, corporate_client_id) VALUES ($1, $2, $3)",
+        "INSERT INTO app.corporate_member (id, account_id, corporate_client_id, member_role) VALUES ($1, $2, $3, $4)",
         member_id,
         account_id,
         client_id,
+        role,
     )
     .execute(pool)
     .await
@@ -266,9 +277,9 @@ fn answer(r: &Resp) -> (u16, Value) {
 async fn active_hr_invites_a_colleague_bound_to_its_own_company() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let other = insert_client(&w.app, "active").await;
-    let foreign = insert_hr(&w.app, other, "active").await;
+    let foreign = insert_admin(&w.app, other, "active").await;
     let mixed = format!("Rekan.Baru-{}@Example.COM", random_hex(4));
 
     let r = w.invite(&a, &mixed).await;
@@ -429,9 +440,9 @@ async fn active_hr_invites_a_colleague_bound_to_its_own_company() {
 async fn already_registered_email_gets_an_identical_answer_and_changes_nothing() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let other = insert_client(&w.app, "active").await;
-    let foreign = insert_hr(&w.app, other, "active").await;
+    let foreign = insert_admin(&w.app, other, "active").await;
     let fresh = w.invite(&a, &new_email()).await;
     assert_eq!(fresh.status, 202);
     let reference = answer(&fresh);
@@ -502,7 +513,7 @@ async fn already_registered_email_gets_an_identical_answer_and_changes_nothing()
 async fn an_email_used_in_another_realm_does_not_clash() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let admin_email = format!("admin-{}@example.com", random_hex(6));
     sqlx::query!(
         "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) \
@@ -526,8 +537,8 @@ async fn concurrent_invitations_of_one_email_create_a_single_account() {
     for _ in 0..5 {
         let c1 = insert_client(&w.app, "active").await;
         let c2 = insert_client(&w.app, "active").await;
-        let a = insert_hr(&w.app, c1, "active").await;
-        let b = insert_hr(&w.app, c2, "active").await;
+        let a = insert_admin(&w.app, c1, "active").await;
+        let b = insert_admin(&w.app, c2, "active").await;
         let email = new_email();
         let (w1, w2) = (Arc::clone(&w), Arc::clone(&w));
         let (e1, e2) = (email.clone(), email.clone());
@@ -563,10 +574,10 @@ async fn invitations_are_rejected_for_missing_tokens_other_realms_inactive_hr_an
  {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
-    let inactive = insert_hr(&w.app, client, "inactive").await;
+    let a = insert_admin(&w.app, client, "active").await;
+    let inactive = insert_admin(&w.app, client, "inactive").await;
     let pending_client = insert_client(&w.app, "pending_verification").await;
-    let pending_hr = insert_hr(&w.app, pending_client, "active").await;
+    let pending_hr = insert_admin(&w.app, pending_client, "active").await;
     let email = new_email();
     let expired = {
         let now = SystemClock.now().unix_timestamp();
@@ -614,8 +625,8 @@ async fn invitations_are_rejected_for_missing_tokens_other_realms_inactive_hr_an
 async fn a_hr_deactivated_by_a_colleague_can_no_longer_invite() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
-    let b = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
+    let b = insert_admin(&w.app, client, "active").await;
     // B masih dapat mengundang sebelum dinonaktifkan.
     assert_eq!(w.invite(&b, &new_email()).await.status, 202);
     let d = common::request(
@@ -648,10 +659,10 @@ async fn a_hr_deactivated_by_a_colleague_can_no_longer_invite() {
 async fn a_deactivated_hr_cannot_gain_a_second_membership_through_an_invitation() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
-    let b = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
+    let b = insert_admin(&w.app, client, "active").await;
     let other = insert_client(&w.app, "active").await;
-    let foreign = insert_hr(&w.app, other, "active").await;
+    let foreign = insert_admin(&w.app, other, "active").await;
     let d = common::request(
         w.addr,
         "POST",
@@ -690,7 +701,7 @@ async fn a_deactivated_hr_cannot_gain_a_second_membership_through_an_invitation(
 async fn invalid_bodies_and_injected_company_ids_are_rejected_without_effect() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let victim_client = insert_client(&w.app, "active").await;
     let before = w.counts(&[client, victim_client]).await;
     let auth = w.bearer(&a);
@@ -753,7 +764,7 @@ async fn invalid_bodies_and_injected_company_ids_are_rejected_without_effect() {
 async fn provisioning_invitee_cannot_be_deactivated_until_the_worker_adopted_the_user() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let email = new_email();
     assert_eq!(w.invite(&a, &email).await.status, 202);
     let invitee = w.account_by_email(&email).await[0];
@@ -827,7 +838,7 @@ fn padded(body: &Value, len: usize) -> Vec<u8> {
 async fn oversized_invitation_body_is_413_1005_without_effect_and_other_read_errors_stay_400() {
     let w = world().await;
     let client = insert_client(&w.app, "active").await;
-    let a = insert_hr(&w.app, client, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
     let auth = w.bearer(&a);
     let json_headers = [auth.as_str(), "Content-Type: application/json"];
     let before = w.counts(&[client]).await;
@@ -881,4 +892,98 @@ async fn oversized_invitation_body_is_413_1005_without_effect_and_other_read_err
         r.body
     );
     common::assert_gagal("POST", INVITE);
+}
+
+// trace: CR-054 P2 (KEPUTUSAN-1587: hanya Super Admin HR yang mengundang; HR biasa 403 `2003` dari kebijakan rute,
+// tanpa efek, termasuk permintaan "jadikan Super Admin")
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn regular_hr_cannot_invite() {
+    let w = world().await;
+    let client = insert_client(&w.app, "active").await;
+    let _admin = insert_admin(&w.app, client, "active").await;
+    let regular = insert_hr(&w.app, client, "active").await;
+    let before = w.counts(&[client]).await;
+    let email = new_email();
+    for body in [
+        json!({ "email": email }),
+        json!({ "email": email, "make_super_admin": true }),
+    ] {
+        let r = common::request_json(w.addr, "POST", INVITE, &[&w.bearer(&regular)], &body).await;
+        assert_eq!(
+            (r.status, code(&r)),
+            (403, "2003".to_string()),
+            "{}",
+            r.body
+        );
+    }
+    assert_eq!(w.counts(&[client]).await, before, "tanpa efek");
+    assert!(w.account_by_email(&email).await.is_empty());
+    assert!(w.events(regular.account_id).await.is_empty());
+}
+
+// trace: CR-054 P2 (Q2: opsi "jadikan Super Admin" saat mengundang; riwayat peran `invited_as_super_admin`; E-11
+// memuat `member_role`)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn super_admin_can_invite_a_colleague_as_super_admin() {
+    let w = world().await;
+    let client = insert_client(&w.app, "active").await;
+    let a = insert_admin(&w.app, client, "active").await;
+    let plain = new_email();
+    let elevated = new_email();
+    let r = w.invite(&a, &plain).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        INVITE,
+        &[&w.bearer(&a)],
+        &json!({ "email": elevated, "make_super_admin": true }),
+    )
+    .await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    for (email, role) in [(&plain, "hr"), (&elevated, "super_admin")] {
+        let invitee = w.account_by_email(email).await[0];
+        let m = sqlx::query!(
+            r#"SELECT id AS "id!", member_role AS "role!" FROM app.corporate_member WHERE account_id = $1"#,
+            invitee
+        )
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert_eq!(m.role, role);
+        let hist = sqlx::query!(
+            r#"SELECT previous_role, new_role AS "new_role!", reason AS "reason!", created_by
+               FROM app.corporate_member_role_event WHERE corporate_member_id = $1"#,
+            m.id
+        )
+        .fetch_all(&w.app)
+        .await
+        .unwrap();
+        let granted = w
+            .events(invitee)
+            .await
+            .into_iter()
+            .find(|e| e["action_name"] == "corporate_membership_granted")
+            .expect("E-11 keanggotaan");
+        audit_support::assert_events_complete(std::slice::from_ref(&granted), &["e_11"]);
+        assert_eq!(granted["after_values"]["member_role"], role);
+        if role == "hr" {
+            assert!(
+                hist.is_empty(),
+                "HR biasa tanpa riwayat pemberian Super Admin"
+            );
+        } else {
+            assert_eq!(hist.len(), 1);
+            assert_eq!(hist[0].previous_role, None);
+            assert_eq!(
+                (hist[0].new_role.as_str(), hist[0].reason.as_str()),
+                ("super_admin", "invited_as_super_admin")
+            );
+            assert_eq!(hist[0].created_by, Some(a.account_id));
+        }
+    }
+    let list = w.get(&a, LIST).await;
+    let items = list.json()["data"]["items"].as_array().unwrap().clone();
+    let me = items.iter().find(|m| m["is_self"] == true).unwrap();
+    assert_eq!(me["role"], "super_admin");
 }

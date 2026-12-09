@@ -1,7 +1,7 @@
 import { RC } from "@rs/api-client";
 import type React from "react";
 import { amplop, amplopGalat } from "@rs/api-client/testing";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { galat } from "../../lib/hr/klien.ts";
@@ -49,7 +49,10 @@ const profil = (o: Partial<Profil> = {}): Profil => ({
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const gagal = (status: number, kode: string) => Promise.resolve(galat(status, amplopGalat(kode)));
-const klien = (profil: KlienProfil["profil"]): KlienProfil => ({ profil });
+const klien = (profil: KlienProfil["profil"], ubahKontak: KlienProfil["ubahKontak"] = () => Promise.resolve(galat(500, {}))): KlienProfil => ({
+  profil,
+  ubahKontak,
+});
 
 const json = (status: number, badan: unknown) =>
   Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));
@@ -92,7 +95,7 @@ describe("model dan klien profil perusahaan", () => {
 });
 
 describe("halaman Profil perusahaan", () => {
-  test("perusahaan Aktif: data, NPWP tersamar, status, dokumen, dan Tim HR; tanpa tombol ubah atau unduh", async () => {
+  test("perusahaan Aktif, HR biasa: data, NPWP tersamar, status, dokumen, dan Tim HR; tanpa tombol ubah atau unduh", async () => {
     const { container } = render(<ProfilPerusahaan csrfToken="c" klien={klien(() => ok(profil()))} />, dalamMain);
     expect(screen.getByRole("heading", { level: 1, name: "Profil perusahaan" })).toBeDefined();
     const data = await screen.findByRole("region", { name: "Data perusahaan" });
@@ -169,5 +172,80 @@ describe("halaman Profil perusahaan", () => {
     render(<ProfilPerusahaan csrfToken="c" klien={klien(() => gagal(503, "5030000"))} />, dalamMain);
     expect(await screen.findByText("Profil perusahaan tidak dapat dimuat")).toBeDefined();
     expect(screen.queryByRole("region", { name: "Data perusahaan" })).toBeNull();
+  });
+});
+
+describe("ubah kontak kantor (CR-054 P2, Super Admin HR)", () => {
+  test("Super Admin: hanya field yang berubah dikirim, tampilan diperbarui, pesan invoice lama tidak berubah", async () => {
+    const ubahKontak = vi.fn((isi: { office_address?: string | null; office_phone?: string | null }) =>
+      ok({ office_address: isi.office_address ?? "Jl. Contoh Raya No. 1, Jakarta Selatan", office_phone: isi.office_phone ?? "0215550100" }),
+    );
+    const { container } = render(<ProfilPerusahaan csrfToken="c" superAdmin klien={klien(() => ok(profil()), ubahKontak)} />, dalamMain);
+    fireEvent.click(await screen.findByRole("button", { name: "Ubah kontak kantor" }));
+    const form = await screen.findByRole("form", { name: "Ubah kontak kantor" });
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.change(within(form).getByLabelText("Telepon kantor"), { target: { value: " 0215550199 " } });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan" }));
+    expect(await screen.findByText("Kontak kantor diperbarui")).toBeDefined();
+    expect(ubahKontak).toHaveBeenCalledWith({ office_phone: "0215550199" });
+    const data = screen.getByRole("region", { name: "Data perusahaan" });
+    expect(within(data).getByText("0215550199")).toBeDefined();
+    expect(screen.getByText(/Invoice yang sudah terbit tidak\s+berubah/)).toBeDefined();
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+
+  test("validasi klien: kosong ditolak; tanpa perubahan tidak memanggil API", async () => {
+    const ubahKontak = vi.fn();
+    render(<ProfilPerusahaan csrfToken="c" superAdmin klien={klien(() => ok(profil()), ubahKontak)} />, dalamMain);
+    fireEvent.click(await screen.findByRole("button", { name: "Ubah kontak kantor" }));
+    const form = await screen.findByRole("form", { name: "Ubah kontak kantor" });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan" }));
+    expect(await within(form).findByText("Tidak ada perubahan untuk disimpan.")).toBeDefined();
+    fireEvent.change(within(form).getByLabelText("Alamat kantor"), { target: { value: "   " } });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan" }));
+    await waitFor(() => { expect(within(form).getByLabelText("Alamat kantor").getAttribute("aria-invalid")).toBe("true"); });
+    expect(ubahKontak).not.toHaveBeenCalled();
+  });
+
+  test("negatif: 403 (bukan Super Admin) dan 422 dari server → pesan terkendali, data lama tetap", async () => {
+    for (const [status, teks] of [
+      [403, "Hanya Super Admin HR perusahaan Aktif"],
+      [422, "alamat kantor 1-500 karakter"],
+    ] as const) {
+      const api = buatKlienProfil("c", {
+        basis: "http://bff.invalid/bff",
+        fetch: ((r: Request) => (r.method === "GET" ? json(200, amplop(profil())) : json(status, amplopGalat(status === 403 ? RC.tidakDiizinkan : RC.dataTidakValid)))) as unknown as typeof fetch,
+      });
+      render(<ProfilPerusahaan csrfToken="c" superAdmin klien={api} />, dalamMain);
+      fireEvent.click(await screen.findByRole("button", { name: "Ubah kontak kantor" }));
+      const form = await screen.findByRole("form", { name: "Ubah kontak kantor" });
+      fireEvent.change(within(form).getByLabelText("Alamat kantor"), { target: { value: "Jl. Baru No. 9" } });
+      fireEvent.click(within(form).getByRole("button", { name: "Simpan" }));
+      expect((await within(form).findByRole("alert")).textContent).toContain(teks);
+      expect(screen.queryByRole("heading", { level: 1, name: "Menu ini belum dapat dipakai" })).toBeNull();
+      cleanup();
+    }
+  });
+
+  test("klien: PATCH /bff/v1/corporate/company-profile/contact dengan CSRF dan body field yang berubah", async () => {
+    const dipanggil: string[] = [];
+    const f = vi.fn(async (r: Request) => {
+      dipanggil.push(`${r.method} ${new URL(r.url).pathname} csrf=${r.headers.get("x-csrf-token") ?? "-"} ${await r.clone().text()}`);
+      return json(200, amplop({ office_address: "A", office_phone: "021" }));
+    });
+    const h = await buatKlienProfil("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" }).ubahKontak({ office_phone: "021" });
+    expect(h).toEqual({ ok: true, data: { office_address: "A", office_phone: "021" } });
+    expect(dipanggil).toEqual(['PATCH /bff/v1/corporate/company-profile/contact csrf=c {"office_phone":"021"}']);
+  });
+
+  test("perusahaan belum Aktif atau HR biasa: tidak ada tombol ubah", async () => {
+    render(<ProfilPerusahaan csrfToken="c" superAdmin klien={klien(() => ok(profil({ status: "pending_verification", active_since: null })))} />, dalamMain);
+    await screen.findByText("Perusahaan Anda belum aktif");
+    expect(screen.queryByRole("button", { name: "Ubah kontak kantor" })).toBeNull();
+    cleanup();
+    render(<ProfilPerusahaan csrfToken="c" superAdmin={false} klien={klien(() => ok(profil()))} />, dalamMain);
+    await screen.findByRole("region", { name: "Data perusahaan" });
+    expect(screen.queryByRole("button", { name: "Ubah kontak kantor" })).toBeNull();
+    expect(screen.getByText(/Alamat dan telepon kantor diubah oleh Super Admin HR/)).toBeDefined();
   });
 });

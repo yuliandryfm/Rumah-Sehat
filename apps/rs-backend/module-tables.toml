@@ -55,6 +55,9 @@ tables = [
   "corporate_verification_decision",
   "corporate_member",
   "corporate_client_correction",
+  # Super Admin HR dan ubah kontak kantor (CR-054 P2, adendum ADR-028 2026-12-08).
+  "corporate_member_role_event",
+  "corporate_client_contact_change",
   # Pemulihan akses HR lewat tiket (A32-T13, ADR-032 butir 12, KEPUTUSAN-900).
   "corporate_access_recovery_request",
   "corporate_access_recovery_request_status_event",

@@ -104,6 +104,17 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/members/{corporate_member_id}/deactivate",
         probe: Probe::Hr { body: None },
     },
+    // CR-054 P2: ubah peran HR. `{corporate_member_id}` milik kedua perusahaan fixture; kepemilikan diperiksa sebelum
+    // badan dibaca (objek perusahaan lain `404` `3001`). Pembanding positif (HR B, Super Admin, atas dirinya sendiri
+    // menjadi Super Admin) dijawab `422` `no_change`, cukup membuktikan objek B ada tanpa mengubah data. Super Admin
+    // terakhir, HR biasa, dan balapan diuji di `corporate_hr_super_admin.rs`.
+    Case {
+        method: "PUT",
+        path: "/v1/corporate/members/{corporate_member_id}/role",
+        probe: Probe::Hr {
+            body: Some(role_body),
+        },
+    },
     // Paket 2 Web Korporat: kerangka member area HR (TD-500) dan ringkasan Beranda (KEPUTUSAN-1439). Tanpa parameter
     // path dan tanpa isi; perusahaan selalu dari keanggotaan pemanggil dan query tidak diekstrak (ID perusahaan B yang
     // diselipkan harness diabaikan). Angka per perusahaan dan perusahaan belum Aktif diuji di `corporate_home.rs`.
@@ -123,6 +134,16 @@ const PRODUCTION_CASES: &[Case] = &[
         method: "GET",
         path: "/v1/corporate/company-profile",
         probe: Probe::Hr { body: None },
+    },
+    // CR-054 P2: ubah alamat/telepon kantor (Super Admin HR). Tanpa parameter path; perusahaan selalu dari keanggotaan
+    // pemanggil dan isian ID yang diselipkan harness ditolak (`deny_unknown_fields`, 422). Pembanding positif mengubah
+    // alamat perusahaan B sendiri (setelah sidik data B diperiksa). HR biasa dan audit di `corporate_hr_super_admin.rs`.
+    Case {
+        method: "PATCH",
+        path: "/v1/corporate/company-profile/contact",
+        probe: Probe::Hr {
+            body: Some(contact_body),
+        },
     },
     // F1-T107 sisa: undang HR lain. Perusahaan selalu dari keanggotaan pemanggil; isian ID perusahaan/keanggotaan
     // yang diselipkan harness ditolak (`deny_unknown_fields`, 422) tanpa efek pada perusahaan B.
@@ -507,6 +528,16 @@ fn document_download_body(_t: &Tenant) -> Value {
     json!({ "document_kind": "nib" })
 }
 
+/// Isi ubah peran sah (CR-054 P2).
+fn role_body(_t: &Tenant) -> Value {
+    json!({ "role": "super_admin" })
+}
+
+/// Isi ubah kontak kantor sah, alamat unik per panggilan (CR-054 P2).
+fn contact_body(_t: &Tenant) -> Value {
+    json!({ "office_address": format!("Jl. Harness No. {}", random_hex(4)) })
+}
+
 /// Isi undangan sah dengan email sintetis unik per panggilan.
 fn invitation_body(_t: &Tenant) -> Value {
     json!({ "email": format!("harness-{}@example.com", new_id().simple()) })
@@ -622,8 +653,8 @@ async fn insert_client(pool: &PgPool, status: &str, tag: &str) -> (Uuid, String,
     (id, legal_name, nib, npwp)
 }
 
-/// Akun HR aktif di realm `korporat` dengan keanggotaan aktif di `client_id`; mengembalikan
-/// (akun, subjek, email, anggota).
+/// Akun HR aktif di realm `korporat` dengan keanggotaan aktif di `client_id` berperan Super Admin HR (CR-054 P2:
+/// supaya pembanding positif endpoint khusus Super Admin mencapai objek); mengembalikan (akun, subjek, email, anggota).
 async fn insert_hr(pool: &PgPool, client_id: Uuid) -> (Uuid, String, String, Uuid) {
     let account_id = new_id();
     let subject = format!("hr-{}", random_hex(8));
@@ -640,8 +671,8 @@ async fn insert_hr(pool: &PgPool, client_id: Uuid) -> (Uuid, String, String, Uui
     .unwrap();
     let member_id = new_id();
     sqlx::query!(
-        "INSERT INTO app.corporate_member (id, account_id, corporate_client_id, job_title) \
-         VALUES ($1, $2, $3, 'HR Uji')",
+        "INSERT INTO app.corporate_member (id, account_id, corporate_client_id, job_title, member_role) \
+         VALUES ($1, $2, $3, 'HR Uji', 'super_admin')",
         member_id,
         account_id,
         client_id,

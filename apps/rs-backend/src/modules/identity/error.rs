@@ -6,7 +6,8 @@
 //! `1001` dengan galat isian `sub_roles`/`auditor_exclusive`.
 //!
 //! F1-T107 (US-1904 AC2): HR menonaktifkan dirinya sendiri memakai `3101` yang sama `[ASUMSI]`; HR aktif
-//! terakhir perusahaan `3105`.
+//! terakhir perusahaan `3105`. CR-054 P2: Super Admin HR aktif terakhir `3134`; pemanggil yang baru diturunkan `2003`;
+//! peran sama dengan yang diminta `1001` (galat isian `role`/`no_change`).
 
 use super::admin_domain::AdminRuleViolation;
 use super::corporate_hr_domain::HrRuleViolation;
@@ -89,6 +90,19 @@ impl IdentityError {
     }
 }
 
+impl From<HrRuleViolation> for IdentityError {
+    fn from(v: HrRuleViolation) -> Self {
+        match v {
+            HrRuleViolation::RoleUnchanged => Self::field(
+                "role",
+                "no_change",
+                "Peran sama dengan peran yang sudah dipegang",
+            ),
+            other => Self::HrRule(other),
+        }
+    }
+}
+
 impl From<AdminRuleViolation> for IdentityError {
     fn from(v: AdminRuleViolation) -> Self {
         // Pelanggaran yang berbentuk isian dinyatakan sebagai galat validasi supaya pesannya tampil di isian.
@@ -131,6 +145,11 @@ impl ApiError for IdentityError {
                 HrRuleViolation::TargetNotFound => codes::NOT_FOUND,
                 // Pemanggil baru saja dinonaktifkan HR lain: sama dengan penolakan middleware (KU-10).
                 HrRuleViolation::ActorNotActive => codes::UNAUTHENTICATED,
+                // Pemanggil baru saja diturunkan Super Admin lain: sama dengan penolakan middleware (403).
+                HrRuleViolation::ActorNotSuperAdmin => codes::FORBIDDEN,
+                HrRuleViolation::LastSuperAdmin => codes::LAST_CORPORATE_SUPER_ADMIN,
+                // Dipetakan ke Invalid lewat From; bila dibangun langsung tetap 422.
+                HrRuleViolation::RoleUnchanged => codes::INVALID,
             },
             Self::AdminRule(v) => match v {
                 AdminRuleViolation::SelfRoleChange | AdminRuleViolation::SelfDeactivation => {
@@ -346,6 +365,14 @@ mod tests {
         );
         assert_eq!(hr(HrRuleViolation::TargetNotFound), "3001");
         assert_eq!(hr(HrRuleViolation::ActorNotActive), "2001");
+        assert_eq!(hr(HrRuleViolation::ActorNotSuperAdmin), "2003");
+        assert_eq!(hr(HrRuleViolation::LastSuperAdmin), "3134");
+        assert_eq!(
+            IdentityError::from(HrRuleViolation::RoleUnchanged)
+                .response_code()
+                .as_str(),
+            "1001"
+        );
         assert_eq!(
             IdentityError::IdentityProvider.response_code().as_str(),
             "4002"

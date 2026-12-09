@@ -36,6 +36,7 @@ pub struct Requirement {
     account_types: BTreeSet<AccountType>,
     any_sub_role: BTreeSet<AdminSubRole>,
     corporate_access: CorporateAccess,
+    corporate_super_admin: bool,
 }
 
 impl Requirement {
@@ -52,6 +53,12 @@ impl Requirement {
     /// Syarat status perusahaan untuk HR (berlaku bila kebijakan memuat [`AccountType::CorporateAdmin`]).
     pub fn corporate_access(&self) -> CorporateAccess {
         self.corporate_access
+    }
+
+    /// HR wajib berperan Super Admin di perusahaannya ([`crate::CorporateMemberRole::SuperAdmin`]; adendum ADR-028
+    /// 2026-12-08). Hanya bermakna untuk kebijakan HR.
+    pub fn corporate_super_admin(&self) -> bool {
+        self.corporate_super_admin
     }
 
     /// Kebijakan untuk HR perusahaan (cakupan perusahaan wajib, [`crate::CorporateScope`]).
@@ -88,6 +95,7 @@ impl Requirement {
             && (!self.account_types.contains(&AccountType::RsAdmin)
                 || !self.any_sub_role.is_empty())
             && (!self.is_corporate() || self.account_types.len() == 1)
+            && (!self.corporate_super_admin || self.is_corporate())
     }
 }
 
@@ -123,6 +131,7 @@ impl Policy {
             account_types: BTreeSet::from([AccountType::CorporateAdmin]),
             any_sub_role: BTreeSet::new(),
             corporate_access: CorporateAccess::ActiveClient,
+            corporate_super_admin: false,
         })
     }
 
@@ -134,6 +143,19 @@ impl Policy {
             account_types: BTreeSet::from([AccountType::CorporateAdmin]),
             any_sub_role: BTreeSet::new(),
             corporate_access: CorporateAccess::AnyVerificationState,
+            corporate_super_admin: false,
+        })
+    }
+
+    /// Super Admin HR (realm `korporat`) dengan perusahaan **Aktif** (adendum ADR-028 2026-12-08, KEPUTUSAN-1587):
+    /// undang dan nonaktifkan HR, ubah peran, ubah alamat/telepon kantor. HR biasa ditolak `403` setelah status
+    /// perusahaan diperiksa. Use case tetap memeriksa ulang peran di transaksi berkunci.
+    pub fn corporate_super_admin() -> Self {
+        Self::Require(Requirement {
+            account_types: BTreeSet::from([AccountType::CorporateAdmin]),
+            any_sub_role: BTreeSet::new(),
+            corporate_access: CorporateAccess::ActiveClient,
+            corporate_super_admin: true,
         })
     }
 
@@ -144,6 +166,7 @@ impl Policy {
             account_types: BTreeSet::from([AccountType::RsAdmin]),
             any_sub_role: roles.iter().copied().collect(),
             corporate_access: CorporateAccess::ActiveClient,
+            corporate_super_admin: false,
         })
     }
 
@@ -155,6 +178,7 @@ impl Policy {
             account_types: types.iter().copied().collect(),
             any_sub_role: BTreeSet::new(),
             corporate_access: CorporateAccess::ActiveClient,
+            corporate_super_admin: false,
         })
     }
 
@@ -209,6 +233,10 @@ mod tests {
         for (policy, access) in [
             (Policy::corporate_hr(), CorporateAccess::ActiveClient),
             (
+                Policy::corporate_super_admin(),
+                CorporateAccess::ActiveClient,
+            ),
+            (
                 Policy::corporate_hr_any_verification_state(),
                 CorporateAccess::AnyVerificationState,
             ),
@@ -251,6 +279,22 @@ mod tests {
             panic!("bukan Require");
         };
         assert!(!r.is_corporate());
+        assert!(!r.corporate_super_admin());
+        // Syarat Super Admin hanya untuk HR; Super Admin HR tidak digabung admin Ruang Sehat.
+        let Policy::Require(r) = Policy::corporate_super_admin() else {
+            panic!("bukan Require");
+        };
+        assert!(r.corporate_super_admin());
+        let Policy::Require(r) = Policy::corporate_hr() else {
+            panic!("bukan Require");
+        };
+        assert!(!r.corporate_super_admin());
+        let Policy::Require(r) =
+            Policy::corporate_super_admin().or_rs_admin(&[AdminSubRole::Verifier])
+        else {
+            panic!("bukan Require");
+        };
+        assert!(!r.is_satisfiable());
     }
 
     #[test]

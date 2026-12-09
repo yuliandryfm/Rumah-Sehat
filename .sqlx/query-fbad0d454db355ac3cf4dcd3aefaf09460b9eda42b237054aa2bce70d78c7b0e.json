@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT previous_office_address, previous_office_phone, created_by FROM app.corporate_client_contact_change WHERE corporate_client_id = $1 ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "previous_office_address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_client_contact_change",
+            "name": "previous_office_address"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "previous_office_phone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_client_contact_change",
+            "name": "previous_office_phone"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_client_contact_change",
+            "name": "created_by"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "fbad0d454db355ac3cf4dcd3aefaf09460b9eda42b237054aa2bce70d78c7b0e"
+}

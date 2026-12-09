@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT count(*) FROM app.corporate_client_correction WHERE corporate_client_id = $1 AND previous_office_phone IS NOT NULL AND created_at > $2) + (SELECT count(*) FROM app.corporate_client_contact_change WHERE corporate_client_id = $1 AND previous_office_phone IS NOT NULL AND created_at > $2) AS \"n!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "83228dcb9b41b56b69998f51b7f5d8f6a389a032ecc63d9e2eb5620e4a0d58d5"
+}

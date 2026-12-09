@@ -369,6 +369,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Pesanan sudah menerima pembayaran sehingga tidak dapat dibatalkan. Hubungi Layanan Pelanggan",
     );
+    /// Penonaktifan atau penurunan peran yang menyisakan nol Super Admin HR aktif di perusahaan itu (CR-054 P2, adendum
+    /// ADR-028 2026-12-08, KEPUTUSAN-1587); diperiksa di transaksi berkunci, tanpa efek.
+    pub const LAST_CORPORATE_SUPER_ADMIN: ResponseCode = ResponseCode::new(
+        "3134",
+        StatusCode::CONFLICT,
+        "Super Admin HR aktif terakhir perusahaan tidak dapat diturunkan atau dinonaktifkan",
+    );
     /// Mutasi bank dengan kunci (rekening tujuan, tanggal valuta, referensi bank) yang sama sudah tercatat dan belum ditolak atau
     /// dibalik (US-1910 AC5, KEPUTUSAN-1542); tanpa efek.
     pub const BANK_STATEMENT_ENTRY_DUPLICATE: ResponseCode = ResponseCode::new(
@@ -500,7 +507,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 52] = [
+    pub const MODULE: [ResponseCode; 53] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -534,6 +541,7 @@ pub mod codes {
         CORPORATE_ORDER_PARTICIPANTS_CHANGED,
         CORPORATE_PARTICIPANT_IMPORT_CHANGED,
         CORPORATE_ORDER_HAS_PAYMENT,
+        LAST_CORPORATE_SUPER_ADMIN,
         BANK_STATEMENT_ENTRY_DUPLICATE,
         PAYMENT_ALLOCATION_EXCEEDS_ENTRY,
         PAYMENT_ALLOCATION_EXCEEDS_INVOICE,

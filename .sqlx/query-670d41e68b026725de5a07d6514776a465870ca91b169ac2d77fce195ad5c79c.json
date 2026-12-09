@@ -1,27 +1,27 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT corporate_client_id, job_title FROM app.corporate_member\n           WHERE account_id = $1 AND deleted_at IS NULL",
+  "query": "SELECT id AS \"id!\", member_role AS \"role!\" FROM app.corporate_member WHERE account_id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "corporate_client_id",
+        "name": "id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "corporate_member",
-            "name": "corporate_client_id"
+            "name": "id"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "job_title",
+        "name": "role!",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "corporate_member",
-            "name": "job_title"
+            "name": "member_role"
           }
         }
       }
@@ -33,8 +33,8 @@
     },
     "nullable": [
       false,
-      true
+      false
     ]
   },
-  "hash": "c6fae7b90d562a65fb8a94e4a428e23e030b9f9a285428337e37cec7833d9087"
+  "hash": "670d41e68b026725de5a07d6514776a465870ca91b169ac2d77fce195ad5c79c"
 }

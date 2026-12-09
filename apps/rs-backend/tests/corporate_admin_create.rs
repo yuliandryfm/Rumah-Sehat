@@ -318,7 +318,7 @@ async fn verifier_creates_an_active_company_with_one_provisioning_intent_and_aud
     assert_eq!(a.email, mixed_email.to_lowercase());
     assert_eq!(a.created_by, Some(verifier));
     let m = sqlx::query!(
-        r#"SELECT corporate_client_id, account_id, deleted_at IS NULL AS "active!"
+        r#"SELECT corporate_client_id, account_id, deleted_at IS NULL AS "active!", member_role
            FROM app.corporate_member WHERE id = $1"#,
         member
     )
@@ -329,6 +329,16 @@ async fn verifier_creates_an_active_company_with_one_provisioning_intent_and_aud
         (m.corporate_client_id, m.account_id, m.active),
         (client, hr, true)
     );
+    // CR-054 P2 (KEPUTUSAN-1586 Q1): HR pertama yang diundang Verifikator menjadi Super Admin HR (`first_invitee`).
+    assert_eq!(m.member_role, "super_admin");
+    let reason = sqlx::query_scalar!(
+        r#"SELECT reason AS "reason!" FROM app.corporate_member_role_event WHERE corporate_member_id = $1"#,
+        member
+    )
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(reason, vec!["first_invitee".to_string()]);
 
     // Tepat satu niat create_user (menunggu) dan satu job berisi ID niat saja; tidak ada email aktivasi dari api.
     assert_eq!(

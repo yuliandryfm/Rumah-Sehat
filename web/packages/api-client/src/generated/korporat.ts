@@ -125,6 +125,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/corporate/company-profile/contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Mengubah alamat dan/atau telepon kantor perusahaan Anda (Super Admin HR, perusahaan Aktif). Langsung berlaku tanpa
+         *     pemeriksaan Verifikator; field yang tidak dikirim tidak diubah. Nama badan usaha, NIB, dan NPWP tidak dapat diubah di
+         *     sini. Invoice yang sudah terbit tidak berubah.
+         */
+        patch: operations["corporate_company_contact_change"];
+        trace?: never;
+    };
     "/v1/corporate/document-download-urls": {
         parameters: {
             query?: never;
@@ -346,6 +367,27 @@ export interface paths {
          *     nonaktif; permintaan berikutnya HR itu langsung ditolak.
          */
         post: operations["corporate_member_deactivate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/members/{corporate_member_id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mengubah peran HR di perusahaan pemanggil (CR-054 P2): angkat menjadi Super Admin, turunkan menjadi HR, atau mundur
+         *     (peran `hr` atas diri sendiri). Super Admin aktif terakhir tidak dapat diturunkan. Berlaku pada permintaan berikutnya
+         *     HR itu.
+         */
+        put: operations["corporate_member_role_change"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -809,6 +851,37 @@ export interface components {
              */
             submitted_at: string;
         };
+        /** @description Kontak kantor setelah perubahan. */
+        CorporateCompanyContactDto: {
+            /**
+             * @description Alamat kantor.
+             * @example Jl. Contoh Raya No. 2, Jakarta Selatan
+             */
+            office_address: string;
+            /**
+             * @description Telepon kantor.
+             * @example 0215550199
+             */
+            office_phone: string;
+        };
+        /** @description Bentuk dokumentasi respons ubah kontak kantor. */
+        CorporateCompanyContactEnvelope: {
+            data: components["schemas"]["CorporateCompanyContactDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Ubah alamat dan/atau telepon kantor (CR-054 paket 2). Minimal satu field; field yang tidak dikirim tidak diubah. */
+        CorporateCompanyContactRequest: {
+            /**
+             * @description Alamat kantor baru (1-500 karakter setelah dipangkas).
+             * @example Jl. Contoh Raya No. 2, Jakarta Selatan
+             */
+            office_address?: string | null;
+            /**
+             * @description Telepon kantor baru (1-32 karakter setelah dipangkas).
+             * @example 0215550199
+             */
+            office_phone?: string | null;
+        };
         /**
          * @description Asal pendaftaran perusahaan.
          * @enum {string}
@@ -1228,7 +1301,14 @@ export interface components {
              * @example Rina Kartika
              */
             full_name?: string | null;
+            /** @description Peran HR pemanggil (menentukan aksi yang ditampilkan; server tetap menegakkan kebijakan). */
+            member_role: components["schemas"]["CorporateMeRoleDto"];
         };
+        /**
+         * @description Peran HR pemanggil di perusahaan (CR-054 P2, adendum ADR-028 2026-12-08).
+         * @enum {string}
+         */
+        CorporateMeRoleDto: "hr" | "super_admin";
         /**
          * @description Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah
          *     (rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).
@@ -2339,6 +2419,11 @@ export interface components {
              * @example hr.baru@perusahaan.example
              */
             email: string;
+            /**
+             * @description Jadikan Super Admin sejak undangan (CR-054 P2, Q2). Bawaan `false`.
+             * @default false
+             */
+            make_super_admin: boolean;
         };
         /** @description Satu anggota HR perusahaan pemanggil. */
         HrMemberDto: {
@@ -2352,6 +2437,8 @@ export interface components {
             is_self: boolean;
             /** @example HR Manager */
             job_title?: string | null;
+            /** @description Peran di dalam perusahaan. */
+            role: components["schemas"]["HrRoleDto"];
             status: components["schemas"]["HrStatusDto"];
         };
         /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
@@ -2388,6 +2475,27 @@ export interface components {
             data: components["schemas"]["HrRecoveryListDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Perubahan peran HR (CR-054 P2). */
+        HrRoleChangeRequest: {
+            /** @description Peran baru. `hr` atas diri sendiri = mundur dari Super Admin (ditolak bila Super Admin aktif terakhir). */
+            role: components["schemas"]["HrRoleDto"];
+        };
+        /** @description Hasil perubahan peran. */
+        HrRoleChangedDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            corporate_member_id: string;
+            role: components["schemas"]["HrRoleDto"];
+        };
+        /** @description Bentuk dokumentasi respons perubahan peran. */
+        HrRoleChangedEnvelope: {
+            data: components["schemas"]["HrRoleChangedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Peran HR di dalam perusahaan (CR-054 P2).
+         * @enum {string}
+         */
+        HrRoleDto: "hr" | "super_admin";
         /**
          * @description Status akun HR.
          * @enum {string}
@@ -2868,6 +2976,111 @@ export interface operations {
             };
             /** @description Perusahaan tidak ditemukan (dihapus saat permintaan berjalan). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_company_contact_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateCompanyContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Kontak kantor setelah perubahan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateCompanyContactEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif, atau pemanggil bukan Super Admin HR (`2003`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ditemukan (dihapus saat permintaan berjalan). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid, kosong, atau sama dengan data tersimpan (`no_change`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3561,7 +3774,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak), atau pemanggil bukan Super Admin HR (`2003`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3694,7 +3907,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak), atau pemanggil bukan Super Admin HR (`2003`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3712,8 +3925,125 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3101: HR menonaktifkan dirinya sendiri. 3105: HR aktif terakhir perusahaan. 3005: akun sudah nonaktif. */
+            /** @description 3101: HR menonaktifkan dirinya sendiri. 3105: HR aktif terakhir perusahaan. 3134: Super Admin HR aktif terakhir. 3005: akun sudah nonaktif. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_member_role_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID keanggotaan HR (UUID). */
+                corporate_member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HrRoleChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Peran diubah. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HrRoleChangedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif, atau pemanggil bukan Super Admin HR (`2003`, termasuk yang baru saja diturunkan Super Admin lain). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Keanggotaan tidak ada, sudah dicabut, atau milik perusahaan lain. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3134: Super Admin HR aktif terakhir. 3005: akun sasaran sudah nonaktif. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Peran tidak dikenal, atau sama dengan peran yang sudah dipegang (`role`/`no_change`). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

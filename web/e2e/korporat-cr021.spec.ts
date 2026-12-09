@@ -263,6 +263,8 @@ test("E2E-5: HR A mengundang HR kedua; HR kedua menonaktifkan HR pertama dan ses
   hrKeduaA = akunBaru(emailAcak("hr-a2"), passwordAcak());
   await hr1.getByRole("button", { name: "Undang rekan HR" }).click();
   await hr1.getByLabel("Email HR yang diundang").fill(hrKeduaA.email);
+  // CR-054 P2 (KEPUTUSAN-1587): hanya Super Admin HR yang menonaktifkan HR lain, jadi HR kedua diundang sebagai Super Admin.
+  await hr1.getByRole("checkbox", { name: "Jadikan Super Admin HR" }).check();
   await hr1.getByRole("button", { name: "Kirim undangan" }).click();
   await expect(hr1.locator(".rs-alert__title", { hasText: "Undangan diproses" })).toBeVisible();
 
@@ -286,7 +288,10 @@ test("E2E-5: HR A mengundang HR kedua; HR kedua menonaktifkan HR pertama dan ses
   // HR kedua kini HR aktif satu-satunya: UI tidak menawarkan menonaktifkan diri sendiri, API menolak 409 rc 3101
   // (penolakan diri sendiri didahulukan; kode HR aktif terakhir 3105 tidak terjangkau lewat endpoint ini, TD-191).
   await hr2.reload();
-  await expect(tabel.getByRole("row", { name: new RegExp(hrKeduaA.email) })).toContainText("Tidak dapat menonaktifkan akun sendiri");
+  const barisDiri = tabel.getByRole("row", { name: new RegExp(hrKeduaA.email) });
+  await expect(barisDiri.getByRole("button", { name: /^Nonaktifkan/ })).toHaveCount(0);
+  // Super Admin aktif satu-satunya: mundur tidak ditawarkan UI; server tetap menolak 409 3134 (corporate_hr_super_admin.rs).
+  await expect(barisDiri.getByRole("button", { name: "Mundur dari Super Admin HR" })).toHaveCount(0);
   const daftar = await bff(hr2, "GET", "/v1/corporate/members");
   expect(daftar.status).toBe(200);
   const anggota = daftarAnggota(daftar.teks);

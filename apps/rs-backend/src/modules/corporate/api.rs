@@ -14,8 +14,8 @@ use super::{admin_create, documents, registration, repo, verification};
 use crate::modules::platform::api::{DownloadTicket, FileStorage, UploadTicket};
 use crate::rate_limit::RateLimiter;
 use authz::{
-    CorporateClientStatus, CorporateMembership, CorporateScope, CorporateScopeResolver,
-    MembershipFuture, Principal, ResolveError,
+    CorporateClientStatus, CorporateMemberRole, CorporateMembership, CorporateScope,
+    CorporateScopeResolver, MembershipFuture, Principal, ResolveError,
 };
 use foundation::{Clock, Sensitive, Uuid};
 use sqlx::{PgConnection, PgPool};
@@ -138,10 +138,16 @@ impl CorporateDirectory {
             tracing::error!("corporate_client_status_unparseable");
             return Err(ResolveError);
         };
+        // Peran tidak dikenal = galat (CHECK menjamin tidak terjadi), tidak pernah dianggap HR biasa atau Super Admin.
+        let Some(member_role) = CorporateMemberRole::parse(&row.member_role) else {
+            tracing::error!("corporate_member_role_unparseable");
+            return Err(ResolveError);
+        };
         Ok(Some(CorporateMembership {
             corporate_member_id: row.corporate_member_id,
             corporate_client_id: row.corporate_client_id,
             client_status,
+            member_role,
         }))
     }
 }
@@ -155,6 +161,94 @@ pub struct MemberRef {
     pub account_id: Uuid,
     /// Jabatan (boleh kosong untuk HR yang diundang).
     pub job_title: Option<String>,
+    /// Peran HR di dalam perusahaan (CR-054 P2).
+    pub role: CorporateMemberRole,
+}
+
+/// Alasan baris riwayat peran (`corporate_member_role_event.reason`, `ck_corp_member_role_event_reason`; CR-054 P2).
+/// `migration_oldest_active` hanya ditulis migrasi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoleChangeReason {
+    /// HR pendaftar perusahaan daftar sendiri (Q1 butir 1).
+    Registrant,
+    /// HR pertama yang diundang untuk perusahaan dibuatkan Verifikator (Q1 butir 2).
+    FirstInvitee,
+    /// Diundang Super Admin dengan opsi "jadikan Super Admin" (Q2).
+    InvitedAsSuperAdmin,
+    /// Diangkat Super Admin lain.
+    Promoted,
+    /// Diturunkan Super Admin lain.
+    Demoted,
+    /// Super Admin menurunkan dirinya sendiri (mundur, Q2).
+    Resigned,
+}
+
+impl RoleChangeReason {
+    /// Kode di database.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Registrant => "registrant",
+            Self::FirstInvitee => "first_invitee",
+            Self::InvitedAsSuperAdmin => "invited_as_super_admin",
+            Self::Promoted => "promoted",
+            Self::Demoted => "demoted",
+            Self::Resigned => "resigned",
+        }
+    }
+}
+
+/// Mencatat riwayat peran di transaksi pemanggil (hanya `INSERT`). `previous` kosong = pemberian awal saat keanggotaan
+/// dibuat.
+#[allow(clippy::too_many_arguments)]
+pub async fn record_role_event(
+    conn: &mut PgConnection,
+    corporate_member_id: Uuid,
+    account_id: Uuid,
+    corporate_client_id: Uuid,
+    previous: Option<CorporateMemberRole>,
+    new: CorporateMemberRole,
+    reason: RoleChangeReason,
+    by: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
+    repo::insert_role_event(
+        conn,
+        &repo::NewRoleEvent {
+            id: foundation::new_id(),
+            created_by: Some(by),
+            corporate_member_id,
+            account_id,
+            corporate_client_id,
+            previous_role: previous.map(CorporateMemberRole::as_str),
+            new_role: new.as_str(),
+            reason: reason.as_str(),
+            now,
+        },
+    )
+    .await
+}
+
+/// Mengubah peran keanggotaan hidup di transaksi pemanggil setelah [`lock_members`] (CR-054 P2). `false` bila baris
+/// tidak lagi pada keadaan yang diperiksa pemanggil.
+pub async fn change_member_role(
+    conn: &mut PgConnection,
+    corporate_member_id: Uuid,
+    corporate_client_id: Uuid,
+    from: CorporateMemberRole,
+    to: CorporateMemberRole,
+    by: Uuid,
+    now: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    repo::update_member_role(
+        conn,
+        corporate_member_id,
+        corporate_client_id,
+        from.as_str(),
+        to.as_str(),
+        by,
+        now,
+    )
+    .await
 }
 
 /// Mengunci `corporate_member` sampai akhir transaksi pemanggil (KEPUTUSAN-290 diterapkan ke invarian "HR
@@ -165,20 +259,27 @@ pub async fn lock_members(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     repo::lock_members(conn).await
 }
 
-/// Keanggotaan aktif perusahaan `corporate_client_id`.
+/// Keanggotaan aktif perusahaan `corporate_client_id`. Peran tidak dikenal = galat (CHECK menjamin tidak terjadi).
 pub async fn active_members(
     conn: &mut PgConnection,
     corporate_client_id: Uuid,
 ) -> Result<Vec<MemberRef>, sqlx::Error> {
-    Ok(repo::active_members(conn, corporate_client_id)
+    repo::active_members(conn, corporate_client_id)
         .await?
         .into_iter()
-        .map(|r| MemberRef {
-            corporate_member_id: r.id,
-            account_id: r.account_id,
-            job_title: r.job_title,
+        .map(|r| {
+            let role = CorporateMemberRole::parse(&r.member_role).ok_or_else(|| {
+                tracing::error!("corporate_member_role_unparseable");
+                sqlx::Error::Decode("corporate_member.member_role".into())
+            })?;
+            Ok(MemberRef {
+                corporate_member_id: r.id,
+                account_id: r.account_id,
+                job_title: r.job_title,
+                role,
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Perusahaan pemilik keanggotaan aktif `corporate_member_id`, untuk keputusan objek `authz::corporate_object`
@@ -222,16 +323,27 @@ pub async fn revoke_member(
 }
 
 /// Menambah keanggotaan HR di transaksi pemanggil setelah [`lock_members`] (undangan HR, F1-T107): satu
-/// keanggotaan aktif per akun. Mengembalikan `corporate_member.id`.
+/// keanggotaan aktif per akun, berperan `role` (CR-054 P2: opsi "jadikan Super Admin"). Mengembalikan
+/// `corporate_member.id`. Riwayat pemberian Super Admin dicatat pemanggil lewat [`record_role_event`].
 pub async fn add_member(
     conn: &mut PgConnection,
     corporate_client_id: Uuid,
     account_id: Uuid,
     by: Uuid,
     now: OffsetDateTime,
+    role: CorporateMemberRole,
 ) -> Result<Uuid, sqlx::Error> {
     let id = foundation::new_id();
-    repo::insert_member(conn, id, corporate_client_id, account_id, by, now).await?;
+    repo::insert_member(
+        conn,
+        id,
+        corporate_client_id,
+        account_id,
+        by,
+        now,
+        role.as_str(),
+    )
+    .await?;
     Ok(id)
 }
 

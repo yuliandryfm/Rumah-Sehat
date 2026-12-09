@@ -2035,8 +2035,10 @@ async fn hr_activated_first_is_still_deactivated_by_the_real_use_case() {
         FORMER_HR_EMAIL,
     )
     .await;
+    // Penonaktif harus Super Admin HR (CR-054 P2, KEPUTUSAN-1587).
     sqlx::query!(
-        "INSERT INTO app.corporate_member (id, account_id, corporate_client_id) VALUES ($1, $2, $3)",
+        "INSERT INTO app.corporate_member (id, account_id, corporate_client_id, member_role) \
+         VALUES ($1, $2, $3, 'super_admin')",
         new_id(),
         peer,
         company,

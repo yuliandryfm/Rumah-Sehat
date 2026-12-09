@@ -287,6 +287,53 @@ pub fn assert_corporate_correction_events_clean(
     }
 }
 
+/// Aksi ubah kontak kantor oleh Super Admin HR (CR-054 P2): event korporat kedua yang boleh membawa nilai data
+/// perusahaan, lebih sempit dari koreksi (tanpa nama, NIB, NPWP).
+pub const CORPORATE_CONTACT_ACTION: &str = "corporate_client_contact_changed";
+/// Field teks event ubah kontak yang boleh bernilai.
+pub const CORPORATE_CONTACT_TEXT_FIELDS: &[&str] = &["office_address", "office_phone"];
+
+/// Pemeriksa event korporat yang memuat E-10 ubah kontak kantor (CR-054 P2), pola sama dengan
+/// [`assert_corporate_correction_events_clean`]: hanya untuk event berkode aksi [`CORPORATE_CONTACT_ACTION`],
+/// `before_values`/`after_values` hanya boleh memuat [`CORPORATE_CONTACT_TEXT_FIELDS`] (string, deret angka < 4 karena
+/// disaring pustaka audit); nilai teks itu saja dikeluarkan dari pemeriksaan nilai mentah, sisa payload diperiksa penuh.
+/// Field lain (termasuk `nib`/`npwp` dalam bentuk apa pun) menggagalkan test. Event lain diperiksa tanpa pengecualian.
+pub fn assert_corporate_contact_events_clean(
+    payloads: &[Value],
+    expected_codes: &[&str],
+    tenant: &str,
+    raw_values: &[&str],
+) {
+    assert!(!payloads.is_empty(), "tidak ada event audit korporat");
+    for p in payloads {
+        let mut stripped = p.clone();
+        if p["action_name"].as_str() == Some(CORPORATE_CONTACT_ACTION) {
+            for key in ["before_values", "after_values"] {
+                let Some(values) = p[key].as_object() else {
+                    assert!(p[key].is_null(), "{key} bukan objek: {p}");
+                    continue;
+                };
+                for (field, v) in values {
+                    let f = field.as_str();
+                    assert!(
+                        CORPORATE_CONTACT_TEXT_FIELDS.contains(&f),
+                        "field {f} tidak boleh bernilai di event ubah kontak: {p}"
+                    );
+                    let text = v.as_str().unwrap_or_else(|| panic!("{f} bukan teks: {p}"));
+                    assert!(longest_digit_run(text) < 4, "{f} memuat deret angka: {p}");
+                    stripped[key][f] = Value::Null;
+                }
+            }
+        }
+        assert_corporate_events_clean(
+            std::slice::from_ref(&stripped),
+            expected_codes,
+            Some(tenant),
+            raw_values,
+        );
+    }
+}
+
 /// UUID perusahaan lain untuk self-test tenant salah.
 const OTHER_TENANT: &str = "0190f5c2-0000-7000-8000-000000000001";
 

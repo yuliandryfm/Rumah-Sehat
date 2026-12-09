@@ -756,10 +756,32 @@ async fn j3_is_refused_with_peers_for_non_registrants_and_after_an_office_phone_
     assert_eq!((r.status, code(&r).as_str()), (409, "3118"), "{}", r.body);
     assert_eq!(w.failures(c3, "office_phone_recently_changed").await, 1);
 
+    // CR-054 P2 (adendum ADR-028 butir 6): nomor kantor yang diubah Super Admin HR < 30 hari juga ditolak 3118.
+    let c4 = w.client().await;
+    let registrant4 = w.hr(c4).await;
+    w.make_registrant(c4, &registrant4).await;
+    sqlx::query(
+        "INSERT INTO app.corporate_client_contact_change (id, created_by, corporate_client_id, previous_office_phone) \
+         VALUES ($1, $2, $3, '0219999999')",
+    )
+    .bind(new_id())
+    .bind(registrant4.account_id)
+    .bind(c4)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let request = w.recorded(&recorder, &registrant4).await;
+    w.act(&recorder, request, "claim", None).await;
+    let r = w
+        .act(&cs, request, "verifications", Some(World::j3()))
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3118"), "{}", r.body);
+    assert_eq!(w.failures(c4, "office_phone_recently_changed").await, 1);
+
     let n: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM app.corporate_access_recovery_verification WHERE corporate_client_id = ANY($1)",
     )
-    .bind(vec![c1, c2, c3])
+    .bind(vec![c1, c2, c3, c4])
     .fetch_one(&w.app)
     .await
     .unwrap();

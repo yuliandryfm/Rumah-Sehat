@@ -94,6 +94,7 @@ pub(super) static HR_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("account_type"),
         FieldRule::value("corporate_member_id"),
         FieldRule::value("corporate_client_id"),
+        FieldRule::value("member_role"),
     ],
 );
 
@@ -360,6 +361,7 @@ pub(super) async fn create(
                 return Err(CorporateError::NibAlreadyRegistered);
             }
             let member_id = new_id();
+            // HR pertama yang diundang = Super Admin pertama (KEPUTUSAN-1586 Q1 butir 2), riwayat append-only.
             repo::insert_member(
                 conn,
                 member_id,
@@ -367,6 +369,23 @@ pub(super) async fn create(
                 invitee.account_id,
                 actor_id,
                 now,
+                "super_admin",
+            )
+            .await
+            .map_err(db_error)?;
+            repo::insert_role_event(
+                conn,
+                &repo::NewRoleEvent {
+                    id: new_id(),
+                    created_by: Some(actor_id),
+                    corporate_member_id: member_id,
+                    account_id: invitee.account_id,
+                    corporate_client_id: client_id,
+                    previous_role: None,
+                    new_role: "super_admin",
+                    reason: "first_invitee",
+                    now,
+                },
             )
             .await
             .map_err(db_error)?;
@@ -446,6 +465,11 @@ pub(super) async fn create(
                 "corporate_client_id",
                 None,
                 Some(Value::Uuid(client_id)),
+            ))
+            .change(FieldChange::new(
+                "member_role",
+                None,
+                Some(code_value("super_admin")?),
             ));
             Ok((
                 CreatedCorporateClientView {

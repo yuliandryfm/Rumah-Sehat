@@ -255,6 +255,7 @@ pub(crate) async fn enforce(
             principal.clone(),
             membership,
             requirement.corporate_access(),
+            requirement.corporate_super_admin(),
         ) {
             Ok(scope) => {
                 parts.extensions.insert(scope);

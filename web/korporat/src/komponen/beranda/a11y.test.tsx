@@ -68,7 +68,7 @@ const RINGKASAN: RingkasanBeranda = {
   hr_team: { active_count: 2 },
 };
 const dasbor = (kosong: boolean): KlienBeranda => ({
-  saya: () => Promise.resolve({ ok: true as const, data: { company: { legal_name: "PT Contoh Sintetis", status: "active" as const }, hr: { full_name: "Rina Kusuma" } } }),
+  saya: () => Promise.resolve({ ok: true as const, data: { company: { legal_name: "PT Contoh Sintetis", status: "active" as const }, hr: { full_name: "Rina Kusuma", member_role: "super_admin" as const } } }),
   ringkasan: () =>
     Promise.resolve({
       ok: true as const,

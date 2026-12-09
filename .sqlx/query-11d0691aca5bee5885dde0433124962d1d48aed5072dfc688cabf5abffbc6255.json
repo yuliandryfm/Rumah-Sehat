@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT member_role FROM app.corporate_member WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "member_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_member",
+            "name": "member_role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "11d0691aca5bee5885dde0433124962d1d48aed5072dfc688cabf5abffbc6255"
+}

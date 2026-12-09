@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT previous_role, new_role AS \"new_role!\", reason AS \"reason!\", created_by\n           FROM app.corporate_member_role_event WHERE corporate_member_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "previous_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_member_role_event",
+            "name": "previous_role"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "new_role!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_member_role_event",
+            "name": "new_role"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reason!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_member_role_event",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_member_role_event",
+            "name": "created_by"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "73a71e4bd5b96d8d37725c0994de9bb6e05ebb4bd2845e3221216e406048176b"
+}

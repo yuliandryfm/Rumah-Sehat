@@ -48,7 +48,7 @@ tests = [
 ]
 
 # E-10/E-11 penonaktifan dan undangan anggota HR perusahaan (F1-T107, US-1904 AC2, AC5), termasuk penolakan
-# aturan dan email sudah dipakai (E-10 gagal).
+# aturan dan email sudah dipakai (E-10 gagal); CR-054 P2: E-11 ubah peran Super Admin HR (sukses dan gagal).
 [[emitter]]
 file = "apps/rs-backend/src/modules/identity/corporate_hr_service.rs"
 codes = ["E04", "E10", "E11"]
@@ -57,6 +57,17 @@ tests = [
   "apps/rs-backend/tests/corporate_hr_members.rs::self_deactivation_is_rejected_without_side_effects",
   "apps/rs-backend/tests/corporate_hr_invite.rs::active_hr_invites_a_colleague_bound_to_its_own_company",
   "apps/rs-backend/tests/corporate_hr_invite.rs::already_registered_email_gets_an_identical_answer_and_changes_nothing",
+  "apps/rs-backend/tests/corporate_hr_invite.rs::super_admin_can_invite_a_colleague_as_super_admin",
+  "apps/rs-backend/tests/corporate_hr_super_admin.rs::super_admin_promotes_demotes_and_resigns_with_history_and_audit",
+]
+
+# E-10 ubah alamat/telepon kantor oleh Super Admin HR (CR-054 P2, adendum ADR-028 butir 6), termasuk penolakan aturan
+# (E-10 gagal). Nilai teks alamat/telepon diperiksa `assert_corporate_contact_events_clean` + `assert_events_complete`.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/company_profile/contact.rs"
+codes = ["E10"]
+tests = [
+  "apps/rs-backend/tests/corporate_hr_super_admin.rs::super_admin_changes_office_contact_with_history_and_clean_audit",
 ]
 
 # E-10/E-11 perusahaan dibuatkan Verifikator (F1-T105, US-1903 AC1, AC3, AC4): perusahaan dibuat, akun HR diundang,

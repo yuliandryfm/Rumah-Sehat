@@ -42,8 +42,9 @@ mod router;
 
 pub use audit_guard::is_audit_path;
 pub use corporate::{
-    CORPORATE_PATH_PREFIX, CorporateAccess, CorporateClientStatus, CorporateMembership,
-    CorporateScope, CorporateScopeResolver, MembershipFuture, corporate_object, is_corporate_path,
+    CORPORATE_PATH_PREFIX, CorporateAccess, CorporateClientStatus, CorporateMemberRole,
+    CorporateMembership, CorporateScope, CorporateScopeResolver, MembershipFuture,
+    corporate_object, is_corporate_path,
 };
 pub use denial::{
     ClientIp, DEFAULT_DENIAL_AUDIT_CONCURRENCY, DEFAULT_DENIAL_QUEUE_CAPACITY, DROP_REPORT_WINDOW,

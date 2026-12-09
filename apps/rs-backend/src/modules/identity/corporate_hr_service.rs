@@ -40,12 +40,21 @@
 //!    dibuat (`idp_worker.rs` mencatat niat `idp_send_activation` sendiri); backend tidak punya jalur "undang
 //!    ulang", jadi tidak ada akun atau niat ganda. Proses `api` tidak pernah memanggil Keycloak (TD-26/TD-30).
 //!
+//! **Super Admin HR** (CR-054 paket 2, adendum ADR-028 2026-12-08, KEPUTUSAN-1587): undang, nonaktifkan, dan ubah peran
+//! hanya oleh Super Admin (kebijakan rute `Policy::corporate_super_admin`, diperiksa ulang di transaksi berkunci oleh
+//! aturan murni). Undangan dapat langsung menjadikan Super Admin (`invited_as_super_admin`). Ubah peran
+//! ([`CorporateHrAccounts::change_member_role`]): satu transaksi `lock_members` → baca ulang daftar beserta peran →
+//! [`check_role_change`] (Super Admin aktif terakhir dijaga, `3134`) → `UPDATE` bersyarat peran lama → riwayat
+//! `corporate_member_role_event` → E-11 `corporate_member_role_changed` (nilai sebelum/sesudah hanya kode peran).
+//! Penolakan aturan tercatat E-11 hasil gagal di transaksi tersendiri. Tidak ada efek Keycloak: peran hanya di database
+//! aplikasi dan dibaca middleware di setiap permintaan, jadi berlaku pada permintaan berikutnya.
+//!
 //! **Penonaktifan pengguna Keycloak** belum lewat niat `idp_disable_user`: [`CorporateIdentityProvisioner`]
 //! hanya antarmuka dan implementasi yang dipasang ([`ProvisionerNotConfigured`]) tidak memanggil Admin REST
 //! (akses backend sudah tertutup oleh PostgreSQL, TD-38).
 
 use super::corporate_hr_domain::{
-    HrMember, HrRoster, HrRuleViolation, check_deactivation, check_invite,
+    HrMember, HrRoster, HrRuleViolation, check_deactivation, check_invite, check_role_change,
 };
 use super::corporate_hr_invite::{HrInviteError, normalize_hr_email, register_hr_invitation};
 use super::corporate_hr_repo;
@@ -58,7 +67,7 @@ use audit::{
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
 };
 use authn::Realm;
-use authz::{AccountStatus, CorporateScope, corporate_object};
+use authz::{AccountStatus, CorporateMemberRole, CorporateScope, corporate_object};
 use foundation::{Clock, FixedClock, Uuid};
 use sqlx::{PgConnection, PgPool};
 use std::convert::Infallible;
@@ -135,6 +144,17 @@ pub struct HrMemberView {
     pub invitation_processing: bool,
     /// Anggota ini adalah pemanggil.
     pub is_self: bool,
+    /// Peran di dalam perusahaan (CR-054 P2).
+    pub role: CorporateMemberRole,
+}
+
+/// Hasil perubahan peran (CR-054 P2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HrRoleChanged {
+    /// `corporate_member.id`.
+    pub corporate_member_id: Uuid,
+    /// Peran baru.
+    pub role: CorporateMemberRole,
 }
 
 /// Hasil penonaktifan.
@@ -156,6 +176,7 @@ static CORPORATE_ADMIN_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical
         FieldRule::name_only("status_reason"),
         FieldRule::value("corporate_member_id"),
         FieldRule::value("corporate_client_id"),
+        FieldRule::value("member_role"),
     ],
 );
 
@@ -199,6 +220,8 @@ const INVITE_ACTION: &str = "corporate_admin_account_invited";
 /// E-04 pembuatan akun HR (keputusan user Q28 = A, KEPUTUSAN-380): dicatat bersama E-10 di transaksi yang sama.
 const ACCOUNT_CREATED_ACTION: &str = "account_created";
 const GRANT_ACTION: &str = "corporate_membership_granted";
+/// E-11 perubahan peran HR di dalam perusahaan (CR-054 P2).
+const ROLE_CHANGED_ACTION: &str = "corporate_member_role_changed";
 /// Alasan E-10 hasil gagal undangan ke email yang sudah dipakai (jawaban ke HR tetap seragam).
 const EMAIL_IN_USE_REASON: &str = "email_in_use";
 
@@ -233,6 +256,10 @@ fn code(s: &str) -> Result<Code, Work> {
 
 fn status_value(s: AccountStatus) -> Result<Value, Work> {
     Value::code(s.as_str()).map_err(|_| Work::Audit)
+}
+
+fn role_value(r: CorporateMemberRole) -> Result<Value, Work> {
+    Value::code(r.as_str()).map_err(|_| Work::Audit)
 }
 
 /// Daftar HR perusahaan (keanggotaan aktif + status akun) di koneksi pemanggil.
@@ -278,6 +305,7 @@ fn to_roster(
             account_id: a.id,
             status,
             provisioning,
+            role: m.role,
         });
     }
     Ok(HrRoster { members: out })
@@ -431,6 +459,7 @@ impl CorporateHrAccounts {
                 status,
                 invitation_processing: provisioning,
                 is_self: a.id == scope.account_id(),
+                role: m.role,
             });
         }
         Ok(out)
@@ -537,7 +566,7 @@ impl CorporateHrAccounts {
             Ok(s) => s,
             Err(AuditedTxError::Work(Work::Rule(v, target_account))) => {
                 self.record_rejected(scope, &ctx, v, target_account).await;
-                return Err(IdentityError::HrRule(v));
+                return Err(IdentityError::from(v));
             }
             Err(
                 AuditedTxError::Work(Work::Db | Work::EmailInUse) | AuditedTxError::Database { .. },
@@ -575,6 +604,7 @@ impl CorporateHrAccounts {
         scope: &CorporateScope,
         route: &str,
         raw_email: &str,
+        as_super_admin: bool,
     ) -> Result<(), IdentityError> {
         let ip = client_ip(scope, route)?;
         let email = normalize_hr_email(raw_email).ok_or_else(|| {
@@ -615,8 +645,28 @@ impl CorporateHrAccounts {
                 let (members, accounts) = roster(conn, client).await?;
                 let r = to_roster(&members, &accounts)?;
                 check_invite(&r, actor_id).map_err(|v| Work::Rule(v, actor_id))?;
+                let role = if as_super_admin {
+                    CorporateMemberRole::SuperAdmin
+                } else {
+                    CorporateMemberRole::Hr
+                };
                 let member_id =
-                    corporate::add_member(conn, client, invitee.account_id, actor_id, now).await?;
+                    corporate::add_member(conn, client, invitee.account_id, actor_id, now, role)
+                        .await?;
+                if as_super_admin {
+                    corporate::record_role_event(
+                        conn,
+                        member_id,
+                        invitee.account_id,
+                        client,
+                        None,
+                        role,
+                        corporate::RoleChangeReason::InvitedAsSuperAdmin,
+                        actor_id,
+                        now,
+                    )
+                    .await?;
+                }
                 let invited = event(
                     EventCode::E10,
                     INVITE_ACTION,
@@ -665,6 +715,11 @@ impl CorporateHrAccounts {
                     "corporate_client_id",
                     None,
                     Some(Value::Uuid(client)),
+                ))
+                .change(FieldChange::new(
+                    "member_role",
+                    None,
+                    Some(role_value(role)?),
                 ));
                 Ok(((), vec![invited, created, granted]))
             })
@@ -687,11 +742,145 @@ impl CorporateHrAccounts {
             Err(AuditedTxError::Work(Work::Rule(v, account))) => {
                 self.record_failed(scope, &ctx, INVITE_ACTION, v.reason_code(), account)
                     .await;
-                Err(IdentityError::HrRule(v))
+                Err(IdentityError::from(v))
             }
             Err(AuditedTxError::Work(Work::Db) | AuditedTxError::Database { .. }) => {
                 Err(IdentityError::Database)
             }
+            Err(AuditedTxError::Work(Work::Audit) | AuditedTxError::Audit(_)) => {
+                Err(IdentityError::Audit)
+            }
+        }
+    }
+
+    /// Keanggotaan `corporate_member_id` milik perusahaan pemanggil; perusahaan lain, tidak ada, atau dihapus = `404`
+    /// (tercatat oleh `corporate_object`). Dipanggil handler SEBELUM badan dibaca, sehingga objek perusahaan lain
+    /// selalu dijawab `404` apa pun isinya (harness H-18).
+    pub async fn ensure_member_visible(
+        &self,
+        scope: &CorporateScope,
+        route: &str,
+        corporate_member_id: Uuid,
+    ) -> Result<(), IdentityError> {
+        let owner = corporate::member_owner(&self.pool, corporate_member_id)
+            .await
+            .map_err(|_| IdentityError::Database)?;
+        corporate_object(scope, route, owner, |c| *c)
+            .map(|_| ())
+            .map_err(|_| IdentityError::HrRule(HrRuleViolation::TargetNotFound))
+    }
+
+    /// Mengubah peran HR lain atau diri sendiri (mundur) di perusahaan pemanggil menjadi `to` (CR-054 P2). Lihat
+    /// dokumentasi modul.
+    pub async fn change_member_role(
+        &self,
+        scope: &CorporateScope,
+        route: &str,
+        corporate_member_id: Uuid,
+        to: CorporateMemberRole,
+    ) -> Result<HrRoleChanged, IdentityError> {
+        let ip = client_ip(scope, route)?;
+        self.ensure_member_visible(scope, route, corporate_member_id)
+            .await?;
+
+        let ctx = context(scope, ip);
+        let now = self.clock.now();
+        let client = scope.corporate_client_id();
+        let actor_id = scope.account_id();
+        let tx_scope = scope.clone();
+        let tx_ctx = ctx.clone();
+        let result = in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
+            Box::pin(async move {
+                corporate::lock_members(conn).await?;
+                let (members, accounts) = roster(conn, client).await?;
+                let r = to_roster(&members, &accounts)?;
+                let target =
+                    check_role_change(&r, actor_id, corporate_member_id, to).map_err(|v| {
+                        let account = r
+                            .members
+                            .iter()
+                            .find(|m| m.member_id == corporate_member_id)
+                            .map_or(Uuid::nil(), |m| m.account_id);
+                        Work::Rule(v, account)
+                    })?;
+                let changed = corporate::change_member_role(
+                    conn,
+                    corporate_member_id,
+                    client,
+                    target.role,
+                    to,
+                    actor_id,
+                    now,
+                )
+                .await?;
+                if !changed {
+                    // Tidak mungkin di bawah kunci tabel (baris sudah diperiksa); batalkan seluruhnya.
+                    return Err(Work::Db);
+                }
+                let reason = match to {
+                    CorporateMemberRole::SuperAdmin => corporate::RoleChangeReason::Promoted,
+                    CorporateMemberRole::Hr if target.account_id == actor_id => {
+                        corporate::RoleChangeReason::Resigned
+                    }
+                    CorporateMemberRole::Hr => corporate::RoleChangeReason::Demoted,
+                };
+                corporate::record_role_event(
+                    conn,
+                    corporate_member_id,
+                    target.account_id,
+                    client,
+                    Some(target.role),
+                    to,
+                    reason,
+                    actor_id,
+                    now,
+                )
+                .await?;
+                let e11 = event(
+                    EventCode::E11,
+                    ROLE_CHANGED_ACTION,
+                    &tx_scope,
+                    target.account_id,
+                    Outcome::success(),
+                    &tx_ctx,
+                )?
+                .change(FieldChange::new(
+                    "member_role",
+                    Some(role_value(target.role)?),
+                    Some(role_value(to)?),
+                ));
+                Ok(((), vec![e11]))
+            })
+        })
+        .await;
+        match result {
+            Ok(()) => Ok(HrRoleChanged {
+                corporate_member_id,
+                role: to,
+            }),
+            Err(AuditedTxError::Work(Work::Rule(v, target_account))) => {
+                if v != HrRuleViolation::TargetNotFound {
+                    // Sasaran tidak dikenal (nil) dicatat dengan objek akun pemanggil.
+                    let object = if target_account.is_nil() {
+                        actor_id
+                    } else {
+                        target_account
+                    };
+                    self.record_failed_as(
+                        EventCode::E11,
+                        scope,
+                        &ctx,
+                        ROLE_CHANGED_ACTION,
+                        v.reason_code(),
+                        object,
+                    )
+                    .await;
+                }
+                Err(IdentityError::from(v))
+            }
+            Err(
+                AuditedTxError::Work(Work::Db | Work::EmailInUse) | AuditedTxError::Database { .. },
+            ) => Err(IdentityError::Database),
             Err(AuditedTxError::Work(Work::Audit) | AuditedTxError::Audit(_)) => {
                 Err(IdentityError::Audit)
             }
@@ -730,9 +919,23 @@ impl CorporateHrAccounts {
         reason: &str,
         object_account: Uuid,
     ) {
+        self.record_failed_as(EventCode::E10, scope, ctx, action, reason, object_account)
+            .await;
+    }
+
+    /// Seperti [`Self::record_failed`] dengan kode event pilihan (E-11 untuk perubahan peran).
+    async fn record_failed_as(
+        &self,
+        ev_code: EventCode,
+        scope: &CorporateScope,
+        ctx: &AuditContext,
+        action: &str,
+        reason: &str,
+        object_account: Uuid,
+    ) {
         let Ok(ev) = code(reason).and_then(|reason| {
             event(
-                EventCode::E10,
+                ev_code,
                 action,
                 scope,
                 object_account,

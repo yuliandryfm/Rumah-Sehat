@@ -636,7 +636,7 @@ describe("kerangka, Tim HR, rute, dan aksesibilitas", () => {
   });
 
   test("Tim HR: tautan sekunder ke halaman rekan hanya bila ada permintaan (termasuk yang sudah Anda konfirmasi)", async () => {
-    const hr = { daftar: () => Promise.resolve({ ok: true as const, data: [] }), nonaktifkan: () => Promise.resolve(galatHr(500, {})), undang: () => Promise.resolve(galatHr(500, {})) };
+    const hr = { daftar: () => Promise.resolve({ ok: true as const, data: [] }), nonaktifkan: () => Promise.resolve(galatHr(500, {})), undang: () => Promise.resolve(galatHr(500, {})), ubahPeran: () => Promise.resolve(galatHr(500, {})) };
     const k = klien({}, { ...KOSONG, confirmed_by_me: [rekan({ request_id: ID_C, status: "approved" })] });
     render(<KelolaHr csrfToken="t" klien={hr} klienPemulihan={k} />);
     expect((await peranTuntas("link", { name: "Permintaan pemulihan rekan" })).getAttribute("href")).toBe(JALUR_PEMULIHAN);

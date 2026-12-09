@@ -276,6 +276,10 @@ h1, h2, h3 { font-family: var(--f-heading); }
 .kp-lebar { max-width: 760px; }
 .kp-panel { background: var(--c-bg-surface); border-radius: var(--r-panel); box-shadow: var(--e1); padding: var(--s5) var(--s6); display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 .kp-panel > h2 { font-family: var(--f-heading); font-size: var(--t-title-size); line-height: var(--t-title-line); font-weight: 700; margin: 0; }
+.kp-panel__kepala { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); } /* CR-054 P2: judul panel + aksi */
+.kp-panel__kepala > h2 { font-family: var(--f-heading); font-size: var(--t-title-size); line-height: var(--t-title-line); font-weight: 700; margin: 0; }
+.kp-form-kontak { max-width: none; box-shadow: none; border: 1px solid var(--c-kp-garis); } /* formulir sebaris di dalam panel */
+.kp-form-kontak h3 { margin: 0; font-size: var(--t-body-size); font-weight: 700; }
 .kp-panel p { margin: 0; }
 /* DG §8: daftar/ringkasan + panel berdampingan di >= 1280 px; di bawahnya panel di bawah. */
 .kp-dua-kolom { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s6); align-items: start; }
@@ -481,6 +485,16 @@ h1, h2, h3 { font-family: var(--f-heading); }
 .kp-konfirmasi { padding: var(--s5); background: var(--c-bg-surface); border-radius: var(--r-panel); box-shadow: var(--e1); display: flex; flex-direction: column; gap: var(--s3); max-width: var(--form-max-width); }
 .kp-konfirmasi:focus { outline: none; box-shadow: var(--e1), var(--focus-ring); }
 .kp-konfirmasi h2 { margin: 0; font-size: var(--t-title-size); line-height: var(--t-title-line); font-weight: 700; }
+.kp-aksi-hr { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); } /* CR-054 P2: aksi peran + nonaktifkan per baris Tim HR */
+.kp-hr-nama { overflow-wrap: anywhere; min-width: 9rem; } /* CR-054 P2: nama + email satu sel; email panjang patah di ponsel */
+.kp-hr-catatan { display: block; min-width: 9rem; } /* CR-054 P2: alasan tanpa tombol Mundur (Super Admin satu-satunya) */
+.kp-hr-catatan .rs-dt__utama { font-weight: var(--t-body-weight); }
+.kp-hr-lencana-ponsel { display: none; }
+@media (max-width: 599px) {
+  /* CR-054 P2: Tim HR di ponsel dua kolom (nama + lencana, Aksi); kolom Peran dan Status hanya di layar lebar. */
+  .kp-hr-kolom-lebar { display: none; }
+  .kp-hr-lencana-ponsel { display: flex; flex-wrap: wrap; gap: var(--s1); margin-top: var(--s2); }
+}
 
 /* Status verifikasi dan dokumen perusahaan (F1-T103, K01 layar 7-8). */
 .kp-dokumen h3 { font-size: var(--t-subtitle-size); line-height: var(--t-subtitle-line); margin: 0; }

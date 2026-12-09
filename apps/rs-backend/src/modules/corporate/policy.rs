@@ -100,6 +100,12 @@ pub(super) fn hr_company_profile() -> Policy {
     Policy::corporate_hr_any_verification_state()
 }
 
+/// Ubah alamat/telepon kantor (`PATCH /v1/corporate/company-profile/contact`, CR-054 paket 2, Q4): Super Admin HR
+/// perusahaan **Aktif** (HR biasa dan perusahaan belum Aktif `403`, Nonaktif `401`).
+pub(super) fn hr_company_contact() -> Policy {
+    Policy::corporate_super_admin()
+}
+
 /// Ringkasan Beranda (`GET /v1/corporate/home-summary`, KEPUTUSAN-1439): HR perusahaan **Aktif** (perusahaan Menunggu
 /// verifikasi atau Ditolak `403`, Nonaktif `401`).
 pub(super) fn hr_home() -> Policy {

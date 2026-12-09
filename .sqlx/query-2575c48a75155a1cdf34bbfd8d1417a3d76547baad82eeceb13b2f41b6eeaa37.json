@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.id AS corporate_member_id, m.corporate_client_id, c.status AS client_status FROM app.corporate_member m JOIN app.corporate_client c ON c.id = m.corporate_client_id WHERE m.account_id = $1 AND m.deleted_at IS NULL AND c.deleted_at IS NULL",
+  "query": "SELECT m.id AS corporate_member_id, m.corporate_client_id, c.status AS client_status, m.member_role FROM app.corporate_member m JOIN app.corporate_client c ON c.id = m.corporate_client_id WHERE m.account_id = $1 AND m.deleted_at IS NULL AND c.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "status"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "member_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_member",
+            "name": "member_role"
+          }
+        }
       }
     ],
     "parameters": {
@@ -45,8 +56,9 @@
     "nullable": [
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "33ef1d12d4745e9e340dbc677c5a3ae91e9d14a439255666881c6081b40c56c2"
+  "hash": "2575c48a75155a1cdf34bbfd8d1417a3d76547baad82eeceb13b2f41b6eeaa37"
 }

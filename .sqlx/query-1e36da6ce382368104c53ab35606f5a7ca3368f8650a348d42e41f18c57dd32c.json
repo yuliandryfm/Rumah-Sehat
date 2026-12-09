@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_member (id, account_id, corporate_client_id, job_title, member_role) VALUES ($1, $2, $3, 'HR Uji', 'super_admin')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1e36da6ce382368104c53ab35606f5a7ca3368f8650a348d42e41f18c57dd32c"
+}

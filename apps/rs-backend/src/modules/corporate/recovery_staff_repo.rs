@@ -326,15 +326,20 @@ pub(super) async fn insert_verification(
     Ok(())
 }
 
-/// Apakah nomor kantor perusahaan dikoreksi sejak `since` (baris koreksi dengan `previous_office_phone`, KEPUTUSAN-918).
+/// Apakah nomor kantor perusahaan diubah sejak `since`: lewat koreksi pengajuan ulang (`corporate_client_correction`,
+/// KEPUTUSAN-918) atau langsung oleh Super Admin HR (`corporate_client_contact_change`, CR-054 P2), masing-masing baris
+/// dengan `previous_office_phone`.
 pub(super) async fn office_phone_changed_since(
     conn: &mut PgConnection,
     client_id: Uuid,
     since: OffsetDateTime,
 ) -> Result<bool, RepoError> {
     let n = sqlx::query_scalar!(
-        "SELECT count(*) AS \"n!\" FROM app.corporate_client_correction \
-          WHERE corporate_client_id = $1 AND previous_office_phone IS NOT NULL AND created_at > $2",
+        "SELECT (SELECT count(*) FROM app.corporate_client_correction \
+                  WHERE corporate_client_id = $1 AND previous_office_phone IS NOT NULL AND created_at > $2) \
+              + (SELECT count(*) FROM app.corporate_client_contact_change \
+                  WHERE corporate_client_id = $1 AND previous_office_phone IS NOT NULL AND created_at > $2) \
+              AS \"n!\"",
         client_id,
         since,
     )

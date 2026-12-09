@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.corporate_member SET member_role = $4, updated_at = $6, updated_by = $5 WHERE id = $1 AND corporate_client_id = $2 AND member_role = $3 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8bdd87612856eb1ed00666e10a4cd4ac792200c5c75ebc26a77e1f84ffc85706"
+}

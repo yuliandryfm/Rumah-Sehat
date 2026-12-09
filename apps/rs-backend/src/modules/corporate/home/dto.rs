@@ -40,12 +40,33 @@ pub(super) struct CorporateMeCompanyDto {
     status: CorporateCompanyStatusDto,
 }
 
+/// Peran HR pemanggil di perusahaan (CR-054 P2, adendum ADR-028 2026-12-08).
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CorporateMeRoleDto {
+    /// HR biasa.
+    Hr,
+    /// Super Admin HR (kelola tim HR, ubah alamat/telepon kantor).
+    SuperAdmin,
+}
+
+impl From<authz::CorporateMemberRole> for CorporateMeRoleDto {
+    fn from(r: authz::CorporateMemberRole) -> Self {
+        match r {
+            authz::CorporateMemberRole::Hr => Self::Hr,
+            authz::CorporateMemberRole::SuperAdmin => Self::SuperAdmin,
+        }
+    }
+}
+
 /// HR pemanggil untuk identitas di kepala halaman.
 #[derive(Serialize, ToSchema)]
 pub(super) struct CorporateMeHrDto {
     /// Nama HR; kosong bila belum diisi (HR undangan).
     #[schema(example = "Rina Kartika")]
     full_name: Option<String>,
+    /// Peran HR pemanggil (menentukan aksi yang ditampilkan; server tetap menegakkan kebijakan).
+    member_role: CorporateMeRoleDto,
 }
 
 impl fmt::Debug for CorporateMeHrDto {
@@ -71,6 +92,7 @@ impl From<ShellView> for CorporateMeDto {
             },
             hr: CorporateMeHrDto {
                 full_name: v.hr_full_name.map(foundation::Sensitive::into_inner),
+                member_role: v.member_role.into(),
             },
         }
     }
