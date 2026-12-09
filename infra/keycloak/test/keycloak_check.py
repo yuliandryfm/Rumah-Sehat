@@ -33,6 +33,7 @@ Nilai rahasia tidak pernah dicetak.
 import difflib
 import email
 import email.header
+import hashlib
 import html
 import base64
 import json
@@ -969,6 +970,82 @@ def url_luar(teks):
     return ketemu
 
 
+def rantai_tema(tema):
+    """Tema login dan induk-induknya yang ada di repo (urutan pencarian sumber daya Keycloak)."""
+    hasil = []
+    while tema and tema not in hasil:
+        p = os.path.join(RAIZ, "infra", "keycloak", "themes", tema, "login", "theme.properties")
+        if not os.path.isfile(p):
+            break
+        hasil.append(tema)
+        with open(p, encoding="utf-8") as fh:
+            m = re.search(r"^\s*parent\s*=\s*(\S+)\s*$", fh.read(), flags=re.M)
+        tema = m.group(1) if m else None
+    return hasil
+
+
+def sumber_tema(tema, rel):
+    for t in rantai_tema(tema):
+        p = os.path.join(RAIZ, "infra", "keycloak", "themes", t, "login", "resources", *rel.split("/"))
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+# Aset tema repo yang wajib dirujuk ber-versi di halaman login per realm (selain yang ditemukan dari halaman).
+ASET_BERVERSI_WAJIB = {
+    "pasien": {"css/tokens.css", "css/ruang-sehat.css"},
+    "admin": {"css/tokens.css", "css/ruang-sehat.css", "css/backoffice.css", "js/rsKodeAngka.js", "img/logo.svg",
+              "fonts/InstrumentSans-wght.woff2"},
+    "korporat": {"css/tokens.css", "css/ruang-sehat.css", "css/korporat.css", "js/rsPasswordPressed.js", "js/rsKodeKotak.js",
+                 "img/logo-putih.svg", "img/tim-hr.webp", "fonts/Alata-400.woff2", "fonts/InstrumentSans-wght.woff2"},
+}
+
+
+def cek_versi_aset(realm, halaman):
+    """Penanda versi aset tema (kejadian demo 2026-12-09): segmen /resources/<versi>/ diturunkan dari versi Keycloak,
+    bukan isi tema, dan sumber daya di-cache 30 hari. Setiap aset tema repo yang dirujuk halaman login (stylesheet,
+    skrip, gambar) dan url() di CSS-nya wajib membawa ?v=<10 heksadesimal SHA-256 isi berkas repo>; URL itu tersaji 200
+    dengan isi persis berkas repo (Keycloak mengabaikan query), dengan Cache-Control sama dengan URL tanpa query (cache
+    tidak dilonggarkan). Aset bawaan Keycloak tanpa query. Pemeriksaan statis: web/scripts/keycloak-versi-aset.test.ts."""
+    tema = TEMA_LOGIN[realm]
+    antre = [urllib.parse.urljoin(BASE + "/", k.unescape(m.group(1)))
+             for m in re.finditer(r'<(?:link|script|img)\b[^>]*?\b(?:href|src)="([^"]+)"', halaman)]
+    dilihat, berversi = set(), set()
+    while antre:
+        a_abs = antre.pop(0)
+        if a_abs in dilihat:
+            continue
+        dilihat.add(a_abs)
+        sp = urllib.parse.urlsplit(a_abs)
+        m = re.match(r"^/resources/[0-9a-z]{5}/login/([A-Za-z0-9_-]+)/(.+)$", sp.path)
+        if sp.netloc != HOST_BASE or not m:
+            continue
+        rel = m.group(2)
+        sumber = sumber_tema(m.group(1), rel)
+        if sumber is None:
+            periksa(sp.query == "", f"[{realm}] aset bawaan Keycloak {rel} tanpa penanda versi", sp.query)
+            continue
+        with open(sumber, "rb") as fh:
+            isi_repo = fh.read()
+        harapan = hashlib.sha256(isi_repo).hexdigest()[:10]
+        periksa(m.group(1) == tema and sp.query == f"v={harapan}",
+                f"[{realm}] {rel} dirujuk dari tema {tema} dengan penanda versi isi berkas (?v={harapan})", f"{m.group(1)} ?{sp.query}")
+        st, hd, isi = k.ambil_mentah(a_abs)
+        periksa(st == 200 and isi == isi_repo, f"[{realm}] {rel}?v= tersaji 200 dengan isi sama dengan berkas repo", f"HTTP {st}")
+        st0, hd0, _ = k.ambil_mentah(urllib.parse.urlunsplit(sp._replace(query="")))
+        cc, cc0 = hd.get("Cache-Control"), hd0.get("Cache-Control")
+        periksa(st0 == 200 and cc and cc == cc0,
+                f"[{realm}] {rel}: Cache-Control URL ber-versi sama dengan tanpa versi (tidak dilonggarkan)", f"{cc} / {cc0}")
+        berversi.add(rel)
+        if rel.endswith(".css"):
+            for u in re.findall(r"url\(\s*['\"]?([^'\")]+)", isi.decode("utf-8", "replace")):
+                if not u.startswith("data:"):
+                    antre.append(urllib.parse.urljoin(a_abs, u))
+    kurang = sorted(ASET_BERVERSI_WAJIB[realm] - berversi)
+    periksa(not kurang, f"[{realm}] aset tema utama dirujuk ber-versi dari halaman login", ", ".join(kurang))
+
+
 def cek_tema(realm):
     tema = TEMA_LOGIN[realm]
     print(f"== [{realm}] tema login {tema} (F1-T35, CR-044)")
@@ -1023,18 +1100,22 @@ def cek_tema(realm):
         periksa(ra.status == 200, f"[{realm}] aset {nama} dapat diambil dari Keycloak", f"HTTP {ra.status}")
         l2 = url_luar(ra.body)
         periksa(not l2, f"[{realm}] aset {nama} tanpa URL ke domain luar", "; ".join(l2[:5]))
-        if a_abs.endswith(".css"):
+        if urllib.parse.urlsplit(a_abs).path.endswith(".css"):
             for u in re.findall(r"url\(\s*['\"]?([^'\")]+)", ra.body):
                 if not u.startswith("data:"):
                     uabs = urllib.parse.urljoin(a_abs, u)
                     periksa(urllib.parse.urlsplit(uabs).netloc == HOST_BASE, f"[{realm}] url() di {nama} menuju Keycloak sendiri", uabs)
     # Token desain: tokens.css yang disajikan = web/packages/ui/src/tokens.css.
-    css_tema = [a for a in aset if a.endswith("/css/tokens.css")]
+    css_tema = [a for a in aset if urllib.parse.urlsplit(a).path.endswith("/css/tokens.css")]
     if periksa(len(css_tema) == 1, f"[{realm}] tokens.css dimuat halaman login"):
         sajian = k.request("GET", urllib.parse.urljoin(BASE + "/", css_tema[0])).body
         with open(os.path.join(RAIZ, "web", "packages", "ui", "src", "tokens.css"), encoding="utf-8") as fh:
             sumber = fh.read()
         periksa(sajian == sumber, f"[{realm}] tokens.css tema identik dengan web/packages/ui/src/tokens.css (token desain)")
+    # HTML halaman login tidak di-cache: URL aset ber-versi yang baru sampai ke peramban pada muat ulang berikutnya.
+    periksa("no-store" in (r.headers.get("Cache-Control") or ""), f"[{realm}] HTML halaman login tidak di-cache (no-store)",
+            str(r.headers.get("Cache-Control")))
+    cek_versi_aset(realm, halaman)
     if realm == "korporat":
         cek_tema_korporat(realm, halaman)
     if realm == "admin":
@@ -1145,11 +1226,11 @@ def cek_tema_korporat(realm, halaman):
         rg = k.request("GET", urllib.parse.urljoin(BASE + "/", g))
         periksa(urllib.parse.urlsplit(urllib.parse.urljoin(BASE + "/", g)).netloc == HOST_BASE and rg.status == 200,
                 f"[{realm}] gambar {g.rsplit('/', 1)[-1]} disajikan Keycloak sendiri", f"HTTP {rg.status}")
-    css = [k.unescape(m.group(1)) for m in re.finditer(r'href="([^"]*/css/korporat\.css)"', halaman)]
+    css = [k.unescape(m.group(1)) for m in re.finditer(r'href="([^"]*/css/korporat\.css(?:\?v=[0-9a-f]{10})?)"', halaman)]
     if periksa(len(css) == 1, f"[{realm}] korporat.css dimuat"):
         css_url = urllib.parse.urljoin(BASE + "/", css[0])
         isi_css = k.request("GET", css_url).body
-        fonts = re.findall(r'url\(\s*["\']?(\.\./fonts/[^"\')]+)', isi_css)
+        fonts = re.findall(r'url\(\s*["\']?(\.\./fonts/[^"\')?]+)', isi_css)
         periksa(sorted(fonts) == ["../fonts/Alata-400.woff2", "../fonts/InstrumentSans-wght.woff2"],
                 f"[{realm}] font Instrument Sans dan Alata hanya dari ../fonts (lokal)", str(fonts))
         for ft in fonts:
@@ -1226,16 +1307,16 @@ def cek_tema_admin(realm, halaman):
     periksa(any(i == "kc-forgot-password" and "reset-credentials" in (h or "") for i, h in p.links),
             f"[{realm}] 'Lupa password?' menuju alur reset credentials Keycloak")
     gambar = sorted({k.unescape(m.group(1)) for m in re.finditer(r'<img\b[^>]*?\bsrc="([^"]+)"', halaman)})
-    periksa(len(gambar) == 1 and gambar[0].endswith("/img/logo.svg"), f"[{realm}] logo sebagai gambar lokal", str(gambar))
+    periksa(len(gambar) == 1 and urllib.parse.urlsplit(gambar[0]).path.endswith("/img/logo.svg"), f"[{realm}] logo sebagai gambar lokal", str(gambar))
     for g_ in gambar:
         rg = k.request("GET", urllib.parse.urljoin(BASE + "/", g_))
         periksa(urllib.parse.urlsplit(urllib.parse.urljoin(BASE + "/", g_)).netloc == HOST_BASE and rg.status == 200,
                 f"[{realm}] gambar {g_.rsplit('/', 1)[-1]} disajikan Keycloak sendiri", f"HTTP {rg.status}")
-    css = [k.unescape(m.group(1)) for m in re.finditer(r'href="([^"]*/css/backoffice\.css)"', halaman)]
+    css = [k.unescape(m.group(1)) for m in re.finditer(r'href="([^"]*/css/backoffice\.css(?:\?v=[0-9a-f]{10})?)"', halaman)]
     if periksa(len(css) == 1, f"[{realm}] backoffice.css dimuat"):
         css_url = urllib.parse.urljoin(BASE + "/", css[0])
         isi_css = k.request("GET", css_url).body
-        fonts = re.findall(r'url\(\s*["\']?(\.\./fonts/[^"\')]+)', isi_css)
+        fonts = re.findall(r'url\(\s*["\']?(\.\./fonts/[^"\')?]+)', isi_css)
         periksa(fonts == ["../fonts/InstrumentSans-wght.woff2"], f"[{realm}] font Instrument Sans hanya dari ../fonts (lokal)", str(fonts))
         for ft in fonts:
             rf = k.request("GET", urllib.parse.urljoin(css_url, ft))
@@ -1244,7 +1325,7 @@ def cek_tema_admin(realm, halaman):
                 f"[{realm}] backoffice.css tanpa @import atau URL luar")
         periksa("var(--bo4h-wm-gelap)" in isi_css and "var(--bo4h-pendar)" in isi_css and "var(--bo4h-pendar-daun)" in isi_css,
                 f"[{realm}] pendar dan watermark memakai token yang diperiksa kontras.mjs (P1, P2, P4)")
-    tok = [k.unescape(m.group(1)) for m in re.finditer(r'href="([^"]*/css/tokens\.css)"', halaman)]
+    tok = [k.unescape(m.group(1)) for m in re.finditer(r'href="([^"]*/css/tokens\.css(?:\?v=[0-9a-f]{10})?)"', halaman)]
     if periksa(len(tok) == 1, f"[{realm}] tokens.css untuk pemeriksaan kontras"):
         cek_kontras_admin(realm, k.request("GET", urllib.parse.urljoin(BASE + "/", tok[0])).body)
 

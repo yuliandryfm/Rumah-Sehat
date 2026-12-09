@@ -35,7 +35,13 @@
 <#macro rsMerek terang>
   <div class="rs-merek">
     <div class="rs-merek__nama">
-      <img class="rs-merek__logo" src="${url.resourcesPath}/img/<#if terang>logo-putih<#else>logo</#if>.svg" alt="" width="32" height="32">
+      <#-- Path gambar ditulis utuh per cabang (bukan potongan bersyarat) supaya penanda versi ?v= dapat diperiksa
+           web/scripts/keycloak-versi-aset.mjs. -->
+      <#if terang>
+      <img class="rs-merek__logo" src="${url.resourcesPath}/img/logo-putih.svg?v=ec959b9898" alt="" width="32" height="32">
+      <#else>
+      <img class="rs-merek__logo" src="${url.resourcesPath}/img/logo.svg?v=ef46de2b41" alt="" width="32" height="32">
+      </#if>
       <span id="kc-header-wrapper" class="rs-merek__teks">${msg("rsNamaMerek")}</span>
     </div>
     <span class="rs-lencana" role="status"><span class="rs-lencana__titik" aria-hidden="true"></span><span>${msg("rsBadgePortal")}</span></span>

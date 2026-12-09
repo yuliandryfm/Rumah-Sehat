@@ -1416,6 +1416,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-606 | CR-054 P2: penolakan 3134 lewat penonaktifan tidak terjangkau dari API (pelaku harus Super Admin aktif yang bukan dirinya); hanya teruji unit test. Penonaktifan akun Super Admin lewat jalur lain (Back Office/Keycloak) tidak memakai `lock_members` sehingga perusahaan bisa tanpa Super Admin; perlu jalur pemulihan (Bagian B) | Agent CR-054 P2 + review keamanan | Terbuka |
 | TD-607 | CR-054 P2: Super Admin dapat mengubah telepon kantor berulang sehingga jalur J3 pemulihan akses pendaftar terus terblokir 30 hari (penolakan layanan, bukan eskalasi; tercatat E-10). `corporate_client_contact_change.created_by` hanya FK ke `account` (pola sama dengan `corporate_client_correction`) | Review keamanan + DBA | Terbuka |
 | TD-608 | CR-054 P2: tanya pemilik apakah J3 boleh memakai nomor kantor yang diubah Super Admin tanpa pemeriksaan Verifikator sesudah lewat 30 hari; Prettier memperingatkan `lib/hr/model.ts`, `korporat.css`, `korporat-cr021.spec.ts` (tidak diperiksa verify) | Agent CR-054 P2 | Terbuka |
+| TD-609 | Penanda versi aset Keycloak: `sumber_tema` di keycloak_check.py tidak menolak `..` pada path URL (kode test, tanpa dampak); `rsFotoPanel` tidak diperbaiki otomatis oleh `--perbarui` (tetap dipindai) | Review kode + keamanan | Terbuka |
 
 _Belum ada._
 

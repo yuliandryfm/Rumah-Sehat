@@ -17,9 +17,10 @@
         <p class="rs-panel-form__bantuan">${msg("rsFormBantuan")}</p>
     <#elseif section = "rsBenefits">
         <ul class="rs-manfaat">
-            <#list [["manfaat-katalog", "rsManfaat1"], ["manfaat-peserta", "rsManfaat2"], ["manfaat-privasi", "rsManfaat3"]] as m>
+            <#-- Path ikon utuh (dengan penanda versi ?v=, web/scripts/keycloak-versi-aset.mjs) di daftar ini. -->
+            <#list [["img/manfaat-katalog.svg?v=a068c0e57a", "rsManfaat1"], ["img/manfaat-peserta.svg?v=55beebe34b", "rsManfaat2"], ["img/manfaat-privasi.svg?v=4651a148c7", "rsManfaat3"]] as m>
             <li class="rs-manfaat__butir">
-                <span class="rs-manfaat__ubin"><img src="${url.resourcesPath}/img/${m[0]}.svg" alt="" width="20" height="20"></span>
+                <span class="rs-manfaat__ubin"><img src="${url.resourcesPath}/${m[0]}" alt="" width="20" height="20"></span>
                 <span>${msg(m[1])}</span>
             </li>
             </#list>

@@ -104,7 +104,7 @@ describe("tema korporat: markup isian kode berkotak (rs-kode.ftl)", () => {
   });
 
   test("skrip dimuat dari origin Keycloak lewat theme.properties, tanpa jaringan atau HTML dinamis", () => {
-    expect(nilaiProperti(properti, "scripts")).toEqual(["js/rsPasswordPressed.js js/rsKodeKotak.js"]);
+    expect(nilaiProperti(properti, "scripts").map((v) => v.replace(/\?v=[0-9a-f]+/g, ""))).toEqual(["js/rsPasswordPressed.js js/rsKodeKotak.js"]);
     expect(skrip).not.toMatch(/https?:\/\/|fetch\(|XMLHttpRequest|innerHTML|eval\(|new Function|localStorage|sessionStorage|console\./);
   });
 

@@ -15,6 +15,8 @@ const tema = join(akar, "infra", "keycloak", "themes", "ruang-sehat-admin", "log
 const baca = (...p: string[]): string => readFileSync(join(...p), "utf8");
 const tanpaKomentar = (ftl: string): string => ftl.replace(/<#--[\s\S]*?-->/g, "");
 const sha = (...p: string[]): string => createHash("sha256").update(readFileSync(join(...p))).digest("hex");
+/** Buang penanda versi ?v= (nilainya dijaga keycloak-versi-aset.test.ts). */
+const tanpaVersi = (s: string | undefined): string | undefined => s?.replace(/\?v=[0-9a-f]+/g, "");
 
 const properti = baca(tema, "theme.properties");
 const template = tanpaKomentar(baca(tema, "template.ftl"));
@@ -61,7 +63,7 @@ describe("tema ruang-sehat-admin: realm dan pewarisan", () => {
     expect(nilai(properti, "parent")).toBe("ruang-sehat");
     expect(nilai(properti, "locales")).toBe("id");
     expect(nilai(properti, "darkMode")).toBe("false");
-    expect(nilai(properti, "styles")).toBe("css/styles.css css/tokens.css css/ruang-sehat.css css/backoffice.css");
+    expect(tanpaVersi(nilai(properti, "styles"))).toBe("css/styles.css css/tokens.css css/ruang-sehat.css css/backoffice.css");
   });
 
   test("TD-592: tokens.css tema induk identik dengan web/packages/ui/src/tokens.css", () => {
@@ -94,14 +96,14 @@ describe("tema ruang-sehat-admin: CSP dan skrip", () => {
   });
 
   test("satu berkas skrip dari origin Keycloak, tanpa jaringan atau HTML dinamis", () => {
-    expect(nilai(properti, "scripts")).toBe("js/rsKodeAngka.js");
+    expect(tanpaVersi(nilai(properti, "scripts"))).toBe("js/rsKodeAngka.js");
     expect(skrip).not.toMatch(/https?:\/\/|fetch\(|XMLHttpRequest|innerHTML|eval\(|new Function|localStorage|sessionStorage|console\./);
   });
 
   test("CSS tanpa @import dan tanpa URL luar; font hanya dari ../fonts", () => {
     expect(css).not.toContain("@import");
     expect(css.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, "")).not.toMatch(/https?:/);
-    expect([...css.matchAll(/url\(\s*["']?(\.\.\/fonts\/[^"')]+)/g)].map((m) => m[1])).toEqual(["../fonts/InstrumentSans-wght.woff2"]);
+    expect([...css.matchAll(/url\(\s*["']?(\.\.\/fonts\/[^"')?]+)/g)].map((m) => m[1])).toEqual(["../fonts/InstrumentSans-wght.woff2"]);
   });
 
   test("setiap token warna yang dipakai CSS ada di tokens.css (tanpa nilai warna baru di tema)", () => {

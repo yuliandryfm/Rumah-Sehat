@@ -59,6 +59,15 @@ def request(method, url, data=None, headers=None, form=None, timeout=30):
         return Response(e.code, e.headers, e.read().decode("utf-8", "replace"))
 
 
+def ambil_mentah(url, timeout=30):
+    """GET tanpa mengikuti pengalihan; (status, header, isi bytes) untuk membandingkan berkas biner (font, gambar)."""
+    try:
+        r = _OPENER.open(urllib.request.Request(url, method="GET"), timeout=timeout)
+        return r.status, r.headers, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read()
+
+
 class Browser:
     """Sesi browser sederhana: cookie per path, tanpa mengikuti redirect otomatis."""
 
