@@ -44,6 +44,33 @@ SELECT pg_temp.uji_nol('A22 hak pekerja privasi rekening hanya kolom anonymize (
         SELECT format('kolom tanpa hak privasi: %s', c) FROM unnest(ARRAY['account_holder_name', 'anonymized_at', 'updated_at', 'updated_by']) c
          WHERE NOT has_column_privilege('rs_privacy_worker', 'app.partner_bank_account', c, 'UPDATE')));
 
+SELECT pg_temp.uji_nol('A22 payment_method_fee (CR-057 Paket 1C, DD A6.4): komentar kelas, index persis, hak persis, trigger berlaku-mulai',
+  ARRAY(SELECT x FROM (
+    SELECT format('komentar: %s', coalesce(obj_description('app.payment_method_fee'::regclass, 'pg_class'), '<tidak ada>')) AS x
+     WHERE obj_description('app.payment_method_fee'::regclass, 'pg_class') IS DISTINCT FROM 'class:M module:pembayaran'
+    UNION ALL
+    SELECT pg_temp.uji_indeks('app.payment_method_fee', ARRAY[
+      'CREATE UNIQUE INDEX pk_payment_method_fee ON app.payment_method_fee USING btree (id)',
+      'CREATE UNIQUE INDEX uqp_payment_method_fee_segment_method_code_effective_from ON app.payment_method_fee USING btree (segment, method_code, effective_from) WHERE (deleted_at IS NULL)'])
+    UNION ALL
+    SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
+      FROM (SELECT string_agg(CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ':' || g.privilege_type,
+                              ',' ORDER BY (CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ':' || g.privilege_type) COLLATE "C") AS k
+              FROM pg_class c, aclexplode(c.relacl) g
+             WHERE c.oid = 'app.payment_method_fee'::regclass AND g.grantee <> c.relowner) a
+     WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE,rs_privacy_worker:SELECT'
+    UNION ALL
+    SELECT format('trigger: %s', coalesce(string_agg(tgname::text || CASE WHEN tgenabled <> 'O' THEN ':NONAKTIF' ELSE '' END, ',' ORDER BY tgname), '<tanpa trigger>'))
+      FROM pg_trigger WHERE tgrelid = 'app.payment_method_fee'::regclass AND NOT tgisinternal
+    HAVING coalesce(string_agg(tgname::text || CASE WHEN tgenabled <> 'O' THEN ':NONAKTIF' ELSE '' END, ',' ORDER BY tgname), '')
+           IS DISTINCT FROM 'tg_payment_method_fee_effective_lock,tg_payment_method_fee_no_backdate'
+    UNION ALL
+    SELECT 'kolom segment punya nilai bawaan (penyisipan tanpa segmen harus ditolak)'
+      FROM pg_attribute WHERE attrelid = 'app.payment_method_fee'::regclass AND attname = 'segment' AND atthasdef
+    UNION ALL
+    SELECT 'tabel tarif berisi nilai awal (tarif [TIDAK DIKETAHUI] sampai PT-36)' WHERE EXISTS (SELECT 1 FROM app.payment_method_fee)
+  ) t));
+
 -- 2. Perilaku. Semua di-ROLLBACK.
 BEGIN;
 SET LOCAL ROLE rs_migration;
@@ -241,6 +268,55 @@ SELECT pg_temp.uji_tolak('A22 NEG perlakuan biaya di luar daftar (tidak ada "nol
   '23514', 'ck_corp_fee_tax_treatment_tax_treatment');
 SELECT pg_temp.uji_tolak('A22 NEG DELETE profil pajak untuk rs_api (Master, ADR-003)', 'rs_api',
   'DELETE FROM app.partner_tax_profile', '42501', 'permission denied for table partner_tax_profile');
+-- Tarif biaya layanan pembayaran (CR-057 Paket 1C, US-1927, DD A6.4).
+SELECT pg_temp.uji_tolak(format('A22 NEG tarif metode: %s', v.label), 'rs_api',
+  format($q$INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, fixed_idr, percent_bp,
+            charged_to, effective_from) VALUES ('00000000-0000-7000-8000-0000000a2ab1', %s, now())$q$, v.isi),
+  '23514', v.ck)
+  FROM (VALUES
+    ('QRIS korporat dibebankan ke pembayar (US-1927 AC2) [SRC-24]', $v$'corporate', 'QRIS', 'QRIS', 'percent', NULL, 70, 'payer'$v$, 'ck_payment_method_fee_qris_charged_to'),
+    ('QRIS pasien dibebankan ke pasien [SRC-24]', $v$'patient', 'QRIS', 'QRIS', 'percent', NULL, 70, 'patient'$v$, 'ck_payment_method_fee_qris_charged_to'),
+    ('korporat non-QRIS dipotong dari bagian klinik (ADR-036 butir 5)', $v$'corporate', 'CREDIT_CARD', 'Kartu', 'fixed', 1, NULL, 'partner_share'$v$, 'ck_payment_method_fee_corporate_non_qris'),
+    ('korporat dibebankan ke pasien', $v$'corporate', 'CREDIT_CARD', 'Kartu', 'fixed', 1, NULL, 'patient'$v$, 'ck_payment_method_fee_corporate_non_qris'),
+    ('pasien dibebankan ke pembayar korporat', $v$'patient', 'CREDIT_CARD', 'Kartu', 'fixed', 1, NULL, 'payer'$v$, 'ck_payment_method_fee_segment_charged_to'),
+    ('korporat metode di luar VA/QRIS/kartu ([USER] P3)', $v$'corporate', 'OVO', 'OVO', 'none', NULL, NULL, 'payer'$v$, 'ck_payment_method_fee_corporate_method'),
+    ('kode metode huruf kecil', $v$'patient', 'qris', 'QRIS', 'none', NULL, NULL, 'partner_share'$v$, 'ck_payment_method_fee_method_code'),
+    ('segmen di luar daftar', $v$'b2c', 'CREDIT_CARD', 'Kartu', 'none', NULL, NULL, 'patient'$v$, 'ck_payment_method_fee_segment'),
+    ('jenis tarif persen tanpa persen', $v$'corporate', 'CREDIT_CARD', 'Kartu', 'percent', NULL, NULL, 'payer'$v$, 'ck_payment_method_fee_components'),
+    ('tanpa biaya tetapi berkomponen nol', $v$'corporate', 'CREDIT_CARD', 'Kartu', 'none', 0, NULL, 'payer'$v$, 'ck_payment_method_fee_components'),
+    ('persen di atas 100%', $v$'corporate', 'CREDIT_CARD', 'Kartu', 'percent', NULL, 10001, 'payer'$v$, 'ck_payment_method_fee_percent_bp'),
+    ('biaya tetap negatif', $v$'corporate', 'CREDIT_CARD', 'Kartu', 'fixed', -1, NULL, 'payer'$v$, 'ck_payment_method_fee_fixed_idr'),
+    ('nama tampilan berspasi tepi', $v$'corporate', 'CREDIT_CARD', ' Kartu', 'none', NULL, NULL, 'payer'$v$, 'ck_payment_method_fee_display_name')
+  ) v(label, isi, ck);
+SELECT pg_temp.uji_tolak('A22 NEG tarif tanpa segmen (tanpa nilai bawaan "patient")', 'rs_api',
+  $q$INSERT INTO app.payment_method_fee (id, method_code, display_name, fee_type, charged_to, effective_from)
+     VALUES ('00000000-0000-7000-8000-0000000a2ab1', 'CREDIT_CARD', 'Kartu', 'none', 'patient', now())$q$,
+  '23502', 'segment');
+SELECT pg_temp.uji_boleh('A22 Keuangan mengisi tarif korporat (VA ke pembayar, QRIS ke bagian klinik) dan tarif pasien', 'rs_api',
+  $q$INSERT INTO app.payment_method_fee (id, created_by, segment, method_code, display_name, fee_type, fixed_idr, percent_bp,
+            charged_to, effective_from) VALUES
+     ('00000000-0000-7000-8000-0000000a2ab1', '00000000-0000-7000-8000-0000000a2a01', 'corporate', 'VIRTUAL_ACCOUNT_BCA', 'Virtual account BCA', 'fixed', 4000, NULL, 'payer', now()),
+     ('00000000-0000-7000-8000-0000000a2ab2', '00000000-0000-7000-8000-0000000a2a01', 'corporate', 'QRIS', 'QRIS', 'percent', NULL, 70, 'partner_share', now()),
+     ('00000000-0000-7000-8000-0000000a2ab3', '00000000-0000-7000-8000-0000000a2a01', 'patient', 'QRIS', 'QRIS', 'percent', NULL, 70, 'partner_share', now()),
+     ('00000000-0000-7000-8000-0000000a2ab4', '00000000-0000-7000-8000-0000000a2a01', 'corporate', 'VIRTUAL_ACCOUNT_BCA', 'Virtual account BCA', 'fixed_plus_percent', 1000, 25, 'payer', now() + interval '30 days')$q$, 4);
+SELECT pg_temp.uji_tolak('A22 NEG tarif ganda per segmen, metode, dan waktu berlaku', 'rs_api',
+  $q$INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, charged_to, effective_from)
+     VALUES ('00000000-0000-7000-8000-0000000a2ab5', 'corporate', 'QRIS', 'QRIS', 'none', 'partner_share',
+             (SELECT effective_from FROM app.payment_method_fee WHERE id = '00000000-0000-7000-8000-0000000a2ab2'))$q$,
+  '23505', 'uqp_payment_method_fee_segment_method_code_effective_from');
+SELECT pg_temp.uji_tolak('A22 NEG tarif bertanggal mundur', 'rs_api',
+  $q$INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, charged_to, effective_from)
+     VALUES ('00000000-0000-7000-8000-0000000a2ab5', 'corporate', 'CREDIT_CARD', 'Kartu', 'none', 'payer', now() - interval '1 day')$q$,
+  '42501', 'effective_row_backdated');
+SELECT pg_temp.uji_tolak('A22 NEG tarif berlaku diubah (percobaan lama memakai tarif terkunci, US-1927 AC1)', 'rs_api',
+  $q$UPDATE app.payment_method_fee SET fixed_idr = 1 WHERE id = '00000000-0000-7000-8000-0000000a2ab1'$q$,
+  '42501', 'effective_row_locked');
+SELECT pg_temp.uji_boleh('A22 tarif mendatang boleh dibatalkan (hapus lunak) selama belum berlaku', 'rs_api',
+  $q$UPDATE app.payment_method_fee SET deleted_at = now(), delete_reason = 'batal' WHERE id = '00000000-0000-7000-8000-0000000a2ab4'$q$, 1);
+SELECT pg_temp.uji_tolak('A22 NEG DELETE tarif untuk rs_api (Master, ADR-003)', 'rs_api',
+  'DELETE FROM app.payment_method_fee', '42501', 'permission denied for table payment_method_fee');
+SELECT pg_temp.uji_tolak('A22 NEG relay audit membaca tarif', 'rs_audit_relay_login',
+  'SELECT id FROM app.payment_method_fee', '42501', 'permission denied for table payment_method_fee');
 ROLLBACK;
 
 DO $$
@@ -248,6 +324,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM app.partner_bank_account) OR EXISTS (SELECT 1 FROM app.partner_bank_account_decision)
      OR EXISTS (SELECT 1 FROM app.partner_corporate_agreement) OR EXISTS (SELECT 1 FROM app.partner_tax_profile)
      OR EXISTS (SELECT 1 FROM app.platform_tax_profile) OR EXISTS (SELECT 1 FROM app.corporate_fee_tax_treatment)
+     OR EXISTS (SELECT 1 FROM app.payment_method_fee)
      OR EXISTS (SELECT 1 FROM app.partner) OR EXISTS (SELECT 1 FROM app.account) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a22: data uji tersisa';
   END IF;

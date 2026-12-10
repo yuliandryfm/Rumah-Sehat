@@ -13,8 +13,22 @@ import {
   type PengaturanPajak as DataPajak,
   type Rekening,
   type RingkasanRekanan,
+  type TarifPembayaran,
 } from "../../lib/keuangan-rekanan/klien.ts";
-import { berlakuMulaiKeIso, idSettlementSah, namaSama, nomorRekeningSah, npwpSah } from "../../lib/keuangan-rekanan/model.ts";
+import {
+  berlakuMulaiKeIso,
+  bpKePersen,
+  contohBiaya,
+  idSettlementSah,
+  kodeBankSah,
+  kodeMetode,
+  namaSama,
+  nomorRekeningSah,
+  npwpSah,
+  persenKeBp,
+  ringkasTarif,
+} from "../../lib/keuangan-rekanan/model.ts";
+import { BiayaPembayaran } from "./BiayaPembayaran.tsx";
 import { DaftarKeuanganRekanan } from "./DaftarKeuanganRekanan.tsx";
 import { DetailKeuanganRekanan } from "./DetailKeuanganRekanan.tsx";
 import { PengaturanPajak } from "./PengaturanPajak.tsx";
@@ -82,6 +96,8 @@ function klien(o: Partial<KlienKeuanganRekanan> = {}): KlienKeuanganRekanan {
     pengaturanPajak: tolak,
     profilPajakRuangSehat: tolak,
     perlakuanBiaya: tolak,
+    tarifPembayaran: tolak,
+    simpanTarifPembayaran: tolak,
     ...o,
   };
 }
@@ -287,5 +303,117 @@ describe("PengaturanPajak", () => {
     expect(await screen.findByText("PKP · NPWP •••• 2345")).toBeTruthy();
     expect(screen.queryByText("Pengaturan pajak belum lengkap")).toBeNull();
     expect(screen.getByText("11%")).toBeTruthy();
+  });
+});
+
+describe("BiayaPembayaran (CR-057 Paket 1C, US-1927)", () => {
+  const MENDATANG = "2099-01-01T00:00:00Z";
+  const tarif = (o: Partial<TarifPembayaran> = {}): TarifPembayaran => ({
+    payment_method_fee_id: REK,
+    method_code: "VIRTUAL_ACCOUNT_BCA",
+    display_name: "Virtual account BCA",
+    fee_type: "fixed",
+    fixed_idr: 4_000,
+    percent_bp: null,
+    charged_to: "payer",
+    effective_from: LAMPAU,
+    ...o,
+  });
+  const pajakLengkap: DataPajak = {
+    platform_tax_profiles: [],
+    fee_treatments: [{ fee_treatment_id: REKANAN, fee_kind: "payment_fee", tax_treatment: "taxable", effective_from: LAMPAU }],
+    tax_rate: null,
+  };
+
+  test("model: kode metode, persen ke basis poin, ringkasan, dan contoh biaya sama dengan rumus server", () => {
+    expect(kodeMetode("va", " bank mandiri ")).toBe("VIRTUAL_ACCOUNT_BANK_MANDIRI");
+    expect(kodeMetode("qris", "x")).toBe("QRIS");
+    expect(kodeMetode("kartu", "")).toBe("CREDIT_CARD");
+    expect(kodeBankSah("BCA")).toBe(true);
+    expect(kodeBankSah("")).toBe(false);
+    expect(kodeBankSah("BCA!")).toBe(false);
+    expect(persenKeBp("0,7")).toBe(70);
+    expect(persenKeBp("2.25")).toBe(225);
+    expect(persenKeBp("100")).toBe(10_000);
+    expect(persenKeBp("100,01")).toBeUndefined();
+    expect(persenKeBp("0,725")).toBeUndefined();
+    expect(persenKeBp("-1")).toBeUndefined();
+    expect(bpKePersen(70)).toBe("0,7%");
+    expect(bpKePersen(225)).toBe("2,25%");
+    expect(bpKePersen(1_000)).toBe("10%");
+    expect(ringkasTarif({ fee_type: "fixed_plus_percent", fixed_idr: 1_000, percent_bp: 25 })).toBe("Rp1.000 + 0,25%");
+    expect(ringkasTarif({ fee_type: "none", fixed_idr: null, percent_bp: null })).toBe("Tanpa biaya");
+    // Setengah ke atas: 100 × 0,5% = 0,5 -> 1; 0,49% -> 0.
+    expect(contohBiaya({ fee_type: "percent", fixed_idr: null, percent_bp: 50 }, 100)).toBe(1);
+    expect(contohBiaya({ fee_type: "percent", fixed_idr: null, percent_bp: 49 }, 100)).toBe(0);
+    expect(contohBiaya({ fee_type: "fixed_plus_percent", fixed_idr: 2_000, percent_bp: 290 }, 1_000_000)).toBe(31_000);
+  });
+
+  test("tanpa tarif: peringatan metode tidak ditawarkan dan PPN biaya belum diisi; tanpa pelanggaran a11y", async () => {
+    const { container } = render(
+      <BiayaPembayaran
+        csrfToken="c"
+        klien={klien({ tarifPembayaran: () => ok([]), pengaturanPajak: () => ok({ platform_tax_profiles: [], fee_treatments: [], tax_rate: null }) })}
+      />,
+    );
+    expect(await screen.findByText("Belum ada tarif berlaku")).toBeTruthy();
+    expect(screen.getByText("Perlakuan PPN biaya layanan pembayaran belum diisi")).toBeTruthy();
+    expect(screen.getByText("Belum ada tarif yang diisi.")).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("tabel memisahkan tarif berlaku dan mendatang serta siapa yang menanggung", async () => {
+    const data = [
+      tarif({ payment_method_fee_id: "a", effective_from: MENDATANG, fee_type: "fixed_plus_percent", fixed_idr: 1_000, percent_bp: 25 }),
+      tarif({ payment_method_fee_id: "b" }),
+      tarif({ payment_method_fee_id: "c", method_code: "QRIS", display_name: "QRIS", fee_type: "percent", fixed_idr: null, percent_bp: 70, charged_to: "partner_share" }),
+    ];
+    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaran: () => ok(data), pengaturanPajak: () => ok(pajakLengkap) })} />);
+    const tabel = await screen.findByRole("table", { name: "Tarif biaya layanan pembayaran per metode" });
+    const va = within(tabel).getByRole("row", { name: /Virtual account BCA/ });
+    expect(within(va).getByText("Rp4.000")).toBeTruthy();
+    expect(within(va).getByText("Rp1.000 + 0,25%")).toBeTruthy();
+    expect(within(va).getByText("Ditambahkan ke tagihan HR")).toBeTruthy();
+    const qris = within(tabel).getByRole("row", { name: /QRIS/ });
+    expect(within(qris).getByText("0,7%")).toBeTruthy();
+    expect(within(qris).getByText("Dipotong dari bagian klinik")).toBeTruthy();
+    expect(screen.queryByText("Belum ada tarif berlaku")).toBeNull();
+    expect(screen.queryByText("Perlakuan PPN biaya layanan pembayaran belum diisi")).toBeNull();
+  });
+
+  test("QRIS selalu dikirim sebagai potongan bagian klinik dengan persen dalam basis poin; pratinjau HR tanpa biaya", async () => {
+    const simpan = vi.fn(() => ok({}));
+    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaran: () => ok([]), pengaturanPajak: () => ok(pajakLengkap), simpanTarifPembayaran: simpan })} />);
+    fireEvent.click(await screen.findByRole("radio", { name: "QRIS" }));
+    fireEvent.change(screen.getByLabelText("Jenis tarif"), { target: { value: "percent" } });
+    fireEvent.change(screen.getByLabelText("Persentase (%)"), { target: { value: "0,7" } });
+    expect(screen.getByText(/bagian klinik dikurangi/)).toBeTruthy();
+    expect(screen.getByText("Rp70.000")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif" }));
+    await waitFor(() => {
+      expect(simpan).toHaveBeenCalledWith({ method_code: "QRIS", display_name: "QRIS", fee_type: "percent", percent_bp: 70, charged_to: "partner_share" }, null);
+    });
+    expect(await screen.findByText("Tarif QRIS tersimpan.")).toBeTruthy();
+  });
+
+  test("virtual account: kode bank wajib; galat isian server tampil di isiannya", async () => {
+    const simpan = vi.fn(() => gagal(422, RC.dataTidakValid, [{ field: "fixed_idr", message: "Biaya tetap harus 0 sampai 999.999.999.999 rupiah" }]));
+    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaran: () => ok([]), pengaturanPajak: () => ok(pajakLengkap), simpanTarifPembayaran: simpan })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Simpan tarif" }));
+    expect(await screen.findByText("Isi kode bank sesuai DOKU, misalnya BCA atau BANK_MANDIRI.")).toBeTruthy();
+    expect(simpan).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Kode bank di DOKU"), { target: { value: "bca" } });
+    expect(screen.getByLabelText<HTMLInputElement>("Nama metode untuk HR").value).toBe("Virtual account BCA");
+    fireEvent.change(screen.getByLabelText("Biaya tetap (Rp)"), { target: { value: "4.000" } });
+    expect(screen.getByText("Rp10.004.000")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif" }));
+    await waitFor(() => {
+      expect(simpan).toHaveBeenCalledWith(
+        { method_code: "VIRTUAL_ACCOUNT_BCA", display_name: "Virtual account BCA", fee_type: "fixed", fixed_idr: 4_000, charged_to: "payer" },
+        null,
+      );
+    });
+    expect(await screen.findByText("Biaya tetap harus 0 sampai 999.999.999.999 rupiah")).toBeTruthy();
+    expect(screen.getByText("Tarif belum tersimpan")).toBeTruthy();
   });
 });

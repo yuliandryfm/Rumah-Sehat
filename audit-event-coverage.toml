@@ -204,6 +204,14 @@ tests = [
   "apps/rs-backend/tests/catalog_partner_finance.rs::tax_settings_are_effective_dated_and_audited_with_npwp_last4",
 ]
 
+# CR-057 Paket 1C (US-1927 AC1): E-14 tarif biaya layanan pembayaran korporat per metode dengan nilai lama dan baru.
+[[emitter]]
+file = "apps/rs-backend/src/modules/payment/fee_service.rs"
+codes = ["E14"]
+tests = [
+  "apps/rs-backend/tests/payment_method_fee.rs::finance_sets_effective_dated_corporate_fees_with_audit",
+]
+
 # E-10 pengajuan dan pembatalan dokumen identitas (F1-T60, US-106), termasuk pembatalan yang kalah.
 [[emitter]]
 file = "apps/rs-backend/src/modules/profile/service.rs"

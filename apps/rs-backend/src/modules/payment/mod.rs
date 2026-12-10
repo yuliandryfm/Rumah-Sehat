@@ -10,6 +10,10 @@
 //! (`doku_checkout.rs`), dan job pemroses notifikasi dengan pemilahan pasien/korporat dan cek status wajib
 //! (`notification_job.rs`). Tabel percobaan pembayaran (A12 pasien, `b2b_payment_*` korporat) menyusul di paket
 //! masing-masing. Submodul privat; hanya `api` yang terlihat dari luar.
+//!
+//! CR-057 Paket 1C (US-1927, ADR-036 butir 5): tarif biaya layanan pembayaran per segmen dan metode
+//! (`payment_method_fee`, DD A6.4), diatur Keuangan di Back Office, dan perhitungan biaya metode untuk invoice
+//! korporat (`fee`).
 
 use crate::app::AppState;
 use authz::PolicyRouter;
@@ -19,10 +23,15 @@ mod doku;
 mod doku_checkout;
 mod domain;
 mod error;
+mod fee;
+mod fee_http;
+mod fee_repo;
+mod fee_service;
 mod gateway;
 mod http;
 mod json_text;
 mod notification_job;
+mod policy;
 mod reference;
 mod repo;
 mod service;
@@ -30,4 +39,9 @@ mod service;
 /// Rute notifikasi payment gateway (`openapi/webhook.json`, namespace `/webhook/<penyedia>`, KEPUTUSAN-120).
 pub(crate) fn webhook_router() -> PolicyRouter<AppState> {
     http::router()
+}
+
+/// Rute Back Office tarif biaya layanan pembayaran korporat (`openapi/backoffice.json`).
+pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
+    fee_http::router()
 }

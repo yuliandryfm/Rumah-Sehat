@@ -272,7 +272,7 @@ Story baru CR-057 (2026-12-09, PRD v1.5 draf EP-19, ADR-036; pembayaran invoice 
 | US-1924 | Rekonsiliasi harian pembayaran korporat | BR-041 | Must | 1 (CR-057 Paket 5; AC3 menunggu sumber laporan split PT-36) | Backlog |
 | US-1925 | Catatan penyelesaian kasus khusus dan penutupan manual pesanan | BR-141 | Must | 1 (CR-057 Paket 5; status "Ditutup manual" `[USER]` Q5 = A, KEPUTUSAN-1638) | Backlog |
 | US-1926 | Pengaturan pajak dan nomor faktur pajak | BR-142 | Must | 1 (CR-057 Paket 1 pengaturan, Paket 4 nomor faktur; production: konsultan PT-73) | Sebagian 2026-12-09: AC1–AC3 (profil pajak per pihak, kunci pajak saat konfirmasi, 3122) selesai di CR-057 P1 Bagian B, KEPUTUSAN-1658–1661; sisa nomor faktur (Paket 4) dan tarif biaya layanan (Bagian C) |
-| US-1927 | Tarif biaya layanan pembayaran korporat | BR-044 | Must | 1 (CR-057 Paket 1; tarif aktual PT-36) | Backlog |
+| US-1927 | Tarif biaya layanan pembayaran korporat | BR-044 | Must | 1 (CR-057 Paket 1; tarif aktual PT-36) | Sebagian 2026-12-10 (CR-057 P1C): tarif per segmen berlaku-mulai, layar Back Office Keuangan "Biaya layanan pembayaran", perhitungan biaya korporat, E2E BP-1..BP-5; KEPUTUSAN-1683–1687; tarif nyata menunggu PT-36; penegakan PPN biaya di Paket 3 (TD-646) |
 | US-1928 | Bukti pembayaran dan bea meterai | BR-142 | Could | Ditahan sampai konsultan pajak (PT-73) | Backlog |
 | US-1929 | Input nomor faktur pajak oleh admin klinik di portal rekanan | BR-142 | Could | Rilis berikutnya `[USER]` Q4 = A (KEPUTUSAN-1637) | Backlog |
 
@@ -1476,6 +1476,10 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-642 | US-1916 AC2: penonaktifan perusahaan beserta kode alasan belum dibangun (terkait TD-51 reaktivasi); alasan penonaktifan ditanyakan ke pemilik | Laporan agent US-1916 | Terbuka |
 | TD-643 | US-1916: pesanan dan invoice per perusahaan di panel detail Back Office (Fase 3) | PRD US-1916 | Terbuka |
 | TD-644 | Indeks `(created_at, id)` pada `corporate_client` bila data membesar; field cursor bernama `submitted_at` padahal berisi `created_at` (penamaan) | Laporan agent + review keamanan US-1916 | Terbuka |
+| TD-645 | CR-057 P1C: Metode yang tarifnya sudah berlaku tidak bisa ditarik (tidak ada baris "nonaktif"; baris berlaku tidak bisa diubah/dihapus); cara penarikan ditanyakan ke pemilik | Laporan agent CR-057 P1C | Terbuka |
+| TD-646 | CR-057 P1C: Metode non-QRIS hanya boleh ditawarkan bila perlakuan PPN biaya layanan pembayaran terisi (ADR-036 butir 4); kini baru peringatan UI, wajib ditegakkan Paket 3 | Review kode CR-057 P1C | Terbuka |
+| TD-647 | CR-057 P1C: Catatan cadangan kode KEPUTUSAN-1636 menyebut 3158–3159 bebas padahal 3158 terpakai (KEPUTUSAN-1663); perbarui catatan rentang cadangan | Laporan agent CR-057 P1C | Terbuka |
+| TD-648 | Test `platform_files_download::unauthorised_requests_get_no_url_and_are_logged` rapuh saat server sibuk: menunggu log `foreign_resource_id` dari DenialSink latar maks 300 × 10 ms (3 detik), gagal sekali di verify 2026-12-10 saat dua agent membangun bersamaan, lulus saat diulang sendiri (6/6); perpanjang tunggu atau sinkronkan dengan DenialSink | Verify commit CR-057 P1C | Terbuka |
 
 _Belum ada._
 

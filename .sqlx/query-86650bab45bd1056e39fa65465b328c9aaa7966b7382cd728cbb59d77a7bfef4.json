@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.payment_method_fee SET deleted_at = now(), delete_reason = 'batal uji' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "86650bab45bd1056e39fa65465b328c9aaa7966b7382cd728cbb59d77a7bfef4"
+}

@@ -6341,6 +6341,176 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-payment-method-fees": {
+      "get": {
+        "tags": [
+          "payment-fee"
+        ],
+        "summary": "Tarif biaya layanan pembayaran segmen korporat yang berlaku dan yang mendatang, per metode (US-1927). Metode tanpa\ntarif berlaku tidak ditawarkan ke HR (AC3).",
+        "operationId": "corporate_payment_method_fees_list",
+        "responses": {
+          "200": {
+            "description": "Tarif berlaku dan mendatang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentMethodFeeListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "payment-fee"
+        ],
+        "summary": "Menyimpan tarif satu metode segmen korporat, berlaku segera atau tanggal mendatang (US-1927 AC1); E-14 dengan nilai\nlama dan baru. QRIS hanya dapat dibebankan ke bagian klinik (AC2, `1001`); metode non-QRIS ke pembayar.",
+        "operationId": "corporate_payment_method_fee_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporatePaymentMethodFeeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Tarif tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentMethodFeeSavedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: waktu berlaku bentrok dengan tarif lain untuk metode yang sama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid (kode metode, komponen tarif, QRIS dibebankan ke pembayar, tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-super-admin-evidence-upload-slots": {
       "post": {
         "tags": [
@@ -11677,6 +11847,14 @@
         },
         "additionalProperties": false
       },
+      "CorporateChargedToDto": {
+        "type": "string",
+        "description": "Pihak yang menanggung biaya metode di segmen korporat: `payer` = ditambahkan ke tagihan HR (non-QRIS),\n`partner_share` = dipotong dari bagian klinik (hanya QRIS, US-1927 AC2).",
+        "enum": [
+          "payer",
+          "partner_share"
+        ]
+      },
       "CorporateClientCreateRequest": {
         "type": "object",
         "description": "Perusahaan baru dari Verifikator (US-1903 AC1).",
@@ -12065,6 +12243,65 @@
             "type": "string"
           }
         }
+      },
+      "CorporatePaymentMethodFeeRequest": {
+        "type": "object",
+        "description": "Tarif baru satu metode segmen korporat (US-1927 AC1).",
+        "required": [
+          "method_code",
+          "display_name",
+          "fee_type",
+          "charged_to"
+        ],
+        "properties": {
+          "charged_to": {
+            "$ref": "#/components/schemas/CorporateChargedToDto"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Nama metode yang tampil ke HR.",
+            "example": "Virtual account BCA",
+            "maxLength": 100
+          },
+          "effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Kosong = berlaku segera; diisi wajib setelah sekarang."
+          },
+          "fee_type": {
+            "$ref": "#/components/schemas/PaymentFeeTypeDto"
+          },
+          "fixed_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Rupiah per transaksi; wajib untuk `fixed` dan `fixed_plus_percent`, selain itu harus kosong.",
+            "maximum": 999999999999,
+            "minimum": 0
+          },
+          "method_code": {
+            "type": "string",
+            "description": "Kode metode DOKU Checkout: `QRIS`, `CREDIT_CARD`, atau `VIRTUAL_ACCOUNT_<BANK>`.",
+            "example": "VIRTUAL_ACCOUNT_BCA",
+            "maxLength": 64
+          },
+          "percent_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Basis poin (100 = 1%) dari total invoice; wajib untuk `percent` dan `fixed_plus_percent`, selain itu kosong.",
+            "maximum": 10000,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "CorporateStatusDto": {
         "type": "string",
@@ -14430,6 +14667,16 @@
         },
         "additionalProperties": false
       },
+      "PaymentFeeTypeDto": {
+        "type": "string",
+        "description": "Jenis tarif (DD A6.4 `fee_type`).",
+        "enum": [
+          "none",
+          "fixed",
+          "percent",
+          "fixed_plus_percent"
+        ]
+      },
       "PaymentHistoryDto": {
         "type": "object",
         "description": "Satu langkah riwayat status mutasi.",
@@ -14472,6 +14719,119 @@
             "type": "integer",
             "format": "int32",
             "example": 2
+          }
+        }
+      },
+      "PaymentMethodFeeDto": {
+        "type": "object",
+        "description": "Satu tarif segmen korporat (berlaku atau mendatang).",
+        "required": [
+          "payment_method_fee_id",
+          "method_code",
+          "display_name",
+          "fee_type",
+          "charged_to",
+          "effective_from"
+        ],
+        "properties": {
+          "charged_to": {
+            "$ref": "#/components/schemas/CorporateChargedToDto"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fee_type": {
+            "$ref": "#/components/schemas/PaymentFeeTypeDto"
+          },
+          "fixed_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Kosong bila jenis tarif tanpa komponen tetap."
+          },
+          "method_code": {
+            "type": "string"
+          },
+          "payment_method_fee_id": {
+            "type": "string"
+          },
+          "percent_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Kosong bila jenis tarif tanpa komponen persen."
+          }
+        }
+      },
+      "PaymentMethodFeeList": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentMethodFeeDto"
+            }
+          }
+        }
+      },
+      "PaymentMethodFeeListEnvelope": {
+        "type": "object",
+        "description": "Respons daftar tarif biaya layanan pembayaran korporat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PaymentMethodFeeList"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PaymentMethodFeeSavedDto": {
+        "type": "object",
+        "description": "Tarif yang baru disimpan.",
+        "required": [
+          "payment_method_fee_id",
+          "effective_from"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "payment_method_fee_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PaymentMethodFeeSavedEnvelope": {
+        "type": "object",
+        "description": "Respons tarif yang baru disimpan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PaymentMethodFeeSavedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -16738,6 +17098,10 @@
     {
       "name": "staff-home",
       "description": "Beranda staf: angka antrean kerja dan keputusan Anda 7 hari per sub-peran (CR-055)"
+    },
+    {
+      "name": "payment-fee",
+      "description": "Tarif biaya layanan pembayaran korporat per metode, diatur Keuangan (US-1927, ADR-036 butir 5)"
     }
   ]
 }

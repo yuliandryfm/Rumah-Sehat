@@ -538,3 +538,9 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
   /* Lencana yang terlipat dua baris tetap berbentuk kotak membulat, bukan lingkaran. */
   .bo-tabel--perusahaan .rs-badge, .bo-tabel--hr .rs-badge { border-radius: 8px; }
 }
+
+/* Biaya layanan pembayaran korporat (CR-057 Paket 1C): tiga kelompok metode berdampingan, kotak pratinjau perhitungan */
+.bo-metode-pilih .rs-radio-group__pilihan { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bo-contoh-hitung { background: var(--c-bo4h-hover); border: 1px solid var(--c-bo4h-garis); border-radius: 12px; padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s1); }
+.bo-contoh-hitung p { margin: 0; }
+@media (max-width: 767px) { .bo-metode-pilih .rs-radio-group__pilihan { grid-template-columns: 1fr; } }

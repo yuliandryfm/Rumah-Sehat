@@ -64,3 +64,23 @@ pub async fn ingest_notification(
 ) -> Result<Ingested, PaymentError> {
     super::service::ingest_notification(pool, verifier, clock, route, request).await
 }
+
+// ---------------------------------------------------------------- tarif biaya layanan pembayaran (CR-057 Paket 1C)
+
+pub use super::error::FeeSettingError;
+pub use super::fee::{
+    ChargedTo, CorporateChargeError, CorporateMethodCharge, FeeError, FeeFormula, MethodFee,
+    QRIS_METHOD_CODE, clinic_share_fits, corporate_charge, corporate_charges,
+    corporate_clinic_share,
+};
+
+/// Tarif biaya layanan pembayaran segmen korporat yang berlaku pada instan `at`, satu per metode (US-1927 AC1, AC3;
+/// ADR-036 butir 5). Metode tanpa tarif berlaku tidak ada di hasil, sehingga tidak ditawarkan ke HR (gagal tertutup).
+/// Pemanggil (pembayaran invoice korporat, Paket 3) memakai instan dari jam database di transaksinya dan menghitung
+/// biaya dengan [`corporate_charges`]; ID tarif dikunci pada percobaan pembayaran. Tidak menulis apa pun.
+pub async fn corporate_method_fees_at(
+    conn: &mut sqlx::PgConnection,
+    at: time::OffsetDateTime,
+) -> Result<Vec<MethodFee>, FeeSettingError> {
+    super::fee_service::corporate_fees_at(conn, at).await
+}

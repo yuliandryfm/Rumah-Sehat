@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.id, f.method_code, f.display_name, f.fee_type, f.fixed_idr, f.percent_bp, f.charged_to,\n                  f.effective_from\n           FROM app.payment_method_fee f\n           WHERE f.segment = $1 AND f.deleted_at IS NULL\n             AND f.effective_from >= coalesce((SELECT max(x.effective_from) FROM app.payment_method_fee x\n                                                WHERE x.segment = f.segment AND x.method_code = f.method_code\n                                                  AND x.deleted_at IS NULL AND x.effective_from <= now()),\n                                              '-infinity')\n           ORDER BY f.method_code, f.effective_from DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "method_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "method_code"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "fee_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "fee_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "fixed_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "fixed_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "percent_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "percent_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "charged_to",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "charged_to"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "ee58d9610e2042cf6142ceb18a34300735275ca1d3cd6cddca3b3bd529c9d688"
+}

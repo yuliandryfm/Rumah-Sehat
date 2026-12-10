@@ -141,7 +141,11 @@ tables = [
 # A12 notifikasi payment gateway (US-802 slice 1, CR-047): modul Pembayaran (kode modul 08). Tabel jurnal A13 TIDAK
 # di sini: dimiliki crate ledger-store (lihat [crates.ledger-store] di bawah, KEPUTUSAN-704).
 [modules.payment]
-tables = ["payment_gateway_notification"]
+tables = [
+  "payment_gateway_notification",
+  # CR-057 Paket 1C (ADR-036 butir 5, US-1927): tarif biaya layanan pembayaran per segmen dan metode (DD A6.4).
+  "payment_method_fee",
+]
 
 # Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login
 # rs_audit_reader_login), tanpa tabel database aplikasi.

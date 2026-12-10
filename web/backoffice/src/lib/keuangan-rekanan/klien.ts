@@ -11,6 +11,9 @@ export type ProfilPajak = S["TaxProfileDto"];
 export type Perjanjian = S["CorporateAgreementDto"];
 export type PengaturanPajak = S["TaxSettingsDto"];
 export type PerlakuanBiaya = S["FeeTreatmentDto"];
+export type TarifPembayaran = S["PaymentMethodFeeDto"];
+/** Isian tarif biaya layanan pembayaran korporat (US-1927); waktu berlaku terpisah. */
+export type IsianTarif = Omit<S["CorporatePaymentMethodFeeRequest"], "effective_from">;
 
 export interface GalatIsian {
   readonly field: string;
@@ -76,6 +79,9 @@ export interface KlienKeuanganRekanan {
   pengaturanPajak(): Promise<Hasil<PengaturanPajak>>;
   profilPajakRuangSehat(pkp: boolean, npwp: string | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
   perlakuanBiaya(jenis: JenisBiaya, perlakuan: PerlakuanPajak, berlakuMulai: string | null): Promise<Hasil<unknown>>;
+  /** Tarif biaya layanan pembayaran korporat berlaku dan mendatang (CR-057 Paket 1C, US-1927). */
+  tarifPembayaran(): Promise<Hasil<readonly TarifPembayaran[]>>;
+  simpanTarifPembayaran(isi: IsianTarif, berlakuMulai: string | null): Promise<Hasil<unknown>>;
 }
 
 interface Respons {
@@ -183,5 +189,9 @@ export function buatKlienKeuanganRekanan(csrfToken: string, opsi: OpsiKlien = {}
       kerjakan(c.POST("/backoffice/v1/corporate-fee-tax-treatments", { body: { fee_kind: jenis, tax_treatment: perlakuan, ...mulai(b) } }), (r) =>
         bacaData(r.data),
       ),
+    tarifPembayaran: () =>
+      kerjakan(c.GET("/backoffice/v1/corporate-payment-method-fees"), (r) => (bacaDaftar(r.data) ?? []) as readonly TarifPembayaran[]),
+    simpanTarifPembayaran: (isi, b) =>
+      kerjakan(c.POST("/backoffice/v1/corporate-payment-method-fees", { body: { ...isi, ...mulai(b) } }), (r) => bacaData(r.data)),
   };
 }

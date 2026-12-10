@@ -164,7 +164,8 @@ pub struct OpsApiDoc;
         (name = "audit-log", description = "Halaman Audit Log, hanya baca, untuk Auditor dan Super Admin (US-1502)"),
         (name = "admin-accounts", description = "Kelola akun admin dan sub-peran, hanya Super Admin (US-208)"),
         (name = "session", description = "Profil sesi admin untuk menu sesuai sub-peran (TD-89)"),
-        (name = "staff-home", description = "Beranda staf: angka antrean kerja dan keputusan Anda 7 hari per sub-peran (CR-055)")
+        (name = "staff-home", description = "Beranda staf: angka antrean kerja dan keputusan Anda 7 hari per sub-peran (CR-055)"),
+        (name = "payment-fee", description = "Tarif biaya layanan pembayaran korporat per metode, diatur Keuangan (US-1927, ADR-036 butir 5)")
     ),
     modifiers(&BearerAuth)
 )]

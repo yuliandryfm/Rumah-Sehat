@@ -982,6 +982,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-payment-method-fees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tarif biaya layanan pembayaran segmen korporat yang berlaku dan yang mendatang, per metode (US-1927). Metode tanpa
+         *     tarif berlaku tidak ditawarkan ke HR (AC3).
+         */
+        get: operations["corporate_payment_method_fees_list"];
+        put?: never;
+        /**
+         * Menyimpan tarif satu metode segmen korporat, berlaku segera atau tanggal mendatang (US-1927 AC1); E-14 dengan nilai
+         *     lama dan baru. QRIS hanya dapat dibebankan ke bagian klinik (AC2, `1001`); metode non-QRIS ke pembayar.
+         */
+        post: operations["corporate_payment_method_fee_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-super-admin-evidence-upload-slots": {
         parameters: {
             query?: never;
@@ -2333,6 +2357,12 @@ export interface components {
             effective_from?: string | null;
             in_effect: boolean;
         };
+        /**
+         * @description Pihak yang menanggung biaya metode di segmen korporat: `payer` = ditambahkan ke tagihan HR (non-QRIS),
+         *     `partner_share` = dipotong dari bagian klinik (hanya QRIS, US-1927 AC2).
+         * @enum {string}
+         */
+        CorporateChargedToDto: "payer" | "partner_share";
         /** @description Perusahaan baru dari Verifikator (US-1903 AC1). */
         CorporateClientCreateRequest: {
             /**
@@ -2513,6 +2543,36 @@ export interface components {
         CorporateNameValueDto: {
             name: string;
             value: string;
+        };
+        /** @description Tarif baru satu metode segmen korporat (US-1927 AC1). */
+        CorporatePaymentMethodFeeRequest: {
+            charged_to: components["schemas"]["CorporateChargedToDto"];
+            /**
+             * @description Nama metode yang tampil ke HR.
+             * @example Virtual account BCA
+             */
+            display_name: string;
+            /**
+             * Format: date-time
+             * @description Kosong = berlaku segera; diisi wajib setelah sekarang.
+             */
+            effective_from?: string | null;
+            fee_type: components["schemas"]["PaymentFeeTypeDto"];
+            /**
+             * Format: int64
+             * @description Rupiah per transaksi; wajib untuk `fixed` dan `fixed_plus_percent`, selain itu harus kosong.
+             */
+            fixed_idr?: number | null;
+            /**
+             * @description Kode metode DOKU Checkout: `QRIS`, `CREDIT_CARD`, atau `VIRTUAL_ACCOUNT_<BANK>`.
+             * @example VIRTUAL_ACCOUNT_BCA
+             */
+            method_code: string;
+            /**
+             * Format: int32
+             * @description Basis poin (100 = 1%) dari total invoice; wajib untuk `percent` dan `fixed_plus_percent`, selain itu kosong.
+             */
+            percent_bp?: number | null;
         };
         /**
          * @description Status perusahaan.
@@ -3540,6 +3600,11 @@ export interface components {
              */
             statement_checked?: boolean;
         };
+        /**
+         * @description Jenis tarif (DD A6.4 `fee_type`).
+         * @enum {string}
+         */
+        PaymentFeeTypeDto: "none" | "fixed" | "percent" | "fixed_plus_percent";
         /** @description Satu langkah riwayat status mutasi. */
         PaymentHistoryDto: {
             /** Format: date-time */
@@ -3555,6 +3620,46 @@ export interface components {
              * @example 2
              */
             version: number;
+        };
+        /** @description Satu tarif segmen korporat (berlaku atau mendatang). */
+        PaymentMethodFeeDto: {
+            charged_to: components["schemas"]["CorporateChargedToDto"];
+            display_name: string;
+            /** Format: date-time */
+            effective_from: string;
+            fee_type: components["schemas"]["PaymentFeeTypeDto"];
+            /**
+             * Format: int64
+             * @description Kosong bila jenis tarif tanpa komponen tetap.
+             */
+            fixed_idr?: number | null;
+            method_code: string;
+            payment_method_fee_id: string;
+            /**
+             * Format: int32
+             * @description Kosong bila jenis tarif tanpa komponen persen.
+             */
+            percent_bp?: number | null;
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        PaymentMethodFeeList: {
+            items: components["schemas"]["PaymentMethodFeeDto"][];
+        };
+        /** @description Respons daftar tarif biaya layanan pembayaran korporat. */
+        PaymentMethodFeeListEnvelope: {
+            data: components["schemas"]["PaymentMethodFeeList"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Tarif yang baru disimpan. */
+        PaymentMethodFeeSavedDto: {
+            /** Format: date-time */
+            effective_from: string;
+            payment_method_fee_id: string;
+        };
+        /** @description Respons tarif yang baru disimpan. */
+        PaymentMethodFeeSavedEnvelope: {
+            data: components["schemas"]["PaymentMethodFeeSavedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Keadaan pembayaran invoice (US-1910 AC2, AC3).
@@ -9194,6 +9299,149 @@ export interface operations {
             };
             /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_payment_method_fees_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tarif berlaku dan mendatang. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentMethodFeeListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_payment_method_fee_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporatePaymentMethodFeeRequest"];
+            };
+        };
+        responses: {
+            /** @description Tarif tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentMethodFeeSavedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: waktu berlaku bentrok dengan tarif lain untuk metode yang sama. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid (kode metode, komponen tarif, QRIS dibebankan ke pembayar, tanggal lampau). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

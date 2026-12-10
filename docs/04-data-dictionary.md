@@ -934,21 +934,21 @@ Index: `UQp (param_code, scope_key, effective_from) WHERE deleted_at IS NULL`. N
 
 #### A6.4 `payment_method_fee` (M, berlaku-mulai)
 
-Tarif biaya transaksi per metode pembayaran yang ditampilkan sebelum bayar (AB-12), diatur Keuangan. Daftar metode `[TIDAK DIKETAHUI]` sampai payment gateway dipilih (AB-25); pembebanan menunggu L-12. Sumber: ADR-015 butir 8, AB-12, AB-22, US-801 AC1.
+Tarif biaya transaksi per metode pembayaran yang ditampilkan sebelum bayar (AB-12), diatur Keuangan. Daftar metode `[TIDAK DIKETAHUI]` sampai payment gateway dipilih (AB-25); pembebanan menunggu L-12. Sumber: ADR-015 butir 8, AB-12, AB-22, US-801 AC1. **Dimigrasi CR-057 Paket 1C** (`20261210300000_payment_method_fee.sql`, modul Pembayaran): segmen korporat diisi Keuangan di Back Office (US-1927), tanpa nilai awal; segmen pasien belum punya jalur tulis (A12 belum dibangun).
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |
 | *STD-M* | | | | | |
 | method_code | text | tidak | | — | Kode metode dari penyedia |
 | display_name | text | tidak | | — | |
-| fee_type | text | tidak | | — | CHECK (`none`, `fixed`, `percent`, `fixed_plus_percent`) |
+| fee_type | text | tidak | | — | CHECK (`none`, `fixed`, `percent`, `fixed_plus_percent`); CHECK komponen: `fixed_idr` terisi tepat untuk `fixed`/`fixed_plus_percent`, `percent_bp` tepat untuk `percent`/`fixed_plus_percent`. Biaya = `fixed_idr` + pembulatan setengah ke atas (dasar × `percent_bp` / 10000); dasar = total invoice (korporat) |
 | fixed_idr | bigint | ya | | — | CHECK `>= 0` |
 | percent_bp | integer | ya | | — | CHECK `BETWEEN 0 AND 10000` |
 | charged_to | text | tidak | | — | CHECK (`patient`, `partner_share`): non-QRIS ditambahkan ke total pasien; QRIS sebagai MDR dipotong dari bagian rekanan (AB-12, AB-22). **CR-057 (rancangan):** ditambah `payer` (biaya non-QRIS ditambahkan ke tagihan HR, ADR-036 butir 5). CHECK konsistensi: segmen `patient` → (`patient`, `partner_share`); segmen `corporate` → (`payer`, `partner_share`); metode QRIS di segmen apa pun → `partner_share` saja `[SRC-24]` `[USER]` Q1 = B |
-| segment | text | tidak | | — | **CR-057 (rancangan):** CHECK (`patient`, `corporate`), bawaan `patient` untuk baris lama. Segmen `corporate` dibaca hanya oleh pembayaran invoice korporat (ADR-036 butir 5, US-1927) |
+| segment | text | tidak | | — | **CR-057:** CHECK (`patient`, `corporate`), tanpa nilai bawaan (tabel dibuat baru tanpa baris lama; penyisipan tanpa segmen ditolak). Segmen `corporate` dibaca hanya oleh pembayaran invoice korporat (ADR-036 butir 5, US-1927). Korporat: `method_code` hanya `QRIS`, `CREDIT_CARD`, atau `VIRTUAL_ACCOUNT_*` (`[USER]` P3, [SRC-1947]) dan non-QRIS hanya `charged_to = payer` |
 | effective_from | timestamptz | tidak | | — | |
 
-Index: `UQp (method_code, effective_from) WHERE deleted_at IS NULL`; **CR-057 (rancangan):** diganti `UQp (segment, method_code, effective_from) WHERE deleted_at IS NULL`. Biaya aktual dari laporan penyedia dicatat di `fund_split_report_line` (ADR-015 butir 8), untuk korporat di `b2b_fund_split_report_line` (A22).
+Index: `UQp (segment, method_code, effective_from) WHERE deleted_at IS NULL` (CR-057; pengganti rancangan awal `UQp (method_code, effective_from)`). Biaya aktual dari laporan penyedia dicatat di `fund_split_report_line` (ADR-015 butir 8), untuk korporat di `b2b_fund_split_report_line` (A22).
 
 #### A6.5 `workday_calendar` (M)
 
@@ -2755,7 +2755,7 @@ Status: **rancangan, belum dimigrasi** (CR-057 Paket 0, 2026-12-09). Sumber: ADR
 | `corporate_order_manual_closure` / `corporate_order_manual_closure_decision` | T / T | Penutupan manual pesanan sesudah bayar (US-1925 AC5–AC9, `[USER]` Q5 = A, KEPUTUSAN-1638, KEPUTUSAN-1639). Pengajuan: `corporate_order_id` + `corporate_client_id` (FK komposit ke `corporate_order`), `from_status` CHECK (`paid_awaiting_schedule`, `scheduled`), `from_version` (versi status saat diajukan), `reason_enc` + `data_key_id` (alasan wajib 1–1.000 karakter; teks bebas dapat memuat nama orang), `b2b_manual_settlement_note_id` NULL (rujukan catatan penyelesaian), `requested_by`; UQ `(id, requested_by)` sasaran FK keputusan. Keputusan: `corporate_order_manual_closure_id` UQ, `decision` CHECK (`approved`, `rejected`), `requested_by` + `decided_by` dengan FK komposit `(corporate_order_manual_closure_id, requested_by)` dan CHECK `decided_by <> requested_by` (pola A5.5; aplikasi `3147`). Satu pengajuan menunggu per pesanan: UQ parsial di proyeksi atau penjaga di transaksi yang mengunci `corporate_order_state` (aplikasi `3157`; bentuk final keputusan DBA). Persetujuan menulis event `closed_manually` di transaksi yang sama | `reason_enc` PII, Enc; HR tidak melihat alasan | 5B |
 
 Perubahan pada tabel yang sudah ada (rancangan, migrasi expand saat paketnya):
-- `payment_method_fee` (A6.4): kolom `segment` dan nilai `charged_to = payer` (Paket 1C, US-1927).
+- `payment_method_fee` (A6.4): kolom `segment` dan nilai `charged_to = payer` (Paket 1C, US-1927). **Terlaksana** 2026-12-10 (`20261210300000_payment_method_fee.sql`): tabel belum pernah ada, sehingga dibuat langsung dalam bentuk akhir (lihat A6.4).
 - `partner_bank_account` / `partner_bank_account_decision` (A5.4, A5.5): dibangun dengan tambahan CR-057 (Paket 1A, US-1923).
 - `b2b_invoice_state` (A20): trigger `tg_b2b_inv_state_payment_guard` diganti: Lunas hanya bila ada tepat satu `b2b_payment_capture` untuk invoice itu dengan `invoice_amount_idr = total_idr`, **atau** (data lama) alokasi Berlaku = total; Lunas → Terbit ditolak; pembatalan ditolak selama ada percobaan aktif (ADR-036 butir 7, 11; Paket 3A).
 - Jurnal (A13): kode tujuan baru lewat migrasi CHECK: `corporate_payment_captured`, `corporate_split_reported`, `corporate_settlement_received` (nama final saat bagan akun TD-130). Akun: kliring dana korporat di payment gateway, bagian rekanan per klinik, pendapatan margin korporat, pemulihan biaya metode, PPN bagian Ruang Sehat, biaya payment gateway (ADR-036 butir 10).

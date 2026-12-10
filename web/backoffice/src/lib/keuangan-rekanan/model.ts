@@ -86,6 +86,94 @@ export function namaSama(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+// ---------------------------------------------------------------- tarif biaya layanan pembayaran (CR-057 Paket 1C)
+
+export type JenisTarif = S["PaymentFeeTypeDto"];
+export type Pembebanan = S["CorporateChargedToDto"];
+export type TarifMetode = S["PaymentMethodFeeDto"];
+
+/** Kelompok metode korporat yang diputuskan pemilik ([USER] P3): virtual account per bank, QRIS, kartu kredit. */
+export type KelompokMetode = "va" | "qris" | "kartu";
+
+export const LABEL_JENIS_TARIF: Readonly<Record<JenisTarif, string>> = {
+  none: "Tanpa biaya",
+  fixed: "Nominal tetap",
+  percent: "Persentase dari total invoice",
+  fixed_plus_percent: "Nominal tetap + persentase",
+};
+
+/** Siapa yang menanggung biaya metode (ADR-036 butir 5): QRIS dipotong dari bagian klinik, metode lain ke HR. */
+export const LABEL_PEMBEBANAN: Readonly<Record<Pembebanan, Label>> = {
+  payer: { label: "Ditambahkan ke tagihan HR", tone: "info" },
+  partner_share: { label: "Dipotong dari bagian klinik", tone: "neutral" },
+};
+
+/** Kode metode DOKU (`payment_method_types`); kode bank VA huruf besar, angka, garis bawah. */
+export function kodeMetode(kelompok: KelompokMetode, bank: string): string {
+  if (kelompok === "qris") return "QRIS";
+  if (kelompok === "kartu") return "CREDIT_CARD";
+  return `VIRTUAL_ACCOUNT_${bank.trim().toUpperCase().replace(/[\s-]+/g, "_")}`;
+}
+
+/** Kode bank VA sah: huruf besar/kecil, angka, garis bawah, spasi atau tanda hubung (dirapikan menjadi `_`). */
+export function kodeBankSah(bank: string): boolean {
+  const k = kodeMetode("va", bank);
+  return /^VIRTUAL_ACCOUNT_[A-Z0-9_]+$/.test(k) && k.length <= 64 && !k.endsWith("_");
+}
+
+/** Pembebanan mengikuti metode: QRIS ke bagian klinik, selain itu ke HR (server menolak kombinasi lain, US-1927 AC2). */
+export function pembebananUntuk(kelompok: KelompokMetode): Pembebanan {
+  return kelompok === "qris" ? "partner_share" : "payer";
+}
+
+/**
+ * Persen dengan paling banyak dua desimal (koma atau titik) menjadi basis poin: `0,7` -> 70. Di luar 0-100 atau format
+ * lain -> `undefined`.
+ */
+export function persenKeBp(v: string): number | undefined {
+  const m = /^(\d{1,3})(?:[.,](\d{1,2}))?$/.exec(v.trim());
+  if (m === null) return undefined;
+  const bp = Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+  return bp <= 10_000 ? bp : undefined;
+}
+
+/** Basis poin ke teks persen Indonesia: 70 -> `0,7%`, 250 -> `2,5%`. */
+export function bpKePersen(bp: number): string {
+  const utuh = Math.trunc(bp / 100);
+  const sisa = String(bp % 100).padStart(2, "0").replace(/0+$/, "");
+  return `${String(utuh)}${sisa === "" ? "" : `,${sisa}`}%`;
+}
+
+function rupiah(n: number): string {
+  return `Rp${String(Math.trunc(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+}
+
+/** Ringkasan tarif untuk tabel: `Rp4.000`, `0,7%`, `Rp1.000 + 0,25%`, atau `Tanpa biaya`. */
+export function ringkasTarif(t: Pick<TarifMetode, "fee_type" | "fixed_idr" | "percent_bp">): string {
+  const tetap = rupiah(t.fixed_idr ?? 0);
+  const persen = bpKePersen(t.percent_bp ?? 0);
+  switch (t.fee_type) {
+    case "none":
+      return "Tanpa biaya";
+    case "fixed":
+      return tetap;
+    case "percent":
+      return persen;
+    case "fixed_plus_percent":
+      return `${tetap} + ${persen}`;
+  }
+}
+
+/**
+ * Contoh biaya atas total invoice `dasar` dengan rumus server (tetap + persen dibulatkan setengah ke atas ke Rupiah
+ * penuh). Hanya pratinjau di formulir; nilai yang dibayar selalu dihitung server.
+ */
+export function contohBiaya(t: Pick<TarifMetode, "fee_type" | "fixed_idr" | "percent_bp">, dasar: number): number {
+  const tetap = t.fee_type === "fixed" || t.fee_type === "fixed_plus_percent" ? (t.fixed_idr ?? 0) : 0;
+  const bp = t.fee_type === "percent" || t.fee_type === "fixed_plus_percent" ? (t.percent_bp ?? 0) : 0;
+  return tetap + Math.floor((dasar * bp + 5_000) / 10_000);
+}
+
 /**
  * Nilai `datetime-local` (dibaca sebagai WIB) menjadi RFC 3339 `+07:00`; kosong = berlaku segera (`null`).
  * Mengembalikan `undefined` bila format tidak sah.

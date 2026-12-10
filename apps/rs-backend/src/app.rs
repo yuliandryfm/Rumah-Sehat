@@ -350,6 +350,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(profile::backoffice_router())
         .merge(corporate::backoffice_router())
         .merge(catalog::backoffice_router())
+        .merge(payment::backoffice_router())
         .merge(audit_log::backoffice_router())
         .merge(identity::backoffice_router())
         .merge(identity::backoffice_profile_router())
@@ -522,7 +523,8 @@ mod tests {
         // + 11 keuangan rekanan dan pajak (CR-057 Paket 1: daftar, detail, slot dokumen, rekening, URL dokumen, keputusan,
         //   perjanjian korporat, profil pajak klinik, pengaturan pajak, profil pajak Ruang Sehat, perlakuan PPN biaya)
         // + 1 daftar perusahaan khusus Verifikator (US-1916 K1, TD-39)
-        assert_eq!(entries.len(), 97);
+        // + 2 tarif biaya layanan pembayaran korporat khusus Keuangan (CR-057 Paket 1C, US-1927: daftar, simpan)
+        assert_eq!(entries.len(), 99);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -618,7 +620,9 @@ mod tests {
                     || path == "/backoffice/v1/partners/{partner_id}/tax-profiles"
                     || path == "/backoffice/v1/tax-settings"
                     || path == "/backoffice/v1/platform-tax-profiles"
-                    || path == "/backoffice/v1/corporate-fee-tax-treatments";
+                    || path == "/backoffice/v1/corporate-fee-tax-treatments"
+                    // CR-057 Paket 1C (US-1927): tarif biaya layanan pembayaran korporat diatur Keuangan.
+                    || path == "/backoffice/v1/corporate-payment-method-fees";
                 let expected = if read {
                     Some(Policy::rs_admin(&[Finance, Verifier]))
                 } else if decide {

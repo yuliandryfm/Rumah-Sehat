@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, method_code, display_name, fee_type, fixed_idr, percent_bp, charged_to, effective_from\n           FROM app.payment_method_fee\n           WHERE segment = $1 AND method_code = $2 AND deleted_at IS NULL AND effective_from <= now()\n           ORDER BY effective_from DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "method_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "method_code"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "fee_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "fee_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "fixed_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "fixed_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "percent_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "percent_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "charged_to",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "charged_to"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "cfaa2841d865583d046a5a97e35f3f86453ab26bcb3d7025717bbc5a83623c13"
+}

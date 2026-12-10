@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.payment_method_fee (id, created_by, updated_by, segment, method_code, display_name, fee_type, fixed_idr, percent_bp, charged_to, effective_from) VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10, clock_timestamp())) RETURNING effective_from",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Int4",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8d9ba3bd514ca66bcffc790fb365fe3daf01b671cf194083eea986d66cf43c94"
+}
