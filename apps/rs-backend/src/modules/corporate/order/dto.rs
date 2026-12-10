@@ -7,7 +7,7 @@ use super::domain::{CorporateOrderStatus, LocationKind};
 use super::participants::{OrderParticipantItem, PreviewItem, PreviewView};
 use super::selection::{CountStatus, Selection};
 use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderView};
-use crate::modules::catalog::api::{PackageKind, TaxTreatment};
+use crate::modules::catalog::api::{PackageKind, PartyTax, TaxTreatment};
 use crate::modules::corporate::billing::dto::CorporateOrderInvoiceDto;
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::invitation::dto::CorporateInvitationDto;
@@ -369,7 +369,8 @@ pub(super) struct CorporateOrderConfirmRequest {
     pub(super) participant_set_version: String,
 }
 
-/// Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah, PPN sebagai baris terpisah, total.
+/// Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah, PPN sebagai baris terpisah, total;
+/// sejak CR-057 juga rincian harga klinik, biaya platform, PPN per pihak, dan penerbit (sama dengan invoice).
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct CorporateOrderQuoteDto {
     /// Rujukan ringkasan, dikirim kembali saat konfirmasi.
@@ -416,6 +417,57 @@ pub(super) struct CorporateOrderQuoteDto {
     tax_idr: i64,
     #[schema(example = 1221000)]
     total_idr: i64,
+    /// Nama badan klinik pelaksana, penerbit invoice (CR-057, KEPUTUSAN-1624).
+    #[schema(example = "PT Klinik Sehat Sentosa")]
+    issuer_name: String,
+    /// Harga klinik per peserta (rincian sama dengan invoice; pengecualian korporat AB-13, KEPUTUSAN-1624).
+    #[schema(example = 100000)]
+    partner_unit_price_idr: i64,
+    /// Biaya platform Ruang Sehat per peserta (= harga per peserta - harga klinik).
+    #[schema(example = 10000)]
+    platform_fee_unit_idr: i64,
+    /// PPN bagian klinik (atas harga klinik × jumlah ditagih).
+    partner_tax: CorporateQuoteTaxLineDto,
+    /// PPN bagian Ruang Sehat (atas biaya platform × jumlah ditagih).
+    platform_tax: CorporateQuoteTaxLineDto,
+}
+
+/// Status satu baris PPN per pihak di ringkasan HR (CR-057, US-1906 AC1, ADR-036 butir 3). Netral: HR tidak melihat
+/// alasan PPN tidak dikenakan (status PKP pihak atau pembebasan adalah data internal; review B-1 CR-057 Paket 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CorporateQuoteTaxStatus {
+    /// Dikenakan (nominal boleh 0 bila tarif 0).
+    Charged,
+    /// Tidak dikenakan, apa pun alasannya.
+    NotCharged,
+}
+
+/// Satu baris PPN per pihak. Tanpa NPWP dan ID profil (data internal).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateQuoteTaxLineDto {
+    status: CorporateQuoteTaxStatus,
+    /// Dasar PPN pihak ini (0 bila tidak dipungut).
+    #[schema(example = 1000000)]
+    tax_base_idr: i64,
+    #[schema(example = 110000)]
+    tax_idr: i64,
+}
+
+impl CorporateQuoteTaxLineDto {
+    fn from_party(p: &PartyTax) -> Self {
+        // Bukan PKP dan dibebaskan sengaja dipetakan sama (B-1): status PKP tidak boleh dapat disimpulkan HR.
+        let status = if p.applies() {
+            CorporateQuoteTaxStatus::Charged
+        } else {
+            CorporateQuoteTaxStatus::NotCharged
+        };
+        Self {
+            status,
+            tax_base_idr: p.tax_base_idr,
+            tax_idr: p.tax_idr,
+        }
+    }
 }
 
 envelope_schema!(
@@ -576,6 +628,11 @@ impl CorporateOrderQuoteDto {
             tax_base_idr: q.tax_base_idr,
             tax_idr: q.ppn.tax_idr,
             total_idr: q.total_idr,
+            partner_tax: CorporateQuoteTaxLineDto::from_party(&q.partner_tax),
+            platform_tax: CorporateQuoteTaxLineDto::from_party(&q.platform_tax),
+            issuer_name: q.issuer_name,
+            partner_unit_price_idr: q.partner_unit_price_idr,
+            platform_fee_unit_idr: q.unit_margin_idr,
         })
     }
 }

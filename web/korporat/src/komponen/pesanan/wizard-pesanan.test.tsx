@@ -16,7 +16,7 @@ import {
   type PratinjauPeserta,
   type RingkasanHarga,
 } from "../../lib/pesanan/klien.ts";
-import { RUTE_BUAT_PESANAN, TEKS_SYARAT_PEMESANAN, labelBarisPajak, ruteBuatPesanan, rutePesertaPesanan, teksTarif } from "../../lib/pesanan/model.ts";
+import { RUTE_BUAT_PESANAN, TEKS_SYARAT_PEMESANAN, labelBarisPajak, labelPpnPihak, ruteBuatPesanan, rutePesertaPesanan, teksTarif } from "../../lib/pesanan/model.ts";
 import { DetailPesanan as Detail } from "./DetailPesanan.tsx";
 import { PesertaPesanan } from "./PesertaPesanan.tsx";
 import { PESAN_DI_ATAS_MAKSIMUM, PESAN_PENGGANTI_GAGAL, PESAN_PILIH_PAKET, PESAN_WAJIB_SETUJU, WizardPesanan } from "./WizardPesanan.tsx";
@@ -105,6 +105,11 @@ const ringkasan = (o: Partial<RingkasanHarga> = {}): RingkasanHarga => ({
   tax_base_idr: 1_100_000,
   tax_idr: 121_000,
   total_idr: 1_221_000,
+  issuer_name: "PT Klinik Sehat Sentosa",
+  partner_unit_price_idr: 100_000,
+  platform_fee_unit_idr: 10_000,
+  partner_tax: { status: "charged", tax_base_idr: 1_000_000, tax_idr: 110_000 },
+  platform_tax: { status: "charged", tax_base_idr: 100_000, tax_idr: 11_000 },
   ...o,
 });
 
@@ -193,6 +198,9 @@ describe("model dan klien pesanan (CR-051 P4)", () => {
     expect(rutePesertaPesanan("a/b")).toBe("/pesanan/a%2Fb/peserta");
     expect(teksTarif(1_100)).toBe("11%");
     expect(labelBarisPajak("exempt", 1_100)).toBe("Pajak PPN (bebas PPN)");
+    expect(labelPpnPihak("klinik", "charged", 1_100)).toBe("PPN klinik (11%)");
+    expect(labelPpnPihak("klinik", "not_charged", 1_100)).toBe("PPN klinik (tidak dikenakan)");
+    expect(labelPpnPihak("ruang_sehat", "not_charged", 1_100)).toBe("PPN Ruang Sehat (tidak dikenakan)");
   });
 
   test("pratinjau POST ke BFF dengan pilihan grup; peserta pesanan GET berhalaman; 3131 menjadi pesan terkendali", async () => {
@@ -364,6 +372,39 @@ describe("WizardPesanan", () => {
     await waitFor(() => {
       expect(arahkan).toHaveBeenCalledWith(`/pesanan/${PESANAN}/dibuat`);
     });
+  });
+
+  // trace: US-1906 AC1 Q3 = A, US-1926 AC2 (CR-057 Paket 1B): ringkasan merinci harga klinik + biaya platform dan PPN per
+  // pihak seperti invoice; penerbit = nama badan klinik; PPN nol selalu dengan alasan
+  test("ringkasan merinci harga klinik, biaya platform, dan PPN per pihak dengan penerbit invoice", async () => {
+    const ringkas = vi.fn(() =>
+      ok(
+        ringkasan({
+          tax_idr: 11_000,
+          total_idr: 1_111_000,
+          tax_base_idr: 100_000,
+          partner_tax: { status: "not_charged", tax_base_idr: 0, tax_idr: 0 },
+        }),
+      ),
+    );
+    renderWizard(pesanan({ pratinjau: () => ok(pratinjau()), ringkas }));
+    await judulLangkah("Lokasi pelaksanaan");
+    lanjut("Lanjut ke peserta");
+    await screen.findByText("Budi Santoso");
+    lanjut("Lanjut ke ringkasan");
+    const tabel = await screen.findByRole("table", { name: "Rincian harga pesanan" });
+    expect(within(tabel).getAllByRole("row").map((r) => r.textContent)).toEqual([
+      "Harga layanan klinik per pesertaRp100.000",
+      "Biaya platform Ruang Sehat per pesertaRp10.000",
+      "Harga per pesertaRp110.000",
+      "Jumlah ditagih10 orang",
+      "SubtotalRp1.100.000",
+      "PPN klinik (tidak dikenakan)Rp0",
+      "PPN Ruang Sehat (11%)Rp11.000",
+      "TotalRp1.111.000",
+    ]);
+    expect(screen.getByText("PT Klinik Sehat Sentosa")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/npwp|tax_profile|pkp|dibebaskan/i);
   });
 
   test("negatif: daftar peserta berubah (3131) saat konfirmasi kembali ke langkah 3 dengan pratinjau terbaru", async () => {

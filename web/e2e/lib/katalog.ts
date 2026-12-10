@@ -28,7 +28,10 @@ export interface OpsiPaket {
   readonly onsite: boolean;
 }
 
-/** Rekanan Aktif + jenis layanan kena PPN + pilihan layanan + harga rekanan berlaku sekarang (satu paket katalog). */
+/**
+ * Rekanan Aktif + profil pajak PKP sintetis (NPWP dummy nol, CR-057 Paket 1B) + jenis layanan kena PPN + pilihan layanan +
+ * harga rekanan berlaku sekarang (satu paket katalog).
+ */
 export function buatPaket(o: OpsiPaket): PaketUji {
   const hex = randomBytes(3).toString("hex");
   const namaRekanan = `Klinik ${o.awalan} ${hex}`;
@@ -48,6 +51,8 @@ export function buatPaket(o: OpsiPaket): PaketUji {
        VALUES (:'rekanan', :'nama_rekanan', :'nama_rekanan', 'clinic', 'Jl. Uji Sintetis No. 2', 'DKI Jakarta',
                'Jakarta Selatan', 'Asia/Jakarta', 'own_system', 'active', 'active', now());
      ${aturanMargin}
+     INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from)
+       VALUES ('${uuidv7()}', :'rekanan', true, '0000000000000000', now());
      INSERT INTO app.service_type (id, code, name, description, package_kind, tax_treatment)
        VALUES (:'jenis', :'kode', :'nama_layanan', 'Isi paket sintetis E2E', 'mass_mcu', 'taxable');
      INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available)
@@ -61,12 +66,23 @@ export function buatPaket(o: OpsiPaket): PaketUji {
   return { idPaket: penawaran, namaLayanan, namaRekanan, hargaRekanan: o.hargaRekanan, min: o.min, maks: o.maks, onsite: o.onsite };
 }
 
-/** Tarif PPN yang berlaku sekarang (basis poin; 1000 = 10%). Tanpa tarif, ringkasan ditolak `3122`. */
+/**
+ * Tarif PPN yang berlaku sekarang (basis poin; 1000 = 10%), ditambah profil pajak Ruang Sehat (PKP, NPWP dummy nol) dan
+ * biaya platform kena PPN bila belum ada yang berlaku (CR-057 Paket 1B). Nilai sintetis E2E, bukan data pajak sungguhan.
+ * Tanpa salah satunya, ringkasan ditolak `3122`.
+ */
 export function pasangTarifPpn(tarifBp: number): void {
   sql(
     E2E.dbSuperuser(),
     `INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from)
-       VALUES ('${uuidv7()}', 'ppn', ${String(Math.trunc(tarifBp))}, now());`,
+       VALUES ('${uuidv7()}', 'ppn', ${String(Math.trunc(tarifBp))}, now());
+     INSERT INTO app.platform_tax_profile (id, is_pkp, npwp, effective_from)
+       SELECT '${uuidv7()}', true, '0000000000000000', now()
+        WHERE NOT EXISTS (SELECT 1 FROM app.platform_tax_profile WHERE deleted_at IS NULL AND effective_from <= now());
+     INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from)
+       SELECT '${uuidv7()}', 'platform_fee', 'taxable', now()
+        WHERE NOT EXISTS (SELECT 1 FROM app.corporate_fee_tax_treatment
+                           WHERE fee_kind = 'platform_fee' AND deleted_at IS NULL AND effective_from <= now());`,
   );
 }
 

@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_bank_account (id, created_by, updated_by, partner_id, bank_code, account_holder_name, account_number_enc, account_number_last4, data_key_id, gateway_recipient_ref, ownership_document_file_id, approval_status) VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending_approval') RETURNING created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Bytea",
+        "Bpchar",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f7990ebb1efbb936f8dab80ffc03337bdd05902964b5f2b52df56c71ff249d09"
+}

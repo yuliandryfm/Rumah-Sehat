@@ -54,7 +54,7 @@ export const KODE_PESERTA_BERUBAH = RC.pesananPesertaBerubah;
 const PESAN_KODE_PESANAN: Record<string, string> = {
   [KODE_MELEBIHI_MAKSIMAL]:
     "Jumlah peserta melebihi maksimal layanan. Hubungi kami untuk pesanan dengan peserta lebih banyak.",
-  [KODE_TARIF_PAJAK_BELUM_DIATUR]: "Pesanan belum dapat dibuat karena tarif pajak belum diatur. Hubungi kami.",
+  [KODE_TARIF_PAJAK_BELUM_DIATUR]: "Pesanan belum dapat dibuat karena pengaturan pajak belum lengkap. Hubungi kami.",
   [KODE_RINGKASAN_BERUBAH]: "Harga atau ketersediaan layanan berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang.",
   [KODE_RINGKASAN_SUDAH_DIPAKAI]: "Ringkasan ini sudah dipakai untuk pesanan lain. Lihat ringkasan baru lalu konfirmasi.",
   [KODE_PESERTA_BERUBAH]: "Daftar peserta berubah sejak Anda melihatnya. Tinjau daftar peserta terbaru lalu lanjutkan.",

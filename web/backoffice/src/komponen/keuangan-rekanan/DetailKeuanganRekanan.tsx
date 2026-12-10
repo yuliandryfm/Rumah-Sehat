@@ -1,0 +1,726 @@
+"use client";
+
+import { RC } from "@rs/api-client";
+import { Alert, Badge, Button, Card, Checkbox, Icon, TextField } from "@rs/ui";
+import Link from "next/link";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+  buatKlienKeuanganRekanan,
+  type Gagal,
+  type KeuanganRekanan,
+  type KlienKeuanganRekanan,
+  type Rekening,
+} from "../../lib/keuangan-rekanan/klien.ts";
+import {
+  ALASAN_TOLAK_REKENING,
+  LABEL_STATUS_REKENING,
+  berlakuMulaiKeIso,
+  hanyaAngka,
+  idSettlementSah,
+  labelAlasanTolak,
+  labelPerjanjian,
+  labelPkp,
+  namaSama,
+  nomorRekeningSah,
+  npwpSah,
+  type AlasanTolakRekening,
+} from "../../lib/keuangan-rekanan/model.ts";
+import { formatWib } from "../../lib/verifikasi/model.ts";
+import { Halaman } from "../Halaman.tsx";
+import { PilihAlasan } from "../mutasi/bersama.tsx";
+import { useAntrean } from "../PenyediaAntrean.tsx";
+
+export interface DetailKeuanganRekananProps {
+  readonly csrfToken: string;
+  readonly partnerId: string;
+  /** Hanya untuk test (bawaan: dari profil sesi). */
+  readonly subPeran?: readonly string[];
+  /** Hanya untuk test. */
+  readonly klien?: KlienKeuanganRekanan;
+}
+
+const JENIS_DOKUMEN = "application/pdf,image/jpeg,image/png";
+
+/** Baris berlaku sekarang = terbaru yang sudah mulai; sisanya mendatang (deret berlaku-mulai, urut terbaru dulu). */
+function berlakuSekarang<T extends { readonly effective_from: string }>(baris: readonly T[], kini: number): { kini: T | null; mendatang: readonly T[] } {
+  const mendatang = baris.filter((b) => Date.parse(b.effective_from) > kini);
+  const kiniBaris = baris.find((b) => Date.parse(b.effective_from) <= kini) ?? null;
+  return { kini: kiniBaris, mendatang };
+}
+
+/** Galat isian dari server dipetakan ke kunci formulir yang dikenal; `alias` memetakan field server lain ke satu kunci. */
+function petakanIsian<K extends string>(
+  isian: readonly { readonly field: string; readonly message: string }[],
+  kunci: readonly K[],
+  alias: Readonly<Record<string, K>> = {},
+): Partial<Record<K, string>> {
+  const out: Partial<Record<K, string>> = {};
+  for (const e of isian) {
+    const k = (kunci as readonly string[]).includes(e.field) ? (e.field as K) : alias[e.field];
+    if (k !== undefined) out[k] ??= e.message;
+  }
+  return out;
+}
+
+function GalatAlert({ galat, judul }: { readonly galat: Gagal | null; readonly judul: string }) {
+  return galat === null ? null : (
+    <Alert variant="danger" title={judul}>
+      {galat.pesan}
+    </Alert>
+  );
+}
+
+/** Isian "Berlaku mulai" (kosong = segera; WIB). */
+function BerlakuMulai({ nilai, onUbah, galat }: { readonly nilai: string; readonly onUbah: (v: string) => void; readonly galat?: string | undefined }) {
+  return (
+    <TextField
+      label="Berlaku mulai (opsional)"
+      type="datetime-local"
+      value={nilai}
+      onChange={(e) => { onUbah(e.target.value); }}
+      hint="Kosongkan untuk berlaku segera. Tanggal lampau tidak diterima. Waktu dalam WIB."
+      {...(galat === undefined ? {} : { error: galat })}
+    />
+  );
+}
+
+/**
+ * Keuangan satu rekanan (CR-057 Paket 1): rekening settlement DOKU (US-1923, KEPUTUSAN-1641), perjanjian korporat, dan
+ * profil pajak klinik (US-1926 AC1). Keuangan memasukkan rekening, menandai perjanjian, dan mengisi profil pajak;
+ * Verifikator lain memutuskan rekening setelah mencocokkan status Verified di DOKU, 4 digit terakhir, dan nama pemilik.
+ * Nomor rekening lengkap tidak pernah dikirim ke browser; NPWP hanya 4 digit terakhir. Otorisasi di API Rust.
+ */
+export function DetailKeuanganRekanan({ csrfToken, partnerId, subPeran, klien }: DetailKeuanganRekananProps) {
+  const api = useMemo(() => klien ?? buatKlienKeuanganRekanan(csrfToken), [klien, csrfToken]);
+  const antrean = useAntrean();
+  const peran = subPeran ?? antrean.subPeran;
+  const keuangan = peran.includes("Keuangan");
+  const verifikator = peran.includes("Verifikator");
+  const [d, setD] = useState<KeuanganRekanan | null>(null);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+
+  const muat = useCallback(async () => {
+    const h = await api.detail(partnerId);
+    if (h.ok) {
+      setD(h.data);
+      setGalat(null);
+    } else setGalat(h);
+  }, [api, partnerId]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  const selesai = (teks: string) => {
+    setPesan(teks);
+    void muat();
+  };
+
+  const remah = (
+    <>
+      <Link href="/rekanan-keuangan" prefetch={false}>
+        Keuangan rekanan
+      </Link>
+      <Icon name="chevron_right" size={16} />
+      <span>{d?.display_name ?? "Rekanan"}</span>
+    </>
+  );
+
+  if (d === null) {
+    return (
+      <Halaman judul="Keuangan rekanan" remah={remah}>
+        {galat === null ? <Card loading aria-label="Memuat keuangan rekanan" /> : <GalatAlert galat={galat} judul="Data rekanan gagal dimuat" />}
+      </Halaman>
+    );
+  }
+
+  const kini = Date.now();
+  const pajak = berlakuSekarang(d.tax_profiles, kini);
+  const perjanjian = berlakuSekarang(d.corporate_agreements, kini);
+  const pkp = labelPkp(pajak.kini?.is_pkp);
+  const pj = labelPerjanjian(perjanjian.kini?.in_effect);
+  const menunggu = d.settlement_accounts.find((a) => a.status === "pending_approval") ?? null;
+
+  return (
+    <Halaman
+      judul={d.display_name}
+      remah={remah}
+      sub={
+        <div className="bo-penanda">
+          <Badge tone={pkp.tone}>{pkp.label}</Badge>
+          <Badge tone={pj.tone}>{pj.label}</Badge>
+        </div>
+      }
+      bantu={`Nama badan: ${d.legal_name}. Nama ini menjadi acuan nama pemilik rekening dan penerbit invoice korporat.`}
+    >
+      {pesan === null ? null : (
+        <Alert variant="success" title="Tersimpan">
+          {pesan}
+        </Alert>
+      )}
+      <GalatAlert galat={galat} judul="Data rekanan gagal dimuat ulang" />
+
+      <section className="bo-bagian" aria-labelledby="judul-rekening">
+        <h2 id="judul-rekening">Rekening settlement DOKU</h2>
+        <p className="bo-bantu">
+          Dana bagian klinik dari pembayaran korporat dipindahkan DOKU ke rekening Aktif. Satu klinik hanya punya satu rekening Aktif; rekening baru
+          menggantikan yang lama setelah disetujui.
+        </p>
+        {d.settlement_accounts.length === 0 ? (
+          <Card>
+            <p>Belum ada rekening settlement. Pembayaran korporat ke klinik ini belum dapat diteruskan.</p>
+          </Card>
+        ) : (
+          <div className="bo-tabel-bungkus">
+            <table className="bo-tabel">
+              <caption className="bo-sr">Rekening settlement</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Rekening</th>
+                  <th scope="col">ID settlement</th>
+                  <th scope="col">Dimasukkan</th>
+                  <th scope="col">Keputusan</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.settlement_accounts.map((a) => (
+                  <BarisRekening key={a.settlement_account_id} a={a} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {menunggu !== null && verifikator && !menunggu.entered_by_me ? (
+          <PutuskanRekening a={menunggu} namaBadan={d.legal_name} api={api} onSelesai={selesai} />
+        ) : null}
+        {menunggu !== null && verifikator && menunggu.entered_by_me ? (
+          <Alert variant="info" title="Rekening ini Anda masukkan sendiri">
+            Keputusan harus diambil Verifikator lain (pemisahan tugas).
+          </Alert>
+        ) : null}
+        {keuangan && menunggu === null ? <FormRekening partnerId={d.partner_id} namaBadan={d.legal_name} api={api} onSelesai={selesai} /> : null}
+        {keuangan && menunggu !== null ? (
+          <Alert variant="info" title="Menunggu persetujuan Verifikator">
+            Rekening baru dapat dimasukkan setelah rekening yang menunggu diputuskan.
+          </Alert>
+        ) : null}
+      </section>
+
+      <section className="bo-bagian" aria-labelledby="judul-perjanjian">
+        <h2 id="judul-perjanjian">Perjanjian korporat</h2>
+        <p className="bo-bantu">
+          Tandai berlaku setelah perjanjian korporat dengan klinik ini ditandatangani. Pembayaran pesanan korporat ke klinik tanpa perjanjian berlaku
+          akan ditahan.
+        </p>
+        <Riwayat
+          baris={d.corporate_agreements.map((p) => ({
+            id: p.corporate_agreement_id,
+            label: p.in_effect ? "Berlaku" : "Tidak berlaku",
+            mulai: p.effective_from,
+          }))}
+          kini={kini}
+          kosong="Belum pernah ditandai."
+        />
+        {keuangan ? <FormPerjanjian partnerId={d.partner_id} api={api} onSelesai={selesai} /> : null}
+      </section>
+
+      <section className="bo-bagian" aria-labelledby="judul-pajak">
+        <h2 id="judul-pajak">Profil pajak klinik</h2>
+        <p className="bo-bantu">
+          Status Pengusaha Kena Pajak (PKP) menentukan apakah PPN bagian klinik dipungut di pesanan korporat. Tanpa profil pajak berlaku, pesanan korporat
+          ke klinik ini ditolak.
+        </p>
+        <Riwayat
+          baris={d.tax_profiles.map((p) => ({
+            id: p.tax_profile_id,
+            label: p.is_pkp ? `PKP · NPWP •••• ${p.npwp_last4 ?? ""}` : "Bukan PKP",
+            mulai: p.effective_from,
+          }))}
+          kini={kini}
+          kosong="Profil pajak belum diisi."
+        />
+        {keuangan ? <FormProfilPajak simpan={(pkpBaru, npwp, b) => api.profilPajakKlinik(d.partner_id, pkpBaru, npwp, b)} onSelesai={selesai} /> : null}
+      </section>
+    </Halaman>
+  );
+}
+
+function BarisRekening({ a }: { readonly a: Rekening }) {
+  const s = LABEL_STATUS_REKENING[a.status];
+  const alasan = labelAlasanTolak(a.reason_code);
+  return (
+    <tr>
+      <th scope="row">
+        <strong>
+          {a.bank_name} •••• {a.account_last4}
+        </strong>
+        <span className="bo-sub">a.n. {a.account_holder_name}</span>
+      </th>
+      <td className="bo-angka">{a.settlement_id ?? "-"}</td>
+      <td>
+        {formatWib(a.entered_at)}
+        {a.entered_by_me ? <span className="bo-sub">oleh Anda</span> : null}
+      </td>
+      <td>
+        {a.decided_at === null || a.decided_at === undefined ? (
+          <span className="bo-sub">Belum diputuskan</span>
+        ) : (
+          <>
+            {formatWib(a.decided_at)}
+            {alasan === null ? null : <span className="bo-sub">Alasan: {alasan}</span>}
+            {a.holder_mismatch_reason === null || a.holder_mismatch_reason === undefined ? null : (
+              <span className="bo-sub">Nama berbeda: {a.holder_mismatch_reason}</span>
+            )}
+          </>
+        )}
+      </td>
+      <td>
+        <Badge tone={s.tone}>{s.label}</Badge>
+      </td>
+    </tr>
+  );
+}
+
+function Riwayat({
+  baris,
+  kini,
+  kosong,
+}: {
+  readonly baris: readonly { readonly id: string; readonly label: string; readonly mulai: string }[];
+  readonly kini: number;
+  readonly kosong: string;
+}) {
+  if (baris.length === 0) return <p className="bo-sub">{kosong}</p>;
+  const kiniId = baris.find((b) => Date.parse(b.mulai) <= kini)?.id;
+  return (
+    <ul className="bo-riwayat">
+      {baris.map((b) => {
+        const mendatang = Date.parse(b.mulai) > kini;
+        const kelas = mendatang ? "bo-riwayat--tunggu" : b.id === kiniId ? null : "bo-riwayat--batal";
+        return (
+          <li key={b.id} {...(kelas === null ? {} : { className: kelas })}>
+            <div>
+              <strong>{b.label}</strong>{" "}
+              {mendatang ? <Badge tone="info">Mendatang</Badge> : b.id === kiniId ? <Badge tone="success">Berlaku sekarang</Badge> : null}
+              <span className="bo-sub">
+                {mendatang ? "Mulai" : "Sejak"} {formatWib(b.mulai)}
+              </span>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+type IsianRekening = "bank_name" | "account_holder_name" | "account_number" | "settlement_id" | "dokumen";
+const ISIAN_REKENING: readonly IsianRekening[] = ["bank_name", "account_holder_name", "account_number", "settlement_id", "dokumen"];
+type IsianKeputusan = "gateway_verified_checked" | "holder_mismatch_reason" | "reason_code";
+const ISIAN_KEPUTUSAN: readonly IsianKeputusan[] = ["gateway_verified_checked", "holder_mismatch_reason", "reason_code"];
+type IsianPajak = "npwp" | "effective_from";
+
+function FormRekening({
+  partnerId,
+  namaBadan,
+  api,
+  onSelesai,
+}: {
+  readonly partnerId: string;
+  readonly namaBadan: string;
+  readonly api: KlienKeuanganRekanan;
+  readonly onSelesai: (t: string) => void;
+}) {
+  const idDok = useId();
+  const [buka, setBuka] = useState(false);
+  const [bank, setBank] = useState("");
+  const [pemilik, setPemilik] = useState(namaBadan);
+  const [nomor, setNomor] = useState("");
+  const [sid, setSid] = useState("");
+  const [dok, setDok] = useState<File | null>(null);
+  const [gi, setGi] = useState<Partial<Record<IsianRekening, string>>>({});
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+
+  if (!buka) {
+    return (
+      <div className="bo-tombol-baris">
+        <Button onClick={() => { setBuka(true); }}>
+          <Icon name="add" size={18} />
+          Masukkan rekening settlement
+        </Button>
+      </div>
+    );
+  }
+
+  const kirim = async () => {
+    if (sibuk) return;
+    const g: Partial<Record<IsianRekening, string>> = {};
+    if (bank.trim() === "") g.bank_name = "Isi nama bank.";
+    if (pemilik.trim() === "") g.account_holder_name = "Isi nama pemilik rekening seperti di buku tabungan atau DOKU.";
+    if (!nomorRekeningSah(nomor)) g.account_number = "Nomor rekening harus 5 sampai 34 angka.";
+    if (!idSettlementSah(sid)) g.settlement_id = "Isi ID settlement dari DOKU Back Office (huruf, angka, atau _ . : -).";
+    if (dok === null) g.dokumen = "Pilih dokumen kepemilikan rekening (PDF, JPG, atau PNG).";
+    setGi(g);
+    setGalat(null);
+    if (Object.keys(g).length > 0 || dok === null) return;
+    setSibuk(true);
+    const h = await api.masukkanRekening(
+      partnerId,
+      { bank_name: bank.trim(), account_holder_name: pemilik.trim(), account_number: nomor.replace(/[\s-]/g, ""), settlement_id: sid.trim() },
+      dok,
+    );
+    setSibuk(false);
+    if (!h.ok) {
+      const s = petakanIsian(h.isian, ISIAN_REKENING, { upload_slot_id: "dokumen", content_type: "dokumen", size_bytes: "dokumen" });
+      // 3158 cukup ditandai di isiannya (tanpa alert yang mengulang pesan yang sama).
+      const dipakai = h.kode === RC.idSettlementDipakai;
+      if (dipakai) s.settlement_id = "ID settlement ini sudah dipakai rekening Aktif klinik lain.";
+      setGi(s);
+      setGalat(dipakai ? null : h);
+      return;
+    }
+    setNomor("");
+    setBuka(false);
+    onSelesai("Rekening tersimpan dan menunggu persetujuan Verifikator.");
+  };
+
+  return (
+    <form
+      className="bo-form bo-form-sempit"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        void kirim();
+      }}
+    >
+      <h3>Rekening settlement baru</h3>
+      <GalatAlert galat={galat} judul="Rekening belum tersimpan" />
+      <Alert variant="info" title="Perlu persetujuan Verifikator">
+        Daftarkan rekening di DOKU dulu, lalu salin ID settlement-nya ke sini. Rekening baru berlaku setelah Verifikator lain mencocokkan status Verified
+        di DOKU.
+      </Alert>
+      <div className="bo-grid-2">
+        <TextField label="Nama bank" value={bank} maxLength={100} onChange={(e) => { setBank(e.target.value); }} {...(gi.bank_name === undefined ? {} : { error: gi.bank_name })} />
+        <TextField
+          label="Nomor rekening"
+          inputMode="numeric"
+          autoComplete="off"
+          value={nomor}
+          maxLength={40}
+          onChange={(e) => { setNomor(e.target.value); }}
+          hint="Disimpan terenkripsi; setelah tersimpan hanya 4 digit terakhir yang tampil."
+          {...(gi.account_number === undefined ? {} : { error: gi.account_number })}
+        />
+      </div>
+      <TextField
+        label="Nama pemilik rekening"
+        value={pemilik}
+        maxLength={200}
+        onChange={(e) => { setPemilik(e.target.value); }}
+        hint={namaSama(pemilik, namaBadan) ? "Sama dengan nama badan klinik." : "Berbeda dari nama badan klinik: Verifikator wajib menulis alasan saat menyetujui."}
+        {...(gi.account_holder_name === undefined ? {} : { error: gi.account_holder_name })}
+      />
+      <TextField
+        label="ID settlement DOKU"
+        value={sid}
+        maxLength={64}
+        onChange={(e) => { setSid(e.target.value); }}
+        hint="Dari menu rekening settlement di DOKU Back Office."
+        {...(gi.settlement_id === undefined ? {} : { error: gi.settlement_id })}
+      />
+      <div className="rs-field">
+        <label className="rs-field__label" htmlFor={idDok}>
+          Dokumen kepemilikan rekening
+        </label>
+        <input
+          id={idDok}
+          className="rs-field__input"
+          type="file"
+          accept={JENIS_DOKUMEN}
+          aria-invalid={gi.dokumen === undefined ? undefined : true}
+          aria-describedby={`${idDok}-hint${gi.dokumen === undefined ? "" : ` ${idDok}-galat`}`}
+          onChange={(e) => { setDok(e.target.files?.[0] ?? null); }}
+        />
+        <p className="rs-field__hint" id={`${idDok}-hint`}>
+          Misalnya halaman depan buku tabungan atau surat keterangan bank. PDF, JPG, atau PNG. Hanya Keuangan dan Verifikator yang dapat membuka.
+        </p>
+        {gi.dokumen === undefined ? null : (
+          <p className="rs-field__error" id={`${idDok}-galat`}>
+            <span aria-hidden="true" className="rs-field__error-icon">
+              !
+            </span>
+            <span>{gi.dokumen}</span>
+          </p>
+        )}
+      </div>
+      <div className="bo-tombol-baris">
+        <Button variant="secondary" type="button" onClick={() => { setBuka(false); }}>
+          Batal
+        </Button>
+        <Button type="submit" loading={sibuk} loadingLabel="Menyimpan...">
+          Simpan dan kirim untuk persetujuan
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function PutuskanRekening({
+  a,
+  namaBadan,
+  api,
+  onSelesai,
+}: {
+  readonly a: Rekening;
+  readonly namaBadan: string;
+  readonly api: KlienKeuanganRekanan;
+  readonly onSelesai: (t: string) => void;
+}) {
+  const idAlasan = useId();
+  const berbeda = !namaSama(a.account_holder_name, namaBadan);
+  const [cek, setCek] = useState(false);
+  const [alasanNama, setAlasanNama] = useState("");
+  const [alasanTolak, setAlasanTolak] = useState<AlasanTolakRekening | "">("");
+  const [mode, setMode] = useState<"setuju" | "tolak" | null>(null);
+  const [gi, setGi] = useState<Partial<Record<IsianKeputusan, string>>>({});
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const [galatDok, setGalatDok] = useState<Gagal | null>(null);
+
+  const bukaDokumen = async () => {
+    const h = await api.bukaDokumen(a.settlement_account_id);
+    if (h.ok) window.open(h.data.url, "_blank", "noopener,noreferrer");
+    else setGalatDok(h);
+  };
+
+  const kirim = async (setuju: boolean) => {
+    if (sibuk) return;
+    const g: Partial<Record<IsianKeputusan, string>> = {};
+    if (setuju && !cek) g.gateway_verified_checked = "Pastikan status rekening Verified di DOKU sebelum menyetujui.";
+    if (setuju && berbeda && alasanNama.trim() === "") g.holder_mismatch_reason = "Tulis alasan menyetujui rekening atas nama lain.";
+    if (!setuju && alasanTolak === "") g.reason_code = "Pilih alasan penolakan.";
+    setGi(g);
+    setGalat(null);
+    setMode(setuju ? "setuju" : "tolak");
+    if (Object.keys(g).length > 0) return;
+    setSibuk(true);
+    const h = await api.putuskan(
+      a.settlement_account_id,
+      setuju
+        ? { setuju: true, diverifikasiDoku: cek, alasanNamaBerbeda: alasanNama.trim() === "" ? null : alasanNama.trim() }
+        : { setuju: false, alasan: alasanTolak === "" ? null : alasanTolak },
+    );
+    setSibuk(false);
+    if (!h.ok) {
+      setGi(petakanIsian(h.isian, ISIAN_KEPUTUSAN));
+      setGalat(h);
+      return;
+    }
+    onSelesai(setuju ? "Rekening disetujui dan menjadi rekening Aktif." : "Rekening ditolak.");
+  };
+
+  return (
+    <Card>
+      <h3>Putuskan rekening {a.bank_name} •••• {a.account_last4}</h3>
+      <GalatAlert galat={galat} judul={galat?.kode === RC.rekeningSettlementPemasukMemutuskan ? "Tidak dapat memutuskan rekening sendiri" : "Keputusan belum tersimpan"} />
+      <dl className="bo-dl">
+        <dt>Nama pemilik</dt>
+        <dd>{a.account_holder_name}</dd>
+        <dt>Nama badan klinik</dt>
+        <dd>{namaBadan}</dd>
+        <dt>ID settlement DOKU</dt>
+        <dd className="bo-angka">{a.settlement_id ?? "-"}</dd>
+        <dt>Dimasukkan</dt>
+        <dd>{formatWib(a.entered_at)}</dd>
+      </dl>
+      {berbeda ? (
+        <Alert variant="warning" title="Nama pemilik berbeda dari nama badan klinik">
+          Setujui hanya bila ada dasar yang jelas, lalu tulis alasannya.
+        </Alert>
+      ) : null}
+      <div className="bo-tombol-baris">
+        <Button variant="secondary" type="button" onClick={() => void bukaDokumen()}>
+          <Icon name="description" size={18} />
+          Buka dokumen kepemilikan
+        </Button>
+      </div>
+      <GalatAlert galat={galatDok} judul="Dokumen gagal dibuka" />
+      <Checkbox
+        label={`Saya sudah memastikan di DOKU Back Office: status rekening Verified, 4 digit terakhir ${a.account_last4}, dan nama pemilik cocok.`}
+        checked={cek}
+        onChange={(e) => { setCek(e.target.checked); }}
+        {...(mode === "setuju" && gi.gateway_verified_checked !== undefined ? { error: gi.gateway_verified_checked } : {})}
+      />
+      {berbeda ? (
+        <div className="rs-field">
+          <label className="rs-field__label" htmlFor={idAlasan}>
+            Alasan menyetujui nama pemilik yang berbeda
+          </label>
+          <textarea
+            id={idAlasan}
+            className="rs-field__input"
+            maxLength={500}
+            rows={3}
+            value={alasanNama}
+            aria-invalid={gi.holder_mismatch_reason === undefined ? undefined : true}
+            {...(gi.holder_mismatch_reason === undefined ? {} : { "aria-describedby": `${idAlasan}-galat` })}
+            onChange={(e) => { setAlasanNama(e.target.value); }}
+          />
+          {gi.holder_mismatch_reason === undefined ? null : (
+            <p className="rs-field__error" id={`${idAlasan}-galat`}>
+              <span aria-hidden="true" className="rs-field__error-icon">
+                !
+              </span>
+              <span>{gi.holder_mismatch_reason}</span>
+            </p>
+          )}
+        </div>
+      ) : null}
+      <div className="bo-tombol-baris">
+        <Button type="button" loading={sibuk && mode === "setuju"} loadingLabel="Menyimpan..." onClick={() => void kirim(true)}>
+          Setujui rekening
+        </Button>
+      </div>
+      <PilihAlasan
+        label="Alasan penolakan"
+        nilai={alasanTolak}
+        pilihan={ALASAN_TOLAK_REKENING}
+        galat={mode === "tolak" ? (gi.reason_code ?? null) : null}
+        onUbah={setAlasanTolak}
+      />
+      <div className="bo-tombol-baris">
+        <Button variant="secondary" type="button" loading={sibuk && mode === "tolak"} loadingLabel="Menyimpan..." onClick={() => void kirim(false)}>
+          Tolak rekening
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function FormPerjanjian({ partnerId, api, onSelesai }: { readonly partnerId: string; readonly api: KlienKeuanganRekanan; readonly onSelesai: (t: string) => void }) {
+  const idPilih = useId();
+  const [berlaku, setBerlaku] = useState<"ya" | "tidak">("ya");
+  const [mulai, setMulai] = useState("");
+  const [gi, setGi] = useState<string | undefined>(undefined);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const kirim = async () => {
+    const iso = berlakuMulaiKeIso(mulai);
+    if (iso === undefined) {
+      setGi("Tanggal mulai berlaku tidak valid.");
+      return;
+    }
+    setGi(undefined);
+    setSibuk(true);
+    const h = await api.tandaiPerjanjian(partnerId, berlaku === "ya", iso);
+    setSibuk(false);
+    if (!h.ok) {
+      setGi(h.isian.find((e) => e.field === "effective_from")?.message);
+      setGalat(h);
+      return;
+    }
+    setGalat(null);
+    setMulai("");
+    onSelesai(berlaku === "ya" ? "Perjanjian korporat ditandai berlaku." : "Perjanjian korporat ditandai tidak berlaku.");
+  };
+  return (
+    <form
+      className="bo-form bo-form-sempit"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        void kirim();
+      }}
+    >
+      <GalatAlert galat={galat} judul="Penanda belum tersimpan" />
+      <div className="bo-grid-2">
+        <div className="rs-field">
+          <label className="rs-field__label" htmlFor={idPilih}>
+            Status perjanjian
+          </label>
+          <select id={idPilih} className="rs-field__input" value={berlaku} onChange={(e) => { setBerlaku(e.target.value === "tidak" ? "tidak" : "ya"); }}>
+            <option value="ya">Berlaku</option>
+            <option value="tidak">Tidak berlaku</option>
+          </select>
+        </div>
+        <BerlakuMulai nilai={mulai} onUbah={setMulai} galat={gi} />
+      </div>
+      <div className="bo-tombol-baris">
+        <Button type="submit" variant="secondary" loading={sibuk} loadingLabel="Menyimpan...">
+          Simpan penanda perjanjian
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** Formulir profil pajak (klinik atau Ruang Sehat): status PKP, NPWP 16 angka bila PKP, berlaku mulai. */
+export function FormProfilPajak({
+  simpan,
+  onSelesai,
+}: {
+  readonly simpan: (pkp: boolean, npwp: string | null, berlakuMulai: string | null) => Promise<{ readonly ok: true } | Gagal>;
+  readonly onSelesai: (t: string) => void;
+}) {
+  const [pkp, setPkp] = useState(false);
+  const [npwp, setNpwp] = useState("");
+  const [mulai, setMulai] = useState("");
+  const [gi, setGi] = useState<Partial<Record<IsianPajak, string>>>({});
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const kirim = async () => {
+    const g: Partial<Record<IsianPajak, string>> = {};
+    const angka = hanyaAngka(npwp);
+    if (pkp && !npwpSah(npwp)) g.npwp = "NPWP wajib 16 angka untuk Pengusaha Kena Pajak.";
+    if (!pkp && angka !== "" && !npwpSah(npwp)) g.npwp = "NPWP harus 16 angka, atau kosongkan.";
+    const iso = berlakuMulaiKeIso(mulai);
+    if (iso === undefined) g.effective_from = "Tanggal mulai berlaku tidak valid.";
+    setGi(g);
+    setGalat(null);
+    if (Object.keys(g).length > 0 || iso === undefined) return;
+    setSibuk(true);
+    const h = await simpan(pkp, angka === "" ? null : angka, iso);
+    setSibuk(false);
+    if (!h.ok) {
+      setGi(petakanIsian<IsianPajak>(h.isian, ["npwp", "effective_from"]));
+      setGalat(h);
+      return;
+    }
+    setNpwp("");
+    setMulai("");
+    onSelesai("Profil pajak tersimpan.");
+  };
+  return (
+    <form
+      className="bo-form bo-form-sempit"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        void kirim();
+      }}
+    >
+      <GalatAlert galat={galat} judul="Profil pajak belum tersimpan" />
+      <Checkbox label="Pengusaha Kena Pajak (PKP)" checked={pkp} onChange={(e) => { setPkp(e.target.checked); }} />
+      <div className="bo-grid-2">
+        <TextField
+          label={pkp ? "NPWP" : "NPWP (opsional)"}
+          inputMode="numeric"
+          autoComplete="off"
+          value={npwp}
+          maxLength={24}
+          onChange={(e) => { setNpwp(e.target.value); }}
+          hint="16 angka. Setelah tersimpan hanya 4 digit terakhir yang tampil."
+          {...(gi.npwp === undefined ? {} : { error: gi.npwp })}
+        />
+        <BerlakuMulai nilai={mulai} onUbah={setMulai} galat={gi.effective_from} />
+      </div>
+      <div className="bo-tombol-baris">
+        <Button type="submit" variant="secondary" loading={sibuk} loadingLabel="Menyimpan...">
+          Simpan profil pajak
+        </Button>
+      </div>
+    </form>
+  );
+}

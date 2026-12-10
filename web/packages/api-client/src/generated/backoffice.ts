@@ -791,6 +791,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-fee-tax-treatments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mengisi perlakuan PPN satu jenis biaya (biaya platform atau biaya layanan pembayaran; US-1926 AC1); E-14. */
+        post: operations["corporate_fee_tax_treatment_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-invoices": {
         parameters: {
             query?: never;
@@ -1250,6 +1267,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/partner-finance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar rekanan dengan ringkasan rekening settlement, perjanjian korporat, dan status PKP (CR-057). */
+        get: operations["partner_finance_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/partners": {
         parameters: {
             query?: never;
@@ -1259,6 +1293,43 @@ export interface paths {
         };
         /** Daftar rekanan untuk dipilih staf. Besaran margin tidak ditampilkan. */
         get: operations["partner_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partners/{partner_id}/corporate-agreements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Menandai perjanjian korporat klinik berlaku atau tidak (KEPUTUSAN-1641), berlaku-mulai; E-14. */
+        post: operations["partner_corporate_agreement_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partners/{partner_id}/finance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Halaman keuangan satu rekanan: rekening settlement (tanpa nomor lengkap), penanda perjanjian korporat, profil pajak
+         *     (NPWP 4 digit terakhir).
+         */
+        get: operations["partner_finance_detail"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1325,6 +1396,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/partners/{partner_id}/settlement-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Memasukkan rekening settlement klinik (US-1923 AC1): Menunggu persetujuan, nomor dienkripsi, E-10. */
+        post: operations["settlement_account_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partners/{partner_id}/tax-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mengisi profil pajak klinik (US-1926 AC1), berlaku-mulai; E-14 (NPWP 4 digit terakhir). */
+        post: operations["partner_tax_profile_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/decision": {
         parameters: {
             query?: never;
@@ -1360,6 +1465,23 @@ export interface paths {
          *     A).
          */
         post: operations["payment_allocation_request_reversal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/platform-tax-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mengisi profil pajak Ruang Sehat (US-1926 AC1), berlaku-mulai; E-14 (NPWP 4 digit terakhir). */
+        post: operations["platform_tax_profile_set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1434,6 +1556,80 @@ export interface paths {
          *     (KEPUTUSAN-1141). Nilai sama dengan yang tersimpan tidak mengubah apa pun; perubahan dicatat E-14.
          */
         put: operations["service_type_tax_treatment_set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/settlement-account-document-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Slot unggah dokumen kepemilikan rekening settlement (JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB; isi diperiksa saat
+         *     rekening disimpan).
+         */
+        post: operations["settlement_account_document_upload_slot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/settlement-accounts/{settlement_account_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keputusan Verifikator atas rekening Menunggu persetujuan (US-1923 AC2-AC4). Persetujuan menggantikan rekening Aktif
+         *     sebelumnya; E-10.
+         */
+        post: operations["settlement_account_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/settlement-accounts/{settlement_account_id}/document-download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** URL unduh dokumen kepemilikan rekening (Keuangan atau Verifikator). E-05 dicatat sebelum URL terbit. */
+        post: operations["settlement_account_document_download_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/tax-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pengaturan pajak Ruang Sehat: profil pajak, perlakuan PPN jenis biaya, dan tarif PPN berlaku (hanya baca). */
+        get: operations["tax_settings_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2099,6 +2295,22 @@ export interface components {
          * @enum {string}
          */
         ContentType: "banner" | "info_page" | "article" | "promo" | "site_text";
+        /** @description Satu baris penanda perjanjian korporat (berlaku atau mendatang). */
+        CorporateAgreementDto: {
+            corporate_agreement_id: string;
+            /** Format: date-time */
+            effective_from: string;
+            in_effect: boolean;
+        };
+        /** @description Penanda perjanjian korporat klinik (KEPUTUSAN-1641). */
+        CorporateAgreementRequest: {
+            /**
+             * Format: date-time
+             * @description Kosong = berlaku segera; diisi wajib setelah sekarang.
+             */
+            effective_from?: string | null;
+            in_effect: boolean;
+        };
         /** @description Perusahaan baru dari Verifikator (US-1903 AC1). */
         CorporateClientCreateRequest: {
             /**
@@ -2444,6 +2656,17 @@ export interface components {
          * @enum {string}
          */
         EditorialStatus: "draft" | "scheduled" | "archived";
+        /** @description Baris berlaku-mulai yang baru disimpan. */
+        EffectiveSavedDto: {
+            /** Format: date-time */
+            effective_from: string;
+            id: string;
+        };
+        /** @description Respons baris berlaku-mulai yang baru disimpan. */
+        EffectiveSavedEnvelope: {
+            data: components["schemas"]["EffectiveSavedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Objek kosong: `data` pada respons galat. */
         EmptyData: Record<string, never>;
         /**
@@ -2473,6 +2696,26 @@ export interface components {
              * @example 3001
              */
             rc: string;
+        };
+        /**
+         * @description Jenis biaya korporat.
+         * @enum {string}
+         */
+        FeeKindDto: "platform_fee" | "payment_fee";
+        /** @description Satu baris perlakuan PPN jenis biaya (berlaku atau mendatang). */
+        FeeTreatmentDto: {
+            /** Format: date-time */
+            effective_from: string;
+            fee_kind: components["schemas"]["FeeKindDto"];
+            fee_treatment_id: string;
+            tax_treatment: components["schemas"]["TaxTreatment"];
+        };
+        /** @description Perlakuan PPN satu jenis biaya (US-1926 AC1). */
+        FeeTreatmentRequest: {
+            /** Format: date-time */
+            effective_from?: string | null;
+            fee_kind: components["schemas"]["FeeKindDto"];
+            tax_treatment: components["schemas"]["TaxTreatment"];
         };
         /** @description Satu galat per isian (`errors[]`), sama dengan `envelope::FieldError`. */
         FieldErrorSchema: {
@@ -2903,6 +3146,34 @@ export interface components {
          * @enum {string}
          */
         PackageKind: "mass_vaccination" | "mass_mcu" | "mass_lab";
+        /** @description Slot unggah dokumen kepemilikan rekening. */
+        PartnerDocumentSlotRequest: {
+            /**
+             * @description `image/jpeg`, `image/png`, atau `application/pdf` (isi diperiksa saat rekening disimpan).
+             * @example application/pdf
+             */
+            content_type: string;
+            /**
+             * Format: int64
+             * @description Ukuran berkas (byte): maksimal 5.242.880 untuk foto dan 10.485.760 untuk PDF (NFR-SEC-08).
+             * @example 204800
+             */
+            size_bytes: number;
+        };
+        /** @description URL unduh dokumen rekening berumur pendek (ADR-018 butir 3). URL adalah rahasia. */
+        PartnerDocumentUrlDto: {
+            /** Format: date-time */
+            expires_at: string;
+            mime_type: string;
+            /** Format: int32 */
+            size_bytes: number;
+            url: string;
+        };
+        /** @description Respons URL unduh dokumen rekening. */
+        PartnerDocumentUrlEnvelope: {
+            data: components["schemas"]["PartnerDocumentUrlDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Rekanan di daftar pilihan staf. Besaran margin tidak ditampilkan (milik Keuangan, US-809). */
         PartnerDto: {
             city_name: string;
@@ -2913,6 +3184,57 @@ export interface components {
             partner_id: string;
             partner_type: string;
         };
+        /**
+         * @description Halaman keuangan satu rekanan. Urutan tiap daftar: terbaru dulu; daftar berlaku-mulai memuat baris yang berlaku
+         *     sekarang dan baris mendatang.
+         */
+        PartnerFinanceDetailDto: {
+            corporate_agreements: components["schemas"]["CorporateAgreementDto"][];
+            display_name: string;
+            /** @description Nama badan (acuan nama pemilik rekening dan penerbit invoice). */
+            legal_name: string;
+            lifecycle_status: string;
+            partner_id: string;
+            partner_type: string;
+            settlement_accounts: components["schemas"]["SettlementAccountDto"][];
+            tax_profiles: components["schemas"]["TaxProfileDto"][];
+        };
+        /** @description Respons halaman keuangan satu rekanan. */
+        PartnerFinanceDetailEnvelope: {
+            data: components["schemas"]["PartnerFinanceDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        PartnerFinanceListData: {
+            items: components["schemas"]["PartnerFinanceSummaryDto"][];
+        };
+        /** @description Respons daftar keuangan rekanan. */
+        PartnerFinanceListEnvelope: {
+            data: components["schemas"]["PartnerFinanceListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu rekanan di daftar keuangan rekanan. */
+        PartnerFinanceSummaryDto: {
+            /** @example 4567 */
+            active_account_last4?: string | null;
+            /** @description Rekening Aktif (bank dan 4 digit terakhir); kosong bila belum ada. */
+            active_bank_name?: string | null;
+            /** @description Perjanjian korporat berlaku sekarang; kosong = belum pernah ditandai. */
+            agreement_in_effect?: boolean | null;
+            city_name: string;
+            /** @example Klinik Sehat Sentosa */
+            display_name: string;
+            has_pending_account: boolean;
+            /** @description Status PKP berlaku sekarang; kosong = profil pajak belum diisi. */
+            is_pkp?: boolean | null;
+            /** @example PT Klinik Sehat Sentosa */
+            legal_name: string;
+            /** @example active */
+            lifecycle_status: string;
+            partner_id: string;
+            /** @example clinic */
+            partner_type: string;
+        };
         /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
         PartnerListData: {
             items: components["schemas"]["PartnerDto"][];
@@ -2921,6 +3243,11 @@ export interface components {
         PartnerListEnvelope: {
             data: components["schemas"]["PartnerListData"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Pasangan nama-nilai (field formulir POST atau header PUT); bagian tanda tangan URL unggah: tanpa `Debug`. */
+        PartnerNameValueDto: {
+            name: string;
+            value: string;
         };
         /** @description Satu layanan yang dipilih rekanan beserta harga rekanan yang berlaku (hanya untuk staf). */
         PartnerServiceDto: {
@@ -2985,6 +3312,26 @@ export interface components {
              * @example 250000
              */
             price_idr: number;
+        };
+        /**
+         * @description Cara unggah langsung ke object storage.
+         * @enum {string}
+         */
+        PartnerUploadMethodDto: "post" | "put";
+        /** @description Slot unggah dokumen rekening. URL dan field adalah rahasia berumur pendek. */
+        PartnerUploadSlotDto: {
+            /** Format: date-time */
+            expires_at: string;
+            fields: components["schemas"]["PartnerNameValueDto"][];
+            headers: components["schemas"]["PartnerNameValueDto"][];
+            method: components["schemas"]["PartnerUploadMethodDto"];
+            upload_slot_id: string;
+            url: string;
+        };
+        /** @description Respons slot unggah dokumen rekening. */
+        PartnerUploadSlotEnvelope: {
+            data: components["schemas"]["PartnerUploadSlotDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Permintaan alokasi mutasi ke satu atau beberapa invoice. */
         PaymentAllocationCreateRequest: {
@@ -3466,6 +3813,95 @@ export interface components {
             name: string;
             package_kind?: components["schemas"]["PackageKind"] | null;
         };
+        /** @description Rekening settlement baru (US-1923 AC1). Nomor rekening tidak pernah dikembalikan; hanya 4 digit terakhir. */
+        SettlementAccountCreateRequest: {
+            /** @example PT Klinik Sehat Sentosa */
+            account_holder_name: string;
+            /**
+             * @description 5-34 angka; spasi dan tanda hubung diabaikan.
+             * @example 0001234567
+             */
+            account_number: string;
+            /** @example Bank Contoh */
+            bank_name: string;
+            /**
+             * @description ID settlement rekening di DOKU (`bank_account_settlement_id`).
+             * @example SETTLE-0001
+             */
+            settlement_id: string;
+            /**
+             * @description Slot unggah dokumen kepemilikan rekening yang berkasnya sudah diunggah.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            upload_slot_id: string;
+        };
+        /** @description Rekening yang baru dimasukkan. */
+        SettlementAccountCreatedDto: {
+            /** Format: date-time */
+            entered_at: string;
+            settlement_account_id: string;
+            status: components["schemas"]["SettlementStatusDto"];
+        };
+        /** @description Respons rekening yang baru dimasukkan. */
+        SettlementAccountCreatedEnvelope: {
+            data: components["schemas"]["SettlementAccountCreatedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu rekening settlement (tanpa nomor lengkap). */
+        SettlementAccountDto: {
+            account_holder_name: string;
+            /** @example 4567 */
+            account_last4: string;
+            bank_name: string;
+            /** Format: date-time */
+            decided_at?: string | null;
+            /** Format: date-time */
+            entered_at: string;
+            /** @description Pemanggil adalah pemasuk rekening ini (klien menyembunyikan keputusan; server tetap menolak `3154`). */
+            entered_by_me: boolean;
+            holder_mismatch_reason?: string | null;
+            reason_code?: components["schemas"]["SettlementRejectReasonDto"] | null;
+            settlement_account_id: string;
+            settlement_id?: string | null;
+            status: components["schemas"]["SettlementStatusDto"];
+        };
+        /**
+         * @description Keputusan Verifikator.
+         * @enum {string}
+         */
+        SettlementDecisionDto: "approve" | "reject";
+        /** @description Keputusan atas rekening Menunggu persetujuan (US-1923 AC2-AC4). */
+        SettlementDecisionRequest: {
+            decision: components["schemas"]["SettlementDecisionDto"];
+            /**
+             * @description Wajib `true` untuk persetujuan: status rekening Verified di DOKU Back Office, 4 digit terakhir, dan nama pemilik
+             *     sudah dicocokkan.
+             */
+            gateway_verified_checked?: boolean;
+            /** @description Wajib saat menyetujui rekening yang nama pemiliknya berbeda dari nama badan klinik (1-500 karakter). */
+            holder_mismatch_reason?: string | null;
+            reason_code?: components["schemas"]["SettlementRejectReasonDto"] | null;
+        };
+        /** @description Hasil keputusan. */
+        SettlementDecisionResultDto: {
+            settlement_account_id: string;
+            status: components["schemas"]["SettlementStatusDto"];
+        };
+        /** @description Respons keputusan rekening. */
+        SettlementDecisionResultEnvelope: {
+            data: components["schemas"]["SettlementDecisionResultDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Alasan penolakan rekening (daftar tertutup).
+         * @enum {string}
+         */
+        SettlementRejectReasonDto: "gateway_not_verified" | "data_mismatch" | "document_invalid" | "other";
+        /**
+         * @description Status persetujuan rekening.
+         * @enum {string}
+         */
+        SettlementStatusDto: "pending_approval" | "active" | "rejected" | "superseded";
         /**
          * @description Halaman situs tujuan (BR-130, `ck_cms_content_site_page`).
          * @enum {string}
@@ -3705,6 +4141,48 @@ export interface components {
             reason_code: components["schemas"]["SuperAdminAssignmentReasonDto"];
             /** @description ID slot dari `POST /backoffice/v1/corporate-super-admin-evidence-upload-slots` berisi bukti kewenangan. */
             upload_slot_id: string;
+        };
+        /** @description Satu baris profil pajak (berlaku atau mendatang). NPWP hanya 4 digit terakhir. */
+        TaxProfileDto: {
+            /** Format: date-time */
+            effective_from: string;
+            is_pkp: boolean;
+            /** @example 2345 */
+            npwp_last4?: string | null;
+            tax_profile_id: string;
+        };
+        /** @description Profil pajak (klinik atau Ruang Sehat; US-1926 AC1). */
+        TaxProfileRequest: {
+            /**
+             * Format: date-time
+             * @description Kosong = berlaku segera; diisi wajib setelah sekarang.
+             */
+            effective_from?: string | null;
+            /** @description Pengusaha Kena Pajak. */
+            is_pkp: boolean;
+            /**
+             * @description NPWP 16 angka; wajib bila PKP. Titik, tanda hubung, dan spasi diabaikan.
+             * @example 0123456789012345
+             */
+            npwp?: string | null;
+        };
+        /** @description Tarif PPN berlaku (hanya baca; penulisan milik US-812 AC4). */
+        TaxRateViewDto: {
+            /** Format: date-time */
+            effective_from: string;
+            /** Format: int32 */
+            rate_bp: number;
+        };
+        /** @description Pengaturan pajak Ruang Sehat. Daftar kosong = belum diisi (ringkasan pesanan korporat ditolak `3122`). */
+        TaxSettingsDto: {
+            fee_treatments: components["schemas"]["FeeTreatmentDto"][];
+            platform_tax_profiles: components["schemas"]["TaxProfileDto"][];
+            tax_rate?: components["schemas"]["TaxRateViewDto"] | null;
+        };
+        /** @description Respons pengaturan pajak Ruang Sehat. */
+        TaxSettingsEnvelope: {
+            data: components["schemas"]["TaxSettingsDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Perlakuan PPN satu jenis layanan (`service_type.tax_treatment`, CHECK `ck_service_type_tax_treatment`), diatur
@@ -7888,6 +8366,84 @@ export interface operations {
             };
         };
     };
+    corporate_fee_tax_treatment_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeeTreatmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Perlakuan tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveSavedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: waktu berlaku bentrok dengan isian lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (tanggal lampau). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_invoice_list_backoffice: {
         parameters: {
             query?: {
@@ -9649,6 +10205,53 @@ export interface operations {
             };
         };
     };
+    partner_finance_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar rekanan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerFinanceListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     partner_list: {
         parameters: {
             query?: never;
@@ -9678,6 +10281,155 @@ export interface operations {
             };
             /** @description Akun bukan Super Admin. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_corporate_agreement_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateAgreementRequest"];
+            };
+        };
+        responses: {
+            /** @description Penanda tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveSavedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: waktu berlaku bentrok dengan isian lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (tanggal lampau). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_finance_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Keuangan rekanan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerFinanceDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ditemukan. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9966,6 +10718,204 @@ export interface operations {
             };
         };
     };
+    settlement_account_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettlementAccountCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Rekening tersimpan, menunggu persetujuan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettlementAccountCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan atau slot unggah tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: masih ada rekening menunggu persetujuan. 3158: ID settlement sudah dipakai rekanan lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Berkas terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas tidak didukung. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan atau penyimpanan kunci tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_tax_profile_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaxProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Profil pajak tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveSavedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: waktu berlaku bentrok dengan isian lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (NPWP, tanggal lampau). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     payment_allocation_decide: {
         parameters: {
             query?: never;
@@ -10145,6 +11095,84 @@ export interface operations {
                 };
             };
             /** @description Alasan tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    platform_tax_profile_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaxProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Profil pajak tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveSavedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: waktu berlaku bentrok dengan isian lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (NPWP, tanggal lampau). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10595,6 +11623,298 @@ export interface operations {
             };
             /** @description Nilai bukan `taxable` atau `exempt`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    settlement_account_document_upload_slot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerDocumentSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerUploadSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran yang dinyatakan melebihi batas. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas tidak didukung. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak slot unggah dalam satu jam. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    settlement_account_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekening (UUID). */
+                settlement_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettlementDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Keputusan tersimpan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettlementDecisionResultEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekening tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: rekening sudah diputuskan. 3154: pemasuk rekening tidak dapat memutuskan. 3158: ID settlement sudah dipakai rekanan lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (centang verifikasi DOKU, kode alasan, alasan nama berbeda). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    settlement_account_document_download_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekening (UUID). */
+                settlement_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh berumur pendek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerDocumentUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekening atau berkas tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    tax_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pengaturan pajak. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxSettingsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

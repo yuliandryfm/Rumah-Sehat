@@ -86,7 +86,10 @@ function rekanan(nama: string, jenis: "clinic" | "lab"): string {
        VALUES (:'id', :'nama', :'nama', :'jenis', 'Jl. Contoh Sintetis No. 12', 'DKI Jakarta', 'Jakarta Selatan',
                'Asia/Jakarta', 'own_system', 'active', 'active', now());
      INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from)
-       VALUES ('${uuidv7()}', :'id', 'percent', 1000, now());`,
+       VALUES ('${uuidv7()}', :'id', 'percent', 1000, now());
+     -- CR-057 Paket 1B: profil pajak PKP sintetis (NPWP dummy nol), bukan data pajak sungguhan.
+     INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from)
+       VALUES ('${uuidv7()}', :'id', true, '0000000000000000', now());`,
     { id, nama, jenis },
   );
   return id;

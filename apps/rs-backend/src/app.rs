@@ -106,6 +106,7 @@ pub struct AppState {
     corporate_recovery: Option<Arc<CorporateRecoveryServices>>,
     corporate_billing: Arc<CorporateBilling>,
     corporate_invitations: Arc<CorporateInvitations>,
+    partner_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
 }
 
 /// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
@@ -139,6 +140,7 @@ impl AppState {
             corporate_recovery: None,
             corporate_billing: Arc::new(CorporateBilling::inactive()),
             corporate_invitations: Arc::new(CorporateInvitations::inactive()),
+            partner_settlement_keyring: None,
         }
     }
 
@@ -162,6 +164,14 @@ impl AppState {
     #[must_use]
     pub fn with_corporate_invitations(mut self, invitations: CorporateInvitations) -> Self {
         self.corporate_invitations = Arc::new(invitations);
+        self
+    }
+
+    /// Memasang keyring DEK rekening settlement rekanan (CR-057 Paket 1, wadah `partner_bank_account`). Tanpa
+    /// pemasangan, memasukkan rekening menjawab `503`, bukan menyimpan nomor tanpa enkripsi.
+    #[must_use]
+    pub fn with_partner_settlement(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
+        self.partner_settlement_keyring = Some(keyring);
         self
     }
 
@@ -266,6 +276,10 @@ impl AppState {
 
     pub(crate) fn identity(&self) -> &IdentityServices {
         &self.services.identity
+    }
+
+    pub(crate) fn partner_settlement_keyring(&self) -> Option<Arc<dyn crypto::DataKeyring>> {
+        self.partner_settlement_keyring.clone()
     }
 
     pub(crate) fn complaints(&self) -> Option<&ComplaintServices> {
@@ -480,7 +494,9 @@ mod tests {
         // + 3 Beranda staf (CR-055: ringkasan antrean kerja, ringkasan keputusan sendiri, ringkasan invoice lewat tempo)
         // + 9 perubahan data legal dan penetapan Super Admin HR khusus Verifikator (CR-054 P2 Bagian B: antrean, detail,
         //   URL dokumen, setujui, tolak, cari perusahaan per NIB, daftar HR, slot bukti, tetapkan)
-        assert_eq!(entries.len(), 85);
+        // + 11 keuangan rekanan dan pajak (CR-057 Paket 1: daftar, detail, slot dokumen, rekening, URL dokumen, keputusan,
+        //   perjanjian korporat, profil pajak klinik, pengaturan pajak, profil pajak Ruang Sehat, perlakuan PPN biaya)
+        assert_eq!(entries.len(), 96);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -557,6 +573,39 @@ mod tests {
                 };
                 assert_eq!(policy, &expected, "{method} {path}");
                 continue;
+            }
+            // trace: CR-057 Paket 1 (US-1923 AC1-AC3, US-1926 AC1, KEPUTUSAN-1641): baca dan dokumen rekening Keuangan
+            // atau Verifikator; memasukkan rekening, perjanjian, dan profil pajak klinik hanya Keuangan; keputusan
+            // rekening hanya Verifikator; pengaturan pajak Ruang Sehat hanya Keuangan. Super Admin ditolak.
+            {
+                use authz::AdminSubRole::{Finance, Verifier};
+                let read = path == "/backoffice/v1/partner-finance"
+                    || path == "/backoffice/v1/partners/{partner_id}/finance"
+                    || (path.ends_with("/document-download-url")
+                        && path.starts_with("/backoffice/v1/settlement-accounts/"));
+                let decide =
+                    path == "/backoffice/v1/settlement-accounts/{settlement_account_id}/decision";
+                let finance_only = path
+                    == "/backoffice/v1/settlement-account-document-upload-slots"
+                    || path == "/backoffice/v1/partners/{partner_id}/settlement-accounts"
+                    || path == "/backoffice/v1/partners/{partner_id}/corporate-agreements"
+                    || path == "/backoffice/v1/partners/{partner_id}/tax-profiles"
+                    || path == "/backoffice/v1/tax-settings"
+                    || path == "/backoffice/v1/platform-tax-profiles"
+                    || path == "/backoffice/v1/corporate-fee-tax-treatments";
+                let expected = if read {
+                    Some(Policy::rs_admin(&[Finance, Verifier]))
+                } else if decide {
+                    Some(Policy::rs_admin(&[Verifier]))
+                } else if finance_only {
+                    Some(Policy::rs_admin(&[Finance]))
+                } else {
+                    None
+                };
+                if let Some(expected) = expected {
+                    assert_eq!(policy, &expected, "{method} {path}");
+                    continue;
+                }
             }
             // KEPUTUSAN-578: pilihan layanan, harga, dan kapasitas paket rekanan hanya Super Admin.
             if path.starts_with("/backoffice/v1/partners") {

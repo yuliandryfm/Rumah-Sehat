@@ -1,0 +1,557 @@
+//! Akses data pengaturan keuangan rekanan dan pajak (CR-057 Paket 1, T1 harga/pajak dan rekening rekanan ADR-015,
+//! ADR-036): rekening settlement klinik (`partner_bank_account`, `partner_bank_account_decision`, DD A5.4/A5.5),
+//! penanda perjanjian korporat (`partner_corporate_agreement`, KEPUTUSAN-1641), profil pajak klinik dan Ruang Sehat
+//! serta perlakuan PPN jenis biaya (`partner_tax_profile`, `platform_tax_profile`, `corporate_fee_tax_treatment`,
+//! DD A22). Nomor rekening hanya tersimpan terenkripsi; query di sini tidak pernah membaca `account_number_enc`.
+
+use foundation::Uuid;
+use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
+
+/// Ringkasan keuangan satu rekanan untuk daftar Back Office.
+pub(super) struct PartnerFinanceRow {
+    pub(super) id: Uuid,
+    pub(super) display_name: String,
+    pub(super) legal_name: String,
+    pub(super) partner_type: String,
+    pub(super) city_name: String,
+    pub(super) lifecycle_status: String,
+    /// Rekening Aktif: bank dan 4 digit terakhir (`None` bila belum ada).
+    pub(super) active_bank_name: Option<String>,
+    pub(super) active_last4: Option<String>,
+    /// Ada rekening Menunggu persetujuan.
+    pub(super) has_pending_account: bool,
+    /// Perjanjian korporat berlaku sekarang (`None` = belum pernah ditandai).
+    pub(super) agreement_in_effect: Option<bool>,
+    /// Status PKP berlaku sekarang (`None` = profil pajak belum diisi).
+    pub(super) is_pkp: Option<bool>,
+}
+
+pub(super) async fn list_partner_finance(
+    pool: &PgPool,
+) -> Result<Vec<PartnerFinanceRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PartnerFinanceRow,
+        r#"SELECT p.id, p.display_name, p.legal_name, p.partner_type, p.city_name, p.lifecycle_status,
+                  a.bank_code AS "active_bank_name?", a.account_number_last4 AS "active_last4?",
+                  EXISTS (SELECT 1 FROM app.partner_bank_account x
+                           WHERE x.partner_id = p.id AND x.approval_status = 'pending_approval'
+                             AND x.deleted_at IS NULL) AS "has_pending_account!",
+                  ag.in_effect AS "agreement_in_effect?",
+                  tp.is_pkp AS "is_pkp?"
+           FROM app.partner p
+           LEFT JOIN app.partner_bank_account a
+                  ON a.partner_id = p.id AND a.approval_status = 'active' AND a.deleted_at IS NULL
+           LEFT JOIN LATERAL (
+                SELECT g.in_effect FROM app.partner_corporate_agreement g
+                 WHERE g.partner_id = p.id AND g.deleted_at IS NULL AND g.effective_from <= now()
+                 ORDER BY g.effective_from DESC LIMIT 1) ag ON true
+           LEFT JOIN LATERAL (
+                SELECT t.is_pkp FROM app.partner_tax_profile t
+                 WHERE t.partner_id = p.id AND t.deleted_at IS NULL AND t.effective_from <= now()
+                 ORDER BY t.effective_from DESC LIMIT 1) tp ON true
+           WHERE p.deleted_at IS NULL
+           ORDER BY p.display_name, p.id"#,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Identitas rekanan untuk halaman keuangan (nama badan = acuan nama pemilik rekening, US-1923 AC4).
+pub(super) struct PartnerIdentityRow {
+    pub(super) id: Uuid,
+    pub(super) display_name: String,
+    pub(super) legal_name: String,
+    pub(super) partner_type: String,
+    pub(super) lifecycle_status: String,
+}
+
+pub(super) async fn partner_identity(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<PartnerIdentityRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PartnerIdentityRow,
+        "SELECT id, display_name, legal_name, partner_type, lifecycle_status \
+           FROM app.partner WHERE id = $1 AND deleted_at IS NULL",
+        id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Mengunci rekanan (FOR SHARE, pola `repo::lock_partner`) lalu mengembalikan nama badannya.
+pub(super) async fn lock_partner_legal_name(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT legal_name FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+        id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Satu rekening settlement untuk tampilan (tanpa nomor lengkap) beserta keputusannya.
+pub(super) struct BankAccountRow {
+    pub(super) id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) created_by: Uuid,
+    pub(super) bank_name: String,
+    pub(super) account_holder_name: String,
+    pub(super) account_number_last4: String,
+    pub(super) settlement_id: Option<String>,
+    pub(super) approval_status: String,
+    pub(super) decided_at: Option<OffsetDateTime>,
+    pub(super) reason_code: Option<String>,
+    pub(super) holder_mismatch_reason: Option<String>,
+}
+
+pub(super) async fn bank_accounts(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Vec<BankAccountRow>, sqlx::Error> {
+    sqlx::query_as!(
+        BankAccountRow,
+        r#"SELECT a.id, a.created_at, a.created_by,
+                  a.bank_code AS bank_name, a.account_holder_name, a.account_number_last4,
+                  a.gateway_recipient_ref AS settlement_id, a.approval_status,
+                  d.created_at AS "decided_at?",
+                  d.reason_code AS "reason_code?", d.holder_mismatch_reason AS "holder_mismatch_reason?"
+           FROM app.partner_bank_account a
+           LEFT JOIN app.partner_bank_account_decision d ON d.partner_bank_account_id = a.id
+           WHERE a.partner_id = $1 AND a.deleted_at IS NULL
+           ORDER BY a.created_at DESC, a.id DESC"#,
+        partner_id,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Rekening dengan kolom yang dibutuhkan keputusan, dikunci FOR UPDATE.
+pub(super) struct AccountForDecision {
+    pub(super) partner_id: Uuid,
+    pub(super) created_by: Uuid,
+    pub(super) account_holder_name: String,
+    pub(super) settlement_id: Option<String>,
+    pub(super) approval_status: String,
+}
+
+pub(super) async fn lock_account(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<AccountForDecision>, sqlx::Error> {
+    sqlx::query_as!(
+        AccountForDecision,
+        "SELECT partner_id, created_by, account_holder_name, gateway_recipient_ref AS settlement_id, \
+                approval_status \
+           FROM app.partner_bank_account WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Rekanan pemilik rekening dan ID dokumen kepemilikannya (unduh dokumen, US-1923).
+pub(super) async fn account_document(
+    pool: &PgPool,
+    id: Uuid,
+) -> Result<Option<(Uuid, Uuid)>, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT partner_id, ownership_document_file_id FROM app.partner_bank_account \
+          WHERE id = $1 AND deleted_at IS NULL",
+        id,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| (r.partner_id, r.ownership_document_file_id)))
+}
+
+/// Rekening Aktif klinik (dikunci FOR UPDATE untuk digantikan).
+pub(super) async fn lock_active_account(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT id FROM app.partner_bank_account \
+          WHERE partner_id = $1 AND approval_status = 'active' AND deleted_at IS NULL FOR UPDATE",
+        partner_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// ID settlement sedang dipakai rekening Aktif rekanan lain.
+pub(super) async fn settlement_id_active_elsewhere(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+    settlement_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.partner_bank_account
+                           WHERE gateway_recipient_ref = $2 AND partner_id <> $1
+                             AND approval_status = 'active' AND deleted_at IS NULL) AS "exists!""#,
+        partner_id,
+        settlement_id,
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Rekening baru Menunggu persetujuan.
+pub(super) struct NewBankAccount<'a> {
+    pub(super) id: Uuid,
+    pub(super) created_by: Uuid,
+    pub(super) partner_id: Uuid,
+    pub(super) bank_name: &'a str,
+    pub(super) account_holder_name: &'a str,
+    pub(super) account_number_enc: &'a [u8],
+    pub(super) account_number_last4: &'a str,
+    pub(super) data_key_id: Uuid,
+    pub(super) settlement_id: &'a str,
+    pub(super) ownership_document_file_id: Uuid,
+}
+
+pub(super) async fn insert_account(
+    conn: &mut PgConnection,
+    a: &NewBankAccount<'_>,
+) -> Result<OffsetDateTime, sqlx::Error> {
+    sqlx::query_scalar!(
+        "INSERT INTO app.partner_bank_account \
+           (id, created_by, updated_by, partner_id, bank_code, account_holder_name, account_number_enc, \
+            account_number_last4, data_key_id, gateway_recipient_ref, ownership_document_file_id, approval_status) \
+         VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending_approval') \
+         RETURNING created_at",
+        a.id,
+        a.created_by,
+        a.partner_id,
+        a.bank_name,
+        a.account_holder_name,
+        a.account_number_enc,
+        a.account_number_last4,
+        a.data_key_id,
+        a.settlement_id,
+        a.ownership_document_file_id,
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Keputusan Verifikator atas satu rekening.
+pub(super) struct NewDecision<'a> {
+    pub(super) id: Uuid,
+    pub(super) created_by: Uuid,
+    pub(super) account_id: Uuid,
+    pub(super) decision: &'static str,
+    pub(super) reason_code: Option<&'static str>,
+    pub(super) entered_by: Uuid,
+    pub(super) gateway_verified_checked: bool,
+    pub(super) holder_mismatch_reason: Option<&'a str>,
+}
+
+pub(super) async fn insert_decision(
+    conn: &mut PgConnection,
+    d: &NewDecision<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.partner_bank_account_decision \
+           (id, created_by, partner_bank_account_id, decision, reason_code, entered_by, gateway_verified_checked, \
+            holder_mismatch_reason) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        d.id,
+        d.created_by,
+        d.account_id,
+        d.decision,
+        d.reason_code,
+        d.entered_by,
+        d.gateway_verified_checked,
+        d.holder_mismatch_reason,
+    )
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+/// Mengubah status rekening (trigger `tg_partner_bank_account_guard` memeriksa keputusan yang cocok).
+pub(super) async fn set_account_status(
+    conn: &mut PgConnection,
+    id: Uuid,
+    status: &'static str,
+    actor: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE app.partner_bank_account SET approval_status = $2, updated_at = now(), updated_by = $3 \
+          WHERE id = $1 AND deleted_at IS NULL",
+        id,
+        status,
+        actor,
+    )
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+// ---------------------------------------------------------------- deret berlaku-mulai
+
+/// Satu baris perjanjian korporat (berlaku atau mendatang).
+pub(super) struct AgreementRow {
+    pub(super) id: Uuid,
+    pub(super) in_effect: bool,
+    pub(super) effective_from: OffsetDateTime,
+}
+
+/// Baris berlaku sekarang dan semua baris mendatang, terbaru dulu.
+pub(super) async fn agreements(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Vec<AgreementRow>, sqlx::Error> {
+    sqlx::query_as!(
+        AgreementRow,
+        r#"SELECT g.id, g.in_effect, g.effective_from
+           FROM app.partner_corporate_agreement g
+           WHERE g.partner_id = $1 AND g.deleted_at IS NULL
+             AND g.effective_from >= coalesce((SELECT max(x.effective_from) FROM app.partner_corporate_agreement x
+                                                WHERE x.partner_id = $1 AND x.deleted_at IS NULL
+                                                  AND x.effective_from <= now()), '-infinity')
+           ORDER BY g.effective_from DESC"#,
+        partner_id,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Nilai penanda perjanjian yang berlaku sekarang (`None` = belum pernah ditandai).
+pub(super) async fn current_agreement(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT in_effect FROM app.partner_corporate_agreement \
+          WHERE partner_id = $1 AND deleted_at IS NULL AND effective_from <= now() \
+          ORDER BY effective_from DESC LIMIT 1",
+        partner_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Waktu berlaku `None` = sekarang (`clock_timestamp()`, pola harga rekanan); selain itu nilai yang sudah diperiksa
+/// tidak lampau oleh service (trigger `fn_effective_row_no_backdate` menjadi lapis kedua).
+pub(super) async fn insert_agreement(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    partner_id: Uuid,
+    in_effect: bool,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<OffsetDateTime, sqlx::Error> {
+    sqlx::query_scalar!(
+        "INSERT INTO app.partner_corporate_agreement \
+           (id, created_by, updated_by, partner_id, in_effect, effective_from) \
+         VALUES ($1, $2, $2, $3, $4, coalesce($5, clock_timestamp())) RETURNING effective_from",
+        id,
+        actor,
+        partner_id,
+        in_effect,
+        effective_from,
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Satu baris profil pajak (klinik atau Ruang Sehat). NPWP hanya dibaca untuk 4 digit terakhir.
+pub(super) struct TaxProfileRow {
+    pub(super) id: Uuid,
+    pub(super) is_pkp: bool,
+    pub(super) npwp_last4: Option<String>,
+    pub(super) effective_from: OffsetDateTime,
+}
+
+pub(super) async fn partner_tax_profiles(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Vec<TaxProfileRow>, sqlx::Error> {
+    sqlx::query_as!(
+        TaxProfileRow,
+        r#"SELECT t.id, t.is_pkp, right(t.npwp, 4) AS npwp_last4, t.effective_from
+           FROM app.partner_tax_profile t
+           WHERE t.partner_id = $1 AND t.deleted_at IS NULL
+             AND t.effective_from >= coalesce((SELECT max(x.effective_from) FROM app.partner_tax_profile x
+                                                WHERE x.partner_id = $1 AND x.deleted_at IS NULL
+                                                  AND x.effective_from <= now()), '-infinity')
+           ORDER BY t.effective_from DESC"#,
+        partner_id,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+pub(super) async fn platform_tax_profiles(
+    conn: &mut PgConnection,
+) -> Result<Vec<TaxProfileRow>, sqlx::Error> {
+    sqlx::query_as!(
+        TaxProfileRow,
+        r#"SELECT t.id, t.is_pkp, right(t.npwp, 4) AS npwp_last4, t.effective_from
+           FROM app.platform_tax_profile t
+           WHERE t.deleted_at IS NULL
+             AND t.effective_from >= coalesce((SELECT max(x.effective_from) FROM app.platform_tax_profile x
+                                                WHERE x.deleted_at IS NULL AND x.effective_from <= now()),
+                                              '-infinity')
+           ORDER BY t.effective_from DESC"#,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Profil berlaku sekarang (status PKP dan 4 digit NPWP) untuk nilai sebelum di audit.
+pub(super) struct CurrentProfile {
+    pub(super) is_pkp: bool,
+    pub(super) npwp_last4: Option<String>,
+}
+
+pub(super) async fn current_partner_tax_profile(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Option<CurrentProfile>, sqlx::Error> {
+    sqlx::query_as!(
+        CurrentProfile,
+        "SELECT is_pkp, right(npwp, 4) AS npwp_last4 FROM app.partner_tax_profile \
+          WHERE partner_id = $1 AND deleted_at IS NULL AND effective_from <= now() \
+          ORDER BY effective_from DESC LIMIT 1",
+        partner_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+pub(super) async fn current_platform_tax_profile(
+    conn: &mut PgConnection,
+) -> Result<Option<CurrentProfile>, sqlx::Error> {
+    sqlx::query_as!(
+        CurrentProfile,
+        "SELECT is_pkp, right(npwp, 4) AS npwp_last4 FROM app.platform_tax_profile \
+          WHERE deleted_at IS NULL AND effective_from <= now() ORDER BY effective_from DESC LIMIT 1",
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+pub(super) async fn insert_partner_tax_profile(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    partner_id: Uuid,
+    is_pkp: bool,
+    npwp: Option<&str>,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<OffsetDateTime, sqlx::Error> {
+    sqlx::query_scalar!(
+        "INSERT INTO app.partner_tax_profile (id, created_by, updated_by, partner_id, is_pkp, npwp, effective_from) \
+         VALUES ($1, $2, $2, $3, $4, $5, coalesce($6, clock_timestamp())) RETURNING effective_from",
+        id,
+        actor,
+        partner_id,
+        is_pkp,
+        npwp,
+        effective_from,
+    )
+    .fetch_one(conn)
+    .await
+}
+
+pub(super) async fn insert_platform_tax_profile(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    is_pkp: bool,
+    npwp: Option<&str>,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<OffsetDateTime, sqlx::Error> {
+    sqlx::query_scalar!(
+        "INSERT INTO app.platform_tax_profile (id, created_by, updated_by, is_pkp, npwp, effective_from) \
+         VALUES ($1, $2, $2, $3, $4, coalesce($5, clock_timestamp())) RETURNING effective_from",
+        id,
+        actor,
+        is_pkp,
+        npwp,
+        effective_from,
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Satu baris perlakuan PPN jenis biaya.
+pub(super) struct FeeTreatmentRow {
+    pub(super) id: Uuid,
+    pub(super) fee_kind: String,
+    pub(super) tax_treatment: String,
+    pub(super) effective_from: OffsetDateTime,
+}
+
+/// Baris berlaku dan mendatang per jenis biaya.
+pub(super) async fn fee_treatments(
+    conn: &mut PgConnection,
+) -> Result<Vec<FeeTreatmentRow>, sqlx::Error> {
+    sqlx::query_as!(
+        FeeTreatmentRow,
+        r#"SELECT f.id, f.fee_kind, f.tax_treatment, f.effective_from
+           FROM app.corporate_fee_tax_treatment f
+           WHERE f.deleted_at IS NULL
+             AND f.effective_from >= coalesce((SELECT max(x.effective_from) FROM app.corporate_fee_tax_treatment x
+                                                WHERE x.fee_kind = f.fee_kind AND x.deleted_at IS NULL
+                                                  AND x.effective_from <= now()), '-infinity')
+           ORDER BY f.fee_kind, f.effective_from DESC"#,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+pub(super) async fn current_fee_treatment(
+    conn: &mut PgConnection,
+    fee_kind: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT tax_treatment FROM app.corporate_fee_tax_treatment \
+          WHERE fee_kind = $1 AND deleted_at IS NULL AND effective_from <= now() \
+          ORDER BY effective_from DESC LIMIT 1",
+        fee_kind,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+pub(super) async fn insert_fee_treatment(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    fee_kind: &str,
+    tax_treatment: &str,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<OffsetDateTime, sqlx::Error> {
+    sqlx::query_scalar!(
+        "INSERT INTO app.corporate_fee_tax_treatment (id, created_by, updated_by, fee_kind, tax_treatment, \
+            effective_from) \
+         VALUES ($1, $2, $2, $3, $4, coalesce($5, clock_timestamp())) RETURNING effective_from",
+        id,
+        actor,
+        fee_kind,
+        tax_treatment,
+        effective_from,
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Tarif PPN berlaku sekarang (hanya tampilan; penulisan milik US-812 AC4).
+pub(super) async fn current_tax_rate(
+    conn: &mut PgConnection,
+) -> Result<Option<(i32, OffsetDateTime)>, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT rate_bp, effective_from FROM app.tax_rate \
+          WHERE deleted_at IS NULL AND effective_from <= now() ORDER BY effective_from DESC LIMIT 1",
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|r| (r.rate_bp, r.effective_from)))
+}

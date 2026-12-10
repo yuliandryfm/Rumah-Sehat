@@ -77,10 +77,12 @@ describe("navigasi menurut sub-peran", () => {
     expect(menuUntuk(["Peran Karangan"], daftar).map((i) => i.href)).toEqual(["/"]);
   });
 
-  test("daftar menu bawaan hanya memuat tautan ke halaman yang ada (Beranda, Konten F1-T95, Verifikasi F1-T64, Audit log US-1502, Keluhan pasien US-1104, Pemulihan akses HR A32-T15, Invoice korporat CR-047 Paket 5b, Mutasi bank dan Persetujuan Keuangan US-1910, Kelola admin US-208)", () => {
-    expect(ITEM_NAV.map((i) => i.href)).toEqual(["/", "/konten", "/verifikasi", "/verifikasi-perusahaan", "/perubahan-data-perusahaan", "/audit-log", "/keluhan", "/pemulihan-akses", "/invoice-korporat", "/mutasi-bank", "/persetujuan-keuangan", "/kelola-admin"]);
+  test("daftar menu bawaan hanya memuat tautan ke halaman yang ada (Beranda, Konten F1-T95, Verifikasi F1-T64, Audit log US-1502, Keluhan pasien US-1104, Pemulihan akses HR A32-T15, Invoice korporat CR-047 Paket 5b, Mutasi bank dan Persetujuan Keuangan US-1910, Keuangan rekanan dan Pengaturan pajak CR-057 Paket 1, Kelola admin US-208)", () => {
+    expect(ITEM_NAV.map((i) => i.href)).toEqual(["/", "/konten", "/verifikasi", "/verifikasi-perusahaan", "/perubahan-data-perusahaan", "/audit-log", "/keluhan", "/pemulihan-akses", "/invoice-korporat", "/mutasi-bank", "/persetujuan-keuangan", "/rekanan-keuangan", "/pengaturan-pajak", "/kelola-admin"]);
     expect(menuUntuk(["Layanan Pelanggan"]).map((i) => i.href)).toEqual(["/", "/keluhan", "/pemulihan-akses"]);
-    expect(menuUntuk(["Keuangan"]).map((i) => i.href)).toEqual(["/", "/invoice-korporat", "/mutasi-bank", "/persetujuan-keuangan"]);
+    expect(menuUntuk(["Keuangan"]).map((i) => i.href)).toEqual(["/", "/invoice-korporat", "/mutasi-bank", "/persetujuan-keuangan", "/rekanan-keuangan", "/pengaturan-pajak"]);
+    // CR-057 Paket 1: Verifikator memutuskan rekening settlement di Keuangan rekanan.
+    expect(menuUntuk(["Verifikator"]).map((i) => i.href)).toEqual(["/", "/verifikasi", "/verifikasi-perusahaan", "/perubahan-data-perusahaan", "/pemulihan-akses", "/rekanan-keuangan"]);
     // Super Admin dapat menjadi orang kedua (KEPUTUSAN-1540) tetapi tidak mencatat mutasi.
     expect(menuUntuk(["Super Admin"]).map((i) => i.href)).toEqual(["/", "/audit-log", "/persetujuan-keuangan", "/kelola-admin"]);
   });

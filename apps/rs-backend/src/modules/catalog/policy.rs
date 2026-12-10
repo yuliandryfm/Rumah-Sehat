@@ -33,3 +33,28 @@ pub(super) fn service_master_read() -> Policy {
 pub(super) fn hr_catalog() -> Policy {
     Policy::corporate_hr()
 }
+
+/// Membaca pengaturan keuangan rekanan (rekening settlement tanpa nomor lengkap, penanda perjanjian korporat, profil
+/// pajak dengan NPWP 4 digit) dan membuka dokumen kepemilikan rekening: Keuangan (pemasuk) atau Verifikator
+/// (pemutus) (US-1923, US-1926; CR-057 Paket 1). Sub-peran lain `403`, tercatat middleware.
+pub(super) fn partner_finance_read() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance, AdminSubRole::Verifier])
+}
+
+/// Memasukkan rekening settlement klinik dan dokumen kepemilikannya, menandai perjanjian korporat, dan mengisi profil
+/// pajak klinik: hanya Keuangan (US-1923 AC1 KEPUTUSAN-1641, US-1926 AC1/AC5). Sub-peran lain `403`.
+pub(super) fn partner_finance_write() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance])
+}
+
+/// Memutuskan rekening settlement (setuju/tolak): hanya Verifikator (US-1923 AC2/AC3); pemasuk yang juga Verifikator
+/// ditolak use case `3154`. Sub-peran lain `403`, tercatat middleware.
+pub(super) fn settlement_decision() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Verifier])
+}
+
+/// Membaca dan mengubah pengaturan pajak Ruang Sehat (profil pajak, perlakuan PPN jenis biaya): hanya Keuangan
+/// (US-1926 AC1, AC5). Sub-peran lain `403`.
+pub(super) fn tax_settings() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance])
+}

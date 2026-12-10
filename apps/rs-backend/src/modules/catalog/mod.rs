@@ -14,6 +14,10 @@ pub mod api;
 mod domain;
 mod dto;
 mod error;
+mod finance;
+mod finance_dto;
+mod finance_http;
+mod finance_repo;
 mod http;
 mod policy;
 mod pricing;
@@ -25,7 +29,9 @@ use authz::PolicyRouter;
 
 /// Rute backoffice master jenis layanan, pilihan layanan, dan harga rekanan (`openapi/backoffice.json`).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
-    http::backoffice_router()
+    PolicyRouter::new()
+        .merge(http::backoffice_router())
+        .merge(finance_http::router())
 }
 
 /// Rute katalog paket korporat untuk HR (`/v1/corporate/catalog`, `openapi/korporat.json`).

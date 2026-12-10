@@ -162,6 +162,11 @@ pub enum UploadPurpose {
     /// keuangan; sensitivitas setara bukti klaim, preseden lampiran pengaduan; KEPUTUSAN-1548), kategori
     /// `bank_transfer_proof`. Foto JPG/PNG atau PDF seperti dokumen perusahaan, dengan pemeriksaan konten aktif PDF.
     BankTransferProof,
+    /// Dokumen kepemilikan rekening settlement klinik (buku tabungan, surat keterangan bank) yang dimasukkan Keuangan
+    /// (US-1923 AC1, DD A5.4 CR-057; berkas identitas/dokumen ADR-018). Bucket `license_document` seperti dokumen
+    /// rekanan dan perusahaan, kategori `partner_bank_document`. Foto JPG/PNG atau PDF dengan pemeriksaan konten aktif.
+    /// Jenis dokumen yang diterima klinik `[TIDAK DIKETAHUI]` sampai perjanjian klinik (PT-82).
+    PartnerBankDocument,
 }
 
 impl UploadPurpose {
@@ -172,6 +177,7 @@ impl UploadPurpose {
             Self::ContentImage => LogicalBucket::PublicContent,
             Self::CorporateDocument => LogicalBucket::LicenseDocument,
             Self::BankTransferProof => LogicalBucket::ClaimEvidence,
+            Self::PartnerBankDocument => LogicalBucket::LicenseDocument,
         }
     }
 
@@ -182,6 +188,7 @@ impl UploadPurpose {
             Self::ContentImage => "cms_image",
             Self::CorporateDocument => "corporate_document",
             Self::BankTransferProof => "bank_transfer_proof",
+            Self::PartnerBankDocument => "partner_bank_document",
         }
     }
 
@@ -197,7 +204,7 @@ impl UploadPurpose {
             Self::KtpPhoto | Self::ContentImage => {
                 matches!(format, FileFormat::Jpeg | FileFormat::Png)
             }
-            Self::CorporateDocument | Self::BankTransferProof => true,
+            Self::CorporateDocument | Self::BankTransferProof | Self::PartnerBankDocument => true,
         }
     }
 }

@@ -517,3 +517,10 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 /* Isi grid/fieldset boleh menyempit: tabel lebar menggulir di dalam bungkusnya, bukan melebarkan halaman ponsel. */
 .bo-verif-antrean, .bo-pilih-hr { min-width: 0; }
 .bo-tabel--banding td, .bo-tabel--banding th { overflow-wrap: anywhere; }
+
+/* Keuangan rekanan (CR-057 Paket 1): bagian bertumpuk di satu lembar, dipisah garis tipis */
+.bo-bagian { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.bo-bagian + .bo-bagian { padding-top: var(--s5); border-top: 1px solid var(--c-bo4h-garis); }
+.bo-bagian > h2 { margin: 0; font-size: 1.125rem; }
+.bo-bagian > .bo-bantu { margin: 0; }
+.bo-bagian h3 { margin: 0 0 var(--s2); font-size: 1rem; }

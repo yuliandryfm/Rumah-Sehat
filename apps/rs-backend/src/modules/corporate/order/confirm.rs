@@ -18,7 +18,8 @@
 //! 3. status versi 1 "Menunggu pembayaran" dan proyeksinya lewat jalur tulis status (`service::transition`,
 //!    KEPUTUSAN-1164) di dalam savepoint (`Connection::begin` pada koneksi transaksi pustaka, kontrak TD-352 butir 1);
 //! 4. harga terkunci `corporate_order_price_lock` (ID baris harga, margin, tarif beserta nilainya, nama paket dan rekanan
-//!    saat itu; AB-81, KEPUTUSAN-1145, TD-353) dengan `quote_id` unik global;
+//!    saat itu; AB-81, KEPUTUSAN-1145, TD-353) dengan `quote_id` unik global, dan kunci pajak per pihak
+//!    `corporate_order_tax_lock` (profil pajak klinik dan Ruang Sehat, perlakuan, dasar, PPN; CR-057, US-1926 AC2);
 //! 5. event audit E-09 `corporate_order_confirmed` (status, lokasi, jumlah, jumlah ditagih, tarif, total, `quote_id`;
 //!    tanpa alamat, harga rekanan, dan margin);
 //! 6. invoice B2B terbit (CR-047 Paket 5a, US-1906 AC2, US-1909 AC1): `billing::service::issue_in_tx` dengan nominal
@@ -44,7 +45,7 @@
 use super::domain::CorporateOrderStatus;
 use super::participants::{self, ResolvedSet};
 use super::quote::{self, OrderRequest, PARTICIPANTS_MAX, RawOrderRequest, StoredRequest};
-use super::repo::{self, NewOrder, NewPriceLock, OrderActor, QUOTE_ID_UNIQUE};
+use super::repo::{self, NewOrder, NewPriceLock, NewTaxLock, OrderActor, QUOTE_ID_UNIQUE};
 use super::service::{self, OrderTransitionError, require_active};
 use crate::modules::catalog::api::{
     self as catalog, CatalogError, CorporateQuote, CorporateQuoteError, MarginSource, MarginTerms,
@@ -160,9 +161,11 @@ pub(super) fn quote_error(e: CorporateQuoteError) -> CorporateError {
         CorporateQuoteError::Rejected(QuoteRejection::AboveMaximum) => {
             CorporateError::OrderAboveMaximum
         }
-        CorporateQuoteError::Rejected(QuoteRejection::TaxRateNotSet) => {
-            CorporateError::OrderTaxRateNotSet
-        }
+        // Tarif, profil pajak klinik/Ruang Sehat, atau perlakuan biaya platform belum diisi: `3122`, tidak pernah 0%
+        // (US-1906 AC1f, KEPUTUSAN-1628).
+        CorporateQuoteError::Rejected(
+            QuoteRejection::TaxRateNotSet | QuoteRejection::TaxSettingsNotSet,
+        ) => CorporateError::OrderTaxRateNotSet,
         CorporateQuoteError::Rejected(QuoteRejection::InvalidTerms) => {
             CorporateError::Internal("quote_terms_invalid")
         }
@@ -460,12 +463,40 @@ async fn confirm_in_tx(
             ConfirmFail::Corporate(CorporateError::Database)
         });
     }
+    // Kunci pajak per pihak di transaksi yang sama (CR-057, US-1926 AC2; constraint trigger tertunda
+    // `tg_co_price_lock_requires_tax_lock` menolak commit tanpa baris ini).
+    repo::insert_tax_lock(&mut *conn, &tax_lock_row(account_id, order_id, &q))
+        .await
+        .map_err(db)?;
     participants::write_snapshot(&mut *conn, order_id, client_id, account_id, &set).await?;
     Ok(Confirmed {
         order_id,
         participants,
         quote: q,
     })
+}
+
+/// Baris kunci pajak dari ringkasan yang sama dengan harga terkunci.
+fn tax_lock_row(account_id: Uuid, order_id: Uuid, q: &CorporateQuote) -> NewTaxLock {
+    NewTaxLock {
+        id: new_id(),
+        created_by: account_id,
+        corporate_order_id: order_id,
+        partner_id: q.partner_id,
+        partner_tax_profile_id: q.partner_tax.profile.id,
+        platform_tax_profile_id: q.platform_tax.profile.id,
+        platform_fee_tax_treatment_id: q.platform_fee_treatment_id,
+        partner_is_pkp: q.partner_tax.profile.is_pkp,
+        platform_is_pkp: q.platform_tax.profile.is_pkp,
+        partner_tax_treatment: q.partner_tax.tax_treatment.as_str(),
+        platform_tax_treatment: q.platform_tax.tax_treatment.as_str(),
+        tax_rate_id: q.tax_rate_id,
+        tax_rate_bp: q.tax_rate_bp,
+        partner_tax_base_idr: q.partner_tax.tax_base_idr,
+        platform_tax_base_idr: q.platform_tax.tax_base_idr,
+        partner_tax_idr: q.partner_tax.tax_idr,
+        platform_tax_idr: q.platform_tax.tax_idr,
+    }
 }
 
 fn confirmed_event(
@@ -638,6 +669,11 @@ mod tests {
             ),
             (
                 CorporateQuoteError::Rejected(QuoteRejection::TaxRateNotSet),
+                "3122",
+            ),
+            // trace: US-1906 AC1f, US-1926 AC3 (pengaturan pajak pihak belum lengkap -> 3122)
+            (
+                CorporateQuoteError::Rejected(QuoteRejection::TaxSettingsNotSet),
                 "3122",
             ),
             (

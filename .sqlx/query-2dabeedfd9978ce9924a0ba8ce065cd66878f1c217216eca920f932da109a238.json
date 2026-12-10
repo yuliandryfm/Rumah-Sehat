@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.id, f.fee_kind, f.tax_treatment, f.effective_from\n           FROM app.corporate_fee_tax_treatment f\n           WHERE f.deleted_at IS NULL\n             AND f.effective_from >= coalesce((SELECT max(x.effective_from) FROM app.corporate_fee_tax_treatment x\n                                                WHERE x.fee_kind = f.fee_kind AND x.deleted_at IS NULL\n                                                  AND x.effective_from <= now()), '-infinity')\n           ORDER BY f.fee_kind, f.effective_from DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_fee_tax_treatment",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "fee_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_fee_tax_treatment",
+            "name": "fee_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "tax_treatment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_fee_tax_treatment",
+            "name": "tax_treatment"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_fee_tax_treatment",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2dabeedfd9978ce9924a0ba8ce065cd66878f1c217216eca920f932da109a238"
+}

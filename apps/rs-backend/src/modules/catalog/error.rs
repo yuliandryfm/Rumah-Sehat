@@ -1,6 +1,7 @@
 //! Galat modul `catalog` dan pemetaannya ke kode terdaftar (coding-standards §3.2,
 //! docs/05-response-codes.md modul `05`, KEPUTUSAN-555).
 
+use crate::modules::platform::api::FileError;
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
 
@@ -25,6 +26,19 @@ pub enum CatalogError {
     PriceChangedConcurrently,
     /// Masukan tidak valid (422).
     Validation(Vec<FieldError>),
+    /// Status berubah bersamaan atau tidak sah dari status sekarang (409, `3005`; AB-36): rekening sudah diputuskan,
+    /// sudah ada rekening Menunggu persetujuan, atau baris berlaku-mulai bentrok waktu (CR-057 Paket 1).
+    Conflict,
+    /// Verifikator memutuskan rekening settlement yang ia masukkan sendiri (409, `3154`; US-1923 AC3).
+    SettlementSelfDecision,
+    /// ID settlement dipakai rekening Aktif klinik lain (409, `3158`; DD A5.4 CR-057).
+    SettlementRefTaken,
+    /// Terlalu banyak slot unggah dalam jendela waktu (429).
+    RateLimited,
+    /// Keyring DEK (OpenBao Transit) tidak dipasang: rekening settlement tidak disimpan tanpa enkripsi (503).
+    KeyringUnavailable,
+    /// Galat berkas (slot, validasi, unduh; pemetaan milik modul `platform`).
+    File(FileError),
     /// Penanda internal: permintaan tidak mengubah apa pun, transaksi dibatalkan tanpa event audit. Selalu
     /// ditangkap use case dan tidak pernah sampai ke respons (bila bocor menjadi 500).
     Unchanged,
@@ -46,6 +60,12 @@ impl fmt::Display for CatalogError {
             Self::PriceChangedConcurrently => f.write_str("harga berubah bersamaan"),
             Self::ServiceTypeInUse => f.write_str("jenis layanan masih dipilih rekanan"),
             Self::Validation(_) => f.write_str("data tidak valid"),
+            Self::Conflict => f.write_str("konflik status"),
+            Self::SettlementSelfDecision => f.write_str("pemasuk rekening tidak dapat memutuskan"),
+            Self::SettlementRefTaken => f.write_str("ID settlement sudah dipakai"),
+            Self::RateLimited => f.write_str("batas laju"),
+            Self::KeyringUnavailable => f.write_str("keyring tidak tersedia"),
+            Self::File(e) => write!(f, "berkas: {e}"),
             Self::Unchanged => f.write_str("tidak ada perubahan"),
             Self::Database => f.write_str("database tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
@@ -67,6 +87,12 @@ impl ApiError for CatalogError {
             Self::PriceChangedConcurrently => codes::PRICE_CHANGED_CONCURRENTLY,
             Self::ServiceTypeInUse => codes::SERVICE_TYPE_IN_USE,
             Self::Validation(_) => codes::INVALID,
+            Self::Conflict => codes::STATUS_CONFLICT,
+            Self::SettlementSelfDecision => codes::PARTNER_SETTLEMENT_SELF_DECISION,
+            Self::SettlementRefTaken => codes::PARTNER_SETTLEMENT_REF_TAKEN,
+            Self::RateLimited => codes::RATE_LIMITED,
+            Self::KeyringUnavailable => codes::UNAVAILABLE,
+            Self::File(e) => e.response_code(),
             Self::Unchanged => codes::INTERNAL,
             Self::Database => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
@@ -76,6 +102,7 @@ impl ApiError for CatalogError {
     fn field_errors(&self) -> &[FieldError] {
         match self {
             Self::Validation(e) => e,
+            Self::File(e) => e.field_errors(),
             _ => &[],
         }
     }
@@ -91,6 +118,22 @@ impl From<sqlx::Error> for CatalogError {
                 "uqp_partner_service_price_offer_id_effective_from"
                 | "uqp_partner_service_offer_partner_id_service_type_id",
             ) => Self::PriceChangedConcurrently,
+            // CR-057 Paket 1: rekening settlement dan deret berlaku-mulai pengaturan keuangan/pajak.
+            Some("uqp_partner_bank_account_gateway_recipient_ref_active") => {
+                Self::SettlementRefTaken
+            }
+            Some("ck_pba_decision_four_eyes" | "fk_pba_decision_account_entered_by") => {
+                Self::SettlementSelfDecision
+            }
+            Some(
+                "uqp_partner_bank_account_partner_id_pending"
+                | "uqp_partner_bank_account_partner_id_active"
+                | "uq_pba_decision_partner_bank_account_id"
+                | "uqp_partner_corp_agreement_partner_id_effective_from"
+                | "uqp_partner_tax_profile_partner_id_effective_from"
+                | "uqp_platform_tax_profile_effective_from"
+                | "uqp_corp_fee_tax_treatment_fee_kind_effective_from",
+            ) => Self::Conflict,
             // Pelanggaran trigger penjaga (42501: baris berlaku terkunci, tanggal mundur, kolom identitas) dan CHECK/FK
             // (kelas 23) berarti kode melanggar aturan yang seharusnya sudah dijaga aplikasi: galat internal (500),
             // bukan "database tidak tersedia" (review DBA N-4).
@@ -120,6 +163,12 @@ mod tests {
             (CatalogError::PriceChangedConcurrently, "3502"),
             (CatalogError::ServiceTypeInUse, "3503"),
             (CatalogError::Validation(vec![]), "1001"),
+            (CatalogError::Conflict, "3005"),
+            (CatalogError::SettlementSelfDecision, "3154"),
+            (CatalogError::SettlementRefTaken, "3158"),
+            (CatalogError::RateLimited, "1006"),
+            (CatalogError::KeyringUnavailable, "9003"),
+            (CatalogError::File(FileError::NotFound), "3001"),
             (CatalogError::Database, "9003"),
             (CatalogError::Internal("x"), "9001"),
         ];

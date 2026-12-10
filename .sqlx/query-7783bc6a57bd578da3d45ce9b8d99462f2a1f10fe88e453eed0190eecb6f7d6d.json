@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_order_tax_lock (id, created_by, corporate_order_id, partner_id, partner_tax_profile_id, platform_tax_profile_id, platform_fee_tax_treatment_id, partner_is_pkp, platform_is_pkp, partner_tax_treatment, platform_tax_treatment, tax_rate_id, tax_rate_bp, partner_tax_base_idr, platform_tax_base_idr, partner_tax_idr, platform_tax_idr) SELECT $1, l.created_by, l.corporate_order_id, l.partner_id, $2, $3, $4, true, true, st.tax_treatment, l.tax_treatment, l.tax_rate_id, l.tax_rate_bp, CASE WHEN st.tax_treatment = 'taxable' THEN l.partner_unit_price_idr * l.billed_participants ELSE 0 END, CASE WHEN l.tax_treatment = 'taxable' THEN l.unit_margin_idr * l.billed_participants ELSE 0 END, l.partner_tax_idr, l.platform_tax_idr FROM app.corporate_order_price_lock l JOIN app.partner_service_offer o ON o.id = l.partner_service_offer_id JOIN app.service_type st ON st.id = o.service_type_id WHERE l.corporate_order_id = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7783bc6a57bd578da3d45ce9b8d99462f2a1f10fe88e453eed0190eecb6f7d6d"
+}

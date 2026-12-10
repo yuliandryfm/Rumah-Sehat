@@ -55,6 +55,8 @@ export const RC = {
   masihAdaAlokasi: "3145",
   lintasPerusahaanBelumDikonfirmasi: "3146",
   pemisahanTugasPembayaran: "3147",
+  rekeningSettlementPemasukMemutuskan: "3154",
+  idSettlementDipakai: "3158",
   kunciIdempotensiDipakai: "3006",
   nikTerpakai: "3203",
   sudahDiputuskan: "3204",

@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id, a.created_at, a.created_by,\n                  a.bank_code AS bank_name, a.account_holder_name, a.account_number_last4,\n                  a.gateway_recipient_ref AS settlement_id, a.approval_status,\n                  d.created_at AS \"decided_at?\",\n                  d.reason_code AS \"reason_code?\", d.holder_mismatch_reason AS \"holder_mismatch_reason?\"\n           FROM app.partner_bank_account a\n           LEFT JOIN app.partner_bank_account_decision d ON d.partner_bank_account_id = a.id\n           WHERE a.partner_id = $1 AND a.deleted_at IS NULL\n           ORDER BY a.created_at DESC, a.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "bank_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "bank_code"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "account_holder_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "account_holder_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "account_number_last4",
+        "type_info": "Bpchar",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "account_number_last4"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "settlement_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "gateway_recipient_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "approval_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "approval_status"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "decided_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account_decision",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "reason_code?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account_decision",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "holder_mismatch_reason?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account_decision",
+            "name": "holder_mismatch_reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "ac6401dd53e0b9a28c98e2b94b469938c262d505252b777a5518086b7b8d2db2"
+}

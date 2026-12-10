@@ -194,6 +194,16 @@ tests = [
   "apps/rs-backend/tests/catalog_corporate_quote.rs::finance_marks_a_service_taxable_or_exempt_with_audit_and_idempotence",
 ]
 
+# CR-057 Paket 1: E-10 rekening settlement klinik (dimasukkan Keuangan, disetujui/ditolak Verifikator, digantikan) tanpa
+# nomor lengkap; E-14 penanda perjanjian korporat, profil pajak klinik/Ruang Sehat (NPWP 4 digit), perlakuan PPN biaya.
+[[emitter]]
+file = "apps/rs-backend/src/modules/catalog/finance.rs"
+codes = ["E10", "E14"]
+tests = [
+  "apps/rs-backend/tests/catalog_partner_finance.rs::finance_enters_and_another_verifier_approves_with_supersede_and_audit",
+  "apps/rs-backend/tests/catalog_partner_finance.rs::tax_settings_are_effective_dated_and_audited_with_npwp_last4",
+]
+
 # E-10 pengajuan dan pembatalan dokumen identitas (F1-T60, US-106), termasuk pembatalan yang kalah.
 [[emitter]]
 file = "apps/rs-backend/src/modules/profile/service.rs"

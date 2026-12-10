@@ -215,6 +215,7 @@ async fn package(
     treatment: Option<&str>,
 ) -> (Uuid, Uuid, Uuid, Uuid) {
     let partner = insert_partner(conn, "active").await;
+    set_partner_tax(conn, partner, true).await;
     let margin = insert_margin(conn, partner, Some(margin_bp), None, 0).await;
     let st = insert_service_type(conn, Some("mass_mcu"), treatment).await;
     let offer = insert_offer(conn, partner, st).await;
@@ -253,7 +254,73 @@ async fn isolated_tx(owner: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgre
         .execute(&mut *tx)
         .await
         .unwrap();
+    // CR-057 Paket 1B: profil pajak Ruang Sehat dan perlakuan PPN biaya platform juga deret bersama (aturan kunci sama).
+    // Dikosongkan lalu diisi nilai sintetis (PKP, biaya platform kena PPN); ROLLBACK memulihkan deret semula.
+    sqlx::query!(
+        "LOCK TABLE app.platform_tax_profile, app.corporate_fee_tax_treatment IN SHARE ROW EXCLUSIVE MODE"
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query!("DELETE FROM app.platform_tax_profile")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query!("DELETE FROM app.corporate_fee_tax_treatment")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    set_platform_tax(&mut tx, true, "taxable").await;
     tx
+}
+
+/// Profil pajak Ruang Sehat dan perlakuan PPN biaya platform sintetis yang berlaku sekarang (hanya di [`isolated_tx`]).
+async fn set_platform_tax(conn: &mut PgConnection, is_pkp: bool, fee_treatment: &str) {
+    sqlx::query!(
+        "INSERT INTO app.platform_tax_profile (id, is_pkp, npwp, effective_from) \
+         VALUES ($1, $2, CASE WHEN $2 THEN '0000000000000000' END, now())",
+        new_id(),
+        is_pkp,
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from) \
+         VALUES ($1, 'platform_fee', $2, now())",
+        new_id(),
+        fee_treatment,
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+}
+
+/// Perlakuan PPN biaya platform sintetis yang berlaku sekarang (hanya di [`isolated_tx`]).
+async fn set_fee_treatment(conn: &mut PgConnection, treatment: &str) {
+    sqlx::query!(
+        "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from) \
+         VALUES ($1, 'platform_fee', $2, now())",
+        new_id(),
+        treatment,
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+}
+
+/// Profil pajak klinik sintetis yang berlaku sekarang (NPWP dummy nol bila PKP).
+async fn set_partner_tax(conn: &mut PgConnection, partner: Uuid, is_pkp: bool) {
+    sqlx::query!(
+        "INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from) \
+         VALUES ($1, $2, $3, CASE WHEN $3 THEN '0000000000000000' END, now())",
+        new_id(),
+        partner,
+        is_pkp,
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
 }
 
 /// Margin default berlaku `offset_secs` detik dari `now()` (hanya di [`isolated_tx`]).
@@ -275,6 +342,7 @@ async fn insert_default_margin(conn: &mut PgConnection, percent_bp: i32, offset_
 /// Paket korporat bertanda kena PPN tanpa `margin_rule`. Mengembalikan (rekanan, pilihan layanan).
 async fn package_without_rule(conn: &mut PgConnection, partner_price: i64) -> (Uuid, Uuid) {
     let partner = insert_partner(conn, "active").await;
+    set_partner_tax(conn, partner, true).await;
     let st = insert_service_type(conn, Some("mass_mcu"), Some("taxable")).await;
     let offer = insert_offer(conn, partner, st).await;
     insert_price(conn, offer, partner_price, 1, 50, 0).await;
@@ -451,9 +519,10 @@ async fn quote_prices_per_participant_from_one_snapshot_at_database_time() {
         );
     }
 
-    // Bagian mitra dibulatkan sendiri (KEPUTUSAN-676): mitra 145, margin nominal 5 -> 150; 10%:
-    // baris 15,0 -> 15; mitra 14,5 -> 15; Ruang Sehat 0.
+    // PPN per pihak dibulatkan sendiri (KEPUTUSAN-676; CR-057 Paket 1B, ADR-036 butir 4: tiap pihak menerbitkan
+    // tagihannya sendiri): mitra 145, margin nominal 5 -> 150; 10%: klinik 14,5 -> 15; Ruang Sehat 0,5 -> 1; total 16.
     let p2 = insert_partner(&mut tx, "active").await;
+    set_partner_tax(&mut tx, p2, true).await;
     insert_margin(&mut tx, p2, None, Some(5), 0).await;
     let st2 = insert_service_type(&mut tx, Some("mass_lab"), Some("taxable")).await;
     let o2 = insert_offer(&mut tx, p2, st2).await;
@@ -468,9 +537,9 @@ async fn quote_prices_per_participant_from_one_snapshot_at_database_time() {
     assert_eq!(
         q.ppn,
         PpnSplit {
-            tax_idr: 15,
+            tax_idr: 16,
             partner_tax_idr: 15,
-            platform_tax_idr: 0
+            platform_tax_idr: 1
         }
     );
     tx.rollback().await.unwrap();
@@ -506,13 +575,39 @@ async fn quote_is_refused_without_tax_mark_or_rate_and_exempt_has_no_ppn() {
         QuoteRejection::TaxRateNotSet
     );
 
-    // Tarif berlaku + bebas PPN: tanpa PPN, total = subtotal.
+    // Tarif berlaku + layanan bebas PPN: PPN klinik 0; biaya platform mengikuti perlakuannya sendiri (kena PPN,
+    // US-1926 AC1): 12 x margin 10.000 = 120.000 x 11% = 13.200.
     let rate = insert_tax_rate(&mut tx, 1_100, 0).await;
     let q = api::corporate_quote(&mut tx, offer, 12).await.unwrap();
     assert_eq!(
         (q.tax_treatment, q.tax_rate_id, q.tax_rate_bp),
-        (TaxTreatment::Exempt, rate, 1_100)
+        (TaxTreatment::Taxable, rate, 1_100)
     );
+    assert_eq!(
+        (
+            q.partner_tax.tax_treatment,
+            q.partner_tax.tax_base_idr,
+            q.partner_tax.tax_idr
+        ),
+        (TaxTreatment::Exempt, 0, 0)
+    );
+    assert_eq!(
+        (q.platform_tax.tax_base_idr, q.platform_tax.tax_idr),
+        (120_000, 13_200)
+    );
+    assert_eq!(
+        (q.subtotal_idr, q.tax_base_idr, q.total_idr),
+        (1_320_000, 120_000, 1_333_200)
+    );
+
+    // Biaya platform juga bebas PPN: tanpa PPN sama sekali, total = subtotal (bebas berbeda dari tarif 0%, TD-120).
+    sqlx::query!("DELETE FROM app.corporate_fee_tax_treatment")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    set_fee_treatment(&mut tx, "exempt").await;
+    let q = api::corporate_quote(&mut tx, offer, 12).await.unwrap();
+    assert_eq!(q.tax_treatment, TaxTreatment::Exempt);
     assert_eq!(
         (q.subtotal_idr, q.tax_base_idr, q.total_idr),
         (1_320_000, 0, 1_320_000)
@@ -533,7 +628,7 @@ async fn quote_is_refused_without_tax_mark_or_rate_and_exempt_has_no_ppn() {
         QuoteRejection::TaxTreatmentNotSet
     );
 
-    // Tarif 0 yang diisi Keuangan pada layanan kena PPN: baris PPN 0, dasar tetap subtotal.
+    // Tarif 0 yang diisi Keuangan pada layanan kena PPN: baris PPN 0, dasar = bagian klinik (biaya platform bebas).
     set_tax_treatment(&mut tx, st, Some("taxable")).await;
     sqlx::query!("DELETE FROM app.tax_rate")
         .execute(&mut *tx)
@@ -543,7 +638,72 @@ async fn quote_is_refused_without_tax_mark_or_rate_and_exempt_has_no_ppn() {
     let q = api::corporate_quote(&mut tx, offer, 12).await.unwrap();
     assert_eq!(
         (q.tax_base_idr, q.ppn.tax_idr, q.total_idr),
-        (1_320_000, 0, 1_320_000)
+        (1_200_000, 0, 1_320_000)
+    );
+    tx.rollback().await.unwrap();
+}
+
+// trace: US-1926 AC1/AC2, KEPUTUSAN-1628 (pengaturan pajak tiap pihak wajib berlaku; tanpanya ditolak, tidak pernah 0%
+// diam-diam), status bukan PKP = tanpa PPN pihak itu dengan alasan tercatat
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quote_is_refused_until_every_party_tax_setting_is_in_effect() {
+    let owner = pool("RS_TEST_DB_OWNER_URL").await;
+    let mut tx = isolated_tx(&owner).await;
+    insert_tax_rate(&mut tx, 1_100, 0).await;
+    let partner = insert_partner(&mut tx, "active").await;
+    insert_margin(&mut tx, partner, Some(1_000), None, 0).await;
+    let st = insert_service_type(&mut tx, Some("mass_mcu"), Some("taxable")).await;
+    let offer = insert_offer(&mut tx, partner, st).await;
+    insert_price(&mut tx, offer, 100_000, 1, 50, 0).await;
+
+    // Profil pajak klinik belum diisi, lalu hanya profil mendatang: ditolak.
+    assert_eq!(
+        rejected(api::corporate_quote(&mut tx, offer, 10).await),
+        QuoteRejection::TaxSettingsNotSet
+    );
+    sqlx::query!(
+        "INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from) \
+         VALUES ($1, $2, true, '0000000000000000', now() + interval '1 hour')",
+        new_id(),
+        partner,
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        rejected(api::corporate_quote(&mut tx, offer, 10).await),
+        QuoteRejection::TaxSettingsNotSet
+    );
+
+    // Klinik bukan PKP berlaku sekarang: PPN klinik 0 dengan dasar 0; biaya platform tetap kena PPN.
+    set_partner_tax(&mut tx, partner, false).await;
+    let q = api::corporate_quote(&mut tx, offer, 10).await.unwrap();
+    assert!(!q.partner_tax.profile.is_pkp);
+    assert_eq!((q.partner_tax.tax_base_idr, q.partner_tax.tax_idr), (0, 0));
+    assert_eq!(
+        (q.platform_tax.tax_base_idr, q.platform_tax.tax_idr),
+        (100_000, 11_000)
+    );
+    assert_eq!((q.tax_base_idr, q.total_idr), (100_000, 1_111_000));
+
+    // Profil pajak Ruang Sehat atau perlakuan biaya platform hilang: ditolak lagi.
+    sqlx::query!("DELETE FROM app.corporate_fee_tax_treatment")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        rejected(api::corporate_quote(&mut tx, offer, 10).await),
+        QuoteRejection::TaxSettingsNotSet
+    );
+    set_fee_treatment(&mut tx, "taxable").await;
+    assert!(api::corporate_quote(&mut tx, offer, 10).await.is_ok());
+    sqlx::query!("DELETE FROM app.platform_tax_profile")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        rejected(api::corporate_quote(&mut tx, offer, 10).await),
+        QuoteRejection::TaxSettingsNotSet
     );
     tx.rollback().await.unwrap();
 }

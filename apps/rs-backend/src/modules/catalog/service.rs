@@ -12,8 +12,8 @@
 use super::domain::{self, PackageKind, TaxTreatment};
 use super::error::CatalogError;
 use super::pricing::{
-    self, CorporateQuote, CorporateQuoteError, CorporateTerms, EffectiveTaxRate, MarginColumns,
-    QuoteRejection, TaxRateError,
+    self, CorporateQuote, CorporateQuoteError, CorporateTerms, EffectiveTaxRate, FeeTreatmentTerms,
+    MarginColumns, QuoteRejection, TaxProfileTerms, TaxRateError,
 };
 use super::repo::{self, CatalogRow, OfferRow, PartnerRow, PriceTerms, ServiceTypeRow, TaxRateRow};
 use audit::{
@@ -850,6 +850,23 @@ pub(super) async fn corporate_quote(
         (None, None, None, None) => None,
         _ => return Err(internal("tax_rate_row_invalid")),
     };
+    let profile = |id: Option<Uuid>, is_pkp: Option<bool>| match (id, is_pkp) {
+        (Some(id), Some(is_pkp)) => Ok(Some(TaxProfileTerms { id, is_pkp })),
+        (None, None) => Ok(None),
+        _ => Err(internal("tax_profile_row_invalid")),
+    };
+    let platform_fee_treatment = match (
+        row.platform_fee_treatment_id,
+        row.platform_fee_tax_treatment.as_deref(),
+    ) {
+        (Some(id), Some(code)) => Some(FeeTreatmentTerms {
+            id,
+            tax_treatment: TaxTreatment::parse(code)
+                .ok_or_else(|| internal("fee_tax_treatment_invalid"))?,
+        }),
+        (None, None) => None,
+        _ => return Err(internal("fee_tax_treatment_invalid")),
+    };
     let terms = CorporateTerms {
         partner_unit_price_idr: row.partner_price_idr,
         margin,
@@ -857,6 +874,9 @@ pub(super) async fn corporate_quote(
         max_participants: row.max_participants,
         tax_treatment,
         rate_bp: rate.as_ref().map(|r| r.rate_bp),
+        partner_profile: profile(row.partner_tax_profile_id, row.partner_is_pkp)?,
+        platform_profile: profile(row.platform_tax_profile_id, row.platform_is_pkp)?,
+        platform_fee_treatment,
     };
     let amounts = match pricing::corporate_amounts(&terms, requested_participants) {
         Ok(a) => a,
@@ -876,6 +896,7 @@ pub(super) async fn corporate_quote(
         service_name: row.service_name,
         package_kind,
         partner_name: row.partner_name,
+        issuer_name: row.partner_legal_name,
         onsite_available: row.onsite_available,
         partner_service_price_id: row.price_id,
         margin_source,
@@ -889,10 +910,16 @@ pub(super) async fn corporate_quote(
         max_participants: row.max_participants,
         unit_price_idr: amounts.unit_price_idr,
         partner_unit_price_idr: row.partner_price_idr,
+        unit_margin_idr: amounts.unit_margin_idr,
         subtotal_idr: amounts.subtotal_idr,
         tax_base_idr: amounts.tax_base_idr,
         ppn: amounts.ppn,
         total_idr: amounts.total_idr,
+        partner_tax: amounts.partner,
+        platform_tax: amounts.platform,
+        platform_fee_treatment_id: platform_fee_treatment
+            .map(|f| f.id)
+            .ok_or_else(|| internal("fee_treatment_missing_after_amounts"))?,
     })
 }
 

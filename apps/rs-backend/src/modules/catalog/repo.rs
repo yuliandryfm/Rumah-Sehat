@@ -602,6 +602,17 @@ pub(super) struct CorporateQuoteRow {
     pub(super) rate_bp: Option<i32>,
     /// `tax_rate.effective_from` baris tarif yang dipakai (bukan instan ringkasan).
     pub(super) tax_effective_from: Option<OffsetDateTime>,
+    /// Nama badan klinik = penerbit invoice (CR-057, KEPUTUSAN-1624).
+    pub(super) partner_legal_name: String,
+    /// Profil pajak klinik berlaku pada `at` (CR-057, DD A22; keduanya `None` bila belum diisi).
+    pub(super) partner_tax_profile_id: Option<Uuid>,
+    pub(super) partner_is_pkp: Option<bool>,
+    /// Profil pajak Ruang Sehat berlaku pada `at` (keduanya `None` bila belum diisi).
+    pub(super) platform_tax_profile_id: Option<Uuid>,
+    pub(super) platform_is_pkp: Option<bool>,
+    /// Perlakuan PPN biaya platform berlaku pada `at` (keduanya `None` bila belum diisi).
+    pub(super) platform_fee_treatment_id: Option<Uuid>,
+    pub(super) platform_fee_tax_treatment: Option<String>,
 }
 
 /// Masukan harga satu butir katalog korporat dalam **satu pernyataan SQL**, sehingga harga rekanan, margin, tarif PPN,
@@ -645,7 +656,14 @@ pub(super) async fn corporate_quote_row(
                   tr.id AS "tax_rate_id?",
                   tr.tax_code AS "tax_code?",
                   tr.rate_bp AS "rate_bp?",
-                  tr.effective_from AS "tax_effective_from?"
+                  tr.effective_from AS "tax_effective_from?",
+                  p.legal_name AS partner_legal_name,
+                  ptp.id AS "partner_tax_profile_id?",
+                  ptp.is_pkp AS "partner_is_pkp?",
+                  plp.id AS "platform_tax_profile_id?",
+                  plp.is_pkp AS "platform_is_pkp?",
+                  pft.id AS "platform_fee_treatment_id?",
+                  pft.tax_treatment AS "platform_fee_tax_treatment?"
            FROM clock c
            JOIN app.partner_service_offer o ON o.id = $1 AND o.deleted_at IS NULL
            JOIN app.partner p ON p.id = o.partner_id AND p.deleted_at IS NULL AND p.lifecycle_status = 'active'
@@ -667,6 +685,18 @@ pub(super) async fn corporate_quote_row(
                 SELECT t.id, t.tax_code, t.rate_bp, t.effective_from FROM app.tax_rate t
                  WHERE t.deleted_at IS NULL AND t.effective_from <= c.at
                  ORDER BY t.effective_from DESC LIMIT 1) tr ON true
+           LEFT JOIN LATERAL (
+                SELECT x.id, x.is_pkp FROM app.partner_tax_profile x
+                 WHERE x.partner_id = p.id AND x.deleted_at IS NULL AND x.effective_from <= c.at
+                 ORDER BY x.effective_from DESC LIMIT 1) ptp ON true
+           LEFT JOIN LATERAL (
+                SELECT x.id, x.is_pkp FROM app.platform_tax_profile x
+                 WHERE x.deleted_at IS NULL AND x.effective_from <= c.at
+                 ORDER BY x.effective_from DESC LIMIT 1) plp ON true
+           LEFT JOIN LATERAL (
+                SELECT x.id, x.tax_treatment FROM app.corporate_fee_tax_treatment x
+                 WHERE x.fee_kind = 'platform_fee' AND x.deleted_at IS NULL AND x.effective_from <= c.at
+                 ORDER BY x.effective_from DESC LIMIT 1) pft ON true
            WHERE mr.id IS NOT NULL OR dm.id IS NOT NULL"#,
         offer_id,
     )

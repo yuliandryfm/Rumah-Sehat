@@ -164,6 +164,18 @@ fn bank_transfer_proof_exempt(code: EventCode, p: &Map<String, Json>) -> bool {
         && p.get("object_type").and_then(Json::as_str) == Some(BANK_TRANSFER_PROOF_OBJECT_TYPE)
 }
 
+/// Jenis objek berkas dokumen kepemilikan rekening settlement klinik (US-1923 AC1, CR-057). ID objek = ID `stored_file`.
+pub const PARTNER_BANK_DOCUMENT_OBJECT_TYPE: &str = "partner_bank_document_file";
+
+/// CR-057 Paket 1 (gaya KEPUTUSAN-304): rekanan adalah badan usaha, bukan subjek data pribadi. Pengecualian SEMPIT:
+/// E-05 atas objek [`PARTNER_BANK_DOCUMENT_OBJECT_TYPE`] boleh tanpa subjek **hanya bila** `tenant_id` (rekanan)
+/// terisi UUID. Objek lain atau kode event lain atas objek ini tetap mengikuti aturan umum.
+fn partner_bank_document_exempt(code: EventCode, p: &Map<String, Json>) -> bool {
+    code == EventCode::E05
+        && p.get("object_type").and_then(Json::as_str) == Some(PARTNER_BANK_DOCUMENT_OBJECT_TYPE)
+        && is_uuid(p.get("tenant_id"))
+}
+
 /// Jenis objek detail perusahaan yang memuat data Terbatas (NPWP, DD A20) yang dibuka Verifikator (CR-037,
 /// keputusan user Q29 = A: PRD §7.1 E-05 diperluas ke data Terbatas perusahaan). ID objek = ID perusahaan.
 pub const CORPORATE_DETAIL_OBJECT_TYPE: &str = "corporate_client_detail";
@@ -414,6 +426,7 @@ pub fn check_payload(payload: &Json) -> Vec<Violation> {
             && !corporate_access_recovery_exempt(c, p)
             && !corporate_hr_consent_exempt(c, p)
             && !bank_transfer_proof_exempt(c, p)
+            && !partner_bank_document_exempt(c, p)
         {
             push("subjects", "required_for_event_code", MissingField);
         }
@@ -756,6 +769,28 @@ mod tests {
         assert_eq!(rules(&proof), []);
         let e07_proof = with(proof.clone(), "event_code", json!("e_07"));
         assert!(rules(&e07_proof).contains(&("subjects", "required_for_event_code")));
+        // CR-057 Paket 1: dokumen rekening settlement klinik tanpa subjek hanya dengan tenant (rekanan) UUID; tanpa
+        // tenant, tenant bukan UUID, atau kode lain tetap wajib subjek.
+        let bank_doc = with(
+            e05.clone(),
+            "object_type",
+            json!(PARTNER_BANK_DOCUMENT_OBJECT_TYPE),
+        );
+        assert_eq!(
+            rules(&with(bank_doc.clone(), "tenant_id", tenant.clone())),
+            []
+        );
+        assert_eq!(rules(&bank_doc), [("subjects", "required_for_event_code")]);
+        assert_eq!(
+            rules(&with(bank_doc.clone(), "tenant_id", json!("bukan-uuid"))),
+            [("subjects", "required_for_event_code")]
+        );
+        let e07_bank_doc = with(
+            with(bank_doc.clone(), "tenant_id", tenant.clone()),
+            "event_code",
+            json!("e_07"),
+        );
+        assert!(rules(&e07_bank_doc).contains(&("subjects", "required_for_event_code")));
         // CR-037: detail perusahaan (data Terbatas) tanpa subjek hanya bila tenant = ID objek.
         let detail = with(
             with(

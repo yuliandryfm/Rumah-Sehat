@@ -702,6 +702,7 @@ async fn invoice(pool: &PgPool, client: Uuid, hr: Uuid, o: &Offer, due: Date) ->
     .execute(pool)
     .await
     .unwrap();
+    let mut tax_tx = pool.begin().await.unwrap();
     sqlx::query(
         "INSERT INTO app.corporate_order_price_lock \
              (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, service_name, \
@@ -722,9 +723,11 @@ async fn invoice(pool: &PgPool, client: Uuid, hr: Uuid, o: &Offer, due: Date) ->
     .bind(o.price)
     .bind(o.margin)
     .bind(o.rate)
-    .execute(pool)
+    .execute(&mut *tax_tx)
     .await
     .unwrap();
+    common::fixture_tax_lock(&mut tax_tx, order).await;
+    tax_tx.commit().await.unwrap();
     let id = new_id();
     let issue = due - Duration::days(14);
     let number: String = sqlx::query_scalar(

@@ -624,6 +624,17 @@ pub enum FileAccess {
         /// Sub-peran yang diizinkan (minimal satu harus dipegang).
         roles: &'static [AdminSubRole],
     },
+    /// Admin Ruang Sehat dengan salah satu sub-peran `roles` (Keuangan, Verifikator) membuka dokumen kepemilikan
+    /// rekening settlement klinik (US-1923 AC1, AC3) yang relasinya ke rekanan sudah diperiksa modul pemanggil.
+    /// Rekanan adalah badan usaha, bukan subjek data pribadi: E-05 tanpa subjek dengan `tenant_id` = `partner_id`
+    /// atas jenis objek `partner_bank_document_file` (pengecualian sempit gaya KEPUTUSAN-304). E-05 dicatat dan
+    /// di-commit sebelum URL diterbitkan.
+    StaffPartner {
+        /// Sub-peran yang diizinkan (minimal satu harus dipegang).
+        roles: &'static [AdminSubRole],
+        /// Rekanan pemilik rekening.
+        partner_id: Uuid,
+    },
 }
 
 /// Permintaan URL unduh.

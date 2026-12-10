@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.platform_tax_profile (id, created_by, updated_by, is_pkp, npwp, effective_from) VALUES ($1, $2, $2, $3, $4, coalesce($5, clock_timestamp())) RETURNING effective_from",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "platform_tax_profile",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "98a7378078f5a464a662edc521323bfe7393acffc5a8c115f50bf33173a48cc5"
+}

@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_fee_tax_treatment (id, created_by, updated_by, fee_kind, tax_treatment, effective_from) VALUES ($1, $2, $2, $3, $4, coalesce($5, clock_timestamp())) RETURNING effective_from",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_fee_tax_treatment",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5cdb74b78aeba099aab7d599862355ce00f5bdd8b19f1e1f25db8362beb324ec"
+}

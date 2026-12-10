@@ -155,7 +155,8 @@ pub(in crate::modules::corporate) fn quote_version(
     quote: &CorporateQuote,
 ) -> String {
     let mut b = Vec::with_capacity(240);
-    b.extend_from_slice(b"rs.corporate_order_quote.v2");
+    // v3 (CR-057): rincian harga klinik, biaya platform, PPN per pihak, dan penerbit ikut tampil ke HR.
+    b.extend_from_slice(b"rs.corporate_order_quote.v3");
     b.extend_from_slice(req.offer_id.as_bytes());
     push_text(&mut b, req.location.as_str());
     match &req.onsite_address {
@@ -175,6 +176,13 @@ pub(in crate::modules::corporate) fn quote_version(
     b.extend_from_slice(&quote.tax_base_idr.to_be_bytes());
     b.extend_from_slice(&quote.ppn.tax_idr.to_be_bytes());
     b.extend_from_slice(&quote.total_idr.to_be_bytes());
+    b.extend_from_slice(&quote.partner_unit_price_idr.to_be_bytes());
+    b.extend_from_slice(&quote.unit_margin_idr.to_be_bytes());
+    b.push(u8::from(quote.partner_tax.applies()));
+    b.extend_from_slice(&quote.ppn.partner_tax_idr.to_be_bytes());
+    b.push(u8::from(quote.platform_tax.applies()));
+    b.extend_from_slice(&quote.ppn.platform_tax_idr.to_be_bytes());
+    push_text(&mut b, &quote.issuer_name);
     crypto::sha256(&b)
         .iter()
         .map(|x| format!("{x:02x}"))
@@ -213,7 +221,7 @@ pub(in crate::modules::corporate) fn same_request(
 mod tests {
     use super::*;
     use crate::modules::catalog::api::{
-        MarginSource, MarginTerms, PackageKind, PpnSplit, TaxTreatment,
+        MarginSource, MarginTerms, PackageKind, PartyTax, PpnSplit, TaxProfileTerms, TaxTreatment,
     };
     use foundation::new_id;
     use time::OffsetDateTime;
@@ -257,6 +265,7 @@ mod tests {
             service_name: "Paket MCU".into(),
             package_kind: PackageKind::MassMcu,
             partner_name: "Klinik".into(),
+            issuer_name: "PT Klinik".into(),
             onsite_available: true,
             partner_service_price_id: new_id(),
             margin_source: MarginSource::Rule(new_id()),
@@ -270,6 +279,7 @@ mod tests {
             max_participants: 50,
             unit_price_idr: 110_000,
             partner_unit_price_idr: 100_000,
+            unit_margin_idr: 10_000,
             subtotal_idr: 1_320_000,
             tax_base_idr: 1_320_000,
             ppn: PpnSplit {
@@ -278,6 +288,25 @@ mod tests {
                 platform_tax_idr: 13_200,
             },
             total_idr: 1_465_200,
+            partner_tax: PartyTax {
+                profile: TaxProfileTerms {
+                    id: new_id(),
+                    is_pkp: true,
+                },
+                tax_treatment: TaxTreatment::Taxable,
+                tax_base_idr: 1_200_000,
+                tax_idr: 132_000,
+            },
+            platform_tax: PartyTax {
+                profile: TaxProfileTerms {
+                    id: new_id(),
+                    is_pkp: true,
+                },
+                tax_treatment: TaxTreatment::Taxable,
+                tax_base_idr: 120_000,
+                tax_idr: 13_200,
+            },
+            platform_fee_treatment_id: new_id(),
         }
     }
 
@@ -428,6 +457,10 @@ mod tests {
         same_values.margin_source = MarginSource::Default(new_id());
         same_values.tax_rate_id = new_id();
         same_values.at += time::Duration::hours(1);
+        // Baris profil pajak/perlakuan lain bernilai sama (CR-057): sidik sama.
+        same_values.partner_tax.profile.id = new_id();
+        same_values.platform_tax.profile.id = new_id();
+        same_values.platform_fee_treatment_id = new_id();
         assert_eq!(v, quote_version(&req, 12, &same_values));
 
         let mut changed: Vec<CorporateQuote> = Vec::new();
@@ -454,6 +487,28 @@ mod tests {
         changed.push(c);
         let mut c = base.clone();
         c.tax_base_idr = 0;
+        changed.push(c);
+        // CR-057: rincian yang tampil ke HR (US-1906 AC1).
+        let mut c = base.clone();
+        c.partner_unit_price_idr += 1;
+        changed.push(c);
+        let mut c = base.clone();
+        c.unit_margin_idr += 1;
+        changed.push(c);
+        let mut c = base.clone();
+        c.ppn.partner_tax_idr += 1;
+        changed.push(c);
+        let mut c = base.clone();
+        c.ppn.platform_tax_idr += 1;
+        changed.push(c);
+        let mut c = base.clone();
+        c.partner_tax.profile.is_pkp = false;
+        changed.push(c);
+        let mut c = base.clone();
+        c.platform_tax.tax_treatment = TaxTreatment::Exempt;
+        changed.push(c);
+        let mut c = base.clone();
+        c.issuer_name = "PT Klinik Lain".into();
         changed.push(c);
         for c in &changed {
             assert_ne!(v, quote_version(&req, 12, c));

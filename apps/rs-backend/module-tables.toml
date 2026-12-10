@@ -81,6 +81,8 @@ tables = [
   "corporate_order_state",
   # Harga terkunci pesanan korporat (CR-047 Paket 3, KEPUTUSAN-1145, -1220).
   "corporate_order_price_lock",
+  # PPN per pihak terkunci saat konfirmasi (CR-057 Paket 1B, US-1926 AC2, ADR-036 butir 4).
+  "corporate_order_tax_lock",
   # Invoice B2B (CR-047 Paket 5a, submodul corporate/billing, ADR-029 butir 1).
   "b2b_invoice",
   "b2b_invoice_line",
@@ -126,6 +128,14 @@ tables = [
   "partner_service_price",
   "tax_rate",
   "default_margin",
+  # CR-057 Paket 1 (ADR-036): rekening settlement klinik dan keputusannya (DD A5.4/A5.5, US-1923), penanda perjanjian
+  # korporat (KEPUTUSAN-1641), profil pajak klinik dan Ruang Sehat, perlakuan PPN jenis biaya (DD A22, US-1926).
+  "partner_bank_account",
+  "partner_bank_account_decision",
+  "partner_corporate_agreement",
+  "partner_tax_profile",
+  "platform_tax_profile",
+  "corporate_fee_tax_treatment",
 ]
 
 # A12 notifikasi payment gateway (US-802 slice 1, CR-047): modul Pembayaran (kode modul 08). Tabel jurnal A13 TIDAK

@@ -321,8 +321,13 @@ test("PS-3b: anggota grup bertambah di tengah wizard: konfirmasi ditolak 'daftar
   await expect(tabel.getByRole("row", { name: /^Harga per peserta/ })).toContainText("Rp10.511");
   await expect(tabel.getByRole("row", { name: /^Jumlah ditagih/ })).toContainText("4 orang");
   await expect(tabel.getByRole("row", { name: /^Subtotal/ })).toContainText("Rp42.044");
-  await expect(tabel.getByRole("row", { name: /^Pajak PPN \(10%\)/ })).toContainText("Rp4.204");
+  // CR-057 Paket 1B (US-1906 AC1 Q3 = A): ringkasan merinci harga klinik + biaya platform dan PPN per pihak seperti invoice.
+  await expect(tabel.getByRole("row", { name: /^Harga layanan klinik per peserta/ })).toContainText("Rp10.010");
+  await expect(tabel.getByRole("row", { name: /^Biaya platform Ruang Sehat per peserta/ })).toContainText("Rp501");
+  await expect(tabel.getByRole("row", { name: /^PPN klinik \(10%\)/ })).toContainText("Rp4.004");
+  await expect(tabel.getByRole("row", { name: /^PPN Ruang Sehat \(10%\)/ })).toContainText("Rp200");
   await expect(tabel.getByRole("row", { name: /^Total/ })).toContainText("Rp46.248");
+  await expect(halamanA.getByText(paketDefault.namaRekanan, { exact: true }).first()).toBeVisible();
   await halamanA.getByLabel(TEKS_SYARAT).check();
   await expect(halamanA.getByText(PESAN_WAJIB_SETUJU)).toHaveCount(0);
 });

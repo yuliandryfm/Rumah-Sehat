@@ -137,7 +137,7 @@ impl fmt::Display for CorporateError {
             }
             Self::NibInUseByActive => f.write_str("NIB dipakai perusahaan Aktif lain"),
             Self::OrderAboveMaximum => f.write_str("jumlah peserta melebihi maksimal paket"),
-            Self::OrderTaxRateNotSet => f.write_str("tarif pajak belum diatur"),
+            Self::OrderTaxRateNotSet => f.write_str("pengaturan pajak belum lengkap"),
             Self::OrderQuoteChanged => f.write_str("ringkasan pesanan berubah"),
             Self::OrderHasPayment => f.write_str("pesanan sudah menerima pembayaran"),
             Self::OrderParticipantsChanged => f.write_str("daftar peserta pesanan berubah"),

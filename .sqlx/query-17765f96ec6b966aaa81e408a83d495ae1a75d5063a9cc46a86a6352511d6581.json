@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM app.corporate_fee_tax_treatment",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "17765f96ec6b966aaa81e408a83d495ae1a75d5063a9cc46a86a6352511d6581"
+}

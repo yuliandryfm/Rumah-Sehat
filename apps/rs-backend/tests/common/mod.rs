@@ -540,3 +540,79 @@ pub async fn request_raw(
     assert_envelope(method, path, &r);
     (status, r.headers, body)
 }
+
+/// Kunci pajak per pihak (CR-057 Paket 1B) untuk harga terkunci `order` yang disisipkan fixture lewat SQL di
+/// transaksi yang sama (`tg_co_price_lock_requires_tax_lock` memeriksa saat commit). Profil pajak klinik dan Ruang
+/// Sehat serta perlakuan PPN biaya platform disisipkan sudah terhapus lunak (pola tarif fixture TD-380), sehingga
+/// pengaturan yang berlaku bagi test lain tidak berubah. Kedua pihak PKP sintetis (NPWP dummy nol), perlakuan klinik =
+/// tanda jenis layanan (diisi dari harga terkunci bila belum ditandai), perlakuan biaya platform = perlakuan agregat
+/// harga terkunci. Bukan data pajak sungguhan.
+pub async fn fixture_tax_lock(conn: &mut sqlx::PgConnection, order: foundation::Uuid) {
+    let (partner_profile, platform_profile, fee) = (
+        foundation::new_id(),
+        foundation::new_id(),
+        foundation::new_id(),
+    );
+    sqlx::query!(
+        "UPDATE app.service_type st SET tax_treatment = l.tax_treatment \
+           FROM app.corporate_order_price_lock l \
+           JOIN app.partner_service_offer o ON o.id = l.partner_service_offer_id \
+          WHERE l.corporate_order_id = $1 AND st.id = o.service_type_id AND st.tax_treatment IS NULL",
+        order,
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from, deleted_at, delete_reason) \
+         SELECT $1, l.partner_id, true, '0000000000000000', now(), now(), 'fixture kunci pajak' \
+           FROM app.corporate_order_price_lock l WHERE l.corporate_order_id = $2",
+        partner_profile,
+        order,
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.platform_tax_profile (id, is_pkp, npwp, effective_from, deleted_at, delete_reason) \
+         VALUES ($1, true, '0000000000000000', now(), now(), 'fixture kunci pajak')",
+        platform_profile,
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from, deleted_at, delete_reason) \
+         SELECT $1, 'platform_fee', l.tax_treatment, now(), now(), 'fixture kunci pajak' \
+           FROM app.corporate_order_price_lock l WHERE l.corporate_order_id = $2",
+        fee,
+        order,
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_order_tax_lock \
+             (id, created_by, corporate_order_id, partner_id, partner_tax_profile_id, platform_tax_profile_id, \
+              platform_fee_tax_treatment_id, partner_is_pkp, platform_is_pkp, partner_tax_treatment, \
+              platform_tax_treatment, tax_rate_id, tax_rate_bp, partner_tax_base_idr, platform_tax_base_idr, \
+              partner_tax_idr, platform_tax_idr) \
+         SELECT $1, l.created_by, l.corporate_order_id, l.partner_id, $2, $3, $4, true, true, st.tax_treatment, \
+                l.tax_treatment, l.tax_rate_id, l.tax_rate_bp, \
+                CASE WHEN st.tax_treatment = 'taxable' THEN l.partner_unit_price_idr * l.billed_participants ELSE 0 END, \
+                CASE WHEN l.tax_treatment = 'taxable' THEN l.unit_margin_idr * l.billed_participants ELSE 0 END, \
+                l.partner_tax_idr, l.platform_tax_idr \
+           FROM app.corporate_order_price_lock l \
+           JOIN app.partner_service_offer o ON o.id = l.partner_service_offer_id \
+           JOIN app.service_type st ON st.id = o.service_type_id \
+          WHERE l.corporate_order_id = $5",
+        foundation::new_id(),
+        partner_profile,
+        platform_profile,
+        fee,
+        order,
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.platform_tax_profile (id, is_pkp, npwp, effective_from, deleted_at, delete_reason) VALUES ($1, true, '0000000000000000', now(), now(), 'fixture kunci pajak')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "065657e25a9b87e936a6e69b229fd23155be8638f8cfdf0071f433c1154d026b"
+}

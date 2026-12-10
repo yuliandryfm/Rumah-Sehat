@@ -321,6 +321,7 @@ impl World {
         .execute(&self.app)
         .await
         .unwrap();
+        let mut tax_tx = self.app.begin().await.unwrap();
         sqlx::query!(
             "INSERT INTO app.corporate_order_price_lock \
                  (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, \
@@ -340,9 +341,11 @@ impl World {
             margin,
             rate,
         )
-        .execute(&self.app)
+        .execute(&mut *tax_tx)
         .await
         .unwrap();
+        common::fixture_tax_lock(&mut tax_tx, order).await;
+        tax_tx.commit().await.unwrap();
         sqlx::query!(
             "INSERT INTO app.b2b_invoice \
                  (id, created_by, invoice_number, corporate_client_id, corporate_order_id, issued_at, issue_date, \

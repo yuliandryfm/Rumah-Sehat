@@ -285,12 +285,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Jumlah peserta melebihi maksimal paket. Hubungi kami untuk pesanan dengan peserta lebih banyak",
     );
-    /// Pesanan korporat: tarif PPN belum diatur Keuangan, pesanan ditolak, juga untuk layanan bebas PPN
-    /// (KEPUTUSAN-673 butir 5, KEPUTUSAN-1142; TD-342).
+    /// Pesanan korporat: pengaturan pajak yang berlaku belum lengkap (tarif PPN, profil pajak klinik pelaksana, profil
+    /// pajak Ruang Sehat, atau perlakuan PPN biaya platform), pesanan ditolak, juga untuk layanan bebas PPN
+    /// (KEPUTUSAN-673 butir 5, KEPUTUSAN-1142; TD-342; CR-057 US-1906 AC1f, US-1926 AC3).
     pub const CORPORATE_ORDER_TAX_RATE_NOT_SET: ResponseCode = ResponseCode::new(
         "3122",
         StatusCode::CONFLICT,
-        "Pesanan belum dapat dibuat karena tarif pajak belum diatur. Hubungi kami",
+        "Pesanan belum dapat dibuat karena pengaturan pajak belum lengkap. Hubungi kami",
     );
     /// Pesanan korporat: harga, tarif pajak, atau ketersediaan berubah antara ringkasan dan konfirmasi; HR meninjau
     /// ringkasan terbaru lalu menyetujui ulang (US-1906 AC4, pola AB-15; KEPUTUSAN-1221).
@@ -464,6 +465,20 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Catatan ini tidak dapat Anda putuskan karena Anda yang mengajukannya. Minta Keuangan lain memutuskan",
     );
+    /// Verifikator memutuskan rekening settlement klinik yang ia masukkan sendiri (US-1923 AC3; lapis DB
+    /// `ck_pba_decision_four_eyes`); tanpa efek.
+    pub const PARTNER_SETTLEMENT_SELF_DECISION: ResponseCode = ResponseCode::new(
+        "3154",
+        StatusCode::CONFLICT,
+        "Rekening ini tidak dapat Anda putuskan karena Anda yang memasukkannya. Minta Verifikator lain memutuskan",
+    );
+    /// ID settlement DOKU sedang dipakai rekening Aktif klinik lain (DD A5.4 CR-057,
+    /// `uqp_partner_bank_account_gateway_recipient_ref_active`); tanpa efek.
+    pub const PARTNER_SETTLEMENT_REF_TAKEN: ResponseCode = ResponseCode::new(
+        "3158",
+        StatusCode::CONFLICT,
+        "ID settlement ini sudah dipakai rekanan lain. Periksa kembali ID dari dashboard DOKU",
+    );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
         StatusCode::CONFLICT,
@@ -543,7 +558,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 58] = [
+    pub const MODULE: [ResponseCode; 60] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         SERVICE_MASTER_FORBIDDEN,
@@ -591,6 +606,8 @@ pub mod codes {
         PAYMENT_LIVE_ALLOCATIONS,
         PAYMENT_CROSS_COMPANY_UNACKNOWLEDGED,
         PAYMENT_SEPARATION_OF_DUTIES,
+        PARTNER_SETTLEMENT_SELF_DECISION,
+        PARTNER_SETTLEMENT_REF_TAKEN,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,

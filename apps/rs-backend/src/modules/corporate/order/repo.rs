@@ -450,6 +450,63 @@ pub(super) async fn insert_price_lock(
     .map(|_| ())
 }
 
+/// Baris kunci pajak per pihak (`corporate_order_tax_lock`, CR-057 Paket 1B, US-1926 AC2). Trigger database
+/// mencocokkan setiap angka dengan harga terkunci dan profil yang dirujuk.
+pub(super) struct NewTaxLock {
+    pub(super) id: Uuid,
+    pub(super) created_by: Uuid,
+    pub(super) corporate_order_id: Uuid,
+    pub(super) partner_id: Uuid,
+    pub(super) partner_tax_profile_id: Uuid,
+    pub(super) platform_tax_profile_id: Uuid,
+    pub(super) platform_fee_tax_treatment_id: Uuid,
+    pub(super) partner_is_pkp: bool,
+    pub(super) platform_is_pkp: bool,
+    pub(super) partner_tax_treatment: &'static str,
+    pub(super) platform_tax_treatment: &'static str,
+    pub(super) tax_rate_id: Uuid,
+    pub(super) tax_rate_bp: i32,
+    pub(super) partner_tax_base_idr: i64,
+    pub(super) platform_tax_base_idr: i64,
+    pub(super) partner_tax_idr: i64,
+    pub(super) platform_tax_idr: i64,
+}
+
+/// Menyisipkan kunci pajak di transaksi konfirmasi, sesudah harga terkunci.
+pub(super) async fn insert_tax_lock(
+    conn: &mut PgConnection,
+    t: &NewTaxLock,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.corporate_order_tax_lock \
+             (id, created_by, corporate_order_id, partner_id, partner_tax_profile_id, platform_tax_profile_id, \
+              platform_fee_tax_treatment_id, partner_is_pkp, platform_is_pkp, partner_tax_treatment, \
+              platform_tax_treatment, tax_rate_id, tax_rate_bp, partner_tax_base_idr, platform_tax_base_idr, \
+              partner_tax_idr, platform_tax_idr) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+        t.id,
+        t.created_by,
+        t.corporate_order_id,
+        t.partner_id,
+        t.partner_tax_profile_id,
+        t.platform_tax_profile_id,
+        t.platform_fee_tax_treatment_id,
+        t.partner_is_pkp,
+        t.platform_is_pkp,
+        t.partner_tax_treatment,
+        t.platform_tax_treatment,
+        t.tax_rate_id,
+        t.tax_rate_bp,
+        t.partner_tax_base_idr,
+        t.platform_tax_base_idr,
+        t.partner_tax_idr,
+        t.platform_tax_idr,
+    )
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
 /// Pesanan yang sudah dibuat dengan satu `quote_id` (perusahaan mana pun; hanya untuk keputusan ulangan/konflik KU-05,
 /// isinya tidak pernah dikirim ke pemanggil perusahaan lain).
 pub(super) struct QuoteUse {

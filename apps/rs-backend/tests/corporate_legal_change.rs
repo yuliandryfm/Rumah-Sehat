@@ -811,6 +811,7 @@ async fn invoice_with_snapshot(pool: &PgPool, client: Uuid, hr: Uuid) -> Uuid {
     .execute(pool)
     .await
     .unwrap();
+    let mut tax_tx = pool.begin().await.unwrap();
     sqlx::query!(
         "INSERT INTO app.corporate_order_price_lock \
              (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, service_name, \
@@ -831,9 +832,11 @@ async fn invoice_with_snapshot(pool: &PgPool, client: Uuid, hr: Uuid) -> Uuid {
         margin,
         rate,
     )
-    .execute(pool)
+    .execute(&mut *tax_tx)
     .await
     .unwrap();
+    common::fixture_tax_lock(&mut tax_tx, order).await;
+    tax_tx.commit().await.unwrap();
     let id = new_id();
     sqlx::query!(
         r#"INSERT INTO app.b2b_invoice

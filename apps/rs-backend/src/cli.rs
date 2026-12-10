@@ -1216,6 +1216,8 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         config.corporate_recovery_enabled,
         config.corporate_recovery_timings,
     ));
+    // CR-057 Paket 1: rekening settlement rekanan memakai keyring DEK yang sama (wadah `partner_bank_account`).
+    let state = state.with_partner_settlement(Arc::clone(&dek_keyring));
     let state = state.with_complaints(ComplaintServices::new(
         dek_keyring,
         complaint_valkey,

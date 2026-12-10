@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM app.platform_tax_profile",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "72ab71ba3408955b39ea8de928c5398d91dc2d4bb243bdf0714177faa632ee5b"
+}

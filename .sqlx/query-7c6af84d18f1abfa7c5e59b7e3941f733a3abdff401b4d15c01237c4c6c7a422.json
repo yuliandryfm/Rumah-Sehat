@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT in_effect FROM app.partner_corporate_agreement WHERE partner_id = $1 AND deleted_at IS NULL AND effective_from <= now() ORDER BY effective_from DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "in_effect",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "partner_corporate_agreement",
+            "name": "in_effect"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7c6af84d18f1abfa7c5e59b7e3941f733a3abdff401b4d15c01237c4c6c7a422"
+}

@@ -5293,6 +5293,102 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-fee-tax-treatments": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Mengisi perlakuan PPN satu jenis biaya (biaya platform atau biaya layanan pembayaran; US-1926 AC1); E-14.",
+        "operationId": "corporate_fee_tax_treatment_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeeTreatmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Perlakuan tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveSavedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: waktu berlaku bentrok dengan isian lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-invoices": {
       "get": {
         "tags": [
@@ -7613,6 +7709,62 @@
         ]
       }
     },
+    "/backoffice/v1/partner-finance": {
+      "get": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Daftar rekanan dengan ringkasan rekening settlement, perjanjian korporat, dan status PKP (CR-057).",
+        "operationId": "partner_finance_list",
+        "responses": {
+          "200": {
+            "description": "Daftar rekanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerFinanceListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/partners": {
       "get": {
         "tags": [
@@ -7643,6 +7795,200 @@
           },
           "403": {
             "description": "Akun bukan Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partners/{partner_id}/corporate-agreements": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Menandai perjanjian korporat klinik berlaku atau tidak (KEPUTUSAN-1641), berlaku-mulai; E-14.",
+        "operationId": "partner_corporate_agreement_set",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateAgreementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Penanda tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveSavedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: waktu berlaku bentrok dengan isian lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partners/{partner_id}/finance": {
+      "get": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Halaman keuangan satu rekanan: rekening settlement (tanpa nomor lengkap), penanda perjanjian korporat, profil pajak\n(NPWP 4 digit terakhir).",
+        "operationId": "partner_finance_detail",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Keuangan rekanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerFinanceDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ditemukan.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8028,6 +8374,260 @@
         ]
       }
     },
+    "/backoffice/v1/partners/{partner_id}/settlement-accounts": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Memasukkan rekening settlement klinik (US-1923 AC1): Menunggu persetujuan, nomor dienkripsi, E-10.",
+        "operationId": "settlement_account_create",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettlementAccountCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Rekening tersimpan, menunggu persetujuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettlementAccountCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan atau slot unggah tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: masih ada rekening menunggu persetujuan. 3158: ID settlement sudah dipakai rekanan lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Berkas terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis berkas tidak didukung.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan atau penyimpanan kunci tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partners/{partner_id}/tax-profiles": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Mengisi profil pajak klinik (US-1926 AC1), berlaku-mulai; E-14 (NPWP 4 digit terakhir).",
+        "operationId": "partner_tax_profile_set",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaxProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Profil pajak tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveSavedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: waktu berlaku bentrok dengan isian lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (NPWP, tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/decision": {
       "post": {
         "tags": [
@@ -8256,6 +8856,102 @@
           },
           "422": {
             "description": "Alasan tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/platform-tax-profiles": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Mengisi profil pajak Ruang Sehat (US-1926 AC1), berlaku-mulai; E-14 (NPWP 4 digit terakhir).",
+        "operationId": "platform_tax_profile_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaxProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Profil pajak tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveSavedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: waktu berlaku bentrok dengan isian lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (NPWP, tanggal lampau).",
             "content": {
               "application/json": {
                 "schema": {
@@ -8817,6 +9513,372 @@
           },
           "422": {
             "description": "Nilai bukan `taxable` atau `exempt`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/settlement-account-document-upload-slots": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Slot unggah dokumen kepemilikan rekening settlement (JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB; isi diperiksa saat\nrekening disimpan).",
+        "operationId": "settlement_account_document_upload_slot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerDocumentSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerUploadSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran yang dinyatakan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis berkas tidak didukung.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak slot unggah dalam satu jam.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/settlement-accounts/{settlement_account_id}/decision": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Keputusan Verifikator atas rekening Menunggu persetujuan (US-1923 AC2-AC4). Persetujuan menggantikan rekening Aktif\nsebelumnya; E-10.",
+        "operationId": "settlement_account_decide",
+        "parameters": [
+          {
+            "name": "settlement_account_id",
+            "in": "path",
+            "description": "ID rekening (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettlementDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Keputusan tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettlementDecisionResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekening tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: rekening sudah diputuskan. 3154: pemasuk rekening tidak dapat memutuskan. 3158: ID settlement sudah dipakai rekanan lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (centang verifikasi DOKU, kode alasan, alasan nama berbeda).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/settlement-accounts/{settlement_account_id}/document-download-url": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "URL unduh dokumen kepemilikan rekening (Keuangan atau Verifikator). E-05 dicatat sebelum URL terbit.",
+        "operationId": "settlement_account_document_download_url",
+        "parameters": [
+          {
+            "name": "settlement_account_id",
+            "in": "path",
+            "description": "ID rekening (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerDocumentUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekening atau berkas tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/tax-settings": {
+      "get": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Pengaturan pajak Ruang Sehat: profil pajak, perlakuan PPN jenis biaya, dan tarif PPN berlaku (hanya baca).",
+        "operationId": "tax_settings_get",
+        "responses": {
+          "200": {
+            "description": "Pengaturan pajak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxSettingsEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10457,6 +11519,48 @@
           "site_text"
         ]
       },
+      "CorporateAgreementDto": {
+        "type": "object",
+        "description": "Satu baris penanda perjanjian korporat (berlaku atau mendatang).",
+        "required": [
+          "corporate_agreement_id",
+          "in_effect",
+          "effective_from"
+        ],
+        "properties": {
+          "corporate_agreement_id": {
+            "type": "string"
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "in_effect": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CorporateAgreementRequest": {
+        "type": "object",
+        "description": "Penanda perjanjian korporat klinik (KEPUTUSAN-1641).",
+        "required": [
+          "in_effect"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Kosong = berlaku segera; diisi wajib setelah sekarang."
+          },
+          "in_effect": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "CorporateClientCreateRequest": {
         "type": "object",
         "description": "Perusahaan baru dari Verifikator (US-1903 AC1).",
@@ -11207,6 +12311,39 @@
           "archived"
         ]
       },
+      "EffectiveSavedDto": {
+        "type": "object",
+        "description": "Baris berlaku-mulai yang baru disimpan.",
+        "required": [
+          "id",
+          "effective_from"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "EffectiveSavedEnvelope": {
+        "type": "object",
+        "description": "Respons baris berlaku-mulai yang baru disimpan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EffectiveSavedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "EmptyData": {
         "type": "object",
         "description": "Objek kosong: `data` pada respons galat."
@@ -11263,6 +12400,63 @@
             "pattern": "^[0-9]{4}$"
           }
         }
+      },
+      "FeeKindDto": {
+        "type": "string",
+        "description": "Jenis biaya korporat.",
+        "enum": [
+          "platform_fee",
+          "payment_fee"
+        ]
+      },
+      "FeeTreatmentDto": {
+        "type": "object",
+        "description": "Satu baris perlakuan PPN jenis biaya (berlaku atau mendatang).",
+        "required": [
+          "fee_treatment_id",
+          "fee_kind",
+          "tax_treatment",
+          "effective_from"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fee_kind": {
+            "$ref": "#/components/schemas/FeeKindDto"
+          },
+          "fee_treatment_id": {
+            "type": "string"
+          },
+          "tax_treatment": {
+            "$ref": "#/components/schemas/TaxTreatment"
+          }
+        }
+      },
+      "FeeTreatmentRequest": {
+        "type": "object",
+        "description": "Perlakuan PPN satu jenis biaya (US-1926 AC1).",
+        "required": [
+          "fee_kind",
+          "tax_treatment"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "fee_kind": {
+            "$ref": "#/components/schemas/FeeKindDto"
+          },
+          "tax_treatment": {
+            "$ref": "#/components/schemas/TaxTreatment"
+          }
+        },
+        "additionalProperties": false
       },
       "FieldErrorSchema": {
         "type": "object",
@@ -12202,6 +13396,72 @@
           "mass_lab"
         ]
       },
+      "PartnerDocumentSlotRequest": {
+        "type": "object",
+        "description": "Slot unggah dokumen kepemilikan rekening.",
+        "required": [
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "`image/jpeg`, `image/png`, atau `application/pdf` (isi diperiksa saat rekening disimpan).",
+            "example": "application/pdf"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ukuran berkas (byte): maksimal 5.242.880 untuk foto dan 10.485.760 untuk PDF (NFR-SEC-08).",
+            "example": 204800,
+            "maximum": 10485760,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartnerDocumentUrlDto": {
+        "type": "object",
+        "description": "URL unduh dokumen rekening berumur pendek (ADR-018 butir 3). URL adalah rahasia.",
+        "required": [
+          "url",
+          "expires_at",
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "PartnerDocumentUrlEnvelope": {
+        "type": "object",
+        "description": "Respons URL unduh dokumen rekening.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerDocumentUrlDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "PartnerDto": {
         "type": "object",
         "description": "Rekanan di daftar pilihan staf. Besaran margin tidak ditampilkan (milik Keuangan, US-809).",
@@ -12235,6 +13495,171 @@
           }
         }
       },
+      "PartnerFinanceDetailDto": {
+        "type": "object",
+        "description": "Halaman keuangan satu rekanan. Urutan tiap daftar: terbaru dulu; daftar berlaku-mulai memuat baris yang berlaku\nsekarang dan baris mendatang.",
+        "required": [
+          "partner_id",
+          "display_name",
+          "legal_name",
+          "partner_type",
+          "lifecycle_status",
+          "settlement_accounts",
+          "corporate_agreements",
+          "tax_profiles"
+        ],
+        "properties": {
+          "corporate_agreements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateAgreementDto"
+            }
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Nama badan (acuan nama pemilik rekening dan penerbit invoice)."
+          },
+          "lifecycle_status": {
+            "type": "string"
+          },
+          "partner_id": {
+            "type": "string"
+          },
+          "partner_type": {
+            "type": "string"
+          },
+          "settlement_accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettlementAccountDto"
+            }
+          },
+          "tax_profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaxProfileDto"
+            }
+          }
+        }
+      },
+      "PartnerFinanceDetailEnvelope": {
+        "type": "object",
+        "description": "Respons halaman keuangan satu rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerFinanceDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerFinanceListData": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerFinanceSummaryDto"
+            }
+          }
+        }
+      },
+      "PartnerFinanceListEnvelope": {
+        "type": "object",
+        "description": "Respons daftar keuangan rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerFinanceListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerFinanceSummaryDto": {
+        "type": "object",
+        "description": "Satu rekanan di daftar keuangan rekanan.",
+        "required": [
+          "partner_id",
+          "display_name",
+          "legal_name",
+          "partner_type",
+          "city_name",
+          "lifecycle_status",
+          "has_pending_account"
+        ],
+        "properties": {
+          "active_account_last4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "4567"
+          },
+          "active_bank_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rekening Aktif (bank dan 4 digit terakhir); kosong bila belum ada."
+          },
+          "agreement_in_effect": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Perjanjian korporat berlaku sekarang; kosong = belum pernah ditandai."
+          },
+          "city_name": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string",
+            "example": "Klinik Sehat Sentosa"
+          },
+          "has_pending_account": {
+            "type": "boolean"
+          },
+          "is_pkp": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Status PKP berlaku sekarang; kosong = profil pajak belum diisi."
+          },
+          "legal_name": {
+            "type": "string",
+            "example": "PT Klinik Sehat Sentosa"
+          },
+          "lifecycle_status": {
+            "type": "string",
+            "example": "active"
+          },
+          "partner_id": {
+            "type": "string"
+          },
+          "partner_type": {
+            "type": "string",
+            "example": "clinic"
+          }
+        }
+      },
       "PartnerListData": {
         "type": "object",
         "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
@@ -12263,6 +13688,22 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerNameValueDto": {
+        "type": "object",
+        "description": "Pasangan nama-nilai (field formulir POST atau header PUT); bagian tanda tangan URL unggah: tanpa `Debug`.",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
           }
         }
       },
@@ -12422,6 +13863,69 @@
           }
         },
         "additionalProperties": false
+      },
+      "PartnerUploadMethodDto": {
+        "type": "string",
+        "description": "Cara unggah langsung ke object storage.",
+        "enum": [
+          "post",
+          "put"
+        ]
+      },
+      "PartnerUploadSlotDto": {
+        "type": "object",
+        "description": "Slot unggah dokumen rekening. URL dan field adalah rahasia berumur pendek.",
+        "required": [
+          "upload_slot_id",
+          "expires_at",
+          "method",
+          "url",
+          "fields",
+          "headers"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerNameValueDto"
+            }
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerNameValueDto"
+            }
+          },
+          "method": {
+            "$ref": "#/components/schemas/PartnerUploadMethodDto"
+          },
+          "upload_slot_id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "PartnerUploadSlotEnvelope": {
+        "type": "object",
+        "description": "Respons slot unggah dokumen rekening.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerUploadSlotDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "PaymentAllocationCreateRequest": {
         "type": "object",
@@ -13642,6 +15146,247 @@
         },
         "additionalProperties": false
       },
+      "SettlementAccountCreateRequest": {
+        "type": "object",
+        "description": "Rekening settlement baru (US-1923 AC1). Nomor rekening tidak pernah dikembalikan; hanya 4 digit terakhir.",
+        "required": [
+          "bank_name",
+          "account_holder_name",
+          "account_number",
+          "settlement_id",
+          "upload_slot_id"
+        ],
+        "properties": {
+          "account_holder_name": {
+            "type": "string",
+            "example": "PT Klinik Sehat Sentosa",
+            "maxLength": 200
+          },
+          "account_number": {
+            "type": "string",
+            "description": "5-34 angka; spasi dan tanda hubung diabaikan.",
+            "example": "0001234567"
+          },
+          "bank_name": {
+            "type": "string",
+            "example": "Bank Contoh",
+            "maxLength": 100
+          },
+          "settlement_id": {
+            "type": "string",
+            "description": "ID settlement rekening di DOKU (`bank_account_settlement_id`).",
+            "example": "SETTLE-0001",
+            "maxLength": 64
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "Slot unggah dokumen kepemilikan rekening yang berkasnya sudah diunggah.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SettlementAccountCreatedDto": {
+        "type": "object",
+        "description": "Rekening yang baru dimasukkan.",
+        "required": [
+          "settlement_account_id",
+          "status",
+          "entered_at"
+        ],
+        "properties": {
+          "entered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "settlement_account_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SettlementStatusDto"
+          }
+        }
+      },
+      "SettlementAccountCreatedEnvelope": {
+        "type": "object",
+        "description": "Respons rekening yang baru dimasukkan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SettlementAccountCreatedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "SettlementAccountDto": {
+        "type": "object",
+        "description": "Satu rekening settlement (tanpa nomor lengkap).",
+        "required": [
+          "settlement_account_id",
+          "status",
+          "bank_name",
+          "account_holder_name",
+          "account_last4",
+          "entered_at",
+          "entered_by_me"
+        ],
+        "properties": {
+          "account_holder_name": {
+            "type": "string"
+          },
+          "account_last4": {
+            "type": "string",
+            "example": "4567"
+          },
+          "bank_name": {
+            "type": "string"
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "entered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "entered_by_me": {
+            "type": "boolean",
+            "description": "Pemanggil adalah pemasuk rekening ini (klien menyembunyikan keputusan; server tetap menolak `3154`)."
+          },
+          "holder_mismatch_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettlementRejectReasonDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settlement_account_id": {
+            "type": "string"
+          },
+          "settlement_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/SettlementStatusDto"
+          }
+        }
+      },
+      "SettlementDecisionDto": {
+        "type": "string",
+        "description": "Keputusan Verifikator.",
+        "enum": [
+          "approve",
+          "reject"
+        ]
+      },
+      "SettlementDecisionRequest": {
+        "type": "object",
+        "description": "Keputusan atas rekening Menunggu persetujuan (US-1923 AC2-AC4).",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/SettlementDecisionDto"
+          },
+          "gateway_verified_checked": {
+            "type": "boolean",
+            "description": "Wajib `true` untuk persetujuan: status rekening Verified di DOKU Back Office, 4 digit terakhir, dan nama pemilik\nsudah dicocokkan."
+          },
+          "holder_mismatch_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wajib saat menyetujui rekening yang nama pemiliknya berbeda dari nama badan klinik (1-500 karakter).",
+            "maxLength": 500
+          },
+          "reason_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettlementRejectReasonDto",
+                "description": "Wajib saat menolak."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SettlementDecisionResultDto": {
+        "type": "object",
+        "description": "Hasil keputusan.",
+        "required": [
+          "settlement_account_id",
+          "status"
+        ],
+        "properties": {
+          "settlement_account_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SettlementStatusDto"
+          }
+        }
+      },
+      "SettlementDecisionResultEnvelope": {
+        "type": "object",
+        "description": "Respons keputusan rekening.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SettlementDecisionResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "SettlementRejectReasonDto": {
+        "type": "string",
+        "description": "Alasan penolakan rekening (daftar tertutup).",
+        "enum": [
+          "gateway_not_verified",
+          "data_mismatch",
+          "document_invalid",
+          "other"
+        ]
+      },
+      "SettlementStatusDto": {
+        "type": "string",
+        "description": "Status persetujuan rekening.",
+        "enum": [
+          "pending_approval",
+          "active",
+          "rejected",
+          "superseded"
+        ]
+      },
       "SitePage": {
         "type": "string",
         "description": "Halaman situs tujuan (BR-130, `ck_cms_content_site_page`).",
@@ -14191,6 +15936,133 @@
           }
         },
         "additionalProperties": false
+      },
+      "TaxProfileDto": {
+        "type": "object",
+        "description": "Satu baris profil pajak (berlaku atau mendatang). NPWP hanya 4 digit terakhir.",
+        "required": [
+          "tax_profile_id",
+          "is_pkp",
+          "effective_from"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "is_pkp": {
+            "type": "boolean"
+          },
+          "npwp_last4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "2345"
+          },
+          "tax_profile_id": {
+            "type": "string"
+          }
+        }
+      },
+      "TaxProfileRequest": {
+        "type": "object",
+        "description": "Profil pajak (klinik atau Ruang Sehat; US-1926 AC1).",
+        "required": [
+          "is_pkp"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Kosong = berlaku segera; diisi wajib setelah sekarang."
+          },
+          "is_pkp": {
+            "type": "boolean",
+            "description": "Pengusaha Kena Pajak."
+          },
+          "npwp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NPWP 16 angka; wajib bila PKP. Titik, tanda hubung, dan spasi diabaikan.",
+            "example": "0123456789012345"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TaxRateViewDto": {
+        "type": "object",
+        "description": "Tarif PPN berlaku (hanya baca; penulisan milik US-812 AC4).",
+        "required": [
+          "rate_bp",
+          "effective_from"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rate_bp": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 10000,
+            "minimum": 0
+          }
+        }
+      },
+      "TaxSettingsDto": {
+        "type": "object",
+        "description": "Pengaturan pajak Ruang Sehat. Daftar kosong = belum diisi (ringkasan pesanan korporat ditolak `3122`).",
+        "required": [
+          "platform_tax_profiles",
+          "fee_treatments"
+        ],
+        "properties": {
+          "fee_treatments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeeTreatmentDto"
+            }
+          },
+          "platform_tax_profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaxProfileDto"
+            }
+          },
+          "tax_rate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaxRateViewDto",
+                "description": "Kosong = tarif PPN belum diatur."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "TaxSettingsEnvelope": {
+        "type": "object",
+        "description": "Respons pengaturan pajak Ruang Sehat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TaxSettingsDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "TaxTreatment": {
         "type": "string",

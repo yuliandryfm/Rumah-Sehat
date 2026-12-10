@@ -1805,7 +1805,10 @@ export interface components {
              */
             phone_masked?: string | null;
         };
-        /** @description Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah, PPN sebagai baris terpisah, total. */
+        /**
+         * @description Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah, PPN sebagai baris terpisah, total;
+         *     sejak CR-057 juga rincian harga klinik, biaya platform, PPN per pihak, dan penerbit (sama dengan invoice).
+         */
         CorporateOrderQuoteDto: {
             /** @description Tagihan memakai peserta minimum karena jumlah dipesan kurang dari minimum (peringatan sebelum konfirmasi). */
             billed_at_minimum: boolean;
@@ -1816,6 +1819,11 @@ export interface components {
              */
             billed_participants: number;
             catalog_item_id: string;
+            /**
+             * @description Nama badan klinik pelaksana, penerbit invoice (CR-057, KEPUTUSAN-1624).
+             * @example PT Klinik Sehat Sentosa
+             */
+            issuer_name: string;
             location_kind: components["schemas"]["CorporateOrderLocationDto"];
             /**
              * Format: int32
@@ -1840,6 +1848,22 @@ export interface components {
             participant_set_version: string;
             /** @example Klinik Sehat Sentosa */
             partner_name: string;
+            /** @description PPN bagian klinik (atas harga klinik × jumlah ditagih). */
+            partner_tax: components["schemas"]["CorporateQuoteTaxLineDto"];
+            /**
+             * Format: int64
+             * @description Harga klinik per peserta (rincian sama dengan invoice; pengecualian korporat AB-13, KEPUTUSAN-1624).
+             * @example 100000
+             */
+            partner_unit_price_idr: number;
+            /**
+             * Format: int64
+             * @description Biaya platform Ruang Sehat per peserta (= harga per peserta - harga klinik).
+             * @example 10000
+             */
+            platform_fee_unit_idr: number;
+            /** @description PPN bagian Ruang Sehat (atas biaya platform × jumlah ditagih). */
+            platform_tax: components["schemas"]["CorporateQuoteTaxLineDto"];
             /** Format: date-time */
             priced_at: string;
             /**
@@ -2395,6 +2419,27 @@ export interface components {
              */
             version: number;
         };
+        /** @description Satu baris PPN per pihak. Tanpa NPWP dan ID profil (data internal). */
+        CorporateQuoteTaxLineDto: {
+            status: components["schemas"]["CorporateQuoteTaxStatus"];
+            /**
+             * Format: int64
+             * @description Dasar PPN pihak ini (0 bila tidak dipungut).
+             * @example 1000000
+             */
+            tax_base_idr: number;
+            /**
+             * Format: int64
+             * @example 110000
+             */
+            tax_idr: number;
+        };
+        /**
+         * @description Status satu baris PPN per pihak di ringkasan HR (CR-057, US-1906 AC1, ADR-036 butir 3). Netral: HR tidak melihat
+         *     alasan PPN tidak dikenakan (status PKP pihak atau pembebasan adalah data internal; review B-1 CR-057 Paket 1).
+         * @enum {string}
+         */
+        CorporateQuoteTaxStatus: "charged" | "not_charged";
         /**
          * @description Cara unggah langsung ke object storage.
          * @enum {string}
@@ -4608,7 +4653,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru. */
+            /** @description 3121: jumlah peserta melebihi maksimal paket. 3122: pengaturan pajak belum lengkap (tarif, profil pajak klinik atau Ruang Sehat, perlakuan biaya platform). 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4783,7 +4828,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3123: harga, pajak, atau ketersediaan berubah sejak ringkasan; tinjau ringkasan terbaru. 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru. 3006: `quote_id` sudah dipakai dengan isian berbeda. 3005: status pesanan sedang diubah bersamaan; coba lagi. */
+            /** @description 3121: jumlah peserta melebihi maksimal paket. 3122: pengaturan pajak belum lengkap (tarif, profil pajak klinik atau Ruang Sehat, perlakuan biaya platform). 3123: harga, pajak, atau ketersediaan berubah sejak ringkasan; tinjau ringkasan terbaru. 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru. 3006: `quote_id` sudah dipakai dengan isian berbeda. 3005: status pesanan sedang diubah bersamaan; coba lagi. */
             409: {
                 headers: {
                     [name: string]: unknown;

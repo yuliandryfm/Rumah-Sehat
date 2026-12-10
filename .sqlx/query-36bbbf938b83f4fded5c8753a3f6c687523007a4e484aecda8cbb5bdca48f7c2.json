@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id, t.is_pkp, right(t.npwp, 4) AS npwp_last4, t.effective_from\n           FROM app.partner_tax_profile t\n           WHERE t.partner_id = $1 AND t.deleted_at IS NULL\n             AND t.effective_from >= coalesce((SELECT max(x.effective_from) FROM app.partner_tax_profile x\n                                                WHERE x.partner_id = $1 AND x.deleted_at IS NULL\n                                                  AND x.effective_from <= now()), '-infinity')\n           ORDER BY t.effective_from DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_tax_profile",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "is_pkp",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "partner_tax_profile",
+            "name": "is_pkp"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "npwp_last4",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_tax_profile",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "36bbbf938b83f4fded5c8753a3f6c687523007a4e484aecda8cbb5bdca48f7c2"
+}

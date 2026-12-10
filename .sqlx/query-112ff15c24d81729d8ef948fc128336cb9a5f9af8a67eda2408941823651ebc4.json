@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT is_pkp, right(npwp, 4) AS npwp_last4 FROM app.partner_tax_profile WHERE partner_id = $1 AND deleted_at IS NULL AND effective_from <= now() ORDER BY effective_from DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_pkp",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "partner_tax_profile",
+            "name": "is_pkp"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "npwp_last4",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "112ff15c24d81729d8ef948fc128336cb9a5f9af8a67eda2408941823651ebc4"
+}

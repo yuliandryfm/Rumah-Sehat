@@ -2285,7 +2285,7 @@
             }
           },
           "409": {
-            "description": "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru.",
+            "description": "3121: jumlah peserta melebihi maksimal paket. 3122: pengaturan pajak belum lengkap (tarif, profil pajak klinik atau Ruang Sehat, perlakuan biaya platform). 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2508,7 +2508,7 @@
             }
           },
           "409": {
-            "description": "3121: jumlah peserta melebihi maksimal paket. 3122: tarif pajak belum diatur. 3123: harga, pajak, atau ketersediaan berubah sejak ringkasan; tinjau ringkasan terbaru. 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru. 3006: `quote_id` sudah dipakai dengan isian berbeda. 3005: status pesanan sedang diubah bersamaan; coba lagi.",
+            "description": "3121: jumlah peserta melebihi maksimal paket. 3122: pengaturan pajak belum lengkap (tarif, profil pajak klinik atau Ruang Sehat, perlakuan biaya platform). 3123: harga, pajak, atau ketersediaan berubah sejak ringkasan; tinjau ringkasan terbaru. 3131: daftar peserta berubah sejak pratinjau; tinjau daftar terbaru. 3006: `quote_id` sudah dipakai dengan isian berbeda. 3005: status pesanan sedang diubah bersamaan; coba lagi.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6901,7 +6901,7 @@
       },
       "CorporateOrderQuoteDto": {
         "type": "object",
-        "description": "Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah, PPN sebagai baris terpisah, total.",
+        "description": "Ringkasan pesanan sebelum konfirmasi (US-1906 AC1): harga per peserta, jumlah, PPN sebagai baris terpisah, total;\nsejak CR-057 juga rincian harga klinik, biaya platform, PPN per pihak, dan penerbit (sama dengan invoice).",
         "required": [
           "quote_id",
           "quote_version",
@@ -6923,7 +6923,12 @@
           "tax_rate_bp",
           "tax_base_idr",
           "tax_idr",
-          "total_idr"
+          "total_idr",
+          "issuer_name",
+          "partner_unit_price_idr",
+          "platform_fee_unit_idr",
+          "partner_tax",
+          "platform_tax"
         ],
         "properties": {
           "billed_at_minimum": {
@@ -6939,6 +6944,11 @@
           },
           "catalog_item_id": {
             "type": "string"
+          },
+          "issuer_name": {
+            "type": "string",
+            "description": "Nama badan klinik pelaksana, penerbit invoice (CR-057, KEPUTUSAN-1624).",
+            "example": "PT Klinik Sehat Sentosa"
           },
           "location_kind": {
             "$ref": "#/components/schemas/CorporateOrderLocationDto"
@@ -6979,6 +6989,26 @@
           "partner_name": {
             "type": "string",
             "example": "Klinik Sehat Sentosa"
+          },
+          "partner_tax": {
+            "$ref": "#/components/schemas/CorporateQuoteTaxLineDto",
+            "description": "PPN bagian klinik (atas harga klinik × jumlah ditagih)."
+          },
+          "partner_unit_price_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Harga klinik per peserta (rincian sama dengan invoice; pengecualian korporat AB-13, KEPUTUSAN-1624).",
+            "example": 100000
+          },
+          "platform_fee_unit_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Biaya platform Ruang Sehat per peserta (= harga per peserta - harga klinik).",
+            "example": 10000
+          },
+          "platform_tax": {
+            "$ref": "#/components/schemas/CorporateQuoteTaxLineDto",
+            "description": "PPN bagian Ruang Sehat (atas biaya platform × jumlah ditagih)."
           },
           "priced_at": {
             "type": "string",
@@ -8161,6 +8191,39 @@
           }
         },
         "additionalProperties": false
+      },
+      "CorporateQuoteTaxLineDto": {
+        "type": "object",
+        "description": "Satu baris PPN per pihak. Tanpa NPWP dan ID profil (data internal).",
+        "required": [
+          "status",
+          "tax_base_idr",
+          "tax_idr"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/CorporateQuoteTaxStatus"
+          },
+          "tax_base_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Dasar PPN pihak ini (0 bila tidak dipungut).",
+            "example": 1000000
+          },
+          "tax_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 110000
+          }
+        }
+      },
+      "CorporateQuoteTaxStatus": {
+        "type": "string",
+        "description": "Status satu baris PPN per pihak di ringkasan HR (CR-057, US-1906 AC1, ADR-036 butir 3). Netral: HR tidak melihat\nalasan PPN tidak dikenakan (status PKP pihak atau pembebasan adalah data internal; review B-1 CR-057 Paket 1).",
+        "enum": [
+          "charged",
+          "not_charged"
+        ]
       },
       "CorporateUploadMethodDto": {
         "type": "string",

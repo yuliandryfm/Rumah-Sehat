@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_bank_account_decision (id, created_by, partner_bank_account_id, decision, reason_code, entered_by, gateway_verified_checked, holder_mismatch_reason) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "099b62518b7d8dabf08a019cc50b8a9bd048be648f666c1bc30402f62d71a4ea"
+}

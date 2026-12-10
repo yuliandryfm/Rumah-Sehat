@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.platform_tax_profile (id, is_pkp, npwp, effective_from) VALUES ($1, $2, CASE WHEN $2 THEN '0000000000000000' END, now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "09563c2b8dedeecbb19764bf60845a2521eb94a33adbf8db4528c3996608dd5d"
+}

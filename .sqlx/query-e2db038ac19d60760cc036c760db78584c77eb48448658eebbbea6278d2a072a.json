@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from, deleted_at, delete_reason) SELECT $1, 'platform_fee', l.tax_treatment, now(), now(), 'fixture kunci pajak' FROM app.corporate_order_price_lock l WHERE l.corporate_order_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e2db038ac19d60760cc036c760db78584c77eb48448658eebbbea6278d2a072a"
+}

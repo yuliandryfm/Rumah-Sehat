@@ -1,0 +1,1371 @@
+//! Pengaturan keuangan rekanan dan pajak di Back Office (CR-057 Paket 1; T1 harga/pajak dan rekening rekanan
+//! ADR-015, ADR-036 butir 4 dan 12; berkas ADR-018; enkripsi ADR-013).
+//!
+//! **Rekening settlement klinik** (US-1923, DD A5.4/A5.5): Keuangan memasukkan bank, nama pemilik, nomor rekening, ID
+//! settlement DOKU, dan dokumen kepemilikan; rekening berstatus Menunggu persetujuan, nomor dienkripsi DEK wadah
+//! `partner_bank_account` dan hanya 4 digit terakhir yang terbuka. Verifikator lain memutuskan: pemasuk = pemutus
+//! `3154` (lapis DB `ck_pba_decision_four_eyes`), persetujuan wajib centang status Verified di DOKU, nama pemilik yang
+//! berbeda dari nama badan klinik wajib alasan (`1001`), penolakan wajib kode alasan. Persetujuan menggantikan rekening
+//! Aktif sebelumnya di transaksi yang sama (satu Aktif per klinik, `uqp_partner_bank_account_partner_id_active`); ID
+//! settlement yang dipakai rekening Aktif klinik lain `3158`. Audit E-10 tanpa nomor lengkap.
+//!
+//! **Perjanjian korporat** (KEPUTUSAN-1641): penanda berlaku-mulai per klinik, diisi Keuangan, E-14. Dipakai penjaga
+//! pembayaran ADR-036 butir 2 (Paket berikutnya).
+//!
+//! **Pajak** (US-1926 AC1): profil pajak klinik dan Ruang Sehat (status PKP, NPWP 16 angka wajib bila PKP) dan
+//! perlakuan PPN jenis biaya (biaya platform, biaya layanan pembayaran), berlaku-mulai segera atau tanggal mendatang,
+//! tidak lampau; E-14 dengan nilai lama dan baru, NPWP hanya 4 digit terakhir. Tanpa nilai awal: pengaturan yang belum
+//! diisi menolak ringkasan pesanan `3122` (KEPUTUSAN-1628).
+
+use super::domain::TaxTreatment;
+use super::error::CatalogError;
+use super::finance_repo::{
+    self as repo, AgreementRow, BankAccountRow, FeeTreatmentRow, NewBankAccount, NewDecision,
+    PartnerFinanceRow, PartnerIdentityRow, TaxProfileRow,
+};
+use crate::modules::platform::api::{
+    self as files, DownloadRequest, DownloadTicket, FileAccess, FileError, FileStorage,
+    UploadPurpose, UploadSlotRequest, UploadTicket, ValidatedUpload,
+};
+use audit::{
+    Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
+    ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
+};
+use authz::{AdminSubRole, Principal};
+use crypto::{Container, ContainerType, DataKeyring, EncryptionContext, insert_data_key};
+use foundation::{Clock, FixedClock, Sensitive, Uuid, new_id};
+use observability::security::{self, AccessDenial};
+use sqlx::PgPool;
+use std::net::IpAddr;
+use std::sync::Arc;
+use time::OffsetDateTime;
+
+/// Pola rute untuk security log (bukan URL berisi ID).
+pub(super) const ACCOUNT_ROUTE: &str = "/backoffice/v1/partners/{partner_id}/settlement-accounts";
+pub(super) const SLOT_ROUTE: &str = "/backoffice/v1/settlement-account-document-upload-slots";
+pub(super) const DECISION_ROUTE: &str = "/backoffice/v1/settlement-accounts/{account_id}/decision";
+pub(super) const DOCUMENT_ROUTE: &str =
+    "/backoffice/v1/settlement-accounts/{account_id}/document-download-url";
+const FINANCE_ROUTE: &str = "/backoffice/v1/partner-finance";
+const TAX_ROUTE: &str = "/backoffice/v1/tax-settings";
+
+/// Slot unggah dokumen rekening per akun per jam (angka teknis, pola slot bukti transfer US-1910).
+const SLOTS_PER_WINDOW: i64 = 30;
+const SLOT_WINDOW: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Kebijakan audit rekening settlement (ADR-009 butir 7): nomor rekening hanya 4 digit terakhir; nama pemilik dan
+/// alasan nama berbeda hanya nama field (teks bebas/data orang).
+static ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+    "partner_bank_account",
+    &[
+        FieldRule::value("partner_id"),
+        FieldRule::name_only("bank_name"),
+        FieldRule::name_only("account_holder_name"),
+        FieldRule::last4("account_number"),
+        FieldRule::name_only("settlement_id"),
+        FieldRule::value("ownership_document_file_id"),
+        FieldRule::value("approval_status"),
+        FieldRule::value("gateway_verified_checked"),
+        FieldRule::value("reason_code"),
+        FieldRule::name_only("holder_mismatch_reason"),
+    ],
+);
+
+static AGREEMENT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+    "partner_corporate_agreement",
+    &[
+        FieldRule::value("partner_id"),
+        FieldRule::value("in_effect"),
+        FieldRule::value("effective_from"),
+    ],
+);
+
+static PARTNER_TAX_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+    "partner_tax_profile",
+    &[
+        FieldRule::value("partner_id"),
+        FieldRule::value("is_pkp"),
+        FieldRule::last4("npwp"),
+        FieldRule::value("effective_from"),
+    ],
+);
+
+static PLATFORM_TAX_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+    "platform_tax_profile",
+    &[
+        FieldRule::value("is_pkp"),
+        FieldRule::last4("npwp"),
+        FieldRule::value("effective_from"),
+    ],
+);
+
+static FEE_TREATMENT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+    "corporate_fee_tax_treatment",
+    &[
+        FieldRule::value("fee_kind"),
+        FieldRule::value("tax_treatment"),
+        FieldRule::value("effective_from"),
+    ],
+);
+
+/// Dependensi use case keuangan rekanan.
+pub(super) struct FinanceDeps<'a> {
+    pub(super) pool: &'a PgPool,
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) files: &'a FileStorage,
+    /// Keyring DEK; `None` = rekening tidak dapat disimpan (`503`, tidak pernah tanpa enkripsi).
+    pub(super) keyring: Option<Arc<dyn DataKeyring>>,
+}
+
+// ---------------------------------------------------------------- validasi (fungsi murni)
+
+/// Jenis biaya korporat yang perlakuan PPN-nya diatur Keuangan (DD A22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FeeKind {
+    /// Biaya platform Ruang Sehat (margin).
+    PlatformFee,
+    /// Biaya layanan pembayaran (dipakai CR-057 Paket 2/Bagian C).
+    PaymentFee,
+}
+
+impl FeeKind {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::PlatformFee => "platform_fee",
+            Self::PaymentFee => "payment_fee",
+        }
+    }
+}
+
+/// Kode alasan penolakan rekening (daftar tertutup, usulan paket ini).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RejectReason {
+    /// Status di DOKU belum Verified.
+    GatewayNotVerified,
+    /// Data rekening tidak cocok dengan DOKU atau dokumen.
+    DataMismatch,
+    /// Dokumen kepemilikan tidak sah atau tidak terbaca.
+    DocumentInvalid,
+    /// Alasan lain.
+    Other,
+}
+
+impl RejectReason {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::GatewayNotVerified => "gateway_not_verified",
+            Self::DataMismatch => "data_mismatch",
+            Self::DocumentInvalid => "document_invalid",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// Keputusan Verifikator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AccountDecision {
+    Approve { gateway_verified_checked: bool },
+    Reject { reason: Option<RejectReason> },
+}
+
+fn field(name: &str, code: &str, message: &str) -> envelope::FieldError {
+    envelope::FieldError::new(name, code, message)
+}
+
+fn trimmed(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Isian rekening yang sudah dinormalkan.
+#[derive(Debug)]
+pub(super) struct AccountInput {
+    pub(super) bank_name: String,
+    pub(super) account_holder_name: String,
+    pub(super) account_number: Sensitive<String>,
+    pub(super) settlement_id: String,
+    pub(super) upload_slot_id: Uuid,
+}
+
+/// Validasi isian rekening: nama bank 1-100 karakter, nama pemilik 1-200, nomor rekening 5-34 angka (spasi dan tanda
+/// hubung diabaikan), ID settlement 1-64 karakter huruf/angka/`_.:-` (format resmi DOKU tidak dipublikasikan,
+/// [SRC-1946]), slot unggah UUID.
+pub(super) fn account_input(
+    bank_name: &str,
+    account_holder_name: &str,
+    account_number: &str,
+    settlement_id: &str,
+    upload_slot_id: &str,
+) -> Result<AccountInput, CatalogError> {
+    let mut errors = Vec::new();
+    let bank = trimmed(bank_name);
+    if bank.is_empty() || bank.chars().count() > 100 {
+        errors.push(field(
+            "bank_name",
+            "out_of_range",
+            "Nama bank wajib diisi, paling banyak 100 karakter",
+        ));
+    }
+    let holder = trimmed(account_holder_name);
+    if holder.is_empty() || holder.chars().count() > 200 {
+        errors.push(field(
+            "account_holder_name",
+            "out_of_range",
+            "Nama pemilik rekening wajib diisi, paling banyak 200 karakter",
+        ));
+    }
+    let digits: String = account_number
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-'))
+        .collect();
+    if !(5..=34).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        errors.push(field(
+            "account_number",
+            "invalid_format",
+            "Nomor rekening harus 5 sampai 34 angka",
+        ));
+    }
+    let sid = settlement_id.trim().to_string();
+    let sid_ok = (1..=64).contains(&sid.len())
+        && sid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'));
+    if !sid_ok {
+        errors.push(field(
+            "settlement_id",
+            "invalid_format",
+            "ID settlement DOKU 1 sampai 64 karakter huruf, angka, atau _ . : -",
+        ));
+    }
+    let slot = Uuid::parse_str(upload_slot_id.trim()).ok();
+    if slot.is_none() {
+        errors.push(field(
+            "upload_slot_id",
+            "invalid_format",
+            "Dokumen kepemilikan rekening wajib diunggah",
+        ));
+    }
+    match slot {
+        Some(upload_slot_id) if errors.is_empty() => Ok(AccountInput {
+            bank_name: bank,
+            account_holder_name: holder,
+            account_number: Sensitive::new(digits),
+            settlement_id: sid,
+            upload_slot_id,
+        }),
+        _ => Err(CatalogError::Validation(errors)),
+    }
+}
+
+/// Empat digit terakhir nomor yang sudah divalidasi (minimal 5 angka).
+fn last4(number: &str) -> String {
+    let start = number.len().saturating_sub(4);
+    number.get(start..).unwrap_or_default().to_string()
+}
+
+/// Nama dinormalkan untuk perbandingan pemilik rekening dengan nama badan (US-1923 AC4): huruf besar, tanda baca umum
+/// dibuang, spasi dirapatkan. Perbandingan hanya menentukan wajib-tidaknya alasan; keputusan tetap Verifikator.
+pub(super) fn same_holder(holder: &str, legal_name: &str) -> bool {
+    fn norm(s: &str) -> String {
+        s.chars()
+            .map(|c| {
+                if matches!(c, '.' | ',' | '\'' | '"' | '(' | ')') {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_uppercase()
+    }
+    norm(holder) == norm(legal_name)
+}
+
+/// Validasi keputusan: persetujuan wajib centang verifikasi DOKU, penolakan wajib kode alasan; alasan nama berbeda
+/// 1-500 karakter, wajib bila nama pemilik berbeda dari nama badan (diperiksa use case), tidak dipakai saat menolak.
+pub(super) fn decision_input(
+    decision: AccountDecision,
+    holder_mismatch_reason: Option<&str>,
+) -> Result<(AccountDecision, Option<String>), CatalogError> {
+    let reason = holder_mismatch_reason
+        .map(trimmed)
+        .filter(|s| !s.is_empty());
+    let mut errors = Vec::new();
+    match decision {
+        AccountDecision::Approve {
+            gateway_verified_checked: false,
+        } => errors.push(field(
+            "gateway_verified_checked",
+            "required",
+            "Pastikan status rekening Verified di DOKU sebelum menyetujui",
+        )),
+        AccountDecision::Reject { reason: None } => {
+            errors.push(field("reason_code", "required", "Pilih alasan penolakan"))
+        }
+        _ => {}
+    }
+    if let Some(r) = &reason
+        && r.chars().count() > 500
+    {
+        errors.push(field(
+            "holder_mismatch_reason",
+            "out_of_range",
+            "Alasan paling banyak 500 karakter",
+        ));
+    }
+    if matches!(decision, AccountDecision::Reject { .. }) && reason.is_some() {
+        errors.push(field(
+            "holder_mismatch_reason",
+            "not_allowed",
+            "Alasan nama berbeda hanya untuk persetujuan",
+        ));
+    }
+    if errors.is_empty() {
+        Ok((decision, reason))
+    } else {
+        Err(CatalogError::Validation(errors))
+    }
+}
+
+/// NPWP 16 angka (KEPUTUSAN-325); titik, tanda hubung, dan spasi diabaikan. Wajib bila PKP; boleh kosong bila bukan.
+pub(super) fn tax_profile_input(
+    is_pkp: bool,
+    npwp: Option<&str>,
+) -> Result<Option<Sensitive<String>>, CatalogError> {
+    let digits = npwp
+        .map(|n| {
+            n.chars()
+                .filter(|c| !matches!(c, '.' | '-' | ' '))
+                .collect::<String>()
+        })
+        .filter(|n| !n.is_empty());
+    match digits {
+        None if is_pkp => Err(CatalogError::Validation(vec![field(
+            "npwp",
+            "required",
+            "NPWP wajib diisi untuk Pengusaha Kena Pajak",
+        )])),
+        None => Ok(None),
+        Some(d) if d.len() == 16 && d.bytes().all(|b| b.is_ascii_digit()) => {
+            Ok(Some(Sensitive::new(d)))
+        }
+        Some(_) => Err(CatalogError::Validation(vec![field(
+            "npwp",
+            "invalid_format",
+            "NPWP harus 16 angka",
+        )])),
+    }
+}
+
+/// Waktu mulai berlaku: kosong = segera; diisi wajib setelah sekarang (tanpa tanggal lampau, US-1926 AC1).
+pub(super) fn effective_from_input(
+    raw: Option<&str>,
+    now: OffsetDateTime,
+) -> Result<Option<OffsetDateTime>, CatalogError> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let invalid = || {
+        CatalogError::Validation(vec![field(
+            "effective_from",
+            "invalid_format",
+            "Tanggal mulai berlaku tidak valid",
+        )])
+    };
+    let t = OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339)
+        .map_err(|_| invalid())?;
+    if t <= now {
+        return Err(CatalogError::Validation(vec![field(
+            "effective_from",
+            "not_in_future",
+            "Tanggal mulai berlaku tidak boleh lampau. Kosongkan untuk berlaku segera",
+        )]));
+    }
+    Ok(Some(t))
+}
+
+// ---------------------------------------------------------------- penjaga dan audit
+
+fn gate(principal: &Principal, roles: &[AdminSubRole], route: &str) -> Result<(), CatalogError> {
+    if roles.iter().any(|r| principal.has_sub_role(*r)) {
+        Ok(())
+    } else {
+        security::access_denied(
+            Some(principal.account_id()),
+            route,
+            AccessDenial::RoleNotAllowed,
+        );
+        Err(CatalogError::Forbidden)
+    }
+}
+
+fn client_ip(principal: &Principal) -> Result<IpAddr, CatalogError> {
+    principal.client_ip().ok_or_else(|| {
+        tracing::error!("client_ip_missing");
+        CatalogError::Internal("client_ip_missing")
+    })
+}
+
+fn context(principal: &Principal) -> Result<AuditContext, CatalogError> {
+    Ok(AuditContext::new(
+        principal.correlation_id(),
+        Source::component(SourceComponent::Backoffice).ip(client_ip(principal)?),
+    ))
+}
+
+fn actor(principal: &Principal) -> Result<Actor, CatalogError> {
+    let code = |v: &str| Code::new(v).map_err(|_| CatalogError::Internal("actor"));
+    let roles = principal
+        .sub_roles()
+        .iter()
+        .map(|r| code(r.as_str()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Actor::account(
+        principal.account_id(),
+        code(principal.account_type().as_str())?,
+        roles,
+    ))
+}
+
+fn code_value(v: &str) -> Result<Value, CatalogError> {
+    Value::code(v).map_err(|_| CatalogError::Internal("audit_value"))
+}
+
+fn digits_value(v: Option<&str>) -> Option<Value> {
+    v.map(|d| Value::digits(Sensitive::new(d.to_string())))
+}
+
+#[allow(clippy::too_many_arguments)] // satu titik pembuatan event; semua argumen wajib
+fn event(
+    code: EventCode,
+    name: &str,
+    actor: &Actor,
+    policy: &'static ObjectPolicy,
+    object_id: Uuid,
+    tenant: Option<Uuid>,
+    changes: Vec<FieldChange>,
+    ctx: &AuditContext,
+) -> Result<AuditEvent, CatalogError> {
+    let action = Code::new(name).map_err(|_| CatalogError::Internal("audit_action"))?;
+    let mut e = AuditEvent::new(
+        code,
+        action,
+        actor.clone(),
+        ObjectRef::with_uuid(policy, object_id),
+    )
+    .outcome(Outcome::success())
+    .context(ctx);
+    if let Some(t) = tenant {
+        e = e.tenant(t);
+    }
+    for c in changes {
+        e = e.change(c);
+    }
+    Ok(e)
+}
+
+fn audited<T>(r: Result<T, AuditedTxError<CatalogError>>) -> Result<T, CatalogError> {
+    r.map_err(|e| match e {
+        AuditedTxError::Work(w) => w,
+        AuditedTxError::Audit(_) => CatalogError::Internal("audit"),
+        AuditedTxError::Database { .. } => CatalogError::Database,
+    })
+}
+
+// ---------------------------------------------------------------- baca
+
+/// Daftar rekanan beserta ringkasan rekening, perjanjian, dan status PKP.
+pub(super) async fn list_partner_finance(
+    pool: &PgPool,
+    principal: &Principal,
+) -> Result<Vec<PartnerFinanceRow>, CatalogError> {
+    gate(
+        principal,
+        &[AdminSubRole::Finance, AdminSubRole::Verifier],
+        FINANCE_ROUTE,
+    )?;
+    Ok(repo::list_partner_finance(pool).await?)
+}
+
+/// Halaman keuangan satu rekanan.
+pub(super) struct PartnerFinance {
+    pub(super) partner: PartnerIdentityRow,
+    pub(super) accounts: Vec<BankAccountRow>,
+    pub(super) agreements: Vec<AgreementRow>,
+    pub(super) tax_profiles: Vec<TaxProfileRow>,
+}
+
+pub(super) async fn partner_finance(
+    pool: &PgPool,
+    principal: &Principal,
+    partner_id: Uuid,
+) -> Result<PartnerFinance, CatalogError> {
+    gate(
+        principal,
+        &[AdminSubRole::Finance, AdminSubRole::Verifier],
+        FINANCE_ROUTE,
+    )?;
+    let mut conn = pool.acquire().await?;
+    let partner = repo::partner_identity(&mut conn, partner_id)
+        .await?
+        .ok_or(CatalogError::NotFound)?;
+    Ok(PartnerFinance {
+        accounts: repo::bank_accounts(&mut conn, partner_id).await?,
+        agreements: repo::agreements(&mut conn, partner_id).await?,
+        tax_profiles: repo::partner_tax_profiles(&mut conn, partner_id).await?,
+        partner,
+    })
+}
+
+/// Pengaturan pajak Ruang Sehat.
+pub(super) struct TaxSettings {
+    pub(super) platform_profiles: Vec<TaxProfileRow>,
+    pub(super) fee_treatments: Vec<FeeTreatmentRow>,
+    pub(super) tax_rate: Option<(i32, OffsetDateTime)>,
+}
+
+pub(super) async fn tax_settings(
+    pool: &PgPool,
+    principal: &Principal,
+) -> Result<TaxSettings, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], TAX_ROUTE)?;
+    let mut conn = pool.acquire().await?;
+    Ok(TaxSettings {
+        platform_profiles: repo::platform_tax_profiles(&mut conn).await?,
+        fee_treatments: repo::fee_treatments(&mut conn).await?,
+        tax_rate: repo::current_tax_rate(&mut conn).await?,
+    })
+}
+
+// ---------------------------------------------------------------- rekening settlement
+
+/// Slot unggah dokumen kepemilikan rekening (JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB, NFR-SEC-08).
+pub(super) async fn create_document_slot(
+    d: &FinanceDeps<'_>,
+    principal: &Principal,
+    content_type: String,
+    size_bytes: u64,
+) -> Result<UploadTicket, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], SLOT_ROUTE)?;
+    let account_id = principal.account_id();
+    let recent = files::count_recent_upload_slots(
+        d.pool,
+        d.clock.as_ref(),
+        account_id,
+        UploadPurpose::PartnerBankDocument,
+        SLOT_WINDOW,
+    )
+    .await
+    .map_err(CatalogError::File)?;
+    if recent >= SLOTS_PER_WINDOW {
+        security::rate_limited(Some(account_id), SLOT_ROUTE);
+        return Err(CatalogError::RateLimited);
+    }
+    files::create_upload_slot(
+        d.pool,
+        d.clock.as_ref(),
+        d.files,
+        UploadSlotRequest {
+            owner_account_id: account_id,
+            purpose: UploadPurpose::PartnerBankDocument,
+            content_type,
+            size_bytes,
+        },
+    )
+    .await
+    .map_err(CatalogError::File)
+}
+
+async fn discard(d: &FinanceDeps<'_>, upload: Arc<ValidatedUpload>) {
+    match Arc::try_unwrap(upload) {
+        Ok(u) => {
+            if files::discard_validated(d.clock.as_ref(), d.files, u)
+                .await
+                .is_err()
+            {
+                // Objek tetap diklaim slot dan dibersihkan job pembersih (TD-17).
+                tracing::warn!("partner_bank_document_discard_failed");
+            }
+        }
+        Err(_) => tracing::error!("partner_bank_document_upload_still_shared"),
+    }
+}
+
+/// Rekening baru yang tersimpan.
+pub(super) struct AccountCreated {
+    pub(super) id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+}
+
+/// Memasukkan rekening settlement klinik (US-1923 AC1). Satu rekening Menunggu per klinik (`3005`); ID settlement
+/// yang dipakai rekening Aktif klinik lain `3158`. Berkas divalidasi di luar transaksi lalu dicatat di transaksi yang
+/// sama dengan DEK, rekening, dan event E-10.
+pub(super) async fn create_account(
+    d: &FinanceDeps<'_>,
+    principal: &Principal,
+    partner_id: Uuid,
+    input: AccountInput,
+) -> Result<AccountCreated, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], ACCOUNT_ROUTE)?;
+    let keyring = d.keyring.clone().ok_or(CatalogError::KeyringUnavailable)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let account_id = principal.account_id();
+    let now = d.clock.now();
+    // Pemeriksaan awal tanpa kunci supaya berkas tidak divalidasi untuk isian yang jelas ditolak; keputusan akhir di
+    // indeks unik parsial di dalam transaksi.
+    {
+        let mut conn = d.pool.acquire().await?;
+        repo::partner_identity(&mut conn, partner_id)
+            .await?
+            .ok_or(CatalogError::NotFound)?;
+        if repo::settlement_id_active_elsewhere(&mut conn, partner_id, &input.settlement_id).await?
+        {
+            return Err(CatalogError::SettlementRefTaken);
+        }
+    }
+    // Kunci data dibuat dan nomor disegel SEBELUM berkas divalidasi: bila OpenBao gagal, slot unggah belum dikonsumsi
+    // dan tidak ada berkas tervalidasi yang tertinggal (review CR-057 Paket 1). Kunci baru tersimpan di transaksi.
+    let id = new_id();
+    let (key_row, key) = keyring
+        .create_data_key(Container::new(ContainerType::PartnerBankAccount, id))
+        .await
+        .map_err(|_| CatalogError::KeyringUnavailable)?;
+    let enc = key
+        .seal(
+            EncryptionContext::PARTNER_BANK_ACCOUNT_NUMBER,
+            id,
+            input.account_number.expose().as_bytes(),
+        )
+        .map_err(|_| CatalogError::Internal("seal_account_number"))?;
+    let upload = Arc::new(
+        files::validate_upload(
+            d.pool,
+            d.clock.as_ref(),
+            d.files,
+            account_id,
+            input.upload_slot_id,
+            UploadPurpose::PartnerBankDocument,
+        )
+        .await
+        .map_err(|e| {
+            CatalogError::File(match e {
+                // Slot milik akun lain atau tidak ada: jawaban sama (KU-03).
+                FileError::NotFound => FileError::NotFound,
+                other => other,
+            })
+        })?,
+    );
+    let number_last4 = last4(input.account_number.expose());
+    let tx_upload = Arc::clone(&upload);
+    let data_key_id = key.id();
+    let result = in_audited_tx(d.pool, d.clock.as_ref(), move |conn| {
+        Box::pin(async move {
+            let clock = &FixedClock::new(now);
+            if repo::lock_partner_legal_name(conn, partner_id)
+                .await?
+                .is_none()
+            {
+                return Err(CatalogError::NotFound);
+            }
+            if repo::settlement_id_active_elsewhere(conn, partner_id, &input.settlement_id).await? {
+                return Err(CatalogError::SettlementRefTaken);
+            }
+            let file_id = files::record_stored_file(conn, clock, &tx_upload, None)
+                .await
+                .map_err(CatalogError::File)?;
+            insert_data_key(conn, &key_row)
+                .await
+                .map_err(|_| CatalogError::Database)?;
+            let created_at = repo::insert_account(
+                conn,
+                &NewBankAccount {
+                    id,
+                    created_by: account_id,
+                    partner_id,
+                    bank_name: &input.bank_name,
+                    account_holder_name: &input.account_holder_name,
+                    account_number_enc: &enc,
+                    account_number_last4: &number_last4,
+                    data_key_id,
+                    settlement_id: &input.settlement_id,
+                    ownership_document_file_id: file_id,
+                },
+            )
+            .await?;
+            let ev = event(
+                EventCode::E10,
+                "partner_bank_account_entered",
+                &tx_actor,
+                &ACCOUNT_POLICY,
+                id,
+                Some(partner_id),
+                vec![
+                    FieldChange::new("partner_id", None, Some(Value::Uuid(partner_id))),
+                    FieldChange::changed("bank_name"),
+                    FieldChange::changed("account_holder_name"),
+                    FieldChange::new("account_number", None, digits_value(Some(&number_last4))),
+                    FieldChange::changed("settlement_id"),
+                    FieldChange::new(
+                        "ownership_document_file_id",
+                        None,
+                        Some(Value::Uuid(file_id)),
+                    ),
+                    FieldChange::new(
+                        "approval_status",
+                        None,
+                        Some(code_value("pending_approval")?),
+                    ),
+                ],
+                &ctx,
+            )?;
+            Ok((AccountCreated { id, created_at }, vec![ev]))
+        })
+    })
+    .await;
+    match audited(result) {
+        Ok(created) => {
+            tracing::info!(partner_bank_account_id = %created.id, "partner_bank_account_entered");
+            Ok(created)
+        }
+        Err(e) => {
+            discard(d, upload).await;
+            Err(e)
+        }
+    }
+}
+
+/// Memutuskan rekening (US-1923 AC2-AC4). Hanya rekening Menunggu persetujuan (`3005` bila sudah diputuskan);
+/// pemasuk = pemutus `3154` dan tercatat di security log; nama pemilik berbeda dari nama badan tanpa alasan `1001`.
+/// Persetujuan: rekening Aktif sebelumnya Digantikan lalu rekening ini Aktif, satu transaksi; dua persetujuan
+/// bersamaan diputuskan kunci baris dan indeks unik (yang kalah `3005`).
+pub(super) async fn decide_account(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    account_id: Uuid,
+    decision: AccountDecision,
+    holder_mismatch_reason: Option<String>,
+) -> Result<&'static str, CatalogError> {
+    gate(principal, &[AdminSubRole::Verifier], DECISION_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    let result = in_audited_tx(pool, clock, move |conn| {
+        Box::pin(async move {
+            let acc = repo::lock_account(conn, account_id)
+                .await?
+                .ok_or(CatalogError::NotFound)?;
+            if acc.approval_status != "pending_approval" {
+                return Err(CatalogError::Conflict);
+            }
+            if acc.created_by == me {
+                return Err(CatalogError::SettlementSelfDecision);
+            }
+            let legal_name = repo::lock_partner_legal_name(conn, acc.partner_id)
+                .await?
+                .ok_or(CatalogError::NotFound)?;
+            let mut events = Vec::new();
+            let (decision_code, status, reason_code, checked) = match decision {
+                AccountDecision::Approve {
+                    gateway_verified_checked,
+                } => {
+                    if !same_holder(&acc.account_holder_name, &legal_name)
+                        && holder_mismatch_reason.is_none()
+                    {
+                        return Err(CatalogError::Validation(vec![field(
+                            "holder_mismatch_reason",
+                            "required",
+                            "Nama pemilik rekening berbeda dari nama badan klinik. Tulis alasan persetujuan",
+                        )]));
+                    }
+                    let sid = acc.settlement_id.as_deref().ok_or(CatalogError::Conflict)?;
+                    if repo::settlement_id_active_elsewhere(conn, acc.partner_id, sid).await? {
+                        return Err(CatalogError::SettlementRefTaken);
+                    }
+                    ("approved", "active", None, gateway_verified_checked)
+                }
+                AccountDecision::Reject { reason } => (
+                    "rejected",
+                    "rejected",
+                    Some(reason.ok_or(CatalogError::Internal("reject_reason"))?.as_str()),
+                    false,
+                ),
+            };
+            let holder_reason = if decision_code == "approved" {
+                holder_mismatch_reason.as_deref()
+            } else {
+                None
+            };
+            repo::insert_decision(
+                conn,
+                &NewDecision {
+                    id: new_id(),
+                    created_by: me,
+                    account_id,
+                    decision: decision_code,
+                    reason_code,
+                    entered_by: acc.created_by,
+                    gateway_verified_checked: checked,
+                    holder_mismatch_reason: holder_reason,
+                },
+            )
+            .await?;
+            if status == "active"
+                && let Some(previous) = repo::lock_active_account(conn, acc.partner_id).await?
+            {
+                repo::set_account_status(conn, previous, "superseded", me).await?;
+                events.push(event(
+                    EventCode::E10,
+                    "partner_bank_account_superseded",
+                    &tx_actor,
+                    &ACCOUNT_POLICY,
+                    previous,
+                    Some(acc.partner_id),
+                    vec![FieldChange::new(
+                        "approval_status",
+                        Some(code_value("active")?),
+                        Some(code_value("superseded")?),
+                    )],
+                    &ctx,
+                )?);
+            }
+            repo::set_account_status(conn, account_id, status, me).await?;
+            let mut changes = vec![FieldChange::new(
+                "approval_status",
+                Some(code_value("pending_approval")?),
+                Some(code_value(status)?),
+            )];
+            if decision_code == "approved" {
+                changes.push(FieldChange::new(
+                    "gateway_verified_checked",
+                    None,
+                    Some(Value::Bool(checked)),
+                ));
+            }
+            if let Some(rc) = reason_code {
+                changes.push(FieldChange::new("reason_code", None, Some(code_value(rc)?)));
+            }
+            if holder_reason.is_some() {
+                changes.push(FieldChange::changed("holder_mismatch_reason"));
+            }
+            events.push(event(
+                EventCode::E10,
+                if decision_code == "approved" {
+                    "partner_bank_account_approved"
+                } else {
+                    "partner_bank_account_rejected"
+                },
+                &tx_actor,
+                &ACCOUNT_POLICY,
+                account_id,
+                Some(acc.partner_id),
+                changes,
+                &ctx,
+            )?);
+            Ok((status, events))
+        })
+    })
+    .await;
+    match audited(result) {
+        Ok(status) => {
+            tracing::info!(partner_bank_account_id = %account_id, status, "partner_bank_account_decided");
+            Ok(status)
+        }
+        Err(CatalogError::SettlementSelfDecision) => {
+            security::access_denied(Some(me), DECISION_ROUTE, AccessDenial::RoleNotAllowed);
+            Err(CatalogError::SettlementSelfDecision)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// URL unduh dokumen kepemilikan rekening untuk Keuangan atau Verifikator: E-05 (tenant = rekanan) di-commit sebelum
+/// URL terbit; isi berkas tidak pernah dicatat.
+pub(super) async fn document_download_url(
+    d: &FinanceDeps<'_>,
+    principal: &Principal,
+    account_id: Uuid,
+) -> Result<DownloadTicket, CatalogError> {
+    gate(
+        principal,
+        &[AdminSubRole::Finance, AdminSubRole::Verifier],
+        DOCUMENT_ROUTE,
+    )?;
+    let ctx = context(principal)?;
+    let (partner_id, file_id) = repo::account_document(d.pool, account_id)
+        .await?
+        .ok_or(CatalogError::NotFound)?;
+    files::issue_download_url(
+        d.pool,
+        d.clock.as_ref(),
+        d.files,
+        principal,
+        &ctx,
+        DownloadRequest {
+            stored_file_id: file_id,
+            purpose: UploadPurpose::PartnerBankDocument,
+            route: DOCUMENT_ROUTE,
+            access: FileAccess::StaffPartner {
+                roles: &[AdminSubRole::Finance, AdminSubRole::Verifier],
+                partner_id,
+            },
+        },
+    )
+    .await
+    .map_err(CatalogError::File)
+}
+
+// ---------------------------------------------------------------- deret berlaku-mulai (E-14)
+
+/// Waktu berlaku baris baru dan ID-nya.
+pub(super) struct EffectiveSaved {
+    pub(super) id: Uuid,
+    pub(super) effective_from: OffsetDateTime,
+}
+
+fn ts_value(t: Option<OffsetDateTime>) -> Option<Value> {
+    t.map(Value::Timestamp)
+}
+
+/// Menandai perjanjian korporat klinik berlaku/tidak (KEPUTUSAN-1641). E-14 dengan nilai berlaku sebelumnya.
+pub(super) async fn set_agreement(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    partner_id: Uuid,
+    in_effect: bool,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<EffectiveSaved, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], ACCOUNT_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    audited(
+        in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                if repo::lock_partner_legal_name(conn, partner_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(CatalogError::NotFound);
+                }
+                let before = repo::current_agreement(conn, partner_id).await?;
+                let id = new_id();
+                let at =
+                    repo::insert_agreement(conn, id, me, partner_id, in_effect, effective_from)
+                        .await?;
+                let ev = event(
+                    EventCode::E14,
+                    "partner_corporate_agreement_set",
+                    &tx_actor,
+                    &AGREEMENT_POLICY,
+                    id,
+                    Some(partner_id),
+                    vec![
+                        FieldChange::new("partner_id", None, Some(Value::Uuid(partner_id))),
+                        FieldChange::new(
+                            "in_effect",
+                            before.map(Value::Bool),
+                            Some(Value::Bool(in_effect)),
+                        ),
+                        FieldChange::new("effective_from", None, ts_value(Some(at))),
+                    ],
+                    &ctx,
+                )?;
+                Ok((
+                    EffectiveSaved {
+                        id,
+                        effective_from: at,
+                    },
+                    vec![ev],
+                ))
+            })
+        })
+        .await,
+    )
+}
+
+/// Mengisi profil pajak klinik (US-1926 AC1). E-14 dengan nilai berlaku sebelumnya; NPWP hanya 4 digit terakhir.
+#[allow(clippy::too_many_arguments)] // satu use case dengan isian yang sudah divalidasi
+pub(super) async fn set_partner_tax_profile(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    partner_id: Uuid,
+    is_pkp: bool,
+    npwp: Option<Sensitive<String>>,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<EffectiveSaved, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], ACCOUNT_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    audited(
+        in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                if repo::lock_partner_legal_name(conn, partner_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(CatalogError::NotFound);
+                }
+                let before = repo::current_partner_tax_profile(conn, partner_id).await?;
+                let id = new_id();
+                let npwp_plain = npwp.as_ref().map(|n| n.expose().as_str());
+                let at = repo::insert_partner_tax_profile(
+                    conn,
+                    id,
+                    me,
+                    partner_id,
+                    is_pkp,
+                    npwp_plain,
+                    effective_from,
+                )
+                .await?;
+                let after_last4 = npwp_plain.map(last4);
+                let ev = event(
+                    EventCode::E14,
+                    "partner_tax_profile_set",
+                    &tx_actor,
+                    &PARTNER_TAX_POLICY,
+                    id,
+                    Some(partner_id),
+                    vec![
+                        FieldChange::new("partner_id", None, Some(Value::Uuid(partner_id))),
+                        FieldChange::new(
+                            "is_pkp",
+                            before.as_ref().map(|b| Value::Bool(b.is_pkp)),
+                            Some(Value::Bool(is_pkp)),
+                        ),
+                        FieldChange::new(
+                            "npwp",
+                            before
+                                .as_ref()
+                                .and_then(|b| digits_value(b.npwp_last4.as_deref())),
+                            digits_value(after_last4.as_deref()),
+                        ),
+                        FieldChange::new("effective_from", None, ts_value(Some(at))),
+                    ],
+                    &ctx,
+                )?;
+                Ok((
+                    EffectiveSaved {
+                        id,
+                        effective_from: at,
+                    },
+                    vec![ev],
+                ))
+            })
+        })
+        .await,
+    )
+}
+
+/// Mengisi profil pajak Ruang Sehat (US-1926 AC1).
+pub(super) async fn set_platform_tax_profile(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    is_pkp: bool,
+    npwp: Option<Sensitive<String>>,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<EffectiveSaved, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], TAX_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    audited(
+        in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                let before = repo::current_platform_tax_profile(conn).await?;
+                let id = new_id();
+                let npwp_plain = npwp.as_ref().map(|n| n.expose().as_str());
+                let at = repo::insert_platform_tax_profile(
+                    conn,
+                    id,
+                    me,
+                    is_pkp,
+                    npwp_plain,
+                    effective_from,
+                )
+                .await?;
+                let after_last4 = npwp_plain.map(last4);
+                let ev = event(
+                    EventCode::E14,
+                    "platform_tax_profile_set",
+                    &tx_actor,
+                    &PLATFORM_TAX_POLICY,
+                    id,
+                    None,
+                    vec![
+                        FieldChange::new(
+                            "is_pkp",
+                            before.as_ref().map(|b| Value::Bool(b.is_pkp)),
+                            Some(Value::Bool(is_pkp)),
+                        ),
+                        FieldChange::new(
+                            "npwp",
+                            before
+                                .as_ref()
+                                .and_then(|b| digits_value(b.npwp_last4.as_deref())),
+                            digits_value(after_last4.as_deref()),
+                        ),
+                        FieldChange::new("effective_from", None, ts_value(Some(at))),
+                    ],
+                    &ctx,
+                )?;
+                Ok((
+                    EffectiveSaved {
+                        id,
+                        effective_from: at,
+                    },
+                    vec![ev],
+                ))
+            })
+        })
+        .await,
+    )
+}
+
+/// Mengisi perlakuan PPN satu jenis biaya (US-1926 AC1).
+pub(super) async fn set_fee_treatment(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    fee_kind: FeeKind,
+    treatment: TaxTreatment,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<EffectiveSaved, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], TAX_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    audited(
+        in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                let before = repo::current_fee_treatment(conn, fee_kind.as_str()).await?;
+                let id = new_id();
+                let at = repo::insert_fee_treatment(
+                    conn,
+                    id,
+                    me,
+                    fee_kind.as_str(),
+                    treatment.as_str(),
+                    effective_from,
+                )
+                .await?;
+                let ev = event(
+                    EventCode::E14,
+                    "corporate_fee_tax_treatment_set",
+                    &tx_actor,
+                    &FEE_TREATMENT_POLICY,
+                    id,
+                    None,
+                    vec![
+                        FieldChange::new("fee_kind", None, Some(code_value(fee_kind.as_str())?)),
+                        FieldChange::new(
+                            "tax_treatment",
+                            before.as_deref().map(code_value).transpose()?,
+                            Some(code_value(treatment.as_str())?),
+                        ),
+                        FieldChange::new("effective_from", None, ts_value(Some(at))),
+                    ],
+                    &ctx,
+                )?;
+                Ok((
+                    EffectiveSaved {
+                        id,
+                        effective_from: at,
+                    },
+                    vec![ev],
+                ))
+            })
+        })
+        .await,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn codes(e: CatalogError) -> Vec<(String, String)> {
+        match e {
+            CatalogError::Validation(v) => v.into_iter().map(|f| (f.field, f.code)).collect(),
+            other => panic!("bukan validasi: {other}"),
+        }
+    }
+
+    // trace: US-1923 AC1 (bank, pemilik, nomor, ID settlement, dokumen wajib)
+    #[test]
+    fn account_input_is_validated_and_normalised() {
+        let slot = new_id().to_string();
+        let ok = account_input(
+            "  Bank  Contoh ",
+            " PT  Klinik ",
+            "1234-5678 90",
+            " SETTLE.01 ",
+            &slot,
+        )
+        .unwrap();
+        assert_eq!(ok.bank_name, "Bank Contoh");
+        assert_eq!(ok.account_holder_name, "PT Klinik");
+        assert_eq!(ok.account_number.expose(), "1234567890");
+        assert_eq!(ok.settlement_id, "SETTLE.01");
+        assert_eq!(last4(ok.account_number.expose()), "7890");
+        let bad = account_input("", " ", "12a45", "dengan spasi", "bukan-uuid").unwrap_err();
+        assert_eq!(
+            codes(bad),
+            [
+                ("bank_name".into(), "out_of_range".into()),
+                ("account_holder_name".into(), "out_of_range".into()),
+                ("account_number".into(), "invalid_format".into()),
+                ("settlement_id".into(), "invalid_format".into()),
+                ("upload_slot_id".into(), "invalid_format".into()),
+            ]
+        );
+        for n in ["1234", &"1".repeat(35)] {
+            assert!(account_input("B", "P", n, "S", &slot).is_err(), "{n}");
+        }
+        assert!(account_input("B", "P", "12345", &"S".repeat(64), &slot).is_ok());
+        assert!(account_input("B", "P", "12345", &"S".repeat(65), &slot).is_err());
+    }
+
+    // trace: US-1923 AC4 (nama pemilik berbeda dari nama badan)
+    #[test]
+    fn holder_name_comparison_ignores_case_spacing_and_punctuation() {
+        assert!(same_holder("pt. klinik  sehat", "PT Klinik Sehat"));
+        assert!(same_holder("PT KLINIK SEHAT", "PT. Klinik Sehat"));
+        assert!(!same_holder("Yayasan Klinik Sehat", "PT Klinik Sehat"));
+        assert!(!same_holder("PT Klinik Sehat Abadi", "PT Klinik Sehat"));
+    }
+
+    // trace: US-1923 AC2 (centang Verified DOKU), AC4 (alasan), penolakan wajib kode alasan
+    #[test]
+    fn decision_input_requires_check_reason_code_and_bounded_reason() {
+        let ok = decision_input(
+            AccountDecision::Approve {
+                gateway_verified_checked: true,
+            },
+            Some("  Rekening yayasan  "),
+        )
+        .unwrap();
+        assert_eq!(ok.1.as_deref(), Some("Rekening yayasan"));
+        assert_eq!(
+            codes(
+                decision_input(
+                    AccountDecision::Approve {
+                        gateway_verified_checked: false
+                    },
+                    None
+                )
+                .unwrap_err()
+            ),
+            [("gateway_verified_checked".into(), "required".into())]
+        );
+        assert_eq!(
+            codes(decision_input(AccountDecision::Reject { reason: None }, None).unwrap_err()),
+            [("reason_code".into(), "required".into())]
+        );
+        assert_eq!(
+            codes(
+                decision_input(
+                    AccountDecision::Reject {
+                        reason: Some(RejectReason::Other)
+                    },
+                    Some("x")
+                )
+                .unwrap_err()
+            ),
+            [("holder_mismatch_reason".into(), "not_allowed".into())]
+        );
+        assert!(
+            decision_input(
+                AccountDecision::Approve {
+                    gateway_verified_checked: true
+                },
+                Some(&"a".repeat(501))
+            )
+            .is_err()
+        );
+        // Alasan kosong setelah dirapikan = tanpa alasan.
+        assert_eq!(
+            decision_input(
+                AccountDecision::Approve {
+                    gateway_verified_checked: true
+                },
+                Some("   ")
+            )
+            .unwrap()
+            .1,
+            None
+        );
+    }
+
+    // trace: US-1926 AC1 (NPWP wajib bila PKP, 16 angka; KEPUTUSAN-1628 tanpa nilai karangan)
+    #[test]
+    fn npwp_is_required_for_pkp_and_must_be_sixteen_digits() {
+        assert_eq!(
+            tax_profile_input(true, Some("01.234.567.8-901.2345"))
+                .unwrap()
+                .map(|n| n.expose().clone()),
+            Some("0123456789012345".to_string())
+        );
+        assert!(tax_profile_input(false, None).unwrap().is_none());
+        assert!(tax_profile_input(false, Some("  ")).unwrap().is_none());
+        assert_eq!(
+            codes(tax_profile_input(true, None).unwrap_err()),
+            [("npwp".into(), "required".into())]
+        );
+        for bad in ["123", "01234567890123456", "0123456789012abc"] {
+            assert_eq!(
+                codes(tax_profile_input(false, Some(bad)).unwrap_err()),
+                [("npwp".into(), "invalid_format".into())],
+                "{bad}"
+            );
+        }
+    }
+
+    // trace: US-1926 AC1 (segera atau tanggal mendatang, tanpa tanggal lampau)
+    #[test]
+    fn effective_from_is_now_or_future_only() {
+        let now = OffsetDateTime::parse(
+            "2026-12-09T05:00:00Z",
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap();
+        assert_eq!(effective_from_input(None, now).unwrap(), None);
+        assert_eq!(effective_from_input(Some(" "), now).unwrap(), None);
+        assert!(
+            effective_from_input(Some("2026-12-10T00:00:00+07:00"), now)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            codes(effective_from_input(Some("2026-12-09T05:00:00Z"), now).unwrap_err()),
+            [("effective_from".into(), "not_in_future".into())]
+        );
+        assert_eq!(
+            codes(effective_from_input(Some("2026-12-01"), now).unwrap_err()),
+            [("effective_from".into(), "invalid_format".into())]
+        );
+    }
+
+    #[test]
+    fn audit_policies_are_valid_and_fee_kind_codes_match_check() {
+        for p in [
+            &ACCOUNT_POLICY,
+            &AGREEMENT_POLICY,
+            &PARTNER_TAX_POLICY,
+            &PLATFORM_TAX_POLICY,
+            &FEE_TREATMENT_POLICY,
+        ] {
+            assert!(p.validate().is_ok(), "{}", p.object_type());
+        }
+        assert_eq!(FeeKind::PlatformFee.as_str(), "platform_fee");
+        assert_eq!(FeeKind::PaymentFee.as_str(), "payment_fee");
+    }
+}

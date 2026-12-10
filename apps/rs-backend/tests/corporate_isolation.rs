@@ -1005,6 +1005,7 @@ async fn seed_invoice(pool: &PgPool, client_id: Uuid, hr_account: Uuid, order: U
     .execute(pool)
     .await
     .unwrap();
+    let mut tax_tx = pool.begin().await.unwrap();
     sqlx::query!(
         "INSERT INTO app.corporate_order_price_lock \
              (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, service_name, \
@@ -1024,9 +1025,11 @@ async fn seed_invoice(pool: &PgPool, client_id: Uuid, hr_account: Uuid, order: U
         rate,
         order,
     )
-    .execute(pool)
+    .execute(&mut *tax_tx)
     .await
     .unwrap();
+    common::fixture_tax_lock(&mut tax_tx, order).await;
+    tax_tx.commit().await.unwrap();
     sqlx::query!(
         "INSERT INTO app.b2b_invoice \
              (id, created_by, invoice_number, corporate_client_id, corporate_order_id, issued_at, issue_date, \

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner_bank_account SET approval_status = $2, updated_at = now(), updated_by = $3 WHERE id = $1 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6a8bb8cba067d0340768f47426cfe0370982bfdda7eb067ef46a5081df211bc3"
+}

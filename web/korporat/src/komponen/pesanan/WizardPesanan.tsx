@@ -45,7 +45,7 @@ import {
   LANGKAH_WIZARD,
   PANJANG_ALAMAT_MAKS,
   TEKS_SYARAT_PEMESANAN,
-  labelBarisPajak,
+  labelPpnPihak,
   labelLokasi,
   rutePesanan,
   rutePesananDibuat,
@@ -984,6 +984,8 @@ function LangkahRingkasan({
         <dd>{r.service_name}</dd>
         <dt>Rekanan</dt>
         <dd>{r.partner_name}</dd>
+        <dt>Penerbit invoice layanan</dt>
+        <dd>{r.issuer_name}</dd>
         <dt>Lokasi</dt>
         <dd>{labelLokasi(r.location_kind)}</dd>
         {r.location_kind === "onsite" && typeof r.onsite_address === "string" ? (
@@ -1007,6 +1009,14 @@ function LangkahRingkasan({
       <DataTable framed={false} className="kp-rincian" caption="Rincian harga pesanan">
         <tbody>
           <tr>
+            <th scope="row">Harga layanan klinik per peserta</th>
+            <td className="rs-dt__num">{formatRupiah(r.partner_unit_price_idr)}</td>
+          </tr>
+          <tr>
+            <th scope="row">Biaya platform Ruang Sehat per peserta</th>
+            <td className="rs-dt__num">{formatRupiah(r.platform_fee_unit_idr)}</td>
+          </tr>
+          <tr>
             <th scope="row">Harga per peserta</th>
             <td className="rs-dt__num">{formatRupiah(r.unit_price_idr)}</td>
           </tr>
@@ -1019,8 +1029,12 @@ function LangkahRingkasan({
             <td className="rs-dt__num">{formatRupiah(r.subtotal_idr)}</td>
           </tr>
           <tr>
-            <th scope="row">{labelBarisPajak(r.tax_treatment, r.tax_rate_bp)}</th>
-            <td className="rs-dt__num">{formatRupiah(r.tax_idr)}</td>
+            <th scope="row">{labelPpnPihak("klinik", r.partner_tax.status, r.tax_rate_bp)}</th>
+            <td className="rs-dt__num">{formatRupiah(r.partner_tax.tax_idr)}</td>
+          </tr>
+          <tr>
+            <th scope="row">{labelPpnPihak("ruang_sehat", r.platform_tax.status, r.tax_rate_bp)}</th>
+            <td className="rs-dt__num">{formatRupiah(r.platform_tax.tax_idr)}</td>
           </tr>
           <tr className="rs-dt__total">
             <th scope="row">Total</th>

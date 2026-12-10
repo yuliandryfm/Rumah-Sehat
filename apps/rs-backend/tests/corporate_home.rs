@@ -222,6 +222,7 @@ async fn insert_order(pool: &PgPool, client: Uuid, hr: Uuid, o: &Offer, days_ago
     .execute(pool)
     .await
     .unwrap();
+    let mut tax_tx = pool.begin().await.unwrap();
     sqlx::query!(
         "INSERT INTO app.corporate_order_price_lock \
              (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, service_name, \
@@ -242,9 +243,11 @@ async fn insert_order(pool: &PgPool, client: Uuid, hr: Uuid, o: &Offer, days_ago
         o.margin,
         o.rate,
     )
-    .execute(pool)
+    .execute(&mut *tax_tx)
     .await
     .unwrap();
+    common::fixture_tax_lock(&mut tax_tx, id).await;
+    tax_tx.commit().await.unwrap();
     id
 }
 

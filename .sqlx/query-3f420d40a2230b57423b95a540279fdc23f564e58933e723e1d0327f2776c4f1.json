@@ -1,0 +1,141 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.display_name, p.legal_name, p.partner_type, p.city_name, p.lifecycle_status,\n                  a.bank_code AS \"active_bank_name?\", a.account_number_last4 AS \"active_last4?\",\n                  EXISTS (SELECT 1 FROM app.partner_bank_account x\n                           WHERE x.partner_id = p.id AND x.approval_status = 'pending_approval'\n                             AND x.deleted_at IS NULL) AS \"has_pending_account!\",\n                  ag.in_effect AS \"agreement_in_effect?\",\n                  tp.is_pkp AS \"is_pkp?\"\n           FROM app.partner p\n           LEFT JOIN app.partner_bank_account a\n                  ON a.partner_id = p.id AND a.approval_status = 'active' AND a.deleted_at IS NULL\n           LEFT JOIN LATERAL (\n                SELECT g.in_effect FROM app.partner_corporate_agreement g\n                 WHERE g.partner_id = p.id AND g.deleted_at IS NULL AND g.effective_from <= now()\n                 ORDER BY g.effective_from DESC LIMIT 1) ag ON true\n           LEFT JOIN LATERAL (\n                SELECT t.is_pkp FROM app.partner_tax_profile t\n                 WHERE t.partner_id = p.id AND t.deleted_at IS NULL AND t.effective_from <= now()\n                 ORDER BY t.effective_from DESC LIMIT 1) tp ON true\n           WHERE p.deleted_at IS NULL\n           ORDER BY p.display_name, p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "partner_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "partner_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "city_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "city_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "lifecycle_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "lifecycle_status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "active_bank_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "bank_code"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "active_last4?",
+        "type_info": "Bpchar",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "account_number_last4"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "has_pending_account!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "agreement_in_effect?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "partner_corporate_agreement",
+            "name": "in_effect"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "is_pkp?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "partner_tax_profile",
+            "name": "is_pkp"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "3f420d40a2230b57423b95a540279fdc23f564e58933e723e1d0327f2776c4f1"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from) VALUES ($1, $2, true, '0000000000000000', now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ef4933b461e53aaf3520913a19c007d19c517abbfcdaa8b118f2b06b7732312d"
+}

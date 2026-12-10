@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from, deleted_at, delete_reason) SELECT $1, l.partner_id, true, '0000000000000000', now(), now(), 'fixture kunci pajak' FROM app.corporate_order_price_lock l WHERE l.corporate_order_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "74cf78a2bae9bbaed8c9b6c42715dbac5d5196cab52f3bfecc09fde35a60044c"
+}

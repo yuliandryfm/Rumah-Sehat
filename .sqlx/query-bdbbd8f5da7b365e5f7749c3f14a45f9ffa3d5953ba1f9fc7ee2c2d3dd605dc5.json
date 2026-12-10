@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_order_tax_lock (id, created_by, corporate_order_id, partner_id, partner_tax_profile_id, platform_tax_profile_id, platform_fee_tax_treatment_id, partner_is_pkp, platform_is_pkp, partner_tax_treatment, platform_tax_treatment, tax_rate_id, tax_rate_bp, partner_tax_base_idr, platform_tax_base_idr, partner_tax_idr, platform_tax_idr) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Bool",
+        "Text",
+        "Text",
+        "Uuid",
+        "Int4",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bdbbd8f5da7b365e5f7749c3f14a45f9ffa3d5953ba1f9fc7ee2c2d3dd605dc5"
+}

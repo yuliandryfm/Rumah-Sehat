@@ -127,6 +127,19 @@ export function labelBarisPajak(perlakuan: string, tarifBp: number): string {
   return perlakuan === "exempt" ? "Pajak PPN (bebas PPN)" : `Pajak PPN (${teksTarif(tarifBp)})`;
 }
 
+/** Status satu baris PPN per pihak di ringkasan (CR-057 Paket 1B, US-1906 AC1 Q3 = A). */
+export type StatusPpnPihak = "charged" | "not_charged";
+
+/**
+ * Label baris PPN per pihak: dikenakan dengan tarif, atau "tidak dikenakan" yang netral. Alasannya (status PKP pihak
+ * atau pembebasan) tidak ditampilkan ke HR (review B-1 CR-057 Paket 1, ADR-036 butir 3).
+ */
+export function labelPpnPihak(pihak: "klinik" | "ruang_sehat", status: StatusPpnPihak, tarifBp: number): string {
+  const nama = pihak === "klinik" ? "PPN klinik" : "PPN Ruang Sehat";
+  if (status === "not_charged") return `${nama} (tidak dikenakan)`;
+  return `${nama} (${teksTarif(tarifBp)})`;
+}
+
 /** Batas panjang alamat on-site (server: 1-500 karakter). */
 export const PANJANG_ALAMAT_MAKS = 500;
 

@@ -1,0 +1,371 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH clock AS MATERIALIZED (SELECT statement_timestamp() AS at)\n           SELECT c.at AS \"at!\",\n                  o.id AS offer_id,\n                  p.id AS partner_id,\n                  st.id AS service_type_id,\n                  st.name AS service_name,\n                  st.package_kind AS \"package_kind!\",\n                  p.display_name AS partner_name,\n                  o.onsite_available,\n                  st.tax_treatment,\n                  pr.id AS \"price_id!\",\n                  pr.price_idr AS \"partner_price_idr!\",\n                  pr.min_participants AS \"min_participants!\",\n                  pr.max_participants AS \"max_participants!\",\n                  mr.id AS \"margin_rule_id?\",\n                  mr.margin_type AS \"margin_type?\",\n                  mr.percent_bp AS \"margin_percent_bp?\",\n                  mr.fixed_idr AS \"margin_fixed_idr?\",\n                  dm.id AS \"default_margin_id?\",\n                  dm.percent_bp AS \"default_margin_percent_bp?\",\n                  tr.id AS \"tax_rate_id?\",\n                  tr.tax_code AS \"tax_code?\",\n                  tr.rate_bp AS \"rate_bp?\",\n                  tr.effective_from AS \"tax_effective_from?\",\n                  p.legal_name AS partner_legal_name,\n                  ptp.id AS \"partner_tax_profile_id?\",\n                  ptp.is_pkp AS \"partner_is_pkp?\",\n                  plp.id AS \"platform_tax_profile_id?\",\n                  plp.is_pkp AS \"platform_is_pkp?\",\n                  pft.id AS \"platform_fee_treatment_id?\",\n                  pft.tax_treatment AS \"platform_fee_tax_treatment?\"\n           FROM clock c\n           JOIN app.partner_service_offer o ON o.id = $1 AND o.deleted_at IS NULL\n           JOIN app.partner p ON p.id = o.partner_id AND p.deleted_at IS NULL AND p.lifecycle_status = 'active'\n           JOIN app.service_type st\n                ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NOT NULL\n           JOIN LATERAL (\n                SELECT x.id, x.price_idr, x.min_participants, x.max_participants FROM app.partner_service_price x\n                 WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= c.at\n                 ORDER BY x.effective_from DESC LIMIT 1) pr ON true\n           LEFT JOIN LATERAL (\n                SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m\n                 WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= c.at\n                 ORDER BY m.effective_from DESC LIMIT 1) mr ON true\n           LEFT JOIN LATERAL (\n                SELECT d.id, d.percent_bp FROM app.default_margin d\n                 WHERE d.deleted_at IS NULL AND d.effective_from <= c.at\n                 ORDER BY d.effective_from DESC LIMIT 1) dm ON true\n           LEFT JOIN LATERAL (\n                SELECT t.id, t.tax_code, t.rate_bp, t.effective_from FROM app.tax_rate t\n                 WHERE t.deleted_at IS NULL AND t.effective_from <= c.at\n                 ORDER BY t.effective_from DESC LIMIT 1) tr ON true\n           LEFT JOIN LATERAL (\n                SELECT x.id, x.is_pkp FROM app.partner_tax_profile x\n                 WHERE x.partner_id = p.id AND x.deleted_at IS NULL AND x.effective_from <= c.at\n                 ORDER BY x.effective_from DESC LIMIT 1) ptp ON true\n           LEFT JOIN LATERAL (\n                SELECT x.id, x.is_pkp FROM app.platform_tax_profile x\n                 WHERE x.deleted_at IS NULL AND x.effective_from <= c.at\n                 ORDER BY x.effective_from DESC LIMIT 1) plp ON true\n           LEFT JOIN LATERAL (\n                SELECT x.id, x.tax_treatment FROM app.corporate_fee_tax_treatment x\n                 WHERE x.fee_kind = 'platform_fee' AND x.deleted_at IS NULL AND x.effective_from <= c.at\n                 ORDER BY x.effective_from DESC LIMIT 1) pft ON true\n           WHERE mr.id IS NOT NULL OR dm.id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "offer_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_service_offer",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "service_type_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "service_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "package_kind!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "package_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "partner_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "onsite_available",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "partner_service_offer",
+            "name": "onsite_available"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "tax_treatment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "tax_treatment"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "price_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "partner_price_idr!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "price_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "min_participants!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "min_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "max_participants!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_service_price",
+            "name": "max_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "margin_rule_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "margin_type?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "margin_type"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "margin_percent_bp?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "percent_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "margin_fixed_idr?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "fixed_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "default_margin_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "default_margin",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "default_margin_percent_bp?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "default_margin",
+            "name": "percent_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "tax_rate_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "tax_code?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "tax_code"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "rate_bp?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "rate_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "tax_effective_from?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "effective_from"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "partner_legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "partner_tax_profile_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_tax_profile",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 25,
+        "name": "partner_is_pkp?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "partner_tax_profile",
+            "name": "is_pkp"
+          }
+        }
+      },
+      {
+        "ordinal": 26,
+        "name": "platform_tax_profile_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "platform_tax_profile",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 27,
+        "name": "platform_is_pkp?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "platform_tax_profile",
+            "name": "is_pkp"
+          }
+        }
+      },
+      {
+        "ordinal": 28,
+        "name": "platform_fee_treatment_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_fee_tax_treatment",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 29,
+        "name": "platform_fee_tax_treatment?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_fee_tax_treatment",
+            "name": "tax_treatment"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "4b1e9702e0246ab0da9e28f5affb0df67e781675d1de15025bf415abda20c7d8"
+}

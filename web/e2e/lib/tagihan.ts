@@ -61,9 +61,10 @@ export function invoiceLewatJatuhTempo(nib: string, emailHr: string, namaLayanan
      UPDATE f SET margin = floor((harga_rekanan::numeric * margin_bp + 5000) / 10000)::bigint;
      UPDATE f SET satuan = harga_rekanan + margin;
      UPDATE f SET subtotal = satuan * peserta;
-     UPDATE f SET pajak = floor((subtotal::numeric * tarif_bp + 5000) / 10000)::bigint,
-                  pajak_rekanan = floor((harga_rekanan::numeric * peserta * tarif_bp + 5000) / 10000)::bigint,
+     UPDATE f SET pajak_rekanan = floor((harga_rekanan::numeric * peserta * tarif_bp + 5000) / 10000)::bigint,
                   waktu = (terbit + time '10:00') AT TIME ZONE 'Asia/Jakarta';
+     -- PPN per pihak dibulatkan sendiri lalu dijumlah (CR-057 Paket 1B, KEPUTUSAN-676), sama dengan mesin harga.
+     UPDATE f SET pajak = pajak_rekanan + floor((margin::numeric * peserta * tarif_bp + 5000) / 10000)::bigint;
      UPDATE f SET total = subtotal + pajak;
      INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind,
                                       participant_count)
@@ -81,6 +82,19 @@ export function invoiceLewatJatuhTempo(nib: string, emailHr: string, namaLayanan
        SELECT '${uuidv7()}', hr, :'pesanan', '${uuidv7()}', waktu, penawaran, rekanan, layanan, nama_rekanan, harga_id,
               harga_rekanan, margin_id, 'percent', margin_bp, margin, satuan, mn, mx, peserta, subtotal, 'taxable', tarif_id,
               tarif_bp, subtotal, pajak, pajak_rekanan, pajak - pajak_rekanan, total FROM f;
+     INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from, deleted_at, delete_reason)
+       SELECT :'profil_klinik', rekanan, true, '0000000000000000', waktu, now(), 'fixture E2E invoice lampau' FROM f;
+     INSERT INTO app.platform_tax_profile (id, is_pkp, npwp, effective_from, deleted_at, delete_reason)
+       SELECT :'profil_rs', true, '0000000000000000', waktu, now(), 'fixture E2E invoice lampau' FROM f;
+     INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from, deleted_at, delete_reason)
+       SELECT :'perlakuan', 'platform_fee', 'taxable', waktu, now(), 'fixture E2E invoice lampau' FROM f;
+     INSERT INTO app.corporate_order_tax_lock
+         (id, created_by, corporate_order_id, partner_id, partner_tax_profile_id, platform_tax_profile_id,
+          platform_fee_tax_treatment_id, partner_is_pkp, platform_is_pkp, partner_tax_treatment, platform_tax_treatment,
+          tax_rate_id, tax_rate_bp, partner_tax_base_idr, platform_tax_base_idr, partner_tax_idr, platform_tax_idr)
+       SELECT '${uuidv7()}', hr, :'pesanan', rekanan, :'profil_klinik', :'profil_rs', :'perlakuan', true, true, 'taxable',
+              'taxable', tarif_id, tarif_bp, harga_rekanan * peserta, margin * peserta, pajak_rekanan, pajak - pajak_rekanan
+         FROM f;
      INSERT INTO app.b2b_invoice
          (id, created_by, invoice_number, corporate_client_id, corporate_order_id, issued_at, issue_date, payment_term_days,
           due_date, company_legal_name, company_npwp, company_office_address, bank_name, bank_account_holder,
@@ -103,6 +117,9 @@ export function invoiceLewatJatuhTempo(nib: string, emailHr: string, namaLayanan
       pesanan,
       invoice,
       akhiran,
+      profil_klinik: uuidv7(),
+      profil_rs: uuidv7(),
+      perlakuan: uuidv7(),
       bank: "Bank Uji Sintetis",
       pemilik: "PT Uji Sintetis Ruang Sehat",
       rekening: "0000000000",

@@ -266,6 +266,16 @@ impl World {
         .execute(&self.app)
         .await
         .unwrap();
+        // CR-057 Paket 1B: klinik PKP sintetis (NPWP dummy nol), berlaku sekarang.
+        sqlx::query!(
+            "INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from) \
+             VALUES ($1, $2, true, '0000000000000000', now())",
+            new_id(),
+            partner,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
         if let Some(margin_bp) = margin_bp {
             sqlx::query!(
                 "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from) \
@@ -345,12 +355,69 @@ impl World {
     /// pemegang memasang tarif `rate_bp` miliknya.
     async fn rates(&self, rate_bp: i32) -> MutexGuard<'static, bool> {
         let mut g = RATES.lock().await;
-        if !*g {
+        if *g {
+            self.rate(rate_bp).await;
+        } else {
             self.no_rate_is_refused().await;
+            self.rate(rate_bp).await;
+            self.missing_platform_tax_settings_are_refused().await;
+            self.platform_tax().await;
             *g = true;
         }
-        self.rate(rate_bp).await;
         g
+    }
+
+    /// Profil pajak Ruang Sehat (PKP, NPWP dummy nol) dan biaya platform kena PPN yang berlaku sekarang, di-commit sekali
+    /// oleh pemegang pertama [`RATES`] (deret bersama; aturan urutan sama dengan tarif, TD-380). Nilai sintetis.
+    async fn platform_tax(&self) {
+        sqlx::query!(
+            "INSERT INTO app.platform_tax_profile (id, is_pkp, npwp, effective_from) \
+             VALUES ($1, true, '0000000000000000', now())",
+            new_id(),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from) \
+             VALUES ($1, 'platform_fee', 'taxable', now())",
+            new_id(),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    // trace: US-1926 AC1/AC2, KEPUTUSAN-1628 (pengaturan pajak belum lengkap -> 3122, tidak pernah 0% diam-diam)
+    async fn missing_platform_tax_settings_are_refused(&self) {
+        let effective: i64 = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.platform_tax_profile WHERE deleted_at IS NULL AND effective_from <= now()"#
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        assert_eq!(
+            effective, 0,
+            "prasyarat: belum ada profil pajak Ruang Sehat berlaku"
+        );
+        let a = self.company("active").await;
+        let five = self.roster(&a, 5).await;
+        let p = self
+            .package(100_000, 1_000, (1, 50), Some("taxable"), true)
+            .await;
+        let r = self
+            .preview(&a.hr, &p, &json!({"all_participants": true}))
+            .await;
+        assert_eq!((r.status, rc(&r)), (409, "3122".into()), "{}", r.body);
+        let r = self
+            .post(
+                &a.hr,
+                ORDERS,
+                &confirm_body(&p, five.group, &new_id().to_string(), &"a".repeat(64)),
+            )
+            .await;
+        assert_eq!((r.status, rc(&r)), (409, "3122".into()), "{}", r.body);
+        assert_eq!(self.orders_of(a.client).await, 0);
     }
 
     // trace: KEPUTUSAN-673 butir 5, KEPUTUSAN-682, KEPUTUSAN-1142, TD-342 (TaxRateNotSet -> 3122)
@@ -729,13 +796,32 @@ async fn hr_quotes_then_confirms_one_order_with_locked_price_and_audit() {
             &json!(1_221_000)
         )
     );
+    // CR-057 Paket 1B (US-1906 AC1 Q3 = A, KEPUTUSAN-1624): ringkasan merinci harga klinik + biaya platform dan PPN
+    // per pihak seperti invoice, dengan nama badan klinik sebagai penerbit. Data internal (ID harga/margin/profil
+    // pajak, NPWP, status PKP mentah) tetap tidak keluar.
+    assert_eq!(
+        (
+            &q["partner_unit_price_idr"],
+            &q["platform_fee_unit_idr"],
+            &q["issuer_name"]
+        ),
+        (&json!(100_000), &json!(10_000), &json!(p.partner_name))
+    );
+    assert_eq!(
+        q["partner_tax"],
+        json!({"status": "charged", "tax_base_idr": 1_000_000, "tax_idr": 110_000})
+    );
+    assert_eq!(
+        q["platform_tax"],
+        json!({"status": "charged", "tax_base_idr": 100_000, "tax_idr": 11_000})
+    );
     let lower = r.body.to_lowercase();
     for leak in [
         "margin",
-        "partner_unit",
-        "partner_tax",
-        "platform_tax",
         "partner_service_price",
+        "tax_profile",
+        "npwp",
+        "is_pkp",
     ] {
         assert!(
             !lower.contains(leak),
@@ -743,13 +829,6 @@ async fn hr_quotes_then_confirms_one_order_with_locked_price_and_audit() {
             r.body
         );
     }
-    assert!(
-        q.as_object()
-            .unwrap()
-            .values()
-            .all(|v| *v != json!(100_000)),
-        "harga rekanan per peserta tidak boleh keluar: {q}"
-    );
     // Ringkasan tidak menulis apa pun; setiap ringkasan memakai quote_id baru dan versi yang sama.
     assert_eq!(w.orders_of(a.client).await, 0);
     let q2 = w.quote(&a.hr, &body).await;
@@ -761,6 +840,34 @@ async fn hr_quotes_then_confirms_one_order_with_locked_price_and_audit() {
     assert_eq!((r.status, rc(&r)), (201, "0000".into()), "{}", r.body);
     let d = r.json()["data"].clone();
     let order: Uuid = d["corporate_order_id"].as_str().unwrap().parse().unwrap();
+    // CR-057 Paket 1B (US-1926 AC2): PPN per pihak terkunci bersama harga, sama dengan ringkasan.
+    let tl = sqlx::query!(
+        "SELECT partner_is_pkp, platform_is_pkp, partner_tax_treatment, platform_tax_treatment, \
+                partner_tax_base_idr, platform_tax_base_idr, partner_tax_idr, platform_tax_idr \
+           FROM app.corporate_order_tax_lock WHERE corporate_order_id = $1",
+        order
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            tl.partner_is_pkp,
+            tl.platform_is_pkp,
+            tl.partner_tax_treatment.as_str(),
+            tl.platform_tax_treatment.as_str()
+        ),
+        (true, true, "taxable", "taxable")
+    );
+    assert_eq!(
+        (
+            tl.partner_tax_base_idr,
+            tl.platform_tax_base_idr,
+            tl.partner_tax_idr,
+            tl.platform_tax_idr
+        ),
+        (1_000_000, 100_000, 110_000, 11_000)
+    );
     assert_eq!(d["status"], json!("awaiting_payment"));
     assert_eq!(d["service_name"], json!(p.service_name));
     assert_eq!(d["onsite_address"], json!(address));
@@ -956,6 +1063,52 @@ async fn hr_quotes_then_confirms_one_order_with_locked_price_and_audit() {
     );
     common::assert_sukses("POST", "/v1/corporate/order-quotes");
     common::assert_sukses("POST", "/v1/corporate/orders");
+}
+
+// trace: US-1906 AC1, ADR-036 butir 3, review B-1 CR-057 Paket 1: PPN klinik yang tidak dikenakan tampil netral bagi HR;
+// klinik bukan PKP dan layanan dibebaskan tidak dapat dibedakan dan respons tidak memuat kata PKP
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_pkp_and_exempt_partner_tax_look_the_same_to_hr() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let not_pkp = w
+        .package(100_000, 1_000, (10, 50), Some("taxable"), false)
+        .await;
+    // Profil pajak klinik terbaru: bukan PKP (menggantikan profil PKP bawaan fixture).
+    sqlx::query(
+        "INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from) \
+         SELECT $1, p.id, false, NULL, clock_timestamp() FROM app.partner p WHERE p.display_name = $2",
+    )
+    .bind(new_id())
+    .bind(&not_pkp.partner_name)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let exempt = w
+        .package(100_000, 1_000, (10, 50), Some("exempt"), false)
+        .await;
+    let roster = w.roster(&a, 10).await;
+    let mut seen = Vec::new();
+    for p in [&not_pkp, &exempt] {
+        let body = group_body(
+            p,
+            roster.group,
+            &w.set_version(&a.hr, p, roster.group).await,
+        );
+        let r = w.post(&a.hr, QUOTES, &body).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(!r.body.to_lowercase().contains("pkp"), "{}", r.body);
+        let q = r.json()["data"].clone();
+        assert_eq!(
+            q["partner_tax"],
+            json!({"status": "not_charged", "tax_base_idr": 0, "tax_idr": 0})
+        );
+        // PPN Ruang Sehat atas biaya platform tetap dikenakan (perlakuan biaya kena PPN).
+        assert_eq!(q["platform_tax"]["status"], "charged");
+        seen.push(q["partner_tax"].clone());
+    }
+    assert_eq!(seen[0], seen[1]);
 }
 
 // trace: KEPUTUSAN-1310, KEPUTUSAN-1311 (`[USER]` 2026-12-06 margin default 5% bila tidak ada margin_rule
@@ -1168,7 +1321,8 @@ async fn concurrent_confirmations_of_one_quote_create_exactly_one_order() {
     assert_eq!(invoices.len(), 1);
     assert_eq!(w.invoices_of_client(a.client).await, 1);
     assert_eq!(w.invoice_jobs(invoices[0]).await, 1);
-    // Bebas PPN: dasar dan PPN nol, tarif tetap dicatat.
+    // Layanan bebas PPN: PPN klinik nol; biaya platform kena PPN sintetis (US-1926 AC1, perlakuan per jenis biaya), jadi
+    // dasar = margin x ditagih dan tarif tetap dicatat.
     let r = w
         .get(&a.hr, &format!("{ORDERS}/{}", ids[0].as_str().unwrap()))
         .await;
@@ -1180,7 +1334,12 @@ async fn concurrent_confirmations_of_one_quote_create_exactly_one_order() {
             &price["tax_idr"],
             &price["tax_rate_bp"]
         ),
-        (&json!("exempt"), &json!(0), &json!(0), &json!(1_100))
+        (
+            &json!("taxable"),
+            &json!(225_000),
+            &json!(24_750),
+            &json!(1_100)
+        )
     );
 }
 

@@ -160,6 +160,13 @@ impl EncryptionContext {
         container_type: ContainerType::CorporateAccessRecovery,
     };
 
+    /// `partner_bank_account.account_number_enc`: nomor rekening settlement klinik, wadah `partner_bank_account`
+    /// (DD §0.7, A5.4; CR-057 Paket 1, US-1923). Hanya 4 digit terakhir yang disimpan terbuka.
+    pub const PARTNER_BANK_ACCOUNT_NUMBER: Self = Self {
+        id: "partner_bank_account.account_number_enc",
+        container_type: ContainerType::PartnerBankAccount,
+    };
+
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
@@ -170,6 +177,7 @@ impl EncryptionContext {
         Self::CAR_STATUS_EVENT_NOTE,
         Self::CAR_VERIFICATION_CONTACT_NAME,
         Self::CAR_VERIFICATION_NOTE,
+        Self::PARTNER_BANK_ACCOUNT_NUMBER,
     ];
 
     /// Pengenal logis kolom.

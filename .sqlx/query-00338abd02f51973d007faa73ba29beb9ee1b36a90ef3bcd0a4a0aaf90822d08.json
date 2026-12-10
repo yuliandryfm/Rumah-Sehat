@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT partner_is_pkp, platform_is_pkp, partner_tax_treatment, platform_tax_treatment, partner_tax_base_idr, platform_tax_base_idr, partner_tax_idr, platform_tax_idr FROM app.corporate_order_tax_lock WHERE corporate_order_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "partner_is_pkp",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_tax_lock",
+            "name": "partner_is_pkp"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "platform_is_pkp",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_tax_lock",
+            "name": "platform_is_pkp"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "partner_tax_treatment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_tax_lock",
+            "name": "partner_tax_treatment"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "platform_tax_treatment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_tax_lock",
+            "name": "platform_tax_treatment"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "partner_tax_base_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_tax_lock",
+            "name": "partner_tax_base_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "platform_tax_base_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_tax_lock",
+            "name": "platform_tax_base_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "partner_tax_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_tax_lock",
+            "name": "partner_tax_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "platform_tax_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_tax_lock",
+            "name": "platform_tax_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "00338abd02f51973d007faa73ba29beb9ee1b36a90ef3bcd0a4a0aaf90822d08"
+}

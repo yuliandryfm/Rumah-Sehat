@@ -1538,7 +1538,7 @@ Dicatat orkestrator di `docs/decision-log.md`. Semua bertanda (V8) di badan doku
 
 ---
 
-## 16. Rancangan fisik pembayaran invoice korporat (CR-057, belum dimigrasi)
+## 16. Rancangan fisik pembayaran invoice korporat (CR-057; Paket 1A/1B dimigrasi 2026-12-09, sisanya belum)
 
 Status: **rancangan untuk review DBA**, tanpa berkas migrasi (CR-057 Paket 0, 2026-12-09). Isi logis di DD A22 (termasuk perubahan A20 status pesanan), A5.4, A5.5, A6.4; keputusan di ADR-036. Semua butir bertanda (V8) wajib dibuktikan test katalog dan test negatif di paket implementasinya (T1: review code-reviewer, keamanan, DBA).
 
@@ -1546,8 +1546,8 @@ Status: **rancangan untuk review DBA**, tanpa berkas migrasi (CR-057 Paket 0, 20
 
 | Paket | Migrasi (direktori `db/migrations/app`) | Isi |
 | --- | --- | --- |
-| 1A | `partner_bank_account`, `partner_bank_account_decision` | Tabel A5.4/A5.5 dengan tambahan CR-057; wadah kunci `partner_bank_account` sudah ada di CHECK `data_key` |
-| 1B | `partner_tax_profile`, `platform_tax_profile`, `corporate_fee_tax_treatment`, `corporate_order_tax_lock` | Pola berlaku-mulai §4 dan trigger `fn_effective_row_no_backdate` (KEPUTUSAN-159); tabel T 1:1 harga terkunci |
+| 1A | `partner_bank_account`, `partner_bank_account_decision` | Tabel A5.4/A5.5 dengan tambahan CR-057; wadah kunci `partner_bank_account` sudah ada di CHECK `data_key`. **Terlaksana** `20261209500000_partner_settlement_account.sql`: indeks unik parsial Menunggu/Aktif per klinik dan ID settlement Aktif, trigger penjaga (kolom tetap, transisi hanya lewat keputusan, `ck_pba_soft_delete_guard`), empat mata `ck_pba_decision_four_eyes` + FK komposit `fk_pba_decision_account_entered_by`; juga `partner_corporate_agreement` (KEPUTUSAN-1650–1657, 1662) |
+| 1B | `partner_tax_profile`, `platform_tax_profile`, `corporate_fee_tax_treatment`, `corporate_order_tax_lock` | Pola berlaku-mulai §4 dan trigger `fn_effective_row_no_backdate` (KEPUTUSAN-159); tabel T 1:1 harga terkunci. **Terlaksana** `20261209510000_corporate_tax_settings.sql`: constraint trigger tertunda (harga terkunci wajib punya kunci pajak), trigger `ck_co_tax_lock_matches_price_lock` dan `ck_co_tax_lock_effective_settings` (tanpa cek `deleted_at`, KEPUTUSAN-1661), CHECK `ck_co_price_lock_tax_base` diganti NOT VALID lalu VALIDATE |
 | 1C | `payment_method_fee` | Kolom `segment` (DDL `ADD COLUMN ... NOT NULL DEFAULT 'patient'`, lalu CHECK konsistensi `charged_to`) dan penggantian UQp |
 | 3A | `b2b_payment_attempt`, `b2b_payment_attempt_gateway_ref`, `b2b_payment_attempt_status_event`, `b2b_payment_attempt_state`, `b2b_fund_split_instruction_line`; penggantian isi fungsi `app.fn_b2b_inv_state_payment_guard()` (trigger `tg_b2b_inv_state_payment_guard`, migrasi `20261207950000_bank_statement_allocation.sql`) | Kelas T/R/P standar; isi fungsi diganti lewat `CREATE OR REPLACE FUNCTION` di migrasi baru tanpa `DROP TRIGGER` atas trigger penjaga (KEPUTUSAN-158). Cabang lama (Lunas bila alokasi Berlaku = total, `ck_b2b_inv_state_paid_allocations`; batal ditolak bila ada alokasi aktif, `ck_b2b_inv_state_cancel_allocations`) dipertahankan; cabang baru: Lunas bila ada tangkapan = total, batal ditolak bila ada percobaan aktif (`ck_b2b_inv_state_cancel_attempt`) |
 | 3B | `b2b_payment_receipt`, `b2b_payment_capture`; kode tujuan jurnal baru | CHECK kode tujuan jurnal diperluas lewat expand/contract (§11) |

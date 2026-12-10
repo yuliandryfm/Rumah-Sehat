@@ -1089,9 +1089,10 @@ SELECT pg_temp.uji_tolak(format('A20 NEG harga terkunci: %s', v.label), 'rs_api'
     ('subtotal bukan harga × jumlah ditagih', '{"subtotal_idr": 2750001}', '23514', 'ck_co_price_lock_subtotal'),
     ('perlakuan pajak di luar daftar', '{"tax_treatment": "zero", "tax_base_idr": 0, "tax_idr": 0, "partner_tax_idr": 0, "platform_tax_idr": 0, "total_idr": 2750000}', '23514', 'ck_co_price_lock_tax_treatment'),
     ('tarif di atas 100%', '{"tax_rate_bp": 10001, "tax_idr": 2750275, "partner_tax_idr": 2500250, "platform_tax_idr": 250025, "total_idr": 5500275}', '23514', 'ck_co_price_lock_tax_rate_bp'),
-    ('bebas PPN dengan dasar pajak', '{"tax_treatment": "exempt", "partner_tax_idr": 0, "platform_tax_idr": 302500}', '23514', 'ck_co_price_lock_tax_base'),
-    ('PPN tidak dibulatkan dari dasar × tarif', '{"tax_idr": 302501, "platform_tax_idr": 27501, "total_idr": 3052501}', '23514', 'ck_co_price_lock_tax'),
-    ('bagian PPN mitra tidak dari harga rekanan', '{"partner_tax_idr": 275001, "platform_tax_idr": 27499}', '23514', 'ck_co_price_lock_partner_tax'),
+    -- CR-057 (migrasi 20261209510000): dasar PPN = dasar klinik + dasar Ruang Sehat, tidak lebih dari subtotal; angka
+    -- per pihak diturunkan di corporate_order_tax_lock (bagian 5b).
+    ('dasar pajak melebihi subtotal', '{"tax_base_idr": 2750001}', '23514', 'ck_co_price_lock_tax_base'),
+    ('dasar pajak negatif', '{"tax_base_idr": -1}', '23514', 'ck_co_price_lock_tax_base'),
     ('pembagian PPN tidak menjumlah', '{"platform_tax_idr": 27499}', '23514', 'ck_co_price_lock_tax_split'),
     ('total bukan subtotal + PPN', '{"total_idr": 3052499}', '23514', 'ck_co_price_lock_total'),
     -- Sumber margin (migrasi 20261206800000, KEPUTUSAN-1312): tepat satu dari margin_rule_id dan default_margin_id.
@@ -1122,6 +1123,96 @@ SELECT pg_temp.uji_tolak('A20 NEG quote_id dipakai pesanan lain (KU-05)', 'rs_ap
   '23505', 'uq_co_price_lock_quote_id');
 SELECT pg_temp.uji_boleh('A20 rs_api mengunci harga bebas PPN (dasar dan PPN nol, tarif tetap dicatat)', 'rs_api',
   $q$INSERT INTO app.corporate_order_price_lock SELECT (pg_temp.a20_lock('{"id": "00000000-0000-7000-8000-0000000a2293", "quote_id": "00000000-0000-7000-8000-0000000a2294", "corporate_order_id": "00000000-0000-7000-8000-0000000a2262", "billed_participants": 10, "subtotal_idr": 1100000, "tax_treatment": "exempt", "tax_base_idr": 0, "tax_idr": 0, "partner_tax_idr": 0, "platform_tax_idr": 0, "total_idr": 1100000}'::jsonb)).*$q$, 1);
+-- 5b. CR-057 Paket 1B (migrasi 20261209510000): kunci pajak per pihak corporate_order_tax_lock (T). Harga terkunci a2291
+-- (pesanan a2261) = klinik PKP + layanan kena PPN (dasar 25 x 100.000), Ruang Sehat PKP + biaya platform kena PPN (dasar
+-- 25 x 10.000 margin), tarif 11% sintetis. Nilai PKP/NPWP/perlakuan di sini sintetis, bukan data pajak sungguhan.
+SET LOCAL ROLE rs_migration;
+UPDATE app.service_type SET tax_treatment = 'taxable' WHERE id = '00000000-0000-7000-8000-0000000a2231';
+INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from) VALUES
+  ('00000000-0000-7000-8000-0000000a22a1', '00000000-0000-7000-8000-0000000a2221', true, '0000000000000001', now()),
+  ('00000000-0000-7000-8000-0000000a22a2', '00000000-0000-7000-8000-0000000a2222', false, NULL, now());
+INSERT INTO app.platform_tax_profile (id, is_pkp, npwp, effective_from) VALUES
+  ('00000000-0000-7000-8000-0000000a22a3', true, '0000000000000002', now());
+INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from) VALUES
+  ('00000000-0000-7000-8000-0000000a22a4', 'platform_fee', 'taxable', now()),
+  ('00000000-0000-7000-8000-0000000a22a5', 'payment_fee', 'taxable', now());
+RESET ROLE;
+
+CREATE FUNCTION pg_temp.a20_tax(p_ubah jsonb) RETURNS app.corporate_order_tax_lock
+LANGUAGE sql AS $f$
+  SELECT jsonb_populate_record(NULL::app.corporate_order_tax_lock, jsonb_build_object(
+    'id', '00000000-0000-7000-8000-0000000a22b1', 'created_at', now(), 'created_by', '00000000-0000-7000-8000-0000000a2201',
+    'corporate_order_id', '00000000-0000-7000-8000-0000000a2261', 'partner_id', '00000000-0000-7000-8000-0000000a2221',
+    'partner_tax_profile_id', '00000000-0000-7000-8000-0000000a22a1',
+    'platform_tax_profile_id', '00000000-0000-7000-8000-0000000a22a3',
+    'platform_fee_tax_treatment_id', '00000000-0000-7000-8000-0000000a22a4',
+    'partner_is_pkp', true, 'platform_is_pkp', true, 'partner_tax_treatment', 'taxable',
+    'platform_tax_treatment', 'taxable', 'tax_rate_id', '00000000-0000-7000-8000-0000000a2285', 'tax_rate_bp', 1100,
+    'partner_tax_base_idr', 2500000, 'platform_tax_base_idr', 250000, 'partner_tax_idr', 275000,
+    'platform_tax_idr', 27500) || p_ubah)
+$f$;
+
+-- BEFORE trigger berjalan sebelum CHECK dan FK, jadi penyimpangan dari harga terkunci ditolak trigger lebih dulu.
+SELECT pg_temp.uji_tolak(format('A20 NEG kunci pajak: %s', v.label), 'rs_api',
+         format('INSERT INTO app.corporate_order_tax_lock SELECT (pg_temp.a20_tax(%L::jsonb)).*', v.ubah), v.state, v.pola)
+  FROM (VALUES
+    ('dasar klinik bukan harga klinik x ditagih', '{"partner_tax_base_idr": 2500001}', '23514', 'ck_co_tax_lock_matches_price_lock'),
+    ('dasar Ruang Sehat bukan margin x ditagih', '{"platform_tax_base_idr": 250001}', '23514', 'ck_co_tax_lock_matches_price_lock'),
+    ('PPN klinik berbeda dari harga terkunci', '{"partner_tax_idr": 275001}', '23514', 'ck_co_tax_lock_matches_price_lock'),
+    ('PPN Ruang Sehat berbeda dari harga terkunci', '{"platform_tax_idr": 27499}', '23514', 'ck_co_tax_lock_matches_price_lock'),
+    ('tarif berbeda dari harga terkunci', '{"tax_rate_bp": 1200, "partner_tax_idr": 300000, "platform_tax_idr": 30000}', '23514', 'ck_co_tax_lock_matches_price_lock'),
+    ('perlakuan klinik berbeda dari jenis layanan', '{"partner_tax_treatment": "exempt", "partner_tax_base_idr": 0, "partner_tax_idr": 0}', '23514', 'ck_co_tax_lock_matches_price_lock'),
+    ('klinik bukan PKP padahal harga terkunci memungut PPN klinik', '{"partner_is_pkp": false, "partner_tax_base_idr": 0, "partner_tax_idr": 0}', '23514', 'ck_co_tax_lock_matches_price_lock'),
+    ('rekanan berbeda dari harga terkunci', '{"partner_id": "00000000-0000-7000-8000-0000000a2222", "partner_tax_profile_id": "00000000-0000-7000-8000-0000000a22a2"}', '23514', 'ck_co_tax_lock_matches_price_lock'),
+    ('pesanan tanpa harga terkunci', '{"corporate_order_id": "00000000-0000-7000-8000-0000000a22ff"}', '23514', 'ck_co_tax_lock_matches_price_lock'),
+    ('profil pajak rekanan lain (salinan PKP berbeda)', '{"partner_tax_profile_id": "00000000-0000-7000-8000-0000000a22a2"}', '23514', 'ck_co_tax_lock_effective_settings'),
+    ('perlakuan biaya layanan pembayaran dipakai sebagai biaya platform', '{"platform_fee_tax_treatment_id": "00000000-0000-7000-8000-0000000a22a5"}', '23514', 'ck_co_tax_lock_effective_settings')
+  ) v(label, ubah, state, pola);
+-- CHECK dan FK sebagai lapis kedua: trigger pencocok dimatikan di sub-transaksi pemilik (dibatalkan uji_tolak).
+SELECT pg_temp.uji_tolak(format('A20 NEG kunci pajak (tanpa trigger): %s', v.label), 'rs_migration',
+         format('ALTER TABLE app.corporate_order_tax_lock DISABLE TRIGGER tg_co_tax_lock_matches_price_lock; '
+                || 'INSERT INTO app.corporate_order_tax_lock SELECT (pg_temp.a20_tax(%L::jsonb)).*', v.ubah), v.state, v.pola)
+  FROM (VALUES
+    ('PPN klinik tidak dibulatkan dari dasar x tarif', '{"partner_tax_idr": 275001}', '23514', 'ck_co_tax_lock_partner_tax'),
+    ('PPN Ruang Sehat tidak dibulatkan dari dasar x tarif', '{"platform_tax_idr": 27499}', '23514', 'ck_co_tax_lock_platform_tax'),
+    ('klinik bukan PKP dengan dasar PPN', '{"partner_is_pkp": false}', '23514', 'ck_co_tax_lock_partner_base'),
+    ('biaya platform bebas PPN dengan dasar PPN', '{"platform_tax_treatment": "exempt"}', '23514', 'ck_co_tax_lock_platform_base'),
+    ('perlakuan di luar daftar', '{"partner_tax_treatment": "zero", "partner_tax_base_idr": 0, "partner_tax_idr": 0}', '23514', 'ck_co_tax_lock_partner_tax_treatment'),
+    ('tarif di atas 100%', '{"tax_rate_bp": 10001, "partner_tax_base_idr": 0, "platform_tax_base_idr": 0, "partner_tax_idr": 0, "platform_tax_idr": 0}', '23514', 'ck_co_tax_lock_tax_rate_bp'),
+    ('profil pajak milik rekanan lain (FK komposit)', '{"partner_tax_profile_id": "00000000-0000-7000-8000-0000000a22a2"}', '23503', 'fk_co_tax_lock_partner_tax_profile_id_partner_id'),
+    ('pesanan tanpa harga terkunci', '{"corporate_order_id": "00000000-0000-7000-8000-0000000a22ff"}', '23503', 'fk_co_tax_lock_corporate_order_id')
+  ) v(label, ubah, state, pola);
+SELECT pg_temp.uji_tolak('A20 NEG kunci pajak: salinan PKP Ruang Sehat berbeda dari profil yang dirujuk', 'rs_api',
+  $q$INSERT INTO app.platform_tax_profile (id, is_pkp, npwp, effective_from) VALUES ('00000000-0000-7000-8000-0000000a22a6', true, '0000000000000003', now() + interval '1 day');
+     INSERT INTO app.corporate_order_tax_lock SELECT (pg_temp.a20_tax('{"platform_tax_profile_id": "00000000-0000-7000-8000-0000000a22a6"}'::jsonb)).*$q$,
+  '23514', 'ck_co_tax_lock_effective_settings');
+SELECT pg_temp.uji_tolak('A20 NEG kunci pajak klinik bukan PKP atas harga terkunci yang memungut PPN (pesanan a2262 bebas)', 'rs_api',
+  $q$INSERT INTO app.corporate_order_tax_lock SELECT (pg_temp.a20_tax('{"id": "00000000-0000-7000-8000-0000000a22b2", "corporate_order_id": "00000000-0000-7000-8000-0000000a2262", "partner_tax_base_idr": 0, "platform_tax_base_idr": 0, "partner_tax_idr": 0, "platform_tax_idr": 0}'::jsonb)).*$q$,
+  '23514', 'ck_co_tax_lock_matches_price_lock');
+SELECT pg_temp.uji_boleh('A20 rs_api mengunci pajak per pihak sama dengan harga terkunci (CR-057, US-1926 AC2)', 'rs_api',
+  'INSERT INTO app.corporate_order_tax_lock SELECT (pg_temp.a20_tax(''{}''::jsonb)).*', 1);
+SELECT pg_temp.uji_tolak('A20 NEG kunci pajak kedua untuk pesanan yang sama', 'rs_api',
+  $q$INSERT INTO app.corporate_order_tax_lock SELECT (pg_temp.a20_tax('{"id": "00000000-0000-7000-8000-0000000a22b3"}'::jsonb)).*$q$,
+  '23505', 'uq_co_tax_lock_corporate_order_id');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE kunci pajak (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_order_tax_lock SET partner_tax_idr = 0', '42501', 'permission denied for table corporate_order_tax_lock');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik UPDATE kunci pajak ditolak trigger', 'rs_migration',
+  'UPDATE app.corporate_order_tax_lock SET created_by = NULL', '42501', '^immutable_violation: UPDATE on app\.corporate_order_tax_lock rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca kunci pajak', 'rs_privacy_worker_login',
+  'SELECT id FROM app.corporate_order_tax_lock', '42501', 'permission denied for table corporate_order_tax_lock');
+SELECT pg_temp.uji_tolak('A20 NEG harga terkunci tanpa kunci pajak ditolak saat diperiksa (constraint trigger tertunda)', 'rs_api',
+  'SET CONSTRAINTS app.tg_co_price_lock_requires_tax_lock IMMEDIATE', '23514', 'ck_co_price_lock_tax_lock_required');
+SET CONSTRAINTS app.tg_co_price_lock_requires_tax_lock DEFERRED;
+-- Harga terkunci bebas PPN a2293 (pesanan a2262) diberi kunci pajak fixture (trigger pencocok dimatikan sesaat oleh
+-- pemilik) supaya event tertunda tuntas dan test TRUNCATE di bawah tidak terhalang "pending trigger events".
+SET LOCAL ROLE rs_migration;
+ALTER TABLE app.corporate_order_tax_lock DISABLE TRIGGER tg_co_tax_lock_matches_price_lock;
+INSERT INTO app.corporate_order_tax_lock SELECT (pg_temp.a20_tax('{"id": "00000000-0000-7000-8000-0000000a22b2", "corporate_order_id": "00000000-0000-7000-8000-0000000a2262", "partner_is_pkp": false, "platform_is_pkp": false, "partner_tax_base_idr": 0, "platform_tax_base_idr": 0, "partner_tax_idr": 0, "platform_tax_idr": 0}'::jsonb)).*;
+ALTER TABLE app.corporate_order_tax_lock ENABLE TRIGGER tg_co_tax_lock_matches_price_lock;
+RESET ROLE;
+SELECT pg_temp.uji_boleh('A20 setiap harga terkunci punya kunci pajak (constraint trigger diperiksa sekarang)', 'rs_api',
+  'SET CONSTRAINTS app.tg_co_price_lock_requires_tax_lock IMMEDIATE');
+SET CONSTRAINTS app.tg_co_price_lock_requires_tax_lock DEFERRED;
 SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE harga terkunci (Transaksi, ADR-004)', 'rs_api',
   'UPDATE app.corporate_order_price_lock SET total_idr = 1', '42501', 'permission denied for table corporate_order_price_lock');
 SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE harga terkunci (Transaksi, ADR-004)', 'rs_api',
@@ -1422,6 +1513,8 @@ BEGIN
      OR EXISTS (SELECT 1 FROM app.corporate_order) OR EXISTS (SELECT 1 FROM app.corporate_order_status_event)
      OR EXISTS (SELECT 1 FROM app.corporate_order_state) OR EXISTS (SELECT 1 FROM app.corporate_order_price_lock)
      OR EXISTS (SELECT 1 FROM app.tax_rate) OR EXISTS (SELECT 1 FROM app.margin_rule)
+     OR EXISTS (SELECT 1 FROM app.corporate_order_tax_lock) OR EXISTS (SELECT 1 FROM app.partner_tax_profile)
+     OR EXISTS (SELECT 1 FROM app.platform_tax_profile) OR EXISTS (SELECT 1 FROM app.corporate_fee_tax_treatment)
      OR EXISTS (SELECT 1 FROM app.partner_service_price) OR EXISTS (SELECT 1 FROM app.corporate_client)
      OR EXISTS (SELECT 1 FROM app.partner) OR EXISTS (SELECT 1 FROM app.account) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 CR-047 Paket 2-5a: data uji tersisa';
@@ -1494,19 +1587,37 @@ SELECT pg_temp.uji_nol('A20 harga terkunci: CHECK lengkap (nama, margin, harga, 
           FROM (VALUES ('ck_co_price_lock_service_name'), ('ck_co_price_lock_partner_name'), ('ck_co_price_lock_margin_type_value'),
                        ('ck_co_price_lock_partner_unit_price'), ('ck_co_price_lock_unit_margin'), ('ck_co_price_lock_unit_price'),
                        ('ck_co_price_lock_participants'), ('ck_co_price_lock_subtotal'), ('ck_co_price_lock_tax_treatment'),
-                       ('ck_co_price_lock_tax_rate_bp'), ('ck_co_price_lock_tax_base'), ('ck_co_price_lock_tax'),
-                       ('ck_co_price_lock_partner_tax'), ('ck_co_price_lock_tax_split'), ('ck_co_price_lock_total'),
+                       ('ck_co_price_lock_tax_rate_bp'), ('ck_co_price_lock_tax_base'),
+                       ('ck_co_price_lock_tax_split'), ('ck_co_price_lock_total'),
                        ('ck_co_price_lock_margin_source')) v(n)
           LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = 'app.corporate_order_price_lock'::regclass AND k.contype = 'c'
          WHERE k.oid IS NULL
         UNION ALL
         SELECT format('jumlah CHECK: %s', count(*)) FROM pg_constraint
          WHERE conrelid = 'app.corporate_order_price_lock'::regclass AND contype = 'c'
-        HAVING count(*) <> 16));
+        HAVING count(*) <> 14
+        UNION ALL
+        -- CR-057: dasar PPN dibatasi subtotal; ck_co_price_lock_tax dan ck_co_price_lock_partner_tax (model lama) diganti
+        -- kunci pajak per pihak (corporate_order_tax_lock).
+        SELECT format('ck_co_price_lock_tax_base: %s', coalesce(pg_get_constraintdef(k.oid), '<tidak ada>'))
+          FROM (SELECT 1) d LEFT JOIN pg_constraint k
+            ON k.conname = 'ck_co_price_lock_tax_base' AND k.conrelid = 'app.corporate_order_price_lock'::regclass
+         WHERE pg_get_constraintdef(k.oid) IS DISTINCT FROM 'CHECK (((tax_base_idr >= 0) AND (tax_base_idr <= subtotal_idr)))'
+            OR NOT k.convalidated));
 SELECT pg_temp.uji_nol('A20 harga terkunci: trigger penolak UPDATE/DELETE dan TRUNCATE (Transaksi)',
   ARRAY(SELECT format('trigger: %s', coalesce(string_agg(tgname::text, ',' ORDER BY tgname), '<kosong>'))
           FROM pg_trigger WHERE tgrelid = 'app.corporate_order_price_lock'::regclass AND NOT tgisinternal
-        HAVING string_agg(tgname::text, ',' ORDER BY tgname) IS DISTINCT FROM 'tg_co_price_lock_reject_truncate,tg_co_price_lock_reject_ud'));
+        HAVING string_agg(tgname::text, ',' ORDER BY tgname) IS DISTINCT FROM 'tg_co_price_lock_reject_truncate,tg_co_price_lock_reject_ud,tg_co_price_lock_requires_tax_lock'));
+SELECT pg_temp.uji_nol('A20 harga terkunci: kunci pajak wajib = constraint trigger AFTER INSERT DEFERRABLE INITIALLY DEFERRED (CR-057)',
+  ARRAY(SELECT format('%s: deferrable=%s deferred=%s fn=%s', g.tgname, g.tgdeferrable, g.tginitdeferred, g.tgfoid::regproc)
+          FROM pg_trigger g
+         WHERE g.tgrelid = 'app.corporate_order_price_lock'::regclass AND g.tgname = 'tg_co_price_lock_requires_tax_lock'
+           AND NOT (g.tgdeferrable AND g.tginitdeferred AND g.tgconstraint <> 0 AND g.tgtype = 5
+                    AND g.tgfoid = 'app.fn_co_price_lock_requires_tax_lock'::regproc)
+        UNION ALL
+        SELECT 'tg_co_price_lock_requires_tax_lock: <tidak ada>'
+         WHERE NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'app.corporate_order_price_lock'::regclass
+                             AND tgname = 'tg_co_price_lock_requires_tax_lock')));
 
 -- 6. CR-047 Paket 5a (migrasi 20261206810000): struktur invoice B2B (DD A20, ADR-029 butir 1). Perilaku diuji di blok
 -- transaksi bagian 4-5 di atas.

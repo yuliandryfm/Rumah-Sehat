@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT approval_status FROM app.partner_bank_account WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "approval_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "approval_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ead4f6ec870bcbf19ec738584c31468cc0c372f5d8c92c4617d8548d87c4cae8"
+}

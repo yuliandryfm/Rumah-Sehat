@@ -13,8 +13,8 @@ use time::OffsetDateTime;
 pub use super::domain::{PackageKind, TaxTreatment};
 pub use super::error::CatalogError;
 pub use super::pricing::{
-    CorporateQuote, CorporateQuoteError, EffectiveTaxRate, MarginSource, MarginTerms, PpnSplit,
-    QuoteRejection, TaxRateError,
+    CorporateQuote, CorporateQuoteError, EffectiveTaxRate, FeeTreatmentTerms, MarginSource,
+    MarginTerms, PartyTax, PpnSplit, QuoteRejection, TaxProfileTerms, TaxRateError,
 };
 
 /// Nama paket dan rekanan satu pilihan layanan (`partner_service_offer`) untuk tampilan pesanan korporat (CR-047
@@ -56,12 +56,13 @@ pub async fn effective_tax_rate(
 }
 
 /// Ringkasan harga pesanan korporat untuk butir katalog `offer_id` dan `participants` peserta (US-1906 AC1,
-/// KEPUTUSAN-736/737): dasar = maks(jumlah, minimal) × harga per peserta; PPN per total pesanan, setengah ke atas,
-/// bagian mitra dibulatkan sendiri (KEPUTUSAN-675/676). Satu pernyataan SQL pada `conn` (boleh di dalam transaksi
+/// KEPUTUSAN-736/737): dasar = maks(jumlah, minimal) × harga per peserta; PPN per pihak (klinik atas harga klinik,
+/// Ruang Sehat atas margin, sesuai status PKP dan perlakuan yang berlaku; CR-057, ADR-036 butir 4), masing-masing
+/// setengah ke atas (KEPUTUSAN-676). Satu pernyataan SQL pada `conn` (boleh di dalam transaksi
 /// pemanggil), instan `at` dari `statement_timestamp()` database, tidak pernah dari masukan.
 ///
 /// Galat: butir tidak tersedia = [`CorporateQuoteError::NotAvailable`]; jumlah tidak sah, melebihi maksimal, layanan
-/// belum ditandai PPN, atau tarif belum diatur = [`CorporateQuoteError::Rejected`]; database/data rusak =
+/// belum ditandai PPN, tarif belum diatur, atau pengaturan pajak pihak belum lengkap = [`CorporateQuoteError::Rejected`]; database/data rusak =
 /// [`CorporateQuoteError::Catalog`]. Tidak menulis apa pun.
 pub async fn corporate_quote(
     conn: &mut PgConnection,
