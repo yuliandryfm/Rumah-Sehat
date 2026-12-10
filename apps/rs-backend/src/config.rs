@@ -109,6 +109,75 @@ pub struct ApiConfig {
     /// pemilik sehingga tanpa nilai bawaan: tidak diisi = kirim ulang HR `503` dan pengiriman mati. Nilai tidak sah =
     /// start gagal tanpa mencetak nilai.
     pub corporate_invitations: InvitationSettings,
+    /// Rute notifikasi DOKU (CR-057 Paket 2A, ADR-033, TD-126). Lihat [`DokuNotificationSettings`]; tidak diisi = rute
+    /// tidak aktif (`404` `3001`). Di `DEPLOY_ENV=production` diisi = start gagal sampai uji sandbox DOKU (TD-125) dan
+    /// gerbang G-25 terpenuhi.
+    pub payment_notifications: Option<DokuNotificationSettings>,
+}
+
+/// Konfigurasi rute notifikasi DOKU (ADR-033). Client-Id dan Secret Key hanya dari OpenBao KV v2 (field `client_id` dan
+/// `secret_key`, butir 1), dibaca saat start; gagal membaca = start gagal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DokuNotificationSettings {
+    /// `DOKU_NOTIFICATION_KV_MOUNT` (bawaan `secret`).
+    pub kv_mount: String,
+    /// `DOKU_NOTIFICATION_KV_PATH`: path KV pasangan Client-Id dan Secret Key (sandbox dan production terpisah). Tidak
+    /// diisi = rute tidak aktif.
+    pub kv_path: String,
+    /// `DOKU_NOTIFICATION_PATH` (bawaan path rute): path Notification URL yang didaftarkan di DOKU, komponen
+    /// `Request-Target` tanda tangan (butir 2). Berbeda dari path rute hanya bila proxy menambah awalan.
+    pub notification_path: String,
+    /// `DOKU_NOTIFICATION_RATE_PER_SOURCE_PER_MINUTE` (bawaan 120) dan `DOKU_NOTIFICATION_RATE_GLOBAL_PER_MINUTE`
+    /// (bawaan 1200); volume DOKU `[TIDAK DIKETAHUI]` (butir 4).
+    pub rate: RateBudget,
+    /// `DOKU_NOTIFICATION_MAX_CONCURRENCY` (bawaan 32, 1..=1024).
+    pub max_concurrency: usize,
+}
+
+/// Konfigurasi rute notifikasi DOKU; `None` bila `DOKU_NOTIFICATION_KV_PATH` tidak diisi.
+fn load_doku_notifications(
+    env: &EnvSource,
+    deploy_env: DeployEnv,
+) -> Result<Option<DokuNotificationSettings>, ConfigError> {
+    use crate::modules::payment::api::{
+        DEFAULT_NOTIFICATION_CONCURRENCY, DEFAULT_NOTIFICATION_RATE, DOKU_NOTIFICATION_ROUTE,
+    };
+    const PATH: &str = "DOKU_NOTIFICATION_KV_PATH";
+    const CONCURRENCY: &str = "DOKU_NOTIFICATION_MAX_CONCURRENCY";
+    const SIGNED_PATH: &str = "DOKU_NOTIFICATION_PATH";
+    let Some(kv_path) = optional_text(env, PATH)? else {
+        return Ok(None);
+    };
+    // TD-125 (uji sandbox DOKU) dan G-25 belum terpenuhi: production tidak boleh menerima notifikasi pembayaran.
+    if deploy_env == DeployEnv::Production {
+        return Err(ConfigError::invalid(PATH));
+    }
+    let max_concurrency: usize = env.optional_or(CONCURRENCY, DEFAULT_NOTIFICATION_CONCURRENCY)?;
+    if !(1..=1_024).contains(&max_concurrency) {
+        return Err(ConfigError::invalid(CONCURRENCY));
+    }
+    let notification_path: String =
+        env.optional_or(SIGNED_PATH, DOKU_NOTIFICATION_ROUTE.to_string())?;
+    if !notification_path.ends_with(DOKU_NOTIFICATION_ROUTE) {
+        return Err(ConfigError::invalid(SIGNED_PATH));
+    }
+    let rate = RateBudget {
+        per_source: env.optional_or(
+            "DOKU_NOTIFICATION_RATE_PER_SOURCE_PER_MINUTE",
+            DEFAULT_NOTIFICATION_RATE.per_source,
+        )?,
+        global: env.optional_or(
+            "DOKU_NOTIFICATION_RATE_GLOBAL_PER_MINUTE",
+            DEFAULT_NOTIFICATION_RATE.global,
+        )?,
+    };
+    Ok(Some(DokuNotificationSettings {
+        kv_mount: env.optional_or("DOKU_NOTIFICATION_KV_MOUNT", "secret".to_string())?,
+        kv_path,
+        notification_path,
+        rate,
+        max_concurrency,
+    }))
 }
 
 /// Konfigurasi validasi token satu realm. Alamat JWKS dikonfigurasi terpisah dari issuer dan tidak
@@ -275,6 +344,7 @@ impl ApiConfig {
             corporate_recovery_timings: load_recovery_timings(env)?,
             corporate_billing: load_corporate_billing(env, deploy_env)?,
             corporate_invitations: load_invitation_settings(env)?,
+            payment_notifications: load_doku_notifications(env, deploy_env)?,
             audit_reader_database_url: match env.required_secret("API_AUDIT_READER_DATABASE_URL") {
                 Ok(url) => Some(url),
                 Err(e) if e.kind() == ConfigErrorKind::Missing => None,
@@ -1655,6 +1725,59 @@ mod tests {
                 "{shown}"
             );
         }
+    }
+
+    // trace: ADR-033 butir 1, 4; TD-125 (rute notifikasi DOKU mati bawaan, terlarang di production sebelum G-25)
+    #[test]
+    fn doku_notifications_are_off_by_default_bounded_and_forbidden_in_production() {
+        let staging = [
+            ("DEPLOY_ENV", "staging"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+        ];
+        assert_eq!(
+            ApiConfig::load(&api_env(&staging))
+                .unwrap()
+                .payment_notifications,
+            None
+        );
+        let mut on = staging.to_vec();
+        on.push(("DOKU_NOTIFICATION_KV_PATH", "ruang-sehat/doku-sandbox"));
+        let s = ApiConfig::load(&api_env(&on))
+            .unwrap()
+            .payment_notifications
+            .unwrap();
+        assert_eq!(s.kv_mount, "secret");
+        assert_eq!(s.notification_path, "/webhook/doku/payment-notifications");
+        assert_eq!(s.rate.per_source, 120);
+        assert_eq!(s.rate.global, 1_200);
+        assert_eq!(s.max_concurrency, 32);
+        for (name, bad) in [
+            ("DOKU_NOTIFICATION_MAX_CONCURRENCY", "0"),
+            ("DOKU_NOTIFICATION_MAX_CONCURRENCY", "1025"),
+            ("DOKU_NOTIFICATION_PATH", "/lain"),
+        ] {
+            let mut v = on.clone();
+            v.push((name, bad));
+            let e = ApiConfig::load(&api_env(&v)).unwrap_err();
+            assert_eq!((e.kind(), e.name()), (ConfigErrorKind::Invalid, name));
+        }
+        let prod = [
+            ("DEPLOY_ENV", "production"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+            ("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"),
+            ("DOKU_NOTIFICATION_KV_PATH", "ruang-sehat/doku"),
+        ];
+        let e = ApiConfig::load(&api_env(&prod)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "DOKU_NOTIFICATION_KV_PATH")
+        );
     }
 
     // trace: KEPUTUSAN-567, KEPUTUSAN-568 (penerusan rekanan mati bawaan dan terlarang di production; batas tiket)

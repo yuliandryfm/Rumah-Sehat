@@ -8,9 +8,12 @@
 //! - [`PaymentGateway`]: buat pembayaran, batalkan instruksi, dan tanya status (US-802 AC1, AC4). Refund
 //!   (US-806) dan laporan pembagian/penyelesaian (US-803, US-811) ditambahkan di task masing-masing.
 //!
-//! Slice 1 US-802 hanya membangun kontrak dan verifikasi notifikasi DOKU; implementasi [`PaymentGateway`]
-//! untuk DOKU Checkout dibangun di slice 3 (TD-126). Test memakai tiruan yang mengimplementasikan trait ini.
+//! Slice 1 US-802 membangun kontrak dan verifikasi notifikasi DOKU. CR-057 Paket 2 (TD-127) menambah satu
+//! metode terpilih, masa berlaku dalam menit, dan pembagian dana `FIX` di [`CreatePayment`], jawaban cek status
+//! yang tervalidasi ([`GatewayStatusReport`]), dan implementasi DOKU Checkout (`doku_checkout.rs`). Test memakai
+//! tiruan yang mengimplementasikan trait ini.
 
+use super::reference::GatewayOrderRef;
 use foundation::{Idr, Sensitive, Uuid};
 use serde_json::{Map, Value as Json};
 use std::fmt;
@@ -173,28 +176,170 @@ pub trait NotificationVerifier: Send + Sync {
     ) -> Result<VerifiedNotification, NotificationRejection>;
 }
 
-/// Permintaan pembuatan pembayaran (ADR-015 butir 2). Instruksi pembagian dana (US-803) ditambahkan di task
-/// US-803.
+/// Kode metode pembayaran penyedia (`payment_method_fee.method_code`, DD A6.4 "kode metode dari penyedia"),
+/// dikirim sebagai satu-satunya isi `payment.payment_method_types` DOKU `[SRC-1947]` (ADR-036 butir 6). Bentuk
+/// `[A-Z0-9_]{1,64}` (contoh resmi `QRIS`, `CREDIT_CARD`, `VIRTUAL_ACCOUNT_BCA` `[SRC-1947]`); daftar kode yang
+/// aktif untuk merchant Ruang Sehat `[TIDAK DIKETAHUI]` (PT-36), jadi tidak dikunci ke daftar tetap.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CreatePayment {
-    /// ID percobaan pembayaran (`payment_attempt.id`).
-    pub attempt_id: Uuid,
-    /// Kunci idempotensi yang sudah tercatat **sebelum** penyedia dipanggil (ADR-015 butir 5).
-    pub idempotency_key: Uuid,
-    /// Referensi pembayaran yang dikirim ke penyedia dan kembali di notifikasi.
-    pub payment_ref: String,
-    /// Nominal = total ringkasan harga terkunci (US-802 AC1).
-    pub amount: Idr,
-    /// Kode metode pembayaran terpilih (`payment_method_fee.method_code`).
-    pub method_code: String,
-    /// Batas PB-07 terkunci.
-    pub expires_at: OffsetDateTime,
+pub struct PaymentMethodCode(String);
+
+impl PaymentMethodCode {
+    /// Memvalidasi kode metode.
+    pub fn parse(raw: &str) -> Result<Self, InvalidPaymentRequest> {
+        let ok = !raw.is_empty()
+            && raw.len() <= 64
+            && raw
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        if ok {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err(InvalidPaymentRequest::MethodCode)
+        }
+    }
+
+    /// Teks kode.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
-/// Arah ke pasien setelah pembayaran dibuat (US-802 AC1).
+/// Masa berlaku instruksi dalam menit (`payment.payment_due_date`, bawaan DOKU 60 menit, isian maks. 6 digit
+/// `[SRC-1947]`). Batas maksimum per metode `[TIDAK DIKETAHUI]` (PT-36, PB-26): adaptor membatasinya lagi dengan
+/// nilai konfigurasi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DueMinutes(u32);
+
+/// Batas isian `payment_due_date` (6 digit) `[SRC-1947]`.
+pub const MAX_DUE_MINUTES_FIELD: u32 = 999_999;
+
+impl DueMinutes {
+    /// 1..=999999 menit.
+    pub fn new(minutes: u32) -> Result<Self, InvalidPaymentRequest> {
+        if (1..=MAX_DUE_MINUTES_FIELD).contains(&minutes) {
+            Ok(Self(minutes))
+        } else {
+            Err(InvalidPaymentRequest::DueMinutes)
+        }
+    }
+
+    /// Nilai menit.
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// Satu baris pembagian dana bertipe `FIX` (`additional_info.settlement[]`, `[SRC-1946]`; ADR-036 butir 1:
+/// satu baris bagian klinik). `PERCENTAGE` tidak dipakai Ruang Sehat (KEPUTUSAN-1625).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettlementInstruction {
+    /// `bank_account_settlement_id` dari DOKU Back Office (rekening Verified, `[SRC-1946]`). Bentuk resmi
+    /// `[TIDAK DIKETAHUI]`; sampel `SBA-0001-123123123`, jadi divalidasi longgar `[A-Za-z0-9_-]{1,64}`.
+    bank_account_settlement_id: String,
+    /// Nominal tetap Rupiah (> 0).
+    value: Idr,
+}
+
+impl SettlementInstruction {
+    /// Memvalidasi satu baris.
+    pub fn fix(
+        bank_account_settlement_id: &str,
+        value: Idr,
+    ) -> Result<Self, InvalidPaymentRequest> {
+        let id_ok = !bank_account_settlement_id.is_empty()
+            && bank_account_settlement_id.len() <= 64
+            && bank_account_settlement_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !id_ok {
+            return Err(InvalidPaymentRequest::SettlementAccount);
+        }
+        if value.get() <= 0 {
+            return Err(InvalidPaymentRequest::SettlementValue);
+        }
+        Ok(Self {
+            bank_account_settlement_id: bank_account_settlement_id.to_owned(),
+            value,
+        })
+    }
+
+    /// ID rekening settlement DOKU.
+    pub fn bank_account_settlement_id(&self) -> &str {
+        &self.bank_account_settlement_id
+    }
+
+    /// Nominal tetap.
+    pub const fn value(&self) -> Idr {
+        self.value
+    }
+}
+
+/// Permintaan pembayaran tidak sah sebelum penyedia dipanggil (tanpa nilai).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidPaymentRequest {
+    /// Nominal ≤ 0 atau lebih dari 12 digit (`order.amount` maks. 12 `[SRC-1124]`).
+    Amount,
+    /// Kode metode tidak sah.
+    MethodCode,
+    /// Masa berlaku di luar batas.
+    DueMinutes,
+    /// ID rekening settlement tidak sah.
+    SettlementAccount,
+    /// Nominal baris pembagian ≤ 0.
+    SettlementValue,
+    /// Jumlah baris pembagian melebihi batas, atau total pembagian tidak lebih kecil dari nominal pembayaran
+    /// (pembagian yang tidak muat tidak dijalankan DOKU dan seluruh dana jatuh ke rekening utama `[SRC-1946]`).
+    SettlementExceeds,
+}
+
+impl InvalidPaymentRequest {
+    /// Kode untuk log.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Amount => "amount",
+            Self::MethodCode => "method_code",
+            Self::DueMinutes => "due_minutes",
+            Self::SettlementAccount => "settlement_account",
+            Self::SettlementValue => "settlement_value",
+            Self::SettlementExceeds => "settlement_exceeds",
+        }
+    }
+}
+
+impl fmt::Display for InvalidPaymentRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Nominal maksimum `order.amount` (12 digit, `[SRC-1124]`).
+pub const MAX_ORDER_AMOUNT_IDR: i64 = 999_999_999_999;
+
+/// Permintaan pembuatan pembayaran (ADR-015 butir 2, ADR-036 butir 6). Nominal, metode, dan pembagian dana
+/// dibentuk server dari data terkunci; pemanggil (Paket 3) menyimpan percobaan bersama `idempotency_key`
+/// **sebelum** penyedia dipanggil.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatePayment {
+    /// ID percobaan pembayaran.
+    pub attempt_id: Uuid,
+    /// Kunci idempotensi yang sudah tercatat; dikirim sebagai `Request-Id` `[SRC-1125]`.
+    pub idempotency_key: Uuid,
+    /// Referensi pembayaran (`order.invoice_number`), juga kunci cek status.
+    pub payment_ref: GatewayOrderRef,
+    /// Nominal yang dibayar (> 0, maks. 12 digit).
+    pub amount: Idr,
+    /// Satu metode terpilih (`payment_method_types`).
+    pub method: PaymentMethodCode,
+    /// Masa berlaku instruksi dalam menit.
+    pub due_minutes: DueMinutes,
+    /// Pembagian dana `FIX`; kosong = tanpa `additional_info.settlement` (pembayaran pasien sebelum US-803).
+    pub settlement: Vec<SettlementInstruction>,
+}
+
+/// Arah ke pembayar setelah pembayaran dibuat (US-802 AC1, US-1921).
 #[derive(Clone)]
 pub enum PaymentInstruction {
-    /// Halaman pembayaran penyedia.
+    /// Halaman pembayaran penyedia (`response.payment.url` DOKU). Tidak pernah masuk log (ADR-036 butir 12).
     RedirectUrl(Sensitive<String>),
 }
 
@@ -209,32 +354,71 @@ impl fmt::Debug for PaymentInstruction {
 /// Hasil pembuatan pembayaran di penyedia.
 #[derive(Debug, Clone)]
 pub struct CreatedPayment {
-    /// Referensi penyedia (`payment_attempt_gateway_ref.gateway_payment_ref`).
-    pub gateway_payment_ref: String,
-    /// Instruksi untuk pasien.
+    /// Referensi sesi dari penyedia (DOKU: `response.payment.token_id`), untuk
+    /// `b2b_payment_attempt_gateway_ref.gateway_session_ref`.
+    pub gateway_session_ref: String,
+    /// Instruksi untuk pembayar.
     pub instruction: PaymentInstruction,
+    /// Batas halaman pembayaran menurut penyedia (DOKU: `response.payment.expired_date`), bila terbaca.
+    pub expires_at: Option<OffsetDateTime>,
+    /// `true` bila penyedia menjawab permintaan ulang dengan `Request-Id` yang sama (DOKU: 409 dengan respons
+    /// yang sama `[SRC-1125]`): bukan instruksi kedua.
+    pub replayed: bool,
 }
 
-/// Status pembayaran menurut penyedia (tanya status; rekonsiliasi US-811).
+/// Status pembayaran menurut penyedia (cek status ADR-033 butir 10; rekonsiliasi US-811, US-1924).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GatewayPaymentStatus {
     /// Belum dibayar.
     Pending,
     /// Dibayar.
-    Paid(Idr),
+    Paid,
     /// Gagal.
     Failed,
     /// Kedaluwarsa di penyedia.
     Expired,
     /// Dibatalkan.
     Cancelled,
-    /// Tidak dikenali adaptor (gagal-tertutup: tidak pernah dianggap dibayar).
+    /// Dana dikembalikan (TD-127 G1: varian sendiri, tidak pernah dianggap dibayar).
+    Refunded,
+    /// Tidak dikenali adaptor (gagal-tertutup: tidak pernah dianggap dibayar dan tidak final).
     Unknown,
+}
+
+impl GatewayPaymentStatus {
+    /// Kode untuk log.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Paid => "paid",
+            Self::Failed => "failed",
+            Self::Expired => "expired",
+            Self::Cancelled => "cancelled",
+            Self::Refunded => "refunded",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Jawaban cek status penyedia yang sudah divalidasi adaptor: referensinya sama dengan yang ditanyakan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayStatusReport {
+    /// Referensi yang ditanyakan (sudah dipastikan sama dengan `order.invoice_number` jawaban).
+    pub payment_ref: GatewayOrderRef,
+    /// Status.
+    pub status: GatewayPaymentStatus,
+    /// Nominal menurut penyedia, bila ada dan terbaca utuh.
+    pub amount: Option<Idr>,
+    /// Kandidat ID transaksi penyedia (DOKU: `transaction.original_request_id`). Field DOKU yang unik per
+    /// transaksi `[TIDAK DIKETAHUI]` (TD-125d): tidak dipakai sebagai kunci keunikan dana sampai dikonfirmasi.
+    pub transaction_ref: Option<String>,
 }
 
 /// Galat panggilan ke penyedia. Teks statis; tidak membawa isi respons penyedia.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GatewayError {
+    /// Permintaan tidak sah sebelum dikirim (penyedia tidak dipanggil).
+    InvalidRequest(InvalidPaymentRequest),
     /// Batas waktu habis (KU-08).
     Timeout,
     /// Penyedia tidak dapat dihubungi atau menjawab 5xx.
@@ -248,21 +432,34 @@ pub enum GatewayError {
     Unsupported,
 }
 
-impl fmt::Display for GatewayError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl GatewayError {
+    /// Kode untuk log dan `job.last_error` (snake_case, tanpa nilai).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidRequest(_) => "gateway_invalid_request",
             Self::Timeout => "gateway_timeout",
             Self::Unavailable => "gateway_unavailable",
             Self::Rejected => "gateway_rejected",
             Self::InvalidResponse => "gateway_invalid_response",
             Self::Unsupported => "gateway_unsupported",
-        })
+        }
     }
 }
 
-/// Adaptor penyedia lengkap (ADR-015 butir 2). Setiap panggilan wajib berbatas waktu eksplisit
+impl fmt::Display for GatewayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Adaptor pembayaran penyedia (ADR-015 butir 2). Setiap panggilan wajib berbatas waktu eksplisit
 /// (coding-standards §5.6) dan tidak boleh dipanggil saat transaksi database terbuka (KEPUTUSAN-125).
-pub trait PaymentGateway: NotificationVerifier {
+/// Verifikasi notifikasi terpisah ([`NotificationVerifier`]) karena rute notifikasi dan job memakai bagian
+/// yang berbeda (CR-057 Paket 2).
+pub trait PaymentGateway: Send + Sync {
+    /// Kode penyedia, misalnya `doku`.
+    fn provider(&self) -> &'static str;
+
     /// Membuat pembayaran. Pemanggilan ulang dengan `idempotency_key` yang sama tidak membuat instruksi
     /// kedua di penyedia.
     fn create_payment<'a>(
@@ -272,13 +469,13 @@ pub trait PaymentGateway: NotificationVerifier {
 
     /// Membatalkan instruksi pembayaran (US-802 AC4); [`GatewayError::Unsupported`] bila penyedia tidak
     /// mendukung.
-    fn cancel_payment<'a>(&'a self, gateway_payment_ref: &'a str) -> GatewayFuture<'a, ()>;
+    fn cancel_payment<'a>(&'a self, payment_ref: &'a GatewayOrderRef) -> GatewayFuture<'a, ()>;
 
-    /// Menanyakan status pembayaran.
+    /// Menanyakan status pembayaran (ADR-033 butir 10).
     fn payment_status<'a>(
         &'a self,
-        gateway_payment_ref: &'a str,
-    ) -> GatewayFuture<'a, GatewayPaymentStatus>;
+        payment_ref: &'a GatewayOrderRef,
+    ) -> GatewayFuture<'a, GatewayStatusReport>;
 }
 
 #[cfg(test)]

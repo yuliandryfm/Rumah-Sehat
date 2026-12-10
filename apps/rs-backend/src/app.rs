@@ -13,13 +13,17 @@ use crate::modules::corporate::api::CorporateRecoveryServices;
 use crate::modules::corporate::api::{CorporateBilling, CorporateInvitations};
 use crate::modules::identity;
 use crate::modules::identity::api::{AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard};
+use crate::modules::payment;
+use crate::modules::payment::api::PaymentNotificationServices;
 use crate::modules::platform;
 use crate::modules::platform::api::{FileStorage, ReadinessCheck};
 use crate::modules::privacy;
 use crate::modules::privacy::api::DraftPolicy;
 use crate::modules::profile;
 use crate::modules::profile::api::IdentityServices;
-use crate::openapi::{BackofficeApiDoc, CorporateApiDoc, OpsApiDoc, PatientApiDoc, PublicApiDoc};
+use crate::openapi::{
+    BackofficeApiDoc, CorporateApiDoc, OpsApiDoc, PatientApiDoc, PublicApiDoc, WebhookApiDoc,
+};
 use crate::rate_limit::{RateBudget, RateLimiter};
 use crate::response_guard::response_guard;
 use authn::AuthState;
@@ -107,6 +111,7 @@ pub struct AppState {
     corporate_billing: Arc<CorporateBilling>,
     corporate_invitations: Arc<CorporateInvitations>,
     partner_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
+    payment_notifications: Option<Arc<PaymentNotificationServices>>,
 }
 
 /// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
@@ -141,7 +146,16 @@ impl AppState {
             corporate_billing: Arc::new(CorporateBilling::inactive()),
             corporate_invitations: Arc::new(CorporateInvitations::inactive()),
             partner_settlement_keyring: None,
+            payment_notifications: None,
         }
+    }
+
+    /// Memasang rute notifikasi payment gateway (CR-057 Paket 2A, ADR-033). Tanpa pemasangan (tanpa Secret Key) rute
+    /// menjawab `404` `3001` seperti rute tidak dikenal; tidak ada mode lewati verifikasi.
+    #[must_use]
+    pub fn with_payment_notifications(mut self, services: PaymentNotificationServices) -> Self {
+        self.payment_notifications = Some(Arc::new(services));
+        self
     }
 
     /// Memasang pemulihan akses HR (A32-T13); tanpa pemasangan endpointnya menjawab `503`.
@@ -262,6 +276,10 @@ impl AppState {
         Arc::clone(&self.services.clock)
     }
 
+    pub(crate) fn payment_notifications(&self) -> Option<&PaymentNotificationServices> {
+        self.payment_notifications.as_deref()
+    }
+
     pub(crate) fn corporate_billing(&self) -> &CorporateBilling {
         &self.corporate_billing
     }
@@ -364,6 +382,12 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
         .merge(catalog::corporate_router())
 }
 
+/// Router notifikasi payment gateway (`openapi/webhook.json`, awalan `/webhook/<penyedia>`, KEPUTUSAN-120; ADR-033,
+/// `PublicReason::PaymentGatewayNotification`).
+pub(crate) fn webhook_router() -> PolicyRouter<AppState> {
+    PolicyRouter::with_openapi(WebhookApiDoc::openapi()).merge(payment::webhook_router())
+}
+
 /// Endpoint terdaftar di namespace API korporat `/v1/corporate/` beserta kebijakannya (F1-T100, ADR-028
 /// butir 1). Dipakai harness isolasi `tests/corporate_isolation.rs`, yang gagal bila ada endpoint di sini
 /// tanpa kasus harness (H-18).
@@ -387,7 +411,7 @@ pub fn non_corporate_authenticated_endpoints() -> Vec<EndpointKey> {
         .collect()
 }
 
-/// Semua rute proses `api` (ops, backoffice, pasien, publik), masing-masing dengan kebijakannya.
+/// Semua rute proses `api` (ops, backoffice, pasien, publik, korporat, webhook), masing-masing dengan kebijakannya.
 pub(crate) fn all_routes() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .merge(ops_router())
@@ -395,6 +419,7 @@ pub(crate) fn all_routes() -> PolicyRouter<AppState> {
         .merge(patient_router())
         .merge(public_router())
         .merge(corporate_router())
+        .merge(webhook_router())
 }
 
 /// Memasang [`ClientIp`] untuk field "Sumber" audit (PRD §7.2), E-05 penolakan, dan batas laju per sumber. Dasarnya
@@ -778,6 +803,29 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    // trace: ADR-033, ADR-012 butir 3 (satu rute publik notifikasi payment gateway, ADR-036 butir 7)
+    #[test]
+    fn webhook_router_has_exactly_one_payment_notification_route() {
+        let router = webhook_router();
+        let entries: Vec<_> = router.registry().iter().collect();
+        assert_eq!(entries.len(), 1);
+        for ((method, path), policy) in entries {
+            assert_eq!(method, "POST");
+            assert_eq!(path, "/webhook/doku/payment-notifications");
+            assert_eq!(
+                policy,
+                &Policy::Public(PublicReason::PaymentGatewayNotification)
+            );
+        }
+        // Alasan publik ini tidak dipakai rute lain mana pun.
+        let users = all_routes()
+            .registry()
+            .iter()
+            .filter(|(_, p)| **p == Policy::Public(PublicReason::PaymentGatewayNotification))
+            .count();
+        assert_eq!(users, 1);
     }
 
     // trace: ADR-028 butir 1, US-1904 AC3 (endpoint korporat hanya untuk HR, awalan /v1/corporate/)

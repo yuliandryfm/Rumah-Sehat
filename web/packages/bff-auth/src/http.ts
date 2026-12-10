@@ -94,6 +94,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "2004": { http: 401, message: "Akun nonaktif" },
   "2007": { http: 401, message: "Aktivasi akun belum selesai" },
   "2008": { http: 401, message: "Autentikasi ulang diperlukan" },
+  "2009": { http: 401, message: "Notifikasi tidak dapat diverifikasi" },
   "2005": { http: 403, message: "Permintaan tidak dapat diverifikasi" },
   "2006": { http: 403, message: "Akun ini belum diizinkan mengelola master jenis layanan" },
   "3001": { http: 404, message: "Data tidak ditemukan" },

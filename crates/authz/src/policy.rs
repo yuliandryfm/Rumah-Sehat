@@ -27,6 +27,11 @@ pub enum PublicReason {
     /// Pemulihan akses HR korporat yang kehilangan faktor kedua (A32-T13, ADR-032 butir 7.3): pengajuan dan
     /// pembatalan dengan token. Jawaban seragam, penyamaan waktu respons, batas laju (KEPUTUSAN-915).
     CorporateAccessRecovery,
+    /// Notifikasi payment gateway dari server penyedia yang tidak dapat membawa token Keycloak (ADR-033,
+    /// amandemen ADR-012 butir 3, KEPUTUSAN-677; CR-057 Paket 2, TD-126). Keaslian ditentukan tanda tangan HMAC
+    /// penyedia; satu rute di namespace `/webhook/<penyedia>`, badan terbatas, batas laju terpisah, jawaban
+    /// seragam, tanpa data di jawaban. Hanya untuk notifikasi payment gateway; rute lain butuh amandemen baru.
+    PaymentGatewayNotification,
 }
 
 /// Syarat akses endpoint terautentikasi. Dibangun lewat [`Policy`]; tanpa konstruktor publik supaya

@@ -116,6 +116,9 @@ pub enum WebhookAnomaly {
     ContentConflict,
     /// Sebagian atau seluruh isi tidak terbaca.
     UnreadableContent,
+    /// Notifikasi pembayaran berhasil ber-tanda-tangan sah, tetapi cek status ke penyedia tidak membenarkannya
+    /// (status lain atau nominal berbeda; kemungkinan rahasia bocor atau kiriman tidak wajar; ADR-033 butir 10).
+    StatusCheckMismatch,
 }
 
 impl WebhookAnomaly {
@@ -125,6 +128,7 @@ impl WebhookAnomaly {
             Self::MalformedTimestamp => "malformed_timestamp",
             Self::ContentConflict => "content_conflict",
             Self::UnreadableContent => "unreadable_content",
+            Self::StatusCheckMismatch => "status_check_mismatch",
         }
     }
 }

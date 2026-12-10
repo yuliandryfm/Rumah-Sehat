@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT event_type, gateway_payment_ref, amount_idr FROM app.payment_gateway_notification WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_gateway_notification",
+            "name": "event_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "gateway_payment_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_gateway_notification",
+            "name": "gateway_payment_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment_gateway_notification",
+            "name": "amount_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "f511e50acfda1b31c789f904e12b0b2a77d2026e47d4b0dcfde2534b056c106d"
+}

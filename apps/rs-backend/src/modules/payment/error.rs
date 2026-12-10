@@ -1,6 +1,5 @@
-//! Galat modul `payment` (coding-standards §3.2). Slice 1 US-802 belum punya endpoint, sehingga belum ada
-//! kode respons modul `08`; pemetaan ke `ResponseCode` (docs/05-response-codes.md) ditambahkan bersama
-//! endpoint notifikasi (slice 2, TD-126).
+//! Galat modul `payment` (coding-standards §3.2). Pemetaan ke `ResponseCode` (docs/05-response-codes.md modul `08`)
+//! ada di rute notifikasi (`http.rs`, CR-057 Paket 2A): penolakan `2009`, konflik isi `3006`, database `9003`.
 
 use super::gateway::NotificationRejection;
 use std::fmt;

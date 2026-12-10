@@ -33,6 +33,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `2004` baru | Akun nonaktif | `4010002` |
 | `2007` baru | Aktivasi akun belum selesai (realm `korporat`, KEPUTUSAN-855) | `4010003` |
 | `2008` baru | Autentikasi ulang diperlukan (A32-T13b, KEPUTUSAN-910) | `4010004` |
+| `2009` baru | Notifikasi payment gateway tidak dapat diverifikasi (CR-057 Paket 2, ADR-033 butir 6) | `4010005` |
 | `2005` baru | Permintaan tidak dapat diverifikasi (CSRF) | `4030101` |
 | `2006` baru | Akun belum diizinkan mengelola master jenis layanan | `4030501` |
 | `3001` | Data tidak ditemukan (juga objek terlarang dan 405, KU-03) | `4040001` |

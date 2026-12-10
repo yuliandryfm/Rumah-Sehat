@@ -3,14 +3,31 @@
 //!
 //! US-802 slice 1 (CR-047 gelombang 1): port adaptor payment gateway, aturan status percobaan pembayaran dan
 //! penilaian dana masuk, verifikasi notifikasi HTTP DOKU non-SNAP, dan penyimpanan notifikasi terverifikasi
-//! yang idempoten (`payment_gateway_notification`, DD A12.4). Endpoint notifikasi, pembuatan pembayaran,
-//! dan job pemrosesan menyusul (TD-126, TD-127). Submodul privat; hanya `api` yang terlihat dari luar.
+//! yang idempoten (`payment_gateway_notification`, DD A12.4).
+//!
+//! CR-057 Paket 2 "saluran DOKU bersama" (ADR-033, ADR-036 butir 6–7; TD-126, TD-127): rute notifikasi
+//! `POST /webhook/doku/payment-notifications` (`http.rs`), adaptor DOKU Checkout pembuatan pembayaran dan cek status
+//! (`doku_checkout.rs`), dan job pemroses notifikasi dengan pemilahan pasien/korporat dan cek status wajib
+//! (`notification_job.rs`). Tabel percobaan pembayaran (A12 pasien, `b2b_payment_*` korporat) menyusul di paket
+//! masing-masing. Submodul privat; hanya `api` yang terlihat dari luar.
+
+use crate::app::AppState;
+use authz::PolicyRouter;
 
 pub mod api;
 mod doku;
+mod doku_checkout;
 mod domain;
 mod error;
 mod gateway;
+mod http;
 mod json_text;
+mod notification_job;
+mod reference;
 mod repo;
 mod service;
+
+/// Rute notifikasi payment gateway (`openapi/webhook.json`, namespace `/webhook/<penyedia>`, KEPUTUSAN-120).
+pub(crate) fn webhook_router() -> PolicyRouter<AppState> {
+    http::router()
+}

@@ -178,7 +178,7 @@ impl DokuNotificationVerifier {
 
 /// Nilai header yang boleh masuk komponen tanda tangan: tidak kosong, tidak terlalu panjang, ASCII tampak
 /// atau spasi saja (tanpa CR/LF yang dapat menggeser baris komponen).
-fn header_value_ok(value: &str, max_chars: usize) -> bool {
+pub(super) fn header_value_ok(value: &str, max_chars: usize) -> bool {
     !value.is_empty()
         && value.len() <= max_chars
         && value.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
@@ -266,7 +266,7 @@ const DECISIVE: &[&str] = &[
     "transaction_status",
 ];
 
-type Members<'a> = Vec<(String, &'a str)>;
+pub(super) type Members<'a> = Vec<(String, &'a str)>;
 
 /// Nilai mentah satu kunci; kunci ganda = cacat (`Err`), karena pembaca berbeda dapat memilih nilai berbeda.
 fn unique<'a>(members: &Members<'a>, key: &str) -> Result<Option<&'a str>, ()> {
@@ -279,7 +279,11 @@ fn unique<'a>(members: &Members<'a>, key: &str) -> Result<Option<&'a str>, ()> {
 }
 
 /// Nilai mentah `parent.child`. Induk yang ada tetapi bukan objek = cacat; induk `null` = tidak ada.
-fn raw_field<'a>(root: &Members<'a>, parent: &str, child: &str) -> Result<Option<&'a str>, ()> {
+pub(super) fn raw_field<'a>(
+    root: &Members<'a>,
+    parent: &str,
+    child: &str,
+) -> Result<Option<&'a str>, ()> {
     match unique(root, parent)? {
         None | Some("null") => Ok(None),
         Some(raw) => unique(&object_members(raw).ok_or(())?, child),
@@ -288,7 +292,7 @@ fn raw_field<'a>(root: &Members<'a>, parent: &str, child: &str) -> Result<Option
 
 /// Teks yang aman disimpan: tidak kosong, terbatas, tanpa karakter kendali (NUL ditolak PostgreSQL), dan bukan
 /// deret angka berbentuk nomor kartu (13-19 angka tanpa huruf).
-fn safe_text(raw: &str) -> Result<String, ()> {
+pub(super) fn safe_text(raw: &str) -> Result<String, ()> {
     let text = serde_json::from_str::<String>(raw).map_err(|_| ())?;
     let digits = text.chars().filter(char::is_ascii_digit).count();
     let card_like = (13..=19).contains(&digits) && !text.chars().any(char::is_alphabetic);
@@ -312,7 +316,7 @@ fn invoice_ok(text: &str) -> bool {
 
 /// Nominal Rupiah dari **teks angka asli** (tidak lewat `f64`): bilangan bulat, atau desimal yang pecahannya
 /// persis nol (sampel QRIS `20000.00` `[SRC-1121]`). Negatif, eksponen, teks, dan di luar `i64` ditolak.
-fn parse_amount(raw: &str) -> Result<Idr, ()> {
+pub(super) fn parse_amount(raw: &str) -> Result<Idr, ()> {
     let (whole, fraction) = match raw.split_once('.') {
         Some((w, f)) => (w, Some(f)),
         None => (raw, None),

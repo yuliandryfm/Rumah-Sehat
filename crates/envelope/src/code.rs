@@ -253,6 +253,14 @@ pub mod codes {
         StatusCode::UNAUTHORIZED,
         "Autentikasi ulang diperlukan",
     );
+    /// Notifikasi payment gateway ditolak tanpa rincian (ADR-033 butir 6; CR-057 Paket 2A, TD-126): header wajib
+    /// tidak ada atau ganda, `Client-Id` asing, tanda tangan salah, stempel waktu rusak atau di luar jendela kesegaran,
+    /// atau query string. Tidak ada yang disimpan.
+    pub const PAYMENT_NOTIFICATION_REJECTED: ResponseCode = ResponseCode::new(
+        "2009",
+        StatusCode::UNAUTHORIZED,
+        "Notifikasi tidak dapat diverifikasi",
+    );
     /// Pemulihan akses HR: petugas tidak boleh memproses permintaan ini (pemisahan tugas atau staf terkait akun
     /// HR target; A32-T13b, KEPUTUSAN-906).
     pub const RECOVERY_SEPARATION_OF_DUTIES: ResponseCode = ResponseCode::new(
@@ -558,9 +566,10 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 60] = [
+    pub const MODULE: [ResponseCode; 61] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
+        PAYMENT_NOTIFICATION_REJECTED,
         SERVICE_MASTER_FORBIDDEN,
         SELF_ACTION_REJECTED,
         LAST_SUPER_ADMIN,

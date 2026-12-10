@@ -1255,6 +1255,32 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     let state = state.with_corporate_invitations(
         crate::modules::corporate::api::CorporateInvitations::new(config.corporate_invitations),
     );
+    // CR-057 Paket 2A (ADR-033): rute notifikasi DOKU hanya bila path KV diisi; Client-Id dan Secret Key dibaca dari
+    // OpenBao saat start, gagal = start gagal (tanpa mode lewati verifikasi).
+    let state = match &config.payment_notifications {
+        None => {
+            tracing::info!("payment_notifications_not_configured");
+            state
+        }
+        Some(settings) => {
+            let verifier = doku_notification_verifier(settings, &config.identity_keys)
+                .await
+                .map_err(setup_failed)?;
+            tracing::info!(
+                per_source = settings.rate.per_source,
+                global = settings.rate.global,
+                max_concurrency = settings.max_concurrency,
+                "payment_notifications_loaded"
+            );
+            state.with_payment_notifications(
+                crate::modules::payment::api::PaymentNotificationServices::new(
+                    Arc::new(verifier),
+                    settings.rate,
+                    settings.max_concurrency,
+                ),
+            )
+        }
+    };
     let state = match audit_reader {
         Some(reader) => state.with_audit_log(reader),
         None => state,
@@ -1276,6 +1302,38 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     router
         .serve_with_peer_addr(listener, shutdown_signal())
         .await
+}
+
+/// Verifikator notifikasi DOKU dari OpenBao KV v2 (ADR-033 butir 1, CR-057 Paket 2A): field `client_id` dan
+/// `secret_key` di `<mount>/data/<path>`. Galat = tahap (tanpa nilai rahasia).
+async fn doku_notification_verifier(
+    settings: &crate::config::DokuNotificationSettings,
+    keys: &crate::config::IdentityKeysConfig,
+) -> Result<crate::modules::payment::api::DokuNotificationVerifier, &'static str> {
+    use crate::modules::payment::api::{
+        DokuNotificationConfig, DokuNotificationVerifier, FreshnessWindow,
+    };
+    let openbao = crypto::OpenBaoConfig {
+        address: keys.openbao_addr.clone(),
+        token: keys.openbao_token.clone(),
+        timeout: Duration::from_secs(5),
+    };
+    let mut secret = crypto::read_kv_secret(&openbao, &settings.kv_mount, &settings.kv_path)
+        .await
+        .map_err(|_| "doku_notification_kv")?;
+    let client_id = secret
+        .take("client_id")
+        .ok_or("doku_notification_client_id")?;
+    let secret_key = secret
+        .take("secret_key")
+        .ok_or("doku_notification_secret_key")?;
+    DokuNotificationVerifier::new(DokuNotificationConfig {
+        client_id: client_id.expose().clone(),
+        secret_key,
+        notification_path: settings.notification_path.clone(),
+        freshness: FreshnessWindow::default(),
+    })
+    .map_err(|_| "doku_notification_config")
 }
 
 /// KEPUTUSAN-293 (review F1-T61): akses Transit diverifikasi saat start dengan satu putaran `datakey` lalu

@@ -1,0 +1,285 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ruang Sehat: notifikasi payment gateway",
+    "description": "Endpoint notifikasi dari payment gateway tanpa token Keycloak (ADR-033, amandemen ADR-012 butir 3). Keaslian ditentukan tanda tangan HMAC penyedia; jawaban seragam tanpa data. Format respons: ADR-034.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/webhook/doku/payment-notifications": {
+      "post": {
+        "tags": [
+          "payment-gateway-notifications"
+        ],
+        "summary": "Notifikasi pembayaran dari DOKU (HTTP Notification non-SNAP). Keaslian dari tanda tangan HMAC `Signature`\natas `Client-Id`, `Request-Id`, `Request-Timestamp`, path rute ini, dan digest badan, bukan dari token.\nKiriman ulang `Request-Id` yang sama dijawab `200` tanpa efek kedua.",
+        "operationId": "doku_payment_notification_receive",
+        "parameters": [
+          {
+            "name": "Client-Id",
+            "in": "header",
+            "description": "Client ID merchant dari DOKU Back Office.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Request-Id",
+            "in": "header",
+            "description": "ID kejadian unik dari DOKU (maks. 128 karakter).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Request-Timestamp",
+            "in": "header",
+            "description": "Waktu kirim UTC ISO 8601.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Signature",
+            "in": "header",
+            "description": "HMACSHA256=<base64 HMAC-SHA256>.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Badan notifikasi DOKU apa adanya (maks. 65.536 byte); tidak diurai sebelum tanda tangan sah.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Notifikasi tersimpan (atau kiriman ulang yang sudah tersimpan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationReceivedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "1003: badan tidak terbaca dalam batas waktu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "2009: notifikasi tidak dapat diverifikasi (sebab tidak dirinci).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: rute belum dikonfigurasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3006: Request-Id yang sama sudah tersimpan dengan isi berbeda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan melebihi 65.536 byte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: batas laju atau konkurensi terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: penyimpanan tidak tersedia; penyedia mencoba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "EmptyData": {
+        "type": "object",
+        "description": "Objek kosong: `data` pada respons galat."
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test\n`tests/openapi_schema_drift.rs` menjaga keduanya sama.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EmptyData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ErrorMetadata"
+          }
+        }
+      },
+      "ErrorMetadata": {
+        "type": "object",
+        "description": "`metadata` respons galat.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldErrorSchema"
+            },
+            "description": "Galat per isian; hanya pada galat validasi."
+          },
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia untuk kode itu.",
+            "example": "Data tidak ditemukan"
+          },
+          "rc": {
+            "type": "string",
+            "description": "Kode respons 4 digit (docs/05-response-codes.md).",
+            "example": "3001",
+            "pattern": "^[0-9]{4}$"
+          }
+        }
+      },
+      "FieldErrorSchema": {
+        "type": "object",
+        "description": "Satu galat per isian (`errors[]`), sama dengan `envelope::FieldError`.",
+        "required": [
+          "field",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Kode galat isian, snake_case Inggris.",
+            "example": "invalid_format"
+          },
+          "field": {
+            "type": "string",
+            "description": "Path isian.",
+            "example": "email"
+          },
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia untuk pengguna.",
+            "example": "Format email tidak valid"
+          }
+        }
+      },
+      "NotificationReceivedDto": {
+        "type": "object",
+        "description": "Jawaban sukses: tanpa data apa pun selain penanda diterima (ADR-033 butir 7).",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Selalu `received`, juga untuk kiriman ulang.",
+            "example": "received"
+          }
+        }
+      },
+      "NotificationReceivedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons notifikasi diterima.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/NotificationReceivedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "SuccessMetadata": {
+        "type": "object",
+        "description": "`metadata` respons sukses.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia.",
+            "example": "Berhasil"
+          },
+          "rc": {
+            "type": "string",
+            "description": "Selalu `0000` pada respons sukses; beda 200/201/202 hanya di status HTTP.",
+            "example": "0000",
+            "pattern": "^[0-9]{4}$"
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "payment-gateway-notifications",
+      "description": "Notifikasi pembayaran DOKU (HTTP Notification non-SNAP; CR-057 Paket 2, TD-126)"
+    }
+  ]
+}

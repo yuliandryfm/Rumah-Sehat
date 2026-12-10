@@ -7,7 +7,7 @@
 //!
 //! Berkas yang dihasilkan: `ops.json` (endpoint operasional tanpa audiens: kesehatan) dan `backoffice.json`
 //! (F1-T92, `/backoffice/v1`), `pasien.json` (F1-T61, `/patient/v1`), `public.json` (F1-T94,
-//! `/v1/public/content`), `korporat.json` (F1-T107, `/v1/corporate/`). Berkas audiens lain (`nakes`, `portal`, `partner-v1`, `webhook`,
+//! `/v1/public/content`), `korporat.json` (F1-T107, `/v1/corporate/`), `webhook.json` (CR-057 Paket 2, `/webhook/doku`). Berkas audiens lain (`nakes`, `portal`, `partner-v1`,
 //! `rme`; docs/05-stack.md §7) ditambahkan task yang memperkenalkan endpoint audiens itu.
 
 use serde::Serialize;
@@ -205,6 +205,21 @@ pub struct PatientApiDoc;
 )]
 pub struct PublicApiDoc;
 
+/// Dasar spesifikasi notifikasi payment gateway (`/webhook/<penyedia>`, KEPUTUSAN-120; ADR-033). Dipanggil server
+/// penyedia, bukan aplikasi Ruang Sehat; keaslian dari tanda tangan HMAC, tanpa token.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Ruang Sehat: notifikasi payment gateway",
+        description = "Endpoint notifikasi dari payment gateway tanpa token Keycloak (ADR-033, amandemen ADR-012 butir 3). Keaslian ditentukan tanda tangan HMAC penyedia; jawaban seragam tanpa data. Format respons: ADR-034.",
+        version = env!("CARGO_PKG_VERSION")
+    ),
+    tags(
+        (name = "payment-gateway-notifications", description = "Notifikasi pembayaran DOKU (HTTP Notification non-SNAP; CR-057 Paket 2, TD-126)")
+    )
+)]
+pub struct WebhookApiDoc;
+
 /// Dasar spesifikasi API korporat (HR perusahaan, realm `korporat`, `/v1/corporate/`); path dari anotasi
 /// handler modul. Dipanggil server BFF `web/korporat` (ADR-027 butir 3).
 #[derive(OpenApi)]
@@ -245,6 +260,7 @@ pub fn generate() -> Result<Vec<(&'static str, String)>, serde_json::Error> {
             "korporat.json",
             crate::app::corporate_router().into_openapi(),
         ),
+        ("webhook.json", crate::app::webhook_router().into_openapi()),
     ];
     let mut out = Vec::with_capacity(specs.len());
     for (name, mut spec) in specs {

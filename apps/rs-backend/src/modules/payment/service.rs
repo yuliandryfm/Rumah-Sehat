@@ -8,13 +8,15 @@
 //! 3. kiriman ulang dengan isi berbeda untuk ID yang sama ditolak sebagai anomali dan tidak diproses.
 //!
 //! Penyimpanan notifikasi bukan event audit: notifikasi adalah catatan kelas L, dan E-08 dicatat saat dana
-//! dinilai menjadi penerimaan (slice 4) (KEPUTUSAN-697). Pemrosesan menjadi penerimaan dana dijalankan job
-//! (slice 4, TD-127).
+//! dinilai menjadi penerimaan (slice 4) (KEPUTUSAN-697). Pemrosesan dijalankan job `payment_notification_process`
+//! (CR-057 Paket 2C, `notification_job.rs`) yang diantrekan di transaksi yang sama untuk pembayaran berhasil.
 
+use super::domain::{NotificationEffect, notification_effect};
 use super::error::PaymentError;
 use super::gateway::{
     NotificationKind, NotificationRejection, NotificationRequest, NotificationVerifier,
 };
+use super::notification_job;
 use super::repo::{self, NewNotification};
 use foundation::{Clock, Uuid, new_id};
 use observability::security::{WebhookAnomaly, webhook_anomaly};
@@ -83,16 +85,28 @@ pub(super) async fn ingest_notification(
         amount_idr: verified.amount.map(|a| a.get()),
         payload_sanitized: &payload,
     };
-    let mut conn = pool.acquire().await?;
-    if repo::insert_notification(&mut conn, &row).await? {
+    // Baris notifikasi dan job pemrosesnya (hanya pembayaran berhasil, CR-057 Paket 2C) ditulis di satu transaksi:
+    // 2xx ke penyedia hanya setelah keduanya tersimpan (ADR-033 butir 6), sehingga tidak ada notifikasi berhasil
+    // yang tersimpan tanpa job.
+    let mut tx = pool.begin().await?;
+    if repo::insert_notification(&mut tx, &row).await? {
+        if notification_effect(verified.kind) == NotificationEffect::AssessReceipt {
+            let job = notification_job::new_job(row.id, clock.now())
+                .map_err(|_| PaymentError::Database)?;
+            platform_jobs::enqueue(&mut *tx, &job)
+                .await
+                .map_err(|_| PaymentError::Database)?;
+        }
+        tx.commit().await?;
         return Ok(Ingested {
             notification_id: row.id,
             kind: verified.kind,
             duplicate: false,
         });
     }
-    let Some(stored) = repo::notification_by_event_id(&mut conn, row.gateway_event_id).await?
-    else {
+    let stored = repo::notification_by_event_id(&mut tx, row.gateway_event_id).await?;
+    tx.commit().await?;
+    let Some(stored) = stored else {
         // Konflik unik tanpa baris yang terbaca: tidak terjadi pada tabel tanpa DELETE oleh rs_app.
         return Err(PaymentError::Database);
     };

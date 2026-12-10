@@ -1,4 +1,5 @@
-//! Satu-satunya tempat SQL modul `payment` (coding-standards §1.2). Tabel kelas L
+//! Satu-satunya tempat SQL modul `payment` (coding-standards §1.2); job pemroses notifikasi diantrekan lewat crate
+//! `platform-jobs` di transaksi yang sama dengan penyimpanan notifikasi (CR-057 Paket 2). Tabel kelas L
 //! `payment_gateway_notification` hanya `INSERT` dan `SELECT` (ADR-004, ADR-008).
 
 use foundation::Uuid;
@@ -65,5 +66,31 @@ pub(super) async fn notification_by_event_id(
         gateway_payment_ref: r.gateway_payment_ref,
         amount_idr: r.amount_idr,
         payload_sanitized: r.payload_sanitized,
+    }))
+}
+
+/// Notifikasi yang dibaca job pemroses (CR-057 Paket 2C).
+pub(super) struct NotificationForProcessing {
+    pub(super) event_type: String,
+    pub(super) gateway_payment_ref: Option<String>,
+    pub(super) amount_idr: Option<i64>,
+}
+
+/// Notifikasi menurut ID baris.
+pub(super) async fn notification_by_id(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<NotificationForProcessing>, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT event_type, gateway_payment_ref, amount_idr \
+           FROM app.payment_gateway_notification WHERE id = $1",
+        id,
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|r| NotificationForProcessing {
+        event_type: r.event_type,
+        gateway_payment_ref: r.gateway_payment_ref,
+        amount_idr: r.amount_idr,
     }))
 }

@@ -147,7 +147,6 @@ impl<K: RateKey> RateLimiter<K> {
             w.sources.clear();
             w.overflow = 0;
         }
-        w.global = w.global.saturating_add(1);
         let tracked = w.sources.len() < MAX_TRACKED_SOURCES || w.sources.contains_key(&source);
         let per_source = if tracked {
             let c = w.sources.entry(source).or_insert(0);
@@ -157,12 +156,19 @@ impl<K: RateKey> RateLimiter<K> {
             w.overflow = w.overflow.saturating_add(1);
             w.overflow
         };
-        let over_global = w.global > self.budget.global;
-        let over_source = per_source > self.budget.per_source;
-        if over_global || over_source {
-            let first = (over_global && w.global == self.budget.global.saturating_add(1))
-                || (over_source && per_source == self.budget.per_source.saturating_add(1));
-            Verdict::Limited { first }
+        // Per sumber dulu: permintaan yang sudah ditolak per sumber tidak ikut menghabiskan anggaran global, jadi
+        // satu sumber yang membanjiri tidak dapat membuat sumber lain ikut ditolak (review keamanan CR-057 Paket 2,
+        // ADR-033 butir 4).
+        if per_source > self.budget.per_source {
+            return Verdict::Limited {
+                first: per_source == self.budget.per_source.saturating_add(1),
+            };
+        }
+        w.global = w.global.saturating_add(1);
+        if w.global > self.budget.global {
+            Verdict::Limited {
+                first: w.global == self.budget.global.saturating_add(1),
+            }
         } else {
             Verdict::Allowed
         }
@@ -206,6 +212,26 @@ mod tests {
         }
         assert_eq!(l.check_at(ip(4), t), Verdict::Limited { first: true });
         assert_eq!(l.check_at(None, t), Verdict::Limited { first: false });
+    }
+
+    // trace: ADR-033 butir 4 (review keamanan CR-057 Paket 2: banjir satu sumber tidak menghabiskan anggaran global)
+    #[test]
+    fn requests_refused_per_source_do_not_consume_the_global_budget() {
+        let l = RateLimiter::new(RateBudget {
+            per_source: 120,
+            global: 1_200,
+        });
+        let t = Instant::now();
+        for _ in 0..5_000 {
+            let _ = l.check_at(ip(1), t);
+        }
+        assert_eq!(l.check_at(ip(1), t), Verdict::Limited { first: false });
+        for _ in 0..120 {
+            assert_eq!(l.check_at(ip(2), t), Verdict::Allowed);
+        }
+        assert_eq!(l.check_at(ip(2), t), Verdict::Limited { first: true });
+        // Sumber ketiga masih dilayani: global baru terpakai 120 + 1 dari 1.200.
+        assert_eq!(l.check_at(ip(3), t), Verdict::Allowed);
     }
 
     #[test]

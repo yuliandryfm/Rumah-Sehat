@@ -1,12 +1,15 @@
-//! Antarmuka publik modul `payment` untuk modul lain dan untuk perakitan aplikasi (US-802 slice 1).
+//! Antarmuka publik modul `payment` untuk modul lain dan untuk perakitan aplikasi (US-802 slice 1, CR-057 Paket 2).
 //!
 //! - Port adaptor payment gateway ([`PaymentGateway`], [`NotificationVerifier`]) dan tipe kontraknya
 //!   (ADR-015 butir 2).
-//! - Adaptor DOKU bagian verifikasi notifikasi ([`DokuNotificationVerifier`]).
+//! - Adaptor DOKU: verifikasi notifikasi ([`DokuNotificationVerifier`]) dan Checkout ([`DokuCheckout`]) di atas
+//!   transport yang disuntikkan ([`DokuTransport`]).
 //! - Aturan murni: status percobaan pembayaran ([`AttemptStatus`], [`AttemptRules`] untuk `status_flow`) dan
-//!   penilaian dana masuk ([`assess_receipt`]).
+//!   penilaian dana masuk ([`assess_receipt`]); referensi pembayaran dan pemilahan kanal ([`GatewayOrderRef`],
+//!   [`classify`]).
 //! - Use case penerimaan notifikasi ([`ingest_notification`]): verifikasi, lalu simpan idempoten per
-//!   `gateway_event_id`.
+//!   `gateway_event_id` bersama job pemrosesnya; rute HTTP ([`PaymentNotificationServices`]).
+//! - Job pemroses notifikasi ([`NotificationProcessor`]) dengan penerima per kanal ([`PaymentConfirmationSink`]).
 
 use foundation::Clock;
 use sqlx::PgPool;
@@ -15,21 +18,43 @@ pub use super::doku::{
     DokuConfigError, DokuNotificationConfig, DokuNotificationVerifier, FreshnessWindow,
     MAX_BODY_BYTES as DOKU_MAX_BODY_BYTES, PROVIDER as DOKU_PROVIDER,
 };
+pub use super::doku_checkout::{
+    CHECKOUT_PATH as DOKU_CHECKOUT_PATH, DEFAULT_MAX_DUE_MINUTES as DOKU_DEFAULT_MAX_DUE_MINUTES,
+    DEFAULT_MAX_RESPONSE_BYTES as DOKU_DEFAULT_MAX_RESPONSE_BYTES,
+    DEFAULT_MAX_SETTLEMENT_LINES as DOKU_DEFAULT_MAX_SETTLEMENT_LINES,
+    DEFAULT_TIMEOUT as DOKU_DEFAULT_TIMEOUT, DokuCheckout, DokuCheckoutConfig,
+    DokuCheckoutConfigError, DokuEnvironment, DokuHttpRequest, DokuHttpResponse, DokuMethod,
+    DokuTransport, STATUS_PATH_PREFIX as DOKU_STATUS_PATH_PREFIX, SettlementValueEncoding,
+    TransportError, TransportFuture,
+};
 pub use super::domain::{
     AttemptRules, AttemptStatus, Lateness, NonPositiveAmount, NotificationEffect, ReceiptFacts,
     ReceiptOutcome, assess_receipt, notification_effect,
 };
 pub use super::error::PaymentError;
 pub use super::gateway::{
-    CreatePayment, CreatedPayment, GatewayError, GatewayFuture, GatewayPaymentStatus,
-    NotificationHeaders, NotificationKind, NotificationRejection, NotificationRequest,
-    NotificationVerifier, PaymentGateway, PaymentInstruction, VerifiedNotification,
+    CreatePayment, CreatedPayment, DueMinutes, GatewayError, GatewayFuture, GatewayPaymentStatus,
+    GatewayStatusReport, InvalidPaymentRequest, MAX_ORDER_AMOUNT_IDR, NotificationHeaders,
+    NotificationKind, NotificationRejection, NotificationRequest, NotificationVerifier,
+    PaymentGateway, PaymentInstruction, PaymentMethodCode, SettlementInstruction,
+    VerifiedNotification,
 };
+pub use super::http::{
+    DEFAULT_NOTIFICATION_CONCURRENCY, DEFAULT_NOTIFICATION_RATE, DOKU_NOTIFICATION_ROUTE,
+    PaymentNotificationServices,
+};
+pub use super::notification_job::{
+    ConfirmedPayment, JOB_TYPE as NOTIFICATION_JOB_TYPE, NotBuiltSink, NotificationProcessor,
+    PaymentConfirmationSink, ProcessOutcome, SinkFuture, SinkOutcome, SinkUnavailable,
+    job_types as notification_job_types,
+};
+pub use super::reference::{GatewayOrderRef, InvalidOrderRef, PaymentChannel, classify};
 pub use super::service::Ingested;
 
 /// Menerima satu notifikasi payment gateway: verifikasi keaslian (penolakan dicatat di security log, tidak
 /// disimpan), lalu simpan idempoten per `gateway_event_id` (US-802 AC2). Kiriman ulang dengan isi sama →
-/// `duplicate = true` tanpa baris kedua; isi berbeda → [`PaymentError::NotificationConflict`].
+/// `duplicate = true` tanpa baris kedua; isi berbeda → [`PaymentError::NotificationConflict`]. Notifikasi pembayaran
+/// berhasil yang baru tersimpan mendapat satu job pemroses di transaksi yang sama (CR-057 Paket 2C).
 pub async fn ingest_notification(
     pool: &PgPool,
     verifier: &dyn NotificationVerifier,
