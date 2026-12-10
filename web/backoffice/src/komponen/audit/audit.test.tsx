@@ -111,6 +111,35 @@ describe("daftar audit log", () => {
     expect(screen.getByText(/Event terakhir tersinkron/)).toBeTruthy();
   });
 
+  // trace: US-1502 AC1, US-1503 AC1 (ditemukan E2E backoffice-audit-log AL-6): API menolak permintaan ketiga yang
+  // bersamaan per akun (429, MAX_CONCURRENT_PER_ACCOUNT = 2), jadi muatan awal tidak boleh lebih dari dua sekaligus.
+  test("muatan awal paling banyak dua permintaan bersamaan; status sinkron diminta sesudahnya", async () => {
+    let jalan = 0;
+    let puncak = 0;
+    const tunda = <T,>(hasil: () => Promise<T>) => async (): Promise<T> => {
+      jalan++;
+      puncak = Math.max(puncak, jalan);
+      await new Promise((r) => setTimeout(r, 20));
+      jalan--;
+      return hasil();
+    };
+    const sinkron = vi.fn(tunda(() => ok({ last_recorded_at: "2027-03-01T01:01:06Z" })));
+    render(
+      <PanelAuditLog
+        csrfToken="csrf"
+        klien={klienUji({
+          daftar: tunda(() => ok({ items: [item()], hasMore: false, nextCursor: null })),
+          bolehEkspor: tunda(() => ok(true)),
+          sinkron,
+        })}
+      />,
+    );
+    expect(await screen.findByText(/Event terakhir tersinkron/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ekspor CSV" })).toBeTruthy();
+    expect(sinkron).toHaveBeenCalledTimes(1);
+    expect(puncak).toBeLessThanOrEqual(2);
+  });
+
   test("daftar kosong dibedakan: tanpa filter dan dengan filter", async () => {
     const daftar = vi.fn(() => ok({ items: [] as ItemAudit[], hasMore: false, nextCursor: null }));
     render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ daftar })} />);

@@ -1,0 +1,278 @@
+// US-201 (Verifikasi identitas KTP/KK) bagian Back Office, BR-004/BR-008, AB-03/AB-05: uji ujung ke ujung di peramban
+// sungguhan (F1-T70 versi backoffice, KEPUTUSAN-1494). Pasien diperankan test lewat API pasien (aplikasi mobile ada di
+// repositori terpisah, CR-019; lib/pasien.ts): daftar, aktivasi, login PKCE, konfirmasi data diri, unggah foto KTP ke
+// object storage, ajukan NIK. Verifikator memakai layar Back Office dengan backend, OpenBao, object storage, relay audit,
+// dan database audit sungguhan. NIK staf Verifikator diisi Super Admin lewat API Kelola admin (US-208, KEPUTUSAN-294).
+//
+//   VI-1  AC1: antrean urut dari yang terlama, NIK termasking di antrean; detail memuat data diri, NIK lengkap, dan foto
+//         dokumen (membuka foto tercatat E-05).
+//   VI-2  AC3, AC3a: penolakan tanpa alasan dan "Lainnya" tanpa keterangan tidak tersimpan; penolakan dengan alasan
+//         menjadi "Ditolak", alasan dan keterangan tampil ke pasien, pasien dapat mengunggah ulang.
+//   VI-3  AC2 (status), AC5: dua Verifikator membuka pengajuan yang sama; keputusan pertama tersimpan ("Disetujui"),
+//         yang kedua diberi tahu "Pengajuan sudah diputuskan". Pemberitahuan ke pasien (US-1001) di Fase 2.
+//   VI-4  AC8: Verifikator yang NIK stafnya sama dengan NIK pengajuan tidak melihat tombol setuju/tolak; API menolak
+//         dengan pesan pemisahan tugas (`RC.pemisahanTugas`) dan percobaan tercatat E-07 hasil gagal; status tidak berubah.
+//   VI-5  AC6: akun bukan Verifikator tidak dapat membuka antrean, detail, atau foto dokumen (403) dan penolakan tercatat
+//         di security log `access_denied`; menu Verifikasi identitas tidak tampil.
+// AC4 (KK anak) dan AC7 (NIK sudah dipakai akun lain) diuji di test Rust `profile_identity_verifier.rs`, tidak di E2E.
+//
+// Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-verifikasi.spec.ts` (stack sekali pakai;
+// KEPUTUSAN-816, KEPUTUSAN-820), bukan oleh vitest atau scripts/verify.sh. Mode serial. Data sintetis; NIK sintetis hanya
+// di memori proses test. Cuplikan layar opsional: E2E_CUPLIKAN=<direktori lokal> (halaman antrean saja, NIK termasking).
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { RC } from "../packages/api-client/src/amplop.ts";
+import { masuk, pngSintetis } from "./lib/alur.ts";
+import { sqlAudit, tungguRelayAudit } from "./lib/audit.ts";
+import { bff, rc } from "./lib/bff.ts";
+import { cuplik } from "./lib/cuplikan.ts";
+import { buatAdmin } from "./lib/fixture.ts";
+import { E2E } from "./lib/lingkungan.ts";
+import { ajukanIdentitas, nikSintetis, pasienAktif, penerimaPemilik, statusIdentitas, type PasienAktif } from "./lib/pasien.ts";
+
+test.describe.configure({ mode: "serial" });
+
+const konteks: BrowserContext[] = [];
+const NAMA_1 = "Ayu Pertama Sintetis";
+const NAMA_2 = "Bima Kedua Sintetis";
+const NIK_1 = nikSintetis();
+const NIK_2 = nikSintetis();
+const KETERANGAN = "Foto terpotong di bagian bawah, mohon unggah ulang.";
+
+let p1: PasienAktif;
+let p2: PasienAktif;
+let cr1 = "";
+let cr2 = "";
+let req1 = "";
+let req2 = "";
+let v1: Page;
+let v2: Page;
+let v3: Page;
+let pCs: Page;
+let v2Id = "";
+let csId = "";
+
+/** Konteks peramban baru per aktor. `bypassCSP` hanya untuk membuka foto dokumen (object storage uji http, TD-190). */
+async function halamanBaru(browser: Browser, bukaDokumen = false): Promise<Page> {
+  const k = await browser.newContext({
+    bypassCSP: bukaDokumen,
+    locale: "id-ID",
+    timezoneId: "Asia/Jakarta",
+    viewport: { width: 1440, height: 900 },
+  });
+  konteks.push(k);
+  return k.newPage();
+}
+
+/** Admin berperan Verifikator dengan NIK staf, diberikan Super Admin lewat API Kelola admin (bukan SQL: blind index). */
+async function verifikator(
+  pSuper: Page,
+  awalan: string,
+  nikStaf: string,
+  browser: Browser,
+  bukaDokumen = false,
+): Promise<{ page: Page; id: string }> {
+  const a = await buatAdmin(awalan, ["content"]);
+  const r = await bff(pSuper, "PUT", `/backoffice/v1/admin-accounts/${a.accountId}/sub-roles`, { sub_roles: ["verifier"], staff_nik: nikStaf });
+  expect(r.status, r.teks).toBe(200);
+  const page = await halamanBaru(browser, bukaDokumen);
+  await masuk(page, E2E.backoffice(), a.akun);
+  return { page, id: a.accountId };
+}
+
+/** Membuka antrean dari menu dan menunggu daftar tampil. */
+async function bukaAntrean(p: Page): Promise<void> {
+  await p.goto(E2E.backoffice());
+  await p.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: /^Verifikasi identitas/ }).click();
+  await expect(p.getByRole("heading", { level: 1, name: "Antrean verifikasi identitas" })).toBeVisible();
+  await expect(p.getByLabel("Memuat antrean")).toHaveCount(0);
+}
+
+async function periksa(p: Page, nama: string): Promise<void> {
+  await p.getByRole("button", { name: `Periksa pengajuan ${nama}` }).click();
+  await expect(p.getByTestId("nik-lengkap")).toBeVisible();
+}
+
+function baris(p: Page) {
+  return p.getByRole("table", { name: "Antrean verifikasi identitas" }).locator("tbody tr");
+}
+
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(900_000);
+  // Satu konteks peramban per pasien: sesi Keycloak realm `pasien` pasien pertama tidak boleh terbawa ke aktivasi kedua.
+  p1 = await pasienAktif(await halamanBaru(browser), "pasien-verif-1", NAMA_1);
+  p2 = await pasienAktif(await halamanBaru(browser), "pasien-verif-2", NAMA_2);
+  cr1 = await penerimaPemilik(p1.token.access, NAMA_1);
+  cr2 = await penerimaPemilik(p2.token.access, NAMA_2);
+  req1 = await ajukanIdentitas(p1.token.access, cr1, NIK_1, pngSintetis(11));
+  req2 = await ajukanIdentitas(p2.token.access, cr2, NIK_2, pngSintetis(22));
+
+  const su = await buatAdmin("super-verif", ["super_admin"]);
+  const pSuper = await halamanBaru(browser);
+  await masuk(pSuper, E2E.backoffice(), su.akun);
+  v1 = (await verifikator(pSuper, "verifikator-1", nikSintetis(), browser, true)).page;
+  // NIK staf V2 = NIK pengajuan pasien 2: V2 diperlakukan sebagai pemilik akun itu (AC8, KEPUTUSAN-294 opsi A).
+  const b = await verifikator(pSuper, "verifikator-2", NIK_2, browser);
+  v2 = b.page;
+  v2Id = b.id;
+  v3 = (await verifikator(pSuper, "verifikator-3", nikSintetis(), browser)).page;
+  const cs = await buatAdmin("cs-verif", ["customer_service"]);
+  csId = cs.accountId;
+  pCs = await halamanBaru(browser);
+  await masuk(pCs, E2E.backoffice(), cs.akun);
+});
+
+test.afterAll(async () => {
+  for (const k of konteks) await k.close().catch(() => undefined);
+});
+
+test("VI-1: antrean terlama dulu dengan NIK termasking; detail memuat data diri, NIK lengkap, dan foto (AC1)", async () => {
+  await bukaAntrean(v1);
+  const nama = await baris(v1).locator("th").allInnerTexts();
+  expect(nama.indexOf(NAMA_1)).toBeGreaterThanOrEqual(0);
+  expect(nama.indexOf(NAMA_2)).toBeGreaterThan(nama.indexOf(NAMA_1));
+  const b1 = baris(v1).filter({ hasText: NAMA_1 });
+  await expect(b1).toContainText("Pemilik akun");
+  await expect(b1).toContainText("KTP");
+  await expect(b1).toContainText(NIK_1.slice(-4));
+  // Antrean tidak pernah menampilkan NIK lengkap.
+  expect((await v1.locator("main").innerText()).includes(NIK_1)).toBe(false);
+  await cuplik(v1, "verifikasi-antrean");
+
+  await periksa(v1, NAMA_1);
+  await expect(v1.getByTestId("nik-lengkap")).toContainText(NIK_1);
+  const data = v1.getByRole("region", { name: "Detail pengajuan" });
+  await expect(data).toContainText("Pemilik akun");
+  await expect(data).toContainText("Perempuan");
+  await expect(data).toContainText("17 Mei 1990");
+  const foto = v1.getByRole("region", { name: "Foto dokumen" });
+  const url = v1.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/${req1}/document-photo-url`));
+  await foto.getByRole("button", { name: "Tampilkan foto dokumen" }).click();
+  // URL unduh bertanda tangan berumur pendek memberikan gambar dokumen (berkas diproses ulang backend saat disimpan,
+  // jadi bukan byte unggahan apa adanya).
+  const r = await url;
+  expect(r.status()).toBe(200);
+  const tautan = ((await r.json()) as { data: { url: string } }).data.url;
+  const unduh = await fetch(tautan);
+  expect(unduh.status).toBe(200);
+  expect(unduh.headers.get("content-type") ?? "").toMatch(/^image\/(png|jpeg)$/);
+  expect((await unduh.arrayBuffer()).byteLength).toBeGreaterThan(0);
+  const img = foto.locator("img");
+  await expect(img).toBeVisible();
+  await expect.poll(() => img.evaluate((e) => (e as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+
+  // E-05: Verifikator membuka foto dokumen (aktor V1, objek dokumen identitas, subjek penerima layanan).
+  await tungguRelayAudit();
+  expect(
+    Number(
+      sqlAudit(
+        `SELECT count(*) FROM audit.audit_event e
+          WHERE e.event_code = 'e_05' AND e.outcome = 'success' AND e.subject_id = :'cr'`,
+        { cr: cr1 },
+      ),
+    ),
+  ).toBeGreaterThanOrEqual(1);
+});
+
+test("VI-2: penolakan wajib beralasan; Lainnya wajib keterangan; alasan tampil ke pasien yang dapat mengunggah ulang (AC3, AC3a)", async () => {
+  const alasan = v1.getByLabel("Alasan penolakan");
+  const ket = v1.getByLabel(/^Keterangan tambahan/);
+  await v1.getByRole("button", { name: "Tolak", exact: true }).click();
+  await expect(v1.getByText("Pilih alasan untuk menolak.")).toBeVisible();
+  await alasan.selectOption("other");
+  await v1.getByRole("button", { name: "Tolak", exact: true }).click();
+  await expect(v1.getByText("Keterangan wajib diisi untuk alasan Lainnya.")).toBeVisible();
+  expect((await statusIdentitas(p1.token.access, cr1)).status).toBe("pending");
+  // NEGATIF di API: "Lainnya" tanpa keterangan ditolak 422 walau layar dilewati.
+  expect((await bff(v1, "POST", `/backoffice/v1/identity-verifications/${req1}/reject`, { reason_code: "other" })).status).toBe(422);
+  expect((await statusIdentitas(p1.token.access, cr1)).status).toBe("pending");
+
+  await alasan.selectOption("photo_unreadable");
+  await ket.fill(KETERANGAN);
+  await v1.getByRole("button", { name: "Tolak", exact: true }).click();
+  await expect(v1.getByText("Pengajuan ditolak. Alasan tampil ke pasien dan pasien dapat mengunggah ulang.")).toBeVisible();
+  await expect(baris(v1).filter({ hasText: NAMA_1 })).toHaveCount(0);
+
+  const s = await statusIdentitas(p1.token.access, cr1);
+  expect(s).toEqual(expect.objectContaining({ status: "rejected", rejection_reason: "photo_unreadable", rejection_note: KETERANGAN, can_submit: true }));
+  // Pasien mengunggah ulang: pengajuan baru masuk antrean lagi.
+  req1 = await ajukanIdentitas(p1.token.access, cr1, NIK_1, pngSintetis(33));
+  expect((await statusIdentitas(p1.token.access, cr1)).status).toBe("pending");
+});
+
+test("VI-3: dua Verifikator membuka pengajuan yang sama; hanya keputusan pertama tersimpan (AC2 status, AC5)", async () => {
+  await bukaAntrean(v1);
+  await periksa(v1, NAMA_1);
+  await bukaAntrean(v3);
+  await periksa(v3, NAMA_1);
+
+  await v1.getByRole("button", { name: "Setujui" }).click();
+  await expect(v1.getByText("Pengajuan disetujui. Status baru tampil di aplikasi pasien.")).toBeVisible();
+  expect((await statusIdentitas(p1.token.access, cr1)).status).toBe("approved");
+
+  await v3.getByRole("button", { name: "Setujui" }).click();
+  await expect(v3.getByText("Pengajuan sudah diputuskan", { exact: true })).toBeVisible();
+  await expect(v3.getByText("Pengajuan sudah diputuskan. Keputusan pertama yang tersimpan yang berlaku.")).toBeVisible();
+  // NEGATIF di API: penolakan sesudah keputusan pertama dijawab 409 3204 dan status tetap Disetujui.
+  const r = await bff(v3, "POST", `/backoffice/v1/identity-verifications/${req1}/reject`, { reason_code: "photo_unreadable" });
+  expect([r.status, rc(r.teks)]).toEqual([409, RC.sudahDiputuskan]);
+  expect((await statusIdentitas(p1.token.access, cr1)).status).toBe("approved");
+});
+
+test("VI-4: Verifikator tidak dapat memutuskan pengajuan yang terkait dirinya; percobaan tercatat E-07 (AC8)", async () => {
+  await bukaAntrean(v2);
+  await periksa(v2, NAMA_2);
+  const detail = v2.getByRole("region", { name: "Detail pengajuan" });
+  await expect(detail.getByText(/Anda tidak dapat memutuskan pengajuan ini\./)).toBeVisible();
+  await expect(v2.getByRole("button", { name: "Setujui" })).toHaveCount(0);
+  await expect(v2.getByRole("button", { name: "Tolak", exact: true })).toHaveCount(0);
+
+  for (const [jalur, badan] of [
+    [`/backoffice/v1/identity-verifications/${req2}/approve`, undefined],
+    [`/backoffice/v1/identity-verifications/${req2}/reject`, { reason_code: "photo_unreadable" }],
+  ] as const) {
+    const r = await bff(v2, "POST", jalur, badan);
+    expect([r.status, rc(r.teks)], jalur).toEqual([409, RC.pemisahanTugas]);
+    expect(r.teks).toContain("pemisahan tugas");
+  }
+  expect((await statusIdentitas(p2.token.access, cr2)).status).toBe("pending");
+
+  await tungguRelayAudit();
+  expect(
+    Number(
+      sqlAudit(
+        `SELECT count(*) FROM audit.audit_event e
+          WHERE e.event_code = 'e_07' AND e.outcome = 'failure' AND e.actor_account_id = :'v2' AND e.subject_id = :'cr'`,
+        { v2: v2Id, cr: cr2 },
+      ),
+    ),
+  ).toBeGreaterThanOrEqual(2);
+  // Verifikator lain dapat memutuskannya.
+  await bukaAntrean(v1);
+  await periksa(v1, NAMA_2);
+  await expect(v1.getByRole("button", { name: "Setujui" })).toBeVisible();
+});
+
+test("VI-5: bukan Verifikator ditolak membuka antrean, detail, dan foto dokumen; penolakan tercatat (AC6)", async () => {
+  await pCs.goto(E2E.backoffice());
+  await expect(pCs.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: /^Verifikasi identitas/ })).toHaveCount(0);
+  for (const [metode, jalur] of [
+    ["GET", "/backoffice/v1/identity-verifications"],
+    ["GET", `/backoffice/v1/identity-verifications/${req2}`],
+    ["POST", `/backoffice/v1/identity-verifications/${req2}/document-photo-url`],
+    ["POST", `/backoffice/v1/identity-verifications/${req2}/approve`],
+  ] as const) {
+    expect((await bff(pCs, metode, jalur)).status, `${metode} ${jalur}`).toBe(403);
+  }
+  await pCs.goto(`${E2E.backoffice()}/verifikasi`);
+  await expect(pCs.getByText(NAMA_2)).toHaveCount(0);
+  await expect(pCs.getByText(NIK_2.slice(-4))).toHaveCount(0);
+
+  // Security log (KU-03): penolakan peran dicatat dengan akun dan pola rute, tanpa NIK.
+  const log = readFileSync(join(E2E.direktoriKerja(), "log", "api.log"), "utf8");
+  const tolak = log.split("\n").filter((l) => l.includes("access_denied") && l.includes(csId));
+  expect(tolak.some((l) => l.includes("document-photo-url"))).toBe(true);
+  expect(log.includes(NIK_2)).toBe(false);
+});

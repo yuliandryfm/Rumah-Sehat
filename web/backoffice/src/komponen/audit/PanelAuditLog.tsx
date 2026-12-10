@@ -250,13 +250,19 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
   );
 
   useEffect(() => {
-    void muat(FILTER_KOSONG);
-    void api.sinkron().then((h) => {
+    // API Audit log menerima paling banyak 2 permintaan bersamaan per akun (MAX_CONCURRENT_PER_ACCOUNT, review keamanan
+    // L-1) dan menolak yang ketiga dengan 429 tanpa antre. Tiga permintaan awal sekaligus membuat salah satunya gagal
+    // acak (tombol Ekspor CSV hilang untuk Auditor atau daftar gagal dimuat), jadi status sinkron diminta sesudahnya.
+    void (async () => {
+      await Promise.all([
+        muat(FILTER_KOSONG),
+        api.bolehEkspor().then((h) => {
+          setBolehEkspor(h.ok);
+        }),
+      ]);
+      const h = await api.sinkron();
       if (h.ok) setSinkron(h.data.last_recorded_at ?? null);
-    });
-    void api.bolehEkspor().then((h) => {
-      setBolehEkspor(h.ok);
-    });
+    })();
   }, [api, muat]);
 
   if (galat?.status === 403 && galat.kode !== KODE_CSRF_DITOLAK) return <LayarTanpaAksesAudit />;
@@ -401,7 +407,7 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
         </Alert>
       )}
       <div className="bo-verif">
-        <section aria-label="Hasil audit log">
+        <section aria-label="Hasil audit log" className="bo-verif-antrean">
           {item === null && galat === null ? (
             <Card loading aria-label="Memuat audit log" />
           ) : item !== null && item.length === 0 ? (

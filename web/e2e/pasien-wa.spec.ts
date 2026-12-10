@@ -13,123 +13,40 @@
 // KEPUTUSAN-820), bukan oleh vitest atau scripts/verify.sh. Kode WhatsApp tetap, password, nomor, dan token hanya di
 // memori proses test; tidak dicetak, tidak di argumen proses.
 
-import { createHash, randomBytes } from "node:crypto";
-import { expect, test, type Page } from "@playwright/test";
-import { aktivasiDariEmail, isiLoginKeycloak, jeda } from "./lib/alur.ts";
+import { expect, test } from "@playwright/test";
+import { aktivasiDariEmail, jeda } from "./lib/alur.ts";
 import { atributPengguna, emailAcak, passwordAcak, sql } from "./lib/fixture.ts";
 import { E2E } from "./lib/lingkungan.ts";
-import { akunBaru, isiKodeWa, nomorSintetis, type Akun } from "./lib/mfa.ts";
+import { akunBaru, nomorSintetis, type Akun } from "./lib/mfa.ts";
+import {
+  KLIEN_PASIEN as KLIEN,
+  apiPasien as api,
+  badanPendaftaran,
+  bentukKetik,
+  idAkunPasien,
+  loginPkce,
+  oidcPasien as oidc,
+  tungguPenggunaPasien,
+  tungguProfil,
+  type Token,
+} from "./lib/pasien.ts";
 
 test.describe.configure({ mode: "serial" });
 
-const KLIEN = "rs-pasien-mobile";
 const NAMA = "Siti Pasien Sintetis";
-
-interface Token {
-  readonly access: string;
-  readonly refresh: string;
-}
 
 const pasien: Akun = akunBaru(emailAcak("pasien-wa"), passwordAcak());
 let accountId = "";
 let token: Token | null = null;
 
-const oidc = (jalur: string): string => `${E2E.keycloak()}/realms/pasien/protocol/openid-connect/${jalur}`;
-const b64url = (b: Buffer): string => b.toString("base64url");
-
-/** Bentuk ketik pengguna dari nomor bentuk simpan +62812xxxxxxxx: `0812-xxxx-xxxx`. */
-function bentukKetik(simpan: string): string {
-  const lokal = `0${simpan.slice(3)}`;
-  return `${lokal.slice(0, 4)}-${lokal.slice(4, 8)}-${lokal.slice(8)}`;
-}
-
-async function api(metode: "GET" | "POST", jalur: string, akses?: string, body?: unknown): Promise<{ status: number; teks: string }> {
-  const r = await fetch(`${E2E.api()}${jalur}`, {
-    method: metode,
-    headers: {
-      ...(akses === undefined ? {} : { Authorization: `Bearer ${akses}` }),
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  return { status: r.status, teks: await r.text() };
-}
-
-/** Login PKCE seperti aplikasi: halaman Keycloak di peramban, redirect skema aplikasi ditangkap, kode ditukar. */
-async function loginPkce(page: Page, akun: Akun): Promise<Token> {
-  const verifier = b64url(randomBytes(48));
-  const challenge = b64url(createHash("sha256").update(verifier).digest());
-  const state = b64url(randomBytes(16));
-  const redirect = E2E.pasienRedirect();
-  const q = new URLSearchParams({
-    client_id: KLIEN,
-    response_type: "code",
-    redirect_uri: redirect,
-    scope: "openid",
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-    state,
-  });
-  // Redirect terakhir menuju skema aplikasi; peramban tidak dapat membukanya, jadi header Location yang dibaca.
-  const tujuan = page.waitForResponse((r) => (r.headers()["location"] ?? "").startsWith(redirect), { timeout: 60_000 });
-  await page.goto(`${oidc("auth")}?${q.toString()}`);
-  await isiLoginKeycloak(page, akun);
-  // Faktor kedua WAJIB kode WhatsApp (KEPUTUSAN-1342, KEPUTUSAN-1349), tanpa TOTP.
-  await expect(page.locator("#kc-totp-settings-form, #kc-otp-login-form")).toHaveCount(0);
-  await isiKodeWa(page);
-  const lokasi = new URL((await tujuan).headers()["location"] ?? "");
-  expect(lokasi.searchParams.get("state")).toBe(state);
-  const kode = lokasi.searchParams.get("code") ?? "";
-  expect(kode).not.toBe("");
-
-  // Hanya satu penukaran: Keycloak membuang kode pada percobaan pertama dan mencabut sesi klien bila kode dipakai
-  // ulang, jadi skenario negatif PKCE (verifier salah/hilang) tidak digabung di login yang dipakai test berikutnya.
-  const r = await fetch(oidc("token"), {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      client_id: KLIEN,
-      code: kode,
-      redirect_uri: redirect,
-      code_verifier: verifier,
-    }),
-  });
-  expect(r.status, "penukaran kode dengan verifier PKCE").toBe(200);
-  const j = (await r.json()) as { access_token: string; refresh_token: string };
-  // Token untuk API pasien (audiens `rs-patient-api`) milik akun ini. Klaim `amr` tidak diperiksa di sini
-  // (pemeriksaan backend: TD-454).
-  const klaim = JSON.parse(Buffer.from(j.access_token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
-    aud?: string | string[];
-    email?: string;
-  };
-  expect([klaim.aud ?? []].flat()).toContain("rs-patient-api");
-  expect(klaim.email).toBe(akun.email);
-  return { access: j.access_token, refresh: j.refresh_token };
-}
-
 test("Pasien daftar dengan nomor WhatsApp: worker menulis nomor belum terverifikasi, baris penyangga dihapus", async () => {
   test.setTimeout(180_000);
   pasien.nomorWa = nomorSintetis();
-  const teks = await api("GET", "/patient/v1/consent-texts/current");
-  expect(teks.status).toBe(200);
-  const persetujuan = (JSON.parse(teks.teks) as {
-    data: { consent_text_version_id: string; items: { consent_item_id: string; is_required: boolean }[] };
-  }).data;
-  const butir = persetujuan.items.filter((i) => i.is_required).map((i) => i.consent_item_id);
-  const badan = {
-    email: pasien.email,
-    full_name: NAMA,
-    birth_date: "1990-05-17",
-    sex: "female",
-    whatsapp_phone: bentukKetik(pasien.nomorWa),
-    consent_text_version_id: persetujuan.consent_text_version_id,
-    accepted_consent_item_ids: butir,
-  };
+  const badan = await badanPendaftaran(pasien, NAMA);
 
   // NEGATIF (KEPUTUSAN-1354): tanpa nomor dan nomor tidak valid ditolak 422, tanpa akun.
-  const tanpaNomor: Partial<typeof badan> = { ...badan };
-  delete tanpaNomor.whatsapp_phone;
+  const tanpaNomor: Record<string, unknown> = { ...badan };
+  delete tanpaNomor["whatsapp_phone"];
   expect((await api("POST", "/patient/v1/registrations", undefined, tanpaNomor)).status).toBe(422);
   const salah = await api("POST", "/patient/v1/registrations", undefined, { ...badan, whatsapp_phone: "+6581234567" });
   expect(salah.status).toBe(422);
@@ -139,25 +56,16 @@ test("Pasien daftar dengan nomor WhatsApp: worker menulis nomor belum terverifik
 
   const r = await api("POST", "/patient/v1/registrations", undefined, badan);
   expect(r.status, r.teks).toBe(202);
-  accountId = sql(
-    E2E.dbSuperuser(),
-    "SELECT id::text FROM app.account WHERE idp_realm = 'pasien' AND lower(email) = lower(:'email') AND deleted_at IS NULL",
-    { email: pasien.email },
-  );
+  accountId = idAkunPasien(pasien.email);
   expect(accountId).toMatch(/^[0-9a-f-]{36}$/);
 
   // Worker IdP membuat pengguna: nomor dari penyangga menjadi `rs_wa_phone_pending` (belum terverifikasi), baris
   // penyangga dihapus sesudahnya (KEPUTUSAN-1353). Isi penyangga (hanya ciphertext Transit `vault:v<N>:`, terikat ke
   // ID niat) tidak diperiksa di sini: worker dapat menghapus baris sebelum test sempat membacanya. Itu diuji di test
   // Rust (`identity_registration.rs`, `identity_idp_openbao_policy.rs`) dan CHECK tabel (`db/test/tabel-app-a1.sql`).
-  let atribut: Record<string, string[]> | null = null;
-  for (let i = 0; i < 90 && atribut === null; i++) {
-    atribut = await atributPengguna("pasien", pasien.email);
-    if (atribut === null) await jeda(1_000);
-  }
-  expect(atribut, "pengguna Keycloak dibuat worker").not.toBeNull();
-  expect(atribut?.["rs_wa_phone_pending"]).toEqual([pasien.nomorWa]);
-  expect(atribut?.["rs_wa_phone"]).toBeUndefined();
+  const atribut = await tungguPenggunaPasien(pasien.email);
+  expect(atribut["rs_wa_phone_pending"]).toEqual([pasien.nomorWa]);
+  expect(atribut["rs_wa_phone"]).toBeUndefined();
   let sisa = "?";
   for (let i = 0; i < 30 && sisa !== "0"; i++) {
     sisa = sql(
@@ -188,12 +96,7 @@ test("Login PKCE dengan password dan kode WhatsApp, profil, logout, token ditola
   const t = token;
 
   // Akun diaktifkan dari event LOGIN pertama yang diambil worker (pengambil event, KEYCLOAK_EVENT_POLL_SECS=2).
-  let profil = { status: 0, teks: "" };
-  for (let i = 0; i < 60 && profil.status !== 200; i++) {
-    profil = await api("GET", "/patient/v1/profile", t.access);
-    if (profil.status !== 200) await jeda(1_000);
-  }
-  expect(profil.status, "profil sesudah login pertama").toBe(200);
+  const profil = await tungguProfil(t.access);
   const data = (JSON.parse(profil.teks) as { data: { full_name: string; birth_date: string; confirmation_status: string } }).data;
   expect(data.full_name).toBe(NAMA);
   expect(data.birth_date).toBe("1990-05-17");

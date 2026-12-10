@@ -189,7 +189,7 @@ describe("keputusan", () => {
       .mockImplementationOnce(() => ok({ items: [], hasMore: false, nextCursor: null }));
     await bukaPanel(klienUji({ setujui, antrean }));
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
-    expect(await screen.findByText("Pengajuan disetujui. Pasien diberi tahu.")).toBeTruthy();
+    expect(await screen.findByText("Pengajuan disetujui. Status baru tampil di aplikasi pasien.")).toBeTruthy();
     expect(setujui).toHaveBeenCalledWith(ID);
     expect(await screen.findByText("Antrean kosong")).toBeTruthy();
     expect(document.body.textContent).not.toContain(NIK);
@@ -221,7 +221,7 @@ describe("keputusan", () => {
     await screen.findByTestId("nik-lengkap");
     const sebelum = h2.n;
     fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
-    await screen.findByText("Pengajuan disetujui. Pasien diberi tahu.");
+    await screen.findByText("Pengajuan disetujui. Status baru tampil di aplikasi pasien.");
     await waitFor(() => {
       expect(h2.n).toBeGreaterThan(sebelum);
     });

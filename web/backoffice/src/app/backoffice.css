@@ -167,7 +167,8 @@ main:focus { outline: none; }
 .bo-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bo-filter-baris { display: flex; gap: var(--s3) var(--s4); flex-wrap: wrap; align-items: flex-end; margin: 0; padding-bottom: var(--s4); border-bottom: 1px solid var(--c-bo4h-garis); }
 .bo-filter { min-width: 220px; }
-.bo-tabel-bungkus { overflow-x: auto; display: flex; flex-direction: column; gap: var(--s3); border: 1px solid var(--c-bo4h-garis); border-radius: 14px; background: var(--c-bg-surface); }
+/* position: relative: teks pembaca layar (.bo-sr, absolut) di sel kanan ikut tergulung di bungkus ini, tidak melebarkan halaman ponsel. */
+.bo-tabel-bungkus { position: relative; overflow-x: auto; display: flex; flex-direction: column; gap: var(--s3); border: 1px solid var(--c-bo4h-garis); border-radius: 14px; background: var(--c-bg-surface); }
 .bo-tabel-bungkus > :not(table) { margin: 0 var(--s4) var(--s3); }
 .bo-tabel-bungkus > :not(table):first-child { margin-top: var(--s3); }
 .bo-tabel { width: 100%; border-collapse: collapse; background: var(--c-bg-surface); }

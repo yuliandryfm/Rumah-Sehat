@@ -185,7 +185,8 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
       return;
     }
     tutupPanel();
-    setInfo("Pengajuan disetujui. Pasien diberi tahu.");
+    // Pemberitahuan ke pasien (US-201 AC2, US-1001) baru ada di Fase 2: layar tidak menjanjikan pasien sudah diberi tahu.
+    setInfo("Pengajuan disetujui. Status baru tampil di aplikasi pasien.");
     muatUlangHitungan();
     await muat();
   };
